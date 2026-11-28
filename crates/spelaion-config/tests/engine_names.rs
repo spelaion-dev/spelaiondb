@@ -39,6 +39,7 @@ fn position(engine: Engine) -> usize {
         Engine::Meilisearch => 28,
         Engine::H2 => 29,
         Engine::Hsqldb => 30,
+        Engine::External => 31,
     }
 }
 

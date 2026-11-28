@@ -843,7 +843,8 @@ fn tls_of(row: &Row, engine: Option<Engine>) -> Option<ImportedTls> {
             | Engine::Kyuubi
             | Engine::Impala
             | Engine::H2
-            | Engine::Hsqldb,
+            | Engine::Hsqldb
+            | Engine::External,
         )
         | None => None,
     };

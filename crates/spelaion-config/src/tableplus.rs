@@ -426,7 +426,8 @@ fn tls_mode(engine: Engine, mode: i64, unmapped: &mut Vec<String>) -> Option<Tls
         | Engine::Kyuubi
         | Engine::Impala
         | Engine::H2
-        | Engine::Hsqldb => None,
+        | Engine::Hsqldb
+        | Engine::External => None,
     }
 }
 

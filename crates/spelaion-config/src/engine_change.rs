@@ -80,7 +80,8 @@ fn passwordless(engine: Engine) -> bool {
         | Engine::Kyuubi
         | Engine::Impala
         | Engine::H2
-        | Engine::Hsqldb => false,
+        | Engine::Hsqldb
+        | Engine::External => false,
     }
 }
 

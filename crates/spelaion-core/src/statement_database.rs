@@ -54,7 +54,8 @@ pub fn database_source(engine: Engine) -> DatabaseSource {
         | Engine::Solr
         | Engine::Meilisearch
         | Engine::H2
-        | Engine::Hsqldb => DatabaseSource::None,
+        | Engine::Hsqldb
+        | Engine::External => DatabaseSource::None,
     }
 }
 

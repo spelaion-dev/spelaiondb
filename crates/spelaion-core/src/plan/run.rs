@@ -168,7 +168,8 @@ impl ExplainPolicy {
                 | Engine::Kyuubi
                 | Engine::Impala
                 | Engine::H2
-                | Engine::Hsqldb => None,
+                | Engine::Hsqldb
+                | Engine::External => None,
             },
         }
     }
