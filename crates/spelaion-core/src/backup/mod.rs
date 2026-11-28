@@ -122,7 +122,8 @@ impl ToolFamily {
             | Engine::Kyuubi
             | Engine::Impala
             | Engine::H2
-            | Engine::Hsqldb => None,
+            | Engine::Hsqldb
+            | Engine::External => None,
         }
     }
 
@@ -177,7 +178,8 @@ fn preferred_flavor(engine: Engine) -> Option<ToolFlavor> {
         | Engine::Kyuubi
         | Engine::Impala
         | Engine::H2
-        | Engine::Hsqldb => None,
+        | Engine::Hsqldb
+        | Engine::External => None,
     }
 }
 

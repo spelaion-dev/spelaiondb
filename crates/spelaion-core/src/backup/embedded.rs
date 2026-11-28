@@ -94,7 +94,8 @@ pub fn embedded_dump_path(
         | Engine::Kyuubi
         | Engine::Impala
         | Engine::H2
-        | Engine::Hsqldb => {
+        | Engine::Hsqldb
+        | Engine::External => {
             return Err(BackupError::Invalid(format!(
                 "{} databases are backed up with a client tool",
                 resolved.engine.as_str()
@@ -226,7 +227,8 @@ pub async fn embedded_dump(
         | Engine::Kyuubi
         | Engine::Impala
         | Engine::H2
-        | Engine::Hsqldb => {
+        | Engine::Hsqldb
+        | Engine::External => {
             unreachable!("embedded_dump_path refused it")
         }
     };
