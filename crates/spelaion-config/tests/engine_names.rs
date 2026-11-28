@@ -44,7 +44,7 @@ fn position(engine: Engine) -> usize {
 }
 
 /// The number of arms above: one more than the last position.
-const ENGINES: usize = 31;
+const ENGINES: usize = 32;
 
 #[test]
 fn every_engine_is_listed_once() {
