@@ -185,10 +185,10 @@ follows point 4:
   bridge by code that does none of it.
 - **Derby is left out**, as "Revisit if" says: its Java routines, and the jars a database
   carries with `derby.database.classpath`, have no setting that turns them off.
-- **Not closed yet:** H2's and HSQLDB's own functions that write files or connect elsewhere
-  (`FILE_WRITE`, `CSVWRITE`, `LINK_SCHEMA`…) are not Java code a file defines, and still run when
-  a view, a default or a check of a file someone sent calls them. Whether the bridge refuses
-  them, and how, is left to an item of its own (SDB-543).
+- **H2's and HSQLDB's own functions that reach files or connect elsewhere** (`FILE_WRITE`,
+  `CSVWRITE`, `LINK_SCHEMA`…) are not Java code a file defines, and would run when a view, a
+  default or a check of a file someone sent calls them: ADR-093 (SDB-543) decides that the bridge
+  refuses H2's and keeps HSQLDB's inside the database's folder.
 - **Files with a user other than the administrator, or a password,** do not open from the form
   yet: a connection of these engines is a file, which the form gives no user or password, and
   logs in as `sa` (`SA`) without one.
