@@ -1,7 +1,8 @@
 # ADR-093: The JDBC bridge refuses H2's file and network functions, and keeps HSQLDB's inside its database's folder
 
-- **Status:** Proposed
-- **Date:** 2026-11-28
+- **Status:** Accepted (not implemented)
+- **Date:** 2026-11-28 (accepted on 2026-11-29: Pablo chose the recommendation, "refuse all
+  four", over keeping local reads)
 - **Amends:** ADR-059, point 4 ("each engine's dangerous settings are listed and turned off by
   the bridge"): not only settings, also the engines' own functions that reach outside
 - **Builds on:** ADR-041 (a plugin is the wire; what may run is decided before it), SDB-317 (the
@@ -25,7 +26,7 @@ Every claim below is backed by a test or says it was not run. The tests are
 `tests/stored_functions.rs` on the plugin's branch `claude/sdb-543-file-functions` (commit
 `809aa4a`): the file is written with the driver as published, then opened through the bridge as
 SpelaionDB uses it, browsed (every catalog request the explorer makes), then read. "Before" is
-the bridge of SDB-317; "after" is the prototype of the recommendation below. H2 2.5.252, HSQLDB
+the bridge of SDB-317; "after" is the prototype of the decision below. H2 2.5.252, HSQLDB
 2.7.4, Windows 11, Temurin 21.
 
 **H2**
@@ -57,7 +58,7 @@ writes the file when the view is read.
 HSQLDB's default is the surprise: `textdb.allow_full_path`, the system property that keeps
 `LOAD_FILE` and text tables inside the database's folder, is off unless set.
 
-## Decision (proposed)
+## Decision
 **The bridge refuses H2's `FILE_READ`, `FILE_WRITE`, `CSVREAD`, `CSVWRITE` and `LINK_SCHEMA`
 everywhere, typed or stored, and keeps HSQLDB's `LOAD_FILE` and text tables inside the
 database's folder.**
@@ -107,8 +108,8 @@ database's folder.**
   H2's full-text search was already out (it is Java triggers).
 - Four more replaced classes to carry when H2 moves (seven in all); each has few methods, and the
   check at start and the tests catch a version that changed them.
-- Part 2 of SDB-317 (the pin that makes the bridge reachable) waits for this to be accepted and
-  implemented in the plugin.
+- Part 2 of SDB-317 (the pin that makes the bridge reachable) waits for this to be implemented in
+  the plugin.
 
 ## Revisit if
 - Users ask for typed `CSVREAD` or `FILE_READ`: the third alternative.
