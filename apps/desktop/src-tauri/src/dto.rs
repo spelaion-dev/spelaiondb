@@ -6351,6 +6351,7 @@ impl From<&spelaion_core::TestStep> for TestStepItem {
             kind: match &step.kind {
                 StepKind::Resolve => TestStepKindItem::Resolve,
                 StepKind::SessionSetup => TestStepKindItem::SessionSetup,
+                StepKind::ReadBarrier => TestStepKindItem::ReadBarrier,
                 StepKind::Proxy {
                     proxy_type,
                     host,
@@ -6432,6 +6433,8 @@ impl From<&spelaion_core::TestStep> for TestStepItem {
 pub enum TestStepKindItem {
     Resolve,
     SessionSetup,
+    /// Oracle's read barrier (ADR-092, SDB-477).
+    ReadBarrier,
     Proxy {
         proxy_type: String,
         host: String,
@@ -6504,6 +6507,15 @@ pub enum FailureKindItem {
     Timeout,
     Kubernetes,
     Ssm,
+    OracleWritable,
+    OracleNoReadOnlyUsers,
+    OracleCommonUser,
+    OracleMissingGrant,
+    OracleLinks,
+    OracleUserJava,
+    OracleHostAces,
+    OracleLibraries,
+    OracleCheckFailed,
     Other,
 }
 
@@ -6526,6 +6538,15 @@ impl From<spelaion_core::FailureKind> for FailureKindItem {
             FailureKind::Timeout => Self::Timeout,
             FailureKind::Kubernetes => Self::Kubernetes,
             FailureKind::Ssm => Self::Ssm,
+            FailureKind::OracleWritable => Self::OracleWritable,
+            FailureKind::OracleNoReadOnlyUsers => Self::OracleNoReadOnlyUsers,
+            FailureKind::OracleCommonUser => Self::OracleCommonUser,
+            FailureKind::OracleMissingGrant => Self::OracleMissingGrant,
+            FailureKind::OracleLinks => Self::OracleLinks,
+            FailureKind::OracleUserJava => Self::OracleUserJava,
+            FailureKind::OracleHostAces => Self::OracleHostAces,
+            FailureKind::OracleLibraries => Self::OracleLibraries,
+            FailureKind::OracleCheckFailed => Self::OracleCheckFailed,
             FailureKind::Other => Self::Other,
         }
     }

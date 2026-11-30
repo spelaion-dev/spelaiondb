@@ -3923,7 +3923,7 @@ export type ExportedFileItem = {
 	summary: ExportSummaryItem,
 };
 
-export type FailureKindItem = "config" | "passwordRequired" | "keychainEmpty" | "cancelled" | "proxyAuth" | "sshAuth" | "hostUnreachable" | "hostKeyChanged" | "hostKeyRejected" | "dbAuth" | "dbNotFound" | "tls" | "timeout" | "kubernetes" | "ssm" | "other";
+export type FailureKindItem = "config" | "passwordRequired" | "keychainEmpty" | "cancelled" | "proxyAuth" | "sshAuth" | "hostUnreachable" | "hostKeyChanged" | "hostKeyRejected" | "dbAuth" | "dbNotFound" | "tls" | "timeout" | "kubernetes" | "ssm" | "oracleWritable" | "oracleNoReadOnlyUsers" | "oracleCommonUser" | "oracleMissingGrant" | "oracleLinks" | "oracleUserJava" | "oracleHostAces" | "oracleLibraries" | "oracleCheckFailed" | "other";
 
 /**
  *  One field of a changed repository item. Repository files hold secret references, never
@@ -8417,11 +8417,15 @@ export type TestStepItem_Serialize = {
 
 export type TestStepKindItem = TestStepKindItem_Serialize | TestStepKindItem_Deserialize;
 
-export type TestStepKindItem_Deserialize = { kind: "resolve" } | { kind: "sessionSetup" } | { kind: "proxy"; proxyType: string; host: string; port: number } | 
+export type TestStepKindItem_Deserialize = { kind: "resolve" } | { kind: "sessionSetup" } | 
+/**  Oracle's read barrier (ADR-092, SDB-477). */
+{ kind: "readBarrier" } | { kind: "proxy"; proxyType: string; host: string; port: number } | 
 /**  `hop` counts from 1. */
 { kind: "hop"; hop: number; user: string; host: string; port: number; command: boolean } | { kind: "kubernetes"; resource: string; context?: string | null; namespace?: string | null } | { kind: "ssm"; target: string; region?: string | null } | { kind: "target"; host: string; port: number } | { kind: "database"; engine: string; database: string; user: string; file: boolean };
 
-export type TestStepKindItem_Serialize = { kind: "resolve" } | { kind: "sessionSetup" } | { kind: "proxy"; proxyType: string; host: string; port: number } | 
+export type TestStepKindItem_Serialize = { kind: "resolve" } | { kind: "sessionSetup" } | 
+/**  Oracle's read barrier (ADR-092, SDB-477). */
+{ kind: "readBarrier" } | { kind: "proxy"; proxyType: string; host: string; port: number } | 
 /**  `hop` counts from 1. */
 { kind: "hop"; hop: number; user: string; host: string; port: number; command: boolean } | { kind: "kubernetes"; resource: string; context: string | null; namespace: string | null } | { kind: "ssm"; target: string; region: string | null } | { kind: "target"; host: string; port: number } | { kind: "database"; engine: string; database: string; user: string; file: boolean };
 
