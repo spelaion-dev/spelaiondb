@@ -324,6 +324,36 @@
   `SPELAION_TEST_SPANNER=127.0.0.1:19021` (Google's emulator; the tests create its instance and
   database), and `SPELAION_TEST_SSH` and `SPELAION_TEST_SOCKS`; `SPELAION_DEV_PLUGIN_SPANNER` in a
   development build. Google itself is not tested.
+- **GizmoSQL's backends** (SDB-473, ADR-079's note of 2026-11-30). GizmoSQL 1.42.3 serves DuckDB
+  or SQLite and says which in its server name and version, which the plugin gives as
+  `server_version` (`gizmosql duckdb v1.5.6`, `gizmosql sqlite 3`). Each finding is a test in
+  `spelaion-core`'s `tests/flightsql.rs`, one text sent as one query request through the plugin:
+  - **The SQLite backend runs every statement twice**, once at `GetFlightInfo` and again at
+    `DoGet`: one `INSERT INTO t VALUES (1)` leaves two rows, `UPDATE t SET a = a + 10` adds 20,
+    and `CREATE TABLE` answers "already exists" while the table is there. So **the core refuses
+    it as it connects** (`gizmosql.rs`, `OpenError::RefusedServer`, in `connect_driver`, so the
+    connection test says the same), on all three Flight SQL engines, since it may be reached as
+    `flightsql`. A server that says anything else is connected to as before.
+  - **The DuckDB backend runs every statement of one request** (`SELECT 1; DROP TABLE t` returns
+    1 and drops `t`). So `SELECT E'\''; DROP TABLE t; --'`, one SELECT to the standard reading,
+    drops `t` there (`E'\''` is a string to DuckDB): ADR-079's question for a backslash before a
+    quote is what stands between such a text and its hidden statements. Its reading otherwise:
+    `''` doubles a quote, a backslash is no escape (`'C:\data\'` is a string), `E'a\'b'` is
+    `a'b`, `$$…$$` and `$tag$…$tag$` are strings, block comments nest, and backquotes, brackets
+    and `#` are errors.
+  - **The SQLite backend runs only the first statement of a request** (`SELECT 1; DROP TABLE t`
+    leaves `t`) and reads SQLite's SQL: backquoted and bracketed names, no `E''` strings, no nested
+    comments, no `#`, and `$` starts a parameter, not a string. **Every client shares one
+    connection**: a temporary table one client makes is another's.
+  - **No read barrier on either.** DuckDB's `BEGIN TRANSACTION READ ONLY` refuses a write, but
+    `COMMIT; CREATE TABLE …` in one request ends it and writes. SQLite has no read-only
+    transaction, and its `PRAGMA query_only` would be every client's (not tried as a barrier: a
+    write after it left the client that set it waiting). `Engine::has_read_barrier` stays false
+    for `gizmosql`.
+  - So GizmoSQL keeps the standard reading under its own name: the backend can be told from
+    `server_version`, but reading DuckDB's SQL by it would not remove the risk point 6's markers
+    cover. The tests need `SPELAION_TEST_GIZMOSQL` (DuckDB) and `SPELAION_TEST_GIZMOSQL_SQLITE`
+    (testing/docker's `gizmosql-sqlite`, 127.0.0.1:31338).
 - **HiveServer2's engines are one plugin** (`spelaion-dev/spelaiondb-plugin-hive`, SDB-176):
   `hive`, `spark` (Spark's Thrift server), `kyuubi` and `impala`, over HiveServer2's Thrift
   service (SASL `PLAIN`, or no SASL for Impala without a password; no Kerberos yet), pinned in

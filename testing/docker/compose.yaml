@@ -20,13 +20,13 @@
 # Each hop only sees the next one: "bastion2" and "postgres" do not resolve from the host.
 # Postgres is also published on 127.0.0.1:15432, MySQL on 13306, MariaDB on 13307, SQL
 # Server on 11433, ClickHouse on 18123, Trino on 18080, Presto on 18081, Oracle on 11521
-# (TCPS on 12484), libSQL on 18095, GizmoSQL on 31337, Neo4j on 17474, Hive on 11010, Databend
+# (TCPS on 12484), libSQL on 18095, GizmoSQL on 31337 (its SQLite backend on 31338), Neo4j on 17474, Hive on 11010, Databend
 # on 18320, Spanner's emulator on 19021 and InfluxDB 3 on 18181, for tests without SSH. The proxies are on 11080 (SOCKS5) and 13128 (HTTP).
 # MongoDB, whose language is not SQL (ADR-056), is on 27017.
 # PgBouncer in transaction mode, in front of that PostgreSQL, is on 16432 (SDB-396).
 name: spelaion-test
 
-# The default phase's limits total 11,536 MiB; Trino/Presto/Hive run separately with bastions.
+# The default phase's limits total 11,728 MiB; Trino/Presto/Hive run separately with bastions.
 # check-memory.py enforces an 11.5 GiB ceiling for each active phase and
 # 4 GB left on the CI host for kind, the compiler/tests and the operating system.
 # Keep engine caches below their container limit: a cgroup cap alone just moves an OOM.
@@ -298,6 +298,25 @@ services:
       interval: 2s
       retries: 60
     networks: [data, direct]
+
+  # The same GizmoSQL with its SQLite backend, which runs every statement twice: SpelaionDB
+  # refuses it as it connects (SDB-473), and its tests show why. 127.0.0.1:31338, in memory; it
+  # uses about 10 MiB.
+  gizmosql-sqlite:
+    mem_limit: 64m
+    image: gizmodata/gizmosql@sha256:88e9d292d6cfe2f41e28d3baab24230691bf07af671b2329d226689fe5634150
+    environment:
+      DATABASE_BACKEND: sqlite
+      GIZMOSQL_USERNAME: spelaion
+      GIZMOSQL_PASSWORD: spelaion
+      TLS_ENABLED: "0"
+    ports:
+      - "127.0.0.1:31338:31337"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/31337' || exit 1"]
+      interval: 2s
+      retries: 60
+    networks: [direct]
 
   # Apache Hive 4.0.1's HiveServer2 with its embedded metastore, served by the HiveServer2
   # plugin as `hive`. 127.0.0.1:11010; through the tunnels hive:10000. No authentication (any

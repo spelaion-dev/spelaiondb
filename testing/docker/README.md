@@ -22,6 +22,9 @@ host ──127.0.0.1:2221──► bastion1 ──(mid network)──► bastion
   (`SPELAION_TEST_CLICKHOUSE`, `SPELAION_TEST_TRINO`, `SPELAION_TEST_PRESTO`,
   `SPELAION_TEST_GIZMOSQL`; behind the
   bastions they are `clickhouse:8123`, `trino:8080`, `presto:8080` and `gizmosql:31337`).
+- GizmoSQL with its SQLite backend is on `127.0.0.1:31338` (`SPELAION_TEST_GIZMOSQL_SQLITE`, no
+  tunnel): that backend runs every statement twice, so SpelaionDB refuses it as it connects, and
+  `spelaion-core`'s `tests/flightsql.rs` shows why (SDB-473).
 - PgBouncer in transaction mode, in front of `postgres`, is on `127.0.0.1:16432`
   (`SPELAION_TEST_PGBOUNCER`, SDB-396): user and password `spelaion`, database `spelaion`. It
   keeps no prepared statements for its clients and hands each transaction to the server
