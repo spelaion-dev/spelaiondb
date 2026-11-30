@@ -161,7 +161,15 @@
   also needs a database with no link at all (`SYS.DBA_DB_LINKS`, read under a DBA's grant, at
   open and before each agent read), Oracle gets no `SET TRANSACTION READ ONLY`, and a read ends
   by the driver's transaction state, never by a `ROLLBACK`; nothing is on until its get-around
-  tests pass. Its tests:
+  tests pass. The core's own layers are built ahead of the barrier (SDB-475): `classify.rs`'s
+  read-only classifier has an Oracle arm (it refuses the packages, URI types and `@link` names
+  that reach outside the database, in any part of a name and however written, and `SELECT … FOR
+  UPDATE`), and `classify_session_setup` reads Oracle's `ALTER SESSION` from the tokens
+  (sqlparser does not parse it), allowing only read-only-safe parameters and refusing `ENABLE
+  COMMIT IN PROCEDURE`, `SET READ_ONLY`, `SET CONTAINER` and every `SET TRANSACTION`. These are a
+  clear message, not the guarantee (ADR-020): a view or a definer's-rights function still hides a
+  call or a link, as `tests/oracle.rs` shows; the barrier is the read-only user with no database
+  link, not these names. Its tests:
   `tests/oracle.rs` with
   `SPELAION_TEST_ORACLE=127.0.0.1:11521` (and `SPELAION_TEST_SSH` for TLS through the two
   bastions); `SPELAION_DEV_PLUGIN_ORACLE` in a development build.

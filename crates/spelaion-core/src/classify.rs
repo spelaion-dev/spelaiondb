@@ -15,7 +15,9 @@ use sqlparser::ast::{
     ContextModifier, Expr, ObjectName, Query, Set, SetExpr, SetSessionParamKind, Statement,
     TransactionAccessMode, TransactionMode, UnaryOperator, Value as SqlValue, Visit, Visitor,
 };
+use sqlparser::dialect::OracleDialect;
 use sqlparser::parser::Parser;
+use sqlparser::tokenizer::{Token, Tokenizer};
 
 use crate::guard::sql_dialect;
 
@@ -177,6 +179,13 @@ pub fn classify_session_setup(engine: &str, sql: &str) -> Result<(), String> {
     reject_mysql_executable_comments(engine, sql)?;
     reject_unicode_escapes(engine, sql)?;
     reject_client_command(engine, sql)?;
+    // sqlparser 0.63 does not parse Oracle's `ALTER SESSION`, so the allow list reads it from the
+    // tokens; everything else parses as usual.
+    if engine == "oracle"
+        && let Some(result) = oracle_alter_session(sql)
+    {
+        return result;
+    }
     let dialect = sql_dialect(engine);
     let statements = Parser::parse_sql(dialect.as_ref(), sql)
         .map_err(|e| format!("could not parse the statement: {e}"))?;
@@ -243,10 +252,15 @@ fn setup_statement(engine: &str, statement: &Statement) -> Result<(), String> {
             "postgres" | "mysql" | "mariadb" if session_scope(*context_modifier) => Ok(()),
             _ => Err(refused()),
         },
-        // Only the isolation level: never READ WRITE, nor another transaction's snapshot.
+        // Only the isolation level: never READ WRITE, nor another transaction's snapshot. Never
+        // on Oracle: `SET TRANSACTION READ ONLY` traps a read-only session in a snapshot it can
+        // never end, so later reads in it see stale data (ADR-092, point 3).
         Set::SetTransaction {
             modes, snapshot, ..
         } => {
+            if engine == "oracle" {
+                return Err(refused());
+            }
             let isolation_only = !modes.is_empty()
                 && modes
                     .iter()
@@ -476,6 +490,98 @@ fn setting_allowed(engine: &str, name: &ObjectName) -> bool {
         _ => return false,
     };
     !setting.is_empty() && setup_settings(engine).contains(&setting.as_str())
+}
+
+/// Oracle session parameters an `ALTER SESSION SET` may change in a read-only session setup:
+/// formats and language, the time zone and the current schema. None loosens read-only mode
+/// (never `READ_ONLY`), leaves the pluggable database (never `CONTAINER`) or changes how writes
+/// commit. Matched case-insensitively.
+const ORACLE_ALTER_SESSION_SETTINGS: &[&str] = &[
+    "nls_date_format",
+    "nls_timestamp_format",
+    "nls_timestamp_tz_format",
+    "nls_date_language",
+    "nls_numeric_characters",
+    "nls_language",
+    "nls_territory",
+    "nls_sort",
+    "nls_comp",
+    "nls_currency",
+    "nls_dual_currency",
+    "nls_iso_currency",
+    "nls_calendar",
+    "nls_length_semantics",
+    "time_zone",
+    "current_schema",
+];
+
+/// sqlparser 0.63 does not parse Oracle's `ALTER SESSION`, so the session-setup allow list reads
+/// it from the tokens instead. `None` when `sql` is not an `ALTER SESSION` statement, so the
+/// normal parse decides. Otherwise this owns the decision: only `ALTER SESSION SET <param> =
+/// <value>` of the parameters in [`ORACLE_ALTER_SESSION_SETTINGS`], each value a literal or a
+/// bare name, passes. Everything else is refused — `ENABLE COMMIT IN PROCEDURE`, `SET READ_ONLY
+/// = FALSE`, `SET CONTAINER`, an `UNSET`, a parameter off the list, or a value that is an
+/// expression. Comments, quoting and letter case are the tokenizer's to handle.
+fn oracle_alter_session(sql: &str) -> Option<Result<(), String>> {
+    let tokens = Tokenizer::new(&OracleDialect {}, sql).tokenize().ok()?;
+    let mut code: Vec<&Token> = tokens
+        .iter()
+        .filter(|token| !matches!(token, Token::Whitespace(_)))
+        .collect();
+    if code
+        .last()
+        .copied()
+        .is_some_and(|t| matches!(t, Token::SemiColon))
+    {
+        code.pop();
+    }
+    let word = |token: &Token| match token {
+        Token::Word(word) => Some(word.value.to_ascii_lowercase()),
+        _ => None,
+    };
+    let at = |i: usize| code.get(i).copied();
+    // Only own the statement when it begins `ALTER SESSION`.
+    if word(at(0)?)?.as_str() != "alter" || word(at(1)?)?.as_str() != "session" {
+        return None;
+    }
+    let refused = || {
+        Err(
+            "ALTER SESSION may only set read-only-safe session parameters here (formats, language, the time zone, the current schema): it cannot change how the session commits, its read-only mode or its container"
+                .to_string(),
+        )
+    };
+    // After `ALTER SESSION`, only `SET <param> = <value> [ <param> = <value> … ]`.
+    if at(2).and_then(word).as_deref() != Some("set") || at(3).is_none() {
+        return Some(refused());
+    }
+    let mut i = 3;
+    while i < code.len() {
+        let (Some(name), Some(eq), Some(value)) = (at(i), at(i + 1), at(i + 2)) else {
+            return Some(refused());
+        };
+        let Some(name) = word(name) else {
+            return Some(refused());
+        };
+        if !matches!(eq, Token::Eq)
+            || !ORACLE_ALTER_SESSION_SETTINGS.contains(&name.as_str())
+            || !alter_session_value(value)
+        {
+            return Some(refused());
+        }
+        i += 3;
+    }
+    Some(Ok(()))
+}
+
+/// A plain `ALTER SESSION SET` value: a string, a number or a bare name — nothing that runs.
+fn alter_session_value(token: &Token) -> bool {
+    matches!(
+        token,
+        Token::SingleQuotedString(_)
+            | Token::DoubleQuotedString(_)
+            | Token::Number(_, _)
+            | Token::Word(_)
+    )
 }
 
 /// A client command line (ADR-078) is never run for agents (point 10): `sql` is refused when the
@@ -751,15 +857,52 @@ fn outside_functions(engine: &str) -> &'static [&'static str] {
     }
 }
 
+/// Oracle package and type names refused wherever they appear in a name, not only as its last
+/// part, because a call is written `UTL_HTTP.request(…)` (the package is the part before the
+/// member) or `SYS.UTL_HTTP.request(…)` (with its schema). Matched case-insensitively against
+/// every part, so a quoted `"UTL_HTTP"` is caught too. Built-in packages that reach outside the
+/// database (the network, files, the host) or outlive the statement (pipes, alerts, locks,
+/// jobs), and the URI types whose constructors fetch a URL. ADR-020: a clear message, not the
+/// guarantee — a view or a definer's-rights function still hides them, and the barrier is the
+/// read-only user with no database link (ADR-092), not this list.
+fn outside_any_part(engine: &str) -> &'static [&'static str] {
+    match engine {
+        "oracle" => &[
+            "utl_http",
+            "utl_tcp",
+            "utl_smtp",
+            "utl_mail",
+            "utl_file",
+            "utl_inaddr",
+            "dbms_ldap",
+            "dbms_pipe",
+            "dbms_alert",
+            "dbms_lock",
+            "dbms_scheduler",
+            "dbms_job",
+            "httpuritype",
+            "dburitype",
+            "xdburitype",
+            "uritype",
+            "urifactory",
+        ],
+        _ => &[],
+    }
+}
+
 /// Why `statements` reach outside the database, if they do (see [`outside_functions`]). In
-/// SQL Server a four-part name (`server.database.schema.table`) goes to a linked server.
+/// SQL Server a four-part name (`server.database.schema.table`) goes to a linked server. On
+/// Oracle a name with `@` names a database link, and the packages and types of
+/// [`outside_any_part`] are refused in any part of a name.
 pub(crate) fn reaches_outside(engine: &str, statements: &[Statement]) -> Option<String> {
     let mut visitor = Outside {
         functions: outside_functions(engine),
         prefixes: outside_prefixes(engine),
         sql_text: sql_text_functions(engine),
         sql_text_prefixes: sql_text_prefixes(engine),
+        any_part: outside_any_part(engine),
         linked_servers: engine == "sqlserver",
+        links: engine == "oracle",
     };
     statements
         .iter()
@@ -774,17 +917,37 @@ struct Outside {
     prefixes: &'static [&'static str],
     sql_text: &'static [&'static str],
     sql_text_prefixes: &'static [&'static str],
+    any_part: &'static [&'static str],
     linked_servers: bool,
+    links: bool,
 }
 
 impl Outside {
     fn check(&self, name: &ObjectName) -> ControlFlow<String> {
-        let last = name
+        let parts: Vec<String> = name
             .0
-            .last()
-            .and_then(|part| part.as_ident())
-            .map(|ident| ident.value.to_ascii_lowercase());
-        let Some(last) = last else {
+            .iter()
+            .filter_map(|part| part.as_ident())
+            .map(|ident| ident.value.to_ascii_lowercase())
+            .collect();
+        // Oracle: any part with `@` names a database link.
+        if self.links
+            && let Some(part) = parts.iter().find(|part| part.contains('@'))
+        {
+            return ControlFlow::Break(format!(
+                "{part} names a database link (a name with @), which runs on another database"
+            ));
+        }
+        // Names refused wherever they appear (Oracle packages and URI types).
+        if let Some(part) = parts
+            .iter()
+            .find(|part| self.any_part.contains(&part.as_str()))
+        {
+            return ControlFlow::Break(format!(
+                "{part} reaches outside the database (files, other servers, the session or the server)"
+            ));
+        }
+        let Some(last) = parts.last() else {
             return ControlFlow::Continue(());
         };
         let named = |names: &[&str], prefixes: &[&str]| {
@@ -798,6 +961,25 @@ impl Outside {
         if named(self.functions, self.prefixes) {
             return ControlFlow::Break(format!(
                 "{last}() reaches outside the database (files, other servers, the session or the server)"
+            ));
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// A single identifier standing on its own (not part of an [`ObjectName`]): a bare column-like
+    /// reference, or the root of a field access. Oracle writes `UTL_HTTP.request(…).x` with the
+    /// package as this root and only `request` as the inner function's name, so the package name is
+    /// caught here; and an identifier with `@` names a database link.
+    fn check_ident(&self, value: &str) -> ControlFlow<String> {
+        let lower = value.to_ascii_lowercase();
+        if self.links && lower.contains('@') {
+            return ControlFlow::Break(format!(
+                "{lower} names a database link (a name with @), which runs on another database"
+            ));
+        }
+        if self.any_part.contains(&lower.as_str()) {
+            return ControlFlow::Break(format!(
+                "{lower} reaches outside the database (files, other servers, the session or the server)"
             ));
         }
         ControlFlow::Continue(())
@@ -820,6 +1002,15 @@ impl Visitor for Outside {
     fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<String> {
         match expr {
             Expr::Function(function) => self.check(&function.name),
+            // A bare package root (`UTL_HTTP.request(…).x`), a sequence over a link
+            // (`seq@link.nextval`) or a bare linked name.
+            Expr::Identifier(ident) => self.check_ident(&ident.value),
+            Expr::CompoundIdentifier(idents) => {
+                for ident in idents {
+                    self.check_ident(&ident.value)?;
+                }
+                ControlFlow::Continue(())
+            }
             _ => ControlFlow::Continue(()),
         }
     }
@@ -1932,6 +2123,147 @@ mod tests {
             assert!(
                 classify_read_only_connection("clickhouse", sql).is_err(),
                 "{sql}"
+            );
+        }
+    }
+
+    fn ora(sql: &str) -> Result<ReadKind, String> {
+        classify_read_only("oracle", sql)
+    }
+
+    #[test]
+    fn oracle_plain_reads_are_allowed() {
+        for sql in [
+            "select 1 from dual",
+            "SELECT * FROM scott.emp WHERE deptno = 10 ORDER BY ename",
+            "select sysdate from dual",
+            "with r as (select 1 as n from dual) select n from r",
+            "select seq.nextval from dual",
+            "select count(*) from \"My Table\"",
+        ] {
+            assert!(ora(sql).is_ok(), "{sql}: {:?}", ora(sql));
+        }
+    }
+
+    #[test]
+    fn oracle_names_that_reach_outside_are_refused_however_written() {
+        for sql in [
+            // Packages, by schema, quoting, case, as a function and in TABLE(…).
+            "select utl_http.request('http://x') from dual",
+            "select UTL_HTTP.REQUEST('http://x') from dual",
+            "select sys.utl_http.request('http://x') from dual",
+            "select \"UTL_HTTP\".request('http://x') from dual",
+            "select utl_tcp.open_connection('x', 80).remote_host from dual",
+            "select utl_smtp.open_connection('x', 25).remote_host from dual",
+            "select utl_mail.send('a', 'b', 'c', 'd', 'e') from dual",
+            "select utl_file.fopen('D', 'f', 'r').id from dual",
+            "select utl_inaddr.get_host_address('x') from dual",
+            "select dbms_ldap.init('x', 389) from dual",
+            "select dbms_pipe.receive_message('p') from dual",
+            "select dbms_alert.register('a') from dual",
+            "select dbms_lock.request(1) from dual",
+            "select dbms_scheduler.get_attribute('j', 'state') from dual",
+            "select dbms_job.user_export(1, 'x') from dual",
+            "select * from table(utl_http.get_response_headers(1))",
+            // The URI types, whose constructors fetch a URL.
+            "select httpuritype('http://x').getclob() from dual",
+            "select sys.httpuritype('http://x').getclob() from dual",
+            "select dburitype('/X/Y').getclob() from dual",
+            "select xdburitype('/public/x').getblob() from dual",
+            // Hidden in a filter, a CASE, a subquery and a CTE.
+            "select a from t where b = utl_inaddr.get_host_address('x')",
+            "select case when 1 = 1 then utl_http.request('http://x') end from dual",
+            "select (select utl_http.request('http://x') from dual) from dual",
+            "with x as (select utl_http.request('http://x') as v from dual) select v from x",
+        ] {
+            let result = ora(sql);
+            assert!(result.is_err(), "should refuse: {sql}");
+            assert!(
+                result.unwrap_err().contains("reaches outside"),
+                "clear message for {sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn oracle_database_links_are_never_a_read() {
+        // On a table, a function and a sequence, with and without a schema.
+        for sql in [
+            "select * from scott.emp@mylink",
+            "select * from emp@mylink",
+            "select ename from scott.emp@mylink where deptno = 10",
+            "select my_pkg.my_func@mylink(1) from dual",
+            "select my_func@mylink(1) from dual",
+            "select my_seq@mylink.nextval from dual",
+            "select scott.my_seq@mylink.nextval from dual",
+        ] {
+            let result = ora(sql);
+            assert!(result.is_err(), "should refuse a link: {sql}");
+            assert!(
+                result.as_ref().unwrap_err().contains("database link")
+                    || result.unwrap_err().contains("parse"),
+                "a link is refused: {sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn oracle_for_update_locks_rows() {
+        assert!(ora("select * from emp for update").is_err());
+        assert!(ora("select * from emp for update nowait").is_err());
+    }
+
+    #[test]
+    fn oracle_session_setup_allows_safe_alter_session_and_reads() {
+        for sql in [
+            "ALTER SESSION SET NLS_DATE_FORMAT = 'YYYY-MM-DD'",
+            "alter session set nls_timestamp_format='YYYY-MM-DD HH24:MI:SS'",
+            "ALTER SESSION SET NLS_LANGUAGE = AMERICAN",
+            "ALTER SESSION SET NLS_NUMERIC_CHARACTERS = '.,'",
+            "ALTER SESSION SET TIME_ZONE = '-05:00'",
+            "ALTER SESSION SET CURRENT_SCHEMA = app",
+            "ALTER SESSION SET NLS_DATE_FORMAT = 'X' NLS_LANGUAGE = AMERICAN",
+            "ALTER /* c */ SESSION SET NLS_SORT = 'BINARY_CI'",
+            "alter session set nls_date_format = 'X';",
+            "select 1 from dual",
+            "select sysdate from dual",
+        ] {
+            assert_eq!(
+                classify_session_setup("oracle", sql),
+                Ok(()),
+                "{sql}: {:?}",
+                classify_session_setup("oracle", sql)
+            );
+        }
+    }
+
+    #[test]
+    fn oracle_session_setup_refuses_what_loosens_the_barrier() {
+        for sql in [
+            // Commit behaviour, read-only mode and the container are never set here.
+            "ALTER SESSION ENABLE COMMIT IN PROCEDURE",
+            "ALTER SESSION DISABLE COMMIT IN PROCEDURE",
+            "ALTER SESSION SET READ_ONLY = FALSE",
+            "ALTER SESSION SET READ_ONLY = TRUE",
+            "ALTER SESSION SET CONTAINER = PDB1",
+            // A parameter off the allow list, an expression value, an UNSET.
+            "ALTER SESSION SET OPTIMIZER_MODE = ALL_ROWS",
+            "ALTER SESSION SET NLS_DATE_FORMAT = (select 1 from dual)",
+            "ALTER SESSION UNSET NLS_DATE_FORMAT",
+            "ALTER SESSION SET",
+            // No SET TRANSACTION on Oracle, in any form (ADR-092, point 3).
+            "SET TRANSACTION READ ONLY",
+            "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE",
+            "SET TRANSACTION READ WRITE",
+            // Writes, and a write riding behind a setting.
+            "delete from t",
+            "insert into t values (1)",
+            "ALTER SESSION SET NLS_DATE_FORMAT = 'X'; drop table t",
+            "begin null; end;",
+        ] {
+            assert!(
+                classify_session_setup("oracle", sql).is_err(),
+                "should refuse: {sql}"
             );
         }
     }
