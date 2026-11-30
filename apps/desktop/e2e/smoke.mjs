@@ -766,6 +766,7 @@ try {
     ["spelaiondb-plugin-databend", "Databend"],
     ["spelaiondb-plugin-spanner", "Google Cloud Spanner"],
     ["spelaiondb-plugin-hive", "Apache Hive, Apache Impala, Apache Kyuubi, Spark SQL (Thrift server)"],
+    ["spelaiondb-plugin-jdbc", "H2 (through JDBC), HSQLDB (through JDBC)"],
   ]) {
     const row = pluginList.locator(`[data-plugin="${plugin}"]`);
     await row.getByText(engines, { exact: true }).waitFor();
@@ -9397,6 +9398,47 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
       const toggle = page.getByRole("button", { name: `Expand or collapse ${connectionName}`, exact: true });
       if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
     }
+  }
+
+  step("H2 through the JDBC bridge (ADR-059): a new database file, the form's note, a table written and read, a stored file function refused (ADR-093)");
+  {
+    // The bridge runs in this machine's Java runtime (17 or later), as a user's would.
+    await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+    wizard = page.locator(".modal.wizard");
+    await wizard.locator(".engine-card", { hasText: "H2 (through JDBC)" }).click();
+    await wizard.getByText(/^Opened through SpelaionDB's JDBC bridge, which needs Java 17 or later/).waitFor();
+    const h2Db = join(userDir, "inventory.mv.db");
+    await page.evaluate((target) => (window.__spelaionSavePath = target), h2Db);
+    await wizard.getByRole("button", { name: "New database…" }).click();
+    const h2File = wizard.getByLabel("File", { exact: true });
+    for (let i = 0; i < 100 && (await h2File.inputValue()) !== h2Db; i++) await page.waitForTimeout(100);
+    assert.equal(await h2File.inputValue(), h2Db);
+    assert.ok(existsSync(h2Db), "the bridge made the H2 file");
+    // `inventory.mv.db` is the database `inventory`.
+    assert.equal(await wizard.getByLabel("Name", { exact: true }).inputValue(), "inventory");
+    await page.evaluate(() => delete window.__spelaionSavePath);
+    await wizard.getByRole("tab", { name: "Options" }).click();
+    await wizard.getByText(/^Read-only mode and agents are not available for this engine yet/).waitFor();
+    await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+    await wizard.getByRole("button", { name: "Test connection" }).click();
+    await wizard.locator(".test-result", { hasText: /Connected · H2 2\./ }).waitFor({ timeout: 60_000 });
+    await wizard.getByRole("button", { name: "Save", exact: true }).click();
+    await wizard.waitFor({ state: "detached" });
+    await page.locator(".connection-row", { hasText: "inventory" }).waitFor();
+    assert.match(readFileSync(join(userDir, "connections", "inventory.toml"), "utf8"), /engine = "h2"/);
+    const h2Panel = await newQuery(
+      "inventory",
+      "create table parts (id int primary key, name varchar(40), price decimal(8, 2));\ninsert into parts values (1, 'Bolt; M6', 0.25), (2, 'Nut', 0.10);\nselect * from parts order by id;",
+    );
+    await run(h2Panel);
+    await h2Panel.locator(".statusline", { hasText: "2 rows" }).waitFor({ timeout: 60_000 });
+    // The `;` inside the string stayed in it: the core split the script with H2's rules.
+    await h2Panel.getByText("Bolt; M6", { exact: true }).waitFor();
+    await shot("12a4-h2-jdbc");
+    // H2's own file functions are refused, typed as here or stored in a view (ADR-093).
+    await replaceQuery(h2Panel, "select file_read('" + h2Db.replaceAll("\\", "/") + "') as bytes;");
+    await run(h2Panel);
+    await h2Panel.getByText(/SpelaionDB's JDBC bridge reads and writes no file/).first().waitFor({ timeout: 30_000 });
   }
 
   step("grid look: booleans as checkboxes and NULL drawn empty, from Settings");

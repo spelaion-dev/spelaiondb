@@ -274,8 +274,10 @@
 - **H2 and HSQLDB are files opened through the JDBC bridge** (ADR-059, SDB-317):
   `spelaion-dev/spelaiondb-plugin-jdbc`, one plugin for both (engines `h2` and `hsqldb`), a
   native launcher that checks the bridge's jar and starts the user's Java runtime (17 or later)
-  on it. **Not pinned in `plugins.toml` yet**: until it is, no build has their driver and the
-  picker lists them as planned (`catalog.rs`). What the core has of them: `Engine::H2` and
+  on it, pinned in `plugins.toml` (0.1.0). The picker's cards are `catalog.rs`'s; the form
+  says what the bridge needs (`AddConnection.tsx`'s `JDBC_BRIDGED`, `fields.jdbcHint`), and the
+  Windows smoke has a step that makes an H2 file through it (it needs a Java runtime). What
+  the core has of them: `Engine::H2` and
   `Engine::Hsqldb` (`is_file`: `database` is the file's path, no host, tunnel or login in the
   form), standard SQL under each name (`spelaion-dialect`, ADR-079), and **`jdbc.rs`, which
   builds every JDBC URL**: the engine's `file:` prefix and the file's absolute path without its
@@ -285,7 +287,9 @@
   in as the engine's administrator (`sa`, `SA`). Any change to `jdbc.rs` needs a test that tries
   to get around it. **No read-only mode and no agents** (`has_read_barrier`): no dialect of ours
   and no barrier tested. What the bridge turns off inside a file (Java functions and triggers,
-  H2's source code and linked tables) is the plugin's, with its own adversarial tests there. Its
+  H2's source code and linked tables, H2's file and network functions and HSQLDB's paths outside
+  the database's folder, ADR-093) is the plugin's, with its own adversarial tests there. Its
   tests here: `spelaion-core`'s `tests/jdbc_bridge.rs` and `spelaion-config`'s
   `tests/jdbc_bridge.rs`, with `SPELAION_DEV_PLUGIN_H2` and `SPELAION_DEV_PLUGIN_HSQLDB` pointing at
-  a build of the plugin (and a Java runtime); without them the core's are skipped.
+  a build of the plugin, or the pinned build fetched (and a Java runtime); without the plugin the
+  core's are skipped.
