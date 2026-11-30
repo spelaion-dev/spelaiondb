@@ -9432,8 +9432,13 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     );
     await run(h2Panel);
     await h2Panel.locator(".statusline", { hasText: "2 rows" }).waitFor({ timeout: 60_000 });
-    // The `;` inside the string stayed in it: the core split the script with H2's rules.
-    await h2Panel.getByText("Bolt; M6", { exact: true }).waitFor();
+    // The `;` inside the string stayed in it: the core split the script with H2's rules. The
+    // grid draws its cells; the active one is read through its accessible name.
+    const h2Grid = h2Panel.getByRole("grid");
+    await h2Grid.focus();
+    await h2Grid.getByRole("gridcell", { name: /^Row 1, ID \(.*\): 1$/ }).waitFor();
+    await page.keyboard.press("ArrowRight");
+    await h2Grid.getByRole("gridcell", { name: /^Row 1, NAME \(.*\): Bolt; M6$/ }).waitFor();
     await shot("12a4-h2-jdbc");
     // H2's own file functions are refused, typed as here or stored in a view (ADR-093).
     await replaceQuery(h2Panel, "select file_read('" + h2Db.replaceAll("\\", "/") + "') as bytes;");
