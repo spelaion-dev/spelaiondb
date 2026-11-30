@@ -39,6 +39,7 @@ mod er_diagram;
 mod export_formats;
 mod export_stream;
 mod file_folder;
+mod firebird;
 mod flightsql;
 mod generated_sql;
 mod geometry;

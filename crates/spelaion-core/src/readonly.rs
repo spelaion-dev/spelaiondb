@@ -21,6 +21,10 @@
 //!      replaced by a new one, which would not have it.
 //!    - Trino and Presto: `START TRANSACTION READ ONLY`, which the server enforces for every
 //!      catalog (`READ_ONLY_VIOLATION`), always rolled back.
+//!    - Firebird: `SET TRANSACTION READ ONLY`, read back from `MON$TRANSACTIONS` before the
+//!      statement runs ([`Session::firebird_read_only`]), always rolled back. The server
+//!      refuses every write in it, also in a procedure and an autonomous transaction; a
+//!      sequence still moves on, which the classifier refuses (`GEN_ID`, `NEXT VALUE FOR`).
 //! 3. Limits: maximum time and maximum number of rows.
 //!
 //! None of them replaces a read-only database user, which is the only real guarantee
@@ -96,6 +100,13 @@ pub(crate) enum ClickhouseReadOnly {
     NoSettings,
 }
 
+/// Firebird's read barrier: a read-only transaction (SDB-319).
+pub(crate) const FIREBIRD_READ_ONLY: &str = "SET TRANSACTION READ ONLY";
+
+/// Whether the session's transaction is read-only, as Firebird says: `1` when it is.
+const FIREBIRD_READ_ONLY_NOW: &str =
+    "SELECT MON$READ_ONLY FROM MON$TRANSACTIONS WHERE MON$TRANSACTION_ID = CURRENT_TRANSACTION";
+
 /// Name of the server-side cursor used in PostgreSQL.
 const CURSOR: &str = "spelaion_readonly";
 
@@ -166,6 +177,14 @@ impl Session {
                     self.rolled_back("start transaction read only", sql, limits)
                         .await
                 }
+                "firebird" => {
+                    self.firebird_read_only().await?;
+                    let result = self.collect(sql, limits.max_rows).await;
+                    let rollback = self.drain(self.rollback_statement()).await;
+                    let result = result?;
+                    rollback?;
+                    Ok(result)
+                }
                 other => Err(ReadError::Unsupported(other.into())),
             }
         };
@@ -234,6 +253,33 @@ impl Session {
         let result = result?;
         rollback?;
         Ok(result)
+    }
+
+    /// Firebird's read barrier (SDB-319): starts a read-only transaction and reads back from
+    /// the server that it is one before anything else runs in it. A server that made it
+    /// writable gets it rolled back and the read refused: nothing is sent.
+    pub(crate) async fn firebird_read_only(&self) -> Result<(), DriverError> {
+        let connection = self.connection();
+        let mut events = connection
+            .execute(FIREBIRD_READ_ONLY, &ExecOptions::default())
+            .await?;
+        while let Some(event) = events.next().await {
+            event?;
+        }
+        let read_only = match self.collect(FIREBIRD_READ_ONLY_NOW, 1).await {
+            Ok((_, rows, _)) => matches!(
+                rows.first().and_then(|row| row.first()),
+                Some(Value::Int(1))
+            ),
+            Err(_) => false,
+        };
+        if !read_only {
+            let _ = self.drain(self.rollback_statement()).await;
+            return Err(DriverError::Other(
+                "the server did not make the transaction read-only: nothing was run".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Runs `sql` inside the transaction `begin` opens, and always rolls it back.

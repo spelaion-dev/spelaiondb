@@ -368,12 +368,16 @@ pub enum Engine {
     /// SpelaionDB (ADR-041, point 5; ADR-055, point 5): the connection's `external_engine`
     /// names which. It has no read-only mode and agents never see it.
     External,
+    /// Firebird 3 to 5, served by its plugin over Firebird's wire protocol (SDB-319). Its read
+    /// barrier is a read-only transaction, read back from `MON$TRANSACTIONS`. A running
+    /// statement cannot be cancelled yet.
+    Firebird,
 }
 
 impl Engine {
     /// Every engine, in declaration order. `tests/engine_names.rs` checks it against a match
     /// with no `_`, so a new engine fails there until it is listed here.
-    pub const ALL: [Engine; 32] = [
+    pub const ALL: [Engine; 33] = [
         Engine::Postgres,
         Engine::Sqlite,
         Engine::Mysql,
@@ -406,6 +410,7 @@ impl Engine {
         Engine::H2,
         Engine::Hsqldb,
         Engine::External,
+        Engine::Firebird,
     ];
 
     /// The engine a connection file names (`as_str`'s text). Read through the same names the
@@ -451,6 +456,7 @@ impl Engine {
             Engine::H2 => "h2",
             Engine::Hsqldb => "hsqldb",
             Engine::External => "external",
+            Engine::Firebird => "firebird",
         }
     }
 
@@ -489,6 +495,7 @@ impl Engine {
             Engine::H2 => "H2",
             Engine::Hsqldb => "HSQLDB",
             Engine::External => "External engine (not part of SpelaionDB)",
+            Engine::Firebird => "Firebird",
         }
     }
 
@@ -518,7 +525,8 @@ impl Engine {
             | Engine::Spanner
             | Engine::H2
             | Engine::Hsqldb
-            | Engine::External => true,
+            | Engine::External
+            | Engine::Firebird => true,
             Engine::Mongodb
             | Engine::Redis
             | Engine::Cassandra
@@ -571,7 +579,8 @@ impl Engine {
             | Engine::Meilisearch
             | Engine::H2
             | Engine::Hsqldb
-            | Engine::External => false,
+            | Engine::External
+            | Engine::Firebird => false,
         }
     }
 
@@ -589,7 +598,9 @@ impl Engine {
             | Engine::Sqlserver
             | Engine::Clickhouse
             | Engine::Trino
-            | Engine::Presto => true,
+            | Engine::Presto
+            // A read-only transaction, read back from `MON$TRANSACTIONS` (SDB-319).
+            | Engine::Firebird => true,
             Engine::Mongodb
             | Engine::Oracle
             | Engine::Libsql
@@ -648,7 +659,8 @@ impl Engine {
             | Engine::Spark
             | Engine::Kyuubi
             | Engine::Impala
-            | Engine::External => false,
+            | Engine::External
+            | Engine::Firebird => false,
         }
     }
 
@@ -688,6 +700,7 @@ impl Engine {
             Engine::Meilisearch => Some(7700),
             // The plugin's own engine: the connection says its port.
             Engine::External => None,
+            Engine::Firebird => Some(3050),
         }
     }
 }
@@ -838,6 +851,7 @@ impl IsolationLevel {
             | Engine::Trino
             | Engine::Presto
             | Engine::Oracle
+            | Engine::Firebird
             | Engine::Libsql
             | Engine::Flightsql
             | Engine::Dremio
@@ -874,6 +888,7 @@ impl Engine {
             | Engine::Trino
             | Engine::Presto
             | Engine::Oracle
+            | Engine::Firebird
             | Engine::Libsql
             | Engine::Cassandra
             | Engine::Tdengine

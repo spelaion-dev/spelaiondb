@@ -796,6 +796,9 @@ fn outside_functions(engine: &str) -> &'static [&'static str] {
             "sys_eval",
         ],
         "sqlserver" => &["openrowset", "opendatasource", "openquery"],
+        // A read-only transaction still moves a sequence on (`GEN_ID`; `NEXT VALUE FOR` does not
+        // parse, so it is refused too) and sets the session's context variables (SDB-319).
+        "firebird" => &["gen_id", "rdb$set_context"],
         // The engine is the main barrier (`enable_external_access = false`); these are refused
         // before reaching it, with a clearer message.
         "duckdb" => &[
@@ -2097,6 +2100,30 @@ mod tests {
             "call system.runtime.kill_query(query_id => 'x')",
         ] {
             assert!(trino(sql).is_err(), "{sql}");
+        }
+    }
+
+    /// Firebird (SDB-319): its read-only transaction still moves a sequence on and sets the
+    /// session's context variables, so agents never get those; blocks and procedures are never
+    /// reads.
+    #[test]
+    fn firebird_reads_that_still_write_are_refused() {
+        let fb = |sql: &str| classify_read_only("firebird", sql);
+        assert!(fb("SELECT * FROM RDB$DATABASE").is_ok());
+        assert!(fb("SELECT RDB$GET_CONTEXT('SYSTEM', 'ENGINE_VERSION') FROM RDB$DATABASE").is_ok());
+        assert!(fb("SELECT ID FROM T ORDER BY ID OFFSET 0 ROWS FETCH NEXT 10 ROWS ONLY").is_ok());
+        for sql in [
+            "SELECT GEN_ID(S, 1) FROM RDB$DATABASE",
+            "SELECT gen_id(s, 0) FROM rdb$database",
+            "SELECT NEXT VALUE FOR S FROM RDB$DATABASE",
+            "SELECT * FROM T WHERE ID = NEXT VALUE FOR S",
+            "SELECT RDB$SET_CONTEXT('USER_SESSION', 'K', 'V') FROM RDB$DATABASE",
+            "EXECUTE BLOCK RETURNS (N INTEGER) AS BEGIN N = GEN_ID(S, 1); SUSPEND; END",
+            "EXECUTE PROCEDURE P",
+            "SET TRANSACTION READ WRITE",
+            "INSERT INTO T VALUES (1)",
+        ] {
+            assert!(fb(sql).is_err(), "{sql}");
         }
     }
 

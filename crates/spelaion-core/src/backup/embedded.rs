@@ -76,6 +76,7 @@ pub fn embedded_dump_path(
         | Engine::Trino
         | Engine::Presto
         | Engine::Oracle
+        | Engine::Firebird
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
@@ -209,6 +210,7 @@ pub async fn embedded_dump(
         | Engine::Trino
         | Engine::Presto
         | Engine::Oracle
+        | Engine::Firebird
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine

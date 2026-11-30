@@ -486,6 +486,13 @@ pub(crate) async fn read_only_confirmed(connection: &dyn Connection, dialect: &s
             };
             row.is_some_and(|row| row.first().is_some_and(|v| v == "1"))
         }
+        // The plugin starts every transaction of a read-only connection read-only (SDB-319).
+        "firebird" => first_row(
+            connection,
+            "SELECT MON$READ_ONLY FROM MON$TRANSACTIONS WHERE MON$TRANSACTION_ID = CURRENT_TRANSACTION",
+        )
+        .await
+        .is_some_and(|row| row.first().is_some_and(|v| v == "1")),
         _ => true,
     }
 }

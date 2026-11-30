@@ -150,6 +150,7 @@ impl ExplainPolicy {
                 | Engine::Trino
                 | Engine::Presto
                 | Engine::Oracle
+                | Engine::Firebird
                 | Engine::Libsql
                 | Engine::Cassandra
                 | Engine::Tdengine

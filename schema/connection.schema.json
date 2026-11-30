@@ -300,6 +300,11 @@
           "description": "An engine served by a plugin the user added themselves, which is not part of\nSpelaionDB (ADR-041, point 5; ADR-055, point 5): the connection's `external_engine`\nnames which. It has no read-only mode and agents never see it.",
           "type": "string",
           "const": "external"
+        },
+        {
+          "description": "Firebird 3 to 5, served by its plugin over Firebird's wire protocol (SDB-319). Its read\nbarrier is a read-only transaction, read back from `MON$TRANSACTIONS`. A running\nstatement cannot be cancelled yet.",
+          "type": "string",
+          "const": "firebird"
         }
       ]
     },

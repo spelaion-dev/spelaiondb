@@ -40,6 +40,7 @@ fn shape(engine: Engine) -> Option<(&'static str, &'static [&'static str])> {
         | Engine::Trino
         | Engine::Presto
         | Engine::Oracle
+        | Engine::Firebird
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
@@ -78,6 +79,7 @@ pub fn default_user(engine: Engine) -> Option<&'static str> {
         | Engine::Trino
         | Engine::Presto
         | Engine::Oracle
+        | Engine::Firebird
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine

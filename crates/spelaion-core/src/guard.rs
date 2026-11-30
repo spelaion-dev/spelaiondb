@@ -382,6 +382,11 @@ pub(crate) fn destructive(engine: &str, sql: &str) -> Option<Risk> {
     {
         return Some(risk);
     }
+    // Defining a Firebird procedure, function, trigger or package runs nothing, whatever its
+    // body holds (sqlparser reads some of them, body and all). An `EXECUTE BLOCK` runs it.
+    if engine == "firebird" && first != "execute" && spelaion_dialect::firebird::is_psql(sql, 0) {
+        return None;
+    }
     let parser = sql_dialect(engine);
     let Ok(statements) = Parser::parse_sql(parser.as_ref(), sql_for_parser) else {
         let by_first_word = match first.as_str() {
@@ -392,6 +397,7 @@ pub(crate) fn destructive(engine: &str, sql: &str) -> Option<Risk> {
         return match engine {
             "sqlserver" => by_first_word.or_else(|| tsql_unparsed_risk(sql)),
             "oracle" => by_first_word.or_else(|| oracle_unparsed_risk(sql)),
+            "firebird" => by_first_word.or_else(|| firebird_unparsed_risk(sql)),
             _ => by_first_word,
         };
     };
@@ -461,6 +467,27 @@ fn oracle_unparsed_risk(sql: &str) -> Option<Risk> {
         .windows(2)
         .any(|w| w[0] == "execute" && w[1] == "immediate")
         || words.iter().any(|w| w == "dbms_sql");
+    risky_words(&tokens).or(dynamic.then_some(Risk::UncheckedWrite))
+}
+
+/// The risk of a Firebird statement sqlparser cannot read, which is how PSQL reads (SDB-319).
+/// Defining a procedure, function, trigger or package runs nothing: it asks nothing. An
+/// `EXECUTE BLOCK` runs what it holds: a `DROP`, `TRUNCATE`, `DELETE` or `UPDATE` word in it
+/// asks (its `WHERE` could not be checked), and so does `EXECUTE STATEMENT`, whose statement is
+/// a string the guard cannot read. A block the tokenizer cannot read either asks too.
+fn firebird_unparsed_risk(sql: &str) -> Option<Risk> {
+    let lexical = Lexical::of("firebird", sql);
+    if lexical.first_word() != "execute" || !spelaion_dialect::firebird::is_psql(sql, 0) {
+        return None;
+    }
+    let uncommented = lexical.without_comments();
+    let Ok(tokens) = Tokenizer::new(&GenericDialect {}, uncommented.as_ref()).tokenize() else {
+        return Some(Risk::UncheckedWrite);
+    };
+    let words: Vec<String> = tokens.iter().filter_map(plain_word).collect();
+    let dynamic = words
+        .windows(2)
+        .any(|w| w[0] == "execute" && w[1] == "statement");
     risky_words(&tokens).or(dynamic.then_some(Risk::UncheckedWrite))
 }
 
@@ -1566,6 +1593,44 @@ mod tests {
         // Defining a unit runs nothing.
         assert_eq!(
             ora("create or replace procedure p as begin delete from t; end;"),
+            None
+        );
+    }
+
+    /// Firebird (SDB-319): what sqlparser reads is checked as for every engine; an `EXECUTE
+    /// BLOCK` asks when it holds a risky word or `EXECUTE STATEMENT`, and defining a module
+    /// asks nothing, since nothing runs then.
+    #[test]
+    fn firebird_blocks_ask_for_what_they_run() {
+        let fb = |sql: &str| destructive("firebird", sql);
+        assert_eq!(fb("DELETE FROM T"), Some(Risk::DeleteAll));
+        assert_eq!(fb("UPDATE T SET A = 1"), Some(Risk::UpdateAll));
+        assert_eq!(fb("DROP TABLE T"), Some(Risk::Drop));
+        assert_eq!(fb("DELETE FROM T WHERE ID = 1"), None);
+        assert_eq!(fb("SELECT * FROM RDB$DATABASE"), None);
+        assert_eq!(
+            fb("EXECUTE BLOCK AS BEGIN DELETE FROM T; END"),
+            Some(Risk::UncheckedWrite),
+            "a DELETE in a block"
+        );
+        assert_eq!(
+            fb("EXECUTE BLOCK AS BEGIN EXECUTE STATEMENT 'DR' || 'OP TABLE T'; END"),
+            Some(Risk::UncheckedWrite),
+            "dynamic SQL cannot be read"
+        );
+        assert_eq!(
+            fb("EXECUTE BLOCK RETURNS (N INTEGER) AS BEGIN N = 1; SUSPEND; END"),
+            None
+        );
+        // A comment saying DELETE runs nothing.
+        assert_eq!(fb("EXECUTE BLOCK AS BEGIN /* delete from t */ END"), None);
+        // Defining a module runs nothing.
+        assert_eq!(
+            fb("CREATE OR ALTER PROCEDURE P AS BEGIN DELETE FROM T; END"),
+            None
+        );
+        assert_eq!(
+            fb("RECREATE TRIGGER TR FOR T BEFORE INSERT AS BEGIN DELETE FROM U; END"),
             None
         );
     }

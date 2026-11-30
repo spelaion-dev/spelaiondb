@@ -176,6 +176,8 @@ fn source(
     Ok(match limit {
         None => plain,
         Some(n) if dialect.name() == "sqlserver" => format!("SELECT TOP ({n}) {column}{from}"),
+        // Firebird has no LIMIT (SDB-319).
+        Some(n) if dialect.name() == "firebird" => format!("{plain}\nFETCH FIRST {n} ROWS ONLY"),
         Some(n) => format!("{plain}\nLIMIT {n}"),
     })
 }

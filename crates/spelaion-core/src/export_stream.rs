@@ -749,6 +749,8 @@ fn barrier(session: &Session) -> Result<(&'static str, Option<&'static str>), Ex
         // session ([`enter`] sets it only where it is not set already).
         "clickhouse" => (crate::readonly::CLICKHOUSE_READ_ONLY, None),
         "trino" => ("start transaction read only", Some("rollback")),
+        // Read back before the export reads (SDB-319, [`enter`]).
+        "firebird" => (crate::readonly::FIREBIRD_READ_ONLY, Some("rollback")),
         other => {
             return Err(ExportError::Invalid(format!(
                 "streaming exports are not available for {other}"
@@ -762,6 +764,8 @@ fn barrier(session: &Session) -> Result<(&'static str, Option<&'static str>), Ex
 async fn enter(session: &Session, begin: &str) -> Result<(), DriverError> {
     if begin == crate::readonly::CLICKHOUSE_READ_ONLY {
         session.clickhouse_read_only().await.map(|_| ())
+    } else if begin == crate::readonly::FIREBIRD_READ_ONLY {
+        session.firebird_read_only().await
     } else {
         drain(session, begin).await
     }
