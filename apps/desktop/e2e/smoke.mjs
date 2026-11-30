@@ -9997,6 +9997,36 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await collectionPanel.locator(".statusline", { hasText: "1 row" }).waitFor();
   await shot("12a5-mongodb");
 
+  step("Oracle: the safety note says what the DBA sets, and the connection test checks the read barrier (ADR-092, SDB-477)");
+  await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+  wizard = page.locator(".modal.wizard");
+  await wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^Oracle$/ }) }).click();
+  await wizard.getByLabel("Name", { exact: true }).fill("Oracle read-only (Docker)");
+  await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+  await wizard.getByLabel("Port", { exact: true }).fill("11521");
+  await wizard.getByLabel("Service name", { exact: true }).fill("FREEPDB1");
+  // First the writable user: the barrier's step fails, after the login, and names why.
+  await wizard.getByLabel("User", { exact: true }).fill("spelaion");
+  await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+  await wizard.getByLabel("Password", { exact: true }).fill("spelaion");
+  await wizard.getByRole("tab", { name: "Options" }).click();
+  await wizard.getByText(/^Read-only mode and agents rest on this database, not on SpelaionDB/).waitFor();
+  await wizard.getByRole("checkbox", { name: "Read-only", exact: true }).check();
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.locator(".test-result", { hasText: /Failed at step \d+: User not read-only/ }).waitFor({ timeout: 60_000 });
+  const oracleLog = wizard.locator(".test-log");
+  await oracleLog.locator(".step.failed", { hasText: "Check that the database keeps this user read-only" }).waitFor();
+  await oracleLog.locator(".step.failed", { hasText: "ALTER USER <user> READ ONLY" }).waitFor();
+  await shot("12a5b-oracle-barrier-writable");
+  // Then the read-only user of testing/docker: every step passes, the barrier's too.
+  await wizard.getByRole("tab", { name: "Main" }).click();
+  await wizard.getByLabel("User", { exact: true }).fill("spelaion_ro");
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.locator(".test-result", { hasText: /Connected/ }).waitFor({ timeout: 60_000 });
+  await oracleLog.locator(".step.ok", { hasText: "Check that the database keeps this user read-only" }).waitFor();
+  await wizard.getByRole("button", { name: "Cancel", exact: true }).click();
+  await wizard.waitFor({ state: "detached" });
+
   step("Redis: a new connection, command lines sent as arguments, a key opened from the explorer");
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
   wizard = page.locator(".modal.wizard");

@@ -4131,7 +4131,8 @@ pub struct EngineItem {
     /// session setup yet: the form does not offer them.
     pub sql: bool,
     /// The core has a read barrier for this engine, so the form offers read-only connections and
-    /// agents (`has_read_barrier`): not on an engine that is not SQL, Oracle, libSQL or Flight SQL.
+    /// agents (`has_read_barrier`): not on an engine that is not SQL, libSQL or Flight SQL. On
+    /// Oracle the form's note says what the database must have (ADR-092, SDB-477).
     pub read_barrier: bool,
     /// Agents' writes can run on this engine (`runs_agent_writes`): the form offers them only
     /// here, and says they are not available on the others.
