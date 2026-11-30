@@ -83,6 +83,9 @@ pub enum StepKind {
     },
     /// Applying the connection's session settings and setup statements.
     SessionSetup,
+    /// Checking that the database itself keeps the session read-only, as read-only mode and
+    /// agents need on Oracle (ADR-092, SDB-477): the core's own check, run on the test's session.
+    ReadBarrier,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,6 +126,25 @@ pub enum FailureKind {
     Kubernetes,
     /// AWS SSM could not start: a missing AWS CLI or plugin, credentials, the managed node.
     Ssm,
+    /// Oracle's read barrier (ADR-092), one kind per answer of the core's check
+    /// ([`crate::OracleReadOnly`]): the user is not read-only.
+    OracleWritable,
+    /// The Oracle release has no read-only users (before 23ai).
+    OracleNoReadOnlyUsers,
+    /// The user is a common user.
+    OracleCommonUser,
+    /// The user may not read a dictionary view the check needs.
+    OracleMissingGrant,
+    /// The database has database links.
+    OracleLinks,
+    /// The database has Java outside Oracle's own schemas.
+    OracleUserJava,
+    /// A user outside Oracle's own schemas has a `connect` network access entry.
+    OracleHostAces,
+    /// The database has a library outside Oracle's own schemas.
+    OracleLibraries,
+    /// The check could not run.
+    OracleCheckFailed,
     Other,
 }
 
@@ -145,6 +167,15 @@ impl FailureKind {
             FailureKind::Timeout => "timeout",
             FailureKind::Kubernetes => "Kubernetes",
             FailureKind::Ssm => "AWS SSM",
+            FailureKind::OracleWritable => "user not read-only",
+            FailureKind::OracleNoReadOnlyUsers => "no read-only users",
+            FailureKind::OracleCommonUser => "common user",
+            FailureKind::OracleMissingGrant => "dictionary not readable",
+            FailureKind::OracleLinks => "database links",
+            FailureKind::OracleUserJava => "user Java",
+            FailureKind::OracleHostAces => "network access entries",
+            FailureKind::OracleLibraries => "user libraries",
+            FailureKind::OracleCheckFailed => "read-only check failed",
             FailureKind::Other => "error",
         }
     }
@@ -196,6 +227,33 @@ impl FailureKind {
             }
             FailureKind::Ssm => {
                 "AWS SSM could not start the session: check that the AWS CLI v2 and the Session Manager plugin are installed (the message names what is missing), that you are signed in (aws sso login for SSO profiles), and that the target is a managed node you may start sessions on."
+            }
+            FailureKind::OracleWritable => {
+                "Read-only mode and agents need a user the database keeps read-only. Ask a DBA to run ALTER USER <user> READ ONLY for this connection's user, then test again."
+            }
+            FailureKind::OracleNoReadOnlyUsers => {
+                "This Oracle release has no read-only users. Read-only mode and agents need Oracle Database 23ai or later; turn them off for this connection."
+            }
+            FailureKind::OracleCommonUser => {
+                "This is a common user (C##…), which the check does not accept. Use a local user of the pluggable database, kept read-only."
+            }
+            FailureKind::OracleMissingGrant => {
+                "The user may not read the dictionary views the check needs. Ask a DBA to grant it SELECT_CATALOG_ROLE, or, as SYS, SELECT on SYS.DBA_DB_LINKS, DBA_OBJECTS, DBA_USERS, DBA_HOST_ACES and DBA_LIBRARIES."
+            }
+            FailureKind::OracleLinks => {
+                "A database link connects as another user, who is not read-only, so a database with links is not offered. A DBA must drop every link, or turn read-only mode and agents off for this connection."
+            }
+            FailureKind::OracleUserJava => {
+                "Java owned by a writable user can open a connection back into the database and commit. A DBA must drop the Java outside Oracle's own schemas, or turn read-only mode and agents off."
+            }
+            FailureKind::OracleHostAces => {
+                "A network access entry lets a writable user's code reach a service that writes back. A DBA must remove every connect entry for users outside Oracle's own schemas, or turn read-only mode and agents off."
+            }
+            FailureKind::OracleLibraries => {
+                "An external procedure writes through a library. A DBA must drop the libraries outside Oracle's own schemas, or turn read-only mode and agents off."
+            }
+            FailureKind::OracleCheckFailed => {
+                "The check could not run, so read-only mode and agents would be refused. See the message, then test again."
             }
             FailureKind::Other => {
                 "See the message. Copy the diagnostics to share them: secrets are left out."
@@ -270,6 +328,7 @@ impl TestStep {
             }
             StepKind::Target { host, port } => format!("Reach {host}:{port}"),
             StepKind::SessionSetup => "Session setup".into(),
+            StepKind::ReadBarrier => "Check that the database keeps this user read-only".into(),
             StepKind::Database {
                 engine,
                 database,
@@ -494,6 +553,8 @@ struct Plan {
     kubernetes: Option<usize>,
     target: Option<usize>,
     database: Option<usize>,
+    /// Oracle's read barrier, for a connection that is read-only or exposed to agents.
+    read_barrier: Option<usize>,
     session_setup: Option<usize>,
 }
 
@@ -596,6 +657,15 @@ impl Plan {
             });
             steps.len() - 1
         });
+        // Only where it is asked for: a writable Oracle connection that agents do not see needs
+        // no read-only user, and a test of it must not fail for the lack of one.
+        let read_barrier = (database.is_some()
+            && resolved.engine == Engine::Oracle
+            && (resolved.params.read_only || resolved.mcp.exposed))
+            .then(|| {
+                steps.push(StepKind::ReadBarrier);
+                steps.len() - 1
+            });
         let session_setup = (database.is_some()
             && needs_session_setup(resolved, resolved.engine.as_str()))
         .then(|| {
@@ -608,6 +678,7 @@ impl Plan {
             kubernetes,
             target,
             database,
+            read_barrier,
             session_setup,
         }
     }
@@ -725,6 +796,15 @@ async fn connection_steps(
             .map_err(|message| (FailureKind::Other, message))?;
     }
     run.ok_running();
+    // The core's own check, on this session, right after the login and before the session setup,
+    // as opening runs it (ADR-092): its answer is shown, never rebuilt here.
+    if let Some(step) = plan.read_barrier {
+        run.start(step);
+        if let Some(failure) = oracle_failure(&crate::oracle_read_only(connection.as_ref()).await) {
+            return Err(failure);
+        }
+        run.ok_running();
+    }
     if let Some(step) = plan.session_setup {
         run.start(step);
         let dialect = engines
@@ -900,6 +980,42 @@ fn ssh_failure(error: &SshError) -> Failure {
 
 fn kube_failure(error: KubeError) -> Failure {
     (classify_kube(&error), error.to_string())
+}
+
+/// The failure an answer of Oracle's read-only check is, named by its own kind; `None` when it
+/// passed. The message is the core's refusal, with the count where there is one: names of links
+/// and the rest are never listed.
+fn oracle_failure(answer: &crate::OracleReadOnly) -> Option<Failure> {
+    use crate::OracleReadOnly;
+    let refusal = answer.refusal()?;
+    let counted = |count: &u32, one: &str, many: &str| {
+        let what = if *count == 1 { one } else { many };
+        format!("{count} {what}: {refusal}")
+    };
+    Some(match answer {
+        OracleReadOnly::ReadOnly => return None,
+        OracleReadOnly::Writable => (FailureKind::OracleWritable, refusal),
+        OracleReadOnly::NoReadOnlyUsers => (FailureKind::OracleNoReadOnlyUsers, refusal),
+        OracleReadOnly::CommonUser => (FailureKind::OracleCommonUser, refusal),
+        OracleReadOnly::MissingGrant { .. } => (FailureKind::OracleMissingGrant, refusal),
+        OracleReadOnly::Links { count } => (
+            FailureKind::OracleLinks,
+            counted(count, "database link", "database links"),
+        ),
+        OracleReadOnly::UserJava { count } => (
+            FailureKind::OracleUserJava,
+            counted(count, "Java object", "Java objects"),
+        ),
+        OracleReadOnly::HostAces { count } => (
+            FailureKind::OracleHostAces,
+            counted(count, "network access entry", "network access entries"),
+        ),
+        OracleReadOnly::Libraries { count } => (
+            FailureKind::OracleLibraries,
+            counted(count, "library", "libraries"),
+        ),
+        OracleReadOnly::CheckFailed { .. } => (FailureKind::OracleCheckFailed, refusal),
+    })
 }
 
 fn driver_failure(error: &DriverError) -> Failure {
@@ -1302,6 +1418,7 @@ impl Redactor {
         let kind = match &step.kind {
             StepKind::Resolve => StepKind::Resolve,
             StepKind::SessionSetup => StepKind::SessionSetup,
+            StepKind::ReadBarrier => StepKind::ReadBarrier,
             StepKind::Proxy {
                 proxy_type,
                 host,
@@ -1510,6 +1627,70 @@ fn redact_key_values(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each answer of Oracle's read-only check is a failure of its own kind, with the core's
+    /// refusal as its message and a count where there is one; only `ReadOnly` passes (SDB-477).
+    #[test]
+    fn each_oracle_answer_is_a_failure_of_its_own_kind() {
+        use crate::OracleReadOnly;
+        assert_eq!(oracle_failure(&OracleReadOnly::ReadOnly), None);
+        for (answer, kind, starts) in [
+            (OracleReadOnly::Writable, FailureKind::OracleWritable, ""),
+            (
+                OracleReadOnly::NoReadOnlyUsers,
+                FailureKind::OracleNoReadOnlyUsers,
+                "",
+            ),
+            (
+                OracleReadOnly::CommonUser,
+                FailureKind::OracleCommonUser,
+                "",
+            ),
+            (
+                OracleReadOnly::MissingGrant {
+                    view: "DBA_DB_LINKS".into(),
+                },
+                FailureKind::OracleMissingGrant,
+                "",
+            ),
+            (
+                OracleReadOnly::Links { count: 2 },
+                FailureKind::OracleLinks,
+                "2 database links: ",
+            ),
+            (
+                OracleReadOnly::UserJava { count: 1 },
+                FailureKind::OracleUserJava,
+                "1 Java object: ",
+            ),
+            (
+                OracleReadOnly::HostAces { count: 3 },
+                FailureKind::OracleHostAces,
+                "3 network access entries: ",
+            ),
+            (
+                OracleReadOnly::Libraries { count: 1 },
+                FailureKind::OracleLibraries,
+                "1 library: ",
+            ),
+            (
+                OracleReadOnly::CheckFailed {
+                    message: "ORA-03113: end-of-file on communication channel".into(),
+                },
+                FailureKind::OracleCheckFailed,
+                "",
+            ),
+        ] {
+            let (found, message) = oracle_failure(&answer).expect("a failure");
+            assert_eq!(found, kind, "{answer:?}");
+            assert!(message.starts_with(starts), "{answer:?}: {message}");
+            assert!(
+                message.ends_with(&answer.refusal().unwrap()),
+                "{answer:?}: {message}"
+            );
+            assert!(!kind.hint().is_empty() && kind.label() != "error");
+        }
+    }
 
     /// Keeps one passphrase for every key, and answers a key's question with another.
     struct Remembers;

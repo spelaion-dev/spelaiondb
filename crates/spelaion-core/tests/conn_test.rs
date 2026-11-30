@@ -1235,3 +1235,190 @@ async fn a_certificate_the_client_cannot_verify_is_tls() {
         report.diagnostics
     );
 }
+
+// ------------------------------------------------------------- Oracle's read barrier (SDB-477)
+
+/// `testing/docker`'s Oracle: its writable user `spelaion`, its read-only user `spelaion_ro`
+/// (SELECT_CATALOG_ROLE), and its administrator `system`.
+fn oracle_connection(host: &str, port: u16, user: &str, password: &str, extra: &str) -> String {
+    format!(
+        "schema_version = 1\nengine = \"oracle\"\nhost = \"{host}\"\nport = {port}\ndatabase = \"FREEPDB1\"\nuser = \"{user}\"\npassword = {{ secret = \"cmd:echo {password}\" }}\n{extra}"
+    )
+}
+
+/// Runs `sql` (one statement or a PL/SQL block ended by `/`) as the connection `id`; a failure
+/// fails the test.
+async fn oracle_script(ws: &Workspace, id: &str, sql: &str) {
+    use futures_util::StreamExt;
+    let open = spelaion_core::open_connection(
+        ws.resolve(id).expect("resolving"),
+        &Engines::builtin(),
+        spelaion_core::OpenOptions {
+            tunnels: Arc::new(spelaion_core::TunnelPool::new()),
+            known_hosts: ws.known_hosts(),
+            interaction: TestUi::answering(&[]),
+            password: None,
+            read_only_session: false,
+        },
+        Arc::new(spelaion_core::ResultStore::new()),
+    )
+    .await
+    .expect("opens");
+    let events: Vec<spelaion_core::CoreEvent> = open.session.run_script(sql).collect().await;
+    if let Some(failed) = events
+        .iter()
+        .find(|e| matches!(e, spelaion_core::CoreEvent::StatementFailed { .. }))
+    {
+        panic!("{sql}\n→ {failed:?}");
+    }
+    open.close().await;
+}
+
+/// The read barrier's step names each answer of the core's check, with its hint, and counts
+/// what it found without naming it (ADR-092). It runs only where it is asked for.
+#[tokio::test]
+async fn the_oracle_read_barrier_step_names_each_answer() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Ok(addr) = std::env::var("SPELAION_TEST_ORACLE") else {
+        eprintln!("SPELAION_TEST_ORACLE not set: test skipped");
+        return;
+    };
+    let (host, port) = addr.rsplit_once(':').unwrap();
+    let port: u16 = port.parse().unwrap();
+    let ws = Workspace::new("oracle-barrier");
+    let id = std::process::id();
+    let no_grant = format!("spelaion_ro_test_{id}");
+    let link = format!("spelaion_test_link_{id}");
+    for (name, user, password, extra) in [
+        ("ro", "spelaion_ro", "spelaion", "read_only = true\n"),
+        (
+            "writable",
+            "spelaion",
+            "spelaion",
+            "[mcp]\nexposed = true\n",
+        ),
+        ("plain", "spelaion", "spelaion", ""),
+        (
+            "nogrant",
+            no_grant.as_str(),
+            "spelaion",
+            "read_only = true\n",
+        ),
+        ("dba", "system", "spelaion-test-Pw1", ""),
+    ] {
+        ws.write(
+            &format!(".spelaion/connections/{name}.toml"),
+            &oracle_connection(host, port, user, password, extra),
+        );
+    }
+    let test = |name: &'static str| {
+        let ws = &ws;
+        async move {
+            run(
+                ws.resolve(name),
+                ws.options(TestScope::Full, TestUi::answering(&[])),
+                &Seen::default(),
+            )
+            .await
+        }
+    };
+    let barrier_step = |report: &TestReport| {
+        report
+            .steps
+            .iter()
+            .position(|s| s.kind == StepKind::ReadBarrier)
+    };
+
+    // The read-only user, in a database with no link: every step passes, the barrier's last.
+    let report = test("ro").await;
+    assert!(report.ok, "{}", report.diagnostics);
+    assert_eq!(barrier_step(&report), Some(report.steps.len() - 1));
+    assert!(
+        report
+            .diagnostics
+            .contains("Check that the database keeps this user read-only")
+    );
+
+    // A writable user exposed to agents: the step fails as a writable user, after the login.
+    let report = test("writable").await;
+    let (index, kind) = failure(&report);
+    assert_eq!(
+        (Some(index), kind),
+        (barrier_step(&report), FailureKind::OracleWritable),
+        "{}",
+        report.diagnostics
+    );
+    assert_eq!(
+        report.steps[index - 1].status,
+        StepStatus::Ok,
+        "the login passed"
+    );
+    assert!(
+        report
+            .diagnostics
+            .contains(FailureKind::OracleWritable.hint())
+    );
+
+    // A writable connection nobody asked to be read-only has no such step.
+    let report = test("plain").await;
+    assert!(report.ok, "{}", report.diagnostics);
+    assert_eq!(barrier_step(&report), None);
+
+    // A read-only user without the dictionary grant.
+    oracle_script(
+        &ws,
+        "dba",
+        &format!(
+            "begin execute immediate 'drop user {no_grant} cascade'; exception when others then null; end;\n/\n\
+             create user {no_grant} identified by spelaion;\n\
+             grant create session to {no_grant};\n\
+             alter user {no_grant} read only"
+        ),
+    )
+    .await;
+    let report = test("nogrant").await;
+    assert_eq!(
+        failure(&report).1,
+        FailureKind::OracleMissingGrant,
+        "{}",
+        report.diagnostics
+    );
+    assert!(
+        report.diagnostics.contains("DBA_DB_LINKS"),
+        "{}",
+        report.diagnostics
+    );
+    oracle_script(&ws, "dba", &format!("drop user {no_grant} cascade")).await;
+
+    // A database with a link: counted, never named.
+    oracle_script(
+        &ws,
+        "dba",
+        &format!(
+            "create public database link {link} connect to spelaion identified by spelaion using '//localhost:1521/FREEPDB1'"
+        ),
+    )
+    .await;
+    let report = test("ro").await;
+    oracle_script(&ws, "dba", &format!("drop public database link {link}")).await;
+    let (_, kind) = failure(&report);
+    assert_eq!(kind, FailureKind::OracleLinks, "{}", report.diagnostics);
+    let message = report
+        .failed()
+        .unwrap()
+        .1
+        .failure
+        .as_ref()
+        .unwrap()
+        .message
+        .clone();
+    assert!(message.starts_with("1 database link: "), "{message}");
+    assert!(
+        !report.diagnostics.to_lowercase().contains(&link),
+        "the link's name is not shown: {}",
+        report.diagnostics
+    );
+
+    // And once it is gone, the read-only user passes again.
+    assert!(test("ro").await.ok);
+}

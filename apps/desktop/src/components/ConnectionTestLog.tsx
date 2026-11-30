@@ -97,6 +97,8 @@ function useStepTitle() {
         return t("testLog.steps.target", { host: kind.host, port: kind.port });
       case "sessionSetup":
         return t("testLog.steps.sessionSetup");
+      case "readBarrier":
+        return t("testLog.steps.readBarrier");
       case "database":
         if (kind.file) return t("testLog.steps.file", { engine: kind.engine, database: kind.database });
         return kind.database
