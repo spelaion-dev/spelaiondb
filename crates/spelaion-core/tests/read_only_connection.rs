@@ -728,3 +728,87 @@ async fn read_only_sqlite_and_duckdb_files_refuse_writes_in_the_core_too() {
         plain.close().await;
     }
 }
+
+/// Oracle's read-only connection (ADR-092, SDB-476). Its barrier is a read-only database user, not
+/// a `read_only` flag on a writable one, so the table is made by a writable user and the read-only
+/// connection is on `spelaion_ro`. It opens (the barrier passes), reads, and refuses every write —
+/// by the app's read-only-connection check and by the database user itself (ORA-28194). Needs
+/// `SPELAION_TEST_ORACLE` and the plugin.
+#[tokio::test]
+async fn oracle_read_only_connection_reads_and_refuses_writes() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Ok(address) = std::env::var("SPELAION_TEST_ORACLE") else {
+        eprintln!("SPELAION_TEST_ORACLE not set: that engine is skipped");
+        return;
+    };
+    let (host, port) = address.rsplit_once(':').expect("host:port");
+    let ws = Workspace::new();
+    let t = unique("ro_conn").to_lowercase();
+    let head = |user: &str| {
+        format!(
+            "schema_version = 1\nengine = \"oracle\"\nhost = \"{host}\"\nport = {port}\ndatabase = \"FREEPDB1\"\nuser = \"{user}\"\npassword = {{ secret = \"prompt\" }}\n"
+        )
+    };
+
+    // A writable user makes the table and grants it to the read-only user.
+    let plain = ws
+        .open("ora", &head("spelaion"), Some("spelaion"))
+        .await
+        .expect("writable opens");
+    run(
+        &plain,
+        &format!("begin execute immediate 'drop table spelaion.{t} purge'; exception when others then null; end;\n/"),
+    )
+    .await
+    .unwrap();
+    run(
+        &plain,
+        &format!("create table spelaion.{t} (id number(9) primary key, v number(9))"),
+    )
+    .await
+    .unwrap();
+    run(&plain, &format!("insert into spelaion.{t} values (1, 10)"))
+        .await
+        .unwrap();
+    run(&plain, "commit").await.unwrap();
+    run(
+        &plain,
+        &format!("grant select, insert, update, delete on spelaion.{t} to spelaion_ro"),
+    )
+    .await
+    .unwrap();
+
+    // The read-only connection is on the read-only user; the barrier passes, it opens and reads.
+    let open = ws
+        .open(
+            "ro",
+            &format!("{}read_only = true\n", head("spelaion_ro")),
+            Some("spelaion"),
+        )
+        .await
+        .expect("a read-only connection opens on the read-only user");
+    assert!(open.session.is_read_only());
+    assert_eq!(
+        value(&open, &format!("select v from spelaion.{t} where id = 1")).await,
+        "10"
+    );
+
+    // Writes are refused by the app's check, and by the database user around it (ORA-28194).
+    for write in [
+        format!("insert into spelaion.{t} values (2, 20)"),
+        format!("UpDaTe spelaion.{t} SeT v = 11 WhErE id = 1"),
+        format!("/* a read */ delete from spelaion.{t}"),
+    ] {
+        refused("oracle", &open, &write).await;
+    }
+    let error = engine_error(&open, &format!("insert into spelaion.{t} values (3, 30)"))
+        .await
+        .expect("the database let a write through");
+    assert!(error.contains("ORA-28194"), "{error}");
+    open.close().await;
+
+    run(&plain, &format!("drop table spelaion.{t} purge"))
+        .await
+        .unwrap();
+    plain.close().await;
+}
