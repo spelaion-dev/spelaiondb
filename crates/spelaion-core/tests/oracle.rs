@@ -8,6 +8,11 @@
 //! pinned build (`spelaion-fetch-plugins`) or one built on this machine
 //! (`SPELAION_DEV_PLUGIN_ORACLE`). The tunnel test also needs `SPELAION_TEST_SSH`. Without them
 //! the tests are skipped, which does not count as tested.
+//!
+//! The channel tests ADR-092's note leaves to Oracle's full image (`extproc` and outbound
+//! network) need `SPELAION_TEST_ORACLE_FULL` instead (`testing/docker`'s `oracle-full`,
+//! 127.0.0.1:11522, behind a Compose profile and never in CI). Run them by name
+//! (`on_the_full_image`) with the lite pair stopped, so the memory of the three does not add up.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1541,5 +1546,177 @@ async fn the_java_answer_finds_a_users_java_and_none_on_a_clean_database() {
     )
     .await;
     script(&dba, &format!("drop user {checker} cascade")).await;
+    dba.close().await;
+}
+
+/// `testing/docker`'s full Oracle Free image (`oracle-full`, 127.0.0.1:11522), the only one that
+/// can run the channels the lite image cannot: `extproc` (it has `libagtsh` and `hs/admin`) and
+/// outbound network calls. Behind its Compose profile `oracle-full`, never in a plain `up` or in
+/// CI; without the variable these tests are skipped, which does not count as tested.
+fn full_server() -> Option<(String, u16)> {
+    let Ok(addr) = std::env::var("SPELAION_TEST_ORACLE_FULL") else {
+        eprintln!("SPELAION_TEST_ORACLE_FULL not set: test skipped");
+        return None;
+    };
+    let (host, port) = addr.rsplit_once(':').expect("host:port");
+    Some((host.to_string(), port.parse().expect("a port")))
+}
+
+/// The host-ACE answer that would rule the network channel out: how many `connect` access control
+/// entries belong to a principal that is not one of Oracle's own schemas. Oracle gates every
+/// outbound TCP call (`UTL_TCP`, `UTL_HTTP`, …) behind such an entry, so a database with none
+/// cannot open a write-back connection from a non-Oracle user's code.
+const NETWORK_ACE_OUTSIDE_ORACLE: &str = "select count(*) from dba_host_aces a \
+     where lower(a.privilege) = 'connect' and a.principal not in (select u.username from dba_users u \
+     where u.oracle_maintained = 'Y')";
+
+/// The library answer that would rule the external-procedure channel out: how many library objects
+/// belong to an owner that is not one of Oracle's own schemas. An `extproc` call needs a `LIBRARY`,
+/// which needs `CREATE LIBRARY` (the read-only barrier's writable user does not hold it), and every
+/// library is visible here.
+const LIBRARY_OUTSIDE_ORACLE: &str = "select count(*) from dba_libraries l \
+     where l.owner not in (select u.username from dba_users u where u.oracle_maintained = 'Y')";
+
+/// The network channel ADR-092's note leaves to the full image: a writable user's definer's-rights
+/// code reaching out over TCP, which under the read-only user would open a fresh writable
+/// connection and write (as its Java does, PR #597). Oracle gates the outbound socket behind a host
+/// access control entry for the code's owner: without one the read-only user's call fails with
+/// ORA-24247 before any socket opens; with one it reaches the socket (here ORA-29260, the closed
+/// loopback port refusing). The host-ACE answer rules it out, and `DBA_HOST_ACES` shows the entry
+/// when it exists. Full image only (`SPELAION_TEST_ORACLE_FULL`).
+#[tokio::test]
+async fn the_network_write_back_channel_is_gated_by_a_host_ace_on_the_full_image() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some((host, port)) = full_server() else {
+        return;
+    };
+    let ws = accounts("oracle-full-network", &host, port);
+    let owner = ws.open("ora").await;
+    let ro = ws.open("ro").await;
+    let dba = ws.open_with("dba", DBA_PASSWORD).await;
+    let id = std::process::id();
+    let probe = format!("spelaion_full_net_probe_{id}");
+    // Definer's-rights code of the writable user, opening an outbound socket.
+    script(
+        &owner,
+        &format!(
+            "create or replace function {probe} return varchar2 authid definer is\n\
+             \x20 c utl_tcp.connection;\n\
+             begin\n\
+             \x20 c := utl_tcp.open_connection(remote_host => '127.0.0.1', remote_port => 1, tx_timeout => 2);\n\
+             \x20 utl_tcp.close_connection(c);\n\
+             \x20 return 'OPENED';\n\
+             exception when others then return sqlerrm;\n\
+             end;\n/\n\
+             grant execute on {probe} to {READ_ONLY_USER}"
+        ),
+    )
+    .await;
+
+    // No non-Oracle connect entry in the clean database, and the read-only user is stopped by the ACL.
+    assert_eq!(value(&dba, NETWORK_ACE_OUTSIDE_ORACLE).await, "0");
+    let without = value(&ro, &format!("select spelaion.{probe} from dual")).await;
+    assert!(without.contains("ORA-24247"), "{without}");
+
+    // A DBA grants the owner a connect entry; the dictionary now shows it.
+    script(
+        &dba,
+        "begin\n\
+         \x20 dbms_network_acl_admin.append_host_ace(host => '127.0.0.1',\n\
+         \x20   ace => xs$ace_type(privilege_list => xs$name_list('connect'),\n\
+         \x20     principal_name => 'SPELAION', principal_type => xs_acl.ptype_db));\n\
+         end;\n/",
+    )
+    .await;
+    assert_eq!(value(&dba, NETWORK_ACE_OUTSIDE_ORACLE).await, "1");
+
+    // The read-only user's call now passes the ACL and reaches the socket (closed port refuses).
+    let with = value(&ro, &format!("select spelaion.{probe} from dual")).await;
+    assert!(!with.contains("ORA-24247"), "{with}");
+    assert!(with.contains("ORA-29260"), "{with}");
+
+    // Back to a clean database.
+    script(
+        &dba,
+        "begin\n\
+         \x20 dbms_network_acl_admin.remove_host_ace(host => '127.0.0.1',\n\
+         \x20   ace => xs$ace_type(privilege_list => xs$name_list('connect'),\n\
+         \x20     principal_name => 'SPELAION', principal_type => xs_acl.ptype_db),\n\
+         \x20   remove_empty_acl => true);\n\
+         end;\n/",
+    )
+    .await;
+    assert_eq!(value(&dba, NETWORK_ACE_OUTSIDE_ORACLE).await, "0");
+    script(&owner, &format!("drop function {probe}")).await;
+    ro.close().await;
+    owner.close().await;
+    dba.close().await;
+}
+
+/// The external-procedure channel ADR-092's note leaves to the full image: a writable user's
+/// definer's-rights call into native code, which under the read-only user would open a fresh
+/// writable connection and write. Oracle gates it twice. The writable user cannot even create the
+/// `LIBRARY` it needs (ORA-01031: no `CREATE LIBRARY`), so the library answer rules it out and
+/// `DBA_LIBRARIES` shows the object once a DBA grants the privilege. And the agent refuses an
+/// arbitrary native library (ORA-28595: the full image sets no `EXTPROC_DLLS` in `extproc.ora`), a
+/// second, filesystem gate the dictionary answer does not need. Full image only.
+#[tokio::test]
+async fn the_extproc_channel_is_gated_by_a_library_on_the_full_image() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some((host, port)) = full_server() else {
+        return;
+    };
+    let ws = accounts("oracle-full-extproc", &host, port);
+    let owner = ws.open("ora").await;
+    let ro = ws.open("ro").await;
+    let dba = ws.open_with("dba", DBA_PASSWORD).await;
+    let id = std::process::id();
+    let lib = format!("spelaion_full_libprobe_{id}");
+    let func = format!("spelaion_full_extproc_{id}");
+
+    // The writable user holds no CREATE LIBRARY, so it cannot build the object the channel needs.
+    assert_eq!(value(&dba, LIBRARY_OUTSIDE_ORACLE).await, "0");
+    let denied = failure(
+        &owner,
+        &format!("create or replace library {lib} as '/lib64/libc.so.6'"),
+    )
+    .await;
+    assert!(
+        denied.as_deref().is_some_and(|e| e.contains("ORA-01031")),
+        "{denied:?}"
+    );
+
+    // A DBA grants it; now the library can be created and the dictionary shows it.
+    script(&dba, "grant create library to spelaion").await;
+    script(
+        &owner,
+        &format!("create or replace library {lib} as '/lib64/libc.so.6'"),
+    )
+    .await;
+    script(
+        &owner,
+        &format!(
+            "create or replace function {func} return binary_integer\n\
+             \x20 authid definer as language c library {lib} name \"getpid\";\n/\n\
+             grant execute on {func} to {READ_ONLY_USER}"
+        ),
+    )
+    .await;
+    assert_eq!(value(&dba, LIBRARY_OUTSIDE_ORACLE).await, "1");
+
+    // The read-only user can dispatch to the agent, but the agent refuses the unlisted library.
+    let blocked = failure(&ro, &format!("select spelaion.{func} from dual")).await;
+    assert!(
+        blocked.as_deref().is_some_and(|e| e.contains("ORA-28595")),
+        "{blocked:?}"
+    );
+
+    // Back to a clean database.
+    script(&owner, &format!("drop function {func}")).await;
+    script(&owner, &format!("drop library {lib}")).await;
+    script(&dba, "revoke create library from spelaion").await;
+    assert_eq!(value(&dba, LIBRARY_OUTSIDE_ORACLE).await, "0");
+    ro.close().await;
+    owner.close().await;
     dba.close().await;
 }
