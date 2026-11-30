@@ -35,6 +35,19 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   and dropped when it no longer opens the key (it is then asked again).
 - **SQLite and DuckDB:** pick an existing file with **Browse…**, or create an empty
   database with **New database…** (it never replaces an existing file).
+- **H2 and HSQLDB files:** pick **H2 (through JDBC)** or **HSQLDB (through JDBC)**, then an
+  existing file with **Browse…** (an H2 database is its `.mv.db` file, an HSQLDB one its
+  `.script` or `.properties` file) or a new one with **New database…**. They open through
+  SpelaionDB's JDBC bridge, a plugin that runs in the Java runtime on your computer: it needs
+  Java 17 or later (found through `JAVA_HOME`, `PATH` or the usual install folders), and
+  **Test connection** says so when there is none. A connection logs in as the file's
+  administrator (`sa` on H2, `SA` on HSQLDB) with no password; a file with another user or a
+  password does not open yet. A file someone sent cannot make the bridge run code: Java
+  functions and triggers it defines, H2's functions written as source code and its linked
+  tables do nothing, H2's file and network functions (`FILE_READ`, `FILE_WRITE`, `CSVREAD`,
+  `CSVWRITE`, `LINK_SCHEMA`) are refused even when you type them, and HSQLDB's `LOAD_FILE` and
+  text tables reach only the database's own folder. Read-only mode and AI agents are not
+  available for them. Derby is not supported.
 - **A folder of CSV and Parquet files:** pick **CSV / Parquet folder** and choose the folder.
   Each `.csv`, `.tsv` (also gzipped) and `.parquet` file in it is shown as a table named after
   the file, read by DuckDB with its own types; you can also query a file of the folder by

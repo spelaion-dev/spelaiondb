@@ -199,23 +199,10 @@ pub fn engine_catalog() -> Vec<EngineInfo> {
         planned("firebird", "Firebird", Relational, Network, Some(3050)),
         // SQLite's SQL over HTTP: libSQL's server and Turso (ADR-058).
         supported(Engine::Libsql, "libSQL / Turso", Relational, Network),
-        // Files only Java can open, through the JDBC bridge in the user's Java runtime (ADR-059,
-        // SDB-317). Listed, and pickable once the bridge's plugin is pinned in plugins.toml:
-        // until then no build has its driver.
-        planned(
-            "h2",
-            "H2 (through JDBC)",
-            Relational,
-            EngineAccess::File,
-            None,
-        ),
-        planned(
-            "hsqldb",
-            "HSQLDB (through JDBC)",
-            Relational,
-            EngineAccess::File,
-            None,
-        ),
+        // Files only Java can open, through the JDBC bridge's pinned plugin in the user's Java
+        // runtime (ADR-059, SDB-317); without a runtime its connection test says so.
+        supported(Engine::H2, "H2 (through JDBC)", Relational, File),
+        supported(Engine::Hsqldb, "HSQLDB (through JDBC)", Relational, File),
         // PostgreSQL's protocol, checked with each server's image (`testing/docker/pg-family`).
         kind_of(
             Engine::Postgres,
@@ -425,6 +412,8 @@ mod tests {
             Engine::Neo4j,
             Engine::Databend,
             Engine::Spanner,
+            Engine::H2,
+            Engine::Hsqldb,
         ] {
             assert_eq!(
                 catalog

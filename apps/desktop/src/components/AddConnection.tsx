@@ -53,7 +53,13 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const DATABASE_FILES: Record<string, { name: string; extensions: string[]; fallback: string }> = {
   sqlite: { name: "SQLite", extensions: ["sqlite", "db", "sqlite3", "db3"], fallback: "database.sqlite" },
   duckdb: { name: "DuckDB", extensions: ["duckdb", "db", "ddb"], fallback: "database.duckdb" },
+  // Through the JDBC bridge (ADR-059): an H2 database is its `.mv.db` file, an HSQLDB one is
+  // named by its `.script` (or `.properties`) file.
+  h2: { name: "H2", extensions: ["db"], fallback: "database.mv.db" },
+  hsqldb: { name: "HSQLDB", extensions: ["script", "properties"], fallback: "database.script" },
 };
+/** The engines opened through the JDBC bridge, whose form says what that needs. */
+const JDBC_BRIDGED = new Set(["h2", "hsqldb"]);
 
 export function AddConnection({ dialog }: { dialog: ConnectionDialog }) {
   const { t } = useTranslation("connections");
@@ -815,7 +821,8 @@ function ConnectionForm(props: {
       });
       if (!path) return;
       await call(commands.createDatabase(engine.id, path));
-      const stem = (path.split(/[\\/]/).pop() ?? "").replace(/\.[^.]*$/, "");
+      // H2's file ends in two extensions: `shop.mv.db` is the database `shop`.
+      const stem = (path.split(/[\\/]/).pop() ?? "").replace(/(\.mv\.db|\.[^.]*)$/i, "");
       update(draft.name.trim() ? { database: path } : { database: path, name: stem });
     } catch (e) {
       setFileError(e instanceof Error ? e.message : String(e));
@@ -1221,6 +1228,7 @@ function ConnectionForm(props: {
                 </p>
               )}
               <p className="muted small">{onServer ? t("fields.serverFileHint") : t("fields.fileHint")}</p>
+              {JDBC_BRIDGED.has(engine.id) && <p className="muted small">{t("fields.jdbcHint")}</p>}
             </fieldset>
             )
           )}
