@@ -206,9 +206,42 @@ access control entries play no part.
   them, and every grant made later, with one count. The cost: a database whose users keep Java
   of their own is not offered.
 
-`UTL_HTTP`, `UTL_TCP` and external procedures could not run in `testing/docker`'s lite image
-(its README says why). As Pablo decided, they are tested once on the full Oracle Free image,
-an optional service of `testing/docker`, before anything is turned on.
+**2026-11-30: the other two channels write too, and each has a dictionary answer that rules it
+out (SDB-476).** `UTL_HTTP`, `UTL_TCP` and external procedures could not run in
+`testing/docker`'s lite image (its README says why), so they were tested once on the full Oracle
+Free image (`oracle-full`, `SPELAION_TEST_ORACLE_FULL`). Both reach the point where a write-back
+would open a fresh writable connection, as the Java channel does, and both are gated by an object
+the data dictionary exposes.
+
+- **The network channel** (`UTL_TCP`, `UTL_HTTP` and any other outbound call): Oracle gates every
+  outbound socket behind a host access control entry for the calling code's owner. Under the
+  read-only user, the writable user's definer's-rights code fails with ORA-24247 before any socket
+  opens; once a DBA grants the owner a `connect` entry, the same call reaches the socket (ORA-29260
+  against a closed loopback port). So no network write-back is possible unless a non-Oracle
+  principal holds a `connect` entry.
+  - **The answer:** no `connect` host access control entry belongs to a principal outside Oracle's
+    own schemas — `DBA_HOST_ACES` where `lower(privilege) = 'connect'` and the principal is not an
+    `ORACLE_MAINTAINED = 'Y'` user, count zero.
+  - **Tested** (`the_network_write_back_channel_is_gated_by_a_host_ace_on_the_full_image`): zero on
+    the clean database and the call stopped by the ACL; one once the entry is granted and the call
+    reaching the socket; zero again once it is removed.
+- **The external-procedure channel** (`extproc`): a call into native code needs a `LIBRARY`
+  object, which needs `CREATE LIBRARY` — a privilege the barrier's writable user does not hold, so
+  it cannot build one (ORA-01031). Every library is visible, so the object is the gate. The full
+  image gates it a second time: with no `EXTPROC_DLLS` set in `extproc.ora` the agent refuses an
+  arbitrary library (ORA-28595), but that is a filesystem setting the dictionary answer does not
+  rely on.
+  - **The answer:** no library belongs to an owner outside Oracle's own schemas — `DBA_LIBRARIES`
+    where the owner is not an `ORACLE_MAINTAINED = 'Y'` user, count zero.
+  - **Tested** (`the_extproc_channel_is_gated_by_a_library_on_the_full_image`): the writable user
+    is refused `CREATE LIBRARY`; once a DBA grants it, the library appears and the count is one; it
+    is zero again once the library is dropped.
+
+Both answers need the same DBA grant as the links and Java answers (`SELECT` on the view from
+`SYS`, or `SELECT_CATALOG_ROLE`), and both are asked, like them, at open and again before each
+agent's read. No channel writes with no dictionary answer to rule it out, so the fallback (no
+read-only mode, no agents) is not reached. Pablo decides these two answers before the check is
+built on them; until then they live here and in the tests, and the check is not changed.
 
 ## Sources
 - `crates/spelaion-core/tests/oracle.rs` (the tests named above), against `testing/docker`'s
