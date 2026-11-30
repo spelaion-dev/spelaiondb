@@ -10145,7 +10145,11 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await panel.locator(".statusline", { hasText: "2 rows" }).waitFor();
   // Its one schema is `default`; the table opens on a page the core writes with OFFSET … FETCH.
+  // The explorer opens a session of its own, which asks for the password again: it is not saved.
   await page.locator('.connection-row:has-text("Firebird (Docker)") .twisty').click();
+  await page.getByRole("dialog").getByText("Password for Firebird (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
   const firebirdSchema = page.getByRole("button", { name: "Expand or collapse schema default", exact: true });
   if ((await firebirdSchema.getAttribute("aria-expanded")) !== "true") await firebirdSchema.click();
   const firebirdTables = firebirdSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
