@@ -153,8 +153,16 @@
   from inside a `SELECT`, even in a read-only transaction (ADR-059's 2026-11-15 note), and undoes
   any session setting that would stop it (`DISABLE COMMIT IN PROCEDURE`, `READ_ONLY = TRUE`) with
   an `ALTER SESSION` of its own (the 2026-11-23 note; `tests/oracle.rs` keeps that evidence).
-  Streaming exports, column statistics, the data search and "read-only for this session" are
-  still refused on Oracle (they wait for SDB-478). ADR-080 bases the barrier on a user the database keeps read-only;
+  Streaming exports, column statistics, the data search and "read-only for this session" run on
+  a session that passed the check, and keep refusing with its sentence on every other (SDB-478):
+  `export_stream::read_only_transaction`'s Oracle arm takes the read's own session's stored answer
+  (`read_only_transaction_refusal`: refused when the check failed or never ran, `OracleBarrier`), asks the
+  four database-wide answers again (`oracle_reads_allowed`), sends no `SET TRANSACTION` and ends
+  by the transaction state (`end_oracle_read`); the toggle runs the whole check on the session
+  itself (no transaction open, so its `ROLLBACK` probe changes nothing). Column statistics and the
+  search write Oracle's SQL (`FETCH FIRST`, a derived table without `AS`, `:1`, `TO_NUMBER`,
+  `DBMS_LOB.INSTR`). Tests: `tests/oracle_reads.rs`, and `export_stream`'s unit tests (no
+  `ROLLBACK` or `SET TRANSACTION` is sent, which the server's own statistics cannot show). ADR-080 bases the barrier on a user the database keeps read-only;
   `testing/docker` has one (`spelaion_ro`), and `tests/oracle.rs` keeps what it refuses and the
   write a link to a writable user still lets through (ADR-080's note of 2026-11-28, which
   contradicts its point 8). ADR-092 supersedes ADR-080's points 3, 6, 7, 8 and 9: the barrier

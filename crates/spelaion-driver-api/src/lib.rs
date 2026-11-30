@@ -576,7 +576,7 @@ impl InsertTarget {
 }
 
 /// The `n`th (from 1) placeholder of [`Connection::execute_bound`] for an engine: `$1`
-/// (PostgreSQL, DuckDB), `@P1` (SQL Server), `?1` (SQLite) and `@spelaion_p1` for MySQL and
+/// (PostgreSQL, DuckDB), `@P1` (SQL Server), `?1` (SQLite), `:1` (Oracle) and `@spelaion_p1` for MySQL and
 /// MariaDB, whose driver binds the value to that user variable with a prepared `SET` and then
 /// runs the read with the text protocol, so its values decode as every other result's.
 pub fn bound_placeholder(engine: &str, n: usize) -> String {
@@ -586,6 +586,8 @@ pub fn bound_placeholder(engine: &str, n: usize) -> String {
         "mysql" | "mariadb" => format!("@spelaion_p{n}"),
         // A query parameter of the HTTP request, read as text.
         "clickhouse" => format!("{{p{n}:String}}"),
+        // Bound by position, as Oracle's thin driver binds them.
+        "oracle" => format!(":{n}"),
         _ => format!("${n}"),
     }
 }

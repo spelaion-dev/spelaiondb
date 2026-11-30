@@ -66,6 +66,7 @@ mod object_actions;
 mod object_details;
 mod open;
 mod oracle;
+mod oracle_reads;
 mod panics;
 mod pgbouncer;
 mod plans;
