@@ -2,7 +2,8 @@
 //! pattern like DBeaver's `DEFAULT_CONNECTION_NAME_PATTERN`: text with variables in braces.
 //!
 //! - `{host}`, `{port}`, `{database}`, `{user}`, `{engine}`, `{env}` and `{file}` (the file
-//!   name of a SQLite or DuckDB database; `{database}` is then the name without extension).
+//!   name of an embedded engine's database; `{database}` is then the name without extension, or
+//!   without the engine's whole ending: H2's `shop.mv.db` is `shop`).
 //! - `{a|b}` is the first of them that has a value: `{database|host}`.
 //! - `{{` and `}}` are literal braces.
 //!
@@ -71,9 +72,19 @@ impl NameValues {
         if draft.engine.is_file() {
             let path = draft.database.trim();
             let file = path.rsplit(['/', '\\']).next().unwrap_or_default();
-            let stem = match file.rsplit_once('.') {
-                Some((stem, _)) if !stem.is_empty() => stem,
-                _ => file,
+            // An engine whose database is named by its file without a longer ending (H2's
+            // `shop.mv.db` is `shop`), else the file without its last extension.
+            let lower = file.to_ascii_lowercase();
+            let whole = draft
+                .engine
+                .database_file_endings()
+                .iter()
+                .find(|ending| lower.ends_with(*ending) && lower.len() > ending.len())
+                .map(|ending| &file[..file.len() - ending.len()]);
+            let stem = match (whole, file.rsplit_once('.')) {
+                (Some(stem), _) => stem,
+                (None, Some((stem, _))) if !stem.is_empty() => stem,
+                (None, _) => file,
             };
             values.file = file.to_string();
             values.database = stem.to_string();
@@ -355,5 +366,58 @@ mod tests {
             pattern.render(&NameValues::of_draft(&sqlite, "SQLite")),
             "scratch"
         );
+    }
+
+    /// The JDBC bridge's engines name a database by its file without the engine's whole
+    /// ending: H2's `inventory.mv.db` is `inventory`, not `inventory.mv` (the Windows smoke of
+    /// #601), and HSQLDB's `inventory.script` or `.properties` is `inventory`.
+    #[test]
+    fn a_database_of_the_jdbc_bridge_is_named_without_its_engines_whole_ending() {
+        let pattern = NamePattern::parse(DEFAULT_NAME_PATTERN).unwrap();
+        for (engine, path, file, database) in [
+            (
+                Engine::H2,
+                r"C:\Users\me\inventory.mv.db",
+                "inventory.mv.db",
+                "inventory",
+            ),
+            (Engine::H2, "/data/Old.H2.DB", "Old.H2.DB", "Old"),
+            (
+                Engine::H2,
+                "/data/shop.v2.mv.db",
+                "shop.v2.mv.db",
+                "shop.v2",
+            ),
+            (
+                Engine::Hsqldb,
+                "/data/inventory.script",
+                "inventory.script",
+                "inventory",
+            ),
+            (
+                Engine::Hsqldb,
+                "/data/inventory.properties",
+                "inventory.properties",
+                "inventory",
+            ),
+            // A file named only the ending keeps it, as a hidden file does.
+            (Engine::H2, "/data/.mv.db", ".mv.db", ".mv"),
+            // Another ending: the last extension, as on any embedded engine.
+            (Engine::H2, "/data/notes.db", "notes.db", "notes"),
+        ] {
+            let mut draft = draft(engine);
+            draft.database = path.into();
+            let values = NameValues::of_draft(&draft, "x");
+            assert_eq!(
+                (values.file.as_str(), values.database.as_str()),
+                (file, database),
+                "{path}"
+            );
+            assert_eq!(pattern.render(&values), database, "{path}");
+        }
+        // SQLite and DuckDB have no longer ending: `shop.mv.db` is a file named `shop.mv`.
+        let mut sqlite = draft(Engine::Sqlite);
+        sqlite.database = "/data/shop.mv.db".into();
+        assert_eq!(NameValues::of_draft(&sqlite, "SQLite").database, "shop.mv");
     }
 }
