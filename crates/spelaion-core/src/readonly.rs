@@ -125,8 +125,70 @@ const CLIENT_GRACE: Duration = Duration::from_secs(2);
 // never makes any of this true; it only reads whether it is, at open and before each agent read,
 // and refuses otherwise. None of the queries returns a secret.
 
-/// The dictionary's answer: the session's user is one the database keeps read-only.
-const ORACLE_USER_READ_ONLY: &str = "select read_only from sys.user_users";
+/// Whether an Oracle session is safely read-only (ADR-092), and why not when it is not. Read on an
+/// open session at open and exposed for the connection test (SDB-477). `ReadOnly` is the only pass;
+/// every other variant is a reason the session is refused read-only mode and agents.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum OracleReadOnly {
+    /// Every answer passed.
+    ReadOnly,
+    /// The user is not read-only: `SYS.USER_USERS.READ_ONLY` is not `YES`, or a `ROLLBACK` was
+    /// accepted.
+    Writable,
+    /// Before Oracle 23ai: `SYS.USER_USERS` has no `READ_ONLY` column, so no read-only user exists.
+    NoReadOnlyUsers,
+    /// A common user (it spans the container database), which the barrier does not accept.
+    CommonUser,
+    /// The user cannot read a `SYS` view the check needs (ORA-00942); `view` is the first that
+    /// failed. A missing grant is a no.
+    MissingGrant { view: String },
+    /// The database has database links, whose remote code runs in a writable session.
+    Links { count: u32 },
+    /// The database has Java outside Oracle's own schemas, which can open a writable session.
+    UserJava { count: u32 },
+    /// A non-Oracle principal has a `connect` network access control entry, which can write out.
+    HostAces { count: u32 },
+    /// The database has a library outside Oracle's own schemas, which an external procedure writes
+    /// through.
+    Libraries { count: u32 },
+    /// The check could not run (an unexpected error); `message` says what, with no secret.
+    CheckFailed { message: String },
+}
+
+impl OracleReadOnly {
+    /// Why a session with this result is not offered read-only mode or agents, naming what a DBA
+    /// must set; `None` only for [`OracleReadOnly::ReadOnly`]. No secret ever appears.
+    pub fn refusal(&self) -> Option<String> {
+        match self {
+            OracleReadOnly::ReadOnly => None,
+            OracleReadOnly::Writable => Some(ORACLE_NOT_READ_ONLY.to_string()),
+            OracleReadOnly::NoReadOnlyUsers => Some(
+                "this Oracle release has no read-only users (before 23ai): read-only mode and agents need Oracle 23ai or later"
+                    .to_string(),
+            ),
+            OracleReadOnly::CommonUser => Some(
+                "this Oracle user is a common user, which the read-only barrier does not accept: use a local user in the pluggable database, kept read-only"
+                    .to_string(),
+            ),
+            OracleReadOnly::MissingGrant { view } => Some(format!(
+                "the Oracle read-only check cannot read SYS.{view} (and the other dictionary views it needs): a DBA must grant the user SELECT on them, or SELECT_CATALOG_ROLE"
+            )),
+            OracleReadOnly::Links { .. } => Some(ORACLE_HAS_LINK.to_string()),
+            OracleReadOnly::UserJava { .. } => Some(ORACLE_HAS_JAVA.to_string()),
+            OracleReadOnly::HostAces { .. } => Some(ORACLE_HAS_ACE.to_string()),
+            OracleReadOnly::Libraries { .. } => Some(ORACLE_HAS_LIBRARY.to_string()),
+            OracleReadOnly::CheckFailed { message } => {
+                Some(format!("the Oracle read-only check could not run: {message}"))
+            }
+        }
+    }
+}
+
+/// The dictionary's answer: whether the database keeps the session's user read-only, and whether it
+/// is a common user.
+const ORACLE_USER: &str = "select read_only, common from sys.user_users";
 /// No database link at all: its remote code runs in a writable session (ADR-092, point 1). Needs a
 /// DBA's grant to read, which a read-only user does not have by default.
 const ORACLE_LINKS: &str = "select count(*) from sys.dba_db_links";
@@ -146,8 +208,6 @@ const ORACLE_LIBRARY: &str = "select count(*) from sys.dba_libraries l \
 /// The refusals name what a DBA must set, never a secret (a link's name could appear, its password
 /// never; here not even the name).
 const ORACLE_NOT_READ_ONLY: &str = "Oracle reads and agents need a user the database keeps read-only: a DBA must run ALTER USER … READ ONLY (Oracle 23ai or later)";
-const ORACLE_NOT_REFUSED_WRITE: &str = "this Oracle session is not read-only (it accepted a ROLLBACK): a DBA must make its user read-only with ALTER USER … READ ONLY";
-const ORACLE_NO_GRANT: &str = "the Oracle read-only check cannot read the data dictionary: a DBA must grant the user SELECT on SYS.DBA_DB_LINKS, SYS.DBA_OBJECTS, SYS.DBA_HOST_ACES, SYS.DBA_USERS and SYS.DBA_LIBRARIES, or SELECT_CATALOG_ROLE";
 const ORACLE_HAS_LINK: &str = "this Oracle database has a database link, whose remote code runs in a writable session: a DBA must drop every link before read-only mode and agents are offered";
 const ORACLE_HAS_JAVA: &str = "this Oracle database has Java outside Oracle's own schemas, which can open a writable session: a DBA must drop it before read-only mode and agents are offered";
 const ORACLE_HAS_ACE: &str = "this Oracle database has a network access control entry for a non-Oracle user, which can write over the network: a DBA must remove it before read-only mode and agents are offered";
@@ -168,40 +228,86 @@ async fn statement_error(connection: &dyn Connection, sql: &str) -> Option<Strin
     None
 }
 
-/// The four answers a writable user could change after the session opened (ADR-092): no link, no
-/// user Java, no non-Oracle network ACE, no user library. `Some(reason)` names the first that
-/// fails; `None` when all pass. Asked at open and again before each agent read.
-pub(crate) async fn oracle_reads_allowed(connection: &dyn Connection) -> Option<String> {
-    for (sql, refusal) in [
-        (ORACLE_LINKS, ORACLE_HAS_LINK),
-        (ORACLE_JAVA, ORACLE_HAS_JAVA),
-        (ORACLE_ACE, ORACLE_HAS_ACE),
-        (ORACLE_LIBRARY, ORACLE_HAS_LIBRARY),
-    ] {
-        match first_row(connection, sql).await {
-            // A count query always returns one row when it runs, so `None` means it could not
-            // run — a missing grant, which is a no.
-            None => return Some(ORACLE_NO_GRANT.to_string()),
-            Some(row) if row.first().map(String::as_str) == Some("0") => {}
-            Some(_) => return Some(refusal.to_string()),
-        }
-    }
-    None
+/// The count of a `select count(*)` query; `None` when it could not run (a count query always
+/// returns one row otherwise), which for a `SYS` view is a missing grant.
+async fn oracle_count(connection: &dyn Connection, sql: &str) -> Option<u32> {
+    first_row(connection, sql)
+        .await
+        .and_then(|row| row.first().and_then(|value| value.parse().ok()))
 }
 
-/// The whole six-answer check at open (ADR-092): the dictionary's read-only flag, the ROLLBACK
-/// probe sent right after connect and before the session setup (ADR-037), then the four answers of
-/// [`oracle_reads_allowed`]. `Some(reason)` when any says the session is not safely read-only.
-pub(crate) async fn oracle_barrier(connection: &dyn Connection) -> Option<String> {
-    match first_row(connection, ORACLE_USER_READ_ONLY).await {
-        Some(row) if row.first().map(String::as_str) == Some("YES") => {}
-        _ => return Some(ORACLE_NOT_READ_ONLY.to_string()),
+/// The four answers a writable user could change after the session opened (ADR-092): no link, no
+/// user Java, no non-Oracle network ACE, no user library. Asked at open and before each agent read.
+async fn oracle_dynamic(connection: &dyn Connection) -> OracleReadOnly {
+    for (sql, view, kind) in [
+        (ORACLE_LINKS, "DBA_DB_LINKS", OracleKind::Links),
+        (ORACLE_JAVA, "DBA_OBJECTS", OracleKind::UserJava),
+        (ORACLE_ACE, "DBA_HOST_ACES", OracleKind::HostAces),
+        (ORACLE_LIBRARY, "DBA_LIBRARIES", OracleKind::Libraries),
+    ] {
+        match oracle_count(connection, sql).await {
+            None => {
+                return OracleReadOnly::MissingGrant {
+                    view: view.to_string(),
+                };
+            }
+            Some(0) => {}
+            Some(count) => return kind.with(count),
+        }
+    }
+    OracleReadOnly::ReadOnly
+}
+
+/// Which dynamic answer a count belongs to.
+enum OracleKind {
+    Links,
+    UserJava,
+    HostAces,
+    Libraries,
+}
+
+impl OracleKind {
+    fn with(self, count: u32) -> OracleReadOnly {
+        match self {
+            OracleKind::Links => OracleReadOnly::Links { count },
+            OracleKind::UserJava => OracleReadOnly::UserJava { count },
+            OracleKind::HostAces => OracleReadOnly::HostAces { count },
+            OracleKind::Libraries => OracleReadOnly::Libraries { count },
+        }
+    }
+}
+
+/// The whole check on an open Oracle session (ADR-092): the dictionary's read-only and common-user
+/// flags, the ROLLBACK probe (sent right after connect and before the session setup, ADR-037), then
+/// the four dynamic answers. Exposed so the connection test (SDB-477) runs it as a step.
+pub async fn oracle_read_only(connection: &dyn Connection) -> OracleReadOnly {
+    match first_row(connection, ORACLE_USER).await {
+        // Before 23ai the READ_ONLY column is absent, so the query cannot run.
+        None => return OracleReadOnly::NoReadOnlyUsers,
+        Some(row) => {
+            if row.get(1).map(String::as_str) == Some("YES") {
+                return OracleReadOnly::CommonUser;
+            }
+            if row.first().map(String::as_str) != Some("YES") {
+                return OracleReadOnly::Writable;
+            }
+        }
     }
     match statement_error(connection, "rollback").await {
         Some(error) if error.contains("ORA-28194") => {}
-        _ => return Some(ORACLE_NOT_REFUSED_WRITE.to_string()),
+        _ => return OracleReadOnly::Writable,
     }
-    oracle_reads_allowed(connection).await
+    oracle_dynamic(connection).await
+}
+
+/// The open-time refusal: the whole check mapped to its reason; `None` when safely read-only.
+pub(crate) async fn oracle_barrier(connection: &dyn Connection) -> Option<String> {
+    oracle_read_only(connection).await.refusal()
+}
+
+/// The per-read re-check: the four dynamic answers mapped to their reason; `None` when they pass.
+pub(crate) async fn oracle_reads_allowed(connection: &dyn Connection) -> Option<String> {
+    oracle_dynamic(connection).await.refusal()
 }
 
 impl Session {
