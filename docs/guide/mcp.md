@@ -26,6 +26,17 @@ cargo install --path apps/cli
 claude mcp add spelaiondb -- spelaiondb mcp
 ```
 
+**Oracle** is served only where the database itself keeps agents from writing: Oracle Database
+23ai or later, a connection user the database keeps read-only (`ALTER USER … READ ONLY`), the
+grants that let that user read the dictionary, and a database with no database link and no
+Java, network access entry or library outside Oracle's own schemas. A DBA sets these; the
+statements, and why each matters, are in [Oracle: read-only mode and AI agents](connections.md#oracle-read-only-mode-and-ai-agents).
+SpelaionDB checks them when each session opens and asks again about links, Java, network
+entries and libraries before every agent's read. A session that does not pass is refused, and
+the refusal says which answer was wrong. A link created while agents are connected stops their
+next read; a user changed while connected needs a reconnect. Agents never write on Oracle,
+whatever the connection allows.
+
 Every tool call, run or refused, is recorded on your computer: the MCP page's Activity tab
 shows, filters, exports and clears it (secrets masked), and so does `spelaiondb audit`.
 
