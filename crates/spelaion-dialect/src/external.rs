@@ -58,6 +58,13 @@ impl Dialect for ExternalDialect {
         self.reads_as.code_ranges(script)
     }
 
+    /// The reading it borrows: a plugin that names no dialect is read as standard SQL, so the
+    /// guard asks before text its server may read otherwise (ADR-079, point 6); one that names
+    /// a dialect of the core's is read by that dialect, which answers for itself.
+    fn standard_reading(&self) -> bool {
+        self.reads_as.standard_reading()
+    }
+
     fn first_word(&self, statement: &str) -> Option<String> {
         self.reads_as.first_word(statement)
     }
