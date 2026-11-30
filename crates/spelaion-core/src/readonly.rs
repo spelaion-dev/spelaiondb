@@ -311,6 +311,20 @@ pub(crate) async fn oracle_reads_allowed(connection: &dyn Connection) -> Option<
 }
 
 impl Session {
+    /// Ends an Oracle read by the driver's transaction state (ADR-092, point 4), never a `ROLLBACK`:
+    /// idle is reused; open, failed or unreadable closes the session (a read-only user cannot roll
+    /// back, ORA-28194), so the next read opens and checks a fresh one. Used by agents' reads and,
+    /// on a session that passed the barrier, by the streaming export, column statistics and the data
+    /// search (SDB-478).
+    pub(crate) async fn end_oracle_read(&self) {
+        match self.connection().transaction_state().await {
+            Ok(TransactionState::Idle) => {}
+            _ => self.mark_lost(
+                "the Oracle read left a transaction open, which a read-only user cannot roll back; the session is closed",
+            ),
+        }
+    }
+
     /// Runs a single read statement with limits. It never leaves a transaction open.
     pub async fn run_read_only(
         &self,
@@ -390,15 +404,7 @@ impl Session {
                         return Err(ReadError::Unsupported(reason));
                     }
                     let result = self.collect(sql, limits.max_rows).await;
-                    match self.connection().transaction_state().await {
-                        // Idle: nothing to end, the session is used again.
-                        Ok(TransactionState::Idle) => {}
-                        // Open, failed, or unreadable: a read-only user cannot ROLLBACK it
-                        // (ORA-28194), so the session is closed and the next read opens a new one.
-                        _ => self.mark_lost(
-                            "the Oracle read left a transaction open, which a read-only user cannot roll back; the session is closed",
-                        ),
-                    }
+                    self.end_oracle_read().await;
                     result
                 }
                 other => Err(ReadError::Unsupported(other.into())),
