@@ -4142,6 +4142,9 @@ pub struct EngineItem {
     /// Agents' writes can run on this engine (`runs_agent_writes`): the form offers them only
     /// here, and says they are not available on the others.
     pub agent_writes: bool,
+    /// The core reads this engine's SQL as standard SQL, having no dialect of its own for it
+    /// (`Engine::reads_as_standard_sql`, ADR-079): the form says so next to its safety sentence.
+    pub standard_reading: bool,
     /// For an engine of a plugin the user added (ADR-055): its name as connections give it
     /// (`external_engine`); `engine` is then `external`.
     pub external_engine: Option<String>,
@@ -4183,6 +4186,13 @@ impl EngineItem {
             sql: engine.dialect.is_sql(),
             read_barrier: false,
             agent_writes: false,
+            // Standard SQL unless its manifest names one of the core's dialects (ADR-041).
+            standard_reading: manifest
+                .dialect
+                .as_deref()
+                .and_then(spelaion_config::Engine::parse)
+                .unwrap_or(spelaion_config::Engine::External)
+                .reads_as_standard_sql(),
             external_engine: Some(manifest.engine.clone()),
             not_ours: Some(NotOursItem {
                 plugin: manifest.name.clone(),
@@ -4215,6 +4225,9 @@ impl From<spelaion_core::EngineInfo> for EngineItem {
             sql: info.engine.is_none_or(|e| e.is_sql()),
             read_barrier: info.engine.is_none_or(spelaion_core::has_read_barrier),
             agent_writes: info.engine.is_some_and(spelaion_core::runs_agent_writes),
+            standard_reading: info
+                .engine
+                .is_some_and(spelaion_config::Engine::reads_as_standard_sql),
             external_engine: None,
             not_ours: None,
             isolation_levels: info

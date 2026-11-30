@@ -3675,6 +3675,11 @@ export type EngineItem_Deserialize = {
 	 */
 	agentWrites: boolean,
 	/**
+	 *  The core reads this engine's SQL as standard SQL, having no dialect of its own for it
+	 *  (`Engine::reads_as_standard_sql`, ADR-079): the form says so next to its safety sentence.
+	 */
+	standardReading: boolean,
+	/**
 	 *  For an engine of a plugin the user added (ADR-055): its name as connections give it
 	 *  (`external_engine`); `engine` is then `external`.
 	 */
@@ -3725,6 +3730,11 @@ export type EngineItem_Serialize = {
 	 *  here, and says they are not available on the others.
 	 */
 	agentWrites: boolean,
+	/**
+	 *  The core reads this engine's SQL as standard SQL, having no dialect of its own for it
+	 *  (`Engine::reads_as_standard_sql`, ADR-079): the form says so next to its safety sentence.
+	 */
+	standardReading: boolean,
 	/**
 	 *  For an engine of a plugin the user added (ADR-055): its name as connections give it
 	 *  (`external_engine`); `engine` is then `external`.

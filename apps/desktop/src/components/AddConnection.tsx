@@ -1616,6 +1616,8 @@ function ConnectionForm(props: {
               <legend>{t("sections.safety")}</legend>
               {/* ADR-056: neither has a barrier on this engine yet, so neither is offered. */}
               <p className="muted small">{engine.sql ? t("fields.noBarrierSafety") : t("fields.noSqlSafety")}</p>
+              {/* ADR-079: no dialect of ours, so the standard reading, which is no knowledge of the server. */}
+              {engine.standardReading && <p className="muted small">{t("fields.standardReading")}</p>}
             </fieldset>
           )}
           <fieldset>
