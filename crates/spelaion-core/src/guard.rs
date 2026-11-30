@@ -1703,8 +1703,18 @@ mod tests {
             None
         );
     }
-    /// ADR-079, point 6: the engines read as standard SQL, and the risks a script gets there.
-    const STANDARD: [&str; 3] = ["flightsql", "dremio", "gizmosql"];
+
+    /// ADR-079, point 6: the engines read as standard SQL, and the risks a script gets there:
+    /// the Flight SQL engines, the JDBC bridge's, and someone else's plugin that names no
+    /// dialect (`external`).
+    const STANDARD: [&str; 6] = [
+        "flightsql",
+        "dremio",
+        "gizmosql",
+        "h2",
+        "hsqldb",
+        "external",
+    ];
 
     fn standard_risks(engine: &str, script: &str) -> Vec<(usize, Risk)> {
         let dialect = spelaion_dialect::for_engine(engine).expect("a dialect");
@@ -1804,6 +1814,27 @@ mod tests {
         );
     }
 
+    /// Someone else's plugin (ADR-041, point 5) is read by the dialect its manifest names: with
+    /// none, as standard SQL, which asks before text its server may read otherwise; with one of
+    /// the core's, by that dialect, which asks nothing new.
+    #[test]
+    fn a_plugin_of_someone_elses_asks_as_the_reading_it_borrows() {
+        use spelaion_dialect::ExternalDialect;
+        let example = r"SELECT 'a\'b'; DROP TABLE t; SELECT 'c\'d'";
+        let risks = |dialect: &dyn Dialect| -> Vec<Risk> {
+            script_risks(dialect, example, &Safeguards::default())
+                .into_iter()
+                .map(|risky| risky.risk)
+                .collect()
+        };
+        let standard = ExternalDialect::reading_as(None).expect("standard SQL");
+        assert!(standard.standard_reading());
+        assert_eq!(risks(&standard), [Risk::OtherReading]);
+        let postgres = ExternalDialect::reading_as(Some("postgres")).expect("PostgreSQL's");
+        assert!(!postgres.standard_reading());
+        assert!(!risks(&postgres).contains(&Risk::OtherReading));
+    }
+
     /// No engine with a dialect of its own is asked anything new.
     #[test]
     fn an_engine_with_a_dialect_is_asked_nothing_new() {
@@ -1820,10 +1851,7 @@ mod tests {
                 continue;
             };
             if dialect.standard_reading() {
-                assert!(
-                    STANDARD.contains(&engine.as_str()) || engine.as_str() == "external",
-                    "{engine:?}"
-                );
+                assert!(STANDARD.contains(&engine.as_str()), "{engine:?}");
                 continue;
             }
             tried += 1;

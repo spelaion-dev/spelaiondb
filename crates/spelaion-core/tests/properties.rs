@@ -671,7 +671,14 @@ proptest! {
 // ----------------------------------------------------------- another reading (ADR-079)
 
 /// The engines read with the standard reading, which some servers leave (ADR-079, point 6).
-const STANDARD_ENGINES: &[&str] = &["flightsql", "dremio", "gizmosql"];
+const STANDARD_ENGINES: &[&str] = &[
+    "flightsql",
+    "dremio",
+    "gizmosql",
+    "h2",
+    "hsqldb",
+    "external",
+];
 
 /// A statement that runs unasked on its own: a read, or a write that asks nothing without a
 /// connection type.
