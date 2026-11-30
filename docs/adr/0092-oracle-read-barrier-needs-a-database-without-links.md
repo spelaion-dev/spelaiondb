@@ -240,8 +240,12 @@ the data dictionary exposes.
 Both answers need the same DBA grant as the links and Java answers (`SELECT` on the view from
 `SYS`, or `SELECT_CATALOG_ROLE`), and both are asked, like them, at open and again before each
 agent's read. No channel writes with no dictionary answer to rule it out, so the fallback (no
-read-only mode, no agents) is not reached. Pablo decides these two answers before the check is
-built on them; until then they live here and in the tests, and the check is not changed.
+read-only mode, no agents) is not reached.
+
+**Accepted by Pablo, 2026-11-30.** Both answers join the check: no `connect` host access control
+entry for a non-Oracle principal in `SYS.DBA_HOST_ACES` (compared case-insensitively), and no
+library outside Oracle-maintained schemas in `SYS.DBA_LIBRARIES`. Oracle gets read-only mode and
+agents only on a database that passes all of them. SDB-476 builds them into the check.
 
 ## Sources
 - `crates/spelaion-core/tests/oracle.rs` (the tests named above), against `testing/docker`'s

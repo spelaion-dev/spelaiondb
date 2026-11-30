@@ -1443,6 +1443,15 @@ async fn a_writable_users_java_writes_under_the_read_only_user_once_it_may_open_
     );
 
     script(&dba, forget_permissions).await;
+    // DROP JAVA SOURCE may leave the class compiled from it on some Oracle builds; drop it too,
+    // tolerantly, so it cannot pollute another test's count.
+    script(
+        &owner,
+        &format!(
+            "begin execute immediate 'drop java class \"{class}\"'; exception when others then null; end;\n/"
+        ),
+    )
+    .await;
     script(
         &owner,
         &format!(
@@ -1463,10 +1472,11 @@ const JAVA_OUTSIDE_ORACLE: &str = "select count(*) from sys.dba_objects o \
 
 /// ADR-092's note of 2026-11-28: read-only mode and agents on Oracle are refused while any Java
 /// object exists outside Oracle's own schemas. A read-only user that a DBA lets read the
-/// dictionary (here with `SELECT_CATALOG_ROLE`) asks it: none in `testing/docker`'s clean
-/// database, Oracle's own tens of thousands of classes included; the writable user's Java
-/// source, its class and the function over it, once that user loads them; none again once they
-/// are dropped.
+/// dictionary (here with `SELECT_CATALOG_ROLE`) asks it. To stay independent of the other Java
+/// test, which shares this file and so runs beside it in the same database, this one counts its
+/// own Java by name: none before it loads; its source and its class (not the PL/SQL function over
+/// them) once it does, with the production query then counting at least those two; none of its own
+/// again once they are dropped.
 #[tokio::test]
 async fn the_java_answer_finds_a_users_java_and_none_on_a_clean_database() {
     let _turn = crate::serial::file_turn(module_path!());
@@ -1492,14 +1502,18 @@ async fn the_java_answer_finds_a_users_java_and_none_on_a_clean_database() {
         ".spelaion/connections/checker.toml",
         &connection_as(&host, port, &checker, ""),
     );
-    let mine = format!("{JAVA_OUTSIDE_ORACLE} and o.owner = 'SPELAION'");
+    // Count only this test's own Java, by name: another Java test shares this file and so runs
+    // beside it, in the same database (`file_turn` serialises files, not a file's own tests), and
+    // the production query counts every non-Oracle owner's Java.
+    let mine =
+        format!("{JAVA_OUTSIDE_ORACLE} and o.owner = 'SPELAION' and o.object_name = '{class}'");
 
     let check = ws.open("checker").await;
     assert_eq!(
         value(&check, "select read_only from sys.user_users").await,
         "YES"
     );
-    assert_eq!(value(&check, JAVA_OUTSIDE_ORACLE).await, "0");
+    assert_eq!(value(&check, &mine).await, "0");
     assert_ne!(
         value(
             &check,
@@ -1529,14 +1543,33 @@ async fn the_java_answer_finds_a_users_java_and_none_on_a_clean_database() {
     );
     // The source and its class are Java objects; the PL/SQL function over them is not.
     assert_eq!(value(&check, &mine).await, "2");
-    assert_eq!(value(&check, JAVA_OUTSIDE_ORACLE).await, "2");
+    // The production query counts every user's Java, so it sees at least these two (it may see
+    // more from a Java test running beside this one).
+    let outside: i64 = value(&check, JAVA_OUTSIDE_ORACLE)
+        .await
+        .parse()
+        .expect("a count");
+    assert!(
+        outside >= 2,
+        "JAVA_OUTSIDE_ORACLE should count this user's Java too, got {outside}"
+    );
 
-    script(
-        &owner,
-        &format!("drop function {function};\ndrop java source \"{class}\""),
-    )
-    .await;
-    assert_eq!(value(&check, JAVA_OUTSIDE_ORACLE).await, "0");
+    // Drop the user's Java. On some Oracle builds DROP JAVA SOURCE does not drop the class
+    // compiled from it, so drop the function, the source and the class each on its own and
+    // tolerantly; then wait for the count to fall back to zero (the read-only checker can lag a
+    // just-committed drop).
+    for drop in [
+        format!("drop function {function}"),
+        format!("drop java source \"{class}\""),
+        format!("drop java class \"{class}\""),
+    ] {
+        script(
+            &owner,
+            &format!("begin execute immediate '{drop}'; exception when others then null; end;\n/"),
+        )
+        .await;
+    }
+    eventually(&check, &mine, "0").await;
     check.close().await;
     owner.close().await;
     eventually(
