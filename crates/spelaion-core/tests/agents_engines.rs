@@ -1157,3 +1157,112 @@ async fn duckdb_writes_commit_only_where_the_file_allows_them() {
     }
     let _ = std::fs::remove_file(&path);
 }
+
+// Oracle (ADR-092, SDB-476). Its barrier is proven at open, so — unlike the engines above, which
+// build a raw session — this goes through open_connection. On the read-only user an agent read runs
+// but the classifier still refuses a hidden write, an @link read and a package that reaches outside
+// the database (SDB-475); on the writable user the barrier refuses every read. Needs
+// SPELAION_TEST_ORACLE and the plugin.
+#[tokio::test]
+async fn oracle_agent_reads_pass_the_barrier_and_the_classifier() {
+    use spelaion_config::{ConnectionId, Resolver, Source, SystemBackend, TrustStore, load};
+    use spelaion_core::{
+        Engines, OpenConnection, OpenError, OpenOptions, TunnelPool, open_connection,
+    };
+    use spelaion_ssh::KnownHosts;
+
+    let _turn = crate::serial::file_turn(module_path!());
+    let Ok(addr) = std::env::var("SPELAION_TEST_ORACLE") else {
+        eprintln!("SPELAION_TEST_ORACLE not set: test skipped");
+        return;
+    };
+    let (host, port) = addr.rsplit_once(':').unwrap();
+    let base = std::env::temp_dir().join(format!("spelaion-oracle-agents-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(base.join("repo/.spelaion/connections")).unwrap();
+    std::fs::create_dir_all(base.join("user")).unwrap();
+
+    struct Accept;
+    #[async_trait::async_trait]
+    impl spelaion_ssh::Interaction for Accept {
+        async fn confirm_unknown_host(&self, _host: &spelaion_ssh::HostInfo) -> bool {
+            true
+        }
+        async fn ask_secret(&self, _request: &spelaion_ssh::SecretRequest) -> Option<Secret> {
+            None
+        }
+    }
+
+    let open = |user: &str| {
+        let base = base.clone();
+        let (host, port) = (host.to_string(), port.to_string());
+        let user = user.to_string();
+        async move {
+            std::fs::write(
+                base.join("repo/.spelaion/connections/c.toml"),
+                format!(
+                    "schema_version = 1\nengine = \"oracle\"\nhost = \"{host}\"\nport = {port}\ndatabase = \"FREEPDB1\"\nuser = \"{user}\"\npassword = {{ secret = \"prompt\" }}\n"
+                ),
+            )
+            .unwrap();
+            let config = load(Some(&base.join("repo")), &base.join("user"));
+            assert!(config.problems.is_empty(), "{:?}", config.problems);
+            let mut trust = TrustStore::load(&base.join("user")).unwrap();
+            trust.trust(&config).unwrap();
+            let resolved = Resolver::new(&config, &trust, &SystemBackend)
+                .resolve(&ConnectionId {
+                    source: Source::Workspace,
+                    path: "c".into(),
+                })
+                .expect("resolving");
+            let result: Result<OpenConnection, OpenError> = open_connection(
+                resolved,
+                &Engines::builtin(),
+                OpenOptions {
+                    tunnels: Arc::new(TunnelPool::new()),
+                    known_hosts: KnownHosts {
+                        team_files: Vec::new(),
+                        user_file: None,
+                        app_file: base.join("user/known_hosts"),
+                    },
+                    interaction: Arc::new(Accept),
+                    password: Some(Secret::new("spelaion")),
+                    read_only_session: true,
+                },
+                Arc::new(ResultStore::new()),
+            )
+            .await;
+            result
+        }
+    };
+
+    let ro = open("spelaion_ro").await.expect("the read-only user opens");
+    assert!(
+        ro.session
+            .run_read_only("select 1 from dual", &limits(5))
+            .await
+            .is_ok()
+    );
+    for sql in [
+        "select 1 from dual; delete from spelaion.spelaion_ro_reads",
+        "select * from spelaion.spelaion_ro_reads@somelink",
+        "select utl_http.request('http://x') from dual",
+        "select * from spelaion.spelaion_ro_reads for update",
+    ] {
+        rejected(ro.session.run_read_only(sql, &limits(5)).await, sql);
+    }
+    ro.close().await;
+
+    let ora = open("spelaion").await.expect("the writable user opens");
+    let refusal = ora
+        .session
+        .run_read_only("select 1 from dual", &limits(5))
+        .await;
+    assert!(
+        matches!(refusal, Err(ReadError::Unsupported(_))),
+        "{refusal:?}"
+    );
+    ora.close().await;
+
+    let _ = std::fs::remove_dir_all(&base);
+}

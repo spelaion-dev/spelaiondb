@@ -33,8 +33,10 @@ host ──127.0.0.1:2221──► bastion1 ──(mid network)──► bastion
   A second, local user, `spelaion_ro` (password `spelaion`), is kept read-only by the database
   itself (`ALTER USER spelaion_ro READ ONLY`, 23ai and later; ADR-080): every write its
   sessions try fails with ORA-28194, and so do their `COMMIT`, `ROLLBACK` and `SAVEPOINT`. It
-  may read `spelaion.spelaion_ro_reads` (one row); tests grant it more on their own objects.
-  `oracle/startup/02-spelaion-ro.sql` makes it, and sets it read-only again, on every start.
+  may read `spelaion.spelaion_ro_reads` (one row); tests grant it more on their own objects. It
+  also holds `SELECT_CATALOG_ROLE`, which the read barrier (ADR-092) needs to read the data
+  dictionary (links, Java, network ACEs, libraries) — a DBA grants it, as the guide says.
+  `oracle/startup/02-spelaion-ro.sql` makes it, grants the role, and sets it read-only again, on every start.
   The tests that need an administrator (to change a user, make a public database link or read
   `v$session`, or grant a Java permission) connect as `system` with `ORACLE_PWD`. The lite image
   runs Java stored procedures, but not `UTL_HTTP` or `UTL_TCP` (every network access check fails
