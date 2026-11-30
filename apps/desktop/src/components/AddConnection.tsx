@@ -1597,6 +1597,10 @@ function ConnectionForm(props: {
             <p className="muted small">
               {agentsWrite ? t("fields.mcpWriteHint") : engine.agentWrites ? t("fields.mcpHint") : t("fields.mcpWritesUnavailable")}
             </p>
+            {/* What the engine's read barrier lets through, where it lets something (SDB-319). */}
+            {t(`fields.barrierNotes.${engine.engine ?? engine.id}`, { defaultValue: "" }) && (
+              <p className="muted small">{t(`fields.barrierNotes.${engine.engine ?? engine.id}`)}</p>
+            )}
           </fieldset> : (
             <fieldset>
               <legend>{t("sections.safety")}</legend>
