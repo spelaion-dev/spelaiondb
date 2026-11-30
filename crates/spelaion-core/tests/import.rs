@@ -642,11 +642,7 @@ async fn sqlserver_imports() {
         spelaion_dialect::for_engine(engines::sqlserver().engine()).expect("a dialect"),
         Arc::new(ResultStore::new()),
     );
-    run(
-        &master,
-        "if db_id('spelaion') is null create database spelaion",
-    )
-    .await;
+    run(&master, crate::support::CREATE_SQLSERVER_SPELAION).await;
     let session = Session::new(
         engines::sqlserver()
             .connect(&connect("spelaion"))

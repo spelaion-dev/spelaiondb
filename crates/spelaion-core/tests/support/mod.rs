@@ -12,6 +12,14 @@ use spelaion_core::{CoreEvent, Session};
 /// How long a cleanup step may wait (for a lock, a lost server) before it gives up.
 pub const CLEANUP_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Creates the test SQL Server's `spelaion` database, which `testing/docker` does not, run on
+/// `master`. Several tests of one file run it at once on a new server (SDB-550): whichever finds
+/// the other's database there (error 1801) goes on, and any other failure still fails. One
+/// statement for the core: no `;` inside, which would split it.
+// The test binaries of their own (`postgres_family`…) include this module without SQL Server.
+#[allow(dead_code)]
+pub const CREATE_SQLSERVER_SPELAION: &str = "begin try if db_id('spelaion') is null create database spelaion end try begin catch if error_number() <> 1801 raiserror('could not create the database spelaion', 16, 1) end catch";
+
 /// Runs `body`, then `cleanup` whether `body` finished or panicked (a failed assertion), and
 /// only then lets the panic go on. `cleanup` is told whether `body` panicked, so it can first
 /// undo what the body left half done (an open transaction holding a table) and not fail a

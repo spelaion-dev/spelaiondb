@@ -339,7 +339,7 @@ fn targets(workspace: &Workspace) -> Vec<Target> {
             password: Some("Spelaion-test-1"),
             prepare: Some((
                 head("master"),
-                "if db_id('spelaion') is null create database spelaion",
+                crate::support::CREATE_SQLSERVER_SPELAION,
             )),
             writes: |t| {
                 let mut out = common_writes(t);

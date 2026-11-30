@@ -682,7 +682,7 @@ async fn sqlserver_streams_exports() {
         Arc::new(ResultStore::new()),
     );
     let _: Vec<CoreEvent> = master
-        .run_script("if db_id('spelaion') is null create database spelaion")
+        .run_script(crate::support::CREATE_SQLSERVER_SPELAION)
         .collect()
         .await;
     let session = Session::new(

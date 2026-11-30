@@ -178,7 +178,7 @@ async fn process_monitor_shows_the_current_sqlserver_session_without_admin_right
 async fn spelaion() -> Option<Session> {
     let master = session("master").await?;
     let _: Vec<CoreEvent> = master
-        .run_script("if db_id('spelaion') is null create database spelaion")
+        .run_script(crate::support::CREATE_SQLSERVER_SPELAION)
         .collect()
         .await;
     session("spelaion").await

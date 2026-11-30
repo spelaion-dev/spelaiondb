@@ -150,7 +150,7 @@ async fn pairs(tag: &str) -> Vec<Pair> {
             first: tls(login(&host, port, "sa", "Spelaion-test-1", "tempdb")),
             second: tls(login(&host, port, "sa", "Spelaion-test-1", "spelaion")),
             schema: "dbo",
-            prepare: vec!["if db_id('spelaion') is null create database spelaion".into()],
+            prepare: vec![crate::support::CREATE_SQLSERVER_SPELAION.into()],
             switch: Some(("use spelaion".into(), "use tempdb".into())),
         });
     }
