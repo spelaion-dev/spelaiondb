@@ -77,7 +77,8 @@
     "mcpHint": "Los agentes que usan spelaiondb mcp solo pueden leer, y cada consulta queda auditada.",
     "mcpWritesUnavailable": "Las escrituras de los agentes aún no están disponibles para este motor: los agentes que usan spelaiondb mcp solo pueden leer, y cada consulta queda auditada.",
     "barrierNotes": {
-      "firebird": "El modo de solo lectura y los agentes leen en una transacción de solo lectura, que no escribe ninguna fila. Una secuencia (generador) aún puede avanzar a través de una función llamada desde un SELECT: las secuencias quedan fuera de las transacciones."
+      "firebird": "El modo de solo lectura y los agentes leen en una transacción de solo lectura, que no escribe ninguna fila. Una secuencia (generador) aún puede avanzar a través de una función llamada desde un SELECT: las secuencias quedan fuera de las transacciones.",
+      "oracle": "El modo de solo lectura y los agentes se apoyan en esta base de datos, no en SpelaionDB. Necesitan Oracle Database 23ai o posterior y un DBA que: mantenga al usuario de la conexión en solo lectura (ALTER USER … READ ONLY); le deje leer el diccionario (SELECT_CATALOG_ROLE, o SELECT sobre SYS.DBA_DB_LINKS y otras cuatro vistas, concedido por SYS); y deje la base de datos sin ningún enlace (database link), y sin Java, entradas de acceso a la red ni bibliotecas fuera de los esquemas propios de Oracle. SpelaionDB lo comprueba cada vez que se conecta y antes de cada lectura de un agente, y si no se cumple, se niega. Los agentes nunca escriben en Oracle."
     },
     "serviceName": "Nombre del servicio",
     "jdbcHint": "Se abre con el puente JDBC de SpelaionDB, que necesita Java 17 o posterior en este equipo. Entra como el administrador del fichero, sin contraseña; un fichero con otro usuario o con contraseña aún no se abre. No se ejecuta nada que defina el fichero, y se rechazan las funciones de ficheros y de red de H2 (CSVREAD, FILE_READ…).",
