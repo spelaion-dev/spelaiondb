@@ -69,7 +69,7 @@
     "file": "File",
     "fileHint": "An existing file, or a new empty one from “New database…”. Inside the repository the path is stored relative to it.",
     "fileFolder": "Folder",
-    "fileFolderHint": "Each CSV, TSV or Parquet file in it is shown as a table, read by DuckDB. Nothing outside the folder is read and nothing is written to it. Inside the repository the path is stored relative to it.",
+    "fileFolderHint": "Each CSV, TSV, Parquet or dBase (.dbf, with its .dbt or .fpt memos) file in it is shown as a table, read by DuckDB. Nothing outside the folder is read and nothing is written to it. Inside the repository the path is stored relative to it.",
     "chooseFileFolder": "Choose the folder of files",
     "fileFolderSafety": "A folder of files is always read-only and is never shown to AI agents.",
     "readOnly": "Read-only",

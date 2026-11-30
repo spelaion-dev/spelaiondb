@@ -49,9 +49,11 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   text tables reach only the database's own folder. Read-only mode and AI agents are not
   available for them. Derby is not supported.
 - **A folder of CSV and Parquet files:** pick **CSV / Parquet folder** and choose the folder.
-  Each `.csv`, `.tsv` (also gzipped) and `.parquet` file in it is shown as a table named after
-  the file, read by DuckDB with its own types; you can also query a file of the folder by
-  its path (`select * from 'orders.csv'` with the full path). The connection is always
+  Each `.csv`, `.tsv` (also gzipped), `.parquet` and dBase or FoxPro `.dbf` file in it is
+  shown as a table named after the file, read by DuckDB with its own types; you can also query
+  a file of the folder by its path (`select * from 'orders.csv'` with the full path, or
+  `select * from read_dbf('…/clients.dbf')`). A `.dbf` table brings its memos from the `.dbt`
+  or `.fpt` file next to it, and its text is read in the code page its file names. The connection is always
   read-only: nothing outside the folder can be read, nothing is written to it, and AI agents
   never see it. The file says `engine = "duckdb"`, `database = "<folder>"` and
   `file_folder = true`. A file DuckDB cannot read gets no table; files added later appear

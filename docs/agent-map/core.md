@@ -625,7 +625,11 @@
   `glob` lists (names quoted by the dialect, paths as literals), then `lock_configuration`.
   Writing to the folder is refused by the read-only barrier, and agents never see it
   (`AgentView::FileFolder`). Any change there needs tests that try to read outside the folder
-  or write to it (`tests/file_folder.rs`).
+  or write to it (`tests/file_folder.rs`). dBase and FoxPro tables (`.dbf`, SDB-323) are views
+  over the DuckDB plugin's `read_dbf`, which reads them through its own bounded reader and
+  keeps to `allowed_directories` itself (the plugin's `src/read_dbf.rs`); their `.dbt`/`.fpt`
+  memo files are no views. A plugin build without `read_dbf` leaves a `.dbf` in the report's
+  skipped files.
   `write.rs` holds the barriers and the transaction of agents' writes (ADR-019, ADR-020: one
   statement, never destructive, only the kinds on its allow list). Each engine's read barrier
   is in `readonly.rs` (ADR-020) and is tested in `tests/agents_engines.rs`; like
