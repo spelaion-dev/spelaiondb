@@ -68,14 +68,24 @@ pub async fn set_session_read_only(
             engine: engine.as_str().into(),
         });
     }
-    // Oracle's barrier is the connection's read-only database user, which this toggle cannot
-    // create; "read-only for this session" on Oracle is SDB-478. Keep refusing until then.
+    // Oracle's barrier is the session's read-only database user in a database with nothing that
+    // reaches a writable session (ADR-092), which this toggle cannot create: it is offered only on
+    // a session that proves it, checked here on the session itself (SDB-478). The check's
+    // `ROLLBACK` probe changes nothing: the toggle only runs with no transaction open (below,
+    // asked of the driver first). No statement of the engine's follows: the user is the barrier.
     if read_only && engine == spelaion_config::Engine::Oracle {
-        return Err(SessionReadOnlyError::ServerRefuses(
-            "Oracle's read-only mode is the connection's read-only database user, not a session \
-             toggle: open a read-only Oracle connection instead"
-                .into(),
-        ));
+        if !matches!(
+            session.connection().transaction_state().await,
+            Ok(spelaion_driver_api::TransactionState::Idle)
+        ) {
+            return Err(SessionReadOnlyError::TransactionOpen);
+        }
+        if let Some(reason) = crate::readonly::oracle_read_only(session.connection().as_ref())
+            .await
+            .refusal()
+        {
+            return Err(SessionReadOnlyError::ServerRefuses(reason));
+        }
     }
     if read_only
         && let Some(reason) = session

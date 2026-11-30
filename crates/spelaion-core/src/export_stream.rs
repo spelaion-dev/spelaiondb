@@ -826,6 +826,26 @@ pub(crate) async fn read_only_transaction<T, E>(
 where
     E: From<ExportError> + From<DriverError>,
 {
+    // Oracle's barrier is the session's read-only user in a database with nothing that reaches a
+    // writable session (ADR-092), proven when the read's own session opened. No `SET TRANSACTION
+    // READ ONLY` (point 3): the links, Java, host-ACE and library answers are asked again, as
+    // before an agent's read, and the read ends by the driver's transaction state, never a
+    // `ROLLBACK` (point 4; SDB-478).
+    if session.dialect().name() == "oracle" {
+        if let Some(reason) = session.read_only_transaction_refusal() {
+            return Err(ExportError::Invalid(reason).into());
+        }
+        if let Some(reason) =
+            crate::readonly::oracle_reads_allowed(session.connection().as_ref()).await
+        {
+            return Err(ExportError::Invalid(reason).into());
+        }
+        let result = read.await;
+        if !left_to_owner(&result) {
+            session.end_oracle_read().await;
+        }
+        return result;
+    }
     let (begin, end) = barrier(session)?;
     enter(session, begin).await?;
     let result = read.await;
@@ -1401,5 +1421,187 @@ mod tests {
         }
         assert!(render(&"x".repeat(MAX_NAME_PATTERN + 1), "%Y").is_err());
         assert!(render("{table}", &"%Y".repeat(MAX_NAME_PATTERN)).is_err());
+    }
+
+    /// An Oracle connection that records what it is sent: every count of ADR-092's dynamic
+    /// answers is 0, and its transaction state is `state`.
+    struct OracleRecorder {
+        capabilities: spelaion_driver_api::Capabilities,
+        sent: Arc<std::sync::Mutex<Vec<String>>>,
+        state: spelaion_driver_api::TransactionState,
+    }
+
+    struct NoCancel;
+
+    #[async_trait::async_trait]
+    impl spelaion_driver_api::CancelHandle for NoCancel {
+        async fn cancel(&self) -> spelaion_driver_api::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl spelaion_driver_api::Connection for OracleRecorder {
+        fn capabilities(&self) -> &spelaion_driver_api::Capabilities {
+            &self.capabilities
+        }
+        async fn execute(
+            &self,
+            sql: &str,
+            _opts: &ExecOptions,
+        ) -> spelaion_driver_api::Result<spelaion_driver_api::EventStream> {
+            self.sent.lock().unwrap().push(sql.to_string());
+            let schema = Arc::new(spelaion_driver_api::ResultSchema::new(vec![
+                spelaion_driver_api::ColumnMeta {
+                    name: "count".into(),
+                    logical: LogicalType::Int,
+                    native_type: "NUMBER".into(),
+                    native_id: None,
+                    origin: None,
+                },
+            ]));
+            let batch = RecordBatch::try_new(
+                schema.arrow.clone(),
+                vec![Arc::new(arrow::array::Int64Array::from(vec![0]))],
+            )
+            .unwrap();
+            Ok(Box::pin(futures_util::stream::iter(vec![
+                Ok(ExecEvent::Columns(schema)),
+                Ok(ExecEvent::Batch(batch)),
+                Ok(ExecEvent::Done {
+                    rows_affected: None,
+                }),
+            ])))
+        }
+        fn cancel_handle(&self) -> Arc<dyn spelaion_driver_api::CancelHandle> {
+            Arc::new(NoCancel)
+        }
+        async fn server_version(&self) -> spelaion_driver_api::Result<String> {
+            Ok("23".into())
+        }
+        async fn transaction_state(
+            &self,
+        ) -> spelaion_driver_api::Result<spelaion_driver_api::TransactionState> {
+            self.sent.lock().unwrap().push("<transaction state>".into());
+            Ok(self.state)
+        }
+        async fn list_schemas(
+            &self,
+        ) -> spelaion_driver_api::Result<Vec<spelaion_driver_api::SchemaInfo>> {
+            Ok(Vec::new())
+        }
+        async fn list_objects(
+            &self,
+            _schema: &str,
+        ) -> spelaion_driver_api::Result<Vec<spelaion_driver_api::ObjectInfo>> {
+            Ok(Vec::new())
+        }
+        async fn describe_table(
+            &self,
+            _schema: &str,
+            _name: &str,
+        ) -> spelaion_driver_api::Result<spelaion_driver_api::TableInfo> {
+            Err(DriverError::Other("no tables".into()))
+        }
+    }
+
+    fn oracle_session(
+        state: spelaion_driver_api::TransactionState,
+        barrier: crate::readonly::OracleBarrier,
+    ) -> (Session, Arc<std::sync::Mutex<Vec<String>>>) {
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let connection = OracleRecorder {
+            capabilities: spelaion_driver_api::Capabilities::default(),
+            sent: sent.clone(),
+            state,
+        };
+        let session = Session::new(
+            Box::new(connection),
+            spelaion_dialect::for_engine("oracle").expect("Oracle's dialect"),
+            Arc::new(crate::ResultStore::new()),
+        )
+        .with_oracle_barrier(barrier);
+        (session, sent)
+    }
+
+    /// ADR-092, points 3 and 4 (SDB-478): on Oracle a read the core runs again in a session of
+    /// its own (an export, a column's statistics, a data search's table) sends no `SET
+    /// TRANSACTION` and no `ROLLBACK`: it asks the four dynamic answers again, runs, and ends by
+    /// the driver's transaction state, reusing an idle session and closing one left open.
+    #[tokio::test]
+    async fn an_oracle_read_asks_again_and_ends_by_the_transaction_state_never_a_rollback() {
+        use spelaion_driver_api::TransactionState;
+        for (state, lost) in [
+            (TransactionState::Idle, false),
+            (TransactionState::Open, true),
+        ] {
+            let (session, sent) = oracle_session(state, passed());
+            let read: Result<u32, ExportError> =
+                read_only_transaction(&session, async { Ok(7) }, |_| false).await;
+            assert_eq!(read.unwrap(), 7);
+            let sent = sent.lock().unwrap().clone();
+            assert_eq!(
+                sent.iter().filter(|sql| sql.contains("count(*)")).count(),
+                4,
+                "the links, Java, host-ACE and library answers: {sent:?}"
+            );
+            assert!(
+                !sent.iter().any(|sql| {
+                    let sql = sql.to_ascii_lowercase();
+                    sql.contains("rollback") || sql.contains("set transaction")
+                }),
+                "{sent:?}"
+            );
+            assert_eq!(sent.last().map(String::as_str), Some("<transaction state>"));
+            let health = session.health().borrow().clone();
+            assert_eq!(
+                matches!(health, crate::SessionHealth::Lost { .. }),
+                lost,
+                "{state:?}: {health:?}"
+            );
+        }
+        // A read its owner ends by closing the session (a cancelled export) asks no state.
+        let (session, sent) = oracle_session(TransactionState::Idle, passed());
+        let _: Result<u32, ExportError> =
+            read_only_transaction(&session, async { Err(ExportError::Cancelled) }, |_| true).await;
+        assert!(
+            !sent
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|s| s == "<transaction state>")
+        );
+    }
+
+    /// A session whose check passed at open.
+    fn passed() -> crate::readonly::OracleBarrier {
+        crate::readonly::OracleBarrier::Checked(crate::OracleReadOnly::ReadOnly)
+    }
+
+    /// A session that did not pass ADR-092's check at open, or that it never ran on, runs
+    /// nothing, and says why.
+    #[tokio::test]
+    async fn an_oracle_session_that_did_not_pass_reads_nothing() {
+        use crate::readonly::OracleBarrier;
+        for barrier in [
+            OracleBarrier::Checked(crate::OracleReadOnly::Writable),
+            OracleBarrier::NotChecked,
+        ] {
+            let (session, sent) =
+                oracle_session(spelaion_driver_api::TransactionState::Idle, barrier);
+            let ran = std::sync::atomic::AtomicBool::new(false);
+            let read: Result<(), ExportError> = read_only_transaction(
+                &session,
+                async {
+                    ran.store(true, std::sync::atomic::Ordering::SeqCst);
+                    Ok(())
+                },
+                |_| false,
+            )
+            .await;
+            assert!(read.is_err());
+            assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+            assert!(sent.lock().unwrap().is_empty());
+        }
     }
 }

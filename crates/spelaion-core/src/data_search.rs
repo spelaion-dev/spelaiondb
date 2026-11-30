@@ -1,7 +1,7 @@
 //! Data search (ADR-043): where does a value appear in the tables the user chose?
 //!
 //! Each table is read once, with one statement the core writes from the catalog and from the
-//! columns' types; the value the user typed is **bound as a parameter** (`$1`, `@P1`, `?1` or
+//! columns' types; the value the user typed is **bound as a parameter** (`$1`, `@P1`, `?1`, `:1` or
 //! MySQL's `@spelaion_p1`, see [`bound_placeholder`]), never written into the SQL text. Like
 //! column statistics and streaming exports (ADR-034):
 //! - every statement is checked again as a single read, and runs inside the engine's read-only
@@ -114,7 +114,8 @@ pub struct SearchColumn {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableSearchSql {
     pub sql: String,
-    /// Bound to the placeholders, in order: only ever the value.
+    /// Bound to the placeholders, in order: only ever the value (on Oracle, once for each place
+    /// it goes, since Oracle binds each occurrence by position).
     pub params: Vec<String>,
     /// The primary key's columns and types (empty when the table has none).
     pub key: Vec<(String, LogicalType)>,
@@ -262,6 +263,7 @@ fn is_large_text(engine: &str, native: &str) -> bool {
         "postgres" => native == "xml",
         "mysql" => native == "text",
         "sqlserver" => matches!(native.as_str(), "text" | "ntext" | "xml"),
+        "oracle" => matches!(native.as_str(), "clob" | "nclob" | "long" | "xmltype"),
         _ => false,
     }
 }
@@ -333,6 +335,9 @@ fn as_text(engine: &str, column: &str) -> String {
         "sqlserver" => format!("CAST({column} AS NVARCHAR(MAX))"),
         "duckdb" => format!("CAST({column} AS VARCHAR)"),
         "clickhouse" => format!("toString({column})"),
+        // Oracle's INSTR, LOWER and SUBSTR take any column and convert it themselves, a CLOB
+        // past 4000 bytes too, which no CAST to a character type would hold (SDB-478).
+        "oracle" => column.to_string(),
         _ => format!("CAST({column} AS TEXT)"),
     }
 }
@@ -389,6 +394,7 @@ fn number(engine: &str, logical: LogicalType, value: &str) -> String {
         // ClickHouse compares a decimal with integers and decimals, but not with floats.
         "clickhouse" if logical == LogicalType::Float => format!("toFloat64OrNull({value})"),
         "clickhouse" => format!("toDecimal128OrNull({value}, 10)"),
+        "oracle" => format!("TO_NUMBER({value})"),
         _ => format!("CAST({value} AS NUMERIC)"),
     }
 }
@@ -404,6 +410,8 @@ fn contains_bytes(engine: &str, column: &str, value: &str) -> String {
         "duckdb" => format!("contains(CAST({column} AS VARCHAR), {value})"),
         // A ClickHouse `String` holds any bytes.
         "clickhouse" => format!("position(toString({column}), {value}) > 0"),
+        // A RAW column is turned into a BLOB on the way, as Oracle does for DBMS_LOB.
+        "oracle" => format!("DBMS_LOB.INSTR({column}, UTL_RAW.CAST_TO_RAW({value})) > 0"),
         _ => format!("instr({column}, CAST({value} AS BLOB)) > 0"),
     }
 }
@@ -449,7 +457,14 @@ pub fn table_search_sql(
         })
         .collect::<Option<_>>()
         .unwrap_or_default();
-    let placeholder = bound_placeholder(engine, 1);
+    // Oracle binds each occurrence of a placeholder by position, so every place the value goes
+    // gets a number of its own (`:1`, `:2`…) and the value is bound once for each (SDB-478). A
+    // mark no identifier holds (Oracle's names cannot hold U+0001) stands in for them first.
+    let placeholder = if engine == "oracle" {
+        ORACLE_VALUE_MARK.to_string()
+    } else {
+        bound_placeholder(engine, 1)
+    };
     let mut select = Vec::new();
     for (i, (name, _)) in key.iter().enumerate() {
         select.push(format!(
@@ -504,19 +519,37 @@ pub fn table_search_sql(
         qualified(dialect, &table.schema, &table.table),
         conditions.join("\n   OR ")
     );
-    if engine == "firebird" {
-        // Firebird has no LIMIT (SDB-319).
+    if engine == "firebird" || engine == "oracle" {
+        // Firebird has no LIMIT (SDB-319), nor has Oracle (SDB-478).
         sql.push_str(&format!("\nFETCH FIRST {limit} ROWS ONLY"));
     } else if engine != "sqlserver" {
         sql.push_str(&format!("\nLIMIT {limit}"));
     }
+    let (sql, params) = if engine == "oracle" {
+        let mut numbered = String::with_capacity(sql.len());
+        let mut count = 0;
+        let mut rest = sql.as_str();
+        while let Some(at) = rest.find(ORACLE_VALUE_MARK) {
+            count += 1;
+            numbered.push_str(&rest[..at]);
+            numbered.push_str(&bound_placeholder(engine, count));
+            rest = &rest[at + ORACLE_VALUE_MARK.len()..];
+        }
+        numbered.push_str(rest);
+        (numbered, vec![value.to_string(); count])
+    } else {
+        (sql, vec![value.to_string()])
+    };
     Ok(Some(TableSearchSql {
         sql,
-        params: vec![value.to_string()],
+        params,
         key,
         columns: searched,
     }))
 }
+
+/// Where the value goes in Oracle's statement, before each place is numbered.
+const ORACLE_VALUE_MARK: &str = "\u{1}spelaion_value\u{1}";
 
 /// `SELECT * FROM table WHERE 1 = 0`: the table's columns and their types, without rows.
 pub fn probe_sql(dialect: &dyn spelaion_driver_api::Dialect, table: &SearchTable) -> String {
@@ -928,6 +961,67 @@ mod tests {
                 true
             ),
             Some(SearchColumnKind::Number)
+        );
+    }
+
+    /// Oracle binds each occurrence of a placeholder by position (SDB-478): every place the value
+    /// goes is numbered, and the value is bound once for each.
+    #[test]
+    fn oracles_search_numbers_each_place_the_value_goes() {
+        let oracle = spelaion_dialect::for_engine("oracle").unwrap();
+        let options = DataSearchOptions {
+            numbers: true,
+            large: true,
+            ..DataSearchOptions::default()
+        };
+        let search = table_search_sql(
+            oracle.as_ref(),
+            &table(),
+            &[
+                meta("ID", LogicalType::Int, "NUMBER"),
+                meta("NAME", LogicalType::Text, "VARCHAR2"),
+                meta("NOTE", LogicalType::Text, "CLOB"),
+                meta("DATA", LogicalType::Bytes, "RAW"),
+            ],
+            &["ID".to_string()],
+            "42",
+            &options,
+        )
+        .unwrap()
+        .expect("columns to search");
+        assert!(!search.sql.contains('\u{1}'), "{}", search.sql);
+        let places = (1..=search.params.len())
+            .filter(|n| search.sql.contains(&format!(":{n}")))
+            .count();
+        assert_eq!(places, search.params.len(), "{}", search.sql);
+        assert!(search.params.len() > 4, "{}", search.sql);
+        assert!(search.params.iter().all(|p| p == "42"));
+        assert!(
+            !search
+                .sql
+                .contains(&format!(":{}", search.params.len() + 1))
+        );
+        assert!(
+            search.sql.contains("FETCH FIRST 100 ROWS ONLY"),
+            "{}",
+            search.sql
+        );
+        assert!(!search.sql.contains("LIMIT"), "{}", search.sql);
+        assert!(search.sql.contains("TO_NUMBER(:"), "{}", search.sql);
+        assert!(
+            search.sql.contains("DBMS_LOB.INSTR(\"DATA\""),
+            "{}",
+            search.sql
+        );
+        assert_eq!(
+            column_kind(
+                "oracle",
+                &meta("c", LogicalType::Text, "CLOB"),
+                &DataSearchOptions::default(),
+                false
+            ),
+            None,
+            "a CLOB is large text"
         );
     }
 
