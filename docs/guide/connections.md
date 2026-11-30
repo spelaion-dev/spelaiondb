@@ -47,8 +47,9 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   functions and triggers it defines, H2's functions written as source code and its linked
   tables do nothing, H2's file and network functions (`FILE_READ`, `FILE_WRITE`, `CSVREAD`,
   `CSVWRITE`, `LINK_SCHEMA`) are refused even when you type them, and HSQLDB's `LOAD_FILE` and
-  text tables reach only the database's own folder. Read-only mode and AI agents are not
-  available for them. Derby is not supported.
+  text tables reach only the database's own folder. Their SQL is read as standard SQL, so
+  read-only mode, AI agents, editing rows, importing and the rest are not offered: see
+  [Connections read as standard SQL](#connections-read-as-standard-sql). Derby is not supported.
 - **A folder of CSV and Parquet files:** pick **CSV / Parquet folder** and choose the folder.
   Each `.csv`, `.tsv` (also gzipped), `.parquet` and dBase or FoxPro `.dbf` file in it is
   shown as a table named after the file, read by DuckDB with its own types; you can also query
@@ -210,9 +211,10 @@ says where statements end, nothing else.
   script, the statement under the cursor, `${name}` variables, `:name` parameters (written into
   the statement as standard literals), session setup and history work as on any engine.
 - **What is not offered:** read-only mode and AI agents, whatever the server says about itself:
-  SpelaionDB has no safeguard of its own for them there. On the Flight SQL connections (Flight
-  SQL, Dremio, GizmoSQL, InfluxDB 3) there is also no editing of rows, no importing, no plans
-  and no transaction controls.
+  SpelaionDB has no safeguard of its own for them there. Nor editing rows, importing or copying
+  rows into them, searching their data, plans or transaction controls (commit and rollback):
+  each needs values written or bound in a way the server is known to read, and SpelaionDB
+  keeps them off whatever the engine's plugin offers.
 - **What the confirmations know:** they ask what they ask everywhere (`DROP`, `TRUNCATE`, a
   `DELETE` or `UPDATE` without `WHERE`, and on a connection whose type confirms changes,
   whatever SpelaionDB cannot show to be a read), but they know less of the server than on an
