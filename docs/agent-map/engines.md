@@ -147,14 +147,14 @@
   (statements end at `;`, which is not sent; a PL/SQL unit keeps its `;`s until a line holding
   only `/`; `q'[…]'` strings), and `guard.rs`'s reading of a PL/SQL block it cannot parse
   (`oracle_unparsed_risk`: a risky word or dynamic SQL in an anonymous block asks; defining a
-  unit asks nothing). It has **no read-only mode and no agents yet**: the configuration
-  refuses `read_only` and `has_read_barrier` (`agent_view`, the form) leaves it out, because
-  a function with an autonomous transaction writes from inside a `SELECT`, even in a
-  read-only transaction (ADR-059's 2026-11-15 note), and undoes any session setting that would
-  stop it (`DISABLE COMMIT IN PROCEDURE`, `READ_ONLY = TRUE`) with an `ALTER SESSION` of its
-  own (the 2026-11-23 note; `tests/oracle.rs` keeps that evidence). Do not turn the barrier on
-  with a session setting; no exports, column statistics or data search either, which need
-  that barrier. ADR-080 bases the barrier on a user the database keeps read-only;
+  unit asks nothing). It has **read-only connections and agents** (SDB-476), but only on a
+  session that proves the barrier: `has_read_barrier` is now true and `read_only` loads. A
+  session setting is never the barrier, because a function with an autonomous transaction writes
+  from inside a `SELECT`, even in a read-only transaction (ADR-059's 2026-11-15 note), and undoes
+  any session setting that would stop it (`DISABLE COMMIT IN PROCEDURE`, `READ_ONLY = TRUE`) with
+  an `ALTER SESSION` of its own (the 2026-11-23 note; `tests/oracle.rs` keeps that evidence).
+  Streaming exports, column statistics, the data search and "read-only for this session" are
+  still refused on Oracle (they wait for SDB-478). ADR-080 bases the barrier on a user the database keeps read-only;
   `testing/docker` has one (`spelaion_ro`), and `tests/oracle.rs` keeps what it refuses and the
   write a link to a writable user still lets through (ADR-080's note of 2026-11-28, which
   contradicts its point 8). ADR-092 supersedes ADR-080's points 3, 6, 7, 8 and 9: the barrier
@@ -163,7 +163,12 @@
   `SYS.DBA_OBJECTS`, `SYS.DBA_HOST_ACES` and `SYS.DBA_LIBRARIES`, read under a DBA's grant, at
   open and before each agent read; ADR-092's notes of 2026-11-28 and 2026-11-30, both accepted by
   Pablo), Oracle gets no `SET TRANSACTION READ ONLY`, and a read ends by the driver's transaction
-  state, never by a `ROLLBACK`; nothing is on until its get-around tests pass. The core's own
+  state, never by a `ROLLBACK`. It is on (SDB-476): `open_connection` proves the six answers per
+  session (readonly.rs::`oracle_read_only`, surfaced as the typed `OracleReadOnly` the connection
+  test reads), `run_read_only` re-checks the four dynamic answers before each agent read, and a read
+  ends by the transaction state — idle reused, otherwise the session is closed (a read-only user
+  cannot roll back). `testing/docker`'s `spelaion_ro` holds `SELECT_CATALOG_ROLE`, which the check
+  needs to read the dictionary. The core's own
   layers are built ahead of the barrier (SDB-475): `classify.rs`'s read-only classifier has an
   Oracle arm (it refuses the packages, URI types and `@link` names that reach outside the
   database, in any part of a name and however written, and `SELECT … FOR UPDATE`), and

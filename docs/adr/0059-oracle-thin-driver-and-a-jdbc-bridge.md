@@ -164,6 +164,12 @@ agents' reads are offered on Oracle only where the database keeps the session's 
 checked on each session, and closed everywhere else. Not implemented yet: until its tests pass,
 Oracle still has no read-only mode and no agents.
 
+**2026-11-30: implemented (SDB-476).** Read-only connections and agents are now offered on Oracle,
+on a session that proves the barrier ADR-092 settled (it superseded ADR-080's points on the
+barrier): a user the database keeps read-only, in a database with no link, no user Java, no
+non-Oracle network ACE and no user library, checked at open and before each agent read. Every other
+session is refused. The check is in `crates/spelaion-core/src/readonly.rs`.
+
 **2026-11-28: the JDBC bridge, for H2 and HSQLDB (SDB-317).** `spelaion-dev/spelaiondb-plugin-jdbc`
 follows point 4:
 

@@ -247,6 +247,15 @@ entry for a non-Oracle principal in `SYS.DBA_HOST_ACES` (compared case-insensiti
 library outside Oracle-maintained schemas in `SYS.DBA_LIBRARIES`. Oracle gets read-only mode and
 agents only on a database that passes all of them. SDB-476 builds them into the check.
 
+**2026-11-30: implemented (SDB-476).** `Engine::has_read_barrier` is true for Oracle, the
+configuration no longer refuses `read_only`, and the whole check lives in
+`crates/spelaion-core/src/readonly.rs` (`oracle_read_only`, a typed `OracleReadOnly` result the
+connection test reads; `oracle_barrier` at open, `oracle_reads_allowed` before each agent read).
+A read ends by the driver's transaction state, never a `ROLLBACK`; there is no `SET TRANSACTION
+READ ONLY`. "Read-only for this session", streaming exports, column statistics and the data search
+stay refused on Oracle until SDB-478. `testing/docker`'s `spelaion_ro` was granted
+`SELECT_CATALOG_ROLE`, which the check needs to read the dictionary.
+
 ## Sources
 - `crates/spelaion-core/tests/oracle.rs` (the tests named above), against `testing/docker`'s
   Oracle Free 23.26.3 and its read-only user (`oracle/startup/02-spelaion-ro.sql`). They need
