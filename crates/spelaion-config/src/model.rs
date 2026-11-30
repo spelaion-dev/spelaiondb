@@ -600,9 +600,13 @@ impl Engine {
             | Engine::Trino
             | Engine::Presto
             // A read-only transaction, read back from `MON$TRANSACTIONS` (SDB-319).
-            | Engine::Firebird => true,
+            | Engine::Firebird
+            // Oracle's barrier is a user the database keeps read-only, in a database with no way for
+            // that user's code to reach a writable session; each session proves it at open and each
+            // agent read re-checks (ADR-092). The engine is visible to agents and read-only
+            // connections load; a session that does not prove it is refused per session, not here.
+            | Engine::Oracle => true,
             Engine::Mongodb
-            | Engine::Oracle
             | Engine::Libsql
             | Engine::Redis
             | Engine::Cassandra

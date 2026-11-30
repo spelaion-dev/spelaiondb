@@ -786,16 +786,8 @@ pub(crate) fn validate_connection(
             ));
         }
     }
-    // ADR-059, point 2: Oracle's read-only mode waits for a barrier that stands up to tests
-    // that try to get around it (a function with an autonomous transaction writes from inside
-    // a SELECT, even in a read-only transaction, and undoes any session setting that would
-    // stop it: ADR-059's 2026-11-23 note).
-    if file.engine == Engine::Oracle && file.read_only {
-        return Err(ConfigError::new(
-            path,
-            "Oracle has no read-only mode in SpelaionDB yet: remove `read_only`",
-        ));
-    }
+    // Oracle's read-only mode is a read-only database user, checked per session at open (ADR-092):
+    // `read_only = true` loads, and the session opens only if the check passes. No config refusal.
     // ADR-058, point 4: libSQL has no session barrier; a read-only token is the server's.
     if file.engine == Engine::Libsql && file.read_only {
         return Err(ConfigError::new(

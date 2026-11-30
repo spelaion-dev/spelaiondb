@@ -33,10 +33,13 @@
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
-use spelaion_driver_api::{ColumnMeta, DriverError, ExecEvent, ExecOptions, Value};
+use spelaion_driver_api::{
+    ColumnMeta, Connection, DriverError, ExecEvent, ExecOptions, TransactionState, Value,
+};
 
 use crate::Session;
 use crate::classify::{ReadKind, classify_read_only, reject_mysql_executable_comments};
+use crate::server_family::first_row;
 
 #[derive(Debug, Clone)]
 pub struct ReadLimits {
@@ -113,6 +116,94 @@ const CURSOR: &str = "spelaion_readonly";
 /// Margin of the client timer over `statement_timeout` in PostgreSQL.
 const CLIENT_GRACE: Duration = Duration::from_secs(2);
 
+// ----------------------------------------------------------------- Oracle's read barrier (ADR-092)
+//
+// Oracle has no read-only transaction we can rely on (a function with an autonomous transaction
+// writes from inside a `SELECT`, even in one, and undoes any session setting that would stop it;
+// ADR-059's note of 2026-11-23). Its barrier is the database's: a user the database itself keeps
+// read-only, in a database with no way for that user's code to reach a writable session. The core
+// never makes any of this true; it only reads whether it is, at open and before each agent read,
+// and refuses otherwise. None of the queries returns a secret.
+
+/// The dictionary's answer: the session's user is one the database keeps read-only.
+const ORACLE_USER_READ_ONLY: &str = "select read_only from sys.user_users";
+/// No database link at all: its remote code runs in a writable session (ADR-092, point 1). Needs a
+/// DBA's grant to read, which a read-only user does not have by default.
+const ORACLE_LINKS: &str = "select count(*) from sys.dba_db_links";
+/// No Java outside Oracle's own schemas: a user's Java opens a writable JDBC session (2026-11-28).
+const ORACLE_JAVA: &str = "select count(*) from sys.dba_objects o \
+     where o.object_type like 'JAVA%' and not exists (select 1 from sys.dba_users u \
+     where u.username = o.owner and u.oracle_maintained = 'Y')";
+/// No `connect` host ACE for a non-Oracle principal: Oracle gates every outbound socket behind one,
+/// so a non-Oracle user's network write-back needs it (2026-11-30; the view stores it upper-case).
+const ORACLE_ACE: &str = "select count(*) from sys.dba_host_aces a \
+     where lower(a.privilege) = 'connect' and a.principal not in (select u.username \
+     from sys.dba_users u where u.oracle_maintained = 'Y')";
+/// No library outside Oracle's own schemas: an external procedure needs one (2026-11-30).
+const ORACLE_LIBRARY: &str = "select count(*) from sys.dba_libraries l \
+     where l.owner not in (select u.username from sys.dba_users u where u.oracle_maintained = 'Y')";
+
+/// The refusals name what a DBA must set, never a secret (a link's name could appear, its password
+/// never; here not even the name).
+const ORACLE_NOT_READ_ONLY: &str = "Oracle reads and agents need a user the database keeps read-only: a DBA must run ALTER USER … READ ONLY (Oracle 23ai or later)";
+const ORACLE_NOT_REFUSED_WRITE: &str = "this Oracle session is not read-only (it accepted a ROLLBACK): a DBA must make its user read-only with ALTER USER … READ ONLY";
+const ORACLE_NO_GRANT: &str = "the Oracle read-only check cannot read the data dictionary: a DBA must grant the user SELECT on SYS.DBA_DB_LINKS, SYS.DBA_OBJECTS, SYS.DBA_HOST_ACES, SYS.DBA_USERS and SYS.DBA_LIBRARIES, or SELECT_CATALOG_ROLE";
+const ORACLE_HAS_LINK: &str = "this Oracle database has a database link, whose remote code runs in a writable session: a DBA must drop every link before read-only mode and agents are offered";
+const ORACLE_HAS_JAVA: &str = "this Oracle database has Java outside Oracle's own schemas, which can open a writable session: a DBA must drop it before read-only mode and agents are offered";
+const ORACLE_HAS_ACE: &str = "this Oracle database has a network access control entry for a non-Oracle user, which can write over the network: a DBA must remove it before read-only mode and agents are offered";
+const ORACLE_HAS_LIBRARY: &str = "this Oracle database has a library outside Oracle's own schemas, which an external procedure can write through: a DBA must drop it before read-only mode and agents are offered";
+
+/// Whether a single statement failed, with its error text; `None` when it ran. Used for the
+/// ROLLBACK probe, whose refusal (ORA-28194) is the proof the session is read-only.
+async fn statement_error(connection: &dyn Connection, sql: &str) -> Option<String> {
+    let mut events = match connection.execute(sql, &ExecOptions::default()).await {
+        Ok(events) => events,
+        Err(error) => return Some(error.to_string()),
+    };
+    while let Some(event) = events.next().await {
+        if let Err(error) = event {
+            return Some(error.to_string());
+        }
+    }
+    None
+}
+
+/// The four answers a writable user could change after the session opened (ADR-092): no link, no
+/// user Java, no non-Oracle network ACE, no user library. `Some(reason)` names the first that
+/// fails; `None` when all pass. Asked at open and again before each agent read.
+pub(crate) async fn oracle_reads_allowed(connection: &dyn Connection) -> Option<String> {
+    for (sql, refusal) in [
+        (ORACLE_LINKS, ORACLE_HAS_LINK),
+        (ORACLE_JAVA, ORACLE_HAS_JAVA),
+        (ORACLE_ACE, ORACLE_HAS_ACE),
+        (ORACLE_LIBRARY, ORACLE_HAS_LIBRARY),
+    ] {
+        match first_row(connection, sql).await {
+            // A count query always returns one row when it runs, so `None` means it could not
+            // run — a missing grant, which is a no.
+            None => return Some(ORACLE_NO_GRANT.to_string()),
+            Some(row) if row.first().map(String::as_str) == Some("0") => {}
+            Some(_) => return Some(refusal.to_string()),
+        }
+    }
+    None
+}
+
+/// The whole six-answer check at open (ADR-092): the dictionary's read-only flag, the ROLLBACK
+/// probe sent right after connect and before the session setup (ADR-037), then the four answers of
+/// [`oracle_reads_allowed`]. `Some(reason)` when any says the session is not safely read-only.
+pub(crate) async fn oracle_barrier(connection: &dyn Connection) -> Option<String> {
+    match first_row(connection, ORACLE_USER_READ_ONLY).await {
+        Some(row) if row.first().map(String::as_str) == Some("YES") => {}
+        _ => return Some(ORACLE_NOT_READ_ONLY.to_string()),
+    }
+    match statement_error(connection, "rollback").await {
+        Some(error) if error.contains("ORA-28194") => {}
+        _ => return Some(ORACLE_NOT_REFUSED_WRITE.to_string()),
+    }
+    oracle_reads_allowed(connection).await
+}
+
 impl Session {
     /// Runs a single read statement with limits. It never leaves a transaction open.
     pub async fn run_read_only(
@@ -127,10 +218,7 @@ impl Session {
         // A server of PostgreSQL's protocol that accepts `BEGIN READ ONLY` and still writes, or
         // Babelfish, whose T-SQL reaches PostgreSQL's functions past SQL Server's rolled-back
         // transaction, has no second layer (SDB-169, SDB-313): nothing is sent.
-        if let Some(reason) = self
-            .server_family()
-            .and_then(crate::ServerFamily::read_only_transactions_refusal)
-        {
+        if let Some(reason) = self.read_only_transaction_refusal() {
             return Err(ReadError::Unsupported(reason));
         }
         let started = Instant::now();
@@ -184,6 +272,28 @@ impl Session {
                     let result = result?;
                     rollback?;
                     Ok(result)
+                }
+                // Oracle's barrier is the read-only database user, proven at open (ADR-092). There
+                // is no `SET TRANSACTION READ ONLY` (ADR-092, point 3): it would trap the session
+                // in a snapshot it could never end. Re-check, before the read, the answers a
+                // writable user could change after the session opened; then run the read; then end
+                // by the transaction state, never a ROLLBACK (ADR-092, point 4).
+                "oracle" => {
+                    if let Some(reason) = oracle_reads_allowed(self.connection().as_ref()).await {
+                        self.mark_lost(reason.clone());
+                        return Err(ReadError::Unsupported(reason));
+                    }
+                    let result = self.collect(sql, limits.max_rows).await;
+                    match self.connection().transaction_state().await {
+                        // Idle: nothing to end, the session is used again.
+                        Ok(TransactionState::Idle) => {}
+                        // Open, failed, or unreadable: a read-only user cannot ROLLBACK it
+                        // (ORA-28194), so the session is closed and the next read opens a new one.
+                        _ => self.mark_lost(
+                            "the Oracle read left a transaction open, which a read-only user cannot roll back; the session is closed",
+                        ),
+                    }
+                    result
                 }
                 other => Err(ReadError::Unsupported(other.into())),
             }
