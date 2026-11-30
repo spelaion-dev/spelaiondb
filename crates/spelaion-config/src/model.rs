@@ -664,6 +664,49 @@ impl Engine {
         }
     }
 
+    /// The endings of the files an embedded engine's database is made of, when its name is the
+    /// file's without the whole ending (`shop.mv.db` is H2's database `shop`; `shop.script` and
+    /// `shop.properties` are HSQLDB's), as `spelaion-core`'s `jdbc.rs` reads them. Empty where
+    /// the name is the file's without its last extension (`shop.sqlite`), or there is no file.
+    pub fn database_file_endings(self) -> &'static [&'static str] {
+        match self {
+            Engine::H2 => &[".mv.db", ".h2.db"],
+            Engine::Hsqldb => &[".script", ".properties", ".data", ".log", ".backup"],
+            Engine::Sqlite
+            | Engine::Duckdb
+            // A server: its `.fdb` files are the server's, never a connection's.
+            | Engine::Firebird
+            | Engine::Postgres
+            | Engine::Mysql
+            | Engine::Mariadb
+            | Engine::Sqlserver
+            | Engine::Mongodb
+            | Engine::Clickhouse
+            | Engine::Redis
+            | Engine::Trino
+            | Engine::Presto
+            | Engine::Oracle
+            | Engine::Libsql
+            | Engine::Cassandra
+            | Engine::Tdengine
+            | Engine::Flightsql
+            | Engine::Dremio
+            | Engine::Gizmosql
+            | Engine::Neo4j
+            | Engine::Elasticsearch
+            | Engine::Opensearch
+            | Engine::Solr
+            | Engine::Meilisearch
+            | Engine::Databend
+            | Engine::Spanner
+            | Engine::Hive
+            | Engine::Spark
+            | Engine::Kyuubi
+            | Engine::Impala
+            | Engine::External => &[],
+        }
+    }
+
     pub fn default_port(self) -> Option<u16> {
         match self {
             Engine::Postgres => Some(5432),
