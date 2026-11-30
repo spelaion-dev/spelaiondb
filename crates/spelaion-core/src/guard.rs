@@ -1177,6 +1177,24 @@ mod tests {
         assert_eq!(destructive("mysql", "--note\ndrop table t"), None);
     }
 
+    /// SDB-472: Dremio reads `//` as a line comment and ends a line comment at a carriage
+    /// return, and it ran the DROP in each of these. Its own dialect gives the guard `drop`
+    /// first; the standard reading (`flightsql`) sees no statement, or a `SELECT`.
+    #[test]
+    fn a_drop_behind_dremios_line_comments_asks() {
+        for sql in [
+            "// '\ndrop table t --'",
+            "-- c\rdrop table t /*\nselect 1 */",
+            "// c\rdrop table t",
+        ] {
+            assert_eq!(destructive("dremio", sql), Some(Risk::Drop), "{sql:?}");
+        }
+        assert_eq!(
+            destructive("flightsql", "-- c\rdrop table t /*\nselect 1 */"),
+            None
+        );
+    }
+
     #[test]
     fn unreadable_writes_still_ask() {
         assert_eq!(

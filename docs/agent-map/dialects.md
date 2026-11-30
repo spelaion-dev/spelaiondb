@@ -72,6 +72,10 @@
   Trino has moved (SDB-456): `opening` in `trino.rs` is standard SQL's reading (`'…'`, `"…"`,
   `--`, block comments that do not nest), which the standard dialect (`standard.rs`, the Flight
   SQL engines) reads too, through `trino::split` and `trino::code_ranges`.
+  Dremio (SDB-472) was written on the `SemicolonScanner`: `opening` in `dremio.rs` reads `--`
+  and `//` line comments, each ended at a carriage return or a line feed (Calcite's lexer), and
+  hands everything else to `trino::opening`. What showed each rule is in `engines.md` and in
+  the Flight SQL plugin's `tests/dremio_reading.rs`.
   Hive has moved (SDB-456): `opening` in `hive.rs` reads HiveQL's strings (`'…'` and `"…"`,
   backslash escapes), backquoted names and comments for Hive, Spark, Kyuubi and Impala alike.
   Spanner has moved (SDB-456): `opening` in `spanner.rs` reads GoogleSQL's `'…'` and `"…"`

@@ -16,6 +16,7 @@ use spelaion_driver_api::{Dialect, RequestError, StatementSpan};
 pub mod clickhouse;
 pub mod cql;
 pub mod databend;
+pub mod dremio;
 pub mod duckdb;
 pub mod external;
 pub mod firebird;
@@ -38,6 +39,7 @@ pub mod trino;
 pub use clickhouse::ClickhouseDialect;
 pub use cql::CqlDialect;
 pub use databend::DatabendDialect;
+pub use dremio::DremioDialect;
 pub use duckdb::DuckdbDialect;
 pub use external::{EXTERNAL, ExternalDialect};
 pub use firebird::FirebirdDialect;
@@ -176,9 +178,12 @@ pub fn for_engine(engine: &str) -> Option<Arc<dyn Dialect>> {
         "cassandra" => Some(Arc::new(CqlDialect)),
         // Shaped like SQL, but its own: sent as text, read here (ADR-056).
         "tdengine" => Some(Arc::new(TdengineDialect)),
-        // Flight SQL: standard SQL under each engine's own name, which no barrier answers to.
+        // Flight SQL: standard SQL under each engine's own name, which no barrier answers to,
+        // until the engine has had its own check (ADR-079, point 2).
         "flightsql" => Some(Arc::new(StandardDialect::named("flightsql"))),
-        "dremio" => Some(Arc::new(StandardDialect::named("dremio"))),
+        // Standard SQL with Calcite's line comments, checked against Dremio (SDB-472); no
+        // barrier answers to it either.
+        "dremio" => Some(Arc::new(DremioDialect)),
         "gizmosql" => Some(Arc::new(StandardDialect::named("gizmosql"))),
         // The JDBC bridge's engines (ADR-059): standard SQL under each engine's own name, which
         // no barrier answers to (ADR-079).

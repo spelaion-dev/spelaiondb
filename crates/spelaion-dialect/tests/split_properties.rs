@@ -571,9 +571,29 @@ fn extra_atoms(label: &str) -> Vec<(u32, S)> {
                 (1, Just(r"'C:\data\'".to_string()).boxed()),
             ]
         }
-        "trino" | "presto" | "flightsql" | "dremio" | "gizmosql" => {
+        "trino" | "presto" | "flightsql" | "gizmosql" => {
             vec![(1, doubled('\'', '\'')), (1, doubled('"', '"'))]
         }
+        // Calcite's line comments (SDB-472): `//` as well as `--`, each ended by a carriage
+        // return as well as by a line feed. Their bodies hold quotes and `;`.
+        "dremio" => vec![
+            (1, doubled('\'', '\'')),
+            (1, doubled('"', '"')),
+            (
+                1,
+                text_of(LINE, 10).prop_map(|b| format!("// {b}\n")).boxed(),
+            ),
+            (
+                1,
+                text_of(LINE, 10).prop_map(|b| format!("// {b}\r")).boxed(),
+            ),
+            (
+                1,
+                text_of(LINE, 10).prop_map(|b| format!("-- {b}\r")).boxed(),
+            ),
+            // A backslash is a character like any other: this string ends at its quote.
+            (1, Just(r"'C:\data\'".to_string()).boxed()),
+        ],
         "hive" | "spark" | "kyuubi" | "impala" => vec![
             (1, backslash_string('\'')),
             (1, backslash_string('"')),
