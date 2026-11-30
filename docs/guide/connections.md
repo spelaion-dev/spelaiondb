@@ -65,7 +65,7 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   application writes. The last hop must allow running commands, not only port forwarding.
   Cancelling a query ends that session (`sqlite3` stops when interrupted); reconnect to go
   on.
-- **Firebird** (coming soon): Firebird 3, 4 and 5, with no Firebird client installed. The
+- **Firebird:** Firebird 3, 4 and 5, with no Firebird client installed. The
   database is its path on the server (`/var/lib/firebird/data/app.fdb`) or an alias. A running
   query **cannot be cancelled yet**: it runs until the server finishes it. Firebird has no TLS:
   use an SSH tunnel. Scripts may use `SET TERM`, and `EXECUTE BLOCK` and procedures keep the `;`s

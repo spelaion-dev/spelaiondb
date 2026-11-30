@@ -37,9 +37,10 @@
 #
 # Pinned: DuckDB, SQL Server, MySQL and MariaDB (one plugin), PostgreSQL, MongoDB, ClickHouse,
 # Redis, Trino and Presto (one plugin), Oracle, libSQL, Cassandra, Flight SQL (one plugin for its
-# engines), Neo4j, TDengine, HiveServer2 (one plugin for Hive, Spark, Kyuubi and Impala) and the
-# JDBC bridge (one plugin for H2 and HSQLDB). None of their drivers is compiled into the core:
-# these builds, inside the installer, are what serves those engines.
+# engines), Neo4j, TDengine, HiveServer2 (one plugin for Hive, Spark, Kyuubi and Impala),
+# Databend, Spanner, the HTTP search engines (one plugin), the JDBC bridge (one plugin for H2 and
+# HSQLDB) and Firebird. None of their drivers is compiled into the core: these builds, inside the
+# installer, are what serves those engines.
 
 schema_version = 1
 
@@ -669,3 +670,37 @@ archive = "spelaiondb-plugin-jdbc-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
 archive_sha256 = "a2934c6e534b73748007aca61c5d2d00e3a71b697544eed1ad84137a02572904"
 archive_size = 10129854
 program_sha256 = "8a83d78e4be5fd4be5f2f451530df97167cbf15ee47e471356b21be6a472adfd"
+
+# Firebird 3 to 5: its wire protocol through rsfbclient's pure Rust client, patched in the
+# plugin's repository (SDB-319). A running statement cannot be cancelled yet (SDB-547).
+[[plugin]]
+name = "spelaiondb-plugin-firebird"
+repository = "spelaion-dev/spelaiondb-plugin-firebird"
+version = "0.1.0"
+protocol = "1.4"
+engines = ["firebird"]
+min_app = "0.10.0"
+
+[plugin.platform.aarch64-apple-darwin]
+archive = "spelaiondb-plugin-firebird-0.1.0-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "df29e495623b5a9997e4ca587e27ef67b4ea010e825596d72ce8347d54512a37"
+archive_size = 1555022
+program_sha256 = "c907c48588a50ed5d18d91978241c31664089f6691a87d9c6431573b746eed91"
+
+[plugin.platform.x86_64-apple-darwin]
+archive = "spelaiondb-plugin-firebird-0.1.0-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "dac6b505e907157d56bfed38fd822306a59e12856e7a0a93f4d080c0d3389d9a"
+archive_size = 1663996
+program_sha256 = "718ea6dc4c83c7a6d59d7e94fbf30a0906654ff98600a0995117e764742a6038"
+
+[plugin.platform.x86_64-pc-windows-msvc]
+archive = "spelaiondb-plugin-firebird-0.1.0-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "8acffc0885d25b68fa6899878d403fa13a7b4bf7064c56d0dd2d9774aa061bbc"
+archive_size = 1638298
+program_sha256 = "eed0c225b1c7110505297fc8950eda344201b59817264597844cd55e7b3cb94c"
+
+[plugin.platform.x86_64-unknown-linux-gnu]
+archive = "spelaiondb-plugin-firebird-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "4844b5c89c976e0cedf3d1a2890d453695316d9d965d13d31fc2f430a6f0ca4b"
+archive_size = 1887172
+program_sha256 = "61d31c152eb1d68aac993f1a49556e8651c78b31c91f2315bdbd66adae0d4627"

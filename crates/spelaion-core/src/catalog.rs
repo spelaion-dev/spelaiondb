@@ -194,9 +194,9 @@ pub fn engine_catalog() -> Vec<EngineInfo> {
         supported(Engine::Sqlserver, "SQL Server", Relational, Network),
         localdb(),
         supported(Engine::Oracle, "Oracle", Relational, Network),
-        // Planned until spelaiondb-plugin-firebird is pinned (SDB-319): the core reads it
-        // already, through a development build's plugin.
-        planned("firebird", "Firebird", Relational, Network, Some(3050)),
+        // Through spelaiondb-plugin-firebird (SDB-319). A running statement cannot be cancelled
+        // yet: its card says so (`limitations.firebird`).
+        supported(Engine::Firebird, "Firebird", Relational, Network),
         // SQLite's SQL over HTTP: libSQL's server and Turso (ADR-058).
         supported(Engine::Libsql, "libSQL / Turso", Relational, Network),
         // Files only Java can open, through the JDBC bridge's pinned plugin in the user's Java

@@ -123,7 +123,7 @@ outside the team.
   SPELAION_TEST_HTTP_PROXY=127.0.0.1:13128 SPELAION_TEST_MONGO=127.0.0.1:27017
   SPELAION_TEST_PGBOUNCER=127.0.0.1:16432
   SPELAION_TEST_REDIS=127.0.0.1:16379 SPELAION_TEST_CASSANDRA=127.0.0.1:19142
-  SPELAION_TEST_TDENGINE=127.0.0.1:16141
+  SPELAION_TEST_TDENGINE=127.0.0.1:16141 SPELAION_TEST_FIREBIRD=127.0.0.1:13150
   cargo test --workspace`.
 - Hive, Trino, Presto and InfluxDB run in a separate memory-bounded phase: on an isolated test Compose
   project, stop the first phase, start `hive trino presto influxdb bastion1 bastion2`, then run
