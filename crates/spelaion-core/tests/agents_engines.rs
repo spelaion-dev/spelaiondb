@@ -1165,13 +1165,13 @@ async fn duckdb_writes_commit_only_where_the_file_allows_them() {
 // SPELAION_TEST_ORACLE and the plugin.
 #[tokio::test]
 async fn oracle_agent_reads_pass_the_barrier_and_the_classifier() {
+    let _turn = crate::serial::file_turn(module_path!());
     use spelaion_config::{ConnectionId, Resolver, Source, SystemBackend, TrustStore, load};
     use spelaion_core::{
         Engines, OpenConnection, OpenError, OpenOptions, TunnelPool, open_connection,
     };
     use spelaion_ssh::KnownHosts;
 
-    let _turn = crate::serial::file_turn(module_path!());
     let Ok(addr) = std::env::var("SPELAION_TEST_ORACLE") else {
         eprintln!("SPELAION_TEST_ORACLE not set: test skipped");
         return;
