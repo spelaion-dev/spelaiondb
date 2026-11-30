@@ -33,6 +33,7 @@ mod filter;
 mod find;
 mod generate;
 mod geometry;
+mod gizmosql;
 mod group;
 mod guard;
 mod health;

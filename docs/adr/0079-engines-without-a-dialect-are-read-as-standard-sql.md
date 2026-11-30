@@ -107,6 +107,19 @@ are in the same place (ADR-041, point 5; ADR-065, point 5: they keep the standar
    AGENTS.md). A server that takes changes only as update requests refuses them, and its error
    is shown as it is.
 
+   **2026-11-30 (SDB-473, decided under Pablo's standing yes for v0.19):** point 7 holds only
+   where the query request runs a statement once. It does on every server SpelaionDB connects
+   to, and the Flight SQL plugin's tests (0.1.2) check that it sends each statement once.
+   **GizmoSQL's SQLite backend runs every statement twice** (once when asked about it, again
+   when its result is read: one `INSERT` adds two rows), so the core refuses it as it connects,
+   recognised by the server's own name and version (`gizmosql sqlite …`). Every request is
+   refused there, reads included: a `SELECT` may call a function with effects, and that backend
+   serves every client from one connection. GizmoSQL's DuckDB backend runs a statement once, and
+   keeps the standard reading: its differences from the standard (`E'…'` strings, dollar quotes,
+   nested comments) are point 6's markers. It runs every statement of one request, which is what
+   those markers guard against. Neither backend has a read barrier SpelaionDB could rely on
+   (`docs/agent-map/engines.md`).
+
 ## Options not taken
 - **An explicitly selected core dialect** (the investigation's first option, and the most
   reasonable alternative). Splitting and the guard would be right for a server whose family

@@ -82,6 +82,7 @@
     },
     "serviceName": "Service name",
     "jdbcHint": "Opened through SpelaionDB's JDBC bridge, which needs Java 17 or later on this computer. It logs in as the file's administrator, with no password; a file with another user or a password does not open yet. Nothing the file defines runs, and H2's file and network functions (CSVREAD, FILE_READ…) are refused.",
+    "gizmosqlBackendHint": "Its DuckDB backend only: SpelaionDB refuses GizmoSQL's SQLite backend as it connects, because that backend runs every statement twice.",
     "localdbInstance": "LocalDB instance",
     "localdbHint": "Reached through its pipe on this computer (Windows only). SpelaionDB starts the instance with SqlLocalDB if it is not running.",
     "localdbWindowsAccount": "With no user, LocalDB logs you in with your Windows account.",

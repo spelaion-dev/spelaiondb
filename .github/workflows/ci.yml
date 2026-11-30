@@ -110,6 +110,8 @@ jobs:
       SPELAION_TEST_GREPTIME_MYSQL: 127.0.0.1:18402
       SPELAION_TEST_GREPTIME_PG: 127.0.0.1:18403
       SPELAION_TEST_GIZMOSQL: 127.0.0.1:31337
+      # GizmoSQL's SQLite backend, which the core refuses (SDB-473).
+      SPELAION_TEST_GIZMOSQL_SQLITE: 127.0.0.1:31338
       # Apache Hive (SDB-176), through its pinned plugin.
       SPELAION_TEST_HIVE: 127.0.0.1:11010
       SPELAION_TEST_SSH: 127.0.0.1:2221

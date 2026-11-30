@@ -1026,6 +1026,8 @@ function ConnectionForm(props: {
                   </Field>
                 )}
                 {useKubernetes && <p className="muted small">{t("kubernetes.mainHint")}</p>}
+                {/* The core refuses GizmoSQL's SQLite backend as it connects (SDB-473). */}
+                {engine.id === "gizmosql" && <p className="muted small">{t("fields.gizmosqlBackendHint")}</p>}
                 {pooler && (
                   <>
                     <Field label={t("fields.pooler")}>

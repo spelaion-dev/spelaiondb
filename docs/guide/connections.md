@@ -58,6 +58,10 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   never see it. The file says `engine = "duckdb"`, `database = "<folder>"` and
   `file_folder = true`. A file DuckDB cannot read gets no table; files added later appear
   when you reconnect.
+- **GizmoSQL:** its DuckDB backend opens as `gizmosql` or as the generic Arrow Flight SQL
+  connection. **Its SQLite backend is refused** as soon as it connects, with a message that says
+  so: it runs every statement twice (one `INSERT` adds two rows), so SpelaionDB does not use it,
+  not even to read.
 - **A SQLite file on a server:** in the SSH tab, choose a tunnel whose last hop holds the
   file, and write its path on that server. SpelaionDB runs that server's `sqlite3` (3.37 or
   later, in its safe mode, which refuses commands that touch the server's files) through

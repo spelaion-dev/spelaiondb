@@ -451,6 +451,12 @@ pub enum OpenError {
     /// read on (SDB-396); the driver was never called.
     #[error("{0}")]
     Cleartext(String),
+
+    /// The server is one SpelaionDB does not use, as it says right after connecting: GizmoSQL's
+    /// SQLite backend, which runs every statement twice (SDB-473). The connection was closed
+    /// before anything ran on it.
+    #[error("{0}")]
+    RefusedServer(String),
 }
 
 /// Open tunnels, shared between connections (ADR-004): two tabs against the same database,
@@ -1134,14 +1140,22 @@ pub(crate) async fn connect_driver(
     // The JDBC bridge's engines get the URL the core builds from the file's path (ADR-059).
     let bridged = crate::jdbc::bridged_params(resolved.engine, params)?;
     let params = bridged.as_ref().unwrap_or(params);
-    if resolved.engine.is_file() && params.remote.is_none() {
-        return Ok(driver.connect(params).await?);
+    let connection = if resolved.engine.is_file() && params.remote.is_none() {
+        driver.connect(params).await?
+    } else {
+        let after = params.connect_timeout();
+        match tokio::time::timeout(after, driver.connect(params)).await {
+            Ok(connected) => connected?,
+            Err(_) => return Err(OpenError::Timeout { after }),
+        }
+    };
+    // A server SpelaionDB does not use, as it says itself: closed before anything runs on it,
+    // for opening and for the connection test alike (SDB-473).
+    if let Some(reason) = crate::gizmosql::refusal(resolved.engine, connection.as_ref()).await {
+        drop(connection);
+        return Err(OpenError::RefusedServer(reason));
     }
-    let after = params.connect_timeout();
-    match tokio::time::timeout(after, driver.connect(params)).await {
-        Ok(connected) => Ok(connected?),
-        Err(_) => Err(OpenError::Timeout { after }),
-    }
+    Ok(connection)
 }
 
 fn proxy_spec(proxy: &ResolvedProxy) -> ProxySpec {

@@ -126,7 +126,9 @@ impl AgentFailure {
             OpenError::NoReadOnlyBarrier(_) | OpenError::FileFolder(_) => {
                 Self::engine_without_barrier()
             }
-            OpenError::Cleartext(_) => Self::new(FailureCode::RefusedByGuard, false),
+            OpenError::Cleartext(_) | OpenError::RefusedServer(_) => {
+                Self::new(FailureCode::RefusedByGuard, false)
+            }
         }
     }
 

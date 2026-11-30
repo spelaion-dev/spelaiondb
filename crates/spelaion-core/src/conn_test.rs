@@ -1054,7 +1054,8 @@ fn open_failure(error: &OpenError) -> Failure {
         OpenError::Setup(_)
         | OpenError::NoReadOnlyBarrier(_)
         | OpenError::FileFolder(_)
-        | OpenError::Cleartext(_) => (FailureKind::Other, error.to_string()),
+        | OpenError::Cleartext(_)
+        | OpenError::RefusedServer(_) => (FailureKind::Other, error.to_string()),
     }
 }
 
