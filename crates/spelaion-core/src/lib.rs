@@ -269,7 +269,9 @@ pub use query_page::{
     append_query_page, count_query_rows, editor_query_page_sql, first_query_page_sql,
     query_count_sql, query_pages_exactly,
 };
-pub use readonly::{OracleReadOnly, ReadError, ReadLimits, ReadResult, oracle_read_only};
+pub use readonly::{
+    OracleBarrier, OracleReadOnly, ReadError, ReadLimits, ReadResult, oracle_read_only,
+};
 pub use references::{
     FollowError, KeyDirection, KeyRef, KeyRows, KeyTarget, MAX_PREVIEW_ROWS, PREVIEW_CHARS,
     ReferenceOutcome, RowReference, TableKey, check_key_table, find_key, follow, key_rows,

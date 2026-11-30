@@ -275,11 +275,11 @@ pub struct Session {
     /// The server a PostgreSQL session reached (SDB-169), read by [`crate::open_connection`]
     /// when it opens; `None` for the other engines and for sessions built without it.
     server_family: Option<crate::ServerFamily>,
-    /// Why this Oracle session is not safely read-only, read by [`crate::open_connection`] at open
-    /// (ADR-092): the dictionary's read-only flag, the ROLLBACK probe, and no link, user Java,
-    /// non-Oracle network ACE or user library. `None` when it passed, and for every other engine
-    /// and sessions built without it. Agents' reads re-check the dynamic answers each time.
-    oracle_barrier_refusal: Option<String>,
+    /// The Oracle read barrier's state (ADR-092, ADR-060): `NotChecked` until
+    /// [`crate::open_connection`] checks it, then `Checked` with the result. One enum, not a flag
+    /// plus an `Option`, so a session opened without the check is never taken for one that passed.
+    /// Meaningful only for Oracle sessions; `NotChecked` and ignored for every other engine.
+    oracle_barrier: crate::readonly::OracleBarrier,
     /// The file of an embedded database (SQLite, DuckDB), as [`crate::open_connection`] names it:
     /// two sessions on one file have the same text (ADR-069). `None` for servers, in-memory
     /// databases and sessions built without it.
@@ -403,7 +403,7 @@ impl Session {
             read_only: false,
             session_read_only: AtomicBool::new(false),
             server_family: None,
-            oracle_barrier_refusal: None,
+            oracle_barrier: crate::readonly::OracleBarrier::NotChecked,
             database_file: None,
             transaction_pooled: false,
             table_pages: Arc::default(),
@@ -454,10 +454,10 @@ impl Session {
         self.server_family.as_ref()
     }
 
-    /// Why this Oracle session is not safely read-only (ADR-092), as [`crate::open_connection`]
-    /// found at open; `None` when it passed. Set only for Oracle sessions opened for read-only use.
-    pub fn with_oracle_barrier_refusal(mut self, refusal: Option<String>) -> Self {
-        self.oracle_barrier_refusal = refusal;
+    /// The Oracle read barrier's state (ADR-092), as [`crate::open_connection`] found it at open.
+    /// Set only for Oracle sessions; others keep `NotChecked`, which the refusal ignores for them.
+    pub fn with_oracle_barrier(mut self, barrier: crate::readonly::OracleBarrier) -> Self {
+        self.oracle_barrier = barrier;
         self
     }
 
@@ -476,8 +476,10 @@ impl Session {
     /// exports, column statistics, the data search) cannot run on this session, if it cannot:
     /// its server accepts `BEGIN READ ONLY` without enforcing it (SDB-169).
     pub fn read_only_transaction_refusal(&self) -> Option<String> {
-        if let Some(refusal) = &self.oracle_barrier_refusal {
-            return Some(refusal.clone());
+        // Oracle's barrier is the session's own state (ADR-092): NotChecked is refused too, so a
+        // session opened without the check never passes for a read.
+        if self.dialect().name() == "oracle" {
+            return self.oracle_barrier.refusal();
         }
         self.server_family
             .as_ref()

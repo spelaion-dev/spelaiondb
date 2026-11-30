@@ -186,6 +186,33 @@ impl OracleReadOnly {
     }
 }
 
+/// The Oracle read barrier's state on a session — the single source of whether it may be read from
+/// (ADR-060, one enum with its transitions in one place: [`crate::open_connection`] sets it, nothing
+/// else). `NotChecked` until the check runs, so a session opened without a read-only purpose is never
+/// mistaken for one that passed. For a non-Oracle session it stays `NotChecked` and is ignored (the
+/// engine's own answer is used instead).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OracleBarrier {
+    /// The barrier has not run on this session: a read is refused.
+    NotChecked,
+    /// The barrier ran: [`OracleReadOnly::ReadOnly`] is the pass, any other variant a refusal.
+    Checked(OracleReadOnly),
+}
+
+impl OracleBarrier {
+    /// Why a read may not run on this Oracle session, if it may not; `None` only when the barrier
+    /// ran and passed.
+    pub fn refusal(&self) -> Option<String> {
+        match self {
+            OracleBarrier::NotChecked => Some(ORACLE_NOT_CHECKED.to_string()),
+            OracleBarrier::Checked(result) => result.refusal(),
+        }
+    }
+}
+
+/// Why a read may not run on a session the barrier never checked.
+const ORACLE_NOT_CHECKED: &str = "this Oracle session was not checked for read-only: open it as a read-only connection or for an agent read, so the barrier runs first";
+
 /// The dictionary's answer: whether the database keeps the session's user read-only, and whether it
 /// is a common user.
 const ORACLE_USER: &str = "select read_only, common from sys.user_users";
@@ -298,11 +325,6 @@ pub async fn oracle_read_only(connection: &dyn Connection) -> OracleReadOnly {
         _ => return OracleReadOnly::Writable,
     }
     oracle_dynamic(connection).await
-}
-
-/// The open-time refusal: the whole check mapped to its reason; `None` when safely read-only.
-pub(crate) async fn oracle_barrier(connection: &dyn Connection) -> Option<String> {
-    oracle_read_only(connection).await.refusal()
 }
 
 /// The per-read re-check: the four dynamic answers mapped to their reason; `None` when they pass.

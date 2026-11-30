@@ -857,7 +857,6 @@ mod tests {
             "external",
             "mongodb",
             "redis",
-            "oracle",
             "libsql",
             "cassandra",
             "flightsql",

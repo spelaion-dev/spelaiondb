@@ -1934,6 +1934,26 @@ async fn a_user_library_refuses_the_read_only_session() {
     dba.close().await;
 }
 
+/// A session opened without a read-only purpose never ran the barrier, so it is `NotChecked` — and
+/// a read is refused on it all the same (ADR-060: NotChecked is not a pass), even though its user is
+/// the read-only one. Only a session the barrier checked and passed may be read.
+#[tokio::test]
+async fn an_unchecked_oracle_session_is_refused_for_a_read() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some((host, port)) = server() else { return };
+    let _world = ORACLE_WORLD.lock().await;
+    let ws = accounts("oracle-barrier-unchecked", &host, port);
+    // open (not open_reads): read_only_session is false and the connection is not read-only, so
+    // open_connection does not run the check.
+    let plain = ws.open("ro").await;
+    let error = agent_read(&plain, "select 1 from dual")
+        .await
+        .expect_err("a read on an unchecked session is refused");
+    assert!(matches!(error, ReadError::Unsupported(_)), "{error:?}");
+    assert!(error.to_string().contains("not checked"), "{error}");
+    plain.close().await;
+}
+
 /// `testing/docker`'s full Oracle Free image (`oracle-full`, 127.0.0.1:11522), the only one that
 /// can run the channels the lite image cannot: `extproc` (it has `libagtsh` and `hs/admin`) and
 /// outbound network calls. Behind its Compose profile `oracle-full`, never in a plain `up` or in
