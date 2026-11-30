@@ -1135,8 +1135,25 @@ try {
       window.__copied.push(await (await items[0].getType("text/html")).text());
     };
   });
+  // What the captured clipboard holds, for a failure to say: how many copies, the last ones, and
+  // whether the capture is still in place (a page that reloaded would have the system's again).
+  const clipboardState = () =>
+    page.evaluate(() => ({
+      captured: Array.isArray(window.__copied),
+      copies: window.__copied?.length ?? null,
+      last: (window.__copied ?? []).slice(-3),
+      writeTextCaptured: String(navigator.clipboard.writeText).includes("__copied"),
+    }));
+  // The `count`th copy since the capture began: waited for, then checked to be the last one, so
+  // a copy that never comes, or one too many, fails at once and says what the clipboard held.
   const copied = async (count) => {
-    await page.waitForFunction((n) => window.__copied.length === n, count);
+    try {
+      await page.waitForFunction((n) => (window.__copied?.length ?? 0) >= n, count);
+    } catch {
+      throw new Error(`copy ${count} never reached the clipboard: ${JSON.stringify(await clipboardState())}`);
+    }
+    const state = await clipboardState();
+    assert.equal(state.copies, count, `copy ${count} expected; the clipboard holds ${JSON.stringify(state)}`);
     return page.evaluate(() => window.__copied[window.__copied.length - 1]);
   };
   // The grid is a canvas: what it draws is read back as pixels (CSS coordinates).
@@ -8699,13 +8716,42 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await panel.getByRole("button", { name: "Save changes" }).click();
     await panel.getByRole("status").filter({ hasText: "Applied 4 changes" }).waitFor();
     await panel.locator(".table-range", { hasText: "rows 1–4" }).waitFor();
-    let box = null;
-    for (let i = 0; i < 40 && !(box = await panel.locator(".grid-scroller").boundingBox()); i++) await page.waitForTimeout(100);
-    const before = await page.evaluate(() => window.__copied.length);
-    await page.mouse.click(box.x + 52 + 20, box.y + 34 + 12);
-    await page.keyboard.press("Control+a");
-    await page.keyboard.press("Control+c");
-    assert.deepEqual((await copied(before + 1)).trimEnd().split("\n"), ["1\tbulk one\t1", "2\tTWO\t1", "4\tpasted three\t1", "5\tpasted four\t1"]);
+    // The saved rows, copied: the grid is read again after saving, so a click can land on the
+    // grid going away and leave the keys elsewhere (SDB-549). Each try waits for the grid to say
+    // all four rows are selected before Ctrl+C, and for the copy to arrive; a missed one is tried
+    // again, and a step that still fails says what the selection, the focus and the clipboard were.
+    const selection = panel.locator(".grid-selection");
+    let copiedRows = null;
+    for (let attempt = 0; attempt < 5 && copiedRows === null; attempt++) {
+      if (attempt > 0) await page.waitForTimeout(250);
+      const box = await panel.locator(".grid-scroller").boundingBox();
+      if (!box) continue;
+      await page.mouse.click(box.x + 52 + 20, box.y + 34 + 12);
+      await page.keyboard.press("Control+a");
+      const selected = await selection
+        .getByText("All 4 rows selected", { exact: true })
+        .waitFor({ timeout: 5000 })
+        .then(() => true, () => false);
+      if (!selected) continue;
+      // Counted on each try: a copy of an earlier try that arrives late is not this one's.
+      const before = await page.evaluate(() => window.__copied.length);
+      await page.keyboard.press("Control+c");
+      const arrived = await page
+        .waitForFunction((n) => window.__copied.length > n, before, { timeout: 3000 })
+        .then(() => true, () => false);
+      if (arrived) copiedRows = await page.evaluate(() => window.__copied[window.__copied.length - 1]);
+    }
+    if (copiedRows === null) {
+      const focus = await page.evaluate(() => {
+        const el = document.activeElement;
+        return el ? `${el.tagName.toLowerCase()}${el.className ? `.${String(el.className).split(" ").join(".")}` : ""}` : "none";
+      });
+      const shown = await selection.innerText().catch(() => "(no selection line)");
+      throw new Error(
+        `the saved rows never reached the clipboard in 5 tries; selection: ${JSON.stringify(shown)}, focus: ${focus}, clipboard: ${JSON.stringify(await clipboardState())}`,
+      );
+    }
+    assert.deepEqual(copiedRows.trimEnd().split("\n"), ["1\tbulk one\t1", "2\tTWO\t1", "4\tpasted three\t1", "5\tpasted four\t1"]);
     // Nothing pending is left to undo after saving.
     assert.ok(await panel.getByRole("button", { name: "Undo", exact: true }).isDisabled());
   }
