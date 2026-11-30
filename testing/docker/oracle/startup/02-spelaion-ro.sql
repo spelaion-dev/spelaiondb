@@ -14,6 +14,11 @@ begin
     execute immediate 'grant create session to spelaion_ro';
   end if;
   execute immediate 'alter user spelaion_ro read only';
+  -- The read barrier (ADR-092) reads the data dictionary (links, Java, network ACEs, libraries)
+  -- on the session's own user. A read-only user has no such access by default; SELECT_CATALOG_ROLE
+  -- grants it (SYSTEM cannot grant SELECT on the SYS views narrowly, only SYS can). Granted every
+  -- start so an existing container gets it too.
+  execute immediate 'grant select_catalog_role to spelaion_ro';
 
   select count(*) into existing from dba_tables
     where owner = 'SPELAION' and table_name = 'SPELAION_RO_READS';

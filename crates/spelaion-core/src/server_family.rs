@@ -498,7 +498,7 @@ pub(crate) async fn read_only_confirmed(connection: &dyn Connection, dialect: &s
 }
 
 /// The first row of `sql`, each value as text (NULL as empty); `None` if it fails or is empty.
-async fn first_row(connection: &dyn Connection, sql: &str) -> Option<Vec<String>> {
+pub(crate) async fn first_row(connection: &dyn Connection, sql: &str) -> Option<Vec<String>> {
     let mut events = connection
         .execute(sql, &ExecOptions::default())
         .await

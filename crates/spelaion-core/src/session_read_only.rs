@@ -68,6 +68,15 @@ pub async fn set_session_read_only(
             engine: engine.as_str().into(),
         });
     }
+    // Oracle's barrier is the connection's read-only database user, which this toggle cannot
+    // create; "read-only for this session" on Oracle is SDB-478. Keep refusing until then.
+    if read_only && engine == spelaion_config::Engine::Oracle {
+        return Err(SessionReadOnlyError::ServerRefuses(
+            "Oracle's read-only mode is the connection's read-only database user, not a session \
+             toggle: open a read-only Oracle connection instead"
+                .into(),
+        ));
+    }
     if read_only
         && let Some(reason) = session
             .server_family()

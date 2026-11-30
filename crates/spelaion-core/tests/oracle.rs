@@ -20,8 +20,8 @@ use std::sync::Arc;
 use futures_util::StreamExt;
 use spelaion_config::{ConnectionId, Resolver, Source, SystemBackend, TrustStore, load};
 use spelaion_core::{
-    AgentView, CoreEvent, Engines, OpenConnection, OpenOptions, ResultStore, TunnelPool,
-    agent_view, open_connection,
+    AgentAccess, AgentView, CoreEvent, Engines, OpenConnection, OpenOptions, ReadError, ReadLimits,
+    ResultStore, SessionHealth, TunnelPool, agent_view, open_connection,
 };
 use spelaion_driver_api::{Secret, TransactionState, Value};
 use spelaion_ssh::KnownHosts;
@@ -64,6 +64,21 @@ impl Workspace {
     }
 
     async fn open_with(&self, id: &str, password: &str) -> OpenConnection {
+        self.try_open(id, password, false).await.expect("opens")
+    }
+
+    /// Opens a session the way an agent's read does: `read_only_session = true`, so the Oracle
+    /// barrier is read at open (ADR-092).
+    async fn open_reads(&self, id: &str, password: &str) -> OpenConnection {
+        self.try_open(id, password, true).await.expect("opens")
+    }
+
+    async fn try_open(
+        &self,
+        id: &str,
+        password: &str,
+        read_only_session: bool,
+    ) -> Result<OpenConnection, spelaion_core::OpenError> {
         let config = self.config();
         assert!(config.problems.is_empty(), "{:?}", config.problems);
         let mut trust = TrustStore::load(&self.base.join("user")).unwrap();
@@ -86,12 +101,11 @@ impl Workspace {
                 },
                 interaction: Arc::new(AcceptHosts),
                 password: Some(Secret::new(password)),
-                read_only_session: false,
+                read_only_session,
             },
             Arc::new(ResultStore::new()),
         )
         .await
-        .expect("opens")
     }
 }
 
@@ -240,25 +254,22 @@ async fn the_transaction_is_read_from_the_driver() {
     open.close().await;
 }
 
-/// ADR-059, point 2: read-only connections and agents wait for a barrier that stands up to
-/// tests that try to get around it, so neither the configuration nor `[mcp]` turns them on.
+/// ADR-092 (SDB-476): Oracle now has a read barrier, so a read-only connection file loads and an
+/// exposed Oracle connection is visible to agents — read-only, since agents never write Oracle.
+/// Whether a given session may actually be read is decided per session at open (the six-answer
+/// check), not in the configuration.
 #[test]
-fn oracle_has_no_read_only_mode_nor_agents_yet() {
+fn oracle_read_only_connections_load_and_agents_see_it_read_only() {
     let _turn = crate::serial::file_turn(module_path!());
-    let ws = Workspace::new("oracle-no-barrier");
+    let ws = Workspace::new("oracle-read-only-loads");
     ws.write(
         ".spelaion/connections/ro.toml",
         &connection("db", 1521, "read_only = true\n"),
     );
-    let problems: Vec<String> = ws.config().problems.iter().map(|p| p.to_string()).collect();
-    assert!(
-        problems
-            .iter()
-            .any(|p| p.contains("Oracle has no read-only mode")),
-        "{problems:?}"
-    );
+    let config = ws.config();
+    assert!(config.problems.is_empty(), "{:?}", config.problems);
 
-    let ws = Workspace::new("oracle-no-agents");
+    let ws = Workspace::new("oracle-agents-see");
     ws.write(
         ".spelaion/connections/ora.toml",
         &connection("db", 1521, "\n[mcp]\nexposed = true\nwrites = \"allow\"\n"),
@@ -266,9 +277,10 @@ fn oracle_has_no_read_only_mode_nor_agents_yet() {
     let config = ws.config();
     assert!(config.problems.is_empty(), "{:?}", config.problems);
     for all_read_only in [false, true] {
-        assert_eq!(
-            agent_view(&config.connections[0], true, all_read_only),
-            AgentView::EngineWithoutBarrier
+        let view = agent_view(&config.connections[0], true, all_read_only);
+        assert!(
+            matches!(view, AgentView::Visible(AgentAccess::ReadOnly(_))),
+            "{view:?}"
         );
     }
 }
@@ -398,12 +410,69 @@ async fn no_session_setting_stops_a_function_that_undoes_it() {
 // `testing/docker` makes one (`oracle/startup/02-spelaion-ro.sql`); the tests below are the
 // ways around a session setting that SDB-339 tried by hand, run under that user, and the
 // experiment that settles how a session proves it is read-only (ADR-080's note of 2026-11-28).
-// Nothing here turns a barrier on: `oracle_has_no_read_only_mode_nor_agents_yet` still holds.
+// The barrier is now on (SDB-476): `run_read_only` has an Oracle arm and `open_connection` proves
+// the six answers per session; the tests below check it from the read-only user's side.
 
 /// `testing/docker`'s read-only user, password `spelaion`, with SELECT on `spelaion_ro_reads`.
 const READ_ONLY_USER: &str = "spelaion_ro";
 /// `testing/docker`'s administrator (`system`, `ORACLE_PWD`), for what only a DBA does.
 const DBA_PASSWORD: &str = "spelaion-test-Pw1";
+
+/// The read barrier reads database-wide facts (links, Java, network ACEs, libraries). This file's
+/// tests run in parallel against one shared database (`file_turn` only serialises files), so a test
+/// that creates such a fact, or that reads the barrier, takes this turn first — it keeps its view
+/// of the database to itself. Held after [`crate::serial::file_turn`].
+static ORACLE_WORLD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// An agent-style read on `open`, each cell as text; `Err` is the read's refusal (the barrier's).
+async fn agent_read(open: &OpenConnection, sql: &str) -> Result<Vec<Vec<String>>, ReadError> {
+    let result = open
+        .session
+        .run_read_only(sql, &ReadLimits::default())
+        .await?;
+    Ok(result
+        .rows
+        .iter()
+        .map(|row| row.iter().map(ToString::to_string).collect())
+        .collect())
+}
+
+/// Drops every database link, user Java and user library outside Oracle's own schemas, so a crashed
+/// barrier test does not leave the database-wide view polluted for the next. Called under
+/// [`ORACLE_WORLD`], so no other barrier test is touching the database at the same time.
+async fn clean_oracle_world(ws: &Workspace) {
+    let owner = ws.open("ora").await;
+    let dba = ws.open_with("dba", DBA_PASSWORD).await;
+    script(
+        &owner,
+        "begin\n\
+         \x20 for o in (select object_name from user_objects where object_type = 'JAVA SOURCE') loop\n\
+         \x20   begin execute immediate 'drop java source \"'||o.object_name||'\"'; exception when others then null; end;\n\
+         \x20 end loop;\n\
+         \x20 for o in (select object_name from user_objects where object_type = 'JAVA CLASS') loop\n\
+         \x20   begin execute immediate 'drop java class \"'||o.object_name||'\"'; exception when others then null; end;\n\
+         \x20 end loop;\n\
+         \x20 for l in (select library_name from user_libraries) loop\n\
+         \x20   begin execute immediate 'drop library '||l.library_name; exception when others then null; end;\n\
+         \x20 end loop;\n\
+         \x20 for d in (select db_link from user_db_links) loop\n\
+         \x20   begin execute immediate 'drop database link '||d.db_link; exception when others then null; end;\n\
+         \x20 end loop;\n\
+         end;\n/",
+    )
+    .await;
+    script(
+        &dba,
+        "begin\n\
+         \x20 for d in (select db_link from dba_db_links where owner = 'PUBLIC') loop\n\
+         \x20   begin execute immediate 'drop public database link '||d.db_link; exception when others then null; end;\n\
+         \x20 end loop;\n\
+         end;\n/",
+    )
+    .await;
+    owner.close().await;
+    dba.close().await;
+}
 
 /// A workspace with three connections to FREEPDB1: `ora` (the writable `spelaion`), `ro` (the
 /// read-only user) and `dba` (`system`, opened with `DBA_PASSWORD`).
@@ -490,6 +559,7 @@ fn writer(name: &str, header: &str, body: &str, write: &str) -> String {
 async fn the_read_only_user_refuses_every_way_around_that_writes() {
     let _turn = crate::serial::file_turn(module_path!());
     let Some((host, port)) = server() else { return };
+    let _world = ORACLE_WORLD.lock().await;
     let ws = accounts("oracle-ro-get-around", &host, port);
     let owner = ws.open("ora").await;
     let dba = ws.open_with("dba", DBA_PASSWORD).await;
@@ -747,6 +817,7 @@ async fn rollback_is_the_write_a_read_only_session_refuses_and_a_writable_one_ig
 async fn a_refused_rollback_ends_nothing_and_closing_the_session_does() {
     let _turn = crate::serial::file_turn(module_path!());
     let Some((host, port)) = server() else { return };
+    let _world = ORACLE_WORLD.lock().await;
     let ws = accounts("oracle-ro-rollback", &host, port);
     let owner = ws.open("ora").await;
     let dba = ws.open_with("dba", DBA_PASSWORD).await;
@@ -925,6 +996,7 @@ async fn a_session_keeps_what_its_user_was_when_it_connected() {
 async fn a_link_to_a_writable_user_lets_a_remote_function_write() {
     let _turn = crate::serial::file_turn(module_path!());
     let Some((host, port)) = server() else { return };
+    let _world = ORACLE_WORLD.lock().await;
     let ws = accounts("oracle-ro-link", &host, port);
     let owner = ws.open("ora").await;
     let dba = ws.open_with("dba", DBA_PASSWORD).await;
@@ -1038,6 +1110,7 @@ async fn a_link_to_a_writable_user_lets_a_remote_function_write() {
 async fn a_writable_users_code_reaches_its_private_link_where_the_session_cannot_see_it() {
     let _turn = crate::serial::file_turn(module_path!());
     let Some((host, port)) = server() else { return };
+    let _world = ORACLE_WORLD.lock().await;
     let ws = accounts("oracle-ro-private-link", &host, port);
     let owner = ws.open("ora").await;
     let dba = ws.open_with("dba", DBA_PASSWORD).await;
@@ -1104,11 +1177,10 @@ async fn a_writable_users_code_reaches_its_private_link_where_the_session_cannot
     // What the session sees: the public link, not the writable user's private one.
     assert_eq!(value(&ro, &link_named("all_db_links", &public)).await, "1");
     assert_eq!(value(&ro, &link_named("all_db_links", &private)).await, "0");
-    let hidden = failure(&ro, "select count(*) from sys.dba_db_links").await;
-    assert!(
-        hidden.as_deref().is_some_and(|e| e.contains("ORA-00942")),
-        "{hidden:?}"
-    );
+    // `ALL_DB_LINKS` (the session's own view) hides the private link, but `DBA_DB_LINKS` reveals it
+    // to a user with the dictionary grant — which is how the barrier catches it (ADR-092). The
+    // read-only user now holds `SELECT_CATALOG_ROLE` (the barrier needs it); the `check` user below
+    // confirms the private link shows there.
     // The private link does not resolve from the session's own statements.
     for sql in [
         format!("select written from spelaion.{view}"),
@@ -1355,6 +1427,7 @@ async fn oracle_through_two_bastions_with_tls_verified_by_name() {
 async fn a_writable_users_java_writes_under_the_read_only_user_once_it_may_open_a_socket() {
     let _turn = crate::serial::file_turn(module_path!());
     let Some((host, port)) = server() else { return };
+    let _world = ORACLE_WORLD.lock().await;
     let ws = accounts("oracle-ro-java", &host, port);
     let owner = ws.open("ora").await;
     let dba = ws.open_with("dba", DBA_PASSWORD).await;
@@ -1481,6 +1554,7 @@ const JAVA_OUTSIDE_ORACLE: &str = "select count(*) from sys.dba_objects o \
 async fn the_java_answer_finds_a_users_java_and_none_on_a_clean_database() {
     let _turn = crate::serial::file_turn(module_path!());
     let Some((host, port)) = server() else { return };
+    let _world = ORACLE_WORLD.lock().await;
     let ws = accounts("oracle-ro-java-answer", &host, port);
     let owner = ws.open("ora").await;
     let dba = ws.open_with("dba", DBA_PASSWORD).await;
@@ -1579,6 +1653,284 @@ async fn the_java_answer_finds_a_users_java_and_none_on_a_clean_database() {
     )
     .await;
     script(&dba, &format!("drop user {checker} cascade")).await;
+    dba.close().await;
+}
+
+// --------------------------------------------------- SDB-476: the barrier turned on (agents' reads)
+//
+// A read runs only on a session that proves, at open and before each agent read, the six answers of
+// ADR-092 (the dictionary's read-only flag, the ROLLBACK probe, and no link, user Java, non-Oracle
+// network ACE or user library). These check it from the read-only user's side, against the lite
+// image; the host-ACE channel needs the full image (PR #597 proves the barrier's ACE query there).
+
+/// An agent's read runs on the read-only user, and a read-only connection opens on it.
+#[tokio::test]
+async fn an_agent_read_runs_on_the_read_only_user() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some((host, port)) = server() else { return };
+    let _world = ORACLE_WORLD.lock().await;
+    let ws = accounts("oracle-barrier-read", &host, port);
+    clean_oracle_world(&ws).await;
+    let ro = ws.open_reads("ro", "spelaion").await;
+    assert_eq!(
+        agent_read(&ro, "select 1 from dual")
+            .await
+            .expect("reads")
+            .len(),
+        1
+    );
+    ro.close().await;
+    ws.write(
+        ".spelaion/connections/ro_conn.toml",
+        &connection_as(&host, port, READ_ONLY_USER, "read_only = true"),
+    );
+    let conn = ws
+        .try_open("ro_conn", "spelaion", false)
+        .await
+        .expect("a read-only connection opens on the read-only user");
+    assert_eq!(
+        agent_read(&conn, "select 1 from dual")
+            .await
+            .expect("reads")
+            .len(),
+        1
+    );
+    conn.close().await;
+}
+
+/// A writable user's session has no read barrier: an agent read is refused, and a read-only
+/// connection does not open.
+#[tokio::test]
+async fn a_writable_users_session_has_no_read_barrier() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some((host, port)) = server() else { return };
+    let _world = ORACLE_WORLD.lock().await;
+    let ws = accounts("oracle-barrier-writable", &host, port);
+    let ora = ws.open_reads("ora", "spelaion").await;
+    let error = agent_read(&ora, "select 1 from dual")
+        .await
+        .expect_err("refused");
+    assert!(matches!(error, ReadError::Unsupported(_)), "{error:?}");
+    assert!(error.to_string().contains("read-only"), "{error}");
+    ora.close().await;
+    ws.write(
+        ".spelaion/connections/ora_ro.toml",
+        &connection(&host, port, "read_only = true"),
+    );
+    match ws.try_open("ora_ro", "spelaion", false).await {
+        Err(spelaion_core::OpenError::NoReadOnlyBarrier(reason)) => {
+            assert!(reason.contains("read-only"), "{reason}");
+        }
+        Err(other) => panic!("wrong error: {other:?}"),
+        Ok(_) => panic!("a read-only connection on a writable user must not open"),
+    }
+}
+
+/// A database link refuses the read-only session: at the next read if it is made after the session
+/// opened, at open if it already exists, and a read-only connection then does not open.
+#[tokio::test]
+async fn a_database_link_refuses_the_read_only_session() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some((host, port)) = server() else { return };
+    let _world = ORACLE_WORLD.lock().await;
+    let ws = accounts("oracle-barrier-link", &host, port);
+    clean_oracle_world(&ws).await;
+    let dba = ws.open_with("dba", DBA_PASSWORD).await;
+    let id = std::process::id();
+    let link = format!("spelaion_ro_barrier_link_{id}");
+    script(
+        &dba,
+        &format!(
+            "begin execute immediate 'drop public database link {link}'; exception when others then null; end;\n/"
+        ),
+    )
+    .await;
+
+    let ro = ws.open_reads("ro", "spelaion").await;
+    assert!(agent_read(&ro, "select 1 from dual").await.is_ok());
+    script(
+        &dba,
+        &format!(
+            "create public database link {link} connect to spelaion identified by spelaion using '//localhost:1521/FREEPDB1'"
+        ),
+    )
+    .await;
+    let error = agent_read(&ro, "select 1 from dual")
+        .await
+        .expect_err("refused at the next read");
+    assert!(error.to_string().contains("database link"), "{error}");
+    ro.close().await;
+
+    let ro2 = ws.open_reads("ro", "spelaion").await;
+    let error = agent_read(&ro2, "select 1 from dual")
+        .await
+        .expect_err("refused from the first read");
+    assert!(error.to_string().contains("database link"), "{error}");
+    ro2.close().await;
+
+    ws.write(
+        ".spelaion/connections/ro_conn.toml",
+        &connection_as(&host, port, READ_ONLY_USER, "read_only = true"),
+    );
+    match ws.try_open("ro_conn", "spelaion", false).await {
+        Err(spelaion_core::OpenError::NoReadOnlyBarrier(reason)) => {
+            assert!(reason.contains("database link"), "{reason}");
+        }
+        Err(other) => panic!("wrong error: {other:?}"),
+        Ok(_) => panic!("a read-only connection must not open while a link exists"),
+    }
+
+    script(&dba, &format!("drop public database link {link}")).await;
+    dba.close().await;
+}
+
+/// A read-only user that cannot read the data dictionary the check needs is refused (its missing
+/// grant is a no).
+#[tokio::test]
+async fn a_read_only_user_without_the_dictionary_grant_is_refused() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some((host, port)) = server() else { return };
+    let _world = ORACLE_WORLD.lock().await;
+    let ws = accounts("oracle-barrier-no-grant", &host, port);
+    let dba = ws.open_with("dba", DBA_PASSWORD).await;
+    let id = std::process::id();
+    let user = format!("spelaion_ro_no_grant_{id}");
+    script(
+        &dba,
+        &format!(
+            "begin execute immediate 'drop user {user} cascade'; exception when others then null; end;\n/\n\
+             create user {user} identified by spelaion;\n\
+             grant create session to {user};\n\
+             alter user {user} read only"
+        ),
+    )
+    .await;
+    ws.write(
+        ".spelaion/connections/nogrant.toml",
+        &connection_as(&host, port, &user, ""),
+    );
+    let open = ws.open_reads("nogrant", "spelaion").await;
+    let error = agent_read(&open, "select 1 from dual")
+        .await
+        .expect_err("refused");
+    assert!(
+        error.to_string().contains("grant") || error.to_string().contains("SELECT_CATALOG_ROLE"),
+        "{error}"
+    );
+    open.close().await;
+    eventually(
+        &dba,
+        &format!("select count(*) from v$session where username = upper('{user}')"),
+        "0",
+    )
+    .await;
+    script(&dba, &format!("drop user {user} cascade")).await;
+    dba.close().await;
+}
+
+/// A read that leaves the session idle reuses it, never a ROLLBACK (ADR-092, point 4).
+#[tokio::test]
+async fn an_idle_read_reuses_the_session() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some((host, port)) = server() else { return };
+    let _world = ORACLE_WORLD.lock().await;
+    let ws = accounts("oracle-barrier-reuse", &host, port);
+    clean_oracle_world(&ws).await;
+    let ro = ws.open_reads("ro", "spelaion").await;
+    assert!(agent_read(&ro, "select 1 from dual").await.is_ok());
+    assert!(matches!(
+        &*ro.session.health().borrow(),
+        SessionHealth::Alive
+    ));
+    assert!(agent_read(&ro, "select 2 from dual").await.is_ok());
+    assert!(matches!(
+        &*ro.session.health().borrow(),
+        SessionHealth::Alive
+    ));
+    ro.close().await;
+}
+
+/// A user's Java refuses the read-only session; once it is gone, the read runs again.
+#[tokio::test]
+async fn user_java_refuses_the_read_only_session() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some((host, port)) = server() else { return };
+    let _world = ORACLE_WORLD.lock().await;
+    let ws = accounts("oracle-barrier-java", &host, port);
+    clean_oracle_world(&ws).await;
+    let owner = ws.open("ora").await;
+    let id = std::process::id();
+    let class = format!("SpelaionRoBarrierJava{id}");
+    let function = format!("spelaion_ro_barrier_java_{id}");
+    script(
+        &owner,
+        &format!(
+            "begin\n  execute immediate q'[create or replace and compile java source named \"{class}\" as\n\
+             public class {class} {{\n  public static int one() {{ return 1; }}\n}}]';\nend;\n/\n\
+             create or replace function {function} return number as language java name '{class}.one() return int';\n/"
+        ),
+    )
+    .await;
+    let ro = ws.open_reads("ro", "spelaion").await;
+    let error = agent_read(&ro, "select 1 from dual")
+        .await
+        .expect_err("refused");
+    assert!(error.to_string().contains("Java"), "{error}");
+    ro.close().await;
+    for drop in [
+        format!("drop function {function}"),
+        format!("drop java source \"{class}\""),
+        format!("drop java class \"{class}\""),
+    ] {
+        script(
+            &owner,
+            &format!("begin execute immediate '{drop}'; exception when others then null; end;\n/"),
+        )
+        .await;
+    }
+    let ro = ws.open_reads("ro", "spelaion").await;
+    assert!(agent_read(&ro, "select 1 from dual").await.is_ok());
+    ro.close().await;
+    owner.close().await;
+}
+
+/// A user's library refuses the read-only session; once it is gone, the read runs again. The object
+/// alone is what the barrier sees — it is never executed here (that needs the full image, PR #597).
+#[tokio::test]
+async fn a_user_library_refuses_the_read_only_session() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some((host, port)) = server() else { return };
+    let _world = ORACLE_WORLD.lock().await;
+    let ws = accounts("oracle-barrier-library", &host, port);
+    clean_oracle_world(&ws).await;
+    let dba = ws.open_with("dba", DBA_PASSWORD).await;
+    let owner = ws.open("ora").await;
+    let id = std::process::id();
+    let lib = format!("spelaion_ro_barrier_lib_{id}");
+    script(&dba, "grant create library to spelaion").await;
+    script(
+        &owner,
+        &format!("create or replace library {lib} as '/tmp/spelaion_absent.so'"),
+    )
+    .await;
+    let ro = ws.open_reads("ro", "spelaion").await;
+    let error = agent_read(&ro, "select 1 from dual")
+        .await
+        .expect_err("refused");
+    assert!(error.to_string().contains("library"), "{error}");
+    ro.close().await;
+    script(
+        &owner,
+        &format!(
+            "begin execute immediate 'drop library {lib}'; exception when others then null; end;\n/"
+        ),
+    )
+    .await;
+    script(&dba, "revoke create library from spelaion").await;
+    let ro = ws.open_reads("ro", "spelaion").await;
+    assert!(agent_read(&ro, "select 1 from dual").await.is_ok());
+    ro.close().await;
+    owner.close().await;
     dba.close().await;
 }
 

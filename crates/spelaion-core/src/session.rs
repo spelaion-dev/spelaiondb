@@ -275,6 +275,11 @@ pub struct Session {
     /// The server a PostgreSQL session reached (SDB-169), read by [`crate::open_connection`]
     /// when it opens; `None` for the other engines and for sessions built without it.
     server_family: Option<crate::ServerFamily>,
+    /// Why this Oracle session is not safely read-only, read by [`crate::open_connection`] at open
+    /// (ADR-092): the dictionary's read-only flag, the ROLLBACK probe, and no link, user Java,
+    /// non-Oracle network ACE or user library. `None` when it passed, and for every other engine
+    /// and sessions built without it. Agents' reads re-check the dynamic answers each time.
+    oracle_barrier_refusal: Option<String>,
     /// The file of an embedded database (SQLite, DuckDB), as [`crate::open_connection`] names it:
     /// two sessions on one file have the same text (ADR-069). `None` for servers, in-memory
     /// databases and sessions built without it.
@@ -398,6 +403,7 @@ impl Session {
             read_only: false,
             session_read_only: AtomicBool::new(false),
             server_family: None,
+            oracle_barrier_refusal: None,
             database_file: None,
             transaction_pooled: false,
             table_pages: Arc::default(),
@@ -448,6 +454,13 @@ impl Session {
         self.server_family.as_ref()
     }
 
+    /// Why this Oracle session is not safely read-only (ADR-092), as [`crate::open_connection`]
+    /// found at open; `None` when it passed. Set only for Oracle sessions opened for read-only use.
+    pub fn with_oracle_barrier_refusal(mut self, refusal: Option<String>) -> Self {
+        self.oracle_barrier_refusal = refusal;
+        self
+    }
+
     /// The embedded database file this session works on (ADR-069), named so that two sessions
     /// on one file have the same text.
     pub fn with_database_file(mut self, file: impl Into<String>) -> Self {
@@ -463,6 +476,9 @@ impl Session {
     /// exports, column statistics, the data search) cannot run on this session, if it cannot:
     /// its server accepts `BEGIN READ ONLY` without enforcing it (SDB-169).
     pub fn read_only_transaction_refusal(&self) -> Option<String> {
+        if let Some(refusal) = &self.oracle_barrier_refusal {
+            return Some(refusal.clone());
+        }
         self.server_family
             .as_ref()
             .and_then(crate::ServerFamily::read_only_transactions_refusal)
