@@ -404,38 +404,40 @@ archive_size = 4145553
 program_sha256 = "b67d2d26d71b3eee9c8909b9d6f7f5af52a5020c9394601e082fdb34e49db63f"
 
 # Arrow Flight SQL: one plugin for any server that speaks it, Dremio and GizmoSQL; InfluxDB 3 is a
-# `flightsql` connection whose database the plugin sends as a header (0.1.1).
+# `flightsql` connection whose database the plugin sends as a header (0.1.1). 0.1.2 reports a
+# connection cut while a statement waits as lost, never as the server's refusal, and tests that
+# each statement goes once, as a query request (ADR-079, point 7).
 [[plugin]]
 name = "spelaiondb-plugin-flightsql"
 repository = "spelaion-dev/spelaiondb-plugin-flightsql"
-version = "0.1.1"
+version = "0.1.2"
 protocol = "1.1"
 engines = ["flightsql", "dremio", "gizmosql"]
 min_app = "0.10.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-flightsql-0.1.1-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "d045fb54c6146ab8cfad7a7581f0650e812e774e03ebd3191142f20e4c95522a"
-archive_size = 4155240
-program_sha256 = "9931d71d437bb1100a920a76a9a502059ac38cb516e6cc57c84f9f893b5480ba"
+archive = "spelaiondb-plugin-flightsql-0.1.2-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "47683e17378c2f835109560bd25311abb23ccbbb76035e56aa3b047ed566220c"
+archive_size = 4154859
+program_sha256 = "2d9dabe046f2ae7ac62c0908f5a900d1fdab4af27709bfaf16f5cf07bce74725"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-flightsql-0.1.1-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "605f0a942c834c3e3e56566b32b062ffb3c024917fe953806953e6fa2c8d57cc"
-archive_size = 4519627
-program_sha256 = "5b9a0d695bc51e3e75bbba5e4204ed99f5a981b51dbf2e89798c61969f302af2"
+archive = "spelaiondb-plugin-flightsql-0.1.2-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "9bf17ab68f0c40111dfff79c7de827ae011cc69c25bb58ed4aacea5f2b4b311d"
+archive_size = 4520423
+program_sha256 = "cd1167d6e37d663ba41e0324e5cafe0f0394c4549c17b0e35b631ca87bd9d547"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-flightsql-0.1.1-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "e319957a343bd6a899a52bf0c70e1b988379a7132fd3a29e01418ca30416ce88"
-archive_size = 4635472
-program_sha256 = "c448e6f02d13e00a7ab82696dc1cb69a7b8705129c8155eb17247194ca8641a5"
+archive = "spelaiondb-plugin-flightsql-0.1.2-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "c98ae4fd5a2a38384bcdf2940a15e657c956047579126e7c492c91a13c3c1bf1"
+archive_size = 4637196
+program_sha256 = "52cf99409ef9897341c6f38eecbb7bcfa780518a713cd5b9f275291fd0adb6e2"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-flightsql-0.1.1-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "a5db5e50aeaee91fb623590268e732d6695222a86f0675c042311d17f64bf0cd"
-archive_size = 4811829
-program_sha256 = "9b69071f679ffa2832c4aed78c1e3651b38953ac7a4ab641b55aa9d9246b87c3"
+archive = "spelaiondb-plugin-flightsql-0.1.2-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "717ebedc37fa2fda3ecf1fcaca59c2ece7fc35ad355ada41b62aa37b4683bad8"
+archive_size = 4812135
+program_sha256 = "cdc6b4cc0ce9f529147cb41857476ce7ef18b355583808bc3a7b2484fa94466d"
 
 # Neo4j: Cypher over its HTTP Query API, a language that is not SQL (ADR-056).
 [[plugin]]
