@@ -193,8 +193,11 @@
   (`session_setup::read_only_is_read_back`). The server refuses table writes in it, also in an
   autonomous transaction and through `EXECUTE STATEMENT … ON EXTERNAL`; **a sequence still
   moves on**: written out (`GEN_ID`, `NEXT VALUE FOR`) the classifier refuses it, but a function
-  or procedure that calls it is a read to the classifier (`tests/firebird.rs` keeps that
-  evidence; an open decision on SDB-319). Its tests: `tests/firebird.rs` with
+  or procedure that calls it is a read to the classifier. Pablo accepted it, documented
+  (SDB-319, 2026-11-30): the form's safety note (`fields.barrierNotes.firebird`) and the
+  connections guide say so, and `tests/firebird.rs`'s
+  `agents_read_firebird_in_a_read_only_transaction` keeps the evidence (a function's `GEN_ID`
+  moves the sequence in an agent's read). Do not drop that test or the note without a decision. Its tests: `tests/firebird.rs` with
   `SPELAION_TEST_FIREBIRD=127.0.0.1:13150` and `SPELAION_DEV_PLUGIN_FIREBIRD`.
 - **libSQL only exists as a plugin** (ADR-058): `spelaion-dev/spelaiondb-plugin-libsql` (Hrana
   over HTTP, a stream as the session; the token is the password), pinned in `plugins.toml`. Its

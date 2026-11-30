@@ -54,7 +54,9 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   database is its path on the server (`/var/lib/firebird/data/app.fdb`) or an alias. A running
   query **cannot be cancelled yet**: it runs until the server finishes it. Firebird has no TLS:
   use an SSH tunnel. Scripts may use `SET TERM`, and `EXECUTE BLOCK` and procedures keep the `;`s
-  of their body.
+  of their body. Read-only mode and AI agents read in a read-only transaction, which writes no
+  row; a sequence (generator) can still move on through a function called from a `SELECT`,
+  because sequences are outside transactions.
 - **Kubernetes:** a connection can go through **Kubernetes** instead of an SSH tunnel, in
   its own tab of the form: pick a context of your kubeconfig, a namespace, the resource type
   (service, pod or deployment), its name and its port, every list read from `kubectl` as you

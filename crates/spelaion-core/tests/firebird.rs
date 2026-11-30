@@ -244,9 +244,9 @@ async fn agents_read_firebird_in_a_read_only_transaction() {
         "0"
     );
 
-    // What the barrier does not stop, kept here as evidence (SDB-319's open decision): a
-    // function that moves a sequence, called from a SELECT, still moves it in a read-only
-    // transaction. Writes to tables do not get through, neither in an autonomous transaction
+    // What the barrier does not stop, kept here as evidence (SDB-319: accepted and documented
+    // on 2026-11-30, in the form's safety note and the connections guide): a function that
+    // moves a sequence, called from a SELECT, still moves it in a read-only transaction. Writes to tables do not get through, neither in an autonomous transaction
     // nor through `EXECUTE STATEMENT … ON EXTERNAL` (checked by hand on Firebird 5.0.3).
     let function = format!("FB_NEXT_{}", std::process::id());
     let _ = run(

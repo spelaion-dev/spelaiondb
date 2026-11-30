@@ -76,6 +76,9 @@
     "mcpExposed": "Exponer a agentes de IA",
     "mcpHint": "Los agentes que usan spelaiondb mcp solo pueden leer, y cada consulta queda auditada.",
     "mcpWritesUnavailable": "Las escrituras de los agentes aún no están disponibles para este motor: los agentes que usan spelaiondb mcp solo pueden leer, y cada consulta queda auditada.",
+    "barrierNotes": {
+      "firebird": "El modo de solo lectura y los agentes leen en una transacción de solo lectura, que no escribe ninguna fila. Una secuencia (generador) aún puede avanzar a través de una función llamada desde un SELECT: las secuencias quedan fuera de las transacciones."
+    },
     "serviceName": "Nombre del servicio",
     "localdbInstance": "Instancia de LocalDB",
     "localdbHint": "Se llega por su canalización en este equipo (solo Windows). SpelaionDB inicia la instancia con SqlLocalDB si no está en marcha.",
