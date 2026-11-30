@@ -3665,7 +3665,8 @@ export type EngineItem_Deserialize = {
 	sql: boolean,
 	/**
 	 *  The core has a read barrier for this engine, so the form offers read-only connections and
-	 *  agents (`has_read_barrier`): not on an engine that is not SQL, Oracle, libSQL or Flight SQL.
+	 *  agents (`has_read_barrier`): not on an engine that is not SQL, libSQL or Flight SQL. On
+	 *  Oracle the form's note says what the database must have (ADR-092, SDB-477).
 	 */
 	readBarrier: boolean,
 	/**
@@ -3715,7 +3716,8 @@ export type EngineItem_Serialize = {
 	sql: boolean,
 	/**
 	 *  The core has a read barrier for this engine, so the form offers read-only connections and
-	 *  agents (`has_read_barrier`): not on an engine that is not SQL, Oracle, libSQL or Flight SQL.
+	 *  agents (`has_read_barrier`): not on an engine that is not SQL, libSQL or Flight SQL. On
+	 *  Oracle the form's note says what the database must have (ADR-092, SDB-477).
 	 */
 	readBarrier: boolean,
 	/**
