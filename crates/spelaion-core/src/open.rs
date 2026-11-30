@@ -758,19 +758,21 @@ pub async fn open_connection(
     // and before the session setup (the ROLLBACK probe of ADR-037), only for a session that will
     // be used read-only — a read-only connection or an agent's read. A plain writable editing
     // session needs no barrier. `Some` names why the session is not safely read-only.
-    let oracle_barrier_refusal = if resolved.engine == Engine::Oracle
+    let oracle_barrier = if resolved.engine == Engine::Oracle
         && (resolved.params.read_only || options.read_only_session)
     {
-        crate::readonly::oracle_barrier(connection.as_ref()).await
+        crate::readonly::OracleBarrier::Checked(
+            crate::readonly::oracle_read_only(connection.as_ref()).await,
+        )
     } else {
-        None
+        crate::readonly::OracleBarrier::NotChecked
     };
     // Every result of the session is masked as its connection says (ADR-051).
     let mut session = Session::new(connection, dialect, results)
         .with_masking(crate::masking::MaskPolicy::new(&resolved.masking))
         // A read-only connection runs only reads, settings and transaction control (ADR-053).
         .with_read_only(resolved.params.read_only)
-        .with_oracle_barrier_refusal(oracle_barrier_refusal.clone());
+        .with_oracle_barrier(oracle_barrier.clone());
     session = session.with_transaction_pooler(
         resolved
             .params
@@ -801,13 +803,13 @@ pub async fn open_connection(
             read_only.or(reads)
         })
         // A read-only Oracle connection that does not pass the barrier does not open. An agent's
-        // read session instead opens and is refused at its gate (by the stored refusal), so the
-        // agent layer reports a code of its own with retry: false and audits it.
+        // read session instead opens and is refused at its gate (by the session's barrier state),
+        // so the agent layer reports a code of its own with retry: false and audits it.
         .or_else(|| {
             resolved
                 .params
                 .read_only
-                .then(|| oracle_barrier_refusal.clone())
+                .then(|| oracle_barrier.refusal())
                 .flatten()
         });
     if let Some(family) = family {
