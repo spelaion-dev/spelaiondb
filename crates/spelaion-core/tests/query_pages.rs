@@ -164,7 +164,7 @@ async fn engines(table: &str, sqlite_file: &std::path::Path) -> Vec<Engine> {
         run(
             "sqlserver",
             &master,
-            "if db_id('spelaion') is null create database spelaion",
+            crate::support::CREATE_SQLSERVER_SPELAION,
         )
         .await;
         params.database = "spelaion".into();
@@ -719,7 +719,7 @@ async fn sqlserver_pages_by_a_varchar_key_follow_its_collation() {
     run(
         "sqlserver",
         &master,
-        "if db_id('spelaion') is null create database spelaion",
+        crate::support::CREATE_SQLSERVER_SPELAION,
     )
     .await;
     params.database = "spelaion".into();

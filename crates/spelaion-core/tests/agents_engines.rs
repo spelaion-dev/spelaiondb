@@ -207,6 +207,12 @@ async fn postgres_unicode_escaped_names_and_sql_given_as_text_do_not_bypass_agen
     .await;
 }
 
+/// MySQL's and MariaDB's global `sql_mode`, which every new session starts with. One test of this
+/// file sets it for a moment (`mysql_sql_modes_that_move_string_ends…`, holding this for writing);
+/// the others connect holding it for reading, so none of their sessions starts in that test's
+/// mode. The tests of one file run in parallel (SDB-550).
+static GLOBAL_SQL_MODE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
 /// A MySQL or MariaDB session as `user`, straight from the driver.
 async fn mysql_session_as(
     driver: &dyn Driver,
@@ -337,10 +343,13 @@ async fn mysql_sql_modes_that_move_string_ends_do_not_bypass_agent_barriers() {
                 // The server's default, which every new session starts with.
                 let saved = first(&admin, "select @@global.sql_mode").await;
                 for (write, sql) in sql_mode_tricks(&t, &lock) {
+                    // No sibling test connects while the server's default is changed.
+                    let alone = GLOBAL_SQL_MODE.write().await;
                     run(&admin, &format!("set global sql_mode = '{mode}'")).await;
                     let fresh = mysql_session_as(&driver, &addr, "spelaion", "spelaion").await;
                     // Back to what it was before anything can fail: other tests share the server.
                     run(&admin, &format!("set global sql_mode = '{saved}'")).await;
+                    drop(alone);
                     let fresh = fresh.unwrap();
                     assert!(
                         first(&fresh, "select @@session.sql_mode")
@@ -396,8 +405,13 @@ async fn mysql_sessions() -> Vec<(&'static str, Session)> {
             database: "spelaion".into(),
             ..Default::default()
         };
+        // Not while a sibling test has the server's default `sql_mode` changed.
+        let connected = {
+            let _default_mode = GLOBAL_SQL_MODE.read().await;
+            driver.connect(&params).await.unwrap()
+        };
         let session = Session::new(
-            driver.connect(&params).await.unwrap(),
+            connected,
             spelaion_dialect::for_engine(driver.engine()).expect("a dialect"),
             Arc::new(ResultStore::new()),
         );
@@ -656,7 +670,7 @@ async fn sqlserver() -> Option<Session> {
     );
     // Two tests may create it at once on a new server: whichever loses finds it there.
     let _: Vec<CoreEvent> = master
-        .run_script("if db_id('spelaion') is null create database spelaion")
+        .run_script(crate::support::CREATE_SQLSERVER_SPELAION)
         .collect()
         .await;
     Some(Session::new(
@@ -958,6 +972,8 @@ async fn mariadb_schema_replacement_preserves_tables() {
     };
     let (host, port) = addr.rsplit_once(':').unwrap();
     let driver = engines::mariadb();
+    // Not while a sibling test has the server's default `sql_mode` changed.
+    let default_mode = GLOBAL_SQL_MODE.read().await;
     let conn = driver
         .connect(&ConnectParams {
             host: host.into(),
@@ -969,6 +985,7 @@ async fn mariadb_schema_replacement_preserves_tables() {
         })
         .await
         .unwrap();
+    drop(default_mode);
     let session = Session::new(
         conn,
         spelaion_dialect::for_engine(driver.engine()).expect("a dialect"),

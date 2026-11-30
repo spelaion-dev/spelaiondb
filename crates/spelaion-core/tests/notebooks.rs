@@ -95,7 +95,7 @@ async fn engines(dir: &std::path::Path) -> Vec<Engine> {
         params.database = "master".into();
         let master = connect("sqlserver", &*engines::sqlserver(), &params).await;
         master
-            .run("if db_id('spelaion') is null create database spelaion")
+            .run(crate::support::CREATE_SQLSERVER_SPELAION)
             .await
             .expect("creating the database");
         params.database = "spelaion".into();

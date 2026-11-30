@@ -348,7 +348,7 @@ fn servers() -> Vec<Server> {
                 "schema_version = 1\nengine = \"sqlserver\"\nhost = \"{host}\"\nport = {port}\ndatabase = \"spelaion\"\nuser = \"sa\"\npassword = {{ secret = \"prompt\" }}\n\n[tls]\nmode = \"require\"\n"
             ),
             password: "Spelaion-test-1",
-            prepare: Some("if db_id('spelaion') is null create database spelaion"),
+            prepare: Some(crate::support::CREATE_SQLSERVER_SPELAION),
             create: |t| {
                 format!(
                     "create table dbo.{t} (id int primary key, v int); insert into dbo.{t} values (1, 10)"
