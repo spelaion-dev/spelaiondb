@@ -250,9 +250,11 @@
   false for them as for MongoDB and Redis): `read_only` is refused when the file loads, agents
   never see them (`AgentView::EngineWithoutBarrier`) and the form offers neither (the engine
   list's `read_barrier`). **Where servers leave the standard, the guard asks** (ADR-079,
-  point 6, SDB-469): `Dialect::standard_reading` is true only for this reading (these three, H2
-  and HSQLDB through the JDBC bridge, and someone else's plugin whose manifest names no dialect:
-  `ExternalDialect` answers with the reading it borrows), and on it a
+  point 6, SDB-469): `Dialect::standard_reading` is true only for this reading (`flightsql` and
+  `gizmosql`, H2 and HSQLDB through the JDBC bridge, and someone else's plugin whose manifest
+  names no dialect: `ExternalDialect` answers with the reading it borrows). Dremio's own dialect
+  is not this reading: Dremio reads `\'` and `$$` as the standard does (SDB-472), so it is not
+  asked. On this reading a
   statement holding a backslash right before a quote (`\'`, `\"`) or a dollar quote (`$$`,
   `$tag$`) asks before the script runs, on every connection type (`Risk::OtherReading`, unless
   the statement asks for worse; `guard.rs`'s `other_reading_marker`). The markers are looked
