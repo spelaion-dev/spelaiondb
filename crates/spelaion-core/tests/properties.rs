@@ -456,6 +456,17 @@ fn refused_functions(engine: &str) -> Vec<&'static str> {
             "s3('x')",
         ],
         "trino" => vec!["query('delete from t')"],
+        // Package members (the package is the name part the classifier catches) and the URI
+        // types whose constructors fetch a URL.
+        "oracle" => vec![
+            "utl_http.request('http://x')",
+            "utl_inaddr.get_host_address('x')",
+            "utl_tcp.open_connection('x', 80)",
+            "dbms_lock.sleep(1)",
+            "dbms_pipe.receive_message('p')",
+            "httpuritype('http://x')",
+            "dburitype('/x/y')",
+        ],
         _ => vec![],
     }
 }
@@ -471,6 +482,7 @@ fn hidden_function(engine: &str) -> Option<S> {
     let schema = match engine {
         "postgres" => Some("pg_catalog."),
         "sqlserver" => Some("dbo."),
+        "oracle" => Some("sys."),
         _ => None,
     };
     let quote: Option<(char, char)> = match engine {
@@ -514,11 +526,34 @@ fn hidden_function(engine: &str) -> Option<S> {
     )
 }
 
+/// Oracle only: a read that names a database link (`@link`), wherever it can go — a table, a
+/// join, a function and a sequence, with and without a schema. None is ever a read.
+fn oracle_links() -> S {
+    let places = prop::sample::select(vec![
+        "select * from emp@{l}",
+        "select * from scott.emp@{l}",
+        "select ename from emp@{l} where deptno = 10",
+        "select a from t join u@{l} on t.id = u.id",
+        "select my_func@{l}(1) from dual",
+        "select pkg.my_func@{l}(1) from dual",
+        "select my_seq@{l}.nextval from dual",
+        "select scott.my_seq@{l}.nextval from dual",
+        "select * from (select * from emp@{l})",
+    ]);
+    let link = prop::sample::select(vec!["mylink", "LINK1", "db_link", "a_b"]);
+    (places, link)
+        .prop_map(|(place, l)| place.replace("{l}", l))
+        .boxed()
+}
+
 fn labelled_hidden() -> BoxedStrategy<(&'static str, String)> {
     Union::new(BARRIER_ENGINES.iter().flat_map(|&engine| {
         let mut both = vec![hidden_write(engine).prop_map(move |s| (engine, s)).boxed()];
         if let Some(f) = hidden_function(engine) {
             both.push(f.prop_map(move |s| (engine, s)).boxed());
+        }
+        if engine == "oracle" {
+            both.push(oracle_links().prop_map(move |s| (engine, s)).boxed());
         }
         both
     }))
