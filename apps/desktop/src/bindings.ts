@@ -5611,6 +5611,11 @@ export type ObjectActionsItem = {
 	beforeTriggers: boolean,
 	triggerFunction: boolean,
 	addCheckConstraints: boolean,
+	/**
+	 *  Rows can be imported into a table: the session's connection loads rows (`insert_rows`),
+	 *  never on an engine read as standard SQL (ADR-079, point 5).
+	 */
+	importRows: boolean,
 };
 
 /**  What to do with an object of the explorer. */

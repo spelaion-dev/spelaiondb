@@ -522,6 +522,7 @@ impl From<EditError> for UpdateCopyError {
             | EditError::NotThisTable(_)
             | EditError::TableChanged(_)
             | EditError::TableUnverified { .. }
+            | EditError::StandardReading(_)
             | EditError::Unavailable(_) => Self::Failed(error.to_string()),
         }
     }
@@ -751,6 +752,12 @@ pub enum EditError {
     /// Whether the name still holds that table could not be checked (SDB-433).
     #[error("could not check that {table} is still the table these rows were read from: {message}")]
     TableUnverified { table: String, message: String },
+    /// The engine is read as standard SQL (ADR-079, point 5, SDB-548): the core edits no rows
+    /// there, since nothing it writes is known to be read as it means it.
+    #[error(
+        "SpelaionDB reads {0}'s SQL as standard SQL, having no dialect of its own for it, so it does not edit rows there (ADR-079)"
+    )]
+    StandardReading(String),
     /// The result is no longer kept, or the table could not be described.
     #[error("{0}")]
     Unavailable(String),

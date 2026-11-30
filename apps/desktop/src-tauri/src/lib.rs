@@ -6172,7 +6172,9 @@ async fn object_actions(
         actions.add_check_constraints =
             spelaion_core::supports_added_checks(dialect.as_ref(), &version);
     }
-    Ok(actions.into())
+    let mut item = ObjectActionsItem::from(actions);
+    item.import_rows = open.session.connection().capabilities().insert_rows;
+    Ok(item)
 }
 
 /// The SQL of a change to an object (rename, drop…), written by the core, to show before it

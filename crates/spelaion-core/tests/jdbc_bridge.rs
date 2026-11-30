@@ -284,6 +284,70 @@ async fn a_path_that_would_carry_settings_never_reaches_the_bridge() {
     assert!(!ws.file("shop.mv.db").exists());
 }
 
+/// ADR-079, point 5 (SDB-548): H2 and HSQLDB are read as standard SQL, so the core loads,
+/// binds, edits and plans nothing there, even with the bridge declaring that it loads rows
+/// (0.1.0 does).
+#[tokio::test]
+async fn nothing_is_imported_bound_or_edited_through_the_bridge() {
+    let _turn = crate::serial::file_turn(module_path!());
+    for (engine, picked) in [(Engine::H2, "load.mv.db"), (Engine::Hsqldb, "load.script")] {
+        if !bridged(engine) {
+            continue;
+        }
+        let ws = Workspace::new(&format!("jdbc-load-{}", engine.as_str()));
+        let file = ws.file(picked);
+        spelaion_core::create_file_database(engine, &file)
+            .await
+            .unwrap_or_else(|e| panic!("creating {}: {e}", file.display()));
+        ws.write(
+            ".spelaion/connections/shop.toml",
+            &connection(engine, &file, ""),
+        );
+        let open = ws.open("shop").await.expect("opens");
+        let connection = open.session.connection();
+        let capabilities = connection.capabilities();
+        assert!(!capabilities.insert_rows, "{engine:?}");
+        assert!(!capabilities.insert_bytes, "{engine:?}");
+        assert!(!capabilities.bound_params, "{engine:?}");
+        assert!(!capabilities.editable_results, "{engine:?}");
+        assert!(!capabilities.transactions, "{engine:?}");
+        assert!(!capabilities.explain, "{engine:?}");
+        run(&open, "CREATE TABLE t (a VARCHAR(10));").await;
+        let mut rows = spelaion_driver_api::TextRows::builder(1);
+        rows.push([Some("x")]).unwrap();
+        let target = spelaion_driver_api::InsertTarget {
+            schema: String::new(),
+            table: "T".into(),
+            columns: vec!["A".into()],
+        };
+        let refused = connection
+            .insert_rows(&target, rows.finish())
+            .await
+            .expect_err("rows loaded");
+        assert!(
+            refused.to_string().contains("standard SQL"),
+            "{engine:?}: {refused}"
+        );
+        // No row is edited either: every edit is written through this target.
+        let edit = open
+            .session
+            .edit_target()
+            .await
+            .err()
+            .expect("an edit target");
+        assert!(
+            edit.to_string().contains("does not edit rows"),
+            "{engine:?}: {edit}"
+        );
+        let counted = run(&open, "SELECT COUNT(*) FROM t").await;
+        assert_eq!(
+            cell(&open, counted.results[0], 0, 0),
+            Value::Int(0),
+            "{engine:?}: a row was loaded"
+        );
+    }
+}
+
 /// ADR-059: an engine through the bridge has no read-only mode and agents never see it.
 #[tokio::test]
 async fn no_read_only_mode_and_no_agents() {

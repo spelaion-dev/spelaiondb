@@ -135,6 +135,29 @@ impl Engines {
         }
     }
 
+    /// The name `resolved`'s engine goes by when the core reads its SQL as standard SQL (ADR-079),
+    /// or `None` when it has a dialect of its own. An engine of someone else's plugin is read
+    /// so unless its manifest names one of the core's dialects (ADR-041).
+    pub(crate) fn standard_reading_of(&self, resolved: &ResolvedConnection) -> Option<String> {
+        match resolved.engine {
+            Engine::External => {
+                let name = resolved.external_engine.clone().unwrap_or_default();
+                let named = self
+                    .external
+                    .get(&name)
+                    .and_then(|engine| engine.plugin.manifest.as_ref())
+                    .and_then(|manifest| manifest.dialect.as_deref())
+                    .and_then(Engine::parse);
+                named
+                    .is_none_or(Engine::reads_as_standard_sql)
+                    .then_some(name)
+            }
+            engine => engine
+                .reads_as_standard_sql()
+                .then(|| engine.label().to_string()),
+        }
+    }
+
     /// What goes before the connection test's diagnostics of a connection whose engine is
     /// someone else's: whose plugin serves it, and that it is not part of SpelaionDB.
     pub fn engine_note(&self, resolved: &ResolvedConnection) -> Option<String> {
@@ -739,6 +762,13 @@ pub async fn open_connection(
     .await?;
 
     let connection = connect_driver(driver.as_ref(), &resolved, &params).await?;
+    // ADR-079, point 5: an engine read as standard SQL gets none of the data changes the core
+    // would write or bind, whatever its plugin declares (SDB-548).
+    let standard_reading = engines.standard_reading_of(&resolved);
+    let connection = match &standard_reading {
+        Some(engine) => crate::standard_reading::limit(engine.clone(), connection),
+        None => connection,
+    };
     // A folder of files: before anything else runs, its session is set up to read that folder
     // alone, and locked (SDB-316). Only on the in-memory, read-only database the resolver made.
     let folder = match &resolved.file_folder {
@@ -778,7 +808,9 @@ pub async fn open_connection(
         .with_masking(crate::masking::MaskPolicy::new(&resolved.masking))
         // A read-only connection runs only reads, settings and transaction control (ADR-053).
         .with_read_only(resolved.params.read_only)
-        .with_oracle_barrier(oracle_barrier.clone());
+        .with_oracle_barrier(oracle_barrier.clone())
+        // ...and an engine read as standard SQL edits no rows (ADR-079, point 5).
+        .with_standard_reading(standard_reading);
     session = session.with_transaction_pooler(
         resolved
             .params

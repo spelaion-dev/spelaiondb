@@ -90,6 +90,7 @@ mod shown;
 mod sort;
 mod sql_file;
 mod sql_mode;
+mod standard_reading;
 mod startup;
 pub mod statement_database;
 pub mod table_copy;
