@@ -1,4 +1,4 @@
-//! A folder of CSV, TSV and Parquet files as a DuckDB connection (SDB-316).
+//! A folder of CSV, TSV, Parquet and dBase files as a DuckDB connection (SDB-316, SDB-323).
 //!
 //! The connection is an in-memory DuckDB database, always read-only (the resolver sets
 //! `read_only`, so the session runs only reads, ADR-053). Before anything of the user's runs,
@@ -8,7 +8,7 @@
 //!    whose name starts with the folder's is not inside it), and `enable_external_access` is
 //!    turned off: DuckDB then opens no file outside the folder, no other database, no extension
 //!    and nothing on the network.
-//! 2. The folder's files are listed by DuckDB's own `glob`, and each CSV, TSV or Parquet file
+//! 2. The folder's files are listed by DuckDB's own `glob`, and each CSV, TSV, Parquet or DBF file
 //!    becomes a view named after it, quoted by the dialect; its path is a string literal. A
 //!    file DuckDB cannot read gets no view and is reported.
 //! 3. `lock_configuration` is set: no statement can change any of it afterwards.
@@ -51,12 +51,15 @@ pub struct SkippedFile {
 fn reader(name: &str) -> Option<(&'static str, &'static str)> {
     let lower = name.to_lowercase();
     // (extension, the reader's call before the path, after it)
-    const READERS: [(&str, &str, &str); 5] = [
+    const READERS: [(&str, &str, &str); 6] = [
         (".csv", "read_csv(", ")"),
         (".csv.gz", "read_csv(", ")"),
         (".tsv", "read_csv(", ", delim = '\t')"),
         (".tsv.gz", "read_csv(", ", delim = '\t')"),
         (".parquet", "read_parquet(", ")"),
+        // dBase and FoxPro tables, with their .dbt or .fpt memos next to them (SDB-323): the
+        // DuckDB plugin's `read_dbf`, which keeps to the folder as DuckDB's readers do.
+        (".dbf", "read_dbf(", ")"),
     ];
     READERS
         .iter()
@@ -68,7 +71,7 @@ fn reader(name: &str) -> Option<(&'static str, &'static str)> {
 /// The extension `reader` matched, to take it off the view's name.
 fn stem(name: &str) -> &str {
     let lower = name.to_lowercase();
-    for extension in [".csv.gz", ".tsv.gz", ".parquet", ".csv", ".tsv"] {
+    for extension in [".csv.gz", ".tsv.gz", ".parquet", ".csv", ".tsv", ".dbf"] {
         if lower.ends_with(extension) {
             return &name[..name.len() - extension.len()];
         }
@@ -247,6 +250,11 @@ mod tests {
         assert_eq!(reader("events.parquet"), Some(("read_parquet(", ")")));
         assert_eq!(reader("notes.txt"), None);
         assert_eq!(reader("archive.gz"), None);
+        assert_eq!(reader("CLIENTS.DBF"), Some(("read_dbf(", ")")));
+        // A memo file is read with its table, never as a table of its own.
+        assert_eq!(reader("clients.dbt"), None);
+        assert_eq!(reader("clients.fpt"), None);
+        assert_eq!(stem("CLIENTS.DBF"), "CLIENTS");
         assert_eq!(stem("Orders.CSV.GZ"), "Orders");
         assert_eq!(stem("events.parquet"), "events");
         assert_eq!(stem(".csv"), "");

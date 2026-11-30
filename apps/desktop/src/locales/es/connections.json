@@ -69,7 +69,7 @@
     "file": "Fichero",
     "fileHint": "Un fichero existente, o uno nuevo y vacío con «Nueva base de datos…». Dentro del repositorio la ruta se guarda relativa a él.",
     "fileFolder": "Carpeta",
-    "fileFolderHint": "Cada fichero CSV, TSV o Parquet de la carpeta se muestra como una tabla, leída por DuckDB. No se lee nada fuera de la carpeta ni se escribe nada en ella. Dentro del repositorio la ruta se guarda relativa a él.",
+    "fileFolderHint": "Cada fichero CSV, TSV, Parquet o dBase (.dbf, con sus memos .dbt o .fpt) de la carpeta se muestra como una tabla, leída por DuckDB. No se lee nada fuera de la carpeta ni se escribe nada en ella. Dentro del repositorio la ruta se guarda relativa a él.",
     "chooseFileFolder": "Elige la carpeta de ficheros",
     "fileFolderSafety": "Una carpeta de ficheros es siempre de solo lectura y nunca se muestra a los agentes de IA.",
     "readOnly": "Solo lectura",
