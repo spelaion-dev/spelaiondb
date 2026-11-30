@@ -804,11 +804,11 @@ pub async fn open_connection(
         })
         // A read-only Oracle connection that does not pass the barrier does not open. An agent's
         // read session instead opens and is refused at its gate (by the session's barrier state),
-        // so the agent layer reports a code of its own with retry: false and audits it.
+        // so the agent layer reports a code of its own with retry: false and audits it. Only
+        // Oracle has this barrier: for every other engine `oracle_barrier` stays `NotChecked`, and
+        // a read-only connection or an agent read must not be refused by it (SDB-476).
         .or_else(|| {
-            resolved
-                .params
-                .read_only
+            (resolved.engine == Engine::Oracle && resolved.params.read_only)
                 .then(|| oracle_barrier.refusal())
                 .flatten()
         });
