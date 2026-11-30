@@ -223,6 +223,17 @@
   server's), and no cancel. Its tests: `tests/libsql.rs` with `SPELAION_TEST_LIBSQL=127.0.0.1:18095`
   (and `SPELAION_TEST_SSH` and `SPELAION_TEST_SOCKS` for the tunnel and the proxy);
   `SPELAION_DEV_PLUGIN_LIBSQL` in a development build.
+- **An engine read as standard SQL gets no data changes from the core** (ADR-079, point 5,
+  SDB-548): Flight SQL, GizmoSQL, H2, HSQLDB and an external engine whose manifest names no
+  core dialect (`Engine::reads_as_standard_sql`, `Engines::standard_reading_of`; Dremio has its
+  own dialect, so it is not one of them).
+  `open_connection` wraps their connection in `standard_reading.rs`'s, whose capabilities say no
+  transactions, plans, editable results, `insert_rows`, `insert_bytes` or bound values **whatever
+  the plugin declares**, and whose `insert_rows` and `execute_bound` refuse; the session refuses
+  every edit (`Session::edit_target`, `EditError::StandardReading`) and an import says why
+  (`import/mod.rs`). The explorer and the palette hide "Import data…" from the core's
+  `ObjectActionsItem.import_rows`. Tests: `standard_reading.rs`'s, and `tests/jdbc_bridge.rs`
+  through a bridge that still declares `insert_rows` (0.1.0).
 - **Arrow Flight SQL is one plugin** (`spelaion-dev/spelaiondb-plugin-flightsql`): a generic
   `flightsql` engine for any server that speaks it, and `dremio` and `gizmosql` by name, its
   results Arrow straight from the server (results on another server are refused). `flightsql`

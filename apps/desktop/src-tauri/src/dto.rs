@@ -436,6 +436,9 @@ pub struct ObjectActionsItem {
     pub before_triggers: bool,
     pub trigger_function: bool,
     pub add_check_constraints: bool,
+    /// Rows can be imported into a table: the session's connection loads rows (`insert_rows`),
+    /// never on an engine read as standard SQL (ADR-079, point 5).
+    pub import_rows: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Type)]
@@ -642,6 +645,8 @@ impl From<spelaion_core::ObjectActions> for ObjectActionsItem {
             before_triggers,
             trigger_function,
             add_check_constraints,
+            // The connection's, not the dialect's: `object_actions` sets it.
+            import_rows: false,
         }
     }
 }

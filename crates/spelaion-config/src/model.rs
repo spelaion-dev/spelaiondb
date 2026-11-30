@@ -632,6 +632,51 @@ impl Engine {
         }
     }
 
+    /// Whether the core reads the engine's SQL with the standard reading because it has no
+    /// dialect of its own for it (ADR-079): statements end at `;`, strings are `'…'`, names are
+    /// `"…"`, and a server may read some text otherwise. The form and the guide say so. An
+    /// engine of someone else's plugin is read this way unless its manifest names one of the
+    /// core's dialects, which then decides (ADR-041).
+    pub fn reads_as_standard_sql(self) -> bool {
+        match self {
+            Engine::Flightsql
+            | Engine::Gizmosql
+            // Reached through the JDBC bridge (ADR-059): standard SQL under each engine's name.
+            | Engine::H2
+            | Engine::Hsqldb
+            | Engine::External => true,
+            Engine::Postgres
+            | Engine::Firebird
+            | Engine::Sqlite
+            | Engine::Mysql
+            | Engine::Mariadb
+            | Engine::Duckdb
+            | Engine::Sqlserver
+            | Engine::Clickhouse
+            | Engine::Trino
+            | Engine::Presto
+            | Engine::Mongodb
+            | Engine::Oracle
+            | Engine::Libsql
+            | Engine::Redis
+            | Engine::Cassandra
+            | Engine::Tdengine
+            | Engine::Neo4j
+            | Engine::Elasticsearch
+            | Engine::Opensearch
+            | Engine::Solr
+            | Engine::Meilisearch
+            | Engine::Databend
+            | Engine::Spanner
+            | Engine::Hive
+            | Engine::Spark
+            | Engine::Kyuubi
+            | Engine::Impala
+            // Its own lexical dialect (`dremio.rs`, SDB-472), even with no barrier of ours.
+            | Engine::Dremio => false,
+        }
+    }
+
     /// Embedded engines: `database` is a file, and there is no server, user or tunnel.
     pub fn is_file(self) -> bool {
         match self {

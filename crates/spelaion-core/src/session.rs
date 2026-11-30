@@ -269,6 +269,9 @@ pub struct Session {
     /// The connection is read-only (ADR-053): a run refuses, before anything is sent, a script
     /// with a statement that is not a read, a session setting or transaction control.
     read_only: bool,
+    /// The engine's name when the core reads its SQL as standard SQL (ADR-079, point 5): rows
+    /// are never edited on this session. [`crate::open_connection`] sets it (SDB-548).
+    standard_reading: Option<String>,
     /// The user made this session read-only from its tab (SDB-395): the same barrier as a
     /// read-only connection's, added to the connection's and never taking it away.
     session_read_only: AtomicBool,
@@ -401,6 +404,7 @@ impl Session {
             cancel_gate: CancelGate::default(),
             masking: Arc::new(MaskPolicy::none()),
             read_only: false,
+            standard_reading: None,
             session_read_only: AtomicBool::new(false),
             server_family: None,
             oracle_barrier: crate::readonly::OracleBarrier::NotChecked,
@@ -507,6 +511,13 @@ impl Session {
     /// [`crate::open_connection`] sets it from the connection.
     pub fn with_read_only(mut self, read_only: bool) -> Self {
         self.read_only = read_only;
+        self
+    }
+
+    /// Marks the session as one of an engine read as standard SQL, going by `engine` (ADR-079,
+    /// point 5): [`Session::edit_target`] refuses, so no row is edited on it (SDB-548).
+    pub fn with_standard_reading(mut self, engine: Option<String>) -> Self {
+        self.standard_reading = engine;
         self
     }
 
@@ -647,6 +658,10 @@ impl Session {
     /// engine can change database and the driver cannot name the current one, no stored
     /// result matches it: nothing is written until the query runs again.
     pub async fn edit_target(&self) -> Result<crate::EditTarget, crate::EditError> {
+        // ADR-079, point 5: nothing the core writes is known to be read as it means it there.
+        if let Some(engine) = &self.standard_reading {
+            return Err(crate::EditError::StandardReading(engine.clone()));
+        }
         let database = self
             .connection
             .database_context()

@@ -2974,9 +2974,11 @@ function SchemaNode({
           {sql && (
             <>
               <hr />
-              <button role="menuitem" data-action="importNewTable" onClick={() => act(() => importIntoNewTable(identity, session, schema))}>
-                {t("importNewTable")}
-              </button>
+              {actions?.importRows !== false && (
+                <button role="menuitem" data-action="importNewTable" onClick={() => act(() => importIntoNewTable(identity, session, schema))}>
+                  {t("importNewTable")}
+                </button>
+              )}
               <button role="menuitem" data-action="erDiagram" onClick={() => act(() => openSchemaDiagram(identity, session, schema, objectFilter))}>
                 {t("diagram.menuSchema")}
               </button>
@@ -3346,7 +3348,8 @@ function ObjectNode({
               ? t("exportTables", { count: selection.length, formattedCount: selection.length.toLocaleString(i18n.language) })
               : t("exportTable")}
           </button>
-          {!view && (
+          {/* The core says whether this connection loads rows: never on an engine read as standard SQL (ADR-079). */}
+          {!view && actions?.importRows !== false && (
             <button role="menuitem" data-action="import" onClick={() => act(() => importIntoTable(identity, session, object))}>
               {t("importData")}
             </button>
