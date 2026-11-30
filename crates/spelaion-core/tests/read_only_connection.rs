@@ -64,6 +64,27 @@ impl Workspace {
         content: &str,
         password: Option<&str>,
     ) -> Result<OpenConnection, OpenError> {
+        self.open_opts(id, content, password, false).await
+    }
+
+    /// Opens as an agent's read does: `read_only_session` set, so the session goes through the
+    /// read-only barrier (ADR-037), the same way the MCP opens a read (`Use::Read`).
+    async fn open_reading(
+        &self,
+        id: &str,
+        content: &str,
+        password: Option<&str>,
+    ) -> Result<OpenConnection, OpenError> {
+        self.open_opts(id, content, password, true).await
+    }
+
+    async fn open_opts(
+        &self,
+        id: &str,
+        content: &str,
+        password: Option<&str>,
+        read_only_session: bool,
+    ) -> Result<OpenConnection, OpenError> {
         std::fs::write(
             self.base
                 .join(format!("repo/.spelaion/connections/{id}.toml")),
@@ -89,7 +110,7 @@ impl Workspace {
             },
             interaction: Arc::new(NonInteractive),
             password: password.map(Secret::new),
-            read_only_session: false,
+            read_only_session,
         };
         open_connection(
             resolved,
@@ -811,4 +832,130 @@ async fn oracle_read_only_connection_reads_and_refuses_writes() {
         .await
         .unwrap();
     plain.close().await;
+}
+
+/// A read barrier must never refuse a plain read. The Oracle barrier is owned per session
+/// (ADR-092); a regression (SDB-476) once made `open_connection` apply its "this Oracle session
+/// was not checked" refusal to *every* read-only session, not only Oracle's, because for a
+/// non-Oracle engine the session's barrier is `NotChecked` and that refusal was taken whenever
+/// `read_only` was set. Agents' reads set `read_only` too (the MCP's `Use::Read`), so this broke
+/// read-only connections and agent reads on PostgreSQL, MySQL, MariaDB, SQL Server, SQLite and
+/// DuckDB — every engine with a barrier but Oracle. This walks those engines at the core and opens
+/// each both ways: a read-only connection, and a read the way an agent does (`read_only_session`).
+/// Oracle's own barrier is covered by [`oracle_read_only_connection_reads_and_refuses_writes`]
+/// here and by the agent-read test in `agents_engines`. The servers are skipped without their
+/// variables, which does not count as tested; SQLite and DuckDB always run.
+#[tokio::test]
+async fn a_read_barrier_never_refuses_a_read_only_connection_or_an_agent_read() {
+    let _turn = crate::serial::file_turn(module_path!());
+    use spelaion_config::Engine;
+    let ws = Workspace::new();
+
+    /// A read-only connection and an agent's read (`read_only_session`) both open and read `10`.
+    async fn both_read(
+        ws: &Workspace,
+        label: &str,
+        head: &str,
+        password: Option<&str>,
+        read: &str,
+    ) {
+        let read_only = head.replacen(
+            "schema_version = 1\n",
+            "schema_version = 1\nread_only = true\n",
+            1,
+        );
+        let open = ws
+            .open(label, &read_only, password)
+            .await
+            .unwrap_or_else(|e| panic!("{label} read-only connection: {e}"));
+        assert!(open.session.is_read_only(), "{label} read-only connection");
+        assert_eq!(
+            value(&open, read).await,
+            "10",
+            "{label} read-only connection"
+        );
+        open.close().await;
+        let open = ws
+            .open_reading(label, &read_only, password)
+            .await
+            .unwrap_or_else(|e| panic!("{label} agent read: {e}"));
+        assert_eq!(value(&open, read).await, "10", "{label} agent read");
+        open.close().await;
+    }
+
+    for server in servers() {
+        let engine = match server.label {
+            "postgres" => Engine::Postgres,
+            "mysql" => Engine::Mysql,
+            "mariadb" => Engine::Mariadb,
+            "sqlserver" => Engine::Sqlserver,
+            other => panic!("unmapped server {other}"),
+        };
+        assert!(
+            engine.has_read_barrier(),
+            "{} should have a barrier",
+            server.label
+        );
+        let t = unique("barrier_read").to_lowercase();
+        if let Some(prepare) = server.prepare {
+            let master = server.head.replace("\"spelaion\"", "\"master\"");
+            let plain = ws
+                .open(server.label, &master, Some(server.password))
+                .await
+                .unwrap_or_else(|e| panic!("{}: {e}", server.label));
+            run(&plain, prepare).await.unwrap();
+            plain.close().await;
+        }
+        let plain = ws
+            .open(server.label, &server.head, Some(server.password))
+            .await
+            .unwrap_or_else(|e| panic!("{}: {e}", server.label));
+        run(&plain, &(server.create)(&t))
+            .await
+            .unwrap_or_else(|e| panic!("{}: {e}", server.label));
+        plain.close().await;
+        both_read(
+            &ws,
+            server.label,
+            &server.head,
+            Some(server.password),
+            &format!("select v from {t} where id = 1"),
+        )
+        .await;
+        let plain = ws
+            .open(server.label, &server.head, Some(server.password))
+            .await
+            .unwrap();
+        let _ = run(&plain, &(server.drop)(&t)).await;
+        plain.close().await;
+    }
+
+    // SQLite and DuckDB are files, always available.
+    let lite = ws.file("barrier_read.sqlite");
+    let duck = ws.file("barrier_read.duckdb");
+    std::fs::write(&lite, b"").unwrap();
+    engines::create_database(Engine::Duckdb, std::path::Path::new(&duck)).await;
+    for (label, engine, head) in [
+        (
+            "sqlite",
+            Engine::Sqlite,
+            format!("schema_version = 1\nengine = \"sqlite\"\ndatabase = \"{lite}\"\n"),
+        ),
+        (
+            "duckdb",
+            Engine::Duckdb,
+            format!("schema_version = 1\nengine = \"duckdb\"\ndatabase = \"{duck}\"\n"),
+        ),
+    ] {
+        assert!(engine.has_read_barrier(), "{label} should have a barrier");
+        let plain = ws.open(label, &head, None).await.unwrap();
+        run(
+            &plain,
+            "create table t (id int primary key, v int); insert into t values (1, 10)",
+        )
+        .await
+        .unwrap();
+        plain.close().await;
+        both_read(&ws, label, &head, None, "select v from t where id = 1").await;
+    }
 }
