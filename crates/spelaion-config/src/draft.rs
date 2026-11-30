@@ -425,6 +425,7 @@ impl ConnectionDraft {
                     | Engine::Trino
                     | Engine::Presto
                     | Engine::Oracle
+                    | Engine::Firebird
                     | Engine::Libsql
                     | Engine::Cassandra
                     | Engine::Tdengine
@@ -547,6 +548,7 @@ impl ConnectionDraft {
                 | Engine::Trino
                 | Engine::Presto
                 | Engine::Oracle
+                | Engine::Firebird
                 | Engine::Libsql
                 | Engine::Cassandra
                 | Engine::Tdengine

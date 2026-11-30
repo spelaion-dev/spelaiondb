@@ -18,6 +18,7 @@ pub mod cql;
 pub mod databend;
 pub mod duckdb;
 pub mod external;
+pub mod firebird;
 pub mod hive;
 pub mod http;
 pub mod mongodb;
@@ -39,6 +40,7 @@ pub use cql::CqlDialect;
 pub use databend::DatabendDialect;
 pub use duckdb::DuckdbDialect;
 pub use external::{EXTERNAL, ExternalDialect};
+pub use firebird::FirebirdDialect;
 pub use hive::HiveDialect;
 pub use http::HttpDialect;
 pub use mongodb::MongodbDialect;
@@ -182,6 +184,8 @@ pub fn for_engine(engine: &str) -> Option<Arc<dyn Dialect>> {
         // no barrier answers to (ADR-079).
         "h2" => Some(Arc::new(StandardDialect::named("h2"))),
         "hsqldb" => Some(Arc::new(StandardDialect::named("hsqldb"))),
+        // `SET TERM` and PSQL modules (SDB-319).
+        "firebird" => Some(Arc::new(FirebirdDialect)),
         // HiveServer2's engines: HiveQL's lexical rules under each engine's own name.
         "hive" => Some(Arc::new(HiveDialect::named("hive"))),
         "spark" => Some(Arc::new(HiveDialect::named("spark"))),
@@ -225,6 +229,7 @@ mod tests {
             ("gizmosql", "gizmosql"),
             ("h2", "h2"),
             ("hsqldb", "hsqldb"),
+            ("firebird", "firebird"),
             ("neo4j", "neo4j"),
             ("databend", "databend"),
             ("spanner", "spanner"),
@@ -287,6 +292,7 @@ mod tests {
             "gizmosql",
             "h2",
             "hsqldb",
+            "firebird",
             "hive",
             "spark",
             "kyuubi",

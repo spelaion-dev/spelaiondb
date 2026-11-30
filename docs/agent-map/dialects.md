@@ -84,6 +84,12 @@
   statement's code holds a word, and where its first code is (leading comments are left out of
   what is sent). `words`, which the guard's `statement_class` and `refuse_statement` read,
   reads the scanner's code ranges.
+  Firebird (SDB-319) was written on a scanner: `FirebirdScanner` in `firebird.rs` reads
+  strings (`q'{…}'` too), names and comments through `opening`, takes `SET TERM` at a
+  statement's start as a `MetaLine` with no statement that changes the terminator, and, while the
+  terminator is `;`, keeps a PSQL module whole (`is_psql`: `EXECUTE BLOCK`, `CREATE`/`ALTER`/
+  `RECREATE` of a procedure, function, trigger or package) by its `BEGIN`/`CASE` … `END` depth;
+  before its body, a `;` ends it only without an `AS` or with `EXTERNAL`.
   CQL has moved (SDB-456): `CqlScanner` in `cql.rs` reads strings, names, `$$` bodies and `--`,
   `//` and block comments through `opening`, and keeps the statement's words as it goes, so it
   tells an unapplied `BEGIN … BATCH` (whose `;` do not end it) without reading the statement

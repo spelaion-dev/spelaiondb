@@ -140,6 +140,8 @@ pub(crate) fn begin_statement(engine: &str) -> &'static str {
         "sqlserver" => "BEGIN TRANSACTION",
         "duckdb" => "BEGIN TRANSACTION",
         "mysql" => "START TRANSACTION",
+        // Firebird has no BEGIN outside PSQL: SET TRANSACTION starts one (SDB-319).
+        "firebird" => "SET TRANSACTION",
         _ => "BEGIN",
     }
 }
@@ -191,6 +193,8 @@ pub(crate) fn statement_kind(engine: &str, sql: &str) -> StatementKind {
         ("sqlserver", "backup" | "restore" | "reconfigure") => StatementKind::OutsideTransaction,
         ("sqlserver", _) => StatementKind::Other,
 
+        // Firebird: SET TRANSACTION starts a transaction (SDB-319).
+        ("firebird", "set") if word(1) == "transaction" => StatementKind::Begin,
         (_, "begin") => StatementKind::Begin,
         (_, "start") if word(1) == "transaction" => StatementKind::Begin,
         // `ROLLBACK TO SAVEPOINT` keeps the transaction open; the state is read after it.
@@ -385,6 +389,17 @@ mod tests {
             ),
             ("postgres", "reindex database x", OutsideTransaction),
             ("postgres", "reindex table t", Other),
+            // Firebird: SET TRANSACTION starts one; a savepoint's rollback keeps it.
+            ("firebird", "SET TRANSACTION READ ONLY", Begin),
+            (
+                "firebird",
+                "set transaction isolation level snapshot",
+                Begin,
+            ),
+            ("firebird", "COMMIT RETAIN", End),
+            ("firebird", "ROLLBACK", End),
+            ("firebird", "SAVEPOINT A", Control),
+            ("firebird", "EXECUTE BLOCK AS BEGIN END", Other),
             ("mysql", "begin", Begin),
             ("mysql", "start transaction with consistent snapshot", Begin),
             ("mysql", "set autocommit = 0", Control),

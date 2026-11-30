@@ -9,6 +9,9 @@
   "noMatches": "No database matches the search.",
   "comingSoon": "Coming soon",
   "comingSoonHint": "{{engine}} is not supported yet",
+  "limitations": {
+    "firebird": "A running query cannot be cancelled yet"
+  },
   "needsPlugin": "Plugin not installed",
   "pluginDownloading": "Downloading the plugin…",
   "needsPluginHint": "{{engine}} needs the plugin {{plugin}}, which is not installed. Choose it to open Settings > Plugins.",

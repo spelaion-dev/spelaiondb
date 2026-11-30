@@ -408,6 +408,7 @@ fn tls_mode(engine: Engine, mode: i64, unmapped: &mut Vec<String>) -> Option<Tls
         | Engine::Trino
         | Engine::Presto
         | Engine::Oracle
+        | Engine::Firebird
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine

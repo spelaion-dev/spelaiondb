@@ -173,6 +173,29 @@
   `tests/oracle.rs` with
   `SPELAION_TEST_ORACLE=127.0.0.1:11521` (and `SPELAION_TEST_SSH` for TLS through the two
   bastions); `SPELAION_DEV_PLUGIN_ORACLE` in a development build.
+- **Firebird only exists as a plugin** (SDB-319): `spelaion-dev/spelaiondb-plugin-firebird`, on
+  rsfbclient's pure Rust client, vendored and patched there (its `vendor/rsfbclient-rust/
+  PATCHED.md`: the server's own text for NUMERIC, DECIMAL, DECFLOAT, DATE, TIME and the zoned
+  types, every blob, `OCTETS` as bytes, a connect timeout, `SET TRANSACTION`'s transaction,
+  nothing printed). **Not pinned yet**: the picker lists it as planned, saying a running query
+  cannot be cancelled yet (the client sends no `op_cancel`; a follow-up card), and a development
+  build reaches it with `SPELAION_DEV_PLUGIN_FIREBIRD`. What the core has of it:
+  `Engine::Firebird` (`database` is the path on the server or an alias), `spelaion-dialect`'s
+  `firebird.rs` (`SET TERM`, PSQL modules kept whole, `q'{…}'`), `guard.rs`'s
+  `firebird_unparsed_risk` (an `EXECUTE BLOCK` asks for a risky word or `EXECUTE STATEMENT`;
+  defining a module asks nothing), `SET TRANSACTION` as the transaction's begin
+  (`transaction.rs`), OFFSET … FETCH instead of `LIMIT` (table pages, previews, column
+  statistics, data search), and one schema, `default`, left out of the names it writes
+  (`qualified`, `qualified_name`). Its read barrier (`has_read_barrier`): agents read in
+  `SET TRANSACTION READ ONLY`, read back from `MON$TRANSACTIONS` before the statement
+  (`Session::firebird_read_only`, also for streaming exports) and always rolled back; a
+  read-only connection's plugin starts every transaction read-only and is read back at open
+  (`session_setup::read_only_is_read_back`). The server refuses table writes in it, also in an
+  autonomous transaction and through `EXECUTE STATEMENT … ON EXTERNAL`; **a sequence still
+  moves on**: written out (`GEN_ID`, `NEXT VALUE FOR`) the classifier refuses it, but a function
+  or procedure that calls it is a read to the classifier (`tests/firebird.rs` keeps that
+  evidence; an open decision on SDB-319). Its tests: `tests/firebird.rs` with
+  `SPELAION_TEST_FIREBIRD=127.0.0.1:13150` and `SPELAION_DEV_PLUGIN_FIREBIRD`.
 - **libSQL only exists as a plugin** (ADR-058): `spelaion-dev/spelaiondb-plugin-libsql` (Hrana
   over HTTP, a stream as the session; the token is the password), pinned in `plugins.toml`. Its
   results and explorer come from `spelaion-sqlite-schema` by the SDK's tag, so they are

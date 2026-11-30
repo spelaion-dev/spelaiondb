@@ -236,6 +236,13 @@ pub fn read_only_statement(engine: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether a read-only connection's session is read back from the server once it is set up:
+/// where the core sets the session's read-only mode, and on Firebird, whose plugin starts
+/// every transaction of a read-only connection read-only (SDB-319).
+pub fn read_only_is_read_back(engine: &str) -> bool {
+    read_only_statement(engine).is_some() || engine == "firebird"
+}
+
 /// The statement that sets the session's isolation level, by engine; `None` where the engine
 /// has a single level (the configuration refuses one there).
 pub fn isolation_statement(engine: &str, level: IsolationLevel) -> Option<String> {

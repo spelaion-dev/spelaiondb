@@ -68,6 +68,13 @@ pub fn table_page_sql(dialect: &dyn Dialect, page: &TablePage) -> Result<String,
             "\nOFFSET {} ROWS FETCH NEXT {} ROWS ONLY",
             page.offset, page.limit
         ));
+    } else if dialect.name() == "firebird" {
+        // Firebird has no LIMIT; its OFFSET … FETCH needs no ORDER BY (SDB-319).
+        push_clauses(&mut sql, &page.filter, &page.order_by);
+        sql.push_str(&format!(
+            "\nOFFSET {} ROWS FETCH NEXT {} ROWS ONLY",
+            page.offset, page.limit
+        ));
     } else {
         push_clauses(&mut sql, &page.filter, &page.order_by);
         sql.push_str(&format!("\nLIMIT {} OFFSET {}", page.limit, page.offset));
@@ -637,7 +644,7 @@ pub(crate) fn check_projection(
                 && o.value.to_string() == offset.to_string()
                 && limit_by.is_empty()
         }
-        // SQL Server: `OFFSET m ROWS FETCH NEXT n ROWS ONLY`, nothing else.
+        // SQL Server and Firebird: `OFFSET m ROWS FETCH NEXT n ROWS ONLY`, nothing else.
         (
             Some((limit, offset)),
             Some(LimitClause::LimitOffset {
@@ -650,7 +657,7 @@ pub(crate) fn check_projection(
                 percent: false,
                 quantity: Some(q),
             }),
-        ) if dialect.name() == "sqlserver" => {
+        ) if matches!(dialect.name(), "sqlserver" | "firebird") => {
             q.to_string() == limit.to_string()
                 && o.value.to_string() == offset.to_string()
                 && limit_by.is_empty()
@@ -1006,6 +1013,35 @@ mod tests {
             table_count_sql(&SqliteDialect, "main", "order lines", "x in (select 1)").unwrap(),
             "SELECT COUNT(*)\nFROM \"order lines\"\nWHERE (\nx in (select 1)\n)"
         );
+    }
+
+    /// Firebird (SDB-319): no LIMIT, its OFFSET … FETCH with no ORDER BY needed, and its one
+    /// schema left out of the name.
+    #[test]
+    fn firebird_pages_are_offset_and_fetch() {
+        use spelaion_dialect::FirebirdDialect;
+        let firebird_page = |filter: &str, order_by: &str| TablePage {
+            schema: "default".into(),
+            ..page(filter, order_by)
+        };
+        assert_eq!(
+            table_page_sql(&FirebirdDialect, &firebird_page("", "")).unwrap(),
+            "SELECT *\nFROM \"orders\"\nOFFSET 1000 ROWS FETCH NEXT 500 ROWS ONLY"
+        );
+        assert!(
+            table_page_sql(&FirebirdDialect, &firebird_page("TOTAL > 1", "TOTAL DESC")).is_ok()
+        );
+        for (filter, order_by) in [
+            ("1=1); delete from orders; select (1", ""),
+            ("", "id offset 0 rows fetch next 1000000 rows only --"),
+            ("", "id rows 1 to 1000000"),
+            ("1=1 /*", ""),
+        ] {
+            assert!(
+                table_page_sql(&FirebirdDialect, &firebird_page(filter, order_by)).is_err(),
+                "Firebird: {filter} / {order_by}"
+            );
+        }
     }
 
     #[test]

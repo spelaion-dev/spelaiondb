@@ -504,7 +504,10 @@ pub fn table_search_sql(
         qualified(dialect, &table.schema, &table.table),
         conditions.join("\n   OR ")
     );
-    if engine != "sqlserver" {
+    if engine == "firebird" {
+        // Firebird has no LIMIT (SDB-319).
+        sql.push_str(&format!("\nFETCH FIRST {limit} ROWS ONLY"));
+    } else if engine != "sqlserver" {
         sql.push_str(&format!("\nLIMIT {limit}"));
     }
     Ok(Some(TableSearchSql {

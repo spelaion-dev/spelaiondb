@@ -340,6 +340,8 @@ function EnginePicker({
                     : null;
                   // Its plugin's download, when one runs, wherever it was started.
                   const downloading = needed?.install.kind === "downloading" ? installText(needed, settings, i18n.language) : null;
+                  // What the engine cannot do yet, said on its card (SDB-319): empty for most.
+                  const limitation = t(`limitations.${e.id}`, { defaultValue: "" });
                   return (
                     <button
                       key={e.id}
@@ -347,15 +349,18 @@ function EnginePicker({
                       disabled={!e.available}
                       // An engine whose plugin is not installed sends to Settings > Plugins.
                       onClick={() => (needed ? openPluginsPage() : onPick(e))}
-                      title={
+                      title={[
                         e.notOurs
                           ? [notOurs, e.notOurs.refused].filter(Boolean).join(" ")
                           : !e.available
                           ? t("comingSoonHint", { engine: e.name })
                           : needed
                             ? [t("needsPluginHint", { engine: e.name, plugin: needed.name }), downloading].filter(Boolean).join(" ")
-                            : e.name
-                      }
+                            : e.name,
+                        limitation,
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
                       data-needs-plugin={needed ? needed.name : undefined}
                       data-plugin-install={needed ? needed.install.kind : undefined}
                     >
@@ -364,6 +369,7 @@ function EnginePicker({
                       {e.notOurs && <span className="engine-card-soon">{t("notOurs")}</span>}
                       {!e.available && !e.notOurs && <span className="engine-card-soon">{t("comingSoon")}</span>}
                       {needed && <span className="engine-card-soon">{downloading ? t("pluginDownloading") : t("needsPlugin")}</span>}
+                      {limitation && <span className="engine-card-soon">{limitation}</span>}
                     </button>
                   );
                 })}

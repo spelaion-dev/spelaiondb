@@ -30,6 +30,7 @@ const SQL_ENGINES: &[&str] = &[
     "gizmosql",
     "h2",
     "hsqldb",
+    "firebird",
 ];
 
 fn dialect(engine: &str) -> std::sync::Arc<dyn Dialect> {

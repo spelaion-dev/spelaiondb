@@ -55,9 +55,10 @@ use crate::session::Session;
 /// in the SQL the explorer generates; an empty schema means a name outside every schema (a
 /// schema itself).
 pub fn qualified_name(dialect: &dyn Dialect, schema: &str, names: &[String]) -> String {
-    // Spanner's default schema has no name: the explorer shows it as `default`.
+    // Spanner's default schema has no name: the explorer shows it as `default`. Firebird 3
+    // to 5 have no schemas: the plugin lists everything in `default` (SDB-319).
     let main = (matches!(dialect.name(), "sqlite" | "duckdb") && schema == "main"
-        || dialect.name() == "spanner" && schema == "default")
+        || matches!(dialect.name(), "spanner" | "firebird") && schema == "default")
         && !names.is_empty();
     let schema = (!schema.is_empty() && !main).then_some(schema);
     schema
@@ -242,6 +243,8 @@ pub async fn active_schema(session: &Session) -> Result<Option<String>, String> 
         "sqlite" => return Ok(Some("main".into())),
         // Unqualified names are in Spanner's default schema, shown as `default`.
         "spanner" => return Ok(Some("default".into())),
+        // Firebird 3 to 5 have no schemas: the plugin's one is `default` (SDB-319).
+        "firebird" => return Ok(Some("default".into())),
         "sqlserver" => "SELECT SCHEMA_NAME()",
         _ => "SELECT current_schema()",
     };

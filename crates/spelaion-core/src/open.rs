@@ -315,6 +315,7 @@ impl Engines {
             | Engine::Trino
             | Engine::Presto
             | Engine::Oracle
+            | Engine::Firebird
             | Engine::Libsql
             | Engine::Cassandra
             | Engine::Tdengine
@@ -834,7 +835,7 @@ pub(crate) async fn finish_session_setup(
     // statement and stayed writable gets no read-only connection, whatever it calls itself.
     let engine = session.dialect().name();
     if resolved.params.read_only
-        && crate::session_setup::read_only_statement(engine).is_some()
+        && crate::session_setup::read_only_is_read_back(engine)
         && !crate::server_family::read_only_confirmed(session.connection().as_ref(), engine).await
     {
         return Err(OpenError::NoReadOnlyBarrier(

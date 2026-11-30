@@ -82,11 +82,20 @@ pub fn table_sql(dialect: &dyn Dialect, table: &TableInfo, template: SqlTemplate
     let columns: Vec<&str> = table.columns.iter().map(|c| c.name.as_str()).collect();
     // T-SQL has no LIMIT: `SELECT TOP n`.
     let sqlserver = dialect.name() == "sqlserver";
+    let firebird = dialect.name() == "firebird";
     match template {
         SqlTemplate::Preview if sqlserver => format!("SELECT TOP {PREVIEW_ROWS} *\nFROM {name};\n"),
+        // Firebird has no LIMIT (SDB-319).
+        SqlTemplate::Preview if firebird => {
+            format!("SELECT *\nFROM {name}\nFETCH FIRST {PREVIEW_ROWS} ROWS ONLY;\n")
+        }
         SqlTemplate::Preview => format!("SELECT *\nFROM {name}\nLIMIT {PREVIEW_ROWS};\n"),
         SqlTemplate::Select if sqlserver => format!(
             "SELECT TOP {PREVIEW_ROWS}\n{}\nFROM {name};\n",
+            list(columns.iter().map(|c| quote(c)), ",\n")
+        ),
+        SqlTemplate::Select if firebird => format!(
+            "SELECT\n{}\nFROM {name}\nFETCH FIRST {PREVIEW_ROWS} ROWS ONLY;\n",
             list(columns.iter().map(|c| quote(c)), ",\n")
         ),
         SqlTemplate::Select => format!(
@@ -620,9 +629,13 @@ pub(crate) async fn scalar_count(session: &Session, sql: &str) -> Result<i64, St
     }
 }
 
-/// `schema.table`, leaving out the implicit `main` of SQLite and DuckDB.
+/// `schema.table`, leaving out the implicit `main` of SQLite and DuckDB, and the `default`
+/// schema of Firebird, which has none (SDB-319).
 pub(crate) fn qualified(dialect: &dyn Dialect, schema: &str, name: &str) -> String {
-    if schema.is_empty() || (matches!(dialect.name(), "sqlite" | "duckdb") && schema == "main") {
+    if schema.is_empty()
+        || (matches!(dialect.name(), "sqlite" | "duckdb") && schema == "main")
+        || (dialect.name() == "firebird" && schema == "default")
+    {
         dialect.quote_identifier(name)
     } else {
         format!(

@@ -9,6 +9,9 @@
   "noMatches": "Ninguna base de datos coincide con la búsqueda.",
   "comingSoon": "Próximamente",
   "comingSoonHint": "{{engine}} todavía no está soportado",
+  "limitations": {
+    "firebird": "Todavía no se puede cancelar una consulta en curso"
+  },
   "needsPlugin": "Plugin no instalado",
   "pluginDownloading": "Descargando el plugin…",
   "needsPluginHint": "{{engine}} necesita el plugin {{plugin}}, que no está instalado. Elígelo para abrir Ajustes > Plugins.",

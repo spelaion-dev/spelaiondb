@@ -9,6 +9,7 @@
     "greptimedb": "greptimedb.svg",
     "sqlserver": "microsoftsqlserver.svg",
     "oracle": "oracle.svg",
+    "firebird": "firebird-original.svg",
     "libsql": "turso.svg",
     "cockroachdb": "cockroachlabs.svg",
     "yugabytedb": "yugabytedb-plain.svg",

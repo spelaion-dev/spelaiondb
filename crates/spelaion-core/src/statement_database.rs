@@ -36,6 +36,7 @@ pub fn database_source(engine: Engine) -> DatabaseSource {
         | Engine::Trino
         | Engine::Presto
         | Engine::Oracle
+        | Engine::Firebird
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
