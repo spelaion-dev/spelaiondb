@@ -232,8 +232,9 @@
   the plugin declares**, and whose `insert_rows` and `execute_bound` refuse; the session refuses
   every edit (`Session::edit_target`, `EditError::StandardReading`) and an import says why
   (`import/mod.rs`). The explorer and the palette hide "Import data…" from the core's
-  `ObjectActionsItem.import_rows`. Tests: `standard_reading.rs`'s, and `tests/jdbc_bridge.rs`
-  through a bridge that still declares `insert_rows` (0.1.0).
+  `ObjectActionsItem.import_rows`. Tests: `standard_reading.rs`'s (a plugin that declares
+  everything), and `tests/jdbc_bridge.rs` (it passes through the bridge 0.1.0, which declared
+  `insert_rows`, and through 0.1.1, which does not).
 - **Arrow Flight SQL is one plugin** (`spelaion-dev/spelaiondb-plugin-flightsql`): a generic
   `flightsql` engine for any server that speaks it, and `dremio` and `gizmosql` by name, its
   results Arrow straight from the server (results on another server are refused). `flightsql`

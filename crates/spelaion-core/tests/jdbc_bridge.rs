@@ -285,8 +285,8 @@ async fn a_path_that_would_carry_settings_never_reaches_the_bridge() {
 }
 
 /// ADR-079, point 5 (SDB-548): H2 and HSQLDB are read as standard SQL, so the core loads,
-/// binds, edits and plans nothing there, even with the bridge declaring that it loads rows
-/// (0.1.0 does).
+/// binds, edits and plans nothing there, even with a bridge that declares it loads rows (0.1.0
+/// did; 0.1.1 does not).
 #[tokio::test]
 async fn nothing_is_imported_bound_or_edited_through_the_bridge() {
     let _turn = crate::serial::file_turn(module_path!());

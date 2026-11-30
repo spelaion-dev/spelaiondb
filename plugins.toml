@@ -642,34 +642,34 @@ program_sha256 = "d7a48b7c30fcba43b79b5bf9bd733c1482c95a527685ec26e11368a5e0ca6d
 [[plugin]]
 name = "spelaiondb-plugin-jdbc"
 repository = "spelaion-dev/spelaiondb-plugin-jdbc"
-version = "0.1.0"
+version = "0.1.1"
 protocol = "1.4"
 engines = ["h2", "hsqldb"]
 min_app = "0.19.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-jdbc-0.1.0-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "7a719b5703eb66063e96c0c2173e04aed719e9bf077e92549ecbda89e0f2564a"
-archive_size = 10012427
-program_sha256 = "e12322f76ee6051f503df2de9f3f63e9c91541e407ecb936b3263e90855000c1"
+archive = "spelaiondb-plugin-jdbc-0.1.1-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "caf03b2861cdc9ace30789ddea911e0a459b5057c7980f101a5b9ab314ff2dbb"
+archive_size = 10008210
+program_sha256 = "3d7cef90d6289a10f4bfbe2ccb830995993709c165416574cd1a1f16e83c5b37"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-jdbc-0.1.0-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "f845f04942dcd50fabaf6960b3e3d0ff93a2b1d2f83242cfcac3348b72777fb2"
-archive_size = 10039379
-program_sha256 = "e303b230f6594f1c794bb0343b42246ddc276915507c3ce311fe971883bec7f0"
+archive = "spelaiondb-plugin-jdbc-0.1.1-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "72d658c7c6faeb80c8e1a65b9a9c35ffc8e87f52c8160a60de2a1cf2b5a38672"
+archive_size = 10036654
+program_sha256 = "9da2ef387d1a39285718a6e168ebee1718db74b6e574bafdb21622dbf70df89c"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-jdbc-0.1.0-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "7e0fda57626186fdf3d7dd4b5b81905557a810dfc6c1dd972b76d934246f3331"
-archive_size = 10023330
-program_sha256 = "7d2a2838b995b3c52792fd0c52a1affd22dbd9331ca5e4a509a9b5a70ca45485"
+archive = "spelaiondb-plugin-jdbc-0.1.1-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "97c2858236cb71c770be9f502fb71f3fbc29476683f2cc5963d83493274c8867"
+archive_size = 10019058
+program_sha256 = "0e1f4e1554089a1a7fcae334ecb8cc73426fad5ec41366c0c6c37f345ae11435"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-jdbc-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "a2934c6e534b73748007aca61c5d2d00e3a71b697544eed1ad84137a02572904"
-archive_size = 10129854
-program_sha256 = "8a83d78e4be5fd4be5f2f451530df97167cbf15ee47e471356b21be6a472adfd"
+archive = "spelaiondb-plugin-jdbc-0.1.1-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "c8522b212eee3210a8c4a3eb29265c25dbdfb53692465c2f7a8f781bf5694b8e"
+archive_size = 10126222
+program_sha256 = "cdfb727425635d257cb9cbdd6e0de77cbe6ecc84e86e82a9c16bdca3381c7e79"
 
 # Firebird 3 to 5: its wire protocol through rsfbclient's pure Rust client, patched in the
 # plugin's repository (SDB-319). A running statement cannot be cancelled yet (SDB-547).
