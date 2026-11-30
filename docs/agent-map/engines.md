@@ -158,18 +158,21 @@
   `testing/docker` has one (`spelaion_ro`), and `tests/oracle.rs` keeps what it refuses and the
   write a link to a writable user still lets through (ADR-080's note of 2026-11-28, which
   contradicts its point 8). ADR-092 supersedes ADR-080's points 3, 6, 7, 8 and 9: the barrier
-  also needs a database with no link at all (`SYS.DBA_DB_LINKS`, read under a DBA's grant, at
-  open and before each agent read), Oracle gets no `SET TRANSACTION READ ONLY`, and a read ends
-  by the driver's transaction state, never by a `ROLLBACK`; nothing is on until its get-around
-  tests pass. The core's own layers are built ahead of the barrier (SDB-475): `classify.rs`'s
-  read-only classifier has an Oracle arm (it refuses the packages, URI types and `@link` names
-  that reach outside the database, in any part of a name and however written, and `SELECT … FOR
-  UPDATE`), and `classify_session_setup` reads Oracle's `ALTER SESSION` from the tokens
-  (sqlparser does not parse it), allowing only read-only-safe parameters and refusing `ENABLE
-  COMMIT IN PROCEDURE`, `SET READ_ONLY`, `SET CONTAINER` and every `SET TRANSACTION`. These are a
-  clear message, not the guarantee (ADR-020): a view or a definer's-rights function still hides a
-  call or a link, as `tests/oracle.rs` shows; the barrier is the read-only user with no database
-  link, not these names. Its tests:
+  also needs a database with no link, no user Java, no `connect` host ACE for a non-Oracle
+  principal and no library outside Oracle's schemas (asked of `SYS.DBA_DB_LINKS`,
+  `SYS.DBA_OBJECTS`, `SYS.DBA_HOST_ACES` and `SYS.DBA_LIBRARIES`, read under a DBA's grant, at
+  open and before each agent read; ADR-092's notes of 2026-11-28 and 2026-11-30, both accepted by
+  Pablo), Oracle gets no `SET TRANSACTION READ ONLY`, and a read ends by the driver's transaction
+  state, never by a `ROLLBACK`; nothing is on until its get-around tests pass. The core's own
+  layers are built ahead of the barrier (SDB-475): `classify.rs`'s read-only classifier has an
+  Oracle arm (it refuses the packages, URI types and `@link` names that reach outside the
+  database, in any part of a name and however written, and `SELECT … FOR UPDATE`), and
+  `classify_session_setup` reads Oracle's `ALTER SESSION` from the tokens (sqlparser does not
+  parse it), allowing only read-only-safe parameters and refusing `ENABLE COMMIT IN PROCEDURE`,
+  `SET READ_ONLY`, `SET CONTAINER` and every `SET TRANSACTION`. These are a clear message, not the
+  guarantee (ADR-020): a view or a definer's-rights function still hides a call or a link, as
+  `tests/oracle.rs` shows; the barrier is the read-only user with no database link, not these
+  names. Its tests:
   `tests/oracle.rs` with
   `SPELAION_TEST_ORACLE=127.0.0.1:11521` (and `SPELAION_TEST_SSH` for TLS through the two
   bastions); `SPELAION_DEV_PLUGIN_ORACLE` in a development build.
