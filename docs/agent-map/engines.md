@@ -212,15 +212,49 @@
   `SPELAION_DEV_PLUGIN_LIBSQL` in a development build.
 - **Arrow Flight SQL is one plugin** (`spelaion-dev/spelaiondb-plugin-flightsql`): a generic
   `flightsql` engine for any server that speaks it, and `dremio` and `gizmosql` by name, its
-  results Arrow straight from the server (results on another server are refused). Each reads as
-  standard SQL under its own name (`spelaion-dialect`'s `standard.rs`: Trino's splitter, a name
-  no barrier answers to). **They have no read barrier of ours** (`Engine::has_read_barrier`,
+  results Arrow straight from the server (results on another server are refused). `flightsql`
+  and `gizmosql` read as standard SQL under their own names (`spelaion-dialect`'s
+  `standard.rs`: Trino's splitter, a name no barrier answers to). **Dremio has its own lexical
+  dialect** (`dremio.rs`, SDB-472): the standard reading plus Calcite's line comments, still a
+  name no barrier answers to. What Dremio OSS 26.0.5 showed, each finding with the statement
+  that showed it (kept as `tests/dremio_reading.rs` in the plugin's repository):
+  - Strings are standard: `SELECT 'a''b'` gives `a'b`, and `SELECT 'C:\data\'` gives
+    `C:\data\`. `SELECT 'a\'b'` is refused: a backslash escapes nothing.
+  - Names are standard: `SELECT 1 AS "x""y"` names the column `x"y`.
+    ``SELECT 1 AS `x` ``, `SELECT 1 AS [x]`, `SELECT $$a; b$$`, `SELECT $t$a$t$` and
+    `SELECT E'a\nb'` are refused.
+  - Block comments are standard: `SELECT /* outer /* inner */ still */ 1` is refused (they do not
+    nest). `SELECT 1 # c` is refused (`#` is no comment), and so is a `/*+` hint.
+  - **`//` starts a line comment**: `SELECT 1 AS a // it's; DROP TABLE c` returns one column.
+  - **A line comment ends at a carriage return too**: `SELECT 1 AS a -- c\r, 2 AS b` (and the
+    same with `//`) returns two columns.
+  - Read as standard SQL, those two hid statements: Dremio dropped the table for
+    `// '\nDROP TABLE t --'` (no statement to the standard reading, which takes `'…` for a
+    string) and for `-- c\rDROP TABLE t /*\nSELECT 1 */` (a `SELECT` to it). With `dremio.rs`
+    the guard reads `drop` first and asks (`guard.rs`'s
+    `a_drop_behind_dremios_line_comments_asks`).
+  - One statement per request: `SELECT 1; SELECT 2` is refused ("Dremio only supports single
+    statement execution"); `SELECT 1;` and `SELECT 1;;` run.
+  - What changes data: `CREATE TABLE`, `CREATE TABLE … AS`, `INSERT`, `INSERT … WITH`, `UPDATE`,
+    `DELETE`, `TRUNCATE`, `ALTER TABLE`, `DROP TABLE` (in `$scratch`), `ALTER SESSION`,
+    `ALTER SYSTEM`, `CREATE FUNCTION` and `DROP FUNCTION`. Every one starts with its verb;
+    `WITH … INSERT` is refused. `CREATE VIEW` in `$scratch` is refused (filesystem views).
+  - **No barrier of its own**: `BEGIN`, `START TRANSACTION READ ONLY` and
+    `SET TRANSACTION READ ONLY` are refused. `sys.options` has no read-only option. The open
+    source edition refuses `CREATE USER` and `GRANT` ("only supported in Enterprise
+    Edition"), so not even a user with only reads can be made. A read-only mode or agents for
+    Dremio would be a decision of its own, with its ADR (ADR-079, point 2), and nothing here
+    asks for one.
+
+  **They have no read barrier of ours** (`Engine::has_read_barrier`,
   false for them as for MongoDB and Redis): `read_only` is refused when the file loads, agents
   never see them (`AgentView::EngineWithoutBarrier`) and the form offers neither (the engine
   list's `read_barrier`). **Where servers leave the standard, the guard asks** (ADR-079,
-  point 6, SDB-469): `Dialect::standard_reading` is true only for this reading (these three, H2
-  and HSQLDB through the JDBC bridge, and someone else's plugin whose manifest names no dialect:
-  `ExternalDialect` answers with the reading it borrows), and on it a
+  point 6, SDB-469): `Dialect::standard_reading` is true only for this reading (`flightsql` and
+  `gizmosql`, H2 and HSQLDB through the JDBC bridge, and someone else's plugin whose manifest
+  names no dialect: `ExternalDialect` answers with the reading it borrows). Dremio's own dialect
+  is not this reading: Dremio reads `\'` and `$$` as the standard does (SDB-472), so it is not
+  asked. On this reading a
   statement holding a backslash right before a quote (`\'`, `\"`) or a dollar quote (`$$`,
   `$tag$`) asks before the script runs, on every connection type (`Risk::OtherReading`, unless
   the statement asks for worse; `guard.rs`'s `other_reading_marker`). The markers are looked

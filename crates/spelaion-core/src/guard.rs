@@ -1177,6 +1177,24 @@ mod tests {
         assert_eq!(destructive("mysql", "--note\ndrop table t"), None);
     }
 
+    /// SDB-472: Dremio reads `//` as a line comment and ends a line comment at a carriage
+    /// return, and it ran the DROP in each of these. Its own dialect gives the guard `drop`
+    /// first; the standard reading (`flightsql`) sees no statement, or a `SELECT`.
+    #[test]
+    fn a_drop_behind_dremios_line_comments_asks() {
+        for sql in [
+            "// '\ndrop table t --'",
+            "-- c\rdrop table t /*\nselect 1 */",
+            "// c\rdrop table t",
+        ] {
+            assert_eq!(destructive("dremio", sql), Some(Risk::Drop), "{sql:?}");
+        }
+        assert_eq!(
+            destructive("flightsql", "-- c\rdrop table t /*\nselect 1 */"),
+            None
+        );
+    }
+
     #[test]
     fn unreadable_writes_still_ask() {
         assert_eq!(
@@ -1705,16 +1723,9 @@ mod tests {
     }
 
     /// ADR-079, point 6: the engines read as standard SQL, and the risks a script gets there:
-    /// the Flight SQL engines, the JDBC bridge's, and someone else's plugin that names no
-    /// dialect (`external`).
-    const STANDARD: [&str; 6] = [
-        "flightsql",
-        "dremio",
-        "gizmosql",
-        "h2",
-        "hsqldb",
-        "external",
-    ];
+    /// the Flight SQL engines but Dremio (a dialect of its own, SDB-472), the JDBC bridge's, and
+    /// someone else's plugin that names no dialect (`external`).
+    const STANDARD: [&str; 5] = ["flightsql", "gizmosql", "h2", "hsqldb", "external"];
 
     fn standard_risks(engine: &str, script: &str) -> Vec<(usize, Risk)> {
         let dialect = spelaion_dialect::for_engine(engine).expect("a dialect");
@@ -1789,9 +1800,19 @@ mod tests {
         );
         // Every connection type asks: with no safeguards at all.
         assert_eq!(
-            standard_risks("dremio", r"select 'a\'"),
+            standard_risks("gizmosql", r"select 'a\'"),
             [(0, Risk::OtherReading)]
         );
+        // Dremio has a dialect of its own, checked against the server (SDB-472): it reads a
+        // backslash and a dollar quote as the standard does, so neither asks there.
+        let dremio = spelaion_dialect::for_engine("dremio").unwrap();
+        assert!(!dremio.standard_reading());
+        for script in [r"select 'a\'", "select $$a$$"] {
+            assert!(
+                script_risks(dremio.as_ref(), script, &Safeguards::default()).is_empty(),
+                "{script}"
+            );
+        }
     }
 
     /// A `:name` value is written in before the guard reads the text: one that ends in a
