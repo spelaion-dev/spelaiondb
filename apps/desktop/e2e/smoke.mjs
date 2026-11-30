@@ -10081,6 +10081,17 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await keyPanel.locator(".statusline", { hasText: "1 row" }).waitFor();
   await shot("12a6-redis");
 
+  step("a connection with no dialect of ours says its SQL is read as standard SQL; one with its own does not (ADR-079)");
+  await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+  wizard = page.locator(".modal.wizard");
+  await wizard.locator(".engine-card", { hasText: "Arrow Flight SQL" }).click();
+  await wizard.getByRole("tab", { name: "Options" }).click();
+  await wizard.getByText(/^Read-only mode and agents are not available for this engine yet/).waitFor();
+  await wizard.getByText(/^Its SQL is read as standard SQL, since SpelaionDB has no dialect of its own/).waitFor();
+  await shot("sdb-470-standard-reading");
+  await wizard.getByRole("button", { name: "Cancel", exact: true }).click();
+  await wizard.waitFor({ state: "detached" });
+
   step("Cassandra: a new connection, CQL split and guarded by the core, a table opened from the explorer");
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
   wizard = page.locator(".modal.wizard");
@@ -10093,6 +10104,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.equal(await wizard.getByRole("tab", { name: "Session" }).count(), 0);
   await wizard.getByRole("tab", { name: "Options" }).click();
   await wizard.getByText(/^Read-only mode and agents are not available for this engine yet/).waitFor();
+  // CQL has a reading of its own in the core: no standard-SQL sentence.
+  assert.equal(await wizard.getByText(/^Its SQL is read as standard SQL/).count(), 0);
   await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
   await wizard.getByRole("button", { name: "Test connection" }).click();
   await wizard.locator(".test-result", { hasText: /Connected · 5\./ }).waitFor();

@@ -483,4 +483,30 @@ mod tests {
             assert_eq!(dialect.name(), expected, "{}", info.id);
         }
     }
+
+    /// ADR-079: an engine read as standard SQL is a SQL engine with no barrier of ours, and the
+    /// form says so for exactly the generic Flight SQL connection, GizmoSQL and the JDBC bridge's
+    /// engines, never for an engine with a dialect of its own (Dremio has one, SDB-472).
+    #[test]
+    fn the_engines_read_as_standard_sql_are_the_ones_without_a_dialect_of_their_own() {
+        let standard: Vec<_> = Engine::ALL
+            .into_iter()
+            .filter(|engine| engine.reads_as_standard_sql())
+            .collect();
+        assert_eq!(
+            standard,
+            [
+                Engine::Flightsql,
+                Engine::Gizmosql,
+                Engine::H2,
+                Engine::Hsqldb,
+                Engine::External,
+            ]
+        );
+        for engine in standard {
+            assert!(engine.is_sql(), "{}", engine.as_str());
+            assert!(!engine.has_read_barrier(), "{}", engine.as_str());
+            assert!(crate::dialect_of(engine).is_some(), "{}", engine.as_str());
+        }
+    }
 }

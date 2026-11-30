@@ -6,7 +6,8 @@ double-click the edge to reset its width. The focused edge can also be moved wit
 
 The **+** button at the top of the sidebar opens **Add connection**: pick a database from the
 catalog (grouped as relational, analytical and NoSQL; engines without a driver yet are shown
-as *coming soon*), fill in its form, **Test connection** and **Save**. You can also paste a
+as *coming soon*; some engines' SQL is read as standard SQL, see
+[Connections read as standard SQL](#connections-read-as-standard-sql)), fill in its form, **Test connection** and **Save**. You can also paste a
 connection URL (`postgres://user:pass@host:5432/db?sslmode=require`, `mysql://…`,
 `mariadb://…`, `sqlserver://…`, their `jdbc:` forms, `sqlite:path` or `duckdb:path`): it
 picks the engine and fills host,
@@ -192,6 +193,56 @@ and what to ask the DBA. It counts links and the rest, and never lists their nam
 - A link (or Java, a network entry, a library) created later stops agents' reads at their next
   read.
 - **Agents never write on Oracle**, whatever the connection allows.
+
+## Connections read as standard SQL
+
+SpelaionDB reads each engine's SQL with a dialect of its own: where a statement ends, what is a
+string, a name or a comment. A few engines have none yet, and their SQL is read as standard
+SQL under the engine's own name: **Arrow Flight SQL** (any server that speaks it),
+**GizmoSQL**, **InfluxDB 3** (a Flight SQL connection), **H2** and **HSQLDB** (through the JDBC
+bridge), and an engine of a plugin you added whose plugin names none of SpelaionDB's dialects.
+**Dremio** is not one of them: SpelaionDB reads its SQL with a dialect of its own.
+Their form says so under *Safety*. The standard reading is not knowledge of the server: it
+says where statements end, nothing else.
+
+- **What is read:** statements end at `;`; strings are `'…'` (a quote inside is doubled,
+  `'it''s'`); names are `"…"`; comments are `--` to the end of the line and `/* … */`. A
+  script, the statement under the cursor, `${name}` variables, `:name` parameters (written into
+  the statement as standard literals), session setup and history work as on any engine.
+- **What is not offered:** read-only mode and AI agents, whatever the server says about itself:
+  SpelaionDB has no safeguard of its own for them there. On the Flight SQL connections (Flight
+  SQL, Dremio, GizmoSQL, InfluxDB 3) there is also no editing of rows, no importing, no plans
+  and no transaction controls.
+- **What the confirmations know:** they ask what they ask everywhere (`DROP`, `TRUNCATE`, a
+  `DELETE` or `UPDATE` without `WHERE`, and on a connection whose type confirms changes,
+  whatever SpelaionDB cannot show to be a read), but they know less of the server than on an
+  engine with a dialect of its own.
+- **On a Flight SQL connection, each statement is sent once, as a query request.** SpelaionDB
+  never chooses the update request instead and never sends a statement a second time, not even
+  after an error or a lost connection. A server that takes changes only as update requests
+  refuses them, and its error is shown as it came.
+
+**Where servers are known to read otherwise.** Some text means something else to many servers
+than to the standard:
+
+- **A backslash right before a quote** (`\'`, `\"`): MySQL's family, ClickHouse, Hive, Spark
+  and BigQuery read it as an escaped quote; the standard does not, so `'a\'b'` ends at its
+  second quote for SpelaionDB and at its third for them.
+- **A dollar quote** (`$$` or `$tag$`): PostgreSQL's family, DuckDB and H2 read it as a string
+  or a body; the standard reads it as code, so a `;` inside it ends the statement.
+
+A statement that holds either one asks before the script runs, on every connection type, and
+shows the statements as SpelaionDB split them: the server may split them differently, and
+nothing has run yet. Either one inside a string or a comment asks too, as does a `:name` value
+that ends in a backslash.
+
+SpelaionDB does not ask about these, which ordinary text does not hold:
+
+- a `;` or a quote inside a name in backquotes (`` `a;b` ``) or brackets (`[a;b]`), which the
+  standard reading takes for code;
+- `#` comments (MySQL's family, Hive), which it takes for code;
+- nested block comments (`/* /* */ */`, PostgreSQL's family and DuckDB), which it ends at the
+  first `*/`.
 
 ## MongoDB Atlas DNS seeds
 

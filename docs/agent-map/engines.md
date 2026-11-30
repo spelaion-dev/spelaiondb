@@ -297,6 +297,14 @@
   picker (`catalog.rs`): the plugin sends the connection's database as a `database` header on
   every call, which InfluxDB chooses its database by; `tests/influxdb.rs` with
   `SPELAION_TEST_INFLUXDB=127.0.0.1:18181` (no authentication: a token login is not done yet).
+- **The engines read as standard SQL say so to the user** (ADR-079, SDB-470):
+  `Engine::reads_as_standard_sql` (`flightsql`, `gizmosql`, `h2`, `hsqldb`, and an external
+  engine whose manifest names no core dialect; not `dremio`, whose dialect is its own) is the
+  engine list's `standard_reading`,
+  and the form adds a sentence under *Safety* for them only. The guide's "Connections read as
+  standard SQL" (`docs/guide/connections.md`) says what is read, what is not offered and the
+  known differences of ADR-079, point 6. A new engine read with `StandardDialect` goes into that
+  match too (`catalog.rs`'s test lists them).
 - **Neo4j is a plugin whose language is not SQL** (ADR-056): `spelaion-dev/spelaiondb-plugin-neo4j`
   (its HTTP Query API, user and password in HTTP Basic; each statement its own transaction),
   pinned in `plugins.toml`. Its language is `spelaion-dialect`'s `neo4j.rs`: Cypher split at `;`
