@@ -2,10 +2,9 @@
 //! BLOCK`), its tables read with OFFSET … FETCH, agents' reads in a read-only transaction the
 //! core reads back, and a read-only connection.
 //!
-//! They need `SPELAION_TEST_FIREBIRD` (127.0.0.1:13150, `testing/docker`) and the plugin: until
-//! SpelaionDB pins spelaiondb-plugin-firebird, a build of it on this machine
-//! (`SPELAION_DEV_PLUGIN_FIREBIRD`). Without them the tests are skipped, which does not count as
-//! tested.
+//! They need `SPELAION_TEST_FIREBIRD` (127.0.0.1:13150, `testing/docker`) and the plugin: the
+//! pinned build or one built on this machine (`SPELAION_DEV_PLUGIN_FIREBIRD`). Without the
+//! variable the tests are skipped, which does not count as tested.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -26,12 +25,6 @@ fn server() -> Option<(String, u16)> {
         eprintln!("SPELAION_TEST_FIREBIRD not set: test skipped");
         return None;
     };
-    if std::env::var_os("SPELAION_DEV_PLUGIN_FIREBIRD").is_none() {
-        eprintln!(
-            "SPELAION_DEV_PLUGIN_FIREBIRD not set: the plugin is not pinned yet, test skipped"
-        );
-        return None;
-    }
     let (host, port) = addr.rsplit_once(':').expect("host:port");
     Some((host.to_string(), port.parse().expect("a port")))
 }

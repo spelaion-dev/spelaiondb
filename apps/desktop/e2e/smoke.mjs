@@ -10108,6 +10108,60 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // The query ends in a word, which may open the completion list as it is typed: the next
   // dialog must not find it on top (the editor closes it when it loses focus).
 
+  step("Firebird: a new connection, SET TERM and EXECUTE BLOCK split by the core, a guarded block, a table paged with OFFSET … FETCH");
+  await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+  wizard = page.locator(".modal.wizard");
+  const firebirdCard = wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^Firebird$/ }) });
+  // A running statement cannot be cancelled yet (SDB-547): its card says so.
+  await firebirdCard.locator(".engine-card-soon", { hasText: "A running query cannot be cancelled yet" }).waitFor();
+  await firebirdCard.click();
+  await wizard.getByLabel("Name", { exact: true }).fill("Firebird (Docker)");
+  await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+  await wizard.getByLabel("Port", { exact: true }).fill("13150");
+  await wizard.getByLabel("Database", { exact: true }).fill("/var/lib/firebird/data/spelaion.fdb");
+  await wizard.getByLabel("User", { exact: true }).fill("spelaion");
+  await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+  await wizard.getByLabel("Password", { exact: true }).fill("spelaion");
+  await wizard.getByRole("tab", { name: "Options" }).click();
+  // Its read barrier lets a sequence move on through a function: the safety section says so.
+  await wizard.getByText(/^Read-only mode and agents read in a read-only transaction/).waitFor();
+  await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.locator(".test-result", { hasText: /Connected · .*5\./ }).waitFor();
+  await wizard.getByRole("button", { name: "Save", exact: true }).click();
+  await wizard.waitFor({ state: "detached" });
+  assert.match(readFileSync(join(userDir, "connections", "firebird-docker.toml"), "utf8"), /engine = "firebird"/);
+  // SET TERM is the client's; the block keeps the semicolons of its body.
+  panel = await newQuery("Firebird (Docker)", [
+    "RECREATE TABLE SMOKE_FB (ID INTEGER NOT NULL PRIMARY KEY, NAME VARCHAR(20));",
+    "SET TERM ^ ;",
+    "EXECUTE BLOCK AS BEGIN INSERT INTO SMOKE_FB VALUES (1, 'a;b'); INSERT INTO SMOKE_FB VALUES (2, 'c'); END^",
+    "SET TERM ; ^",
+    "SELECT NAME FROM SMOKE_FB ORDER BY ID;",
+  ].join("\n"));
+  await run(panel);
+  await page.getByRole("dialog").getByText("Password for Firebird (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await panel.locator(".statusline", { hasText: "2 rows" }).waitFor();
+  // Its one schema is `default`; the table opens on a page the core writes with OFFSET … FETCH.
+  await page.locator('.connection-row:has-text("Firebird (Docker)") .twisty').click();
+  const firebirdSchema = page.getByRole("button", { name: "Expand or collapse schema default", exact: true });
+  if ((await firebirdSchema.getAttribute("aria-expanded")) !== "true") await firebirdSchema.click();
+  const firebirdTables = firebirdSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
+  if ((await firebirdTables.getAttribute("aria-expanded")) !== "true") await firebirdTables.click();
+  await firebirdSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse SMOKE_FB", exact: true }).locator(".label").dblclick();
+  await page.locator(".tabbar .tab.active", { hasText: "SMOKE_FB" }).waitFor();
+  await page.locator(".tab-panel:not([hidden]) .table-range", { hasText: /rows 1–2/ }).waitFor();
+  await shot("12a8-firebird");
+  // A block that deletes every row asks first, as the guard reads PSQL.
+  panel = await newQuery("Firebird (Docker)", "EXECUTE BLOCK AS BEGIN DELETE FROM SMOKE_FB; END");
+  await run(panel);
+  risk = page.getByRole("dialog", { name: "Run these statements?" });
+  assert.equal(await risk.locator(".risk-list pre").innerText(), "EXECUTE BLOCK AS BEGIN DELETE FROM SMOKE_FB; END");
+  await page.keyboard.press("Enter");
+  await risk.waitFor({ state: "detached" });
+
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
   wizard = page.locator(".modal.wizard");
   await wizard.locator(".engine-card", { hasText: "PostgreSQL" }).click();
