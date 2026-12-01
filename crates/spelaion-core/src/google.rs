@@ -211,6 +211,17 @@ pub fn compact_service_account_key(text: &str) -> std::result::Result<Secret, St
     Ok(Secret::new(Value::Object(fields).to_string()))
 }
 
+/// What the keychain keeps of a password typed for a connection of `engine`: for a Google
+/// engine, a service account key's four fields ([`compact_service_account_key`]), refused when
+/// it is not a key the core can sign with; anything else as it was typed. Every place the app
+/// stores a typed password goes through this (ADR-095, point 1).
+pub fn secret_to_keep(engine: Engine, secret: Secret) -> std::result::Result<Secret, String> {
+    if google_host(engine).is_none() || !secret.expose().trim_start().starts_with('{') {
+        return Ok(secret);
+    }
+    compact_service_account_key(secret.expose())
+}
+
 impl ServiceAccountKey {
     /// A token for `host`, valid for [`TOKEN_LIFETIME`] from `now` (seconds since the epoch).
     pub(crate) fn token(&self, host: &str, now: u64) -> std::result::Result<Secret, String> {
@@ -656,6 +667,22 @@ mod tests {
         assert!(compact.expose().len() < 2_560, "{}", compact.expose().len());
         assert!(parse(&compact).is_ok());
         assert!(compact_service_account_key(r#"{"type":"service_account"}"#).is_err());
+        // What every store of a typed password goes through.
+        let kept = secret_to_keep(Engine::Firestore, Secret::new(key_json())).unwrap();
+        assert_eq!(kept.expose(), compact.expose());
+        assert_eq!(
+            secret_to_keep(Engine::Firestore, Secret::new("ya29.t"))
+                .unwrap()
+                .expose(),
+            "ya29.t"
+        );
+        assert_eq!(
+            secret_to_keep(Engine::Postgres, Secret::new("{not a key"))
+                .unwrap()
+                .expose(),
+            "{not a key"
+        );
+        assert!(secret_to_keep(Engine::Firestore, Secret::new("{not a key")).is_err());
     }
 
     #[test]

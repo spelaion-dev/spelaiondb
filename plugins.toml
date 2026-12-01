@@ -39,8 +39,8 @@
 # Redis, Trino and Presto (one plugin), Oracle, libSQL, Cassandra, Flight SQL (one plugin for its
 # engines), Neo4j, TDengine, HiveServer2 (one plugin for Hive, Spark, Kyuubi and Impala),
 # Databend, Spanner, the HTTP search engines (one plugin), the JDBC bridge (one plugin for H2 and
-# HSQLDB), Firebird and OrientDB. None of their drivers is compiled into the core: these builds, inside the
-# installer, are what serves those engines.
+# HSQLDB), Firebird, OrientDB and Firestore. None of their drivers is compiled into the core:
+# these builds, inside the installer, are what serves those engines.
 
 schema_version = 1
 
@@ -738,3 +738,37 @@ archive = "spelaiondb-plugin-orientdb-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
 archive_sha256 = "1136aa24fe9cc873a03b96b579525fe2cc88ed21af13c237aa34e4bdf5736942"
 archive_size = 2673712
 program_sha256 = "540292a8d04fe23008b789859ed1e618a8832461b4f38a5afeb311b39ff80f79"
+
+# Google Cloud Firestore: its REST API, its queries read by the core (ADR-056) and its
+# credentials held by the core, which gives it tokens and renews them (ADR-095, SDB-336).
+[[plugin]]
+name = "spelaiondb-plugin-firestore"
+repository = "spelaion-dev/spelaiondb-plugin-firestore"
+version = "0.1.0"
+protocol = "1.5"
+engines = ["firestore"]
+min_app = "0.20.0"
+
+[plugin.platform.aarch64-apple-darwin]
+archive = "spelaiondb-plugin-firestore-0.1.0-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "3c1fefb30d5fe89329d774bdf77a4ec39c26865bfe888ae580f946f0c24d82b3"
+archive_size = 2281720
+program_sha256 = "ebfa63fefcb036a661c314b39064207785759d2a8cdf750c28e6ccf4f355d1cb"
+
+[plugin.platform.x86_64-apple-darwin]
+archive = "spelaiondb-plugin-firestore-0.1.0-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "8d86a8ebc39788e1b291a9a25cc9aa5bd31b8209c2bb924e00516d7df6d159b9"
+archive_size = 2444783
+program_sha256 = "9b7183fa9519dad0a5ceecefbff6eb448e9a25a82fa78a2285a9c03259503d1e"
+
+[plugin.platform.x86_64-pc-windows-msvc]
+archive = "spelaiondb-plugin-firestore-0.1.0-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "959ab235d7f162bd75525c0fab322d085c1a4f4a8f148752f3eb5856312ed85d"
+archive_size = 2412922
+program_sha256 = "b4d23ff7e57131de4ea6a93026f8c629b92232a1cb7b9fbe4f3f2dd199206932"
+
+[plugin.platform.x86_64-unknown-linux-gnu]
+archive = "spelaiondb-plugin-firestore-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "81abc632b4cfbcda259b6d23ef3ea47478a947d014a2233df3aa36a3f9c86192"
+archive_size = 2687161
+program_sha256 = "6660ee29eda9062d026b219b219d6f97598941d0d2971a45a65e76940d04f61e"

@@ -767,6 +767,7 @@ try {
     ["spelaiondb-plugin-spanner", "Google Cloud Spanner"],
     ["spelaiondb-plugin-hive", "Apache Hive, Apache Impala, Apache Kyuubi, Spark SQL (Thrift server)"],
     ["spelaiondb-plugin-jdbc", "H2 (through JDBC), HSQLDB (through JDBC)"],
+    ["spelaiondb-plugin-firestore", "Firestore"],
   ]) {
     const row = pluginList.locator(`[data-plugin="${plugin}"]`);
     await row.getByText(engines, { exact: true }).waitFor();
@@ -10465,6 +10466,85 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.match(saved, /\[mcp\]\nexposed = true\nwrites = "allow"/);
   assert.doesNotMatch(saved, /wrong|password = "/);
   assert.ok(!existsSync(join(demo, ".spelaion", "connections", "shop-copy.toml")), "personal connections stay out of the repository");
+
+  step("Firestore: the emulator without a credential, queries read by the core, a collection opened from the explorer (SDB-336)");
+  {
+    // testing/docker's emulator (started by name: `up -d --wait firestore`), its smoke project
+    // emptied and filled as its administrator.
+    const emulator = "http://127.0.0.1:18085";
+    const database = "projects/spelaion-smoke/databases/(default)";
+    const admin = { authorization: "Bearer owner", "content-type": "application/json" };
+    const emptied = await fetch(`${emulator}/emulator/v1/${database}/documents`, { method: "DELETE", headers: admin });
+    assert.ok(emptied.ok, `the Firestore emulator answers on ${emulator}: start it with up -d --wait firestore`);
+    const writes = [
+      ["smoke/alice", { name: { stringValue: "Alice" }, age: { integerValue: "30" } }],
+      ["smoke/bob", { name: { stringValue: "Bob" }, age: { integerValue: "15" } }],
+    ].map(([path, fields]) => ({ update: { name: `${database}/documents/${path}`, fields } }));
+    const written = await fetch(`${emulator}/v1/${database}/documents:commit`, { method: "POST", headers: admin, body: JSON.stringify({ writes }) });
+    assert.ok(written.ok, `the emulator took the documents: ${written.status}`);
+  }
+  await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+  wizard = page.locator(".modal.wizard");
+  await wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^Firestore$/ }) }).click();
+  // Google's own Firestore is the default: no address, no port, no user, no TLS of the file's,
+  // and its credential is a key or a token (ADR-095).
+  assert.deepEqual(await wizard.getByRole("tab").allTextContents(), ["Main", "SSH", "Options"]);
+  assert.equal(await wizard.getByLabel("Emulator address", { exact: true }).inputValue(), "");
+  assert.equal(await wizard.getByLabel("Port", { exact: true }).count(), 0);
+  assert.equal(await wizard.getByLabel("User", { exact: true }).count(), 0);
+  await wizard.getByLabel("Service account key or access token", { exact: true }).waitFor();
+  await wizard.getByText(/^Without an address, SpelaionDB connects to Google's own Firestore/).waitFor();
+  // The emulator: its address, and nothing asked or sent.
+  await wizard.getByLabel("Name", { exact: true }).fill("Firestore emulator (Docker)");
+  await wizard.getByLabel("Emulator address", { exact: true }).fill("127.0.0.1");
+  await wizard.getByLabel("Port", { exact: true }).fill("18085");
+  await wizard.getByLabel("Database", { exact: true }).fill("projects/spelaion-smoke/databases/(default)");
+  await wizard.getByText("The Firestore emulator takes no credential: nothing is asked or sent.").waitFor();
+  assert.equal(await wizard.getByLabel("Service account key or access token", { exact: true }).count(), 0);
+  await wizard.getByRole("tab", { name: "Options" }).click();
+  await wizard.getByText(/^Read-only mode and agents are not available for this engine yet/).waitFor();
+  await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.locator(".test-result", { hasText: /Connected · Firestore emulator/ }).waitFor();
+  await shot("12a7-firestore-form");
+  await wizard.getByRole("button", { name: "Save", exact: true }).click();
+  await wizard.waitFor({ state: "detached" });
+  {
+    const file = readFileSync(join(userDir, "connections", "firestore-emulator-docker.toml"), "utf8");
+    assert.match(file, /engine = "firestore"/);
+    assert.match(file, /host = "127.0.0.1"/);
+    assert.doesNotMatch(file, /password|user =|\[tls\]|read_only|\[session\]/);
+  }
+  // The core reads each statement and sends the query it made of it.
+  panel = await newQuery("Firestore emulator (Docker)", 'collection("smoke")\n  .where("age", ">=", 18)\n  .orderBy("age", "desc")\n  .limit(10)');
+  await run(panel);
+  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  // The grid draws its cells; the active one is read through its accessible name. The emulator
+  // gives a document's fields in the order they were written: `_id`, then `name`, then `age`.
+  const firestoreGrid = panel.getByRole("grid");
+  await firestoreGrid.focus();
+  await firestoreGrid.getByRole("gridcell", { name: /^Row 1, _id \(.*\): alice$/ }).waitFor();
+  await page.keyboard.press("ArrowRight");
+  await firestoreGrid.getByRole("gridcell", { name: /^Row 1, name \(.*\): Alice$/ }).waitFor();
+  await page.keyboard.press("ArrowRight");
+  await firestoreGrid.getByRole("gridcell", { name: /^Row 1, age \(.*\): 30$/ }).waitFor();
+  // What the core cannot read is refused where it is, and nothing is sent.
+  await replaceQuery(panel, 'collection("smoke").add({"name": "Carol"})');
+  await run(panel);
+  await panel.getByText(/add\(…\) is not read/).first().waitFor();
+  // The explorer lists the root collections; opening one runs a bounded query.
+  await page.locator('.connection-row:has-text("Firestore emulator (Docker)") .twisty').click();
+  const firestoreSchema = page.getByRole("button", { name: "Expand or collapse schema (default)", exact: true });
+  if ((await firestoreSchema.getAttribute("aria-expanded")) !== "true") await firestoreSchema.click();
+  const firestoreCollections = firestoreSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Collections", exact: true });
+  if ((await firestoreCollections.getAttribute("aria-expanded")) !== "true") await firestoreCollections.click();
+  const tabsBeforeFirestore = await page.getByRole("tab").count();
+  await firestoreSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^smoke/ }).dblclick();
+  await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeFirestore);
+  const firestorePanel = page.locator(".tab-panel:not([hidden])");
+  await firestorePanel.locator(".cm-content", { hasText: 'collection("smoke").limit(200)' }).waitFor();
+  await firestorePanel.locator(".statusline", { hasText: "2 rows" }).waitFor();
+  await shot("12a7-firestore");
 
   step("edit a connection: same file, comments of the form kept, location fixed");
   await (await connectionMenu("Docker PG (wizard)")).getByRole("menuitem", { name: "Edit…" }).click();

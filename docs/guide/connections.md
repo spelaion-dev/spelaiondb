@@ -305,6 +305,69 @@ MongoDB plugin 0.1.1 is pinned for this support. DNS discovery and its validatio
 against a local DNS stand-in, and the plugin is tested against a local TLS replica set,
 including through SSH. A real Atlas cluster has **not been tested**.
 
+## Firestore
+
+A Firestore connection names its database as Google does:
+`projects/<project>/databases/<database>`, where the default database is `(default)`.
+
+**Google's own Firestore.** Leave **Emulator address** empty. SpelaionDB connects to
+`firestore.googleapis.com` with verified TLS and sends the credential to no other host. The
+credential goes in **Service account key or access token**:
+
+- **A service account key.** Paste the whole JSON file Google gives. SpelaionDB keeps four of
+  its fields in the system keychain (the account's e-mail, the key's id, the private key and the
+  project). It signs one-hour tokens with the key and renews them while the connection is open,
+  so the plugin never sees the key.
+- **Your own Google account.** In the connection file, use a reference that prints a token,
+  for example `password = { secret = "cmd:gcloud auth print-access-token" }`. Such a token is
+  not renewed yet: when Google refuses it after an hour, reconnect.
+
+SpelaionDB never reads `GOOGLE_APPLICATION_CREDENTIALS`, gcloud's own files or the metadata
+server.
+
+**The emulator.** Type its address and port. It is reached over plain HTTP and takes no
+credential, so the form asks for none, and a connection file with a host and a password is
+refused.
+
+```toml
+schema_version = 1
+engine = "firestore"
+database = "projects/shop-prod/databases/(default)"
+password = { secret = "keychain" }
+```
+
+**Queries** use the query builder of Firestore's own libraries. SpelaionDB reads each one and
+sends Firestore the exact query it read:
+
+```js
+collection("users").where("age", ">=", 18).orderBy("age", "desc").limit(50)
+collectionGroup("orders").where("status", "in", ["paid", "sent"])
+doc("users/alice")
+```
+
+- **Methods:** `where`, `orderBy`, `limit`, `offset`, `select` and an optional `get()`.
+- **Operators:** `==`, `!=`, `<`, `<=`, `>`, `>=`, `array-contains`, `array-contains-any`, `in`
+  and `not-in`.
+- **Values:** JSON, plus `timestamp("…")` and `ref("path")`.
+
+Anything else, writes included, is refused before it is sent. Results show one row per
+document:
+
+- `_id` comes first: the document's id, or its path in a collection group.
+- Then the fields of the first rows, as typed columns.
+- Last comes a `…` column with whatever did not fit.
+
+Opening a collection in the explorer shows its first 200 documents.
+
+**Not available:**
+
+- writes;
+- read-only mode and AI agents;
+- subcollections in the explorer;
+- aggregations.
+
+Google's servers themselves have **not been tested**: the tests run against Google's emulator.
+
 ## Importing from other clients
 
 **Import from DBeaver…** (in the same window) reads DBeaver's workspace, or a folder you
