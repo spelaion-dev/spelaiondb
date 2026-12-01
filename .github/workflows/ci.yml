@@ -122,8 +122,7 @@ jobs:
       SPELAION_TEST_ORIENTDB: 127.0.0.1:12480
       # Couchbase (SDB-332), through its pinned plugin. Second phase, with the warehouses.
       SPELAION_TEST_COUCHBASE: 127.0.0.1:18093
-      # SurrealDB (SDB-334). The search and document phase. Its tests are skipped until its
-      # plugin is pinned (they need SPELAION_DEV_PLUGIN_SURREALDB until then).
+      # SurrealDB (SDB-334), through its pinned plugin. The search and document phase.
       SPELAION_TEST_SURREALDB: 127.0.0.1:18010
       SPELAION_TEST_SSH: 127.0.0.1:2221
       SPELAION_TEST_SSH_AGENT: "1"

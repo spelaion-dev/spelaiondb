@@ -103,9 +103,8 @@ host ──127.0.0.1:2221──► bastion1 ──(mid network)──► bastion
   `spelaion`, its data in memory (`SPELAION_TEST_SURREALDB`; behind the bastions
   `surrealdb:8000`). The tests use the server's default namespace and database, `main/main`.
   It is in the `documents` profile and runs with the search engines, in CI's last phase, with
-  the two bastions: start it by name. Its tests need the plugin until it is pinned
-  (`SPELAION_DEV_PLUGIN_SURREALDB`). TLS and namespace and database users are tested in the
-  plugin's repository.
+  the two bastions: start it by name; the Windows smoke's SurrealDB step needs it started too.
+  TLS and namespace and database users are tested in the plugin's repository.
 - SQL Server (Developer edition, Microsoft's image `mcr.microsoft.com/mssql/server:2022-latest`,
   about 1.5 GB): user `sa`, password `Spelaion-test-1`; the tests create the `spelaion`
   database. It encrypts with its own self-signed certificate.

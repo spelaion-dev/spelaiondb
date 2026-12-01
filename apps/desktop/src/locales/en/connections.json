@@ -11,7 +11,8 @@
   "comingSoonHint": "{{engine}} is not supported yet",
   "limitations": {
     "firebird": "A running query cannot be cancelled yet",
-    "orientdb": "A running query cannot be cancelled"
+    "orientdb": "A running query cannot be cancelled",
+    "surrealdb": "A running query cannot be cancelled"
   },
   "needsPlugin": "Plugin not installed",
   "pluginDownloading": "Downloading the plugin…",
@@ -86,6 +87,7 @@
     "orientdbHint": "One database per connection, read through its HTTP port (2480). Each statement is sent on its own, so BEGIN, COMMIT and ROLLBACK are refused; a script block (IF, WHILE, FOREACH) runs whole, in one request. Gremlin is not supported.",
     "couchdbHint": "Reached through its HTTP API (5984), logging in with the user and password. Only a server administrator can list every database: any other user names its database here. Write requests as a method, a path and an optional JSON body (POST /mydb/_find).",
     "couchbaseHint": "One statement per request to the cluster's Query Service (port 8093, 18093 with TLS), so BEGIN WORK, COMMIT and ROLLBACK are refused. The database is optional: a bucket shows only that bucket in the explorer; statements name their keyspace as bucket.scope.collection. A collection without an index sees a write a moment later.",
+    "surrealdbHint": "Written namespace/database (main/main on a new server); the tab's database picker moves to another of the namespaces' databases, and USE is refused. Each statement is sent on its own, so LET lasts one statement; a whole transaction, from BEGIN to COMMIT, runs in one request. Root, namespace and database users log in; record users and live queries are not supported.",
     "gizmosqlBackendHint": "Its DuckDB backend only: SpelaionDB refuses GizmoSQL's SQLite backend as it connects, because that backend runs every statement twice.",
     "localdbInstance": "LocalDB instance",
     "localdbHint": "Reached through its pipe on this computer (Windows only). SpelaionDB starts the instance with SqlLocalDB if it is not running.",

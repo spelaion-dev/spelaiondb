@@ -54,7 +54,8 @@ import { ended, partialText } from "../resultEnd";
 const NO_TABLE_SORT: SortState[] = [];
 
 function databaseSwitching(engine: string | undefined): boolean {
-  return engine === "mysql" || engine === "mariadb" || engine === "sqlserver";
+  // SurrealDB's picker moves a session to another namespace's database (SDB-334).
+  return engine === "mysql" || engine === "mariadb" || engine === "sqlserver" || engine === "surrealdb";
 }
 
 /** Engines whose connection may open other databases of its server, each in a session of its own
