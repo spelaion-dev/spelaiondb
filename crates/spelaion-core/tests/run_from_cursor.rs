@@ -157,6 +157,22 @@ fn cases(dialect: &str) -> Vec<Case> {
             skipped: "(n)",
             first: "MATCH (m) RETURN 'a;b'",
         }],
+        "orientdb" => vec![
+            // `--` is code in OrientDB SQL: the only comment is `/* */`.
+            Case {
+                script: "select 1;\nselect 'a;|b';\n/* c */\nselect 3;\n\nselect 4",
+                before: 1,
+                skipped: "select 1",
+                first: "select 'a;b'",
+            },
+            // A `;` inside an IF block's braces does not end the statement.
+            Case {
+                script: "select 1;\nif (1 = 1) {\n  select 2;\n  sel|ect 3;\n};\nselect 4",
+                before: 1,
+                skipped: "select 1",
+                first: "if (1 = 1) {\n  select 2;\n  select 3;\n}",
+            },
+        ],
         "elasticsearch" | "opensearch" | "solr" | "meilisearch" => vec![Case {
             script: "# Requests\nGET /one\n\nGET /a/_search\n{\n\"query\": {\"match\": \
                      {\"text\": \"DELETE /x|\"}}\n}\n\nDELETE /b\n",
