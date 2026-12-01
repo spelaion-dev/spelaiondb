@@ -186,6 +186,37 @@
     bastions), with `SPELAION_TEST_SURREALDB=127.0.0.1:18010` and, until the pin,
     `SPELAION_DEV_PLUGIN_SURREALDB`; the dialect's in `spelaion-dialect` (its unit tests and
     `split_properties.rs`).
+- **Couchbase is a plugin whose SQL++ is its own** (ADR-056, SDB-332), the same way as
+  OrientDB: its driver lives in `spelaion-dev/spelaiondb-plugin-couchbase` and talks to the
+  cluster's Query Service (`POST /query/service`, 8093, 18093 with TLS), one statement per
+  request, as JSON, with `request_plus` consistency. `user` is required; `database`, when set,
+  is the one bucket the explorer shows (a statement names its keyspace as
+  `bucket.scope.collection`); no client certificate. The key-value API, Search, Analytics and
+  Eventing are not offered.
+  - What the core has of it: `Engine::Couchbase` (port 8093), `spelaion-dialect`'s
+    `couchbase.rs` (its splitter, backtick quoting, guard lists through
+    `Dialect::statement_class`, `Dialect::refuse_statement` for transactions, and the bounded
+    `SELECT META(d).id AS \`META().id\`, d.* … LIMIT 200` that opens a collection),
+    `backslash_escapes` and the picker's card (planned until the pin, with Simple Icons' mark).
+  - Found against the server, and kept by the plugin's tests: a refused login and a missing role
+    both come with HTTP 401 (code 2120 is the login, 13014 a role); a running request stops when
+    its connection closes (the plugin cancels that way, with no role needed); a read sees the
+    writes before it only through an index (a sequential scan and `COUNT(*)` alone lag); `INFER`
+    and the catalog see new documents, scopes and collections a moment later; a collection
+    dropped and created again under the same name is read as the old one for a while. Tests
+    therefore make new names in a scope of their own per run and test, and wait for them.
+  - No read barrier is offered (`has_read_barrier` false): Couchbase's RBAC has read-only roles,
+    but nothing in the core proves a connection's user has only those. Read-only mode, session
+    setup and agents are not offered.
+  - The explorer: each bucket's scopes are schemas named `bucket.scope` (from `system:keyspaces`,
+    which names a bucket's default collection by the bucket alone, and `system:scopes`, which
+    leaves `_default` out), their collections `collection` objects; a collection is described by
+    `INFER` over a sample of 1,000 documents with no sample values.
+  - Tests: `spelaion-core`'s `tests/couchbase.rs`, a binary of its own run in the warehouses'
+    phase (`testing/docker`'s `couchbase`, `warehouse` profile, 1 GB, set up by
+    `couchbase/init.sh`), with `SPELAION_TEST_COUCHBASE=127.0.0.1:18093` and, until the pin,
+    `SPELAION_DEV_PLUGIN_COUCHBASE`; the dialect's in `spelaion-dialect` (its unit tests and
+    `split_properties.rs`); the configuration's in `spelaion-config`'s `tests/couchbase.rs`.
 - **DuckDB is a plugin** (ADR-041, ADR-042): its driver is not in this workspace. It lives in
   `spelaion-dev/spelaiondb-plugin-duckdb` with its type zoo, and this repository pins the
   release it ships (`plugins.toml`). The core does not compile DuckDB. Here, DuckDB's tests

@@ -394,12 +394,17 @@ pub enum Engine {
     /// statement (or one whole transaction) per request, read by the core's own lists
     /// (ADR-056). No read-only mode and no agents.
     Surrealdb,
+    /// Couchbase Server 7.6 and later, served only by its plugin over the cluster's Query
+    /// Service. Its SQL++ (N1QL) is shaped like SQL but its own: sent as text, one statement
+    /// per request, read by the core's own lists (ADR-056). `database`, when set, is the one
+    /// bucket the explorer shows. No read-only mode and no agents.
+    Couchbase,
 }
 
 impl Engine {
     /// Every engine, in declaration order. `tests/engine_names.rs` checks it against a match
     /// with no `_`, so a new engine fails there until it is listed here.
-    pub const ALL: [Engine; 37] = [
+    pub const ALL: [Engine; 38] = [
         Engine::Postgres,
         Engine::Sqlite,
         Engine::Mysql,
@@ -437,6 +442,7 @@ impl Engine {
         Engine::Orientdb,
         Engine::Couchdb,
         Engine::Surrealdb,
+        Engine::Couchbase,
     ];
 
     /// The engine a connection file names (`as_str`'s text). Read through the same names the
@@ -487,6 +493,7 @@ impl Engine {
             Engine::Orientdb => "orientdb",
             Engine::Couchdb => "couchdb",
             Engine::Surrealdb => "surrealdb",
+            Engine::Couchbase => "couchbase",
         }
     }
 
@@ -530,6 +537,7 @@ impl Engine {
             Engine::Orientdb => "OrientDB",
             Engine::Couchdb => "CouchDB",
             Engine::Surrealdb => "SurrealDB",
+            Engine::Couchbase => "Couchbase",
         }
     }
 
@@ -566,6 +574,7 @@ impl Engine {
             | Engine::Cassandra
             | Engine::Tdengine
             | Engine::Orientdb
+            | Engine::Couchbase
             | Engine::Surrealdb
             | Engine::Neo4j
             | Engine::Elasticsearch
@@ -608,6 +617,7 @@ impl Engine {
             | Engine::Spanner
             | Engine::Firestore
             | Engine::Orientdb
+            | Engine::Couchbase
             | Engine::Surrealdb
             | Engine::Elasticsearch
             | Engine::Couchdb
@@ -655,6 +665,7 @@ impl Engine {
             | Engine::Cassandra
             | Engine::Tdengine
             | Engine::Orientdb
+            | Engine::Couchbase
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
@@ -706,6 +717,7 @@ impl Engine {
             | Engine::Cassandra
             | Engine::Tdengine
             | Engine::Orientdb
+            | Engine::Couchbase
             | Engine::Surrealdb
             | Engine::Flightsql
             | Engine::Dremio
@@ -761,6 +773,7 @@ impl Engine {
             | Engine::Cassandra
             | Engine::Tdengine
             | Engine::Orientdb
+            | Engine::Couchbase
             | Engine::Surrealdb
             | Engine::Neo4j
             | Engine::Elasticsearch
@@ -798,6 +811,7 @@ impl Engine {
             | Engine::Cassandra
             | Engine::Tdengine
             | Engine::Orientdb
+            | Engine::Couchbase
             | Engine::Surrealdb
             | Engine::Flightsql
             | Engine::Dremio
@@ -846,6 +860,7 @@ impl Engine {
             | Engine::Cassandra
             | Engine::Tdengine
             | Engine::Orientdb
+            | Engine::Couchbase
             | Engine::Surrealdb
             | Engine::Flightsql
             | Engine::Dremio
@@ -911,6 +926,8 @@ impl Engine {
             Engine::Couchdb => Some(5984),
             // Its HTTP API.
             Engine::Surrealdb => Some(8000),
+            // The Query Service; 18093 with TLS.
+            Engine::Couchbase => Some(8093),
         }
     }
 }
@@ -1054,6 +1071,7 @@ impl IsolationLevel {
             | Engine::Cassandra
             | Engine::Tdengine
             | Engine::Orientdb
+            | Engine::Couchbase
             | Engine::Surrealdb
             | Engine::H2
             | Engine::Hsqldb
@@ -1107,6 +1125,7 @@ impl Engine {
             | Engine::Cassandra
             | Engine::Tdengine
             | Engine::Orientdb
+            | Engine::Couchbase
             | Engine::Surrealdb
             | Engine::Flightsql
             | Engine::Dremio

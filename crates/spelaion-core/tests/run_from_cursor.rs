@@ -190,6 +190,22 @@ fn cases(dialect: &str) -> Vec<Case> {
                 first: "begin;\n  create t:1;\n  create t:2;\ncommit",
             },
         ],
+        "couchbase" => vec![
+            // A `;` in a `--` comment, a doubled quote and a name in backticks stays where it is.
+            Case {
+                script: "select 1; -- a;\nselect 'it''s;|';\nselect `x;y` from t;\nselect 4",
+                before: 1,
+                skipped: "select 1",
+                first: "-- a;\nselect 'it''s;'",
+            },
+            // `#` is code in SQL++, so the `;` after it ends the statement.
+            Case {
+                script: "select 1 # a;\nselect \"b\\\";\" AS b|;\nselect 3",
+                before: 1,
+                skipped: "select 1 # a",
+                first: "select \"b\\\";\" AS b",
+            },
+        ],
         "elasticsearch" | "opensearch" | "solr" | "meilisearch" | "couchdb" => vec![Case {
             script: "# Requests\nGET /one\n\nGET /a/_search\n{\n\"query\": {\"match\": \
                      {\"text\": \"DELETE /x|\"}}\n}\n\nDELETE /b\n",

@@ -51,6 +51,7 @@ fn asks_the_server(engine: Engine) -> bool {
         | Engine::Cassandra
         | Engine::Tdengine
         | Engine::Orientdb
+        | Engine::Couchbase
         | Engine::Surrealdb
         | Engine::Neo4j
         | Engine::Hive

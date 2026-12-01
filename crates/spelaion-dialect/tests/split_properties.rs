@@ -64,6 +64,7 @@ const ENGINES: &[&str] = &[
     "tdengine",
     "orientdb",
     "surrealdb",
+    "couchbase",
     "flightsql",
     "dremio",
     "gizmosql",
@@ -670,8 +671,39 @@ fn extra_atoms(label: &str) -> Vec<(u32, S)> {
                     .boxed(),
             ),
         ],
+        // SQL++: a backslash escapes in both strings and in names, a name's backtick may also
+        // be doubled, and `#` and `//` are code. An optimizer hint is a comment, and JSON
+        // literals hold strings with a `;`.
+        "couchbase" => vec![
+            (1, backslash_string('\'')),
+            (1, backslash_string('"')),
+            (1, doubled('`', '`')),
+            (1, couchbase_name()),
+            (1, Just("x # y".to_string()).boxed()),
+            (1, Just("x // y".to_string()).boxed()),
+            (1, Just("/*+ INDEX(c ix) */".to_string()).boxed()),
+            (
+                1,
+                single_quoted()
+                    .prop_map(|v| format!("{{\"k\": {v}, \"n\": [1, {{\"m\": 2}}]}}"))
+                    .boxed(),
+            ),
+        ],
         _ => Vec::new(),
     }
+}
+
+/// A SQL++ name in backticks, with `` \` `` and a doubled backtick inside.
+fn couchbase_name() -> S {
+    let plain: Vec<char> = format!("{BODY}'\"*/").chars().collect();
+    let piece = prop_oneof![
+        3 => prop::sample::select(plain).prop_map(String::from),
+        1 => Just("\\`".to_string()),
+        1 => Just("``".to_string()),
+    ];
+    prop::collection::vec(piece, 0..10)
+        .prop_map(|p| format!("`{}`", p.concat()))
+        .boxed()
 }
 
 /// A SurrealDB name between `open` and `close`, a backslash escaping `close` (and itself)

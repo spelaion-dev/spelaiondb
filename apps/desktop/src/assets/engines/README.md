@@ -41,6 +41,7 @@ policy](https://www.apache.org/foundation/marks).
 | `apachespark.svg` | Spark SQL | simple-icons@16.36.0 `icons/apachespark.svg` | Apache-2.0 (as Simple Icons lists it) |
 | `scylladb.svg` | ScyllaDB | simple-icons@16.36.0 `icons/scylladb.svg` | CC0-1.0 |
 | `neo4j.svg` | Neo4j | simple-icons@16.36.0 `icons/neo4j.svg` | CC0-1.0 |
+| `couchbase.svg` | Couchbase | simple-icons@16.36.0 `icons/couchbase.svg` | CC0-1.0 |
 | `surrealdb.svg` | SurrealDB | simple-icons@16.36.0 `icons/surrealdb.svg` | CC0-1.0 |
 | `elasticsearch.svg` | Elasticsearch | simple-icons@16.36.0 `icons/elasticsearch.svg` | CC0-1.0 |
 | `opensearch.svg` | OpenSearch | simple-icons@16.36.0 `icons/opensearch.svg` | CC0-1.0 |
