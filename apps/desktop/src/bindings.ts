@@ -1262,8 +1262,9 @@ export const commands = {
 	 */
 	connectDatabase: (source: string, session: string, database: string) => typedError<null, string>(__TAURI_INVOKE("connect_database", { source, session, database })),
 	/**
-	 *  Moves the editor tab `session` to `database` of its connection (ADR-074 point 4, SDB-505):
-	 *  on PostgreSQL a session never changes database, so this is a new session on that database,
+	 *  Moves the editor tab `session` to `database` of its connection (ADR-074 point 4, SDB-505,
+	 *  ADR-094 point 4): a session the core opened never changes database (on SQL Server never with
+	 *  `USE`), so this is a new session on that database,
 	 *  opened through the core (`open_other_database`, with its refusals) with the password typed
 	 *  for the tab, which then takes the tab's place; the old one is closed (its transaction, which
 	 *  the page asked about, rolls back). Refused while a run goes on. Nothing the user ran is run
