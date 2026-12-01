@@ -135,6 +135,7 @@ fn every_test_takes_its_files_turn() {
             "mysql_family.rs",
             "postgres_family.rs",
             "search.rs",
+            "firestore.rs",
             "main.rs",
             "serial.rs",
         ];
