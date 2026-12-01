@@ -1070,6 +1070,8 @@ function ConnectionForm(props: {
                 {engine.id === "gizmosql" && <p className="muted small">{t("fields.gizmosqlBackendHint")}</p>}
                 {/* One statement per HTTP request: the core refuses a transaction on its own (SDB-346). */}
                 {engine.id === "orientdb" && <p className="muted small">{t("fields.orientdbHint")}</p>}
+                {/* Listing every database needs a server administrator in CouchDB 3 (SDB-333). */}
+                {engine.id === "couchdb" && <p className="muted small">{t("fields.couchdbHint")}</p>}
                 {pooler && (
                   <>
                     <Field label={t("fields.pooler")}>

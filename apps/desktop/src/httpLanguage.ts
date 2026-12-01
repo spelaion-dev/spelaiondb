@@ -4,7 +4,20 @@ import { StreamLanguage } from "@codemirror/language";
 import { autocompletion } from "@codemirror/autocomplete";
 import type { CompletionCatalog } from "./sqlCompletion";
 
-const engines = new Set(["elasticsearch", "opensearch", "solr", "meilisearch"]);
+const engines = new Set(["elasticsearch", "opensearch", "solr", "meilisearch", "couchdb"]);
+
+/** A path that opens what the explorer listed. CouchDB's databases are its schemas, and their
+ * objects are `_all_docs`, design documents and views (spelaion-dialect's `http/couchdb.rs`). */
+function pathFor(engine: string, schema: string, name: string): string {
+  switch (engine) {
+    case "solr": return `/solr/${name}/select?q=*%3A*&rows=200&wt=json`;
+    case "meilisearch": return `/indexes/${name}/documents?limit=200`;
+    case "couchdb":
+      return name === "_all_docs" ? `/${schema}/_find`
+        : name.includes("/_view/") ? `/${schema}/${name}?limit=200` : `/${schema}/${name}`;
+    default: return `/${name}/_search`;
+  }
+}
 export const isHttpLanguage = (engine: string | null) => engine !== null && engines.has(engine);
 
 const http = StreamLanguage.define({
@@ -31,11 +44,7 @@ export function httpLanguage(engine: string, catalog: CompletionCatalog) {
     }
     const path = before.match(/^\s*(?:GET|HEAD|POST|PUT|PATCH|DELETE)\s+(\/[^\s]*)$/);
     if (!path) return null;
-    const options = catalog.tables.map(({ name }) => ({
-      label: engine === "solr" ? `/solr/${name}/select?q=*%3A*&rows=200&wt=json`
-        : engine === "meilisearch" ? `/indexes/${name}/documents?limit=200` : `/${name}/_search`,
-      type: "variable",
-    }));
+    const options = catalog.tables.map(({ schema, name }) => ({ label: pathFor(engine, schema, name), type: "variable" }));
     return { from: context.pos - path[1]!.length, options };
   }] })];
 }

@@ -89,7 +89,8 @@ host ──127.0.0.1:2221──► bastion1 ──(mid network)──► bastion
   administrator `spelaion`, password `spelaion` (`SPELAION_TEST_COUCHDB`; behind the bastions
   `couchdb:5984`). It is in the `documents` profile and runs with the search engines and the
   Firestore emulator, in CI's last phase, which starts the bastions too for its tunnel test: start
-  them by name. Each test creates and deletes databases of its own. CouchDB locks a user out after
+  them by name; the Windows smoke's CouchDB step needs it started too. Each test creates and
+  deletes databases of its own. CouchDB locks a user out after
   a few failed logins, so no test logs the administrator in with a wrong password. TLS is tested in
   the plugin's repository.
 - SurrealDB 4.0.1 (by digest) is on `127.0.0.1:18010`, its HTTP API, root user `root`, password

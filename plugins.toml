@@ -39,8 +39,8 @@
 # Redis, Trino and Presto (one plugin), Oracle, libSQL, Cassandra, Flight SQL (one plugin for its
 # engines), Neo4j, TDengine, HiveServer2 (one plugin for Hive, Spark, Kyuubi and Impala),
 # Databend, Spanner, the HTTP search engines (one plugin), the JDBC bridge (one plugin for H2 and
-# HSQLDB), Firebird, OrientDB and Firestore. None of their drivers is compiled into the core:
-# these builds, inside the installer, are what serves those engines.
+# HSQLDB), Firebird, OrientDB, Firestore and CouchDB. None of their drivers is compiled into the
+# core: these builds, inside the installer, are what serves those engines.
 
 schema_version = 1
 
@@ -772,3 +772,37 @@ archive = "spelaiondb-plugin-firestore-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
 archive_sha256 = "81abc632b4cfbcda259b6d23ef3ea47478a947d014a2233df3aa36a3f9c86192"
 archive_size = 2687161
 program_sha256 = "6660ee29eda9062d026b219b219d6f97598941d0d2971a45a65e76940d04f61e"
+
+# Apache CouchDB 3: its HTTP API, in the core's HTTP request language with CouchDB's own routes
+# (ADR-056, SDB-333).
+[[plugin]]
+name = "spelaiondb-plugin-couchdb"
+repository = "spelaion-dev/spelaiondb-plugin-couchdb"
+version = "0.1.0"
+protocol = "1.5"
+engines = ["couchdb"]
+min_app = "0.20.0"
+
+[plugin.platform.aarch64-apple-darwin]
+archive = "spelaiondb-plugin-couchdb-0.1.0-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "d072698906f07ffc2389308408ad428b325715bd55be63f2c69a9333065ecc32"
+archive_size = 2246333
+program_sha256 = "56b3bed8ab3af5506709f9b5b2cb075064d47e192fc3fa6e5501bf7e4685cfe8"
+
+[plugin.platform.x86_64-apple-darwin]
+archive = "spelaiondb-plugin-couchdb-0.1.0-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "5796e18fd5b3b40a7a35dcdb904150718195329514ea2802c5d064f48c9f4225"
+archive_size = 2405910
+program_sha256 = "eeb0e8f943cfc1d0720726195ff47e4913b17efbc50c03878bdb767a9d44fb84"
+
+[plugin.platform.x86_64-pc-windows-msvc]
+archive = "spelaiondb-plugin-couchdb-0.1.0-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "4f1054331d5324107f9ae9ca43b49229a3d917645861c5f7d035e72cdb7d5b04"
+archive_size = 2378727
+program_sha256 = "3917b344c7549a0cb641804aecc7be3de49e847f3346f4b7276d5753fa1ca523"
+
+[plugin.platform.x86_64-unknown-linux-gnu]
+archive = "spelaiondb-plugin-couchdb-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "9c72a4d7cc5adafdf13e5a9dc06a507c465016c44ffd10f213f27a6f3a4c180c"
+archive_size = 2550027
+program_sha256 = "66490ab310a8e2f858e466aee8dd5389f0a04e2722db2affd89ce35773975b08"

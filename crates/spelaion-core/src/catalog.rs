@@ -349,10 +349,9 @@ pub fn engine_catalog() -> Vec<EngineInfo> {
         // Google credentials held by the core (ADR-095): Google's own without a host, the
         // emulator with one.
         supported(Engine::Firestore, "Firestore", NoSql, Network),
-        // CouchDB's HTTP API, in the core's HTTP request language with CouchDB's own routes
-        // (ADR-056, SDB-333). Listed, and pickable once spelaiondb-plugin-couchdb is pinned in
-        // plugins.toml: until then no build has its driver.
-        planned("couchdb", "CouchDB", NoSql, Network, Some(5984)),
+        // CouchDB's HTTP API, in the core's HTTP request language with CouchDB's own routes,
+        // through spelaiondb-plugin-couchdb (ADR-056, SDB-333).
+        supported(Engine::Couchdb, "CouchDB", NoSql, Network),
     ]
 }
 
@@ -432,6 +431,7 @@ mod tests {
             Engine::H2,
             Engine::Hsqldb,
             Engine::Firestore,
+            Engine::Couchdb,
         ] {
             assert_eq!(
                 catalog

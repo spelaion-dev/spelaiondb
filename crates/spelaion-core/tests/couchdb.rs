@@ -8,9 +8,10 @@
 //!
 //! A test binary of its own, run with the search engines and Firestore's emulator in their
 //! memory-bounded phase (`testing/docker`'s `documents` profile). It needs `SPELAION_TEST_COUCHDB`
-//! (127.0.0.1:15984, administrator `spelaion`, password `spelaion`) and the plugin, which is not
-//! pinned yet: one built on this machine (`SPELAION_DEV_PLUGIN_COUCHDB`). The tunnel test also
-//! needs `SPELAION_TEST_SSH`. Without them the tests are skipped, which does not count as tested.
+//! (127.0.0.1:15984, administrator `spelaion`, password `spelaion`) and the plugin: the pinned
+//! build or one built on this machine (`SPELAION_DEV_PLUGIN_COUCHDB`). The tunnel test also needs
+//! `SPELAION_TEST_SSH`. Without the variables the tests are skipped, which does not count as
+//! tested.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -31,12 +32,6 @@ fn server() -> Option<(String, u16)> {
         eprintln!("SPELAION_TEST_COUCHDB not set: test skipped");
         return None;
     };
-    if std::env::var_os("SPELAION_DEV_PLUGIN_COUCHDB").is_none() {
-        eprintln!(
-            "SPELAION_DEV_PLUGIN_COUCHDB not set: the plugin is not pinned yet, test skipped"
-        );
-        return None;
-    }
     let (host, port) = addr.rsplit_once(':').expect("host:port");
     Some((host.to_string(), port.parse().expect("a port")))
 }
