@@ -123,12 +123,13 @@
   - The explorer: the database is the one schema; its classes come from `metadata:schema`
     (vertex classes `node_label`, edge classes `relationship_type`, the others `collection`;
     OrientDB's own classes left out) and open with `SELECT FROM \`Class\` LIMIT 200`.
-  - The picker lists it as planned until `plugins.toml` pins the plugin; it has no mark in
-    Simple Icons or Devicon. Tests: `spelaion-core`'s `tests/orientdb.rs`, a binary of its own
-    run in the warehouses' phase (`testing/docker`'s `orientdb`, `warehouse` profile, 768 MB),
-    with `SPELAION_TEST_ORIENTDB=127.0.0.1:12480` and, until the pin,
-    `SPELAION_DEV_PLUGIN_ORIENTDB`; the dialect's in `spelaion-dialect` (its unit tests and
-    `split_properties.rs`).
+  - Pinned in `plugins.toml` (0.1.0). Its picker card says a running query cannot be cancelled
+    (`limitations.orientdb`: the HTTP API has no way to), and its form says what one request per
+    statement means (`fields.orientdbHint`). It has no mark in Simple Icons or Devicon. Tests:
+    `spelaion-core`'s `tests/orientdb.rs`, a binary of its own run in the warehouses' phase
+    (`testing/docker`'s `orientdb`, `warehouse` profile, 768 MB), with
+    `SPELAION_TEST_ORIENTDB=127.0.0.1:12480`; the dialect's in `spelaion-dialect` (its unit tests
+    and `split_properties.rs`); the Windows smoke's OrientDB step.
 - **DuckDB is a plugin** (ADR-041, ADR-042): its driver is not in this workspace. It lives in
   `spelaion-dev/spelaiondb-plugin-duckdb` with its type zoo, and this repository pins the
   release it ships (`plugins.toml`). The core does not compile DuckDB. Here, DuckDB's tests

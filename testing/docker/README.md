@@ -66,8 +66,8 @@ host ──127.0.0.1:2221──► bastion1 ──(mid network)──► bastion
 - OrientDB 3.2.58 (by digest) is on `127.0.0.1:12480`, its HTTP API, database `spelaion`, user
   `admin`, password `spelaion` (`SPELAION_TEST_ORIENTDB`; behind the bastions `orientdb:2480`).
   The image creates no database: the health check creates it. In the `warehouse` profile, with
-  CI's second phase. Its tests need its plugin (`SPELAION_DEV_PLUGIN_ORIENTDB`) until it is
-  pinned; TLS is tested in the plugin's repository.
+  CI's second phase, and the Windows smoke's OrientDB step needs it started too. TLS is tested in
+  the plugin's repository.
 - libSQL's server (`sqld` 0.24.33) is on `127.0.0.1:18095` without authentication
   (`SPELAION_TEST_LIBSQL`; behind the bastions and the proxies `libsql:8080`). Tokens and TLS
   are tested in its plugin's repository.

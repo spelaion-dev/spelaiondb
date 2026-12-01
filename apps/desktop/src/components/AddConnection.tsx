@@ -1035,6 +1035,8 @@ function ConnectionForm(props: {
                 {useKubernetes && <p className="muted small">{t("kubernetes.mainHint")}</p>}
                 {/* The core refuses GizmoSQL's SQLite backend as it connects (SDB-473). */}
                 {engine.id === "gizmosql" && <p className="muted small">{t("fields.gizmosqlBackendHint")}</p>}
+                {/* One statement per HTTP request: the core refuses a transaction on its own (SDB-346). */}
+                {engine.id === "orientdb" && <p className="muted small">{t("fields.orientdbHint")}</p>}
                 {pooler && (
                   <>
                     <Field label={t("fields.pooler")}>
