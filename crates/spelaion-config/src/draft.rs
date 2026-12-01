@@ -432,6 +432,7 @@ impl ConnectionDraft {
                     | Engine::Cassandra
                     | Engine::Tdengine
                     | Engine::Orientdb
+                    | Engine::Couchbase
                     | Engine::Surrealdb
                     | Engine::Flightsql
                     | Engine::Dremio
@@ -559,6 +560,7 @@ impl ConnectionDraft {
                 | Engine::Cassandra
                 | Engine::Tdengine
                 | Engine::Orientdb
+                | Engine::Couchbase
                 | Engine::Surrealdb
                 | Engine::Flightsql
                 | Engine::Dremio

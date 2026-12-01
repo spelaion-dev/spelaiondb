@@ -14,6 +14,7 @@ use std::sync::Arc;
 use spelaion_driver_api::{Dialect, RequestError, StatementSpan};
 
 pub mod clickhouse;
+pub mod couchbase;
 pub mod cql;
 pub mod databend;
 pub mod dremio;
@@ -40,6 +41,7 @@ pub mod tdengine;
 pub mod trino;
 
 pub use clickhouse::ClickhouseDialect;
+pub use couchbase::CouchbaseDialect;
 pub use cql::CqlDialect;
 pub use databend::DatabendDialect;
 pub use dremio::DremioDialect;
@@ -106,7 +108,7 @@ pub fn refuse_client_command(statement: &str) -> Option<RequestError> {
 
 /// Whether a backslash escapes the next character in a `'…'` string of the dialect named
 /// `name` (its [`Dialect::name`]), as that dialect's splitter reads it: ClickHouse, Databend,
-/// Spanner, HiveQL's engines, TDengine, OrientDB and SurrealDB. A literal written for them
+/// Spanner, HiveQL's engines, TDengine, OrientDB, SurrealDB and Couchbase. A literal written for them
 /// escapes `\` and `'` with a backslash, or a value ending in `\` would end its literal early
 /// (SDB-435). MySQL's
 /// depends on the session's `sql_mode`, so it is not here: its literals with a backslash are
@@ -124,6 +126,7 @@ pub fn backslash_escapes(name: &str) -> bool {
             | "tdengine"
             | "orientdb"
             | "surrealdb"
+            | "couchbase"
     )
 }
 
@@ -198,6 +201,8 @@ pub fn for_engine(engine: &str) -> Option<Arc<dyn Dialect>> {
         "orientdb" => Some(Arc::new(OrientdbDialect)),
         // SurrealQL, shaped like SQL but its own: sent as text, read here (ADR-056).
         "surrealdb" => Some(Arc::new(SurrealdbDialect)),
+        // Couchbase's SQL++, shaped like SQL but its own: sent as text, read here (ADR-056).
+        "couchbase" => Some(Arc::new(CouchbaseDialect)),
         // Flight SQL: standard SQL under each engine's own name, which no barrier answers to,
         // until the engine has had its own check (ADR-079, point 2).
         "flightsql" => Some(Arc::new(StandardDialect::named("flightsql"))),
@@ -254,6 +259,7 @@ mod tests {
             ("tdengine", "tdengine"),
             ("orientdb", "orientdb"),
             ("surrealdb", "surrealdb"),
+            ("couchbase", "couchbase"),
             ("flightsql", "flightsql"),
             ("dremio", "dremio"),
             ("gizmosql", "gizmosql"),
@@ -320,6 +326,7 @@ mod tests {
             "tdengine",
             "orientdb",
             "surrealdb",
+            "couchbase",
             "flightsql",
             "dremio",
             "gizmosql",

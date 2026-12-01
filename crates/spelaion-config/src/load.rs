@@ -577,6 +577,18 @@ pub(crate) fn validate_connection(
         .into_iter()
         .filter_map(|(k, m)| m.then_some(k))
         .collect(),
+        // A Couchbase connection logs in to the cluster as one of its users; the bucket is
+        // optional (a statement names its keyspace), and narrows the explorer when given.
+        Engine::Couchbase => [
+            (
+                "host",
+                file.host.is_none() && file.kubernetes.is_none() && file.tunnel.is_none(),
+            ),
+            ("user", file.user.is_none()),
+        ]
+        .into_iter()
+        .filter_map(|(k, m)| m.then_some(k))
+        .collect(),
         // A Spanner database is named by its path; the access token is the password.
         Engine::Spanner => [
             (
@@ -917,6 +929,12 @@ pub(crate) fn validate_connection(
                 return Err(ConfigError::new(
                     path,
                     "OrientDB connections log in with a user and a password: client certificates are not supported",
+                ));
+            }
+            Engine::Couchbase => {
+                return Err(ConfigError::new(
+                    path,
+                    "Couchbase connections log in with a user and a password: client certificates are not supported",
                 ));
             }
             Engine::Surrealdb => {

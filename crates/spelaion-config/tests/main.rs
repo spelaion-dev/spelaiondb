@@ -16,6 +16,7 @@ mod config;
 mod connection_transfer;
 mod connection_types;
 mod copies;
+mod couchbase;
 mod couchdb;
 mod datagrip;
 mod descriptive_keys;

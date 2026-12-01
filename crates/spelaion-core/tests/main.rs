@@ -6,8 +6,8 @@
 //!
 //! `cargo test -p spelaion-core edit_source` runs one file (its tests' names start with it).
 //! `hive`, `trino`, `influxdb`, `mysql_family`, `postgres_family`, `search`, `firestore`,
-//! `orientdb`, `couchdb` and `surrealdb` stay binaries of their own, run apart by name
-//! (`--test hive`) in CI's and AGENTS.md's later phases.
+//! `orientdb`, `couchdb`, `surrealdb` and `couchbase` stay binaries of their own, run apart by
+//! name (`--test hive`) in CI's and AGENTS.md's later phases.
 //!
 //! A new test file is a module here, uses `crate::engines` or `crate::support` instead of
 //! declaring them, and takes its turn in each test.
@@ -140,6 +140,7 @@ fn every_test_takes_its_files_turn() {
             "orientdb.rs",
             "couchdb.rs",
             "surrealdb.rs",
+            "couchbase.rs",
             "main.rs",
             "serial.rs",
         ];

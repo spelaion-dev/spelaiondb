@@ -325,6 +325,11 @@
           "description": "SurrealDB 4, a multi-model database served only by its plugin over the server's HTTP API.\nA connection's database is a namespace and a database, `namespace/database`, which the\ntab's picker changes. SurrealQL is shaped like SQL but its own: sent as text, one\nstatement (or one whole transaction) per request, read by the core's own lists\n(ADR-056). No read-only mode and no agents.",
           "type": "string",
           "const": "surrealdb"
+        },
+        {
+          "description": "Couchbase Server 7.6 and later, served only by its plugin over the cluster's Query\nService. Its SQL++ (N1QL) is shaped like SQL but its own: sent as text, one statement\nper request, read by the core's own lists (ADR-056). `database`, when set, is the one\nbucket the explorer shows. No read-only mode and no agents.",
+          "type": "string",
+          "const": "couchbase"
         }
       ]
     },

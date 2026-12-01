@@ -108,6 +108,18 @@
   the scanner's code: `LET`, `PROFILE`, a block's statements and a statement inside
   parentheses are read as what they run, the worst of them deciding. Every rule was checked
   against OrientDB 3.2.58; it has no client command lines (`@rid` is code).
+  Couchbase's SQL++ (SDB-332) was written on a scanner too: `CouchbaseScanner` in
+  `couchbase.rs` reads `'…'` (a backslash escapes, or the quote is doubled), `"…"` (a backslash
+  escapes; never doubled) and backtick names (a backslash escapes, or the backtick is doubled),
+  `-- …` line comments and `/* … */` comments that do not nest (an optimizer hint `/*+ … */` is
+  one); `#` and `//` are code. A statement ends at any `;` outside them. Its guard reads tokens of
+  the scanner's code: an `UPDATE` or `DELETE` is bounded by its own `WHERE` or `USE KEYS` (not a
+  subquery's), every `DROP` drops, users, buckets, roles and prepared statements are unknown, and
+  a statement inside parentheses is read as what it runs. `refuse_statement` refuses a
+  transaction (`BEGIN`, `START`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `SET TRANSACTION`): the
+  service ties one to a `txid` no later request carries. `browse_statement` splits the plugin's
+  `bucket.scope` schema at its last `.`. Every rule was checked against Couchbase Server 8.0.2
+  (Community); it has no client command lines.
   SurrealDB (SDB-334) was written on a scanner too: `SurrealScanner` in `surrealdb.rs` reads
   `'…'` and `"…"` strings (backslash escapes, also after a prefix such as `d'…'`), names in
   backticks or `⟨…⟩`, `/* */` comments that do not nest and `--`, `#` and `//` line comments. A
@@ -130,7 +142,7 @@
   or comments in it; anywhere else an `@` is what it was (a string, `SELECT` then `@x := 1`,
   Spanner's `@{…}` hint). Every SQL dialect's `refuse_statement` refuses it
   (`refuse_client_command`: a known command that nothing resolves, `@export` for good, an
-  unknown `@word`). CQL, TDengine, OrientDB and SurrealDB, which are not SQL (ADR-056), have none. A new SQL dialect
+  unknown `@word`). CQL, TDengine, OrientDB, SurrealDB and Couchbase, which are not SQL (ADR-056), have none. A new SQL dialect
   checks for the line where a statement could begin and refuses it the same way
   (`tests/command_lines.rs`). Every dialect but SQL Server answers
   `None` to `first_word` for now, and the guard reads the word through its `code_ranges`.

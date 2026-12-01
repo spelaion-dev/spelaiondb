@@ -16,6 +16,7 @@
 #                                                                          firestore:8080
 #                                                                          surrealdb:8000
 #                                                                          hive:10000
+#                                                                          couchbase:8093
 #
 #   host ──2221──► bastion1 ──(mid network)──► sqlitehost (sqlite3 runs there)
 #
@@ -23,7 +24,7 @@
 # Postgres is also published on 127.0.0.1:15432, MySQL on 13306, MariaDB on 13307, SQL
 # Server on 11433, ClickHouse on 18123, Trino on 18080, Presto on 18081, Oracle on 11521
 # (TCPS on 12484), libSQL on 18095, GizmoSQL on 31337 (its SQLite backend on 31338), Neo4j on 17474, Hive on 11010, Databend
-# on 18320, Spanner's emulator on 19021, Firestore's on 18085, SurrealDB on 18010 and InfluxDB 3 on 18181, for tests without SSH. The proxies are on 11080 (SOCKS5) and 13128 (HTTP).
+# on 18320, Spanner's emulator on 19021, Firestore's on 18085, SurrealDB on 18010, InfluxDB 3 on 18181 and Couchbase's Query Service on 18093, for tests without SSH. The proxies are on 11080 (SOCKS5) and 13128 (HTTP).
 # MongoDB, whose language is not SQL (ADR-056), is on 27017.
 # PgBouncer in transaction mode, in front of that PostgreSQL, is on 16432 (SDB-396).
 name: spelaion-test
@@ -631,6 +632,29 @@ services:
       interval: 2s
       timeout: 5s
       retries: 60
+    networks: [data, direct]
+
+  # Couchbase Server Community Edition 8.0.2 (the official image, by digest, SDB-332), through its
+  # plugin over the Query Service, on 127.0.0.1:18093 (SPELAION_TEST_COUCHBASE); through the
+  # tunnels couchbase:8093. The image sets nothing up, so the health check (couchbase/init.sh)
+  # makes a one-node cluster with the data, query and index services in their smallest quotas
+  # (256 MB of data, 256 MB of indexes) and the bucket `spelaion`; the user Administrator logs in
+  # with `spelaion`. 1 GB in all, in CI's second phase, with the warehouses: the first is at its
+  # memory budget.
+  couchbase:
+    profiles: [warehouse]
+    image: couchbase@sha256:f5c848e7b2f21b9904b7dc20348c2027b58a5f32542701f6c4145c0e4e9e4a93
+    mem_limit: 1024m
+    ports:
+      - "127.0.0.1:18093:8093"
+    volumes:
+      - ./couchbase/init.sh:/spelaion-init.sh:ro
+    healthcheck:
+      test: ["CMD", "bash", "/spelaion-init.sh"]
+      interval: 5s
+      timeout: 60s
+      retries: 60
+      start_period: 10s
     networks: [data, direct]
 
   # HTTP search engines run in a separate CI phase to bound memory.

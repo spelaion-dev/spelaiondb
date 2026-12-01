@@ -125,6 +125,11 @@ path = "tests/orientdb.rs"
 name = "surrealdb"
 path = "tests/surrealdb.rs"
 
+# Couchbase runs in CI's warehouse phase (SDB-332).
+[[test]]
+name = "couchbase"
+path = "tests/couchbase.rs"
+
 [[bin]]
 name = "spelaion-test-fake-kubectl"
 path = "tests/support/fake_kubectl.rs"
