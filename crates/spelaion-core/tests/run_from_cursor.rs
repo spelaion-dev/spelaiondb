@@ -138,6 +138,13 @@ fn cases(dialect: &str) -> Vec<Case> {
             skipped: "db.a",
             first: "db.b.find({x: ';'})",
         }],
+        "firestore" => vec![Case {
+            script: "collection(\"a\")\n// c; d\ndoc('b/x;|y');collection(\"c\")\n  .where(\"n\", \
+                     \">\", 1)\n  .limit(2)\n\ncollectionGroup(\"d\")\n",
+            before: 1,
+            skipped: "collection(\"a\")",
+            first: "doc('b/x;y')",
+        }],
         "redis" => vec![Case {
             script: "SET a 1\r\n\n   GET| a   \n#GET b\nDEL a",
             before: 1,
