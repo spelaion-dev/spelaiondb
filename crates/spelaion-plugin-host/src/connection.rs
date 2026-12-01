@@ -12,13 +12,13 @@ use serde_json::Value;
 use spelaion_driver_api::{
     CancelHandle, Capabilities, ConnectParams, Connection, Dependencies, DriverError, EventStream,
     ExecEvent, ExecOptions, InsertTarget, KeepAlive, NameFilter, ObjectInfo, ObjectProperty,
-    Partitioning, PlanMode, ReferencingKey, Result, SchemaColumn, SchemaInfo, SchemaObject,
+    Partitioning, PlanMode, ReferencingKey, Result, SchemaColumn, SchemaInfo, SchemaObject, Secret,
     ServerObject, TableInfo, TextRows, TransactionState,
 };
 use spelaion_plugin_protocol::ipc::BatchEncoder;
 use spelaion_plugin_protocol::{
     BATCHED_TABLES, BYTES, CATALOG_KINDS, CatalogRequest, Connect, ConnectResult, DETAILS, Execute,
-    InsertRows, REQUESTS, Run, SessionRequest, StreamId, method,
+    InsertRows, RENEWED_PASSWORDS, REQUESTS, RenewPassword, Run, SessionRequest, StreamId, method,
 };
 use tokio::sync::mpsc;
 
@@ -303,6 +303,28 @@ impl Connection for PluginConnection {
         }
         // The plugin runs the request; the text it was typed as never reaches it (ADR-056).
         self.run("", opts, Run::Request { request }).await
+    }
+
+    async fn renew_password(&self, password: Secret) -> Result<()> {
+        let protocol = self.process.info().protocol;
+        if protocol < RENEWED_PASSWORDS {
+            return Err(self.process.shared().attributed(DriverError::Other(format!(
+                "the plugin {} speaks version {protocol} of the plugin protocol, and renewing a \
+                 session's password needs version {RENEWED_PASSWORDS}: install a newer build of it",
+                self.process.name(),
+            ))));
+        }
+        let shared = self.process.shared();
+        // Before the plugin has it, as `connect`'s: nothing it says about it is ever shown.
+        shared.add_secret(password.expose());
+        let request = RenewPassword {
+            session: self.session,
+            password: password.expose().to_string(),
+        };
+        shared
+            .request(method::RENEW_PASSWORD, request)
+            .await
+            .map(|_| ())
     }
 
     fn cancel_handle(&self) -> Arc<dyn CancelHandle> {

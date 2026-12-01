@@ -97,6 +97,7 @@ What each minor version added:
 | 1.2 | A relation's properties, partitions and dependencies: `object_properties`, `table_partitions` and `object_dependencies` (SDB-393) |
 | 1.3 | The schema object kinds `sink`, `connection` and `secret`, the server object kinds `cluster` and `cluster_replica`, and `server_object_definition` (ADR-082); columns of bytes in `insert_rows` (nullable `LargeBinary`) and the `insert_bytes` capability (SDB-464), which a plugin built on 1.3's first SDK (`plugin-sdk-v0.4.0`) does not say |
 | 1.4 | What SpelaionDB 0.17 adds (one version per release; later additions of 0.17 join this row): `describe_tables`, every table of a schema described in one request (SDB-220) |
+| 1.5 | What SpelaionDB 0.20 adds (later additions of 0.20 join this row): `renew_password`, a new password for an open session, with which the core renews short-lived credentials (ADR-095) |
 
 The core never sends what a version added to a plugin that chose an older one: a request, or
 a `connect` with `options`, is refused in the core with a message that names both versions;
@@ -105,6 +106,9 @@ partitions, dependencies it cannot tell), as a compiled-in driver without them w
 1.3's `server_object_definition` is not sent either, and its engine has no such definitions.
 1.4's `describe_tables` is not sent: the core describes each table with `describe_table`, as
 for an engine that has no batched read.
+1.5's `renew_password` is not sent: an engine whose credentials the core renews (Google's,
+ADR-095) does not open on a plugin that chose an older version, since the core sends a first
+renewal right after `connect` and refuses the session when it fails.
 In the other direction, a plugin that answered an older version than it speaks leaves what
 its version did not have out of its answers: an object of a kind 1.3 added is not in a list
 sent to a core that chose 1.2, which would fail to read the whole list for it.
@@ -141,8 +145,8 @@ the secrets it gave that plugin.
  "bound_params":true,"insert_bytes":true}}}
 ```
 
-- **The password travels here and nowhere else.** A plugin keeps it in memory for as long as
-  it needs it and never writes it anywhere.
+- **The password travels here and nowhere else**, and in `renew_password` (1.5). A plugin
+  keeps it in memory for as long as it needs it and never writes it anywhere.
 - The core opens tunnels, proxies and forwards. `connect_addr`, when present, is the address
   to connect to (the local end of a tunnel); `host` is still the name to verify in TLS, which
   the plugin does itself. Certificate fields are paths to PEM files.
@@ -268,6 +272,7 @@ name returns, as JSON with the field names of `spelaion-driver-api`.
 |---|---|---|
 | `server_version` | | `{"version": "…"}` |
 | `keep_alive` | | `{"state": "alive" \| "in-transaction"}` |
+| `renew_password` (1.5) | `password` | `{}` |
 | `transaction_state` | | `{"state": "idle" \| "open" \| "failed"}` |
 | `current_database` | | `{"database": "…" \| null}` |
 | `database_context` | | `{"database": "…" \| null}` |
@@ -320,7 +325,7 @@ two kinds, the ones the core says may have a definition.
 
 ## What a plugin must never do
 - Write anything but frames to standard output.
-- Read the password from anywhere but `connect`, or write it anywhere.
+- Read the password from anywhere but `connect` and `renew_password`, or write it anywhere.
 - Decide whether a statement is a read: it runs what it is sent.
 - Re-run a statement after a connection is lost.
 - Outlive its standard input.
