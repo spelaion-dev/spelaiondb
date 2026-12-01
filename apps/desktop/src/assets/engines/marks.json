@@ -32,6 +32,7 @@
     "cassandra": "apachecassandra.svg",
     "scylladb": "scylladb.svg",
     "neo4j": "neo4j.svg",
+    "surrealdb": "surrealdb.svg",
     "elasticsearch": "elasticsearch.svg",
     "opensearch": "opensearch.svg",
     "solr": "apachesolr.svg",

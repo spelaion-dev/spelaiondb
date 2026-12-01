@@ -63,6 +63,7 @@ const ENGINES: &[&str] = &[
     "cassandra",
     "tdengine",
     "orientdb",
+    "surrealdb",
     "flightsql",
     "dremio",
     "gizmosql",
@@ -636,8 +637,55 @@ fn extra_atoms(label: &str) -> Vec<(u32, S)> {
             ),
             (1, Just("{class: V, as: v}".to_string()).boxed()),
         ],
+        "surrealdb" => vec![
+            (1, backslash_string('\'')),
+            (1, backslash_string('"')),
+            (1, surrealdb_name('`', '`')),
+            (1, surrealdb_name('⟨', '⟩')),
+            // Its other line comments.
+            (
+                1,
+                text_of(LINE, 12).prop_map(|b| format!("# {b}\n")).boxed(),
+            ),
+            (
+                1,
+                text_of(LINE, 12).prop_map(|b| format!("// {b}\n")).boxed(),
+            ),
+            // A regular expression where no value has ended, a `;` and quotes in it; and a
+            // division after a value.
+            (
+                1,
+                text_of(&format!("{BODY}'\"`"), 10)
+                    // Never empty: `//` is a comment.
+                    .prop_map(|b| format!("= /a{b}/"))
+                    .boxed(),
+            ),
+            (1, Just("6 / 3".to_string()).boxed()),
+            // A record and its edges, and an object: braces in its code.
+            (1, Just("person:tobie->knows->person".to_string()).boxed()),
+            (
+                1,
+                single_quoted()
+                    .prop_map(|v| format!("{{ k: {v}, n: [1, {{ m: 2 }}] }}"))
+                    .boxed(),
+            ),
+        ],
         _ => Vec::new(),
     }
+}
+
+/// A SurrealDB name between `open` and `close`, a backslash escaping `close` (and itself)
+/// inside it.
+fn surrealdb_name(open: char, close: char) -> S {
+    let plain: Vec<char> = format!("{BODY}'\"*/").replace(close, "").chars().collect();
+    let piece = prop_oneof![
+        3 => prop::sample::select(plain).prop_map(String::from),
+        1 => Just(format!("\\{close}")),
+        1 => Just("\\\\".to_string()),
+    ];
+    prop::collection::vec(piece, 0..10)
+        .prop_map(move |p| format!("{open}{}{close}", p.concat()))
+        .boxed()
 }
 
 /// An OrientDB name in backticks, with `` \` `` inside: never a backslash right before its
@@ -1707,5 +1755,43 @@ proptest! {
         let spans = dialect.split_statements(&script);
         prop_assert_eq!(texts(&spans, &script), expected);
         prop_assert!(left_out("orientdb", dialect.as_ref(), &script).is_none());
+    }
+}
+
+// ------------------------------------------------------------------------------- SurrealDB
+
+fn surrealdb_statement() -> S {
+    let inner = || statement_with("select", atom("surrealdb"), 5);
+    let block = |head: &'static str| {
+        prop::collection::vec(inner(), 1..4)
+            .prop_map(move |s| format!("{head} {{ {}; }}", s.join("; ")))
+    };
+    let transaction = |begin: &'static str, end: &'static str| {
+        prop::collection::vec(inner(), 1..4)
+            .prop_map(move |s| format!("{begin}; {}; {end}", s.join(";\n")))
+    };
+    prop_oneof![
+        3 => inner(),
+        1 => block("if $x"),
+        1 => block("for $i in [1, 2]"),
+        1 => transaction("begin", "commit"),
+        1 => transaction("BEGIN TRANSACTION", "CANCEL TRANSACTION"),
+    ]
+    .boxed()
+}
+
+proptest! {
+    #![proptest_config(config(256))]
+
+    /// SurrealDB scripts with blocks and transactions split back: a block, and a whole
+    /// transaction, with the `;` inside them, is one statement, as the server runs it in one
+    /// request.
+    #[test]
+    fn surrealdb_scripts_split_back((expected, script) in script_of(surrealdb_statement())) {
+        let dialect = dialect("surrealdb");
+        check_shape("surrealdb", dialect.as_ref(), &script)?;
+        let spans = dialect.split_statements(&script);
+        prop_assert_eq!(texts(&spans, &script), expected);
+        prop_assert!(left_out("surrealdb", dialect.as_ref(), &script).is_none());
     }
 }

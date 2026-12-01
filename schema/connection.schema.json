@@ -320,6 +320,11 @@
           "description": "Apache CouchDB 3, a document database served only by its plugin over its HTTP API. Its\nlanguage is the core's HTTP requests (a method, a plain path, a JSON body), the same the\nsearch engines use; the explorer shows its databases as schemas. No read-only mode and\nno agents.",
           "type": "string",
           "const": "couchdb"
+        },
+        {
+          "description": "SurrealDB 4, a multi-model database served only by its plugin over the server's HTTP API.\nA connection's database is a namespace and a database, `namespace/database`, which the\ntab's picker changes. SurrealQL is shaped like SQL but its own: sent as text, one\nstatement (or one whole transaction) per request, read by the core's own lists\n(ADR-056). No read-only mode and no agents.",
+          "type": "string",
+          "const": "surrealdb"
         }
       ]
     },

@@ -120,6 +120,11 @@ path = "tests/couchdb.rs"
 name = "orientdb"
 path = "tests/orientdb.rs"
 
+# SurrealDB runs in CI's warehouse phase (SDB-334).
+[[test]]
+name = "surrealdb"
+path = "tests/surrealdb.rs"
+
 [[bin]]
 name = "spelaion-test-fake-kubectl"
 path = "tests/support/fake_kubectl.rs"

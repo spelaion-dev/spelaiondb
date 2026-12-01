@@ -157,6 +157,34 @@
     `SPELAION_DEV_PLUGIN_COUCHDB` until it is pinned; the routes' unit tests in `http/couchdb.rs`;
     `spelaion-config`'s `tests/couchdb.rs`. CouchDB locks a user out after a few failed logins:
     no test logs the administrator in with a wrong password.
+- **SurrealDB is a plugin whose SurrealQL is its own** (ADR-056, SDB-334): its driver lives in
+  `spelaion-dev/spelaiondb-plugin-surrealdb` and talks to SurrealDB 4's HTTP API, one statement
+  (or one whole transaction) per request (`POST /sql`, the body as it is). A connection's
+  `database` is `namespace/database` (`host`, `database` and `user` are required, the format is
+  checked when the file loads; no client certificate). Every request names both in SurrealDB's
+  headers, and where the user is defined: the plugin tries a root user, then the namespace's,
+  then the database's, when the connection opens.
+  - What the core has of it: `Engine::Surrealdb` (port 8000; `chooses_databases`: the tab's
+    picker lists the namespaces' databases the user may see and moves the session, and
+    `databases` narrows it; names are case-sensitive), `spelaion-dialect`'s `surrealdb.rs` (see
+    `dialects.md`), `backslash_escapes` and the picker's card (`planned` until the plugin is
+    pinned).
+  - Found against the server, and kept by the tests: nothing lasts past a request (`USE`, `LET`,
+    a transaction), so the core sends a transaction whole and refuses a lone `USE`; the server
+    parses a whole request before it runs any of it, so a request it cannot read runs nothing;
+    an unterminated `BEGIN` is not run ("Missing COMMIT statement"); the request's outcome is
+    its first error that says why, or its last result that is not `NULL`.
+  - No read barrier is offered (`has_read_barrier` false): SurrealDB's `VIEWER` role exists,
+    but nothing in the core proves a connection's user has only it, and custom functions run
+    their own code. Read-only mode, session setup and agents are not offered.
+  - The explorer: the database is the one schema; its tables come from `INFO FOR DB STRUCTURE`
+    (`RELATION` tables `relationship_type`, the others `collection`) and open with
+    `SELECT * FROM \`table\` LIMIT 200`. Its mark is Simple Icons'.
+  - Tests: `spelaion-core`'s `tests/surrealdb.rs`, a binary of its own run in the search and
+    document phase (`testing/docker`'s `surrealdb`, `documents` profile, 384 MB, with the two
+    bastions), with `SPELAION_TEST_SURREALDB=127.0.0.1:18010` and, until the pin,
+    `SPELAION_DEV_PLUGIN_SURREALDB`; the dialect's in `spelaion-dialect` (its unit tests and
+    `split_properties.rs`).
 - **DuckDB is a plugin** (ADR-041, ADR-042): its driver is not in this workspace. It lives in
   `spelaion-dev/spelaiondb-plugin-duckdb` with its type zoo, and this repository pins the
   release it ships (`plugins.toml`). The core does not compile DuckDB. Here, DuckDB's tests

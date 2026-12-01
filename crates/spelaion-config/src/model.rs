@@ -388,12 +388,18 @@ pub enum Engine {
     /// search engines use; the explorer shows its databases as schemas. No read-only mode and
     /// no agents.
     Couchdb,
+    /// SurrealDB 4, a multi-model database served only by its plugin over the server's HTTP API.
+    /// A connection's database is a namespace and a database, `namespace/database`, which the
+    /// tab's picker changes. SurrealQL is shaped like SQL but its own: sent as text, one
+    /// statement (or one whole transaction) per request, read by the core's own lists
+    /// (ADR-056). No read-only mode and no agents.
+    Surrealdb,
 }
 
 impl Engine {
     /// Every engine, in declaration order. `tests/engine_names.rs` checks it against a match
     /// with no `_`, so a new engine fails there until it is listed here.
-    pub const ALL: [Engine; 36] = [
+    pub const ALL: [Engine; 37] = [
         Engine::Postgres,
         Engine::Sqlite,
         Engine::Mysql,
@@ -430,6 +436,7 @@ impl Engine {
         Engine::Firestore,
         Engine::Orientdb,
         Engine::Couchdb,
+        Engine::Surrealdb,
     ];
 
     /// The engine a connection file names (`as_str`'s text). Read through the same names the
@@ -479,6 +486,7 @@ impl Engine {
             Engine::Firestore => "firestore",
             Engine::Orientdb => "orientdb",
             Engine::Couchdb => "couchdb",
+            Engine::Surrealdb => "surrealdb",
         }
     }
 
@@ -521,6 +529,7 @@ impl Engine {
             Engine::Firestore => "Firestore",
             Engine::Orientdb => "OrientDB",
             Engine::Couchdb => "CouchDB",
+            Engine::Surrealdb => "SurrealDB",
         }
     }
 
@@ -557,6 +566,7 @@ impl Engine {
             | Engine::Cassandra
             | Engine::Tdengine
             | Engine::Orientdb
+            | Engine::Surrealdb
             | Engine::Neo4j
             | Engine::Elasticsearch
             | Engine::Couchdb
@@ -598,6 +608,7 @@ impl Engine {
             | Engine::Spanner
             | Engine::Firestore
             | Engine::Orientdb
+            | Engine::Surrealdb
             | Engine::Elasticsearch
             | Engine::Couchdb
             | Engine::Opensearch
@@ -620,16 +631,17 @@ impl Engine {
 
     /// Whether the engine's database names are matched without regard to case where a file
     /// names them (SDB-396, ADR-094 point 2): SQL Server's, MySQL's and MariaDB's. PostgreSQL's
-    /// are case-sensitive (ADR-074).
+    /// are case-sensitive (ADR-074), and so are SurrealDB's namespaces and databases.
     pub fn database_names_ignore_case(self) -> bool {
-        self.chooses_databases()
+        self.chooses_databases() && self != Engine::Surrealdb
     }
 
     /// Whether a tab of the engine chooses its database from the server's list (MySQL,
     /// MariaDB, SQL Server): what a connection's `databases` narrows (SDB-396).
     pub fn chooses_databases(self) -> bool {
         match self {
-            Engine::Mysql | Engine::Mariadb | Engine::Sqlserver => true,
+            // SurrealDB's tab picks one of its namespaces' databases (SDB-334).
+            Engine::Mysql | Engine::Mariadb | Engine::Sqlserver | Engine::Surrealdb => true,
             Engine::Postgres
             | Engine::Sqlite
             | Engine::Duckdb
@@ -694,6 +706,7 @@ impl Engine {
             | Engine::Cassandra
             | Engine::Tdengine
             | Engine::Orientdb
+            | Engine::Surrealdb
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
@@ -748,6 +761,7 @@ impl Engine {
             | Engine::Cassandra
             | Engine::Tdengine
             | Engine::Orientdb
+            | Engine::Surrealdb
             | Engine::Neo4j
             | Engine::Elasticsearch
             | Engine::Couchdb
@@ -784,6 +798,7 @@ impl Engine {
             | Engine::Cassandra
             | Engine::Tdengine
             | Engine::Orientdb
+            | Engine::Surrealdb
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
@@ -831,6 +846,7 @@ impl Engine {
             | Engine::Cassandra
             | Engine::Tdengine
             | Engine::Orientdb
+            | Engine::Surrealdb
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
@@ -893,6 +909,8 @@ impl Engine {
             // The HTTP API; the binary protocol's 2424 is not used.
             Engine::Orientdb => Some(2480),
             Engine::Couchdb => Some(5984),
+            // Its HTTP API.
+            Engine::Surrealdb => Some(8000),
         }
     }
 }
@@ -1036,6 +1054,7 @@ impl IsolationLevel {
             | Engine::Cassandra
             | Engine::Tdengine
             | Engine::Orientdb
+            | Engine::Surrealdb
             | Engine::H2
             | Engine::Hsqldb
             | Engine::External => false,
@@ -1088,6 +1107,7 @@ impl Engine {
             | Engine::Cassandra
             | Engine::Tdengine
             | Engine::Orientdb
+            | Engine::Surrealdb
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql

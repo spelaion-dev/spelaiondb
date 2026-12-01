@@ -155,6 +155,7 @@ impl ExplainPolicy {
                 | Engine::Cassandra
                 | Engine::Tdengine
                 | Engine::Orientdb
+                | Engine::Surrealdb
                 | Engine::Flightsql
                 | Engine::Dremio
                 | Engine::Gizmosql

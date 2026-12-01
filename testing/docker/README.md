@@ -92,6 +92,13 @@ host ──127.0.0.1:2221──► bastion1 ──(mid network)──► bastion
   them by name. Each test creates and deletes databases of its own. CouchDB locks a user out after
   a few failed logins, so no test logs the administrator in with a wrong password. TLS is tested in
   the plugin's repository.
+- SurrealDB 4.0.1 (by digest) is on `127.0.0.1:18010`, its HTTP API, root user `root`, password
+  `spelaion`, its data in memory (`SPELAION_TEST_SURREALDB`; behind the bastions
+  `surrealdb:8000`). The tests use the server's default namespace and database, `main/main`.
+  It is in the `documents` profile and runs with the search engines, in CI's last phase, with
+  the two bastions: start it by name. Its tests need the plugin until it is pinned
+  (`SPELAION_DEV_PLUGIN_SURREALDB`). TLS and namespace and database users are tested in the
+  plugin's repository.
 - SQL Server (Developer edition, Microsoft's image `mcr.microsoft.com/mssql/server:2022-latest`,
   about 1.5 GB): user `sa`, password `Spelaion-test-1`; the tests create the `spelaion`
   database. It encrypts with its own self-signed certificate.
@@ -188,6 +195,7 @@ them to this budget.
 | Databend, Spanner emulator, InfluxDB (each) | 1024 | Container limit |
 | Firestore emulator (search and document phase) | 512 | 256 MiB heap (`JAVA_TOOL_OPTIONS`) |
 | CouchDB (search and document phase) | 384 | Container limit; about 140 MiB in use, at most 100 open databases (`max_dbs_open`) |
+| SurrealDB (search and document phase) | 384 | Container limit; its data in memory |
 | Hive (separate phase) | 1536 | 768 MiB heap, 128 MiB direct buffers, 64 MiB code cache |
 | GreptimeDB (separate phase) | 1024 | Container limit |
 | OrientDB (separate phase) | 768 | 384 MiB heap, 128 MiB direct buffers, 128 MiB disk cache |

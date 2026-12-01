@@ -121,6 +121,9 @@ jobs:
       SPELAION_TEST_HIVE: 127.0.0.1:11010
       # OrientDB (SDB-346), through its pinned plugin. Second phase, with the warehouses.
       SPELAION_TEST_ORIENTDB: 127.0.0.1:12480
+      # SurrealDB (SDB-334). The search and document phase. Its tests are skipped until its
+      # plugin is pinned (they need SPELAION_DEV_PLUGIN_SURREALDB until then).
+      SPELAION_TEST_SURREALDB: 127.0.0.1:18010
       SPELAION_TEST_SSH: 127.0.0.1:2221
       SPELAION_TEST_SSH_AGENT: "1"
       # The test proxies (ADR-027) from testing/docker/proxy.
@@ -252,7 +255,7 @@ jobs:
           fi
       - if: steps.scope.outputs.rust != 'false'
         # These suites run in the following phase, after the other servers release their RAM.
-        run: env -u SPELAION_TEST_HIVE -u SPELAION_TEST_TRINO -u SPELAION_TEST_PRESTO -u SPELAION_TEST_INFLUXDB -u SPELAION_TEST_GREPTIME_MYSQL -u SPELAION_TEST_GREPTIME_PG -u SPELAION_TEST_ORIENTDB -u SPELAION_TEST_ELASTICSEARCH -u SPELAION_TEST_OPENSEARCH -u SPELAION_TEST_SOLR -u SPELAION_TEST_MEILISEARCH -u SPELAION_TEST_FIRESTORE -u SPELAION_TEST_COUCHDB cargo test --workspace --locked
+        run: env -u SPELAION_TEST_HIVE -u SPELAION_TEST_TRINO -u SPELAION_TEST_PRESTO -u SPELAION_TEST_INFLUXDB -u SPELAION_TEST_GREPTIME_MYSQL -u SPELAION_TEST_GREPTIME_PG -u SPELAION_TEST_ORIENTDB -u SPELAION_TEST_ELASTICSEARCH -u SPELAION_TEST_OPENSEARCH -u SPELAION_TEST_SOLR -u SPELAION_TEST_MEILISEARCH -u SPELAION_TEST_FIRESTORE -u SPELAION_TEST_COUCHDB -u SPELAION_TEST_SURREALDB cargo test --workspace --locked
       - name: Warehouse services and integration tests
         timeout-minutes: 20
         if: steps.scope.outputs.rust != 'false'
@@ -271,15 +274,15 @@ jobs:
         if: steps.scope.outputs.rust != 'false'
         run: |
           docker compose -f testing/docker/compose.yaml stop
-          # The bastions carry CouchDB's tunnel test.
-          services=(elasticsearch opensearch solr meilisearch firestore couchdb bastion1 bastion2)
+          # The bastions carry tunnel tests of CouchDB and SurrealDB.
+          services=(elasticsearch opensearch solr meilisearch firestore couchdb surrealdb bastion1 bastion2)
           docker compose -f testing/docker/compose.yaml --profile '*' config --format json \
             | python3 testing/docker/check-memory.py "$(docker info --format '{{.MemTotal}}')" "${services[@]}"
           if ! timeout --kill-after=30s 900 docker compose -f testing/docker/compose.yaml up -d --wait "${services[@]}"; then
             bash testing/docker/diagnostics.sh
             exit 1
           fi
-          cargo test --locked -p spelaion-core --test search --test firestore --test couchdb
+          cargo test --locked -p spelaion-core --test search --test firestore --test couchdb --test surrealdb
       # The app's own unit tests: its library says `test = false` because the test executable of
       # a Tauri crate does not start on Windows, so `--workspace` skips them. Here, on Linux, it
       # starts: named, they run.
