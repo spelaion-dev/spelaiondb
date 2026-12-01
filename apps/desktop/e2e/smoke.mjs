@@ -768,6 +768,7 @@ try {
     ["spelaiondb-plugin-hive", "Apache Hive, Apache Impala, Apache Kyuubi, Spark SQL (Thrift server)"],
     ["spelaiondb-plugin-jdbc", "H2 (through JDBC), HSQLDB (through JDBC)"],
     ["spelaiondb-plugin-firestore", "Firestore"],
+    ["spelaiondb-plugin-couchdb", "CouchDB"],
   ]) {
     const row = pluginList.locator(`[data-plugin="${plugin}"]`);
     await row.getByText(engines, { exact: true }).waitFor();
@@ -10545,6 +10546,101 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await firestorePanel.locator(".cm-content", { hasText: 'collection("smoke").limit(200)' }).waitFor();
   await firestorePanel.locator(".statusline", { hasText: "2 rows" }).waitFor();
   await shot("12a7-firestore");
+
+  step("CouchDB: a new connection, requests read by the core, a path refused, a guarded delete, documents and a view opened from the explorer (SDB-333)");
+  {
+    // testing/docker's CouchDB (started by name: `up -d --wait couchdb`), its smoke database
+    // dropped and filled as its administrator.
+    const server = "http://127.0.0.1:15984";
+    const admin = { authorization: `Basic ${Buffer.from("spelaion:spelaion").toString("base64")}`, "content-type": "application/json" };
+    const dropped = await fetch(`${server}/smoke`, { method: "DELETE", headers: admin });
+    assert.ok(dropped.ok || dropped.status === 404, `CouchDB answers on ${server}: start it with up -d --wait couchdb`);
+    assert.ok((await fetch(`${server}/smoke`, { method: "PUT", headers: admin })).ok, "the smoke database is created");
+    const docs = [
+      { _id: "alice", name: "Alice", age: 30 },
+      { _id: "bob", name: "Bob", age: 15 },
+      { _id: "_design/reports", views: { by_age: { map: "function (doc) { if (doc.age) emit(doc.age, doc.name); }" } } },
+    ];
+    const written = await fetch(`${server}/smoke/_bulk_docs`, { method: "POST", headers: admin, body: JSON.stringify({ docs }) });
+    assert.ok(written.ok, `CouchDB took the documents: ${written.status}`);
+  }
+  await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+  wizard = page.locator(".modal.wizard");
+  await wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^CouchDB$/ }) }).click();
+  await wizard.getByLabel("Name", { exact: true }).fill("CouchDB (Docker)");
+  await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+  await wizard.getByLabel("Port", { exact: true }).fill("15984");
+  await wizard.getByLabel("Database", { exact: true }).fill("smoke");
+  await wizard.getByText(/^Reached through its HTTP API \(5984\)/).waitFor();
+  await wizard.getByLabel("User", { exact: true }).fill("spelaion");
+  await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+  await wizard.getByLabel("Password", { exact: true }).fill("spelaion");
+  await wizard.getByRole("tab", { name: "Options" }).click();
+  await wizard.getByText(/^Read-only mode and agents are not available for this engine yet/).waitFor();
+  await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.locator(".test-result", { hasText: /Connected · CouchDB 3\./ }).waitFor();
+  await shot("12a7-couchdb-form");
+  await wizard.getByRole("button", { name: "Save", exact: true }).click();
+  await wizard.waitFor({ state: "detached" });
+  {
+    const file = readFileSync(join(userDir, "connections", "couchdb-docker.toml"), "utf8");
+    assert.match(file, /engine = "couchdb"/);
+    assert.doesNotMatch(file, /password = "|read_only|\[session\]/);
+  }
+  // The core splits the script at each method and sends the request it read: the JSON body
+  // whole, its braces and strings kept.
+  panel = await newQuery("CouchDB (Docker)", [
+    "# documents of adults",
+    "GET /smoke/alice",
+    "",
+    "POST /smoke/_find",
+    '{"selector": {"age": {"$gte": 18}}, "fields": ["_id", "name", "age"]}',
+  ].join("\n"));
+  await run(panel);
+  await page.getByRole("dialog").getByText("Password for CouchDB (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  const couchdbGrid = panel.getByRole("grid");
+  await couchdbGrid.focus();
+  await couchdbGrid.getByRole("gridcell", { name: /^Row 1, _id \(.*\): alice$/ }).waitFor();
+  // A path that could leave the server is refused where it is, and never sent.
+  await replaceQuery(panel, "GET /smoke/../_node/_local/_config");
+  await run(panel);
+  await panel.getByText(/expected a plain path from \/ on this connection's server/).first().waitFor();
+  // The guard reads CouchDB's own routes: deleting a database is asked about first. Cancel has
+  // the focus, so Enter leaves the database where it is.
+  await replaceQuery(panel, "DELETE /smoke");
+  await run(panel);
+  risk = page.getByRole("dialog", { name: "Run these statements?" });
+  assert.equal(await risk.locator(".risk-list pre").innerText(), "DELETE /smoke");
+  await page.keyboard.press("Enter");
+  await risk.waitFor({ state: "detached" });
+  // The connection's database is the one schema: `_all_docs` opens with a Mango query, a view
+  // with a bounded read.
+  await page.locator('.connection-row:has-text("CouchDB (Docker)") .twisty').click();
+  await page.getByRole("dialog").getByText("Password for CouchDB (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const couchdbSchema = page.getByRole("button", { name: "Expand or collapse schema smoke", exact: true });
+  if ((await couchdbSchema.getAttribute("aria-expanded")) !== "true") await couchdbSchema.click();
+  const couchdbCollections = couchdbSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Collections", exact: true });
+  if ((await couchdbCollections.getAttribute("aria-expanded")) !== "true") await couchdbCollections.click();
+  const tabsBeforeAllDocs = await page.getByRole("tab").count();
+  await couchdbSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^_all_docs/ }).dblclick();
+  await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeAllDocs);
+  const allDocsPanel = page.locator(".tab-panel:not([hidden])");
+  await allDocsPanel.locator(".cm-content", { hasText: "POST /smoke/_find" }).waitFor();
+  // Mango leaves the design document out.
+  await allDocsPanel.locator(".statusline", { hasText: "2 rows" }).waitFor();
+  const tabsBeforeView = await page.getByRole("tab").count();
+  await couchdbSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^_design\/reports\/_view\/by_age/ }).dblclick();
+  await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeView);
+  const viewPanel = page.locator(".tab-panel:not([hidden])");
+  await viewPanel.locator(".cm-content", { hasText: "GET /smoke/_design/reports/_view/by_age?limit=200" }).waitFor();
+  await viewPanel.locator(".statusline", { hasText: "2 rows" }).waitFor();
+  await shot("12a7-couchdb");
 
   step("edit a connection: same file, comments of the form kept, location fixed");
   await (await connectionMenu("Docker PG (wizard)")).getByRole("menuitem", { name: "Edit…" }).click();

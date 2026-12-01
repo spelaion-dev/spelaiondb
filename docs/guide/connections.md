@@ -368,6 +368,59 @@ Opening a collection in the explorer shows its first 200 documents.
 
 Google's servers themselves have **not been tested**: the tests run against Google's emulator.
 
+## CouchDB
+
+A CouchDB connection reaches CouchDB 3 through its HTTP API (port 5984 by default), with TLS
+when the connection asks for it. The user and password log in with HTTP Basic; without a user,
+the server answers as it answers anyone. JWT and proxy authentication are not supported.
+
+**Database** is optional for a server administrator, whose explorer lists every database. Any
+other user names a database there: CouchDB lets only administrators list the server's
+databases, so the explorer shows just that one.
+
+**Requests** are written as CouchDB's documentation writes them: a method, a path from `/` and
+an optional JSON body on the lines below. A script holds several; each starts with a method at
+the start of a line, and `#` starts a comment line:
+
+```http
+# Open orders, newest first
+POST /orders/_find
+{"selector": {"status": "open"}, "sort": [{"created": "desc"}], "limit": 50}
+
+GET /orders/_design/reports/_view/by_customer?group=true
+```
+
+- The path is plain. `%` escapes, `..`, `//`, `#` and a host are refused before anything is
+  sent, so a document whose id needs escaping is read with `_find` or `_all_docs` instead.
+  Query parameters go after `?`, each once.
+- Before anything runs, the core asks before deleting a database, a design document or an index,
+  and before `_purge`. On a `prod`/`production` connection it also asks before any write, and
+  before what it does not classify: the server's configuration, nodes and sessions, `_users`,
+  `_replicator`, replications, a database's `_security`, and a design document's `_show`,
+  `_list`, `_update` and `_rewrite` functions.
+- A running request can be cancelled.
+
+**Results:**
+
+- A Mango query shows one row per document, `_id` and `_rev` first. When no index served the
+  query, CouchDB's warning comes as a notice.
+- A view, `_all_docs` and `_changes` show one row per element.
+- A document or any other answer shows as one row.
+- Columns are the fields of the first rows, as typed columns. Last comes a `…` column with
+  whatever did not fit.
+
+**The explorer** lists each database. In it are `_all_docs`, each design document (Mango indexes
+marked as such) and each design document's views. Opening `_all_docs` runs a Mango query and
+opening a view reads it, 200 rows at most; opening a design document shows it.
+
+**Not available:**
+
+- read-only mode and AI agents;
+- results streamed as they arrive (an answer is read whole, up to 64 MiB).
+
+Tested against CouchDB 3.5.3, the official image, directly and through SSH. TLS is tested in the
+plugin's repository.
+
 ## Importing from other clients
 
 **Import from DBeaver…** (in the same window) reads DBeaver's workspace, or a folder you

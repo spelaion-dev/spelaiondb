@@ -92,8 +92,7 @@ jobs:
       SPELAION_TEST_MEILISEARCH: 127.0.0.1:17700
       # Google's Firestore emulator (SDB-336), through its plugin, in the search phase.
       SPELAION_TEST_FIRESTORE: 127.0.0.1:18085
-      # CouchDB (SDB-333), in the search and document phase. Its tests are skipped until its
-      # plugin is pinned (they need SPELAION_DEV_PLUGIN_COUCHDB until then).
+      # CouchDB (SDB-333), through its pinned plugin, in the search and document phase.
       SPELAION_TEST_COUCHDB: 127.0.0.1:15984
       # Databend (SDB-351), through its pinned plugin.
       SPELAION_TEST_DATABEND: 127.0.0.1:18320

@@ -150,13 +150,14 @@
     `/` is browsed but not opened). Mango indexes are listed without views.
   - `Engine::Couchdb` (port 5984; `host` required, `user`, `password` and `database` optional,
     client certificates allowed). No read barrier, read-only mode, session setup or agents.
-  - The picker lists it as planned until its plugin is pinned. Its mark is Simple Icons'
-    `apachecouchdb`. Tests: `spelaion-core`'s `tests/couchdb.rs`, a binary of its own run in CI's
-    search and document phase with the bastions (`testing/docker`'s `couchdb`, `documents`
-    profile, 384 MB), with `SPELAION_TEST_COUCHDB=127.0.0.1:15984` and
-    `SPELAION_DEV_PLUGIN_COUCHDB` until it is pinned; the routes' unit tests in `http/couchdb.rs`;
-    `spelaion-config`'s `tests/couchdb.rs`. CouchDB locks a user out after a few failed logins:
-    no test logs the administrator in with a wrong password.
+  - Pinned in `plugins.toml` (0.1.0). Its form says that a user who is not an administrator
+    names a database (`fields.couchdbHint`); the editor's HTTP mode (`httpLanguage.ts`) suggests
+    the explorer's paths. Its mark is Simple Icons' `apachecouchdb`. Tests: `spelaion-core`'s
+    `tests/couchdb.rs`, a binary of its own run in CI's search and document phase with the
+    bastions (`testing/docker`'s `couchdb`, `documents` profile, 384 MB), with
+    `SPELAION_TEST_COUCHDB=127.0.0.1:15984`; the routes' unit tests in `http/couchdb.rs`;
+    `spelaion-config`'s `tests/couchdb.rs`; the Windows smoke's CouchDB step. CouchDB locks a
+    user out after a few failed logins: no test logs the administrator in with a wrong password.
 - **SurrealDB is a plugin whose SurrealQL is its own** (ADR-056, SDB-334): its driver lives in
   `spelaion-dev/spelaiondb-plugin-surrealdb` and talks to SurrealDB 4's HTTP API, one statement
   (or one whole transaction) per request (`POST /sql`, the body as it is). A connection's
