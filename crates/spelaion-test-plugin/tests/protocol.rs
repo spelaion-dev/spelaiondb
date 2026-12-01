@@ -1421,6 +1421,26 @@ async fn a_plugin_that_repeats_the_password_is_not_heard_saying_it() {
     );
 }
 
+#[tokio::test]
+async fn a_renewed_password_reaches_the_plugin_and_is_never_heard_either() {
+    // ADR-095: the core renews a short-lived credential on an open session.
+    const RENEWED: &str = "renewed-token-9f3a7c";
+    let plugin = Plugin::new(PROGRAM);
+    let connection = connect(&plugin).await;
+    within(connection.renew_password(Secret::new(RENEWED)))
+        .await
+        .expect("renewing");
+    let events = run(connection.as_ref(), "leak").await;
+    let all = format!("{events:?}");
+    assert!(!all.contains(RENEWED), "{all}");
+    assert!(!all.contains(PASSWORD), "{all}");
+    let Ok(ExecEvent::Notice(notice)) = &events[0] else {
+        panic!("{all}");
+    };
+    // The plugin uses the new one from then on, and it is taken out like the first.
+    assert_eq!(notice.message, format!("your password is {REDACTED}"));
+}
+
 // ------------------------------------------------------------------------ conformance
 
 /// The set every plugin runs against itself (ADR-042), run against this one.

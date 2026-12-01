@@ -280,6 +280,16 @@ pub trait Connection: Send + Sync {
         ))
     }
 
+    /// A new password for this open session, used for every request started from then on
+    /// (ADR-095): the core renews a short-lived credential (a Google token) before it expires.
+    /// A request already running keeps the password it started with. Engines whose login is
+    /// made once do not support it.
+    async fn renew_password(&self, _password: Secret) -> Result<()> {
+        Err(DriverError::Other(
+            "this engine's password cannot be renewed on an open session".into(),
+        ))
+    }
+
     /// Handle to cancel the running statement from another task.
     fn cancel_handle(&self) -> Arc<dyn CancelHandle>;
 
