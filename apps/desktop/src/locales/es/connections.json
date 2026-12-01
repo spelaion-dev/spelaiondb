@@ -177,7 +177,10 @@
     "otherDatabasesAll": "Todas las bases de datos del servidor",
     "otherDatabasesPlaceholder": "facturacion",
     "otherDatabasesHint": "Cada base de datos se abre en una sesión propia, con los ajustes de esta conexión: modo de solo lectura, tipo, enmascarado y ruta. Los agentes solo llegan a la base de datos propia de la conexión. Una base de datos que necesite otros ajustes necesita su propia conexión.",
-    "otherDatabasesPooler": "Una conexión a través de un pooler solo abre su propia base de datos: el pooler enruta según su propia lista de nombres."
+    "otherDatabasesPooler": "Una conexión a través de un pooler solo abre su propia base de datos: el pooler enruta según su propia lista de nombres.",
+    "otherDatabasesOwnSqlserver": "Solo {{database}} (una pestaña aún puede cambiar de base de datos con USE)",
+    "otherDatabasesOwnUnnamedSqlserver": "Solo su propia base de datos (una pestaña aún puede cambiar de base de datos con USE)",
+    "otherDatabasesHintSqlserver": "Con una lista, o con todas, el explorador muestra cada base de datos y una pestaña abre una sesión en la que elige, con los ajustes de esta conexión: modo de solo lectura, tipo, enmascarado y ruta. Los nombres no distinguen mayúsculas. Los agentes solo llegan a la base de datos propia de la conexión, y una sentencia aún puede nombrar otra base de datos, como permita el servidor. Una base de datos que necesite otros ajustes necesita su propia conexión."
   },
   "tls": {
     "disable": "Desactivado",

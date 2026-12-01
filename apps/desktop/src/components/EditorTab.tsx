@@ -57,6 +57,19 @@ function databaseSwitching(engine: string | undefined): boolean {
   return engine === "mysql" || engine === "mariadb" || engine === "sqlserver";
 }
 
+/** Engines whose connection may open other databases of its server, each in a session of its own
+ *  (ADR-074, ADR-094): whether it does is the core's answer (`connectionDatabases`). */
+function opensOtherDatabases(engine: string | undefined): boolean {
+  return engine === "postgres" || engine === "sqlserver";
+}
+
+/** The databases a tab can open a session on, as the core lists them once it connects (its
+ *  connection's own first): still being asked, none to choose from, or several. */
+type TabDatabases =
+  | { kind: "asking" }
+  | { kind: "none" }
+  | { kind: "several"; databases: ExplorerDatabaseItem[] };
+
 /** No pending edits, as the core answers for a page it never edited. */
 function emptyPending(): PendingEdits {
   return { cells: [], deleted: [], inserts: [], updatedRows: 0, canUndo: false, canRedo: false, changed: 0, clipped: 0 };
@@ -146,9 +159,14 @@ export function EditorTab({ tab }: { tab: Tab }) {
   const [database, setDatabase] = useState<string | null>(null);
   const [databaseBusy, setDatabaseBusy] = useState(false);
   const [databaseError, setDatabaseError] = useState(false);
-  /** A PostgreSQL connection that opens several databases (ADR-074, SDB-505): the databases the
-   *  tab can be on, as the core lists them (its connection's own first); null without a choice. */
-  const [tabDatabases, setTabDatabases] = useState<ExplorerDatabaseItem[] | null>(null);
+  /** A PostgreSQL or SQL Server connection that opens several databases (ADR-074, SDB-505,
+   *  ADR-094): the databases the tab can be on. While it is asked, a SQL Server tab offers no
+   *  `USE` picker, which such a connection never uses. */
+  const [tabDatabaseChoice, setTabDatabases] = useState<TabDatabases>({ kind: "asking" });
+  const tabDatabases = tabDatabaseChoice.kind === "several" ? tabDatabaseChoice.databases : null;
+  /** The `USE` picker: on MySQL and MariaDB, and on a SQL Server connection that opens only its own
+   *  database (ADR-094 point 2). */
+  const usePicker = supportsDatabase && tabDatabaseChoice.kind === "none";
   const [tabDatabaseBusy, setTabDatabaseBusy] = useState(false);
   const [databaseRefresh, setDatabaseRefresh] = useState(0);
   const databaseBusyRef = useRef(false);
@@ -1071,26 +1089,35 @@ export function EditorTab({ tab }: { tab: Tab }) {
     }
   }
 
-  // Which databases a PostgreSQL tab can be on is the core's answer, read once it connects.
+  // Which databases a PostgreSQL or SQL Server tab can be on is the core's answer, read once it
+  // connects.
   useEffect(() => {
-    if (tab.table || tabStatus !== "connected" || connection?.engine !== "postgres") {
-      setTabDatabases(null);
+    if (tab.table || tabStatus !== "connected" || !opensOtherDatabases(connection?.engine)) {
+      setTabDatabases({ kind: "none" });
       return;
     }
     let cancelled = false;
+    setTabDatabases((current) => current.kind === "several" ? current : { kind: "asking" });
     void call(commands.connectionDatabases(tab.id))
-      .then((listed) => { if (!cancelled) setTabDatabases(listed.kind === "several" ? listed.databases : null); })
-      .catch(() => { if (!cancelled) setTabDatabases(null); });
+      .then((listed) => { if (!cancelled) setTabDatabases(listed.kind === "several" ? { kind: "several", databases: listed.databases } : { kind: "none" }); })
+      .catch(() => { if (!cancelled) setTabDatabases({ kind: "none" }); });
     return () => { cancelled = true; };
   }, [tab.id, tab.table, tabStatus, connection?.engine, tab.database]);
 
-  /** Another database for a PostgreSQL tab (ADR-074 point 4): a disconnect and a connect, never
-   *  a switch. Refused while a script runs (the core refuses too), asked about like any disconnect
-   *  while a transaction is open (ADR-031); nothing is run again, and the rows on screen, read by
-   *  the old session, stop being editable (ADR-061). The old session stays if the new one fails. */
+  /** The database the tab's picker shows: on SQL Server the one its session is in (a `USE` typed in
+   *  the editor moves it, ADR-094 point 4), on PostgreSQL the one it connected to. */
+  const tabDatabaseShown = connection?.engine === "sqlserver" && database !== null
+    ? database
+    : tab.database ?? tabDatabases?.find((d) => d.own)?.name ?? "";
+
+  /** Another database for a PostgreSQL or SQL Server tab (ADR-074 point 4, ADR-094 point 4): a
+   *  disconnect and a connect, never a switch (on SQL Server never a `USE`). Refused while a
+   *  script runs (the core refuses too), asked about like any disconnect while a transaction is
+   *  open (ADR-031); nothing is run again, and the rows on screen, read by the old session, stop
+   *  being editable (ADR-061). The old session stays if the new one fails. */
   async function changeTabDatabase(next: string) {
     const own = tabDatabases?.find((d) => d.own)?.name ?? null;
-    if (!next || next === (tab.database ?? own) || running || tabDatabaseBusy) return;
+    if (!next || next === tabDatabaseShown || running || tabDatabaseBusy) return;
     if (pendingCount > 0 || saving.now() || queryPageBusy.current) { setNotice({ text: t("edit.applyFirst"), error: true }); return; }
     if (!(await confirmOpenTransactions([tab.id], "disconnect"))) return;
     // The old session stays if the new one fails: the tab is still connected to it.
@@ -1145,7 +1172,7 @@ export function EditorTab({ tab }: { tab: Tab }) {
   }, [tab.id]);
   useEffect(() => {
     if (!schemaRequest) return;
-    if (supportsDatabase) {
+    if (usePicker) {
       void changeDatabase(schemaRequest.schema);
       return;
     }
@@ -1882,7 +1909,7 @@ export function EditorTab({ tab }: { tab: Tab }) {
             </option>
           ))}
         </select>
-        {supportsDatabase && (tabStatus === "connected" ? (
+        {usePicker && (tabStatus === "connected" ? (
           <><select aria-label={t("database")} title={t("database")} value={database ?? ""} onChange={(e) => void changeDatabase(e.target.value)} disabled={running || databaseBusy || databaseError || historySaving || workspaceChanging || activeResult?.paging?.loading}>
             <option value="" disabled>{databaseBusy ? t("loadingDatabases") : databaseError ? t("databaseLoadFailed") : t("noDatabase")}</option>
             {database && !databases.includes(database) && <option value={database}>{database}</option>}
@@ -1896,10 +1923,15 @@ export function EditorTab({ tab }: { tab: Tab }) {
             aria-label={t("database")}
             title={t("databasePostgresHint")}
             name="tab-database"
-            value={tab.database ?? tabDatabases.find((d) => d.own)?.name ?? ""}
+            value={tabDatabaseShown}
             onChange={(e) => void changeTabDatabase(e.target.value)}
             disabled={running || tabDatabaseBusy || historySaving || workspaceChanging || activeResult?.paging?.loading}
           >
+            {/* A database a `USE` moved the SQL Server session to, which the connection does not
+                open: shown as where the session is, never offered (ADR-094 point 4). */}
+            {tabDatabaseShown && !tabDatabases.some((d) => d.name === tabDatabaseShown) && (
+              <option value={tabDatabaseShown} disabled>{tabDatabaseShown}</option>
+            )}
             {/* A database with a connection of its own opens only there (ADR-074 point 3). */}
             {tabDatabases.filter((d) => !d.ownedBy).map((d) => (
               <option key={d.name} value={d.name}>{d.own ? t("databaseOwn", { name: d.name }) : d.name}</option>

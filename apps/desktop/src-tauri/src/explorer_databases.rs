@@ -1,5 +1,5 @@
-//! The explorer's database level for a PostgreSQL connection that opens several (ADR-074,
-//! SDB-504). Which databases there are, which one has a connection of its own and why the list
+//! The explorer's database level for a PostgreSQL or SQL Server connection that opens several
+//! (ADR-074, SDB-504, ADR-094). Which databases there are, which one has a connection of its own and why the list
 //! could not be read are the core's answers (`spelaion_core::connection_databases`,
 //! `database_owner`); opening one is the core's `open_other_database`, with its refusals. This
 //! file only passes them on and keeps the session it opens, as every session is kept.
@@ -150,8 +150,9 @@ pub async fn connection_databases(
     })
 }
 
-/// Moves the editor tab `session` to `database` of its connection (ADR-074 point 4, SDB-505):
-/// on PostgreSQL a session never changes database, so this is a new session on that database,
+/// Moves the editor tab `session` to `database` of its connection (ADR-074 point 4, SDB-505,
+/// ADR-094 point 4): a session the core opened never changes database (on SQL Server never with
+/// `USE`), so this is a new session on that database,
 /// opened through the core (`open_other_database`, with its refusals) with the password typed
 /// for the tab, which then takes the tab's place; the old one is closed (its transaction, which
 /// the page asked about, rolls back). Refused while a run goes on. Nothing the user ran is run
