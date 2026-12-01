@@ -177,7 +177,10 @@
     "otherDatabasesAll": "Every database of the server",
     "otherDatabasesPlaceholder": "billing",
     "otherDatabasesHint": "Each database opens in a session of its own, with this connection's settings: read-only mode, type, masking and route. Agents only ever reach the connection's own database. A database that needs other settings needs a connection of its own.",
-    "otherDatabasesPooler": "A connection through a pooler opens only its own database: a pooler routes by its own list of names."
+    "otherDatabasesPooler": "A connection through a pooler opens only its own database: a pooler routes by its own list of names.",
+    "otherDatabasesOwnSqlserver": "Only {{database}} (a tab can still change database with USE)",
+    "otherDatabasesOwnUnnamedSqlserver": "Only its own database (a tab can still change database with USE)",
+    "otherDatabasesHintSqlserver": "With a list, or all of them, the explorer shows each database and a tab opens a session on the one it chooses, with this connection's settings: read-only mode, type, masking and route. Names ignore case. Agents only ever reach the connection's own database, and a statement can still name another database, as the server allows. A database that needs other settings needs a connection of its own."
   },
   "tls": {
     "disable": "Disabled",

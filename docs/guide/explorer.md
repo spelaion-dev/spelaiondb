@@ -9,10 +9,12 @@ folders by type: **Tables** (partitioned ones marked P), **Foreign tables**, **V
 (MySQL) and **Synonyms** (SQL Server); only the folders with something in them appear. After
 the schemas come **Roles**, **Users**, **Logins**, **Tablespaces** and **Extensions**, as
 the engine has them (MySQL's accounts only for users that may read `mysql.user`).
-A PostgreSQL connection that opens other databases of its server (its file names them in
-`databases`, or sets `all_databases`; see [Connections](connections.md)) has a level more:
-under it, its databases, its own first, each with its schemas and its **Extensions**.
-**Roles** and **Tablespaces** belong to the server and stay under the connection. Another
+A PostgreSQL or SQL Server connection that opens other databases of its server (its file
+names them in `databases`, or sets `all_databases`; see [Connections](connections.md)) has a
+level more: under it, its databases, its own first, each with its schemas and what belongs to
+that database: PostgreSQL's **Extensions**, SQL Server's **Users** and **Roles**. PostgreSQL's
+**Roles** and **Tablespaces**, and SQL Server's **Logins**, belong to the server and stay under
+the connection. Another
 database connects only when its row is first expanded, in a session of its own with the
 connection's settings, and its row's menu has **New query** (a tab on that database),
 **Back up…** and **Restore…** (of that database, through the connection's route, and refused

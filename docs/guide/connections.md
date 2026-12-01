@@ -78,6 +78,20 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   of their body. Read-only mode and AI agents read in a read-only transaction, which writes no
   row; a sequence (generator) can still move on through a function called from a `SELECT`,
   because sequences are outside transactions.
+- **Other databases of the server (PostgreSQL and SQL Server):** the **Databases** choice
+  says what the connection opens besides its own database: nothing (**Only** its database),
+  **These databases too** (one name per line; PostgreSQL's names are case-sensitive, SQL
+  Server's are not), or **Every database of the server**. Each database opens in a session of
+  its own with this connection's settings (read-only mode, type, masking, route), logged into
+  that database, and the explorer and a tab's database selector show them (see
+  [Explorer](explorer.md) and [Running SQL](editor.md)). AI agents only ever reach the
+  connection's own database. On SQL Server, **Only** its database keeps what a SQL Server
+  connection always did: a tab's selector lists every database and changes with `USE`; a file
+  that already listed databases shows the same ones, now also in the explorer. A SQL Server
+  connection with a list never moves a session with `USE` itself, and a session setup that does
+  fails the session. Babelfish keeps its own database. A statement can still name another
+  database (`other.dbo.t`) or `USE` it, as the server allows: the list is what SpelaionDB opens,
+  not a permission.
 - **Kubernetes:** a connection can go through **Kubernetes** instead of an SSH tunnel, in
   its own tab of the form: pick a context of your kubeconfig, a namespace, the resource type
   (service, pod or deployment), its name and its port, every list read from `kubectl` as you

@@ -398,13 +398,17 @@ const CLOUD_TOKENS: CloudToken[] = ["awsRds", "azureAd", "googleCloudSql"];
 const PASSWORDLESS_ENGINES = ["postgres", "mysql", "mariadb"];
 type FormTab = "main" | "ssl" | "ssh" | "kubernetes" | "session" | "options";
 
-/** Which other databases of its server a PostgreSQL connection opens (ADR-074). */
+/** Which other databases of its server a PostgreSQL or SQL Server connection opens (ADR-074,
+ *  ADR-094). */
 type OtherDatabasesChoice = "own" | "named" | "all";
 const OTHER_DATABASES: OtherDatabasesChoice[] = ["own", "named", "all"];
 
-function otherDatabasesLabel(choice: OtherDatabasesChoice, database: string, t: (key: string, options?: Record<string, string>) => string): string {
+function otherDatabasesLabel(choice: OtherDatabasesChoice, database: string, sqlserver: boolean, t: (key: string, options?: Record<string, string>) => string): string {
   switch (choice) {
-    case "own": return database.trim() ? t("fields.otherDatabasesOwn", { database: database.trim() }) : t("fields.otherDatabasesOwnUnnamed");
+    // On SQL Server "its own only" keeps the tab's picker over every database (ADR-094 point 2).
+    case "own":
+      if (sqlserver) return database.trim() ? t("fields.otherDatabasesOwnSqlserver", { database: database.trim() }) : t("fields.otherDatabasesOwnUnnamedSqlserver");
+      return database.trim() ? t("fields.otherDatabasesOwn", { database: database.trim() }) : t("fields.otherDatabasesOwnUnnamed");
     case "named": return t("fields.otherDatabasesNamed");
     case "all": return t("fields.otherDatabasesAll");
     default: { const never: never = choice; return never; }
@@ -675,11 +679,14 @@ function ConnectionForm(props: {
   const pooler = engine.id === "postgres";
   const transactionPooled = pooler && draft.pooler === "transaction";
   const cleartext = engine.id === "mysql" || engine.id === "mariadb";
-  const choosesDatabases = cleartext || engine.id === "sqlserver";
-  // ADR-074: a PostgreSQL connection opens only its own database, the ones it names, or all
-  // of its server's; never behind a pooler (the core refuses it). Picked here, the choice wins
-  // over what the draft implies, so "these databases" holds while its list is still empty.
-  const opensDatabases = engine.id === "postgres";
+  // MySQL's and MariaDB's list only narrows what is shown; SQL Server's also says what opens.
+  const choosesDatabases = cleartext;
+  // ADR-074, ADR-094: a PostgreSQL or SQL Server connection opens only its own database, the ones
+  // it names, or all of its server's; never behind a pooler (the core refuses it). Picked here,
+  // the choice wins over what the draft implies, so "these databases" holds while its list is
+  // still empty.
+  const sqlserverDatabases = engine.id === "sqlserver";
+  const opensDatabases = engine.id === "postgres" || sqlserverDatabases;
   const [databaseChoice, setDatabaseChoice] = useState<OtherDatabasesChoice | null>(null);
   const otherDatabases: OtherDatabasesChoice = databaseChoice ?? (draft.allDatabases ? "all" : draft.databases.some((name) => name.trim()) ? "named" : "own");
   // A hint only: the core checks when it opens (a certificate checked, or a profile with SSH
@@ -1153,7 +1160,7 @@ function ConnectionForm(props: {
                             update({ allDatabases: choice === "all" });
                           }}
                         />
-                        {otherDatabasesLabel(choice, draft.database, t)}
+                        {otherDatabasesLabel(choice, draft.database, sqlserverDatabases, t)}
                       </label>
                     ))}
                   </div>
@@ -1170,7 +1177,7 @@ function ConnectionForm(props: {
                       />
                     </Field>
                   )}
-                  <p className="muted small">{t(draft.pooler !== null ? "fields.otherDatabasesPooler" : "fields.otherDatabasesHint")}</p>
+                  <p className="muted small">{t(draft.pooler !== null ? "fields.otherDatabasesPooler" : sqlserverDatabases ? "fields.otherDatabasesHintSqlserver" : "fields.otherDatabasesHint")}</p>
                 </fieldset>
               )}
               {choosesDatabases && (

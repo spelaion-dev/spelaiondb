@@ -1216,6 +1216,68 @@ function serverFolder(kind: ServerObjectKindItem): (typeof SERVER_FOLDERS)[numbe
   }
 }
 
+/** Whether an object outside every schema belongs to one database, and so hangs under it when
+ *  the connection opens several (ADR-074 point 11, ADR-094 point 9): PostgreSQL's extensions,
+ *  and SQL Server's users and database roles. Logins, PostgreSQL's roles and tablespaces are the
+ *  server's: they stay under the connection, read from its own database's session. */
+function belongsToDatabase(engine: string, kind: ServerObjectKindItem): boolean {
+  switch (kind) {
+    case "extension":
+      return true;
+    case "user":
+    case "role":
+      return engine === "sqlserver";
+    case "login":
+    case "tablespace":
+    case "cluster":
+    case "cluster_replica":
+      return false;
+  }
+}
+
+/** The kind of object a server folder holds. */
+function folderKind(folder: (typeof SERVER_FOLDERS)[number]): ServerObjectKindItem {
+  switch (folder) {
+    case "roles":
+      return "role";
+    case "users":
+      return "user";
+    case "logins":
+      return "login";
+    case "tablespaces":
+      return "tablespace";
+    case "extensions":
+      return "extension";
+    case "clusters":
+      return "cluster";
+    case "clusterReplicas":
+      return "cluster_replica";
+  }
+}
+
+/** A database's objects outside its schemas, read from its own session, as plain rows in their
+ *  folders: an account's actions run on the connection's own session, so they stay there. */
+function DatabaseObjectFolders({ objects, filter }: { objects: ServerObjectItem[]; filter: string }) {
+  const { t } = useTranslation("shell");
+  return (
+    <>
+      {SERVER_FOLDERS.map((folder) => {
+        const items = objects.filter((o) => serverFolder(o.kind) === folder);
+        return items.length > 0 && (
+          <Folder key={folder} label={t(`folders.${folder}`)} count={items.length} forceOpen={filter !== ""}>
+            {items.map((o) => (
+              <div key={`${o.kind}:${o.name}`} className="row leaf-row" title={o.detail ?? ""}>
+                <span className="label">{o.name}</span>
+                {o.detail && <span className="muted small">{o.detail}</span>}
+              </div>
+            ))}
+          </Folder>
+        );
+      })}
+    </>
+  );
+}
+
 /** The kind of account a server folder holds (ADR-048), or none. */
 function folderAccountKind(folder: (typeof SERVER_FOLDERS)[number]): PrincipalKindItem | null {
   switch (folder) {
@@ -2191,10 +2253,44 @@ function ConnectionNode({
       onFilterName={filterName}
     />
   ));
-  // A connection that opens several databases (ADR-074, SDB-504): under it, its databases,
-  // each with its schemas and its extensions; roles and tablespaces, which are the server's,
-  // stay under the connection, read from its own database's session.
+  // A connection that opens several databases (ADR-074, SDB-504, ADR-094): under it, its
+  // databases, each with its schemas and what belongs to it (`belongsToDatabase`); what is the
+  // server's stays under the connection, read from its own database's session.
   const byDatabase = databases !== null && databases.kind !== "own";
+  const inDatabase = (folder: (typeof SERVER_FOLDERS)[number]) => belongsToDatabase(connection.engine, folderKind(folder));
+  /** The folders of `objects` outside every schema that `shown` keeps, with an account's actions
+   *  on this session. */
+  const serverFolderNodes = (shown: (folder: (typeof SERVER_FOLDERS)[number]) => boolean) => SERVER_FOLDERS.filter(shown).map((folder) => {
+    const items = shownServerObjects.filter((o) => serverFolder(o.kind) === folder);
+    const kind = folderAccountKind(folder);
+    // A folder of accounts the engine can create shows even empty (the session may
+    // read none), unless the quick filter is looking for something else.
+    const creatable = kind !== null && (principalActions?.create ?? []).includes(kind);
+    return (
+      (items.length > 0 || (creatable && inner === "")) && (
+        <Folder
+          key={folder}
+          label={t(`folders.${folder}`)}
+          count={items.length}
+          forceOpen={inner !== ""}
+          create={creatable && kind ? { label: t(`accounts.newMenu.${kind}`), run: () => setAccount({ action: "create", kind }) } : undefined}
+        >
+          {items.map((o) =>
+            kind ? (
+              <AccountRow key={`${o.kind}:${o.name}`} object={o} kind={kind} actions={principalActions} onAct={setAccount} />
+            ) : o.hasDefinition ? (
+              <ServerObjectRow key={`${o.kind}:${o.name}`} identity={key} session={session} object={o} />
+            ) : (
+              <div key={`${o.kind}:${o.name}`} className="row leaf-row" title={o.detail ?? ""}>
+                <span className="label">{o.name}</span>
+                {o.detail && <span className="muted small">{o.detail}</span>}
+              </div>
+            ),
+          )}
+        </Folder>
+      )
+    );
+  });
   const databaseNodes = databases !== null && databases.kind !== "own" && databases.databases.map((database) => (
     <DatabaseNode
       key={database.name}
@@ -2203,7 +2299,7 @@ function ConnectionNode({
       ownSession={session}
       database={database}
       ownSchemaNodes={database.own ? schemaNodes : null}
-      ownExtensions={database.own ? shownServerObjects.filter((o) => o.kind === "extension") : []}
+      ownObjectNodes={database.own ? serverFolderNodes(inDatabase) : null}
       generation={generation}
       onRefreshAll={() => void refreshAll()}
       filter={inner}
@@ -2373,37 +2469,7 @@ function ConnectionNode({
           {databases?.kind === "ownOnly" && <div className="muted small row-note">{t("databases.ownOnly", { reason: databases.reason })}</div>}
           {byDatabase && !foldersFirst && databaseNodes}
           {!byDatabase && !foldersFirst && schemaNodes}
-          {schemas && SERVER_FOLDERS.filter((folder) => !byDatabase || folder !== "extensions").map((folder) => {
-            const items = shownServerObjects.filter((o) => serverFolder(o.kind) === folder);
-            const kind = folderAccountKind(folder);
-            // A folder of accounts the engine can create shows even empty (the session may
-            // read none), unless the quick filter is looking for something else.
-            const creatable = kind !== null && (principalActions?.create ?? []).includes(kind);
-            return (
-              (items.length > 0 || (creatable && inner === "")) && (
-                <Folder
-                  key={folder}
-                  label={t(`folders.${folder}`)}
-                  count={items.length}
-                  forceOpen={inner !== ""}
-                  create={creatable && kind ? { label: t(`accounts.newMenu.${kind}`), run: () => setAccount({ action: "create", kind }) } : undefined}
-                >
-                  {items.map((o) =>
-                    kind ? (
-                      <AccountRow key={`${o.kind}:${o.name}`} object={o} kind={kind} actions={principalActions} onAct={setAccount} />
-                    ) : o.hasDefinition ? (
-                      <ServerObjectRow key={`${o.kind}:${o.name}`} identity={key} session={session} object={o} />
-                    ) : (
-                      <div key={`${o.kind}:${o.name}`} className="row leaf-row" title={o.detail ?? ""}>
-                        <span className="label">{o.name}</span>
-                        {o.detail && <span className="muted small">{o.detail}</span>}
-                      </div>
-                    ),
-                  )}
-                </Folder>
-              )
-            );
-          })}
+          {schemas && serverFolderNodes((folder) => !byDatabase || !inDatabase(folder))}
           {byDatabase && foldersFirst && databaseNodes}
           {!byDatabase && foldersFirst && schemaNodes}
         </div>
@@ -2442,8 +2508,9 @@ function ConnectionNode({
 }
 
 /**
- * One database of a PostgreSQL connection that opens several (ADR-074, SDB-504): its schemas,
- * with their folders (ADR-024), and its extensions, which belong to a database.
+ * One database of a PostgreSQL or SQL Server connection that opens several (ADR-074, SDB-504,
+ * ADR-094): its schemas, with their folders (ADR-024), and what belongs to a database
+ * (`belongsToDatabase`: PostgreSQL's extensions, SQL Server's users and roles).
  * - Its own database shows what the connection's session read.
  * - Another opens a session of its own when its row is first expanded, never before, through
  *   the core's `open_other_database` (`connectDatabase`), which refuses what ADR-074 refuses. It
@@ -2459,7 +2526,7 @@ function DatabaseNode({
   ownSession,
   database,
   ownSchemaNodes,
-  ownExtensions,
+  ownObjectNodes,
   generation,
   onRefreshAll,
   filter,
@@ -2475,7 +2542,9 @@ function DatabaseNode({
   database: ExplorerDatabaseItem;
   /** Its own database's schemas, as the connection's node read them; null for another. */
   ownSchemaNodes: ReactNode;
-  ownExtensions: ServerObjectItem[];
+  /** Its own database's objects outside every schema, as the connection's node shows them (with
+   *  their accounts' actions); null for another. */
+  ownObjectNodes: ReactNode;
   generation: number;
   onRefreshAll(): void;
   /** The quick filter's text ("" when nothing is filtered here). */
@@ -2492,7 +2561,7 @@ function DatabaseNode({
   // Its own database opens with the connection, as its schemas always did.
   const [open, setOpen] = useState(own);
   const [schemas, setSchemas] = useState<SchemaItem[] | null>(null);
-  const [extensions, setExtensions] = useState<ServerObjectItem[]>([]);
+  const [objects, setObjects] = useState<ServerObjectItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useContextMenu();
@@ -2505,7 +2574,7 @@ function DatabaseNode({
       call(commands.listServerObjects(session)).catch((): ServerObjectItem[] => []),
     ]);
     setSchemas(all);
-    setExtensions(server.filter((o) => o.kind === "extension"));
+    setObjects(server.filter((o) => belongsToDatabase(connection.engine, o.kind)));
   }
 
   /** Expands the row, opening the database's session the first time. */
@@ -2531,7 +2600,7 @@ function DatabaseNode({
   function disconnect() {
     void call(commands.disconnect(session)).catch(() => undefined);
     setSchemas(null);
-    setExtensions([]);
+    setObjects([]);
     setOpen(false);
   }
 
@@ -2566,7 +2635,7 @@ function DatabaseNode({
       const detail = (event as CustomEvent<ExplorerSessionClosed>).detail;
       if (!sameConnection(detail.connection, identity) || databaseOf(detail.connection) !== database.name) return;
       setSchemas(null);
-      setExtensions([]);
+      setObjects([]);
       setOpen(false);
       setError(detail.idleSeconds != null ? t("idleClosed", { minutes: Math.max(1, Math.round(detail.idleSeconds / 60)) }) : null);
     };
@@ -2575,7 +2644,7 @@ function DatabaseNode({
   }, [own, connectionTag(identity), database.name, t]);
 
   const owner = database.ownedBy;
-  const shownExtensions = sort((own ? ownExtensions : extensions).filter((o) => (showSystem || !o.system) && matchesFilter(o.name, filter)), (o) => o.name);
+  const shownObjects = sort(objects.filter((o) => (showSystem || !o.system) && matchesFilter(o.name, filter)), (o) => o.name);
   const schemaNodes = own
     ? ownSchemaNodes
     : schemas && sort(schemas.filter((s) => showSystem || !s.system), (s) => s.name).map((s) => (
@@ -2665,16 +2734,7 @@ function DatabaseNode({
         <div className="children">
           {busy && <div className="muted small">{t("connecting")}</div>}
           {error && <div className="error small" role="alert">{error}</div>}
-          {shownExtensions.length > 0 && (
-            <Folder label={t("folders.extensions")} count={shownExtensions.length} forceOpen={filter !== ""}>
-              {shownExtensions.map((o) => (
-                <div key={`${o.kind}:${o.name}`} className="row leaf-row" title={o.detail ?? ""}>
-                  <span className="label">{o.name}</span>
-                  {o.detail && <span className="muted small">{o.detail}</span>}
-                </div>
-              ))}
-            </Folder>
-          )}
+          {own ? ownObjectNodes : <DatabaseObjectFolders objects={shownObjects} filter={filter} />}
           {schemaNodes}
         </div>
       )}

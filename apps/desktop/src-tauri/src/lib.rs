@@ -2581,7 +2581,10 @@ async fn connect_from_session(
     let open = open_connection(resolved, &state.engines(), options, state.results.clone())
         .await
         .map_err(|e| e.to_string())?;
-    if let Some(database) = database
+    // A connection that opens its databases as sessions never moves one with `USE` (ADR-094
+    // point 4): the tab opens on the connection's own database, as a PostgreSQL one does.
+    if let Some(database) =
+        database.filter(|_| !spelaion_core::opens_databases_as_sessions(&open.resolved))
         && let Err(error) = open.session.connection().select_database(&database).await
     {
         open.close().await;
@@ -5591,6 +5594,10 @@ async fn select_database(
     state: State<'_, AppState>,
 ) -> CmdResult<()> {
     let open = state.session(&session).await?;
+    // ADR-094 point 4: such a connection's picker opens a session (`change_tab_database`).
+    if spelaion_core::opens_databases_as_sessions(&open.resolved) {
+        return Err(spelaion_core::OPENS_DATABASES_AS_SESSIONS.into());
+    }
     open.session
         .connection()
         .select_database(&database)

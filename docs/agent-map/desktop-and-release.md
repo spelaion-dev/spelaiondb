@@ -222,10 +222,14 @@
   shows the old value and saves it back. The side panel is left out: each window's layout.
   Session
   keys come from `store.ts` (tabs) and `explorerSession` (explorer), both with `sessionPrefix()`:
-  never write `meta:…` or `tab-${n}` by hand. A PostgreSQL connection that opens several
-  databases (ADR-074, SDB-504) has a database level in the explorer (`DatabaseNode` in
-  `Sidebar.tsx`), from `connection_databases` (`explorer_databases.rs`: the core's list and
-  each database's owner connection). Another database's nodes take `onDatabase(key, name)`
+  never write `meta:…` or `tab-${n}` by hand. A PostgreSQL or SQL Server connection that opens
+  several databases (ADR-074, SDB-504, ADR-094) has a database level in the explorer
+  (`DatabaseNode` in `Sidebar.tsx`), from `connection_databases` (`explorer_databases.rs`: the
+  core's list and each database's owner connection). What hangs under a database rather than
+  the connection is `belongsToDatabase` (PostgreSQL's extensions, SQL Server's users and
+  roles); the own database's take the connection's account actions (`ownObjectNodes`), another
+  database's are plain rows (`DatabaseObjectFolders`), since account actions run on the
+  connection's own session. Another database's nodes take `onDatabase(key, name)`
   (`connectionIdentity.ts`) as their identity, so `explorerSession` and `catalogKey` give that
   database its own session and catalog entries through `connectionTag`, while everything keyed
   by the connection (`sameConnection`, filters, commands) ignores it; a tab opened from them
@@ -238,6 +242,12 @@
   editor tab goes through `openTabSession` (`connect.ts`), which opens its connection then moves
   it to its database with `change_tab_database` (the core's `change_session_database`: refused
   mid-run, then `open_other_database`), or leaves it disconnected, never on another database.
+  `EditorTab`'s `TabDatabases` (`asking`, `none`, `several`) is the core's answer for PostgreSQL
+  and SQL Server tabs; the `USE` picker (`usePicker`) shows only on MySQL, MariaDB and a SQL
+  Server connection that answers `none`, so a SQL Server connection with other databases never
+  offers `USE`, and its session picker shows the database the session is in
+  (`tabDatabaseShown`, after a typed `USE`). The smoke's step "explorer: a SQL Server
+  connection's databases" covers it against `testing/docker`.
   Bookmarks and table filters carry the database (`BookmarkItem.database`, the filters'
   commands' `database`), empty in the store for the connection's own. What is opened from
   another database acts on it (SDB-506): `openBackup`'s `database` (the row's session, the

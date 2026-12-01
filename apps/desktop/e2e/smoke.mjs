@@ -9932,6 +9932,129 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.ok(await sqlServerMonitor.getByRole("button", { name: "End connection" }).isEnabled());
   await activities.getByRole("button", { name: "Connections", exact: true }).click();
 
+  step("explorer: a SQL Server connection's databases, each in a session of its own (ADR-094, SDB-554)");
+  {
+    // Two databases of the server, each with a row that says which one it is.
+    const sqlcmd = (sql) => execFileSync("docker", [
+      "compose", "-f", join(root, "testing/docker/compose.yaml"), "exec", "-T", "sqlserver",
+      "/opt/mssql-tools18/bin/sqlcmd", "-C", "-S", "localhost", "-U", "sa", "-P", "Spelaion-test-1",
+      "-b", "-h", "-1", "-W", "-Q", `SET NOCOUNT ON; ${sql}`,
+    ], { encoding: "utf8" }).trim();
+    for (const database of ["smoke_mssql_hr", "smoke_mssql_sales"]) {
+      sqlcmd(`IF DB_ID(N'${database}') IS NULL CREATE DATABASE [${database}]`);
+      sqlcmd(`USE [${database}]; IF OBJECT_ID(N'dbo.smoke_marker') IS NULL CREATE TABLE dbo.smoke_marker (name nvarchar(128)); DELETE FROM dbo.smoke_marker; INSERT INTO dbo.smoke_marker VALUES (N'${database}')`);
+    }
+    // Landing in master, as an RDS login does, and naming the two others in the form.
+    await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+    const wizard = page.locator(".modal.wizard");
+    await wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^SQL Server$/ }) }).click();
+    await wizard.getByLabel("Name", { exact: true }).fill("SQL Server databases");
+    await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+    await wizard.getByLabel("Port", { exact: true }).fill("11433");
+    await wizard.getByLabel("Database", { exact: true }).fill("master");
+    await wizard.getByLabel("User", { exact: true }).fill("sa");
+    await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+    const choices = wizard.getByRole("radiogroup", { name: "Databases" });
+    // Its own only keeps the picker's USE, and says so (ADR-094 point 2).
+    await choices.getByRole("radio", { name: "Only master (a tab can still change database with USE)" }).waitFor();
+    await choices.getByRole("radio", { name: "These databases too" }).check();
+    await wizard.locator('textarea[name="databases"]').fill("smoke_mssql_sales\nSMOKE_MSSQL_HR");
+    await shot("sdb-554-sqlserver-form");
+    await wizard.getByRole("tab", { name: "Options" }).click();
+    await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+    await wizard.getByRole("button", { name: "Save", exact: true }).click();
+    await wizard.waitFor({ state: "detached" });
+    assert.match(readFileSync(join(userDir, "connections", "sql-server-databases.toml"), "utf8"), /databases = \["smoke_mssql_sales", "SMOKE_MSSQL_HR"\]/);
+
+    const node = page.locator('.node:has(> .connection-row:has-text("SQL Server databases"))');
+    await node.locator(".connection-row .twisty").click();
+    await page.getByRole("dialog").getByText("Password for SQL Server databases").waitFor();
+    await page.getByLabel("Password", { exact: true }).fill("Spelaion-test-1");
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    // Its own database first, then the two it names (matched without regard to case), in the
+    // server's order; no other database of the server.
+    const databaseRow = (name) => node.locator(".database-row").filter({ has: page.locator(".label", { hasText: new RegExp(`^${name}$`) }) });
+    await databaseRow("master \\(its own\\)").waitFor();
+    await databaseRow("smoke_mssql_hr").waitFor();
+    await databaseRow("smoke_mssql_sales").waitFor();
+    assert.equal(await node.locator(".database-row").count(), 3);
+    assert.equal(await databaseRow("tempdb").count(), 0, "a database the file does not name is not listed");
+    // Logins are the server's: under the connection, not under a database.
+    await node.locator(".folder-row .label", { hasText: /^Logins$/ }).first().waitFor();
+    assert.equal(await node.locator(".database-node .folder-row .label", { hasText: /^Logins$/ }).count(), 0);
+
+    // Expanding another database opens exactly one more session, logged into it.
+    const sessionsOn = (database) => Number(sqlcmd(`SELECT count(*) FROM sys.dm_exec_sessions WHERE is_user_process = 1 AND database_id = DB_ID(N'${database}')`));
+    const before = sessionsOn("smoke_mssql_sales");
+    const sales = databaseRow("smoke_mssql_sales");
+    const salesNode = node.locator(".database-node").filter({
+      has: page.locator(".database-row").filter({ has: page.locator(".label", { hasText: /^smoke_mssql_sales$/ }) }),
+    });
+    await sales.locator(".twisty").click();
+    await salesNode.locator(".row .label", { hasText: /^dbo$/ }).first().waitFor();
+    assert.equal(sessionsOn("smoke_mssql_sales"), before + 1, "one session for the expanded database");
+    // Its users and roles belong to it: under its row.
+    await salesNode.locator(".row .label", { hasText: /^Users$/ }).first().waitFor();
+    await shot("sdb-554-sqlserver-databases");
+    await setTheme("dark", "dark");
+    await shot("sdb-554-sqlserver-databases-dark");
+    await setTheme("light", "light");
+
+    // A query opened from its row is on that database, with the session picker, never USE's.
+    await sales.click({ button: "right" });
+    await page.getByRole("menu", { name: "Database smoke_mssql_sales" }).getByRole("menuitem", { name: "New query", exact: true }).click();
+    const salesPanel = page.locator(".tab-panel:not([hidden])");
+    const ran = async (rows) => {
+      await salesPanel.locator(".statusline", { hasText: new RegExp(`(^|[^0-9])${rows} rows?\\b`) }).waitFor();
+      await page.locator(".tabbar .tab.active .tab-running").waitFor({ state: "detached" });
+    };
+    await salesPanel.locator(".status-connected").waitFor();
+    const picker = salesPanel.locator('select[name="tab-database"]');
+    await picker.waitFor();
+    assert.equal(await salesPanel.locator('select[aria-label="Database"]:not([name="tab-database"])').count(), 0, "no USE picker on such a connection");
+    assert.equal(await picker.inputValue(), "smoke_mssql_sales");
+    await salesPanel.locator(".cm-content").click();
+    await page.keyboard.insertText("select name from dbo.smoke_marker where name = db_name();");
+    await run(salesPanel);
+    await ran(1);
+    await shot("sdb-554-sqlserver-picker");
+
+    // Choosing another is a disconnect and a connect: to master, then to hr.
+    await picker.selectOption("master");
+    await salesPanel.locator(".status-connected").waitFor();
+    await salesPanel.locator('select[name="tab-database"]').evaluate((el) => new Promise((done) => {
+      const check = () => (el.value === "master" ? done() : setTimeout(check, 50));
+      check();
+    }));
+    await replaceQuery(salesPanel, "select name from sys.databases where db_name() = N'master' and name in (N'master', N'tempdb');");
+    await run(salesPanel);
+    await ran(2);
+    await picker.selectOption("smoke_mssql_hr");
+    await salesPanel.locator(".status-connected").waitFor();
+    await replaceQuery(salesPanel, "select name from dbo.smoke_marker cross join (values (1), (2), (3)) as n(i) where name = db_name();");
+    await run(salesPanel);
+    await ran(3);
+    // A USE typed by the user still runs; the picker shows where the session is.
+    await replaceQuery(salesPanel, "USE [smoke_mssql_sales];");
+    await run(salesPanel);
+    await page.locator(".tabbar .tab.active .tab-running").waitFor({ state: "detached" });
+    await salesPanel.locator('select[name="tab-database"]').evaluate((el) => new Promise((done) => {
+      const check = () => (el.value === "smoke_mssql_sales" ? done() : setTimeout(check, 50));
+      check();
+    }));
+    await page.locator(".tabbar .tab.active .close").click();
+
+    // Disconnecting from its row closes its session; deleting the connection closes the rest.
+    await sales.click({ button: "right" });
+    await page.getByRole("menu", { name: "Database smoke_mssql_sales" }).getByRole("menuitem", { name: "Disconnect", exact: true }).click();
+    await salesNode.locator(".row .label", { hasText: /^dbo$/ }).first().waitFor({ state: "detached" });
+    await (await connectionMenu("SQL Server databases")).getByRole("menuitem", { name: "Delete…" }).click();
+    const deleteDatabases = page.getByRole("dialog", { name: "Delete connection?" });
+    await deleteDatabases.getByRole("button", { name: "Delete connection", exact: true }).click();
+    await deleteDatabases.waitFor({ state: "detached" });
+    await page.locator(".connection-row", { hasText: "SQL Server databases" }).waitFor({ state: "detached" });
+  }
+
   step("MongoDB: a new connection, shell statements sent as commands, a collection opened from the explorer");
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
   wizard = page.locator(".modal.wizard");
