@@ -57,6 +57,12 @@ pub enum SetupError {
     /// The connection was lost while the session was being set up.
     #[error("the connection was lost during the session setup: {0}")]
     Lost(String),
+    /// The setup moved a SQL Server session that opens one database of several to another
+    /// database (`USE`): each of its sessions is the database it logged into (ADR-094 point 4).
+    #[error(
+        "the session setup moved this session from {expected:?} to {found:?}: a connection that opens several databases opens each in its own session, so remove the USE from its setup"
+    )]
+    MovedDatabase { expected: String, found: String },
 }
 
 /// A setup statement that failed and was skipped, because the connection ignores setup errors.

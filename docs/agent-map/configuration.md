@@ -54,6 +54,17 @@
   between engines where it means the same, a paste or a copy leaves both keys out (they widen
   what opens), and an import never turns `all_databases` on (DBeaver's "Show all databases"
   is listed as not imported). Trust pins both like every field (`tests/postgres_databases.rs`).
+  SQL Server opens other databases too (ADR-094, SDB-554): `Engine::opens_other_databases`
+  is PostgreSQL and SQL Server, and SQL Server also `chooses_databases`, so its `databases` is
+  both what opens and what the picker shows (the same names an existing file showed), matched
+  without regard to case (`Engine::database_names_ignore_case`). Without either key a SQL
+  Server connection is as before (`OtherDatabases::None`, the picker's `USE`). Because its
+  list also narrows the picker, a copy or a paste keeps SQL Server's `databases`
+  (`Engine::databases_only_widen` is PostgreSQL's alone) and leaves `all_databases` out; an
+  engine change keeps `databases` only between engines with the same pair of answers and never
+  keeps `all_databases`; DBeaver's SQL Server connections, which list every database unless
+  `show-all-databases-azure` is false, get the "Show all databases" line
+  (`dbeaver::sqlserver_databases`). Tests: `tests/sqlserver_databases.rs`.
   `tunnel_draft.rs` does the same for SSH tunnels (hops matched by position; a stored hop
   password is forgotten when that hop points to another server).
   Every file the configuration writes goes through `atomic_file` (temporary file + rename, the

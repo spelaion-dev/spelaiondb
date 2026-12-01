@@ -256,8 +256,9 @@ pub use open_tabs::{
     tab_scope, window_sets,
 };
 pub use other_database::{
-    Configuration, ConnectionDatabases, OtherDatabaseError, change_session_database,
-    connection_databases, database_owner, file_opens_database, open_other_database,
+    Configuration, ConnectionDatabases, OPENS_DATABASES_AS_SESSIONS, OtherDatabaseError,
+    change_session_database, connection_databases, database_owner, file_opens_database,
+    open_other_database, opens_databases_as_sessions,
 };
 pub use panics::{INTERNAL_ERROR, Panicked, catch_panic, install_panic_log};
 pub use params::{ParamError, bind_params, script_params};

@@ -896,6 +896,7 @@ pub(crate) async fn finish_session_setup(
     restricted: bool,
 ) -> Result<SetupReport, OpenError> {
     let report = apply_session_setup(session, resolved, restricted).await?;
+    stays_in_its_database(session, resolved).await?;
     // The server must say the session is read-only now (SDB-170): one that accepted the
     // statement and stayed writable gets no read-only connection, whatever it calls itself.
     let engine = session.dialect().name();
@@ -909,6 +910,37 @@ pub(crate) async fn finish_session_setup(
         ));
     }
     Ok(report)
+}
+
+/// A SQL Server connection that opens several databases opens each in a session of its own,
+/// logged into it (ADR-094 point 4): a setup that moved the session (`USE`, also from dynamic
+/// SQL) fails it. Asked to the server, never read from the setup's text. Nothing to ask when
+/// the connection has no setup or opens only its own database, or off SQL Server.
+async fn stays_in_its_database(
+    session: &Session,
+    resolved: &ResolvedConnection,
+) -> Result<(), OpenError> {
+    if resolved.engine != spelaion_config::Engine::Sqlserver
+        || matches!(
+            resolved.other_databases,
+            spelaion_config::OtherDatabases::None
+        )
+        || resolved.session.setup.is_none()
+    {
+        return Ok(());
+    }
+    let expected = resolved.params.database.clone();
+    let found = session.connection().current_database().await?;
+    match found {
+        // SQL Server's names, as the server compares them by default (ADR-094 point 2).
+        Some(found) if found.eq_ignore_ascii_case(&expected) => Ok(()),
+        Some(found) => Err(SetupError::MovedDatabase { expected, found }.into()),
+        None => Err(SetupError::MovedDatabase {
+            expected,
+            found: "no database".into(),
+        }
+        .into()),
+    }
 }
 
 /// Opens the tunnel a connection goes through, if any, and points `params` at its local end:

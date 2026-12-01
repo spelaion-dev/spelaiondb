@@ -101,6 +101,7 @@ mod session_sqlserver;
 mod settings_transfer;
 mod shown_databases;
 mod spanner;
+mod sqlserver_other_databases;
 mod tdengine;
 mod tls_warning;
 mod transactions;

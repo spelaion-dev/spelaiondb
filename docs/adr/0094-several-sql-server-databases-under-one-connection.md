@@ -1,6 +1,6 @@
 # ADR-094: A SQL Server connection may open the other databases of its server, as ADR-074 lets PostgreSQL: the same keys, a session per database with the database in its login, and agents keep to the connection's own database
 
-- **Status:** Accepted (not implemented)
+- **Status:** Accepted (implemented in SDB-554)
 - **Date:** 2026-12-01 (recommended option, Pablo asked to start it 2026-12-01)
 - **Extends:** ADR-074 (several PostgreSQL databases under one connection) to SQL Server. Each
   of its points holds for SQL Server as written unless a point below says otherwise.
@@ -205,3 +205,18 @@ What the code does today on SQL Server, checked on `dev` (0.19.0):
 - Desktop: the explorer's database level and where logins, users and roles hang; the tab's
   picker as disconnect and connect on a connection with either key; the form; the DBeaver
   import note; a Windows smoke step against `testing/docker`'s SQL Server with two databases (M).
+
+## Notes
+
+**2026-12-01: two facts found while implementing it (SDB-554); the decision does not change.**
+
+- **A `USE` in dynamic SQL moves nothing.** Point 4 said the setup check catches
+  `EXEC('USE …')`. SQL Server keeps such a `USE` to the batch `EXEC` runs: the session is back
+  in its database when `EXEC` returns. The check asks the server where the session is after the
+  setup, so it fails a setup that moved it (a plain `USE`) and lets this one pass, which is
+  right (`crates/spelaion-core/tests/sqlserver_other_databases.rs`).
+- **What follows a tab follows its session.** An export, a copy or a schema comparison run
+  from an editor tab opens a session of its own from that tab's connection, so on a tab of
+  another database it logs into that database. When the user moved the tab's session with a
+  `USE` of their own, that session follows it with a `USE`, as it does today on every SQL
+  Server connection: it is where the user is reading, not a database the core chose to open.

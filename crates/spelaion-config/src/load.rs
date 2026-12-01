@@ -731,16 +731,16 @@ pub(crate) fn validate_connection(
             "cleartext_password is for MySQL and MariaDB: the mysql_clear_password authentication plugin",
         ));
     }
-    // ADR-074: on PostgreSQL `databases` and `all_databases` say which other databases the
-    // connection opens. One or the other, and never behind a pooler, which routes by its own
-    // list of names, not the server's.
+    // ADR-074 and ADR-094: on PostgreSQL and SQL Server `databases` and `all_databases` say
+    // which other databases the connection opens. One or the other, and never behind a pooler,
+    // which routes by its own list of names, not the server's.
     if file.all_databases {
         if !file.engine.opens_other_databases() {
             let label = file.engine.label();
             return Err(ConfigError::new(
                 path,
                 format!(
-                    "all_databases is for PostgreSQL, whose connection may open the other databases of its server; {label} has no such list: remove `all_databases`"
+                    "all_databases is for PostgreSQL and SQL Server, whose connections may open the other databases of their server; {label} has no such list: remove `all_databases`"
                 ),
             ));
         }

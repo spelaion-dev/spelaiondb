@@ -46,7 +46,9 @@
   the plugin receives each batch as one statement and may return several result sets. Here,
   its tests run through that plugin, unchanged, with `SPELAION_TEST_MSSQL=127.0.0.1:11433`:
   the pinned build next to the program, or, in a development build, the one
-  `SPELAION_DEV_PLUGIN_SQLSERVER` points at. LocalDB (ADR-068) is a SQL Server connection
+  `SPELAION_DEV_PLUGIN_SQLSERVER` points at. Its other databases (ADR-094) need nothing of
+  the plugin beyond the database in `ConnectParams` (the TDS login) and `list_databases`.
+  LocalDB (ADR-068) is a SQL Server connection
   whose host is `(localdb)\Instance` (`spelaion-config`'s `localdb_instance`): the plugin
   starts the instance with `SqlLocalDB` and speaks TDS through its pipe, no user means the
   Windows account, the configuration refuses tunnels, ports and certificates to verify, the
