@@ -39,8 +39,8 @@
 # Redis, Trino and Presto (one plugin), Oracle, libSQL, Cassandra, Flight SQL (one plugin for its
 # engines), Neo4j, TDengine, HiveServer2 (one plugin for Hive, Spark, Kyuubi and Impala),
 # Databend, Spanner, the HTTP search engines (one plugin), the JDBC bridge (one plugin for H2 and
-# HSQLDB), Firebird, OrientDB, Firestore, CouchDB and Couchbase. None of their drivers is
-# compiled into the core: these builds, inside the installer, are what serves those engines.
+# HSQLDB), Firebird, OrientDB, Firestore, CouchDB, Couchbase and SurrealDB. None of their drivers
+# is compiled into the core: these builds, inside the installer, are what serves those engines.
 
 schema_version = 1
 
@@ -840,3 +840,37 @@ archive = "spelaiondb-plugin-couchbase-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
 archive_sha256 = "63c937bdce32c8172556d5e1173ffe8a3a302b03036d61f8db5fab6a981c2616"
 archive_size = 2713095
 program_sha256 = "852f0e2ec8da30c91789a4bd4d6972cca4dfe31299ffb3ffedb3f52d267d4c3d"
+
+# SurrealDB 4: SurrealQL over the HTTP API, one statement (or one whole transaction) per request
+# (SDB-334). A running statement cannot be cancelled: the HTTP API has no way to.
+[[plugin]]
+name = "spelaiondb-plugin-surrealdb"
+repository = "spelaion-dev/spelaiondb-plugin-surrealdb"
+version = "0.1.0"
+protocol = "1.5"
+engines = ["surrealdb"]
+min_app = "0.20.0"
+
+[plugin.platform.aarch64-apple-darwin]
+archive = "spelaiondb-plugin-surrealdb-0.1.0-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "a2442004c0dd6a52db696ff6ed77dcff1d463e72278c2d8ccf6e06cb686fadab"
+archive_size = 2293463
+program_sha256 = "7d22cfdbd87bd021ea9fb21cec1322acc11de0181fe176b980a9a6be15969744"
+
+[plugin.platform.x86_64-apple-darwin]
+archive = "spelaiondb-plugin-surrealdb-0.1.0-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "506c2e34227c494cbf30b6ad1cef6ef6686ff7867187adc6addb418151a1aabf"
+archive_size = 2453354
+program_sha256 = "d47614ba6f4dda8bb762abf853807979581dde3c1e3c61f9f6a0bb37ab7b8ffc"
+
+[plugin.platform.x86_64-pc-windows-msvc]
+archive = "spelaiondb-plugin-surrealdb-0.1.0-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "ba75cd617fb11a0011c23bfd1fbc6c4a7ed11ae90f59a0900350b3e60ffabfa2"
+archive_size = 2422112
+program_sha256 = "f9c1635be03c5132a7f0edaa03a07ce762f2d725931bdcf5e47ba6c52854ffcd"
+
+[plugin.platform.x86_64-unknown-linux-gnu]
+archive = "spelaiondb-plugin-surrealdb-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "260c54903c88df5819f2a707f43cb40084f842268f4fc6d8e78b14a02dc4b50a"
+archive_size = 2705822
+program_sha256 = "3610c64ad10261c7fbe23357848355399bc02f6de80e6a1514ebc7e58f05eb17"

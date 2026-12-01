@@ -168,8 +168,8 @@
   - What the core has of it: `Engine::Surrealdb` (port 8000; `chooses_databases`: the tab's
     picker lists the namespaces' databases the user may see and moves the session, and
     `databases` narrows it; names are case-sensitive), `spelaion-dialect`'s `surrealdb.rs` (see
-    `dialects.md`), `backslash_escapes` and the picker's card (`planned` until the plugin is
-    pinned).
+    `dialects.md`), `backslash_escapes` and the picker's card. The frontend's `databaseSwitching`
+    (EditorTab.tsx) names it, so a tab shows the database picker.
   - Found against the server, and kept by the tests: nothing lasts past a request (`USE`, `LET`,
     a transaction), so the core sends a transaction whole and refuses a lone `USE`; the server
     parses a whole request before it runs any of it, so a request it cannot read runs nothing;
@@ -181,11 +181,14 @@
   - The explorer: the database is the one schema; its tables come from `INFO FOR DB STRUCTURE`
     (`RELATION` tables `relationship_type`, the others `collection`) and open with
     `SELECT * FROM \`table\` LIMIT 200`. Its mark is Simple Icons'.
+  - Pinned in `plugins.toml` (0.1.0). Its picker card says a running query cannot be cancelled
+    (`limitations.surrealdb`), and its form says what a place and one request per statement
+    mean (`fields.surrealdbHint`; the database's placeholder is `main/main`).
   - Tests: `spelaion-core`'s `tests/surrealdb.rs`, a binary of its own run in the search and
     document phase (`testing/docker`'s `surrealdb`, `documents` profile, 384 MB, with the two
-    bastions), with `SPELAION_TEST_SURREALDB=127.0.0.1:18010` and, until the pin,
-    `SPELAION_DEV_PLUGIN_SURREALDB`; the dialect's in `spelaion-dialect` (its unit tests and
-    `split_properties.rs`).
+    bastions), with `SPELAION_TEST_SURREALDB=127.0.0.1:18010`; the dialect's in
+    `spelaion-dialect` (its unit tests and `split_properties.rs`); the Windows smoke's SurrealDB
+    step.
 - **Couchbase is a plugin whose SQL++ is its own** (ADR-056, SDB-332), the same way as
   OrientDB: its driver lives in `spelaion-dev/spelaiondb-plugin-couchbase` and talks to the
   cluster's Query Service (`POST /query/service`, 8093, 18093 with TLS), one statement per

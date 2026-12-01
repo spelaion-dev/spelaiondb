@@ -1060,7 +1060,7 @@ function ConnectionForm(props: {
                     <input
                       type="text"
                       value={draft.database}
-                      placeholder={engine.id === "oracle" ? "FREEPDB1" : firestore ? "projects/my-project/databases/(default)" : ""}
+                      placeholder={engine.id === "oracle" ? "FREEPDB1" : firestore ? "projects/my-project/databases/(default)" : engine.id === "surrealdb" ? "main/main" : ""}
                       onChange={(e) => update({ database: e.target.value })}
                     />
                   </Field>
@@ -1074,6 +1074,8 @@ function ConnectionForm(props: {
                 {engine.id === "couchdb" && <p className="muted small">{t("fields.couchdbHint")}</p>}
                 {/* An optional bucket, one statement per request, no transactions (SDB-332). */}
                 {engine.id === "couchbase" && <p className="muted small">{t("fields.couchbaseHint")}</p>}
+                {/* A namespace and a database; one statement or one whole transaction per request (SDB-334). */}
+                {engine.id === "surrealdb" && <p className="muted small">{t("fields.surrealdbHint")}</p>}
                 {pooler && (
                   <>
                     <Field label={t("fields.pooler")}>

@@ -125,8 +125,9 @@ Both drive the release build in `target/release` with `examples/demo` and a temp
 folder, so they never touch your configuration, AI clients, kubeconfig or keychain. Both need
 `python examples/demo/make-shop-db.py` run once (the Windows one runs it again at the start of
 every run, since the run changes that database) and the Docker services up
-(`docker compose -f testing/docker/compose.yaml up -d --wait`). The Windows test's Firestore and CouchDB
-steps also need their servers, which are started by name (`… up -d --wait firestore couchdb`).
+(`docker compose -f testing/docker/compose.yaml up -d --wait`). The Windows test's Firestore,
+CouchDB and SurrealDB steps also need their servers, which are started by name
+(`… up -d --wait firestore couchdb surrealdb`).
 
 - **Windows**: `node e2e/smoke.mjs` (from `apps/desktop`). The whole test: Playwright over
   WebView2's debugging port. It stays out of your way, so you can keep using the computer: the

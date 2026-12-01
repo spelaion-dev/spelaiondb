@@ -102,6 +102,21 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   first, as `META().id`. Read-only mode and AI agents are not offered: SpelaionDB has no read
   barrier for Couchbase yet; the guard still asks before dropping anything or changing every
   document.
+- **SurrealDB:** SurrealDB 4 through its HTTP port (8000 by default), with a root, namespace or
+  database user. The database is written `namespace/database` (`main/main` on a new server);
+  the tab's database picker lists the namespaces' databases the user may see and moves the tab
+  to another. Write SurrealQL: `--`, `#`, `//` and `/* */` are comments, names may be quoted
+  with backticks or `⟨…⟩`, and a block (`IF`, `FOR`, `{ … }`) keeps the `;`s inside its braces.
+  Each statement is sent in a request of its own, so nothing lasts past it: `LET` holds for one
+  statement (put it in a block to use it), and `USE` is refused (use the picker). A whole
+  transaction, from `BEGIN` to `COMMIT` or `CANCEL`, is one statement and runs in one request.
+  A `/` after a keyword that could start a regular expression or divide, where the two would
+  run different things, is refused: put what it divides in parentheses. A running query
+  **cannot be cancelled**: the HTTP API has no way to. The explorer lists the database's tables
+  (relation tables apart) and opens one with a bounded `SELECT`. Read-only mode and AI agents
+  are not offered: SpelaionDB has no read barrier for SurrealDB yet; the guard still asks
+  before removing a table or changing every record. Record users and live queries are not
+  supported.
 - **Other databases of the server (PostgreSQL and SQL Server):** the **Databases** choice
   says what the connection opens besides its own database: nothing (**Only** its database),
   **These databases too** (one name per line; PostgreSQL's names are case-sensitive, SQL

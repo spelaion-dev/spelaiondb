@@ -769,6 +769,7 @@ try {
     ["spelaiondb-plugin-jdbc", "H2 (through JDBC), HSQLDB (through JDBC)"],
     ["spelaiondb-plugin-firestore", "Firestore"],
     ["spelaiondb-plugin-couchdb", "CouchDB"],
+    ["spelaiondb-plugin-surrealdb", "SurrealDB"],
   ]) {
     const row = pluginList.locator(`[data-plugin="${plugin}"]`);
     await row.getByText(engines, { exact: true }).waitFor();
@@ -10465,6 +10466,88 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await collectionOpened.locator(".cm-content", { hasText: "SELECT META(d).id AS `META().id`, d.* FROM `spelaion`.`_default`.`_default` AS d LIMIT 200" }).waitFor();
   await collectionOpened.locator(".statusline", { hasText: /\d+ rows?/ }).waitFor();
   await shot("12aa-couchbase");
+
+  // testing/docker's `surrealdb` is in the `documents` profile: start it for this step
+  // (`docker compose -f testing/docker/compose.yaml up -d --wait surrealdb`).
+  step("SurrealDB: a new connection on main/main, a transaction sent whole, USE refused, a guarded delete, the tab's picker, a table opened from the explorer (SDB-334)");
+  await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+  wizard = page.locator(".modal.wizard");
+  const surrealdbCard = wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^SurrealDB$/ }) });
+  // Its HTTP API cannot cancel a running statement: the card says so.
+  await surrealdbCard.locator(".engine-card-soon", { hasText: "A running query cannot be cancelled" }).waitFor();
+  await surrealdbCard.click();
+  await wizard.getByLabel("Name", { exact: true }).fill("SurrealDB (Docker)");
+  await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+  await wizard.getByLabel("Port", { exact: true }).fill("18010");
+  assert.equal(await wizard.getByLabel("Database", { exact: true }).getAttribute("placeholder"), "main/main");
+  await wizard.getByLabel("Database", { exact: true }).fill("main/main");
+  await wizard.getByText(/^Written namespace\/database/).waitFor();
+  await wizard.getByLabel("User", { exact: true }).fill("root");
+  await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+  await wizard.getByLabel("Password", { exact: true }).fill("spelaion");
+  await wizard.getByRole("tab", { name: "Options" }).click();
+  await wizard.getByText(/^Read-only mode and agents are not available for this engine yet/).waitFor();
+  await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.locator(".test-result", { hasText: /Connected · SurrealDB 4\./ }).waitFor();
+  await wizard.getByRole("button", { name: "Save", exact: true }).click();
+  await wizard.waitFor({ state: "detached" });
+  assert.match(readFileSync(join(userDir, "connections", "surrealdb-docker.toml"), "utf8"), /engine = "surrealdb"/);
+  // `#` is a comment, a `;` inside a string or a regular expression stays in it, and a
+  // transaction is one statement, sent whole.
+  panel = await newQuery("SurrealDB (Docker)", [
+    "DEFINE TABLE IF NOT EXISTS smoke_node;",
+    "DEFINE DATABASE IF NOT EXISTS smoke_other;",
+    "BEGIN;",
+    "UPSERT smoke_node:a SET name = 'a;b';",
+    "COMMIT;",
+    "# one row, however many runs came before",
+    "SELECT name FROM smoke_node WHERE name = /^a;b$/",
+  ].join("\n"));
+  await run(panel);
+  await page.getByRole("dialog").getByText("Password for SurrealDB (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  // `USE` would last one request: refused, never sent; the tab's picker moves the session.
+  await replaceQuery(panel, "USE DB smoke_other");
+  await run(panel);
+  await panel.getByText(/is not run here: each SurrealDB request names its namespace and database/).first().waitFor();
+  const surrealdbDatabase = panel.getByLabel("Database", { exact: true });
+  await page.waitForFunction((el) => !el.disabled && el.value === "main/main", await surrealdbDatabase.elementHandle());
+  await surrealdbDatabase.selectOption("main/smoke_other");
+  await page.waitForFunction((el) => !el.disabled && el.value === "main/smoke_other", await surrealdbDatabase.elementHandle());
+  await replaceQuery(panel, "RETURN $session.db");
+  await run(panel);
+  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  const surrealdbGrid = panel.getByRole("grid");
+  await surrealdbGrid.focus();
+  await surrealdbGrid.getByRole("gridcell", { name: /^Row 1, value \(.*\): smoke_other$/ }).waitFor();
+  await surrealdbDatabase.selectOption("main/main");
+  await page.waitForFunction((el) => !el.disabled && el.value === "main/main", await surrealdbDatabase.elementHandle());
+  // The guard reads SurrealQL's own statements.
+  await replaceQuery(panel, "DELETE smoke_node");
+  await run(panel);
+  risk = page.getByRole("dialog", { name: "Run these statements?" });
+  assert.equal(await risk.locator(".risk-list pre").innerText(), "DELETE smoke_node");
+  await risk.getByRole("button", { name: "Cancel" }).click();
+  await risk.waitFor({ state: "detached" });
+  // The database is the one schema; a table opens with a bounded SELECT.
+  await page.locator('.connection-row:has-text("SurrealDB (Docker)") .twisty').click();
+  await page.getByRole("dialog").getByText("Password for SurrealDB (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const surrealdbSchema = page.getByRole("button", { name: "Expand or collapse schema main", exact: true });
+  if ((await surrealdbSchema.getAttribute("aria-expanded")) !== "true") await surrealdbSchema.click();
+  const surrealdbTables = surrealdbSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Collections", exact: true });
+  if ((await surrealdbTables.getAttribute("aria-expanded")) !== "true") await surrealdbTables.click();
+  const tabsBeforeSurrealTable = await page.getByRole("tab").count();
+  await surrealdbSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^smoke_node/ }).dblclick();
+  await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeSurrealTable);
+  const surrealTablePanel = page.locator(".tab-panel:not([hidden])");
+  await surrealTablePanel.locator(".cm-content", { hasText: "SELECT * FROM `smoke_node` LIMIT 200" }).waitFor();
+  await surrealTablePanel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await shot("12a10-surrealdb");
 
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
   wizard = page.locator(".modal.wizard");

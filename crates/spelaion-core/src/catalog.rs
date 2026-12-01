@@ -335,10 +335,10 @@ pub fn engine_catalog() -> Vec<EngineInfo> {
         // (ADR-056, SDB-346). A running statement cannot be cancelled: its card says so
         // (`limitations.orientdb`).
         supported(Engine::Orientdb, "OrientDB", NoSql, Network),
-        // SurrealQL over its HTTP API, read by the core (ADR-056, SDB-334). Listed, and pickable
-        // once spelaiondb-plugin-surrealdb is pinned in plugins.toml: until then no build has its
-        // driver.
-        planned("surrealdb", "SurrealDB", NoSql, Network, Some(8000)),
+        // SurrealQL over its HTTP API, read by the core, through spelaiondb-plugin-surrealdb
+        // (ADR-056, SDB-334). A running statement cannot be cancelled: its card says so
+        // (`limitations.surrealdb`).
+        supported(Engine::Surrealdb, "SurrealDB", NoSql, Network),
         // SQL++ over the cluster's Query Service, read by the core, through
         // spelaiondb-plugin-couchbase (ADR-056, SDB-332).
         supported(Engine::Couchbase, "Couchbase", NoSql, Network),
@@ -429,6 +429,7 @@ mod tests {
             Engine::Tdengine,
             Engine::Neo4j,
             Engine::Orientdb,
+            Engine::Surrealdb,
             Engine::Databend,
             Engine::Spanner,
             Engine::H2,
