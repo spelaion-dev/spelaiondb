@@ -437,6 +437,7 @@ impl ConnectionDraft {
                     | Engine::Gizmosql
                     | Engine::Neo4j
                     | Engine::Elasticsearch
+                    | Engine::Couchdb
                     | Engine::Opensearch
                     | Engine::Solr
                     | Engine::Meilisearch
@@ -562,6 +563,7 @@ impl ConnectionDraft {
                 | Engine::Gizmosql
                 | Engine::Neo4j
                 | Engine::Elasticsearch
+                | Engine::Couchdb
                 | Engine::Opensearch
                 | Engine::Solr
                 | Engine::Meilisearch

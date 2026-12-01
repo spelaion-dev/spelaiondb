@@ -78,6 +78,7 @@ const ENGINES: &[&str] = &[
     "opensearch",
     "solr",
     "meilisearch",
+    "couchdb",
 ];
 
 /// The `sql_mode`s that read MySQL text otherwise than the default.

@@ -348,6 +348,7 @@ impl Engines {
             | Engine::Gizmosql
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch

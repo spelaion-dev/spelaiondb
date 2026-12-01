@@ -130,6 +130,33 @@
     (`testing/docker`'s `orientdb`, `warehouse` profile, 768 MB), with
     `SPELAION_TEST_ORIENTDB=127.0.0.1:12480`; the dialect's in `spelaion-dialect` (its unit tests
     and `split_properties.rs`); the Windows smoke's OrientDB step.
+- **CouchDB is a plugin whose language is the core's HTTP requests** (ADR-056, SDB-333): its
+  driver lives in `spelaion-dev/spelaiondb-plugin-couchdb` (CouchDB 3's HTTP API, HTTP Basic;
+  without a user, no header). The language is the one the search engines use,
+  `spelaion-dialect`'s `http.rs` (a method, a plain path, a query and an optional JSON body, sent
+  as `{"method", "path", "query", "body"}`), with CouchDB's own routes in `http/couchdb.rs`:
+  - The guard: GET and HEAD read, unless a segment runs a design document's code (`_show`,
+    `_list`, `_update`, `_rewrite`: unknown); POST reads only on the query routes (`_find`,
+    `_explain`, `_all_docs`, views, `_changes`, `_bulk_get`…); deleting a database, a design
+    document or an index and `_purge` drop; deleting a document is a write; changes to the
+    server's configuration, nodes, sessions, `_users`, `_replicator`, replications and a
+    database's `_security` are unknown. None of the search engines' rules apply to it (a
+    document may have a field named `script`).
+  - The explorer's contract with the plugin: each database is a schema (only the connection's
+    `database` when it names one: `_all_dbs` is an administrator's), and its objects are
+    `_all_docs`, `_design/<name>` and `_design/<name>/_view/<view>`, all `collection`. They open
+    with a Mango `_find` of 200, the design document, and the view with `limit=200`; a name that
+    would need escaping opens nothing (the core's paths are plain, so a database whose name holds
+    `/` is browsed but not opened). Mango indexes are listed without views.
+  - `Engine::Couchdb` (port 5984; `host` required, `user`, `password` and `database` optional,
+    client certificates allowed). No read barrier, read-only mode, session setup or agents.
+  - The picker lists it as planned until its plugin is pinned. Its mark is Simple Icons'
+    `apachecouchdb`. Tests: `spelaion-core`'s `tests/couchdb.rs`, a binary of its own run in CI's
+    search and document phase with the bastions (`testing/docker`'s `couchdb`, `documents`
+    profile, 384 MB), with `SPELAION_TEST_COUCHDB=127.0.0.1:15984` and
+    `SPELAION_DEV_PLUGIN_COUCHDB` until it is pinned; the routes' unit tests in `http/couchdb.rs`;
+    `spelaion-config`'s `tests/couchdb.rs`. CouchDB locks a user out after a few failed logins:
+    no test logs the administrator in with a wrong password.
 - **DuckDB is a plugin** (ADR-041, ADR-042): its driver is not in this workspace. It lives in
   `spelaion-dev/spelaiondb-plugin-duckdb` with its type zoo, and this repository pins the
   release it ships (`plugins.toml`). The core does not compile DuckDB. Here, DuckDB's tests

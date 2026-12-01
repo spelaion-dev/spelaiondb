@@ -120,3 +120,13 @@
   checks for the line where a statement could begin and refuses it the same way
   (`tests/command_lines.rs`). Every dialect but SQL Server answers
   `None` to `first_word` for now, and the guard reads the word through its `code_ranges`.
+- **The HTTP request language** (`http.rs`, ADR-056) is one `HttpDialect` named after each
+  engine that speaks it: Elasticsearch, OpenSearch, Solr, Meilisearch and CouchDB. What they
+  share is the reading (`split`: a request starts at a method at a line's start outside a JSON
+  body, `#` lines are comments; `to_request`: one method, one plain path from `/` without
+  escapes, dot segments or a host, query parameters decoded and unique, a JSON body read whole)
+  and `validate_path`. What is each engine's is its guard routes and what the explorer opens:
+  the search engines' in `request_class` and `browse_statement` themselves, CouchDB's in its
+  own module, `http/couchdb.rs`, which `request_class` and `browse_statement` hand CouchDB's
+  requests to before any search engine rule. A new HTTP engine gets a module of its own the same
+  way, and its routes are matched by name, never by falling into another engine's `_` arm.

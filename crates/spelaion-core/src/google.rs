@@ -72,6 +72,7 @@ pub(crate) fn google_host(engine: Engine) -> Option<&'static str> {
         // in an item of its own.
         | Engine::Spanner
         | Engine::Elasticsearch
+        | Engine::Couchdb
         | Engine::Opensearch
         | Engine::Solr
         | Engine::Meilisearch

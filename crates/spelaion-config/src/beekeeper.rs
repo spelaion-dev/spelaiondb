@@ -835,6 +835,7 @@ fn tls_of(row: &Row, engine: Option<Engine>) -> Option<ImportedTls> {
             | Engine::Gizmosql
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch

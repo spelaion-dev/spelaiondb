@@ -383,12 +383,17 @@ pub enum Engine {
     /// own: sent as text, one statement per request, read by the core's own lists (ADR-056).
     /// No read-only mode and no agents.
     Orientdb,
+    /// Apache CouchDB 3, a document database served only by its plugin over its HTTP API. Its
+    /// language is the core's HTTP requests (a method, a plain path, a JSON body), the same the
+    /// search engines use; the explorer shows its databases as schemas. No read-only mode and
+    /// no agents.
+    Couchdb,
 }
 
 impl Engine {
     /// Every engine, in declaration order. `tests/engine_names.rs` checks it against a match
     /// with no `_`, so a new engine fails there until it is listed here.
-    pub const ALL: [Engine; 35] = [
+    pub const ALL: [Engine; 36] = [
         Engine::Postgres,
         Engine::Sqlite,
         Engine::Mysql,
@@ -424,6 +429,7 @@ impl Engine {
         Engine::Firebird,
         Engine::Firestore,
         Engine::Orientdb,
+        Engine::Couchdb,
     ];
 
     /// The engine a connection file names (`as_str`'s text). Read through the same names the
@@ -472,6 +478,7 @@ impl Engine {
             Engine::Firebird => "firebird",
             Engine::Firestore => "firestore",
             Engine::Orientdb => "orientdb",
+            Engine::Couchdb => "couchdb",
         }
     }
 
@@ -513,6 +520,7 @@ impl Engine {
             Engine::Firebird => "Firebird",
             Engine::Firestore => "Firestore",
             Engine::Orientdb => "OrientDB",
+            Engine::Couchdb => "CouchDB",
         }
     }
 
@@ -551,6 +559,7 @@ impl Engine {
             | Engine::Orientdb
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
@@ -590,6 +599,7 @@ impl Engine {
             | Engine::Firestore
             | Engine::Orientdb
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
@@ -645,6 +655,7 @@ impl Engine {
             | Engine::Spanner
             | Engine::Firestore
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
@@ -688,6 +699,7 @@ impl Engine {
             | Engine::Gizmosql
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
@@ -738,6 +750,7 @@ impl Engine {
             | Engine::Orientdb
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
@@ -776,6 +789,7 @@ impl Engine {
             | Engine::Gizmosql
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
@@ -822,6 +836,7 @@ impl Engine {
             | Engine::Gizmosql
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
@@ -877,6 +892,7 @@ impl Engine {
             Engine::Firestore => Some(8080),
             // The HTTP API; the binary protocol's 2424 is not used.
             Engine::Orientdb => Some(2480),
+            Engine::Couchdb => Some(5984),
         }
     }
 }
@@ -1035,6 +1051,7 @@ impl IsolationLevel {
             | Engine::Gizmosql
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
@@ -1076,6 +1093,7 @@ impl Engine {
             | Engine::Gizmosql
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
