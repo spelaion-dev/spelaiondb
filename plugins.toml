@@ -39,7 +39,7 @@
 # Redis, Trino and Presto (one plugin), Oracle, libSQL, Cassandra, Flight SQL (one plugin for its
 # engines), Neo4j, TDengine, HiveServer2 (one plugin for Hive, Spark, Kyuubi and Impala),
 # Databend, Spanner, the HTTP search engines (one plugin), the JDBC bridge (one plugin for H2 and
-# HSQLDB) and Firebird. None of their drivers is compiled into the core: these builds, inside the
+# HSQLDB), Firebird and OrientDB. None of their drivers is compiled into the core: these builds, inside the
 # installer, are what serves those engines.
 
 schema_version = 1
@@ -704,3 +704,37 @@ archive = "spelaiondb-plugin-firebird-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
 archive_sha256 = "4844b5c89c976e0cedf3d1a2890d453695316d9d965d13d31fc2f430a6f0ca4b"
 archive_size = 1887172
 program_sha256 = "61d31c152eb1d68aac993f1a49556e8651c78b31c91f2315bdbd66adae0d4627"
+
+# OrientDB 3.x: its SQL over the HTTP API, one statement per request (SDB-346). A running
+# statement cannot be cancelled: the HTTP API has no way to.
+[[plugin]]
+name = "spelaiondb-plugin-orientdb"
+repository = "spelaion-dev/spelaiondb-plugin-orientdb"
+version = "0.1.0"
+protocol = "1.4"
+engines = ["orientdb"]
+min_app = "0.20.0"
+
+[plugin.platform.aarch64-apple-darwin]
+archive = "spelaiondb-plugin-orientdb-0.1.0-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "85d4055e4fba775e8823b25037cee51f7f0f10ec61e4651b9ecdb8bd053e025e"
+archive_size = 2263051
+program_sha256 = "23a1d596ec84d7fa70a60a64fe09e071a97ae4ae4eaedb110307823e7d4c599f"
+
+[plugin.platform.x86_64-apple-darwin]
+archive = "spelaiondb-plugin-orientdb-0.1.0-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "106afcbfa3209910a3e06756e2e99b9ff526cc8c70302bb9ad9b12fe507ffcc9"
+archive_size = 2419103
+program_sha256 = "641e1251e8595328359c9caba6d1e7eeeaab3b5ad1423a53acfbd5251129f2dd"
+
+[plugin.platform.x86_64-pc-windows-msvc]
+archive = "spelaiondb-plugin-orientdb-0.1.0-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "c0213650016090b5f1b1577fac2f2b3abc4fe805f727923e9fc3d0a68a0460ea"
+archive_size = 2396224
+program_sha256 = "8cd0dd4ebcf58af91dca285733b0ad797d29f87694375aac2eb8a444ae86e386"
+
+[plugin.platform.x86_64-unknown-linux-gnu]
+archive = "spelaiondb-plugin-orientdb-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "1136aa24fe9cc873a03b96b579525fe2cc88ed21af13c237aa34e4bdf5736942"
+archive_size = 2673712
+program_sha256 = "540292a8d04fe23008b789859ed1e618a8832461b4f38a5afeb311b39ff80f79"

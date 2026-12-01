@@ -116,8 +116,7 @@ jobs:
       SPELAION_TEST_GIZMOSQL_SQLITE: 127.0.0.1:31338
       # Apache Hive (SDB-176), through its pinned plugin.
       SPELAION_TEST_HIVE: 127.0.0.1:11010
-      # OrientDB (SDB-346). Second phase, with the warehouses. Its tests are skipped until its
-      # plugin is pinned (they need SPELAION_DEV_PLUGIN_ORIENTDB until then).
+      # OrientDB (SDB-346), through its pinned plugin. Second phase, with the warehouses.
       SPELAION_TEST_ORIENTDB: 127.0.0.1:12480
       SPELAION_TEST_SSH: 127.0.0.1:2221
       SPELAION_TEST_SSH_AGENT: "1"

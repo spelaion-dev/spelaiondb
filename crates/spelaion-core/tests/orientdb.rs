@@ -8,9 +8,9 @@
 //!
 //! A test binary of its own, run with the warehouses' memory-bounded phase (`testing/docker`'s
 //! `warehouse` profile). It needs `SPELAION_TEST_ORIENTDB` (127.0.0.1:12480, database `spelaion`,
-//! user `admin`, password `spelaion`) and the plugin, which is not pinned yet: one built on this
+//! user `admin`, password `spelaion`) and the plugin: the pinned build or one built on this
 //! machine (`SPELAION_DEV_PLUGIN_ORIENTDB`). The tunnel test also needs `SPELAION_TEST_SSH`.
-//! Without them the tests are skipped, which does not count as tested.
+//! Without the variables the tests are skipped, which does not count as tested.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -31,12 +31,6 @@ fn server() -> Option<(String, u16)> {
         eprintln!("SPELAION_TEST_ORIENTDB not set: test skipped");
         return None;
     };
-    if std::env::var_os("SPELAION_DEV_PLUGIN_ORIENTDB").is_none() {
-        eprintln!(
-            "SPELAION_DEV_PLUGIN_ORIENTDB not set: the plugin is not pinned yet, test skipped"
-        );
-        return None;
-    }
     let (host, port) = addr.rsplit_once(':').expect("host:port");
     Some((host.to_string(), port.parse().expect("a port")))
 }

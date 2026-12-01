@@ -78,6 +78,17 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   of their body. Read-only mode and AI agents read in a read-only transaction, which writes no
   row; a sequence (generator) can still move on through a function called from a `SELECT`,
   because sequences are outside transactions.
+- **OrientDB:** OrientDB 3.x through its HTTP port (2480 by default), one database per
+  connection, with a user and a password of that database (new databases have no default
+  users). Write OrientDB's own SQL: `/* */` is its only comment, names may be quoted with
+  backticks, and a script block (`IF`, `WHILE`, `FOREACH`) keeps the `;`s inside its braces.
+  Each statement is sent in a request of its own, so a transaction cannot span statements:
+  `BEGIN`, `COMMIT` and `ROLLBACK` on their own are refused, while a block runs whole, in one
+  request. A running query **cannot be cancelled**: the HTTP API has no way to, so it runs until
+  the server finishes it. The explorer lists the database's classes (vertices, edges and the
+  others) and opens one with a bounded `SELECT`. Read-only mode and AI agents are not offered:
+  SpelaionDB has no read barrier for OrientDB yet; the guard still asks before dropping a class
+  or changing every record. Gremlin is not supported.
 - **Other databases of the server (PostgreSQL and SQL Server):** the **Databases** choice
   says what the connection opens besides its own database: nothing (**Only** its database),
   **These databases too** (one name per line; PostgreSQL's names are case-sensitive, SQL

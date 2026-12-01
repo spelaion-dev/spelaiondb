@@ -10,7 +10,8 @@
   "comingSoon": "Próximamente",
   "comingSoonHint": "{{engine}} todavía no está soportado",
   "limitations": {
-    "firebird": "Todavía no se puede cancelar una consulta en curso"
+    "firebird": "Todavía no se puede cancelar una consulta en curso",
+    "orientdb": "No se puede cancelar una consulta en curso"
   },
   "needsPlugin": "Plugin no instalado",
   "pluginDownloading": "Descargando el plugin…",
@@ -82,6 +83,7 @@
     },
     "serviceName": "Nombre del servicio",
     "jdbcHint": "Se abre con el puente JDBC de SpelaionDB, que necesita Java 17 o posterior en este equipo. Entra como el administrador del fichero, sin contraseña; un fichero con otro usuario o con contraseña aún no se abre. No se ejecuta nada que defina el fichero, y se rechazan las funciones de ficheros y de red de H2 (CSVREAD, FILE_READ…).",
+    "orientdbHint": "Una base de datos por conexión, leída por su puerto HTTP (2480). Cada sentencia se envía por separado, así que BEGIN, COMMIT y ROLLBACK se rechazan; un bloque de script (IF, WHILE, FOREACH) se ejecuta entero, en una sola petición. Gremlin no está soportado.",
     "gizmosqlBackendHint": "Solo su backend DuckDB: SpelaionDB rechaza el backend SQLite de GizmoSQL al conectar, porque ese backend ejecuta cada sentencia dos veces.",
     "localdbInstance": "Instancia de LocalDB",
     "localdbHint": "Se llega por su canalización en este equipo (solo Windows). SpelaionDB inicia la instancia con SqlLocalDB si no está en marcha.",

@@ -10337,6 +10337,71 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.keyboard.press("Enter");
   await risk.waitFor({ state: "detached" });
 
+  // testing/docker's `orientdb` is in the `warehouse` profile: start it for this step
+  // (`docker compose -f testing/docker/compose.yaml up -d --wait orientdb`).
+  step("OrientDB: a new connection, a script split by the core, BEGIN refused, a guarded delete, a class opened from the explorer");
+  await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+  wizard = page.locator(".modal.wizard");
+  const orientdbCard = wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^OrientDB$/ }) });
+  // Its HTTP API cannot cancel a running statement: the card says so.
+  await orientdbCard.locator(".engine-card-soon", { hasText: "A running query cannot be cancelled" }).waitFor();
+  await orientdbCard.click();
+  await wizard.getByLabel("Name", { exact: true }).fill("OrientDB (Docker)");
+  await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+  await wizard.getByLabel("Port", { exact: true }).fill("12480");
+  await wizard.getByLabel("Database", { exact: true }).fill("spelaion");
+  await wizard.getByText(/^One database per connection, read through its HTTP port/).waitFor();
+  await wizard.getByLabel("User", { exact: true }).fill("admin");
+  await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+  await wizard.getByLabel("Password", { exact: true }).fill("spelaion");
+  await wizard.getByRole("tab", { name: "Options" }).click();
+  await wizard.getByText(/^Read-only mode and agents are not available for this engine yet/).waitFor();
+  await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.locator(".test-result", { hasText: /Connected · OrientDB 3\./ }).waitFor();
+  await wizard.getByRole("button", { name: "Save", exact: true }).click();
+  await wizard.waitFor({ state: "detached" });
+  assert.match(readFileSync(join(userDir, "connections", "orientdb-docker.toml"), "utf8"), /engine = "orientdb"/);
+  // `--` is no comment in OrientDB's SQL, `/* */` is; a `;` inside a string stays in it.
+  panel = await newQuery("OrientDB (Docker)", [
+    "CREATE CLASS SmokeNode IF NOT EXISTS EXTENDS V;",
+    "CREATE VERTEX SmokeNode SET name = 'a;b';",
+    "/* one row, however many runs came before */",
+    "SELECT name FROM SmokeNode WHERE name = 'a;b' LIMIT 1",
+  ].join("\n"));
+  await run(panel);
+  await page.getByRole("dialog").getByText("Password for OrientDB (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  // Each statement is a request of its own: a transaction on its own is refused, never sent.
+  await replaceQuery(panel, "BEGIN");
+  await run(panel);
+  await panel.getByText(/is not run here: each OrientDB statement is sent in a request of its own/).first().waitFor();
+  // The guard reads OrientDB's own statements.
+  await replaceQuery(panel, "DELETE VERTEX SmokeNode");
+  await run(panel);
+  risk = page.getByRole("dialog", { name: "Run these statements?" });
+  assert.equal(await risk.locator(".risk-list pre").innerText(), "DELETE VERTEX SmokeNode");
+  await page.keyboard.press("Enter");
+  await risk.waitFor({ state: "detached" });
+  // The database is the one schema; a vertex class opens with a bounded SELECT.
+  await page.locator('.connection-row:has-text("OrientDB (Docker)") .twisty').click();
+  await page.getByRole("dialog").getByText("Password for OrientDB (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const orientdbSchema = page.getByRole("button", { name: "Expand or collapse schema spelaion", exact: true });
+  if ((await orientdbSchema.getAttribute("aria-expanded")) !== "true") await orientdbSchema.click();
+  const orientdbClasses = orientdbSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
+  if ((await orientdbClasses.getAttribute("aria-expanded")) !== "true") await orientdbClasses.click();
+  const tabsBeforeClass = await page.getByRole("tab").count();
+  await orientdbSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^SmokeNode/ }).dblclick();
+  await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeClass);
+  const classPanel = page.locator(".tab-panel:not([hidden])");
+  await classPanel.locator(".cm-content", { hasText: "SELECT FROM `SmokeNode` LIMIT 200" }).waitFor();
+  await classPanel.locator(".statusline", { hasText: /\d+ rows?/ }).waitFor();
+  await shot("12a9-orientdb");
+
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
   wizard = page.locator(".modal.wizard");
   await wizard.locator(".engine-card", { hasText: "PostgreSQL" }).click();
