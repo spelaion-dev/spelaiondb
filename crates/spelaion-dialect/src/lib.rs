@@ -27,6 +27,7 @@ pub mod mongodb;
 pub mod mysql;
 pub mod neo4j;
 pub mod oracle;
+pub mod orientdb;
 pub mod postgres;
 pub mod redis;
 mod scanner;
@@ -51,6 +52,7 @@ pub use mongodb::MongodbDialect;
 pub use mysql::MysqlDialect;
 pub use neo4j::Neo4jDialect;
 pub use oracle::OracleDialect;
+pub use orientdb::OrientdbDialect;
 pub use postgres::PostgresDialect;
 pub use redis::RedisDialect;
 pub use spanner::SpannerDialect;
@@ -102,14 +104,22 @@ pub fn refuse_client_command(statement: &str) -> Option<RequestError> {
 
 /// Whether a backslash escapes the next character in a `'…'` string of the dialect named
 /// `name` (its [`Dialect::name`]), as that dialect's splitter reads it: ClickHouse, Databend,
-/// Spanner, HiveQL's engines and TDengine. A literal written for them escapes `\` and `'` with
+/// Spanner, HiveQL's engines, TDengine and OrientDB. A literal written for them escapes `\` and `'` with
 /// a backslash, or a value ending in `\` would end its literal early (SDB-435). MySQL's
 /// depends on the session's `sql_mode`, so it is not here: its literals with a backslash are
 /// written in hex instead.
 pub fn backslash_escapes(name: &str) -> bool {
     matches!(
         name,
-        "clickhouse" | "databend" | "spanner" | "hive" | "spark" | "kyuubi" | "impala" | "tdengine"
+        "clickhouse"
+            | "databend"
+            | "spanner"
+            | "hive"
+            | "spark"
+            | "kyuubi"
+            | "impala"
+            | "tdengine"
+            | "orientdb"
     )
 }
 
@@ -180,6 +190,8 @@ pub fn for_engine(engine: &str) -> Option<Arc<dyn Dialect>> {
         "cassandra" => Some(Arc::new(CqlDialect)),
         // Shaped like SQL, but its own: sent as text, read here (ADR-056).
         "tdengine" => Some(Arc::new(TdengineDialect)),
+        // OrientDB's SQL, shaped like SQL but its own: sent as text, read here (ADR-056).
+        "orientdb" => Some(Arc::new(OrientdbDialect)),
         // Flight SQL: standard SQL under each engine's own name, which no barrier answers to,
         // until the engine has had its own check (ADR-079, point 2).
         "flightsql" => Some(Arc::new(StandardDialect::named("flightsql"))),
@@ -232,6 +244,7 @@ mod tests {
             ("oracle", "oracle"),
             ("cassandra", "cassandra"),
             ("tdengine", "tdengine"),
+            ("orientdb", "orientdb"),
             ("flightsql", "flightsql"),
             ("dremio", "dremio"),
             ("gizmosql", "gizmosql"),
@@ -295,6 +308,7 @@ mod tests {
             "libsql",
             "cassandra",
             "tdengine",
+            "orientdb",
             "flightsql",
             "dremio",
             "gizmosql",

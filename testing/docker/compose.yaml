@@ -591,6 +591,29 @@ services:
       retries: 60
     networks: [direct]
 
+  # OrientDB 3.2.58 (the official image, by digest, SDB-346), through its plugin over the HTTP
+  # API, on 127.0.0.1:12480 (SPELAION_TEST_ORIENTDB); through the tunnels orientdb:2480. The
+  # server's root password is `spelaion-root`. The image creates no database, so the health check
+  # creates `spelaion` (a graph database) whose `admin` logs in with `spelaion`, the way the tests
+  # connect. Its JVM is bounded (a 384 MB heap, a 128 MB disk cache, 768 MB in all), and it runs
+  # in CI's second phase, with the warehouses: the first is at its memory budget.
+  orientdb:
+    profiles: [warehouse]
+    image: orientdb@sha256:2d4e2e18dc154f232e303cef4d1d8f1954893fdf2f7005756ff893d691635cb6
+    mem_limit: 768m
+    environment:
+      ORIENTDB_ROOT_PASSWORD: spelaion-root
+      ORIENTDB_OPTS_MEMORY: -Xms256m -Xmx384m -XX:MaxDirectMemorySize=128m
+      ORIENTDB_SETTINGS: -Dstorage.diskCache.bufferSize=128 -XX:ActiveProcessorCount=2
+    ports:
+      - "127.0.0.1:12480:2480"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -u admin:spelaion http://127.0.0.1:2480/connect/spelaion -o /dev/null || (curl -sf -u root:spelaion-root -X POST -H 'Content-Type: application/json' -d '{\"adminPassword\":\"spelaion\"}' http://127.0.0.1:2480/database/spelaion/plocal/graph -o /dev/null && curl -sf -u admin:spelaion http://127.0.0.1:2480/connect/spelaion -o /dev/null)"]
+      interval: 3s
+      timeout: 10s
+      retries: 60
+    networks: [data, direct]
+
   # HTTP search engines run in a separate CI phase to bound memory.
   elasticsearch:
     profiles: [search]

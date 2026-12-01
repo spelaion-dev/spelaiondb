@@ -310,6 +310,11 @@
           "description": "Google Cloud Firestore, served only by its plugin over its REST API (SDB-336). Its\nlanguage is the query builder of Firestore's libraries, read by the core (ADR-056); its\ncredentials are a service account key the core signs with, or an access token (ADR-095).\nA connection with a host is the emulator, without credentials. No read-only mode and no\nagents.",
           "type": "string",
           "const": "firestore"
+        },
+        {
+          "description": "OrientDB 3.2, a multi-model (document and graph) database served only by its plugin over\nthe server's HTTP API, one database per connection. Its SQL is shaped like SQL but its\nown: sent as text, one statement per request, read by the core's own lists (ADR-056).\nNo read-only mode and no agents.",
+          "type": "string",
+          "const": "orientdb"
         }
       ]
     },

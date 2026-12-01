@@ -108,6 +108,7 @@ impl ToolFamily {
             | Engine::Libsql
             | Engine::Cassandra
             | Engine::Tdengine
+            | Engine::Orientdb
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
@@ -166,6 +167,7 @@ fn preferred_flavor(engine: Engine) -> Option<ToolFlavor> {
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
+        | Engine::Orientdb
         | Engine::Flightsql
         | Engine::Dremio
         | Engine::Gizmosql

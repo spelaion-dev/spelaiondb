@@ -66,6 +66,7 @@ fn passwordless(engine: Engine) -> bool {
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
+        | Engine::Orientdb
         | Engine::Flightsql
         | Engine::Dremio
         | Engine::Gizmosql

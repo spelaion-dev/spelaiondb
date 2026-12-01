@@ -80,6 +80,7 @@ pub fn embedded_dump_path(
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
+        | Engine::Orientdb
         | Engine::Flightsql
         | Engine::Dremio
         | Engine::Gizmosql
@@ -215,6 +216,7 @@ pub async fn embedded_dump(
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
+        | Engine::Orientdb
         | Engine::Flightsql
         | Engine::Dremio
         | Engine::Gizmosql
