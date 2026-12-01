@@ -29,7 +29,10 @@ const SQL: Case = Case {
 fn cases(dialect: &str) -> Vec<Case> {
     match dialect {
         "sqlite" | "duckdb" | "clickhouse" | "trino" | "databend" | "spanner" | "tdengine"
-        | "flightsql" | "dremio" | "gizmosql" | "hive" | "spark" | "kyuubi" | "impala" => {
+        | "flightsql" | "dremio" | "gizmosql" | "h2" | "hsqldb" | "hive" | "spark" | "kyuubi"
+        | "impala"
+        // An engine of someone else's plugin, before its manifest is known: standard SQL.
+        | "external" => {
             vec![SQL]
         }
         "postgres" => vec![
@@ -69,6 +72,27 @@ fn cases(dialect: &str) -> Vec<Case> {
                 before: 1,
                 skipped: "print",
                 first: "select 2",
+            },
+        ],
+        "firebird" => vec![
+            SQL,
+            // An EXECUTE BLOCK keeps the `;`s of its body (SDB-319).
+            Case {
+                script: "select 1 from rdb$database;\nexecute block as\nbegin\n  \
+                         insert into t values (1);| insert into t values (2);\nend;\n\
+                         select 2 from rdb$database",
+                before: 1,
+                skipped: "select 1",
+                first: "execute block as\nbegin\n  insert into t values (1); insert into t values (2);\nend",
+            },
+            // After SET TERM, the new terminator ends statements; SET TERM itself is no
+            // statement.
+            Case {
+                script: "set term ^ ;\nselect 1 from rdb$database^\nselect 'a;|b' from rdb$database^\n\
+                         set term ; ^\nselect 3 from rdb$database;",
+                before: 1,
+                skipped: "select 1",
+                first: "select 'a;b' from rdb$database",
             },
         ],
         "oracle" => vec![

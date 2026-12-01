@@ -33,6 +33,7 @@ mod filter;
 mod find;
 mod generate;
 mod geometry;
+mod gizmosql;
 mod group;
 mod guard;
 mod health;
@@ -41,6 +42,7 @@ mod idle_transaction;
 mod import;
 mod include;
 pub mod instance;
+pub mod jdbc;
 mod job;
 pub mod kube;
 pub mod launch;
@@ -88,6 +90,7 @@ mod shown;
 mod sort;
 mod sql_file;
 mod sql_mode;
+mod standard_reading;
 mod startup;
 pub mod statement_database;
 pub mod table_copy;
@@ -268,7 +271,9 @@ pub use query_page::{
     append_query_page, count_query_rows, editor_query_page_sql, first_query_page_sql,
     query_count_sql, query_pages_exactly,
 };
-pub use readonly::{ReadError, ReadLimits, ReadResult};
+pub use readonly::{
+    OracleBarrier, OracleReadOnly, ReadError, ReadLimits, ReadResult, oracle_read_only,
+};
 pub use references::{
     FollowError, KeyDirection, KeyRef, KeyRows, KeyTarget, MAX_PREVIEW_ROWS, PREVIEW_CHARS,
     ReferenceOutcome, RowReference, TableKey, check_key_table, find_key, follow, key_rows,

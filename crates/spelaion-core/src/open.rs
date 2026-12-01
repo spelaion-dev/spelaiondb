@@ -31,6 +31,9 @@ pub struct Engines {
     /// `with_plugin_states`), so that agents are told "plugin missing" rather than a connection
     /// failure (SDB-374).
     unavailable: std::collections::HashSet<String>,
+    /// The engines of other people's plugins the user added (ADR-055, point 5), by the name a
+    /// connection's `external_engine` gives. Apart from ours: no name here is ever one of ours.
+    external: HashMap<String, crate::plugins::external::ExternalEngine>,
 }
 
 impl Engines {
@@ -52,10 +55,122 @@ impl Engines {
     /// The pinned builds that came inside the installer as archives are installed into
     /// `store` first (ADR-057, [`crate::plugins::install_bundled`]).
     pub fn builtin_with(store: &crate::plugins::installed::PluginStore) -> Self {
+        Self::builtin_for_agents(store).with_their_plugins(&store.theirs())
+    }
+
+    /// [`Engines::builtin_with`] without the plugins of other people's the user added: what
+    /// `spelaiondb mcp` uses. Agents get nothing on an engine that is not ours (ADR-041), so
+    /// the program that serves them never starts one.
+    pub fn builtin_for_agents(store: &crate::plugins::installed::PluginStore) -> Self {
         crate::plugins::install_bundled(store);
         Self::compiled_in()
             .with_our_plugins(Some(store))
             .with_dev_plugins()
+    }
+
+    /// These engines with the plugins of other people's in `theirs` (ADR-055, point 5): each
+    /// started only while its program has the hash the user trusted, or saying why not.
+    pub fn with_their_plugins(mut self, theirs: &crate::plugins::external::TheirPlugins) -> Self {
+        for engine in theirs.engines(&crate::plugins::installed::AppBuild::this()) {
+            let name = engine
+                .plugin
+                .manifest
+                .as_ref()
+                .map(|manifest| manifest.engine.clone());
+            if let Some(name) = name {
+                self.external.insert(name, engine);
+            }
+        }
+        self
+    }
+
+    /// The engines of other people's plugins the user added, by name.
+    pub fn external_engines(
+        &self,
+    ) -> impl Iterator<Item = &crate::plugins::external::ExternalEngine> {
+        self.external.values()
+    }
+
+    /// The engine of someone else's plugin a connection's `external_engine` names.
+    pub fn external(&self, name: &str) -> Option<&crate::plugins::external::ExternalEngine> {
+        self.external.get(name)
+    }
+
+    /// The driver a connection opens with: for an engine of someone else's plugin, the one its
+    /// `external_engine` names, which the user must have added (ADR-055, point 9: a connection
+    /// that needs one the user does not have says so and stops).
+    pub fn driver_for(&self, resolved: &ResolvedConnection) -> Result<Arc<dyn Driver>, OpenError> {
+        match resolved.engine {
+            Engine::External => {
+                let name = resolved.external_engine.clone().unwrap_or_default();
+                self.external
+                    .get(&name)
+                    .map(|engine| engine.driver.clone())
+                    .ok_or(OpenError::ExternalEngineMissing { engine: name })
+            }
+            engine => self
+                .get(engine)
+                .ok_or_else(|| OpenError::UnknownEngine(engine.as_str().into())),
+        }
+    }
+
+    /// The dialect a connection's scripts are read with: the core's own for each engine, and
+    /// for an engine of someone else's plugin the one its manifest names, under the name
+    /// `external` (ADR-041).
+    pub fn dialect_for(
+        &self,
+        resolved: &ResolvedConnection,
+    ) -> Result<Arc<dyn Dialect>, OpenError> {
+        match resolved.engine {
+            Engine::External => {
+                let name = resolved.external_engine.clone().unwrap_or_default();
+                self.external
+                    .get(&name)
+                    .map(|engine| engine.dialect.clone())
+                    .ok_or(OpenError::ExternalEngineMissing { engine: name })
+            }
+            engine => {
+                dialect_of(engine).ok_or_else(|| OpenError::UnknownEngine(engine.as_str().into()))
+            }
+        }
+    }
+
+    /// The name `resolved`'s engine goes by when the core reads its SQL as standard SQL (ADR-079),
+    /// or `None` when it has a dialect of its own. An engine of someone else's plugin is read
+    /// so unless its manifest names one of the core's dialects (ADR-041).
+    pub(crate) fn standard_reading_of(&self, resolved: &ResolvedConnection) -> Option<String> {
+        match resolved.engine {
+            Engine::External => {
+                let name = resolved.external_engine.clone().unwrap_or_default();
+                let named = self
+                    .external
+                    .get(&name)
+                    .and_then(|engine| engine.plugin.manifest.as_ref())
+                    .and_then(|manifest| manifest.dialect.as_deref())
+                    .and_then(Engine::parse);
+                named
+                    .is_none_or(Engine::reads_as_standard_sql)
+                    .then_some(name)
+            }
+            engine => engine
+                .reads_as_standard_sql()
+                .then(|| engine.label().to_string()),
+        }
+    }
+
+    /// What goes before the connection test's diagnostics of a connection whose engine is
+    /// someone else's: whose plugin serves it, and that it is not part of SpelaionDB.
+    pub fn engine_note(&self, resolved: &ResolvedConnection) -> Option<String> {
+        if resolved.engine != Engine::External {
+            return None;
+        }
+        let name = resolved.external_engine.as_deref().unwrap_or_default();
+        Some(match self.external.get(name) {
+            Some(engine) => format!("Engine: {name}, from the {}", engine.plugin.attribution()),
+            None => format!(
+                "Engine: {name}, which is not part of SpelaionDB, and none of the plugins you added serves it"
+            ),
+        })
     }
 
     /// The drivers compiled into the core.
@@ -67,6 +182,7 @@ impl Engines {
                 .map(|d| (d.engine().to_string(), d))
                 .collect(),
             unavailable: Default::default(),
+            external: HashMap::new(),
         }
     }
 
@@ -97,6 +213,10 @@ impl Engines {
         // Every engine: one added to the configuration is pointed at here without a list to
         // keep in step (`Engine::ALL` is checked to be complete in spelaion-config).
         for engine in Engine::ALL {
+            // An engine of someone else's plugin is found by its own name, never by this one.
+            if engine == Engine::External {
+                continue;
+            }
             let variable = crate::plugins::dev_plugin_variable(engine.as_str());
             let pointed = std::env::var_os(variable);
             if let Some(program) =
@@ -197,8 +317,9 @@ impl Engines {
         self.drivers.get(engine).cloned()
     }
 
-    /// Creates an empty database file for an embedded engine (SQLite, DuckDB), through that
-    /// engine's driver. An existing file is never touched.
+    /// Creates an empty database file for an embedded engine (SQLite, DuckDB, and H2 and HSQLDB
+    /// through the JDBC bridge, given the URL the core builds), through that engine's driver. An
+    /// existing file is never touched.
     pub async fn create_file_database(
         &self,
         engine: Engine,
@@ -206,7 +327,7 @@ impl Engines {
     ) -> Result<(), DriverError> {
         let not_a_file = || DriverError::Other(format!("{} is not a file", engine.as_str()));
         match engine {
-            Engine::Sqlite | Engine::Duckdb => {}
+            Engine::Sqlite | Engine::Duckdb | Engine::H2 | Engine::Hsqldb => {}
             Engine::Postgres
             | Engine::Mysql
             | Engine::Mariadb
@@ -217,6 +338,7 @@ impl Engines {
             | Engine::Trino
             | Engine::Presto
             | Engine::Oracle
+            | Engine::Firebird
             | Engine::Libsql
             | Engine::Cassandra
             | Engine::Tdengine
@@ -233,7 +355,8 @@ impl Engines {
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi
-            | Engine::Impala => {
+            | Engine::Impala
+            | Engine::External => {
                 return Err(not_a_file());
             }
         }
@@ -244,6 +367,11 @@ impl Engines {
                 path.display()
             )));
         };
+        if crate::jdbc::is_bridged(engine) {
+            // The bridge creates the database its URL names (ADR-059).
+            let url = crate::jdbc::file_url(engine, database).map_err(DriverError::Other)?;
+            return driver.create_database(&url).await;
+        }
         driver.create_database(database).await
     }
 }
@@ -308,6 +436,13 @@ pub enum OpenError {
     #[error("engine not available: {0}")]
     UnknownEngine(String),
 
+    /// The connection's engine is served by a plugin that is not part of SpelaionDB, and the
+    /// user added none that serves it (ADR-055, point 9): nothing is offered, it stops here.
+    #[error(
+        "this connection needs the engine {engine:?}, which is not part of SpelaionDB, and none of the plugins you added serves it: it was not opened"
+    )]
+    ExternalEngineMissing { engine: String },
+
     #[error("{0}")]
     Tunnel(#[from] SshError),
 
@@ -339,6 +474,12 @@ pub enum OpenError {
     /// read on (SDB-396); the driver was never called.
     #[error("{0}")]
     Cleartext(String),
+
+    /// The server is one SpelaionDB does not use, as it says right after connecting: GizmoSQL's
+    /// SQLite backend, which runs every statement twice (SDB-473). The connection was closed
+    /// before anything ran on it.
+    #[error("{0}")]
+    RefusedServer(String),
 }
 
 /// Open tunnels, shared between connections (ADR-004): two tabs against the same database,
@@ -595,11 +736,8 @@ pub async fn open_connection(
     options: OpenOptions,
     results: Arc<ResultStore>,
 ) -> Result<OpenConnection, OpenError> {
-    let driver = engines
-        .get(resolved.engine)
-        .ok_or_else(|| OpenError::UnknownEngine(resolved.engine.as_str().into()))?;
-    let dialect = dialect_of(resolved.engine)
-        .ok_or_else(|| OpenError::UnknownEngine(resolved.engine.as_str().into()))?;
+    let driver = engines.driver_for(&resolved)?;
+    let dialect = engines.dialect_for(&resolved)?;
     if let Password::Prompt { save_to } = &resolved.password
         && options.password.is_none()
     {
@@ -624,6 +762,13 @@ pub async fn open_connection(
     .await?;
 
     let connection = connect_driver(driver.as_ref(), &resolved, &params).await?;
+    // ADR-079, point 5: an engine read as standard SQL gets none of the data changes the core
+    // would write or bind, whatever its plugin declares (SDB-548).
+    let standard_reading = engines.standard_reading_of(&resolved);
+    let connection = match &standard_reading {
+        Some(engine) => crate::standard_reading::limit(engine.clone(), connection),
+        None => connection,
+    };
     // A folder of files: before anything else runs, its session is set up to read that folder
     // alone, and locked (SDB-316). Only on the in-memory, read-only database the resolver made.
     let folder = match &resolved.file_folder {
@@ -644,11 +789,28 @@ pub async fn open_connection(
     // can be relied on (SDB-169, SDB-170): it is asked to the server, never taken from the file
     // or the plugin.
     let family = crate::server_family::read_family(connection.as_ref(), dialect.name()).await;
+    // Oracle's barrier is the database's (ADR-092): a user it keeps read-only, in a database with
+    // no way for that user's code to reach a writable session. It is read here, right after connect
+    // and before the session setup (the ROLLBACK probe of ADR-037), only for a session that will
+    // be used read-only — a read-only connection or an agent's read. A plain writable editing
+    // session needs no barrier. `Some` names why the session is not safely read-only.
+    let oracle_barrier = if resolved.engine == Engine::Oracle
+        && (resolved.params.read_only || options.read_only_session)
+    {
+        crate::readonly::OracleBarrier::Checked(
+            crate::readonly::oracle_read_only(connection.as_ref()).await,
+        )
+    } else {
+        crate::readonly::OracleBarrier::NotChecked
+    };
     // Every result of the session is masked as its connection says (ADR-051).
     let mut session = Session::new(connection, dialect, results)
         .with_masking(crate::masking::MaskPolicy::new(&resolved.masking))
         // A read-only connection runs only reads, settings and transaction control (ADR-053).
-        .with_read_only(resolved.params.read_only);
+        .with_read_only(resolved.params.read_only)
+        .with_oracle_barrier(oracle_barrier.clone())
+        // ...and an engine read as standard SQL edits no rows (ADR-079, point 5).
+        .with_standard_reading(standard_reading);
     session = session.with_transaction_pooler(
         resolved
             .params
@@ -664,18 +826,30 @@ pub async fn open_connection(
             matches!(resolved.engine, Engine::Mysql | Engine::Mariadb),
         );
     }
-    let refusal = family.as_ref().and_then(|family| {
-        let read_only = resolved
-            .params
-            .read_only
-            .then(|| family.read_only_sessions_refusal())
-            .flatten();
-        let reads = options
-            .read_only_session
-            .then(|| family.read_only_transactions_refusal())
-            .flatten();
-        read_only.or(reads)
-    });
+    let refusal = family
+        .as_ref()
+        .and_then(|family| {
+            let read_only = resolved
+                .params
+                .read_only
+                .then(|| family.read_only_sessions_refusal())
+                .flatten();
+            let reads = options
+                .read_only_session
+                .then(|| family.read_only_transactions_refusal())
+                .flatten();
+            read_only.or(reads)
+        })
+        // A read-only Oracle connection that does not pass the barrier does not open. An agent's
+        // read session instead opens and is refused at its gate (by the session's barrier state),
+        // so the agent layer reports a code of its own with retry: false and audits it. Only
+        // Oracle has this barrier: for every other engine `oracle_barrier` stays `NotChecked`, and
+        // a read-only connection or an agent read must not be refused by it (SDB-476).
+        .or_else(|| {
+            (resolved.engine == Engine::Oracle && resolved.params.read_only)
+                .then(|| oracle_barrier.refusal())
+                .flatten()
+        });
     if let Some(family) = family {
         session = session.with_server_family(family);
     }
@@ -726,7 +900,7 @@ pub(crate) async fn finish_session_setup(
     // statement and stayed writable gets no read-only connection, whatever it calls itself.
     let engine = session.dialect().name();
     if resolved.params.read_only
-        && crate::session_setup::read_only_statement(engine).is_some()
+        && crate::session_setup::read_only_is_read_back(engine)
         && !crate::server_family::read_only_confirmed(session.connection().as_ref(), engine).await
     {
         return Err(OpenError::NoReadOnlyBarrier(
@@ -995,14 +1169,25 @@ pub(crate) async fn connect_driver(
     if let Some(reason) = crate::cleartext::refusal(resolved, params) {
         return Err(OpenError::Cleartext(reason));
     }
-    if resolved.engine.is_file() && params.remote.is_none() {
-        return Ok(driver.connect(params).await?);
+    // The JDBC bridge's engines get the URL the core builds from the file's path (ADR-059).
+    let bridged = crate::jdbc::bridged_params(resolved.engine, params)?;
+    let params = bridged.as_ref().unwrap_or(params);
+    let connection = if resolved.engine.is_file() && params.remote.is_none() {
+        driver.connect(params).await?
+    } else {
+        let after = params.connect_timeout();
+        match tokio::time::timeout(after, driver.connect(params)).await {
+            Ok(connected) => connected?,
+            Err(_) => return Err(OpenError::Timeout { after }),
+        }
+    };
+    // A server SpelaionDB does not use, as it says itself: closed before anything runs on it,
+    // for opening and for the connection test alike (SDB-473).
+    if let Some(reason) = crate::gizmosql::refusal(resolved.engine, connection.as_ref()).await {
+        drop(connection);
+        return Err(OpenError::RefusedServer(reason));
     }
-    let after = params.connect_timeout();
-    match tokio::time::timeout(after, driver.connect(params)).await {
-        Ok(connected) => Ok(connected?),
-        Err(_) => Err(OpenError::Timeout { after }),
-    }
+    Ok(connection)
 }
 
 fn proxy_spec(proxy: &ResolvedProxy) -> ProxySpec {

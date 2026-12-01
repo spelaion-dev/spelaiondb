@@ -147,16 +147,73 @@
   (statements end at `;`, which is not sent; a PL/SQL unit keeps its `;`s until a line holding
   only `/`; `q'[…]'` strings), and `guard.rs`'s reading of a PL/SQL block it cannot parse
   (`oracle_unparsed_risk`: a risky word or dynamic SQL in an anonymous block asks; defining a
-  unit asks nothing). It has **no read-only mode and no agents yet**: the configuration
-  refuses `read_only` and `has_read_barrier` (`agent_view`, the form) leaves it out, because
-  a function with an autonomous transaction writes from inside a `SELECT`, even in a
-  read-only transaction (ADR-059's 2026-11-15 note), and undoes any session setting that would
-  stop it (`DISABLE COMMIT IN PROCEDURE`, `READ_ONLY = TRUE`) with an `ALTER SESSION` of its
-  own (the 2026-11-23 note; `tests/oracle.rs` keeps that evidence). Do not turn the barrier on
-  with a session setting; no exports, column statistics or data search either, which need
-  that barrier. Its tests: `tests/oracle.rs` with
+  unit asks nothing). It has **read-only connections and agents** (SDB-476), but only on a
+  session that proves the barrier: `has_read_barrier` is now true and `read_only` loads. A
+  session setting is never the barrier, because a function with an autonomous transaction writes
+  from inside a `SELECT`, even in a read-only transaction (ADR-059's 2026-11-15 note), and undoes
+  any session setting that would stop it (`DISABLE COMMIT IN PROCEDURE`, `READ_ONLY = TRUE`) with
+  an `ALTER SESSION` of its own (the 2026-11-23 note; `tests/oracle.rs` keeps that evidence).
+  Streaming exports, column statistics, the data search and "read-only for this session" run on
+  a session that passed the check, and keep refusing with its sentence on every other (SDB-478):
+  `export_stream::read_only_transaction`'s Oracle arm takes the read's own session's stored answer
+  (`read_only_transaction_refusal`: refused when the check failed or never ran, `OracleBarrier`), asks the
+  four database-wide answers again (`oracle_reads_allowed`), sends no `SET TRANSACTION` and ends
+  by the transaction state (`end_oracle_read`); the toggle runs the whole check on the session
+  itself (no transaction open, so its `ROLLBACK` probe changes nothing). Column statistics and the
+  search write Oracle's SQL (`FETCH FIRST`, a derived table without `AS`, `:1`, `TO_NUMBER`,
+  `DBMS_LOB.INSTR`). Tests: `tests/oracle_reads.rs`, and `export_stream`'s unit tests (no
+  `ROLLBACK` or `SET TRANSACTION` is sent, which the server's own statistics cannot show). ADR-080 bases the barrier on a user the database keeps read-only;
+  `testing/docker` has one (`spelaion_ro`), and `tests/oracle.rs` keeps what it refuses and the
+  write a link to a writable user still lets through (ADR-080's note of 2026-11-28, which
+  contradicts its point 8). ADR-092 supersedes ADR-080's points 3, 6, 7, 8 and 9: the barrier
+  also needs a database with no link, no user Java, no `connect` host ACE for a non-Oracle
+  principal and no library outside Oracle's schemas (asked of `SYS.DBA_DB_LINKS`,
+  `SYS.DBA_OBJECTS`, `SYS.DBA_HOST_ACES` and `SYS.DBA_LIBRARIES`, read under a DBA's grant, at
+  open and before each agent read; ADR-092's notes of 2026-11-28 and 2026-11-30, both accepted by
+  Pablo), Oracle gets no `SET TRANSACTION READ ONLY`, and a read ends by the driver's transaction
+  state, never by a `ROLLBACK`. It is on (SDB-476): `open_connection` proves the six answers per
+  session (readonly.rs::`oracle_read_only`, surfaced as the typed `OracleReadOnly` the connection
+  test reads), `run_read_only` re-checks the four dynamic answers before each agent read, and a read
+  ends by the transaction state — idle reused, otherwise the session is closed (a read-only user
+  cannot roll back). `testing/docker`'s `spelaion_ro` holds `SELECT_CATALOG_ROLE`, which the check
+  needs to read the dictionary. The core's own
+  layers are built ahead of the barrier (SDB-475): `classify.rs`'s read-only classifier has an
+  Oracle arm (it refuses the packages, URI types and `@link` names that reach outside the
+  database, in any part of a name and however written, and `SELECT … FOR UPDATE`), and
+  `classify_session_setup` reads Oracle's `ALTER SESSION` from the tokens (sqlparser does not
+  parse it), allowing only read-only-safe parameters and refusing `ENABLE COMMIT IN PROCEDURE`,
+  `SET READ_ONLY`, `SET CONTAINER` and every `SET TRANSACTION`. These are a clear message, not the
+  guarantee (ADR-020): a view or a definer's-rights function still hides a call or a link, as
+  `tests/oracle.rs` shows; the barrier is the read-only user with no database link, not these
+  names. Its tests:
+  `tests/oracle.rs` with
   `SPELAION_TEST_ORACLE=127.0.0.1:11521` (and `SPELAION_TEST_SSH` for TLS through the two
   bastions); `SPELAION_DEV_PLUGIN_ORACLE` in a development build.
+- **Firebird only exists as a plugin** (SDB-319): `spelaion-dev/spelaiondb-plugin-firebird`, on
+  rsfbclient's pure Rust client, vendored and patched there (its `vendor/rsfbclient-rust/
+  PATCHED.md`: the server's own text for NUMERIC, DECIMAL, DECFLOAT, DATE, TIME and the zoned
+  types, every blob, `OCTETS` as bytes, a connect timeout, `SET TRANSACTION`'s transaction,
+  nothing printed), pinned in `plugins.toml` (0.1.0). Its picker card says a running query
+  cannot be cancelled yet: the client sends no `op_cancel` (SDB-547). What the core has of it:
+  `Engine::Firebird` (`database` is the path on the server or an alias), `spelaion-dialect`'s
+  `firebird.rs` (`SET TERM`, PSQL modules kept whole, `q'{…}'`), `guard.rs`'s
+  `firebird_unparsed_risk` (an `EXECUTE BLOCK` asks for a risky word or `EXECUTE STATEMENT`;
+  defining a module asks nothing), `SET TRANSACTION` as the transaction's begin
+  (`transaction.rs`), OFFSET … FETCH instead of `LIMIT` (table pages, previews, column
+  statistics, data search), and one schema, `default`, left out of the names it writes
+  (`qualified`, `qualified_name`). Its read barrier (`has_read_barrier`): agents read in
+  `SET TRANSACTION READ ONLY`, read back from `MON$TRANSACTIONS` before the statement
+  (`Session::firebird_read_only`, also for streaming exports) and always rolled back; a
+  read-only connection's plugin starts every transaction read-only and is read back at open
+  (`session_setup::read_only_is_read_back`). The server refuses table writes in it, also in an
+  autonomous transaction and through `EXECUTE STATEMENT … ON EXTERNAL`; **a sequence still
+  moves on**: written out (`GEN_ID`, `NEXT VALUE FOR`) the classifier refuses it, but a function
+  or procedure that calls it is a read to the classifier. Pablo accepted it, documented
+  (SDB-319, 2026-11-30): the form's safety note (`fields.barrierNotes.firebird`) and the
+  connections guide say so, and `tests/firebird.rs`'s
+  `agents_read_firebird_in_a_read_only_transaction` keeps the evidence (a function's `GEN_ID`
+  moves the sequence in an agent's read). Do not drop that test or the note without a decision. Its tests: `tests/firebird.rs` with
+  `SPELAION_TEST_FIREBIRD=127.0.0.1:13150` and `SPELAION_DEV_PLUGIN_FIREBIRD`.
 - **libSQL only exists as a plugin** (ADR-058): `spelaion-dev/spelaiondb-plugin-libsql` (Hrana
   over HTTP, a stream as the session; the token is the password), pinned in `plugins.toml`. Its
   results and explorer come from `spelaion-sqlite-schema` by the SDK's tag, so they are
@@ -166,19 +223,88 @@
   server's), and no cancel. Its tests: `tests/libsql.rs` with `SPELAION_TEST_LIBSQL=127.0.0.1:18095`
   (and `SPELAION_TEST_SSH` and `SPELAION_TEST_SOCKS` for the tunnel and the proxy);
   `SPELAION_DEV_PLUGIN_LIBSQL` in a development build.
+- **An engine read as standard SQL gets no data changes from the core** (ADR-079, point 5,
+  SDB-548): Flight SQL, GizmoSQL, H2, HSQLDB and an external engine whose manifest names no
+  core dialect (`Engine::reads_as_standard_sql`, `Engines::standard_reading_of`; Dremio has its
+  own dialect, so it is not one of them).
+  `open_connection` wraps their connection in `standard_reading.rs`'s, whose capabilities say no
+  transactions, plans, editable results, `insert_rows`, `insert_bytes` or bound values **whatever
+  the plugin declares**, and whose `insert_rows` and `execute_bound` refuse; the session refuses
+  every edit (`Session::edit_target`, `EditError::StandardReading`) and an import says why
+  (`import/mod.rs`). The explorer and the palette hide "Import data…" from the core's
+  `ObjectActionsItem.import_rows`. Tests: `standard_reading.rs`'s (a plugin that declares
+  everything), and `tests/jdbc_bridge.rs` (it passes through the bridge 0.1.0, which declared
+  `insert_rows`, and through 0.1.1, which does not).
 - **Arrow Flight SQL is one plugin** (`spelaion-dev/spelaiondb-plugin-flightsql`): a generic
   `flightsql` engine for any server that speaks it, and `dremio` and `gizmosql` by name, its
-  results Arrow straight from the server (results on another server are refused). Each reads as
-  standard SQL under its own name (`spelaion-dialect`'s `standard.rs`: Trino's splitter, a name
-  no barrier answers to). **They have no read barrier of ours** (`Engine::has_read_barrier`,
+  results Arrow straight from the server (results on another server are refused). `flightsql`
+  and `gizmosql` read as standard SQL under their own names (`spelaion-dialect`'s
+  `standard.rs`: Trino's splitter, a name no barrier answers to). **Dremio has its own lexical
+  dialect** (`dremio.rs`, SDB-472): the standard reading plus Calcite's line comments, still a
+  name no barrier answers to. What Dremio OSS 26.0.5 showed, each finding with the statement
+  that showed it (kept as `tests/dremio_reading.rs` in the plugin's repository):
+  - Strings are standard: `SELECT 'a''b'` gives `a'b`, and `SELECT 'C:\data\'` gives
+    `C:\data\`. `SELECT 'a\'b'` is refused: a backslash escapes nothing.
+  - Names are standard: `SELECT 1 AS "x""y"` names the column `x"y`.
+    ``SELECT 1 AS `x` ``, `SELECT 1 AS [x]`, `SELECT $$a; b$$`, `SELECT $t$a$t$` and
+    `SELECT E'a\nb'` are refused.
+  - Block comments are standard: `SELECT /* outer /* inner */ still */ 1` is refused (they do not
+    nest). `SELECT 1 # c` is refused (`#` is no comment), and so is a `/*+` hint.
+  - **`//` starts a line comment**: `SELECT 1 AS a // it's; DROP TABLE c` returns one column.
+  - **A line comment ends at a carriage return too**: `SELECT 1 AS a -- c\r, 2 AS b` (and the
+    same with `//`) returns two columns.
+  - Read as standard SQL, those two hid statements: Dremio dropped the table for
+    `// '\nDROP TABLE t --'` (no statement to the standard reading, which takes `'…` for a
+    string) and for `-- c\rDROP TABLE t /*\nSELECT 1 */` (a `SELECT` to it). With `dremio.rs`
+    the guard reads `drop` first and asks (`guard.rs`'s
+    `a_drop_behind_dremios_line_comments_asks`).
+  - One statement per request: `SELECT 1; SELECT 2` is refused ("Dremio only supports single
+    statement execution"); `SELECT 1;` and `SELECT 1;;` run.
+  - What changes data: `CREATE TABLE`, `CREATE TABLE … AS`, `INSERT`, `INSERT … WITH`, `UPDATE`,
+    `DELETE`, `TRUNCATE`, `ALTER TABLE`, `DROP TABLE` (in `$scratch`), `ALTER SESSION`,
+    `ALTER SYSTEM`, `CREATE FUNCTION` and `DROP FUNCTION`. Every one starts with its verb;
+    `WITH … INSERT` is refused. `CREATE VIEW` in `$scratch` is refused (filesystem views).
+  - **No barrier of its own**: `BEGIN`, `START TRANSACTION READ ONLY` and
+    `SET TRANSACTION READ ONLY` are refused. `sys.options` has no read-only option. The open
+    source edition refuses `CREATE USER` and `GRANT` ("only supported in Enterprise
+    Edition"), so not even a user with only reads can be made. A read-only mode or agents for
+    Dremio would be a decision of its own, with its ADR (ADR-079, point 2), and nothing here
+    asks for one.
+
+  **They have no read barrier of ours** (`Engine::has_read_barrier`,
   false for them as for MongoDB and Redis): `read_only` is refused when the file loads, agents
   never see them (`AgentView::EngineWithoutBarrier`) and the form offers neither (the engine
-  list's `read_barrier`). Tests: `tests/flightsql.rs` with
+  list's `read_barrier`). **Where servers leave the standard, the guard asks** (ADR-079,
+  point 6, SDB-469): `Dialect::standard_reading` is true only for this reading (`flightsql` and
+  `gizmosql`, H2 and HSQLDB through the JDBC bridge, and someone else's plugin whose manifest
+  names no dialect: `ExternalDialect` answers with the reading it borrows). Dremio's own dialect
+  is not this reading: Dremio reads `\'` and `$$` as the standard does (SDB-472), so it is not
+  asked. On this reading a
+  statement holding a backslash right before a quote (`\'`, `\"`) or a dollar quote (`$$`,
+  `$tag$`) asks before the script runs, on every connection type (`Risk::OtherReading`, unless
+  the statement asks for worse; `guard.rs`'s `other_reading_marker`). The markers are looked
+  for in the raw text, inside strings and comments too, and in what the splitter skips (each
+  statement answers for the text since the previous one, the last for the rest), after `:name`
+  values are written in, so a value ending in a backslash asks. No engine with a dialect of its
+  own is asked anything new (`tests/properties.rs`, `guard.rs`'s tests). **Known differences
+  that are not marked**, because ordinary text does not hold them: a `;` or a quote inside a
+  backticked (`` `a;b` ``) or bracketed (`[a;b]`) name, which the standard reading takes for
+  code; `#` comments (MySQL's family, Hive), which it takes for code; and nested block comments
+  (`/* /* */ */`, PostgreSQL's family and DuckDB), which it ends at the first `*/`. Tests:
+  `tests/flightsql.rs` with
   `SPELAION_TEST_GIZMOSQL=127.0.0.1:31337` (GizmoSQL, as `gizmosql` and `flightsql`); Dremio is
   tested in the plugin's repository. **InfluxDB 3** is a kind of `flightsql` connection in the
   picker (`catalog.rs`): the plugin sends the connection's database as a `database` header on
   every call, which InfluxDB chooses its database by; `tests/influxdb.rs` with
   `SPELAION_TEST_INFLUXDB=127.0.0.1:18181` (no authentication: a token login is not done yet).
+- **The engines read as standard SQL say so to the user** (ADR-079, SDB-470):
+  `Engine::reads_as_standard_sql` (`flightsql`, `gizmosql`, `h2`, `hsqldb`, and an external
+  engine whose manifest names no core dialect; not `dremio`, whose dialect is its own) is the
+  engine list's `standard_reading`,
+  and the form adds a sentence under *Safety* for them only. The guide's "Connections read as
+  standard SQL" (`docs/guide/connections.md`) says what is read, what is not offered and the
+  known differences of ADR-079, point 6. A new engine read with `StandardDialect` goes into that
+  match too (`catalog.rs`'s test lists them).
 - **Neo4j is a plugin whose language is not SQL** (ADR-056): `spelaion-dev/spelaiondb-plugin-neo4j`
   (its HTTP Query API, user and password in HTTP Basic; each statement its own transaction),
   pinned in `plugins.toml`. Its language is `spelaion-dialect`'s `neo4j.rs`: Cypher split at `;`
@@ -218,6 +344,36 @@
   `SPELAION_TEST_SPANNER=127.0.0.1:19021` (Google's emulator; the tests create its instance and
   database), and `SPELAION_TEST_SSH` and `SPELAION_TEST_SOCKS`; `SPELAION_DEV_PLUGIN_SPANNER` in a
   development build. Google itself is not tested.
+- **GizmoSQL's backends** (SDB-473, ADR-079's note of 2026-11-30). GizmoSQL 1.42.3 serves DuckDB
+  or SQLite and says which in its server name and version, which the plugin gives as
+  `server_version` (`gizmosql duckdb v1.5.6`, `gizmosql sqlite 3`). Each finding is a test in
+  `spelaion-core`'s `tests/flightsql.rs`, one text sent as one query request through the plugin:
+  - **The SQLite backend runs every statement twice**, once at `GetFlightInfo` and again at
+    `DoGet`: one `INSERT INTO t VALUES (1)` leaves two rows, `UPDATE t SET a = a + 10` adds 20,
+    and `CREATE TABLE` answers "already exists" while the table is there. So **the core refuses
+    it as it connects** (`gizmosql.rs`, `OpenError::RefusedServer`, in `connect_driver`, so the
+    connection test says the same), on all three Flight SQL engines, since it may be reached as
+    `flightsql`. A server that says anything else is connected to as before.
+  - **The DuckDB backend runs every statement of one request** (`SELECT 1; DROP TABLE t` returns
+    1 and drops `t`). So `SELECT E'\''; DROP TABLE t; --'`, one SELECT to the standard reading,
+    drops `t` there (`E'\''` is a string to DuckDB): ADR-079's question for a backslash before a
+    quote is what stands between such a text and its hidden statements. Its reading otherwise:
+    `''` doubles a quote, a backslash is no escape (`'C:\data\'` is a string), `E'a\'b'` is
+    `a'b`, `$$…$$` and `$tag$…$tag$` are strings, block comments nest, and backquotes, brackets
+    and `#` are errors.
+  - **The SQLite backend runs only the first statement of a request** (`SELECT 1; DROP TABLE t`
+    leaves `t`) and reads SQLite's SQL: backquoted and bracketed names, no `E''` strings, no nested
+    comments, no `#`, and `$` starts a parameter, not a string. **Every client shares one
+    connection**: a temporary table one client makes is another's.
+  - **No read barrier on either.** DuckDB's `BEGIN TRANSACTION READ ONLY` refuses a write, but
+    `COMMIT; CREATE TABLE …` in one request ends it and writes. SQLite has no read-only
+    transaction, and its `PRAGMA query_only` would be every client's (not tried as a barrier: a
+    write after it left the client that set it waiting). `Engine::has_read_barrier` stays false
+    for `gizmosql`.
+  - So GizmoSQL keeps the standard reading under its own name: the backend can be told from
+    `server_version`, but reading DuckDB's SQL by it would not remove the risk point 6's markers
+    cover. The tests need `SPELAION_TEST_GIZMOSQL` (DuckDB) and `SPELAION_TEST_GIZMOSQL_SQLITE`
+    (testing/docker's `gizmosql-sqlite`, 127.0.0.1:31338).
 - **HiveServer2's engines are one plugin** (`spelaion-dev/spelaiondb-plugin-hive`, SDB-176):
   `hive`, `spark` (Spark's Thrift server), `kyuubi` and `impala`, over HiveServer2's Thrift
   service (SASL `PLAIN`, or no SASL for Impala without a password; no Kerberos yet), pinned in
@@ -229,3 +385,25 @@
   or transaction they enforce), as for the Flight SQL engines: no read-only mode, no agents.
   Tests: `tests/hive.rs` with `SPELAION_TEST_HIVE=127.0.0.1:11010` (Hive, and `SPELAION_TEST_SSH`
   for the tunnel); Spark, Kyuubi and Impala are tested in the plugin's repository.
+- **H2 and HSQLDB are files opened through the JDBC bridge** (ADR-059, SDB-317):
+  `spelaion-dev/spelaiondb-plugin-jdbc`, one plugin for both (engines `h2` and `hsqldb`), a
+  native launcher that checks the bridge's jar and starts the user's Java runtime (17 or later)
+  on it, pinned in `plugins.toml` (0.1.0). The picker's cards are `catalog.rs`'s; the form
+  says what the bridge needs (`AddConnection.tsx`'s `JDBC_BRIDGED`, `fields.jdbcHint`), and the
+  Windows smoke has a step that makes an H2 file through it (it needs a Java runtime). What
+  the core has of them: `Engine::H2` and
+  `Engine::Hsqldb` (`is_file`: `database` is the file's path, no host, tunnel or login in the
+  form), standard SQL under each name (`spelaion-dialect`, ADR-079), and **`jdbc.rs`, which
+  builds every JDBC URL**: the engine's `file:` prefix and the file's absolute path without its
+  extension (`.mv.db`; `.script`, `.properties`…), refusing a `;` (H2's `INIT` and every other
+  setting come after one), a relative path, a shared folder or a control character before the
+  plugin sees it (`connect_driver`, `create_file_database`); a connection without a user logs
+  in as the engine's administrator (`sa`, `SA`). Any change to `jdbc.rs` needs a test that tries
+  to get around it. **No read-only mode and no agents** (`has_read_barrier`): no dialect of ours
+  and no barrier tested. What the bridge turns off inside a file (Java functions and triggers,
+  H2's source code and linked tables, H2's file and network functions and HSQLDB's paths outside
+  the database's folder, ADR-093) is the plugin's, with its own adversarial tests there. Its
+  tests here: `spelaion-core`'s `tests/jdbc_bridge.rs` and `spelaion-config`'s
+  `tests/jdbc_bridge.rs`, with `SPELAION_DEV_PLUGIN_H2` and `SPELAION_DEV_PLUGIN_HSQLDB` pointing at
+  a build of the plugin, or the pinned build fetched (and a Java runtime); without the plugin the
+  core's are skipped.

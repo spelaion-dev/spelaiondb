@@ -640,7 +640,8 @@ function relationActions(connection: ConnectionKey, object: ObjectItem): Palette
     ...own(true),
     { id: "openAsSql", label: "shell:sql.openAsSql", run: () => openRelationSql(connection, session, object, "preview", true) },
     { id: "export", label: "shell:exportTable", run: () => exportRelations(connection, session, [{ schema: object.schema, name: object.name }]) },
-    ...(table ? [{ id: "import", label: "shell:importData", run: () => importIntoTable(connection, session, object) }] : []),
+    // The core says whether the connection loads rows: never on an engine read as standard SQL (ADR-079).
+    ...(table && knownObjectActions(session)?.importRows !== false ? [{ id: "import", label: "shell:importData", run: () => importIntoTable(connection, session, object) }] : []),
     { id: "copyToConnection", label: "shell:copyToConnection", run: () => copyToConnection(connection, session, object) },
     ...(table ? [{ id: "erDiagram", label: "app:palette.actions.erDiagram", run: () => openRelationDiagram(connection, session, object) }] : []),
     ...(object.kind === "view" ? [{ id: "editSource", label: "shell:editSource", run: () => editViewSource(connection, session, object) }] : []),
@@ -705,7 +706,7 @@ function schemaActions(connection: ConnectionKey, schema: string, filter: NameFi
     ...(editor ? [{ id: "setActiveSchema", label: "shell:setActiveSchema", run: () => setEditorSchema(editor, schema) }] : []),
     ...(sql
       ? [
-          { id: "importNewTable", label: "shell:importNewTable", run: () => importIntoNewTable(connection, session, schema) },
+          ...(actions?.importRows !== false ? [{ id: "importNewTable", label: "shell:importNewTable", run: () => importIntoNewTable(connection, session, schema) }] : []),
           { id: "erDiagram", label: "shell:diagram.menuSchema", run: () => openSchemaDiagram(connection, session, schema, filter) },
           // The dialog says why when the engine cannot be compared (ADR-070).
           { id: "compareSchemas", label: "shell:compare.menu", run: () => compareSchemas(connection, schema) },

@@ -258,7 +258,7 @@ pub fn check_write(dialect: &dyn Dialect, sql: &str) -> Result<(), String> {
             Risk::Truncate => "TRUNCATE is never run for agents".into(),
             Risk::DeleteAll => "DELETE without WHERE is never run for agents".into(),
             Risk::UpdateAll => "UPDATE without WHERE is never run for agents".into(),
-            Risk::UncheckedWrite | Risk::DataChange | Risk::Execution => {
+            Risk::UncheckedWrite | Risk::DataChange | Risk::Execution | Risk::OtherReading => {
                 "the statement could not be read, so its WHERE was not checked".into()
             }
         });
@@ -851,11 +851,12 @@ mod tests {
     #[test]
     fn an_engine_without_its_barrier_is_never_shown_to_agents() {
         // ADR-056, point 6: MongoDB has no agents' barrier yet, whatever `[mcp]` says; nor have
-        // the Flight SQL engines, which run SQL on any server (ADR-041).
+        // the Flight SQL engines, which run SQL on any server (ADR-041); nor, ever, an engine
+        // of someone else's plugin, whose barrier is not ours to vouch for (ADR-055).
         for engine in [
+            "external",
             "mongodb",
             "redis",
-            "oracle",
             "libsql",
             "cassandra",
             "flightsql",
@@ -865,6 +866,8 @@ mod tests {
             "spark",
             "kyuubi",
             "impala",
+            "h2",
+            "hsqldb",
         ] {
             let connection = |extra: &str| {
                 ConnectionEntry {

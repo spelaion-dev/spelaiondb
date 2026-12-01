@@ -31,6 +31,13 @@ pub struct ConnectionFile {
     /// A named protocol-compatible server chosen in the picker. For display only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine_kind: Option<String>,
+    /// With `engine = "external"` only, and always there: the engine, by the name its plugin's
+    /// manifest gives it (`foodb`), served by a plugin the user added themselves that is not
+    /// part of SpelaionDB (ADR-041, ADR-055). It names an engine, never a plugin: no file,
+    /// address or hash, so nothing here can install one or point to one. A connection whose
+    /// engine no added plugin serves says so and does not open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_engine: Option<String>,
     /// Connection type (ADR-029): `dev`, `test`, `prod` (or `production`) or the id of a type
     /// in `connection-types.toml`; its badge and safeguards apply. Any other text is a plain
     /// label with no behaviour.
@@ -234,6 +241,43 @@ pub fn engine_kind_base(kind: &str) -> Option<Engine> {
     }
 }
 
+/// The longest name an engine of someone else's plugin may have.
+pub const MAX_EXTERNAL_ENGINE: usize = 40;
+
+/// Whether `name` may name an engine served by a plugin that is not part of SpelaionDB: a
+/// connection's `external_engine`, and the engine a plugin's manifest adds (one rule for both).
+/// Lowercase letters, digits and `-`, starting with a letter, up to 40 characters; never the
+/// name of one of SpelaionDB's own engines or of a server kind of its picker, nor anything that
+/// starts with `spelaion`, so an engine that is not ours can never pass for one that is.
+pub fn check_external_engine(name: &str) -> Result<(), String> {
+    let shaped = name.len() >= 2
+        && name.len() <= MAX_EXTERNAL_ENGINE
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && !name.ends_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !shaped {
+        return Err(format!(
+            "{name:?} is not an engine's name: use lowercase letters, digits and -, starting with \
+             a letter, up to {MAX_EXTERNAL_ENGINE} characters"
+        ));
+    }
+    if Engine::parse(name).is_some() || engine_kind_base(name).is_some() {
+        return Err(format!(
+            "{name:?} is one of SpelaionDB's own engines: a plugin that is not part of SpelaionDB \
+             cannot serve it"
+        ));
+    }
+    if name.starts_with("spelaion") {
+        return Err(format!(
+            "{name:?} starts with \"spelaion\", which only SpelaionDB's own engines and plugins \
+             may"
+        ));
+    }
+    Ok(())
+}
+
 impl ConnectionFile {
     /// Identifier used by the engine-mark catalogue.
     pub fn engine_mark(&self) -> &str {
@@ -315,12 +359,25 @@ pub enum Engine {
     Opensearch,
     Solr,
     Meilisearch,
+    /// H2's database files, opened through SpelaionDB's JDBC bridge, a plugin that runs the
+    /// user's Java (ADR-059). No read-only mode and no agents.
+    H2,
+    /// HSQLDB's database files, through the same JDBC bridge as H2 (ADR-059).
+    Hsqldb,
+    /// An engine served by a plugin the user added themselves, which is not part of
+    /// SpelaionDB (ADR-041, point 5; ADR-055, point 5): the connection's `external_engine`
+    /// names which. It has no read-only mode and agents never see it.
+    External,
+    /// Firebird 3 to 5, served by its plugin over Firebird's wire protocol (SDB-319). Its read
+    /// barrier is a read-only transaction, read back from `MON$TRANSACTIONS`. A running
+    /// statement cannot be cancelled yet.
+    Firebird,
 }
 
 impl Engine {
     /// Every engine, in declaration order. `tests/engine_names.rs` checks it against a match
     /// with no `_`, so a new engine fails there until it is listed here.
-    pub const ALL: [Engine; 29] = [
+    pub const ALL: [Engine; 33] = [
         Engine::Postgres,
         Engine::Sqlite,
         Engine::Mysql,
@@ -350,6 +407,10 @@ impl Engine {
         Engine::Opensearch,
         Engine::Solr,
         Engine::Meilisearch,
+        Engine::H2,
+        Engine::Hsqldb,
+        Engine::External,
+        Engine::Firebird,
     ];
 
     /// The engine a connection file names (`as_str`'s text). Read through the same names the
@@ -392,6 +453,10 @@ impl Engine {
             Engine::Opensearch => "opensearch",
             Engine::Solr => "solr",
             Engine::Meilisearch => "meilisearch",
+            Engine::H2 => "h2",
+            Engine::Hsqldb => "hsqldb",
+            Engine::External => "external",
+            Engine::Firebird => "firebird",
         }
     }
 
@@ -427,6 +492,10 @@ impl Engine {
             Engine::Opensearch => "OpenSearch",
             Engine::Solr => "Solr",
             Engine::Meilisearch => "Meilisearch",
+            Engine::H2 => "H2",
+            Engine::Hsqldb => "HSQLDB",
+            Engine::External => "External engine (not part of SpelaionDB)",
+            Engine::Firebird => "Firebird",
         }
     }
 
@@ -453,7 +522,11 @@ impl Engine {
             | Engine::Kyuubi
             | Engine::Impala
             | Engine::Databend
-            | Engine::Spanner => true,
+            | Engine::Spanner
+            | Engine::H2
+            | Engine::Hsqldb
+            | Engine::External
+            | Engine::Firebird => true,
             Engine::Mongodb
             | Engine::Redis
             | Engine::Cassandra
@@ -503,7 +576,11 @@ impl Engine {
             | Engine::Elasticsearch
             | Engine::Opensearch
             | Engine::Solr
-            | Engine::Meilisearch => false,
+            | Engine::Meilisearch
+            | Engine::H2
+            | Engine::Hsqldb
+            | Engine::External
+            | Engine::Firebird => false,
         }
     }
 
@@ -521,9 +598,15 @@ impl Engine {
             | Engine::Sqlserver
             | Engine::Clickhouse
             | Engine::Trino
-            | Engine::Presto => true,
+            | Engine::Presto
+            // A read-only transaction, read back from `MON$TRANSACTIONS` (SDB-319).
+            | Engine::Firebird
+            // Oracle's barrier is a user the database keeps read-only, in a database with no way for
+            // that user's code to reach a writable session; each session proves it at open and each
+            // agent read re-checks (ADR-092). The engine is visible to agents and read-only
+            // connections load; a session that does not prove it is refused per session, not here.
+            | Engine::Oracle => true,
             Engine::Mongodb
-            | Engine::Oracle
             | Engine::Libsql
             | Engine::Redis
             | Engine::Cassandra
@@ -541,14 +624,63 @@ impl Engine {
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi
-            | Engine::Impala => false,
+            | Engine::Impala
+            // Reached through the JDBC bridge (ADR-059): no dialect of ours, no barrier tested.
+            | Engine::H2
+            | Engine::Hsqldb
+            | Engine::External => false,
+        }
+    }
+
+    /// Whether the core reads the engine's SQL with the standard reading because it has no
+    /// dialect of its own for it (ADR-079): statements end at `;`, strings are `'…'`, names are
+    /// `"…"`, and a server may read some text otherwise. The form and the guide say so. An
+    /// engine of someone else's plugin is read this way unless its manifest names one of the
+    /// core's dialects, which then decides (ADR-041).
+    pub fn reads_as_standard_sql(self) -> bool {
+        match self {
+            Engine::Flightsql
+            | Engine::Gizmosql
+            // Reached through the JDBC bridge (ADR-059): standard SQL under each engine's name.
+            | Engine::H2
+            | Engine::Hsqldb
+            | Engine::External => true,
+            Engine::Postgres
+            | Engine::Firebird
+            | Engine::Sqlite
+            | Engine::Mysql
+            | Engine::Mariadb
+            | Engine::Duckdb
+            | Engine::Sqlserver
+            | Engine::Clickhouse
+            | Engine::Trino
+            | Engine::Presto
+            | Engine::Mongodb
+            | Engine::Oracle
+            | Engine::Libsql
+            | Engine::Redis
+            | Engine::Cassandra
+            | Engine::Tdengine
+            | Engine::Neo4j
+            | Engine::Elasticsearch
+            | Engine::Opensearch
+            | Engine::Solr
+            | Engine::Meilisearch
+            | Engine::Databend
+            | Engine::Spanner
+            | Engine::Hive
+            | Engine::Spark
+            | Engine::Kyuubi
+            | Engine::Impala
+            // Its own lexical dialect (`dremio.rs`, SDB-472), even with no barrier of ours.
+            | Engine::Dremio => false,
         }
     }
 
     /// Embedded engines: `database` is a file, and there is no server, user or tunnel.
     pub fn is_file(self) -> bool {
         match self {
-            Engine::Sqlite | Engine::Duckdb => true,
+            Engine::Sqlite | Engine::Duckdb | Engine::H2 | Engine::Hsqldb => true,
             Engine::Postgres
             | Engine::Mysql
             | Engine::Mariadb
@@ -575,14 +707,59 @@ impl Engine {
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi
-            | Engine::Impala => false,
+            | Engine::Impala
+            | Engine::External
+            | Engine::Firebird => false,
+        }
+    }
+
+    /// The endings of the files an embedded engine's database is made of, when its name is the
+    /// file's without the whole ending (`shop.mv.db` is H2's database `shop`; `shop.script` and
+    /// `shop.properties` are HSQLDB's), as `spelaion-core`'s `jdbc.rs` reads them. Empty where
+    /// the name is the file's without its last extension (`shop.sqlite`), or there is no file.
+    pub fn database_file_endings(self) -> &'static [&'static str] {
+        match self {
+            Engine::H2 => &[".mv.db", ".h2.db"],
+            Engine::Hsqldb => &[".script", ".properties", ".data", ".log", ".backup"],
+            Engine::Sqlite
+            | Engine::Duckdb
+            // A server: its `.fdb` files are the server's, never a connection's.
+            | Engine::Firebird
+            | Engine::Postgres
+            | Engine::Mysql
+            | Engine::Mariadb
+            | Engine::Sqlserver
+            | Engine::Mongodb
+            | Engine::Clickhouse
+            | Engine::Redis
+            | Engine::Trino
+            | Engine::Presto
+            | Engine::Oracle
+            | Engine::Libsql
+            | Engine::Cassandra
+            | Engine::Tdengine
+            | Engine::Flightsql
+            | Engine::Dremio
+            | Engine::Gizmosql
+            | Engine::Neo4j
+            | Engine::Elasticsearch
+            | Engine::Opensearch
+            | Engine::Solr
+            | Engine::Meilisearch
+            | Engine::Databend
+            | Engine::Spanner
+            | Engine::Hive
+            | Engine::Spark
+            | Engine::Kyuubi
+            | Engine::Impala
+            | Engine::External => &[],
         }
     }
 
     pub fn default_port(self) -> Option<u16> {
         match self {
             Engine::Postgres => Some(5432),
-            Engine::Sqlite | Engine::Duckdb => None,
+            Engine::Sqlite | Engine::Duckdb | Engine::H2 | Engine::Hsqldb => None,
             Engine::Mysql | Engine::Mariadb => Some(3306),
             Engine::Sqlserver => Some(1433),
             Engine::Mongodb => Some(27017),
@@ -613,6 +790,9 @@ impl Engine {
             Engine::Elasticsearch | Engine::Opensearch => Some(9200),
             Engine::Solr => Some(8983),
             Engine::Meilisearch => Some(7700),
+            // The plugin's own engine: the connection says its port.
+            Engine::External => None,
+            Engine::Firebird => Some(3050),
         }
     }
 }
@@ -754,12 +934,16 @@ impl IsolationLevel {
             | Engine::Mongodb
             | Engine::Redis
             | Engine::Cassandra
-            | Engine::Tdengine => false,
+            | Engine::Tdengine
+            | Engine::H2
+            | Engine::Hsqldb
+            | Engine::External => false,
             // ClickHouse has no transactions to isolate; Trino and Presto set none per session.
             Engine::Clickhouse
             | Engine::Trino
             | Engine::Presto
             | Engine::Oracle
+            | Engine::Firebird
             | Engine::Libsql
             | Engine::Flightsql
             | Engine::Dremio
@@ -796,6 +980,7 @@ impl Engine {
             | Engine::Trino
             | Engine::Presto
             | Engine::Oracle
+            | Engine::Firebird
             | Engine::Libsql
             | Engine::Cassandra
             | Engine::Tdengine
@@ -812,7 +997,10 @@ impl Engine {
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi
-            | Engine::Impala => false,
+            | Engine::Impala
+            | Engine::H2
+            | Engine::Hsqldb
+            | Engine::External => false,
         }
     }
 }

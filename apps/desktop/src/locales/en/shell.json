@@ -310,6 +310,8 @@
     "uncheckedWrite": "DELETE or UPDATE that could not be checked for a WHERE",
     "dataChange": "Changes data where the connection's type asks first",
     "execution": "Runs on a connection that asks before every run",
+    "otherReading": "May not be the statement that runs: it holds a backslash before a quote or a dollar quote, which some servers read otherwise than standard SQL",
+    "otherReadingExplanation": "{{connection}}'s SQL is read as standard SQL, and its server may read these statements differently: what runs may not be split as shown. Nothing has run yet.",
     "executionExplanation": "{{connection}} asks before running anything. Nothing has run yet.",
     "more_one": "…and {{count}} more statement",
     "more_other": "…and {{count}} more statements",
@@ -1258,5 +1260,7 @@
     "defaultRestoreName": "Restore {{name}}",
     "saveExportOnlyAll": "Only an export that runs the query or reads the table again can be saved as a task",
     "saveImportOnlyFile": "Only an import from a file can be saved as a task"
-  }
+  },
+  "notOursMark": "Not ours",
+  "notOursMarkHint": "Its engine, {{engine}}, comes from a plugin you added that is not part of SpelaionDB: report its problems to its author."
 }

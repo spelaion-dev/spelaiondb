@@ -176,6 +176,10 @@ fn source(
     Ok(match limit {
         None => plain,
         Some(n) if dialect.name() == "sqlserver" => format!("SELECT TOP ({n}) {column}{from}"),
+        // Firebird has no LIMIT (SDB-319), nor has Oracle (SDB-478).
+        Some(n) if matches!(dialect.name(), "firebird" | "oracle") => {
+            format!("{plain}\nFETCH FIRST {n} ROWS ONLY")
+        }
         Some(n) => format!("{plain}\nLIMIT {n}"),
     })
 }
@@ -192,10 +196,19 @@ pub fn column_stats_sql(
     let column = dialect.quote_identifier(&request.column);
     let probe_source = source(dialect, request, Some(request.sample_rows + 1))?;
     let rows = source(dialect, request, sampled.then_some(request.sample_rows))?;
-    let over = |select: &str| format!("SELECT {select}\nFROM (\n{rows}\n) AS s");
+    // Oracle names a derived table without `AS`, and has no LIMIT (SDB-478).
+    let oracle = dialect.name() == "oracle";
+    let alias = if oracle { "s" } else { "AS s" };
+    let over = |select: &str| format!("SELECT {select}\nFROM (\n{rows}\n) {alias}");
     let top = if dialect.name() == "sqlserver" {
         format!(
             "SELECT TOP ({}) {column}, COUNT(*)\nFROM (\n{rows}\n) AS s\nGROUP BY {column}\nORDER BY COUNT(*) DESC, {column}",
+            request.top
+        )
+    } else if oracle {
+        format!(
+            "{}\nGROUP BY {column}\nORDER BY COUNT(*) DESC, {column}\nFETCH FIRST {} ROWS ONLY",
+            over(&format!("{column}, COUNT(*)")),
             request.top
         )
     } else {
@@ -206,7 +219,7 @@ pub fn column_stats_sql(
         )
     };
     Ok(ColumnStatsSql {
-        probe: format!("SELECT COUNT(*)\nFROM (\n{probe_source}\n) AS s"),
+        probe: format!("SELECT COUNT(*)\nFROM (\n{probe_source}\n) {alias}"),
         counts: over(&format!("COUNT(*), COUNT({column})")),
         distinct: over(&format!("COUNT(DISTINCT {column})")),
         range: has_order(request.logical).then(|| over(&format!("MIN({column}), MAX({column})"))),

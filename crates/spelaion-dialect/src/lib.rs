@@ -16,7 +16,10 @@ use spelaion_driver_api::{Dialect, RequestError, StatementSpan};
 pub mod clickhouse;
 pub mod cql;
 pub mod databend;
+pub mod dremio;
 pub mod duckdb;
+pub mod external;
+pub mod firebird;
 pub mod hive;
 pub mod http;
 pub mod mongodb;
@@ -36,7 +39,10 @@ pub mod trino;
 pub use clickhouse::ClickhouseDialect;
 pub use cql::CqlDialect;
 pub use databend::DatabendDialect;
+pub use dremio::DremioDialect;
 pub use duckdb::DuckdbDialect;
+pub use external::{EXTERNAL, ExternalDialect};
+pub use firebird::FirebirdDialect;
 pub use hive::HiveDialect;
 pub use http::HttpDialect;
 pub use mongodb::MongodbDialect;
@@ -172,10 +178,19 @@ pub fn for_engine(engine: &str) -> Option<Arc<dyn Dialect>> {
         "cassandra" => Some(Arc::new(CqlDialect)),
         // Shaped like SQL, but its own: sent as text, read here (ADR-056).
         "tdengine" => Some(Arc::new(TdengineDialect)),
-        // Flight SQL: standard SQL under each engine's own name, which no barrier answers to.
+        // Flight SQL: standard SQL under each engine's own name, which no barrier answers to,
+        // until the engine has had its own check (ADR-079, point 2).
         "flightsql" => Some(Arc::new(StandardDialect::named("flightsql"))),
-        "dremio" => Some(Arc::new(StandardDialect::named("dremio"))),
+        // Standard SQL with Calcite's line comments, checked against Dremio (SDB-472); no
+        // barrier answers to it either.
+        "dremio" => Some(Arc::new(DremioDialect)),
         "gizmosql" => Some(Arc::new(StandardDialect::named("gizmosql"))),
+        // The JDBC bridge's engines (ADR-059): standard SQL under each engine's own name, which
+        // no barrier answers to (ADR-079).
+        "h2" => Some(Arc::new(StandardDialect::named("h2"))),
+        "hsqldb" => Some(Arc::new(StandardDialect::named("hsqldb"))),
+        // `SET TERM` and PSQL modules (SDB-319).
+        "firebird" => Some(Arc::new(FirebirdDialect)),
         // HiveServer2's engines: HiveQL's lexical rules under each engine's own name.
         "hive" => Some(Arc::new(HiveDialect::named("hive"))),
         "spark" => Some(Arc::new(HiveDialect::named("spark"))),
@@ -185,6 +200,10 @@ pub fn for_engine(engine: &str) -> Option<Arc<dyn Dialect>> {
         "opensearch" => Some(Arc::new(HttpDialect::named("opensearch"))),
         "solr" => Some(Arc::new(HttpDialect::named("solr"))),
         "meilisearch" => Some(Arc::new(HttpDialect::named("meilisearch"))),
+        // An engine of someone else's plugin, before its manifest is known (the editor's own
+        // reading): standard SQL under the one name no barrier answers to. A session reads its
+        // script with the dialect its manifest names (`ExternalDialect`).
+        "external" => Some(Arc::new(StandardDialect::named(EXTERNAL))),
         _ => None,
     }
 }
@@ -213,6 +232,9 @@ mod tests {
             ("flightsql", "flightsql"),
             ("dremio", "dremio"),
             ("gizmosql", "gizmosql"),
+            ("h2", "h2"),
+            ("hsqldb", "hsqldb"),
+            ("firebird", "firebird"),
             ("neo4j", "neo4j"),
             ("databend", "databend"),
             ("spanner", "spanner"),
@@ -273,6 +295,9 @@ mod tests {
             "flightsql",
             "dremio",
             "gizmosql",
+            "h2",
+            "hsqldb",
+            "firebird",
             "hive",
             "spark",
             "kyuubi",

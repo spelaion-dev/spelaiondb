@@ -456,6 +456,17 @@ fn refused_functions(engine: &str) -> Vec<&'static str> {
             "s3('x')",
         ],
         "trino" => vec!["query('delete from t')"],
+        // Package members (the package is the name part the classifier catches) and the URI
+        // types whose constructors fetch a URL.
+        "oracle" => vec![
+            "utl_http.request('http://x')",
+            "utl_inaddr.get_host_address('x')",
+            "utl_tcp.open_connection('x', 80)",
+            "dbms_lock.sleep(1)",
+            "dbms_pipe.receive_message('p')",
+            "httpuritype('http://x')",
+            "dburitype('/x/y')",
+        ],
         _ => vec![],
     }
 }
@@ -471,6 +482,7 @@ fn hidden_function(engine: &str) -> Option<S> {
     let schema = match engine {
         "postgres" => Some("pg_catalog."),
         "sqlserver" => Some("dbo."),
+        "oracle" => Some("sys."),
         _ => None,
     };
     let quote: Option<(char, char)> = match engine {
@@ -514,11 +526,34 @@ fn hidden_function(engine: &str) -> Option<S> {
     )
 }
 
+/// Oracle only: a read that names a database link (`@link`), wherever it can go — a table, a
+/// join, a function and a sequence, with and without a schema. None is ever a read.
+fn oracle_links() -> S {
+    let places = prop::sample::select(vec![
+        "select * from emp@{l}",
+        "select * from scott.emp@{l}",
+        "select ename from emp@{l} where deptno = 10",
+        "select a from t join u@{l} on t.id = u.id",
+        "select my_func@{l}(1) from dual",
+        "select pkg.my_func@{l}(1) from dual",
+        "select my_seq@{l}.nextval from dual",
+        "select scott.my_seq@{l}.nextval from dual",
+        "select * from (select * from emp@{l})",
+    ]);
+    let link = prop::sample::select(vec!["mylink", "LINK1", "db_link", "a_b"]);
+    (places, link)
+        .prop_map(|(place, l)| place.replace("{l}", l))
+        .boxed()
+}
+
 fn labelled_hidden() -> BoxedStrategy<(&'static str, String)> {
     Union::new(BARRIER_ENGINES.iter().flat_map(|&engine| {
         let mut both = vec![hidden_write(engine).prop_map(move |s| (engine, s)).boxed()];
         if let Some(f) = hidden_function(engine) {
             both.push(f.prop_map(move |s| (engine, s)).boxed());
+        }
+        if engine == "oracle" {
+            both.push(oracle_links().prop_map(move |s| (engine, s)).boxed());
         }
         both
     }))
@@ -630,6 +665,117 @@ proptest! {
         let _ = classify_read_only_connection(dialect.name(), &sql);
         let _ = check_read_only(dialect.as_ref(), &sql);
         let _ = check_script(dialect.as_ref(), &sql, &Safeguards::default(), false);
+    }
+}
+
+// ----------------------------------------------------------- another reading (ADR-079)
+
+/// The engines read with the standard reading, which some servers leave (ADR-079, point 6).
+const STANDARD_ENGINES: &[&str] = &["flightsql", "gizmosql", "h2", "hsqldb", "external"];
+
+/// A statement that runs unasked on its own: a read, or a write that asks nothing without a
+/// connection type.
+fn quiet_statement() -> S {
+    prop::sample::select(vec![
+        "select 1",
+        "insert into t values (1)",
+        "update t set a = 1 where b = 2",
+        "delete from t where id = 3",
+        "create table u (a int)",
+    ])
+    .prop_map(str::to_string)
+    .boxed()
+}
+
+/// A dollar quote's tag, as PostgreSQL reads one: none, or a letter or `_` and then letters,
+/// digits or `_`.
+fn dollar_tag() -> S {
+    prop_oneof![
+        Just(String::new()),
+        ("[a-z_]", "[a-z0-9_]{0,4}").prop_map(|(first, rest)| format!("{first}{rest}")),
+    ]
+    .boxed()
+}
+
+/// `hidden`, behind a marker of another reading: text the standard reading takes for one
+/// statement (or a string, or a comment) where such a server reads `hidden` as a statement of its
+/// own.
+fn behind_a_marker() -> BoxedStrategy<(&'static str, String, String)> {
+    let filler = text_of("ab ;", 6);
+    let backslash = (
+        prop::sample::select(vec!["'", "\""]),
+        filler.clone(),
+        quiet_statement(),
+        filler.clone(),
+    )
+        .prop_map(|(quote, before, hidden, after)| {
+            let script = format!(
+                "select {quote}a\\{quote}{before}; {hidden}; select {quote}c\\{quote}{after}"
+            );
+            (hidden, script)
+        });
+    let dollar =
+        (dollar_tag(), filler.clone(), quiet_statement()).prop_map(|(tag, before, hidden)| {
+            let script = format!("select ${tag}${before}; {hidden}; ${tag}$");
+            (hidden, script)
+        });
+    let comment = (
+        prop::sample::select(vec!["\\'", "\\\"", "$$", "$x$"]),
+        quiet_statement(),
+    )
+        .prop_map(|(marker, hidden)| (hidden.clone(), format!("-- {marker}\n{hidden}")));
+    (
+        prop::sample::select(STANDARD_ENGINES),
+        prop_oneof![backslash, dollar, comment],
+    )
+        .prop_map(|(engine, (hidden, script))| (engine, hidden, script))
+        .boxed()
+}
+
+proptest! {
+    #![proptest_config(config(512))]
+
+    /// On the standard reading, a statement behind a backslash before a quote, or behind a dollar
+    /// quote, never runs unasked: the guard asks whatever the connection's type, and a run that
+    /// skipped the question is refused by the core.
+    #[test]
+    fn a_statement_behind_another_readings_marker_never_runs_unasked(
+        (engine, hidden, script) in behind_a_marker()
+    ) {
+        let _turn = crate::serial::file_turn(module_path!());
+        let dialect = dialect(engine);
+        prop_assert!(
+            script_risks(dialect.as_ref(), &script, &Safeguards::default())
+                .iter()
+                .any(|risky| risky.risk == Risk::OtherReading),
+            "{}: {:?} (hiding {:?}) asked nothing about its reading", engine, script, hidden
+        );
+        prop_assert!(
+            check_script(dialect.as_ref(), &script, &Safeguards::default(), false).is_err(),
+            "{}: {:?} passed the guard unasked", engine, script
+        );
+    }
+
+    /// No engine with a dialect of its own is asked about another reading, whatever its text.
+    #[test]
+    fn an_engine_with_a_dialect_is_never_asked_about_another_reading(
+        which in 0..sql_dialects().len(),
+        sql in text_of("selct drop;'\"`$\\ \nab_1-/*", 40),
+    ) {
+        let _turn = crate::serial::file_turn(module_path!());
+        let (label, dialect) = sql_dialects().swap_remove(which);
+        if dialect.standard_reading() {
+            return Ok(());
+        }
+        for production in [false, true] {
+            let safeguards = Safeguards { confirm_data_changes: production, ..Safeguards::default() };
+            prop_assert!(
+                script_risks(dialect.as_ref(), &sql, &safeguards)
+                    .iter()
+                    .all(|risky| risky.risk != Risk::OtherReading),
+                "{}: {:?} was asked about another reading", label, sql
+            );
+        }
     }
 }
 

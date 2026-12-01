@@ -825,6 +825,7 @@ fn tls_of(row: &Row, engine: Option<Engine>) -> Option<ImportedTls> {
             | Engine::Trino
             | Engine::Presto
             | Engine::Oracle
+            | Engine::Firebird
             | Engine::Libsql
             | Engine::Cassandra
             | Engine::Tdengine
@@ -841,7 +842,10 @@ fn tls_of(row: &Row, engine: Option<Engine>) -> Option<ImportedTls> {
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi
-            | Engine::Impala,
+            | Engine::Impala
+            | Engine::H2
+            | Engine::Hsqldb
+            | Engine::External,
         )
         | None => None,
     };

@@ -22,6 +22,9 @@ host ──127.0.0.1:2221──► bastion1 ──(mid network)──► bastion
   (`SPELAION_TEST_CLICKHOUSE`, `SPELAION_TEST_TRINO`, `SPELAION_TEST_PRESTO`,
   `SPELAION_TEST_GIZMOSQL`; behind the
   bastions they are `clickhouse:8123`, `trino:8080`, `presto:8080` and `gizmosql:31337`).
+- GizmoSQL with its SQLite backend is on `127.0.0.1:31338` (`SPELAION_TEST_GIZMOSQL_SQLITE`, no
+  tunnel): that backend runs every statement twice, so SpelaionDB refuses it as it connects, and
+  `spelaion-core`'s `tests/flightsql.rs` shows why (SDB-473).
 - PgBouncer in transaction mode, in front of `postgres`, is on `127.0.0.1:16432`
   (`SPELAION_TEST_PGBOUNCER`, SDB-396): user and password `spelaion`, database `spelaion`. It
   keeps no prepared statements for its clients and hands each transaction to the server
@@ -30,9 +33,32 @@ host ──127.0.0.1:2221──► bastion1 ──(mid network)──► bastion
 - Oracle Database Free (Oracle's lite image, about 2 GB; a minute or two to start the first
   time) is on `127.0.0.1:11521` (`SPELAION_TEST_ORACLE`; behind the bastions `oracle:1521`):
   user and password `spelaion`, service `FREEPDB1`, made by `oracle/startup` on every start.
-  Its TCPS is a TLS proxy in front of it (the lite image has no `orapki`), on
+  A second, local user, `spelaion_ro` (password `spelaion`), is kept read-only by the database
+  itself (`ALTER USER spelaion_ro READ ONLY`, 23ai and later; ADR-080): every write its
+  sessions try fails with ORA-28194, and so do their `COMMIT`, `ROLLBACK` and `SAVEPOINT`. It
+  may read `spelaion.spelaion_ro_reads` (one row); tests grant it more on their own objects. It
+  also holds `SELECT_CATALOG_ROLE`, which the read barrier (ADR-092) needs to read the data
+  dictionary (links, Java, network ACEs, libraries) — a DBA grants it, as the guide says.
+  `oracle/startup/02-spelaion-ro.sql` makes it, grants the role, and sets it read-only again, on every start.
+  The tests that need an administrator (to change a user, make a public database link or read
+  `v$session`, or grant a Java permission) connect as `system` with `ORACLE_PWD`. The lite image
+  runs Java stored procedures, but not `UTL_HTTP` or `UTL_TCP` (every network access check fails
+  with ORA-29332: `SYS.DBMS_NETWORK_ACL_ADMIN` is missing from the root), nor external procedures
+  (ORA-28575: no `libagtsh.so`, no `$ORACLE_HOME/hs`), nor XDB's HTTP gateway
+  (`DBMS_XDB_CONFIG`'s body is invalid). Its TCPS is a TLS proxy in front of it (the lite image has no `orapki`), on
   `127.0.0.1:12484` and `oracle-tls:2484`, with a certificate for `localhost` and
   `oracle-tls` signed by `keys/ca.crt` (`gen-keys.sh`).
+- Oracle Database Free's **full** image (the same 23.26.3 release, about 7 GB) is the optional
+  service `oracle-full`, in the Compose profile `oracle-full`. A plain `up` never starts it, and
+  CI never runs it. It exists for the channel tests the lite image cannot run (`UTL_HTTP`,
+  `UTL_TCP`, external procedures; ADR-092's note of 2026-11-28), which read
+  `SPELAION_TEST_ORACLE_FULL=127.0.0.1:11522` and are skipped without it. The same
+  `oracle/startup` scripts make `spelaion` and `spelaion_ro`; the tests grant what each channel
+  needs as `system` and take it back. Its 3 GiB limit comes on top of the default phase's
+  11.5 GiB, so on a 16 GB machine stop `oracle` and `oracle-tls` while it runs. Start it with
+  `docker compose -f testing/docker/compose.yaml --profile oracle-full up -d --wait oracle-full`
+  and stop it with `docker compose -f testing/docker/compose.yaml --profile oracle-full stop
+  oracle-full`.
 - Apache Hive 4.0.1's HiveServer2 (with its embedded metastore; about 3 GB, half a minute to
   start) is on `127.0.0.1:11010` without authentication (`SPELAION_TEST_HIVE`; behind the
   bastions `hive:10000`). Its JVM is bounded (`mem_limit`), like every new JVM service here.
@@ -108,9 +134,9 @@ docker compose -f testing/docker/compose.yaml up -d --force-recreate --renew-ano
 ## CI memory budget
 
 The main Compose project has a hard limit on every container. CI uses two phases: the default
-twenty-one services total **11,536 MiB (11.27 GiB)**; after they stop, Hive, Trino, Presto, InfluxDB, GreptimeDB and
+twenty-two services total **11,664 MiB (11.39 GiB)**; after they stop, Hive, Trino, Presto, InfluxDB, GreptimeDB and
 the two bastions total **6,784 MiB (6.625 GiB)**. The smoke job starts only the servers its app tests
-use, for **9,952 MiB (9.719 GiB)**. Running all twenty-six at once would total 18,192 MiB
+use, for **9,952 MiB (9.719 GiB)**. Running all twenty-seven at once would total 18,320 MiB
 and leave too little room for compilation. Public GitHub `ubuntu-latest` runners have
 [16 GB of RAM](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-public-repositories).
 Before starting either CI job's services, `check-memory.py` checks the resolved Compose JSON:
@@ -141,6 +167,7 @@ them to this budget.
 | oracle-tls | 32 | Container limit |
 | PgBouncer | 16 | Container limit |
 | TDengine | 256 | Container limit |
+| Firebird | 128 | 32 MiB of sorts in memory (`TempCacheLimit`) |
 | Databend, Spanner emulator, InfluxDB (each) | 1024 | Container limit |
 | Hive (separate phase) | 1536 | 768 MiB heap, 128 MiB direct buffers, 64 MiB code cache |
 | GreptimeDB (separate phase) | 1024 | Container limit |

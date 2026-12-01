@@ -34,6 +34,7 @@ async fn open_with_setup(
         },
         name: "Plans test".into(),
         engine: Engine::Postgres,
+        external_engine: None,
         env: None,
         kind: None,
         params: ConnectParams {
@@ -506,7 +507,8 @@ async fn plans_are_serialized_cancellable_and_record_explicit_runs_in_history() 
             let mut started = Some(started_tx);
             plan::explain(
                 &s,
-                "SELECT pg_sleep(30)",
+                // Named for the wait below: this file's other tests also run `pg_sleep(30)`.
+                "SELECT pg_sleep(30) AS plan_queue_cancel",
                 analyzed(),
                 &p,
                 Some((history, scope)),
@@ -525,8 +527,9 @@ async fn plans_are_serialized_cancellable_and_record_explicit_runs_in_history() 
     // `StatementStarted` is the core's event: the statement may not have reached the server
     // yet, and PostgreSQL drops a cancel that arrives before its query (SDB-221). The cancel
     // below must find `pg_sleep` running, or the plan sleeps its 30 s (SDB-356). Another
-    // session sees it start.
-    wait_until_running_on_server("pg_sleep(30)").await;
+    // session sees it start: this test's own statement, by its name, never a sibling test's
+    // `pg_sleep(30)`, which runs in parallel on the same server (SDB-550).
+    wait_until_running_on_server("plan_queue_cancel").await;
     let queued = plan::explain(
         &session,
         "UPDATE plan_queue SET value=2 WHERE value=1",

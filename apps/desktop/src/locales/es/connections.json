@@ -9,6 +9,9 @@
   "noMatches": "Ninguna base de datos coincide con la búsqueda.",
   "comingSoon": "Próximamente",
   "comingSoonHint": "{{engine}} todavía no está soportado",
+  "limitations": {
+    "firebird": "Todavía no se puede cancelar una consulta en curso"
+  },
   "needsPlugin": "Plugin no instalado",
   "pluginDownloading": "Descargando el plugin…",
   "needsPluginHint": "{{engine}} necesita el plugin {{plugin}}, que no está instalado. Elígelo para abrir Ajustes > Plugins.",
@@ -17,7 +20,8 @@
   "categories": {
     "relational": "Relacionales",
     "analytical": "Analíticas",
-    "nosql": "NoSQL"
+    "nosql": "NoSQL",
+    "external": "Añadidos por ti, no forman parte de SpelaionDB"
   },
   "sections": {
     "server": "Servidor",
@@ -65,18 +69,25 @@
     "file": "Fichero",
     "fileHint": "Un fichero existente, o uno nuevo y vacío con «Nueva base de datos…». Dentro del repositorio la ruta se guarda relativa a él.",
     "fileFolder": "Carpeta",
-    "fileFolderHint": "Cada fichero CSV, TSV o Parquet de la carpeta se muestra como una tabla, leída por DuckDB. No se lee nada fuera de la carpeta ni se escribe nada en ella. Dentro del repositorio la ruta se guarda relativa a él.",
+    "fileFolderHint": "Cada fichero CSV, TSV, Parquet o dBase (.dbf, con sus memos .dbt o .fpt) de la carpeta se muestra como una tabla, leída por DuckDB. No se lee nada fuera de la carpeta ni se escribe nada en ella. Dentro del repositorio la ruta se guarda relativa a él.",
     "chooseFileFolder": "Elige la carpeta de ficheros",
     "fileFolderSafety": "Una carpeta de ficheros es siempre de solo lectura y nunca se muestra a los agentes de IA.",
     "readOnly": "Solo lectura",
     "mcpExposed": "Exponer a agentes de IA",
     "mcpHint": "Los agentes que usan spelaiondb mcp solo pueden leer, y cada consulta queda auditada.",
     "mcpWritesUnavailable": "Las escrituras de los agentes aún no están disponibles para este motor: los agentes que usan spelaiondb mcp solo pueden leer, y cada consulta queda auditada.",
+    "barrierNotes": {
+      "firebird": "El modo de solo lectura y los agentes leen en una transacción de solo lectura, que no escribe ninguna fila. Una secuencia (generador) aún puede avanzar a través de una función llamada desde un SELECT: las secuencias quedan fuera de las transacciones.",
+      "oracle": "El modo de solo lectura y los agentes se apoyan en esta base de datos, no en SpelaionDB. Necesitan Oracle Database 23ai o posterior y un DBA que: mantenga al usuario de la conexión en solo lectura (ALTER USER … READ ONLY); le deje leer el diccionario (SELECT_CATALOG_ROLE, o SELECT sobre SYS.DBA_DB_LINKS y otras cuatro vistas, concedido por SYS); y deje la base de datos sin ningún enlace (database link), y sin Java, entradas de acceso a la red ni bibliotecas fuera de los esquemas propios de Oracle. SpelaionDB lo comprueba cada vez que se conecta y antes de cada lectura de un agente, y si no se cumple, se niega. Los agentes nunca escriben en Oracle."
+    },
     "serviceName": "Nombre del servicio",
+    "jdbcHint": "Se abre con el puente JDBC de SpelaionDB, que necesita Java 17 o posterior en este equipo. Entra como el administrador del fichero, sin contraseña; un fichero con otro usuario o con contraseña aún no se abre. No se ejecuta nada que defina el fichero, y se rechazan las funciones de ficheros y de red de H2 (CSVREAD, FILE_READ…).",
+    "gizmosqlBackendHint": "Solo su backend DuckDB: SpelaionDB rechaza el backend SQLite de GizmoSQL al conectar, porque ese backend ejecuta cada sentencia dos veces.",
     "localdbInstance": "Instancia de LocalDB",
     "localdbHint": "Se llega por su canalización en este equipo (solo Windows). SpelaionDB inicia la instancia con SqlLocalDB si no está en marcha.",
     "localdbWindowsAccount": "Sin usuario, LocalDB te conecta con tu cuenta de Windows.",
     "noBarrierSafety": "El modo solo lectura y los agentes aún no están disponibles para este motor: SpelaionDB todavía no tiene una salvaguarda para ellos en él. El aviso de seguridad sigue preguntando antes de las sentencias de riesgo.",
+    "standardReading": "Su SQL se lee como SQL estándar, porque SpelaionDB no tiene un dialecto propio para este motor: las sentencias terminan en ;, las cadenas van entre '…' y los nombres entre \"…\". Su servidor puede leer algunos textos de otra forma; la guía dice dónde.",
     "noSqlSafety": "El modo solo lectura y los agentes aún no están disponibles para este motor: SpelaionDB todavía no tiene una salvaguarda para ellos en él. El aviso de seguridad sigue preguntando antes de borrar o vaciar una colección.",
     "mcpAccess": "Los agentes pueden",
     "mcpRead": "Solo leer",
@@ -207,6 +218,7 @@
       "target": "Llegar a {{host}}:{{port}}",
       "database": "Iniciar sesión en la base de datos {{database}} de {{engine}} como {{user}}",
       "sessionSetup": "Configuración de la sesión",
+      "readBarrier": "Comprobar que la base de datos mantiene a este usuario en solo lectura",
       "databaseNoName": "Iniciar sesión en {{engine}} como {{user}}",
       "file": "Abrir el archivo de {{engine}} {{database}}",
       "ssm": "Sesión de AWS SSM a través de {{target}}",
@@ -227,6 +239,15 @@
       "tls": "TLS",
       "timeout": "Tiempo agotado",
       "kubernetes": "Kubernetes",
+      "oracleWritable": "El usuario no es de solo lectura",
+      "oracleNoReadOnlyUsers": "Sin usuarios de solo lectura",
+      "oracleCommonUser": "Usuario común",
+      "oracleMissingGrant": "No puede leer el diccionario",
+      "oracleLinks": "Enlaces de base de datos",
+      "oracleUserJava": "Java de usuario",
+      "oracleHostAces": "Entradas de acceso a la red",
+      "oracleLibraries": "Bibliotecas de usuario",
+      "oracleCheckFailed": "Falló la comprobación de solo lectura",
       "other": "Error",
       "ssm": "AWS SSM"
     },
@@ -245,6 +266,15 @@
       "tls": "Falló la conexión cifrada: revisa el modo SSL/TLS, el certificado de la autoridad y que el nombre del servidor coincida con su certificado (a través de un túnel se sigue comprobando el nombre real del servidor).",
       "timeout": "No hubo respuesta a tiempo: puede que el servidor esté caído o que un cortafuegos descarte los paquetes. Revisa la dirección, o sube el tiempo máximo de conexión si la red solo es lenta.",
       "kubernetes": "kubectl no pudo redirigir el puerto: revisa el contexto, el espacio de nombres, el recurso y el puerto en la pestaña Kubernetes, y que kubectl funcione desde un terminal.",
+      "oracleWritable": "El modo de solo lectura y los agentes necesitan un usuario que la base de datos mantenga en solo lectura. Pide a un DBA que ejecute ALTER USER <usuario> READ ONLY para el usuario de esta conexión y vuelve a probar.",
+      "oracleNoReadOnlyUsers": "Esta versión de Oracle no tiene usuarios de solo lectura. El modo de solo lectura y los agentes necesitan Oracle Database 23ai o posterior; desactívalos para esta conexión.",
+      "oracleCommonUser": "Es un usuario común (C##…), que la comprobación no acepta. Usa un usuario local de la base de datos conectable (PDB), en solo lectura.",
+      "oracleMissingGrant": "El usuario no puede leer las vistas del diccionario que necesita la comprobación. Pide a un DBA que le conceda SELECT_CATALOG_ROLE o, como SYS, SELECT sobre SYS.DBA_DB_LINKS, DBA_OBJECTS, DBA_USERS, DBA_HOST_ACES y DBA_LIBRARIES.",
+      "oracleLinks": "Un enlace de base de datos se conecta como otro usuario, que no es de solo lectura, así que no se ofrece una base de datos con enlaces. Un DBA debe eliminar todos los enlaces, o desactiva el modo de solo lectura y los agentes para esta conexión.",
+      "oracleUserJava": "El Java de un usuario con escritura puede abrir una conexión de vuelta a la base de datos y confirmar cambios. Un DBA debe eliminar el Java que esté fuera de los esquemas propios de Oracle, o desactiva el modo de solo lectura y los agentes.",
+      "oracleHostAces": "Una entrada de acceso a la red permite que el código de un usuario con escritura llegue a un servicio que escriba de vuelta. Un DBA debe quitar todas las entradas connect de usuarios fuera de los esquemas propios de Oracle, o desactiva el modo de solo lectura y los agentes.",
+      "oracleLibraries": "Un procedimiento externo escribe a través de una biblioteca. Un DBA debe eliminar las bibliotecas que estén fuera de los esquemas propios de Oracle, o desactiva el modo de solo lectura y los agentes.",
+      "oracleCheckFailed": "La comprobación no pudo ejecutarse, así que el modo de solo lectura y los agentes se negarían. Mira el mensaje y vuelve a probar.",
       "other": "Mira el mensaje. Copia el diagnóstico para compartirlo: no incluye secretos.",
       "ssm": "AWS SSM no pudo iniciar la sesión: comprueba que la AWS CLI v2 y el plugin de Session Manager están instalados (el mensaje dice qué falta), que has iniciado sesión (aws sso login con perfiles SSO) y que el destino es un nodo administrado en el que puedes abrir sesiones."
     }
@@ -589,5 +619,8 @@
     "transactionHint": "En modo transacción cada transacción puede ir por otra conexión al servidor: SpelaionDB no usa sentencias preparadas, y la sesión no tiene valores por defecto, sentencias de inicio, esquema propio ni modo de solo lectura.",
     "noSession": "Esta conexión pasa por un pooler en modo transacción, que no conserva ajustes de sesión: estos no se guardan. Cualifica los nombres con su esquema, o fija lo que necesites dentro de cada transacción.",
     "noReadOnly": "No disponible a través de un pooler en modo transacción: el modo de solo lectura de la sesión duraría una sola transacción. Usa un usuario de base de datos de solo lectura, o conecta a través del pooler en modo sesión."
-  }
+  },
+  "notOurs": "No es parte de SpelaionDB",
+  "notOursHint": "{{engine}} viene del plugin {{plugin}} {{version}}, que dice ser de {{author}}. No forma parte de SpelaionDB: sin modo de solo lectura, nada para agentes, y sus problemas van a su autor.",
+  "externalMissing": "El motor de esta conexión, {{engine}}, no forma parte de SpelaionDB, y ninguno de los plugins que has añadido lo sirve."
 }

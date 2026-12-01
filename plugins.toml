@@ -37,9 +37,10 @@
 #
 # Pinned: DuckDB, SQL Server, MySQL and MariaDB (one plugin), PostgreSQL, MongoDB, ClickHouse,
 # Redis, Trino and Presto (one plugin), Oracle, libSQL, Cassandra, Flight SQL (one plugin for its
-# engines), Neo4j, TDengine and HiveServer2 (one plugin for Hive, Spark, Kyuubi and Impala). None
-# of their drivers is compiled into the core: these builds, inside the installer, are what serves
-# those engines.
+# engines), Neo4j, TDengine, HiveServer2 (one plugin for Hive, Spark, Kyuubi and Impala),
+# Databend, Spanner, the HTTP search engines (one plugin), the JDBC bridge (one plugin for H2 and
+# HSQLDB) and Firebird. None of their drivers is compiled into the core: these builds, inside the
+# installer, are what serves those engines.
 
 schema_version = 1
 
@@ -146,34 +147,34 @@ program_sha256 = "844b07de5738ef0489a7e208ba63c3de6b98e207899f2c0515f0f7e6c13974
 [[plugin]]
 name = "spelaiondb-plugin-duckdb"
 repository = "spelaion-dev/spelaiondb-plugin-duckdb"
-version = "0.1.3"
+version = "0.1.4"
 protocol = "1.3"
 engines = ["duckdb"]
 min_app = "0.10.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-duckdb-0.1.3-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "7bdf2f222a9033e4f51fcf012928b3f4a068600b14cf88cf49e04aea257f90f5"
-archive_size = 19214116
-program_sha256 = "6d536331666c609d0780d5b2e7dcc700631fa5857a6ba313206ac740c6a5497a"
+archive = "spelaiondb-plugin-duckdb-0.1.4-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "b78a734607ab57a788f91515ff2928927d30f728dc6dd159e196c5521a33d468"
+archive_size = 19413767
+program_sha256 = "30b5842495a0da5bdc34e6f7dd7bfb7ef8600f42d077f23ef3af814f6716c520"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-duckdb-0.1.3-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "c7ba56fc96217ede073a331fea3bd8762f1d5d0146f841512be23d97eb8a684b"
-archive_size = 20813621
-program_sha256 = "dc953cb6ec048560cba40baba5ed69bb72bab972e96491bf24f2983c6a62d243"
+archive = "spelaiondb-plugin-duckdb-0.1.4-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "b44e7ecdf998b3ce700c9d05c0a0a00db9d53b1dc8cd808ba9e02ff0cac2cc32"
+archive_size = 21023001
+program_sha256 = "4017957802c96f46ff0b15023a32cdb6bd40784d86f08922edafae5160652e42"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-duckdb-0.1.3-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "b50416b87943443b9e06a738b496928fe9e77ccc3d0c545c5e8061373c6a2a3f"
-archive_size = 16495778
-program_sha256 = "d01a1b00d81265caeb46e00c432d200a42d1201d84927613aa531a910afd42c6"
+archive = "spelaiondb-plugin-duckdb-0.1.4-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "07198f012e639df61634cc01af889a8ea611c8bc092fb74fdc53433ac07ada94"
+archive_size = 16706356
+program_sha256 = "0f3176302a08e113672897a1389f8a831a9f62d4dedf596e5bf36ea1cb195370"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-duckdb-0.1.3-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "07b2623b510945dab016009e71427fc6ecbc9d8cde1c188c4faf0b24c0da168d"
-archive_size = 22728366
-program_sha256 = "48596ba146369489ea597e5454fe601fbb3347859725c9042116218e69945f9e"
+archive = "spelaiondb-plugin-duckdb-0.1.4-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "e5714f110f09adeb584fe66536d91754a3aad04a70e1f9f5a5dd6017964224af"
+archive_size = 22949696
+program_sha256 = "aeb7e42c69d621c8c9f22dc6fbd14b88b18039b72528dbff39dbb85828727c9a"
 
 [[plugin]]
 name = "spelaiondb-plugin-mongodb"
@@ -404,38 +405,40 @@ archive_size = 4145553
 program_sha256 = "b67d2d26d71b3eee9c8909b9d6f7f5af52a5020c9394601e082fdb34e49db63f"
 
 # Arrow Flight SQL: one plugin for any server that speaks it, Dremio and GizmoSQL; InfluxDB 3 is a
-# `flightsql` connection whose database the plugin sends as a header (0.1.1).
+# `flightsql` connection whose database the plugin sends as a header (0.1.1). 0.1.2 reports a
+# connection cut while a statement waits as lost, never as the server's refusal, and tests that
+# each statement goes once, as a query request (ADR-079, point 7).
 [[plugin]]
 name = "spelaiondb-plugin-flightsql"
 repository = "spelaion-dev/spelaiondb-plugin-flightsql"
-version = "0.1.1"
+version = "0.1.2"
 protocol = "1.1"
 engines = ["flightsql", "dremio", "gizmosql"]
 min_app = "0.10.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-flightsql-0.1.1-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "d045fb54c6146ab8cfad7a7581f0650e812e774e03ebd3191142f20e4c95522a"
-archive_size = 4155240
-program_sha256 = "9931d71d437bb1100a920a76a9a502059ac38cb516e6cc57c84f9f893b5480ba"
+archive = "spelaiondb-plugin-flightsql-0.1.2-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "47683e17378c2f835109560bd25311abb23ccbbb76035e56aa3b047ed566220c"
+archive_size = 4154859
+program_sha256 = "2d9dabe046f2ae7ac62c0908f5a900d1fdab4af27709bfaf16f5cf07bce74725"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-flightsql-0.1.1-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "605f0a942c834c3e3e56566b32b062ffb3c024917fe953806953e6fa2c8d57cc"
-archive_size = 4519627
-program_sha256 = "5b9a0d695bc51e3e75bbba5e4204ed99f5a981b51dbf2e89798c61969f302af2"
+archive = "spelaiondb-plugin-flightsql-0.1.2-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "9bf17ab68f0c40111dfff79c7de827ae011cc69c25bb58ed4aacea5f2b4b311d"
+archive_size = 4520423
+program_sha256 = "cd1167d6e37d663ba41e0324e5cafe0f0394c4549c17b0e35b631ca87bd9d547"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-flightsql-0.1.1-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "e319957a343bd6a899a52bf0c70e1b988379a7132fd3a29e01418ca30416ce88"
-archive_size = 4635472
-program_sha256 = "c448e6f02d13e00a7ab82696dc1cb69a7b8705129c8155eb17247194ca8641a5"
+archive = "spelaiondb-plugin-flightsql-0.1.2-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "c98ae4fd5a2a38384bcdf2940a15e657c956047579126e7c492c91a13c3c1bf1"
+archive_size = 4637196
+program_sha256 = "52cf99409ef9897341c6f38eecbb7bcfa780518a713cd5b9f275291fd0adb6e2"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-flightsql-0.1.1-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "a5db5e50aeaee91fb623590268e732d6695222a86f0675c042311d17f64bf0cd"
-archive_size = 4811829
-program_sha256 = "9b69071f679ffa2832c4aed78c1e3651b38953ac7a4ab641b55aa9d9246b87c3"
+archive = "spelaiondb-plugin-flightsql-0.1.2-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "717ebedc37fa2fda3ecf1fcaca59c2ece7fc35ad355ada41b62aa37b4683bad8"
+archive_size = 4812135
+program_sha256 = "cdc6b4cc0ce9f529147cb41857476ce7ef18b355583808bc3a7b2484fa94466d"
 
 # Neo4j: Cypher over its HTTP Query API, a language that is not SQL (ADR-056).
 [[plugin]]
@@ -633,3 +636,71 @@ archive = "spelaiondb-plugin-search-0.1.1-x86_64-unknown-linux-gnu.tar.gz"
 archive_sha256 = "1ba90111c8440ae529c51764a1dcd8a08812bb12062bddb9a775369f0851482c"
 archive_size = 2443548
 program_sha256 = "d7a48b7c30fcba43b79b5bf9bd733c1482c95a527685ec26e11368a5e0ca6d50"
+
+# H2 and HSQLDB files: a native launcher that checks the JDBC bridge's jar and starts it in the
+# user's Java runtime, 17 or later (ADR-059, ADR-093).
+[[plugin]]
+name = "spelaiondb-plugin-jdbc"
+repository = "spelaion-dev/spelaiondb-plugin-jdbc"
+version = "0.1.1"
+protocol = "1.4"
+engines = ["h2", "hsqldb"]
+min_app = "0.19.0"
+
+[plugin.platform.aarch64-apple-darwin]
+archive = "spelaiondb-plugin-jdbc-0.1.1-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "caf03b2861cdc9ace30789ddea911e0a459b5057c7980f101a5b9ab314ff2dbb"
+archive_size = 10008210
+program_sha256 = "3d7cef90d6289a10f4bfbe2ccb830995993709c165416574cd1a1f16e83c5b37"
+
+[plugin.platform.x86_64-apple-darwin]
+archive = "spelaiondb-plugin-jdbc-0.1.1-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "72d658c7c6faeb80c8e1a65b9a9c35ffc8e87f52c8160a60de2a1cf2b5a38672"
+archive_size = 10036654
+program_sha256 = "9da2ef387d1a39285718a6e168ebee1718db74b6e574bafdb21622dbf70df89c"
+
+[plugin.platform.x86_64-pc-windows-msvc]
+archive = "spelaiondb-plugin-jdbc-0.1.1-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "97c2858236cb71c770be9f502fb71f3fbc29476683f2cc5963d83493274c8867"
+archive_size = 10019058
+program_sha256 = "0e1f4e1554089a1a7fcae334ecb8cc73426fad5ec41366c0c6c37f345ae11435"
+
+[plugin.platform.x86_64-unknown-linux-gnu]
+archive = "spelaiondb-plugin-jdbc-0.1.1-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "c8522b212eee3210a8c4a3eb29265c25dbdfb53692465c2f7a8f781bf5694b8e"
+archive_size = 10126222
+program_sha256 = "cdfb727425635d257cb9cbdd6e0de77cbe6ecc84e86e82a9c16bdca3381c7e79"
+
+# Firebird 3 to 5: its wire protocol through rsfbclient's pure Rust client, patched in the
+# plugin's repository (SDB-319). A running statement cannot be cancelled yet (SDB-547).
+[[plugin]]
+name = "spelaiondb-plugin-firebird"
+repository = "spelaion-dev/spelaiondb-plugin-firebird"
+version = "0.1.0"
+protocol = "1.4"
+engines = ["firebird"]
+min_app = "0.10.0"
+
+[plugin.platform.aarch64-apple-darwin]
+archive = "spelaiondb-plugin-firebird-0.1.0-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "df29e495623b5a9997e4ca587e27ef67b4ea010e825596d72ce8347d54512a37"
+archive_size = 1555022
+program_sha256 = "c907c48588a50ed5d18d91978241c31664089f6691a87d9c6431573b746eed91"
+
+[plugin.platform.x86_64-apple-darwin]
+archive = "spelaiondb-plugin-firebird-0.1.0-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "dac6b505e907157d56bfed38fd822306a59e12856e7a0a93f4d080c0d3389d9a"
+archive_size = 1663996
+program_sha256 = "718ea6dc4c83c7a6d59d7e94fbf30a0906654ff98600a0995117e764742a6038"
+
+[plugin.platform.x86_64-pc-windows-msvc]
+archive = "spelaiondb-plugin-firebird-0.1.0-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "8acffc0885d25b68fa6899878d403fa13a7b4bf7064c56d0dd2d9774aa061bbc"
+archive_size = 1638298
+program_sha256 = "eed0c225b1c7110505297fc8950eda344201b59817264597844cd55e7b3cb94c"
+
+[plugin.platform.x86_64-unknown-linux-gnu]
+archive = "spelaiondb-plugin-firebird-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "4844b5c89c976e0cedf3d1a2890d453695316d9d965d13d31fc2f430a6f0ca4b"
+archive_size = 1887172
+program_sha256 = "61d31c152eb1d68aac993f1a49556e8651c78b31c91f2315bdbd66adae0d4627"

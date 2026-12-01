@@ -62,6 +62,7 @@ fn passwordless(engine: Engine) -> bool {
         | Engine::Trino
         | Engine::Presto
         | Engine::Oracle
+        | Engine::Firebird
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
@@ -78,7 +79,10 @@ fn passwordless(engine: Engine) -> bool {
         | Engine::Hive
         | Engine::Spark
         | Engine::Kyuubi
-        | Engine::Impala => false,
+        | Engine::Impala
+        | Engine::H2
+        | Engine::Hsqldb
+        | Engine::External => false,
     }
 }
 

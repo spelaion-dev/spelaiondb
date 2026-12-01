@@ -747,8 +747,8 @@ try {
   // Plugins (ADR-055): the engines' plugins came inside the installer (next to the app);
   // with SPELAION_NO_UPDATES the catalogue is not read, and the page says so.
   await settingsDialog.getByRole("button", { name: "Plugins", exact: true }).click();
-  await settingsDialog.getByRole("heading", { name: "Plugins" }).waitFor();
-  const pluginList = settingsDialog.getByRole("list", { name: "Plugins" });
+  await settingsDialog.getByRole("heading", { name: "Plugins", exact: true }).waitFor();
+  const pluginList = settingsDialog.getByRole("list", { name: "Plugins", exact: true });
   for (const [plugin, engines] of [
     ["spelaiondb-plugin-sqlserver", "SQL Server"],
     ["spelaiondb-plugin-mysql", "MariaDB, MySQL"],
@@ -766,6 +766,7 @@ try {
     ["spelaiondb-plugin-databend", "Databend"],
     ["spelaiondb-plugin-spanner", "Google Cloud Spanner"],
     ["spelaiondb-plugin-hive", "Apache Hive, Apache Impala, Apache Kyuubi, Spark SQL (Thrift server)"],
+    ["spelaiondb-plugin-jdbc", "H2 (through JDBC), HSQLDB (through JDBC)"],
   ]) {
     const row = pluginList.locator(`[data-plugin="${plugin}"]`);
     await row.getByText(engines, { exact: true }).waitFor();
@@ -1134,8 +1135,25 @@ try {
       window.__copied.push(await (await items[0].getType("text/html")).text());
     };
   });
+  // What the captured clipboard holds, for a failure to say: how many copies, the last ones, and
+  // whether the capture is still in place (a page that reloaded would have the system's again).
+  const clipboardState = () =>
+    page.evaluate(() => ({
+      captured: Array.isArray(window.__copied),
+      copies: window.__copied?.length ?? null,
+      last: (window.__copied ?? []).slice(-3),
+      writeTextCaptured: String(navigator.clipboard.writeText).includes("__copied"),
+    }));
+  // The `count`th copy since the capture began: waited for, then checked to be the last one, so
+  // a copy that never comes, or one too many, fails at once and says what the clipboard held.
   const copied = async (count) => {
-    await page.waitForFunction((n) => window.__copied.length === n, count);
+    try {
+      await page.waitForFunction((n) => (window.__copied?.length ?? 0) >= n, count);
+    } catch {
+      throw new Error(`copy ${count} never reached the clipboard: ${JSON.stringify(await clipboardState())}`);
+    }
+    const state = await clipboardState();
+    assert.equal(state.copies, count, `copy ${count} expected; the clipboard holds ${JSON.stringify(state)}`);
     return page.evaluate(() => window.__copied[window.__copied.length - 1]);
   };
   // The grid is a canvas: what it draws is read back as pixels (CSS coordinates).
@@ -8698,13 +8716,42 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await panel.getByRole("button", { name: "Save changes" }).click();
     await panel.getByRole("status").filter({ hasText: "Applied 4 changes" }).waitFor();
     await panel.locator(".table-range", { hasText: "rows 1–4" }).waitFor();
-    let box = null;
-    for (let i = 0; i < 40 && !(box = await panel.locator(".grid-scroller").boundingBox()); i++) await page.waitForTimeout(100);
-    const before = await page.evaluate(() => window.__copied.length);
-    await page.mouse.click(box.x + 52 + 20, box.y + 34 + 12);
-    await page.keyboard.press("Control+a");
-    await page.keyboard.press("Control+c");
-    assert.deepEqual((await copied(before + 1)).trimEnd().split("\n"), ["1\tbulk one\t1", "2\tTWO\t1", "4\tpasted three\t1", "5\tpasted four\t1"]);
+    // The saved rows, copied: the grid is read again after saving, so a click can land on the
+    // grid going away and leave the keys elsewhere (SDB-549). Each try waits for the grid to say
+    // all four rows are selected before Ctrl+C, and for the copy to arrive; a missed one is tried
+    // again, and a step that still fails says what the selection, the focus and the clipboard were.
+    const selection = panel.locator(".grid-selection");
+    let copiedRows = null;
+    for (let attempt = 0; attempt < 5 && copiedRows === null; attempt++) {
+      if (attempt > 0) await page.waitForTimeout(250);
+      const box = await panel.locator(".grid-scroller").boundingBox();
+      if (!box) continue;
+      await page.mouse.click(box.x + 52 + 20, box.y + 34 + 12);
+      await page.keyboard.press("Control+a");
+      const selected = await selection
+        .getByText("All 4 rows selected", { exact: true })
+        .waitFor({ timeout: 5000 })
+        .then(() => true, () => false);
+      if (!selected) continue;
+      // Counted on each try: a copy of an earlier try that arrives late is not this one's.
+      const before = await page.evaluate(() => window.__copied.length);
+      await page.keyboard.press("Control+c");
+      const arrived = await page
+        .waitForFunction((n) => window.__copied.length > n, before, { timeout: 3000 })
+        .then(() => true, () => false);
+      if (arrived) copiedRows = await page.evaluate(() => window.__copied[window.__copied.length - 1]);
+    }
+    if (copiedRows === null) {
+      const focus = await page.evaluate(() => {
+        const el = document.activeElement;
+        return el ? `${el.tagName.toLowerCase()}${el.className ? `.${String(el.className).split(" ").join(".")}` : ""}` : "none";
+      });
+      const shown = await selection.innerText().catch(() => "(no selection line)");
+      throw new Error(
+        `the saved rows never reached the clipboard in 5 tries; selection: ${JSON.stringify(shown)}, focus: ${focus}, clipboard: ${JSON.stringify(await clipboardState())}`,
+      );
+    }
+    assert.deepEqual(copiedRows.trimEnd().split("\n"), ["1\tbulk one\t1", "2\tTWO\t1", "4\tpasted three\t1", "5\tpasted four\t1"]);
     // Nothing pending is left to undo after saving.
     assert.ok(await panel.getByRole("button", { name: "Undo", exact: true }).isDisabled());
   }
@@ -9399,6 +9446,52 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     }
   }
 
+  step("H2 through the JDBC bridge (ADR-059): a new database file, the form's note, a table written and read, a stored file function refused (ADR-093)");
+  {
+    // The bridge runs in this machine's Java runtime (17 or later), as a user's would.
+    await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+    wizard = page.locator(".modal.wizard");
+    await wizard.locator(".engine-card", { hasText: "H2 (through JDBC)" }).click();
+    await wizard.getByText(/^Opened through SpelaionDB's JDBC bridge, which needs Java 17 or later/).waitFor();
+    const h2Db = join(userDir, "inventory.mv.db");
+    await page.evaluate((target) => (window.__spelaionSavePath = target), h2Db);
+    await wizard.getByRole("button", { name: "New database…" }).click();
+    const h2File = wizard.getByLabel("File", { exact: true });
+    for (let i = 0; i < 100 && (await h2File.inputValue()) !== h2Db; i++) await page.waitForTimeout(100);
+    assert.equal(await h2File.inputValue(), h2Db);
+    assert.ok(existsSync(h2Db), "the bridge made the H2 file");
+    // `inventory.mv.db` is the database `inventory`.
+    assert.equal(await wizard.getByLabel("Name", { exact: true }).inputValue(), "inventory");
+    await page.evaluate(() => delete window.__spelaionSavePath);
+    await wizard.getByRole("tab", { name: "Options" }).click();
+    await wizard.getByText(/^Read-only mode and agents are not available for this engine yet/).waitFor();
+    await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+    await wizard.getByRole("button", { name: "Test connection" }).click();
+    await wizard.locator(".test-result", { hasText: /Connected · H2 2\./ }).waitFor({ timeout: 60_000 });
+    await wizard.getByRole("button", { name: "Save", exact: true }).click();
+    await wizard.waitFor({ state: "detached" });
+    await page.locator(".connection-row", { hasText: "inventory" }).waitFor();
+    assert.match(readFileSync(join(userDir, "connections", "inventory.toml"), "utf8"), /engine = "h2"/);
+    const h2Panel = await newQuery(
+      "inventory",
+      "create table parts (id int primary key, name varchar(40), price decimal(8, 2));\ninsert into parts values (1, 'Bolt; M6', 0.25), (2, 'Nut', 0.10);\nselect * from parts order by id;",
+    );
+    await run(h2Panel);
+    await h2Panel.locator(".statusline", { hasText: "2 rows" }).waitFor({ timeout: 60_000 });
+    // The `;` inside the string stayed in it: the core split the script with H2's rules. The
+    // grid draws its cells; the active one is read through its accessible name.
+    const h2Grid = h2Panel.getByRole("grid");
+    await h2Grid.focus();
+    await h2Grid.getByRole("gridcell", { name: /^Row 1, ID \(.*\): 1$/ }).waitFor();
+    await page.keyboard.press("ArrowRight");
+    await h2Grid.getByRole("gridcell", { name: /^Row 1, NAME \(.*\): Bolt; M6$/ }).waitFor();
+    await shot("12a4-h2-jdbc");
+    // H2's own file functions are refused, typed as here or stored in a view (ADR-093).
+    await replaceQuery(h2Panel, "select file_read('" + h2Db.replaceAll("\\", "/") + "') as bytes;");
+    await run(h2Panel);
+    await h2Panel.getByText(/SpelaionDB's JDBC bridge reads and writes no file/).first().waitFor({ timeout: 30_000 });
+  }
+
   step("grid look: booleans as checkboxes and NULL drawn empty, from Settings");
   {
     const looks = await newQuery("analytics", "select true as yes, false as no, cast(null as varchar) as nothing;");
@@ -9904,6 +9997,36 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await collectionPanel.locator(".statusline", { hasText: "1 row" }).waitFor();
   await shot("12a5-mongodb");
 
+  step("Oracle: the safety note says what the DBA sets, and the connection test checks the read barrier (ADR-092, SDB-477)");
+  await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+  wizard = page.locator(".modal.wizard");
+  await wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^Oracle$/ }) }).click();
+  await wizard.getByLabel("Name", { exact: true }).fill("Oracle read-only (Docker)");
+  await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+  await wizard.getByLabel("Port", { exact: true }).fill("11521");
+  await wizard.getByLabel("Service name", { exact: true }).fill("FREEPDB1");
+  // First the writable user: the barrier's step fails, after the login, and names why.
+  await wizard.getByLabel("User", { exact: true }).fill("spelaion");
+  await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+  await wizard.getByLabel("Password", { exact: true }).fill("spelaion");
+  await wizard.getByRole("tab", { name: "Options" }).click();
+  await wizard.getByText(/^Read-only mode and agents rest on this database, not on SpelaionDB/).waitFor();
+  await wizard.getByRole("checkbox", { name: "Read-only", exact: true }).check();
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.locator(".test-result", { hasText: /Failed at step \d+: User not read-only/ }).waitFor({ timeout: 60_000 });
+  const oracleLog = wizard.locator(".test-log");
+  await oracleLog.locator(".step.failed", { hasText: "Check that the database keeps this user read-only" }).waitFor();
+  await oracleLog.locator(".step.failed", { hasText: "ALTER USER <user> READ ONLY" }).waitFor();
+  await shot("12a5b-oracle-barrier-writable");
+  // Then the read-only user of testing/docker: every step passes, the barrier's too.
+  await wizard.getByRole("tab", { name: "Main" }).click();
+  await wizard.getByLabel("User", { exact: true }).fill("spelaion_ro");
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.locator(".test-result", { hasText: /Connected/ }).waitFor({ timeout: 60_000 });
+  await oracleLog.locator(".step.ok", { hasText: "Check that the database keeps this user read-only" }).waitFor();
+  await wizard.getByRole("button", { name: "Cancel", exact: true }).click();
+  await wizard.waitFor({ state: "detached" });
+
   step("Redis: a new connection, command lines sent as arguments, a key opened from the explorer");
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
   wizard = page.locator(".modal.wizard");
@@ -9958,6 +10081,17 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await keyPanel.locator(".statusline", { hasText: "1 row" }).waitFor();
   await shot("12a6-redis");
 
+  step("a connection with no dialect of ours says its SQL is read as standard SQL; one with its own does not (ADR-079)");
+  await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+  wizard = page.locator(".modal.wizard");
+  await wizard.locator(".engine-card", { hasText: "Arrow Flight SQL" }).click();
+  await wizard.getByRole("tab", { name: "Options" }).click();
+  await wizard.getByText(/^Read-only mode and agents are not available for this engine yet/).waitFor();
+  await wizard.getByText(/^Its SQL is read as standard SQL, since SpelaionDB has no dialect of its own/).waitFor();
+  await shot("sdb-470-standard-reading");
+  await wizard.getByRole("button", { name: "Cancel", exact: true }).click();
+  await wizard.waitFor({ state: "detached" });
+
   step("Cassandra: a new connection, CQL split and guarded by the core, a table opened from the explorer");
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
   wizard = page.locator(".modal.wizard");
@@ -9970,6 +10104,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.equal(await wizard.getByRole("tab", { name: "Session" }).count(), 0);
   await wizard.getByRole("tab", { name: "Options" }).click();
   await wizard.getByText(/^Read-only mode and agents are not available for this engine yet/).waitFor();
+  // CQL has a reading of its own in the core: no standard-SQL sentence.
+  assert.equal(await wizard.getByText(/^Its SQL is read as standard SQL/).count(), 0);
   await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
   await wizard.getByRole("button", { name: "Test connection" }).click();
   await wizard.locator(".test-result", { hasText: /Connected · 5\./ }).waitFor();
@@ -10014,6 +10150,64 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await shot("12a7-cassandra");
   // The query ends in a word, which may open the completion list as it is typed: the next
   // dialog must not find it on top (the editor closes it when it loses focus).
+
+  step("Firebird: a new connection, SET TERM and EXECUTE BLOCK split by the core, a guarded block, a table paged with OFFSET … FETCH");
+  await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+  wizard = page.locator(".modal.wizard");
+  const firebirdCard = wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^Firebird$/ }) });
+  // A running statement cannot be cancelled yet (SDB-547): its card says so.
+  await firebirdCard.locator(".engine-card-soon", { hasText: "A running query cannot be cancelled yet" }).waitFor();
+  await firebirdCard.click();
+  await wizard.getByLabel("Name", { exact: true }).fill("Firebird (Docker)");
+  await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+  await wizard.getByLabel("Port", { exact: true }).fill("13150");
+  await wizard.getByLabel("Database", { exact: true }).fill("/var/lib/firebird/data/spelaion.fdb");
+  await wizard.getByLabel("User", { exact: true }).fill("spelaion");
+  await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+  await wizard.getByLabel("Password", { exact: true }).fill("spelaion");
+  await wizard.getByRole("tab", { name: "Options" }).click();
+  // Its read barrier lets a sequence move on through a function: the safety section says so.
+  await wizard.getByText(/^Read-only mode and agents read in a read-only transaction/).waitFor();
+  await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.locator(".test-result", { hasText: /Connected · .*5\./ }).waitFor();
+  await wizard.getByRole("button", { name: "Save", exact: true }).click();
+  await wizard.waitFor({ state: "detached" });
+  assert.match(readFileSync(join(userDir, "connections", "firebird-docker.toml"), "utf8"), /engine = "firebird"/);
+  // SET TERM is the client's; the block keeps the semicolons of its body.
+  panel = await newQuery("Firebird (Docker)", [
+    "RECREATE TABLE SMOKE_FB (ID INTEGER NOT NULL PRIMARY KEY, NAME VARCHAR(20));",
+    "SET TERM ^ ;",
+    "EXECUTE BLOCK AS BEGIN INSERT INTO SMOKE_FB VALUES (1, 'a;b'); INSERT INTO SMOKE_FB VALUES (2, 'c'); END^",
+    "SET TERM ; ^",
+    "SELECT NAME FROM SMOKE_FB ORDER BY ID;",
+  ].join("\n"));
+  await run(panel);
+  await page.getByRole("dialog").getByText("Password for Firebird (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await panel.locator(".statusline", { hasText: "2 rows" }).waitFor();
+  // Its one schema is `default`; the table opens on a page the core writes with OFFSET … FETCH.
+  // The explorer opens a session of its own, which asks for the password again: it is not saved.
+  await page.locator('.connection-row:has-text("Firebird (Docker)") .twisty').click();
+  await page.getByRole("dialog").getByText("Password for Firebird (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const firebirdSchema = page.getByRole("button", { name: "Expand or collapse schema default", exact: true });
+  if ((await firebirdSchema.getAttribute("aria-expanded")) !== "true") await firebirdSchema.click();
+  const firebirdTables = firebirdSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
+  if ((await firebirdTables.getAttribute("aria-expanded")) !== "true") await firebirdTables.click();
+  await firebirdSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse SMOKE_FB", exact: true }).locator(".label").dblclick();
+  await page.locator(".tabbar .tab.active", { hasText: "SMOKE_FB" }).waitFor();
+  await page.locator(".tab-panel:not([hidden]) .table-range", { hasText: /rows 1–2/ }).waitFor();
+  await shot("12a8-firebird");
+  // A block that deletes every row asks first, as the guard reads PSQL.
+  panel = await newQuery("Firebird (Docker)", "EXECUTE BLOCK AS BEGIN DELETE FROM SMOKE_FB; END");
+  await run(panel);
+  risk = page.getByRole("dialog", { name: "Run these statements?" });
+  assert.equal(await risk.locator(".risk-list pre").innerText(), "EXECUTE BLOCK AS BEGIN DELETE FROM SMOKE_FB; END");
+  await page.keyboard.press("Enter");
+  await risk.waitFor({ state: "detached" });
 
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
   wizard = page.locator(".modal.wizard");

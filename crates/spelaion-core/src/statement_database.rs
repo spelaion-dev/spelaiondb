@@ -36,6 +36,7 @@ pub fn database_source(engine: Engine) -> DatabaseSource {
         | Engine::Trino
         | Engine::Presto
         | Engine::Oracle
+        | Engine::Firebird
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
@@ -52,7 +53,10 @@ pub fn database_source(engine: Engine) -> DatabaseSource {
         | Engine::Elasticsearch
         | Engine::Opensearch
         | Engine::Solr
-        | Engine::Meilisearch => DatabaseSource::None,
+        | Engine::Meilisearch
+        | Engine::H2
+        | Engine::Hsqldb
+        | Engine::External => DatabaseSource::None,
     }
 }
 

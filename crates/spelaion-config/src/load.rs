@@ -495,6 +495,25 @@ pub(crate) fn validate_connection(
             "engine_kind must name a kind of the connection engine",
         ));
     }
+    // ADR-041, point 5: an engine of someone else's plugin is named, never the plugin.
+    match (file.engine, file.external_engine.as_deref()) {
+        (Engine::External, Some(name)) => {
+            crate::check_external_engine(name).map_err(|e| ConfigError::new(path, e))?;
+        }
+        (Engine::External, None) => {
+            return Err(ConfigError::new(
+                path,
+                "an external engine's connection names its engine: add `external_engine`",
+            ));
+        }
+        (_, Some(_)) => {
+            return Err(ConfigError::new(
+                path,
+                "`external_engine` goes only with `engine = \"external\"`",
+            ));
+        }
+        (_, None) => {}
+    }
     // A SQL Server LocalDB instance in place of a host (SDB-312, ADR-068): its owner logs in
     // with the Windows account when no user is given.
     let localdb = crate::localdb_instance(file.engine, file.host.as_deref());
@@ -543,8 +562,9 @@ pub(crate) fn validate_connection(
         .filter_map(|(k, m)| m.then_some(k))
         .collect(),
         // The service name is the database; the thin driver has no operating-system login,
-        // so a user is always needed (ADR-059).
-        Engine::Oracle => [
+        // so a user is always needed (ADR-059). Firebird's database is its path on the server
+        // or an alias, and its plugin logs in with a user and a password (SDB-319).
+        Engine::Oracle | Engine::Firebird => [
             (
                 "host",
                 file.host.is_none() && file.kubernetes.is_none() && file.tunnel.is_none(),
@@ -574,10 +594,12 @@ pub(crate) fn validate_connection(
         .into_iter()
         .filter_map(|(k, m)| m.then_some(k))
         .collect(),
-        Engine::Sqlite | Engine::Duckdb => [("database", file.database.is_none())]
-            .into_iter()
-            .filter_map(|(k, m)| m.then_some(k))
-            .collect(),
+        Engine::Sqlite | Engine::Duckdb | Engine::H2 | Engine::Hsqldb => {
+            [("database", file.database.is_none())]
+                .into_iter()
+                .filter_map(|(k, m)| m.then_some(k))
+                .collect()
+        }
         // MongoDB, Redis, Cassandra and Neo4j may need no login, and the database can be chosen
         // in the explorer.
         Engine::Mongodb
@@ -595,6 +617,8 @@ pub(crate) fn validate_connection(
         .into_iter()
         .filter_map(|(k, m)| m.then_some(k))
         .collect(),
+        // What another person's engine needs is its plugin's to say, when it connects.
+        Engine::External => Vec::new(),
     };
     if !missing.is_empty() {
         return Err(ConfigError::new(
@@ -645,11 +669,7 @@ pub(crate) fn validate_connection(
             path,
             format!(
                 "{} is a local file: it does not support {}",
-                if file.engine == Engine::Sqlite {
-                    "SQLite"
-                } else {
-                    "DuckDB"
-                },
+                file.engine.label(),
                 if file.kubernetes.is_some() {
                     "Kubernetes"
                 } else {
@@ -766,21 +786,21 @@ pub(crate) fn validate_connection(
             ));
         }
     }
-    // ADR-059, point 2: Oracle's read-only mode waits for a barrier that stands up to tests
-    // that try to get around it (a function with an autonomous transaction writes from inside
-    // a SELECT, even in a read-only transaction, and undoes any session setting that would
-    // stop it: ADR-059's 2026-11-23 note).
-    if file.engine == Engine::Oracle && file.read_only {
-        return Err(ConfigError::new(
-            path,
-            "Oracle has no read-only mode in SpelaionDB yet: remove `read_only`",
-        ));
-    }
+    // Oracle's read-only mode is a read-only database user, checked per session at open (ADR-092):
+    // `read_only = true` loads, and the session opens only if the check passes. No config refusal.
     // ADR-058, point 4: libSQL has no session barrier; a read-only token is the server's.
     if file.engine == Engine::Libsql && file.read_only {
         return Err(ConfigError::new(
             path,
             "libSQL has no read-only mode in SpelaionDB yet: use a read-only token, and remove `read_only`",
+        ));
+    }
+    // ADR-041 and ADR-055: an engine of a plugin that is not ours never has a read-only mode,
+    // not even a weaker one: its barrier is not ours to vouch for.
+    if file.engine == Engine::External && file.read_only {
+        return Err(ConfigError::new(
+            path,
+            "an engine whose plugin is not part of SpelaionDB has no read-only mode: its barrier is not SpelaionDB's to vouch for. Remove `read_only`",
         ));
     }
     // ADR-056, point 6: an engine whose language is not SQL has no read-only mode yet, and
@@ -825,14 +845,15 @@ pub(crate) fn validate_connection(
             | Engine::Solr
             | Engine::Meilisearch
             | Engine::Databend
-            | Engine::Spanner => {}
+            | Engine::Spanner
+            | Engine::External => {}
             Engine::Sqlserver => {
                 return Err(ConfigError::new(
                     path,
                     "SQL Server does not log SQL users in with a client certificate: use a password or a token",
                 ));
             }
-            Engine::Sqlite | Engine::Duckdb => {
+            Engine::Sqlite | Engine::Duckdb | Engine::H2 | Engine::Hsqldb => {
                 return Err(ConfigError::new(
                     path,
                     "a local file has no client certificate",
@@ -866,6 +887,12 @@ pub(crate) fn validate_connection(
                 return Err(ConfigError::new(
                     path,
                     "HiveServer2 connections log in with a user and a password: client certificates are not supported",
+                ));
+            }
+            Engine::Firebird => {
+                return Err(ConfigError::new(
+                    path,
+                    "Firebird logs in with a user and a password: it has no client certificates",
                 ));
             }
         }

@@ -207,6 +207,12 @@ async fn postgres_unicode_escaped_names_and_sql_given_as_text_do_not_bypass_agen
     .await;
 }
 
+/// MySQL's and MariaDB's global `sql_mode`, which every new session starts with. One test of this
+/// file sets it for a moment (`mysql_sql_modes_that_move_string_ends…`, holding this for writing);
+/// the others connect holding it for reading, so none of their sessions starts in that test's
+/// mode. The tests of one file run in parallel (SDB-550).
+static GLOBAL_SQL_MODE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
 /// A MySQL or MariaDB session as `user`, straight from the driver.
 async fn mysql_session_as(
     driver: &dyn Driver,
@@ -337,10 +343,13 @@ async fn mysql_sql_modes_that_move_string_ends_do_not_bypass_agent_barriers() {
                 // The server's default, which every new session starts with.
                 let saved = first(&admin, "select @@global.sql_mode").await;
                 for (write, sql) in sql_mode_tricks(&t, &lock) {
+                    // No sibling test connects while the server's default is changed.
+                    let alone = GLOBAL_SQL_MODE.write().await;
                     run(&admin, &format!("set global sql_mode = '{mode}'")).await;
                     let fresh = mysql_session_as(&driver, &addr, "spelaion", "spelaion").await;
                     // Back to what it was before anything can fail: other tests share the server.
                     run(&admin, &format!("set global sql_mode = '{saved}'")).await;
+                    drop(alone);
                     let fresh = fresh.unwrap();
                     assert!(
                         first(&fresh, "select @@session.sql_mode")
@@ -396,8 +405,13 @@ async fn mysql_sessions() -> Vec<(&'static str, Session)> {
             database: "spelaion".into(),
             ..Default::default()
         };
+        // Not while a sibling test has the server's default `sql_mode` changed.
+        let connected = {
+            let _default_mode = GLOBAL_SQL_MODE.read().await;
+            driver.connect(&params).await.unwrap()
+        };
         let session = Session::new(
-            driver.connect(&params).await.unwrap(),
+            connected,
             spelaion_dialect::for_engine(driver.engine()).expect("a dialect"),
             Arc::new(ResultStore::new()),
         );
@@ -656,7 +670,7 @@ async fn sqlserver() -> Option<Session> {
     );
     // Two tests may create it at once on a new server: whichever loses finds it there.
     let _: Vec<CoreEvent> = master
-        .run_script("if db_id('spelaion') is null create database spelaion")
+        .run_script(crate::support::CREATE_SQLSERVER_SPELAION)
         .collect()
         .await;
     Some(Session::new(
@@ -958,6 +972,8 @@ async fn mariadb_schema_replacement_preserves_tables() {
     };
     let (host, port) = addr.rsplit_once(':').unwrap();
     let driver = engines::mariadb();
+    // Not while a sibling test has the server's default `sql_mode` changed.
+    let default_mode = GLOBAL_SQL_MODE.read().await;
     let conn = driver
         .connect(&ConnectParams {
             host: host.into(),
@@ -969,6 +985,7 @@ async fn mariadb_schema_replacement_preserves_tables() {
         })
         .await
         .unwrap();
+    drop(default_mode);
     let session = Session::new(
         conn,
         spelaion_dialect::for_engine(driver.engine()).expect("a dialect"),
@@ -1139,4 +1156,113 @@ async fn duckdb_writes_commit_only_where_the_file_allows_them() {
         assert_eq!(r.rows, [[Value::Int(2)]]);
     }
     let _ = std::fs::remove_file(&path);
+}
+
+// Oracle (ADR-092, SDB-476). Its barrier is proven at open, so — unlike the engines above, which
+// build a raw session — this goes through open_connection. On the read-only user an agent read runs
+// but the classifier still refuses a hidden write, an @link read and a package that reaches outside
+// the database (SDB-475); on the writable user the barrier refuses every read. Needs
+// SPELAION_TEST_ORACLE and the plugin.
+#[tokio::test]
+async fn oracle_agent_reads_pass_the_barrier_and_the_classifier() {
+    let _turn = crate::serial::file_turn(module_path!());
+    use spelaion_config::{ConnectionId, Resolver, Source, SystemBackend, TrustStore, load};
+    use spelaion_core::{
+        Engines, OpenConnection, OpenError, OpenOptions, TunnelPool, open_connection,
+    };
+    use spelaion_ssh::KnownHosts;
+
+    let Ok(addr) = std::env::var("SPELAION_TEST_ORACLE") else {
+        eprintln!("SPELAION_TEST_ORACLE not set: test skipped");
+        return;
+    };
+    let (host, port) = addr.rsplit_once(':').unwrap();
+    let base = std::env::temp_dir().join(format!("spelaion-oracle-agents-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(base.join("repo/.spelaion/connections")).unwrap();
+    std::fs::create_dir_all(base.join("user")).unwrap();
+
+    struct Accept;
+    #[async_trait::async_trait]
+    impl spelaion_ssh::Interaction for Accept {
+        async fn confirm_unknown_host(&self, _host: &spelaion_ssh::HostInfo) -> bool {
+            true
+        }
+        async fn ask_secret(&self, _request: &spelaion_ssh::SecretRequest) -> Option<Secret> {
+            None
+        }
+    }
+
+    let open = |user: &str| {
+        let base = base.clone();
+        let (host, port) = (host.to_string(), port.to_string());
+        let user = user.to_string();
+        async move {
+            std::fs::write(
+                base.join("repo/.spelaion/connections/c.toml"),
+                format!(
+                    "schema_version = 1\nengine = \"oracle\"\nhost = \"{host}\"\nport = {port}\ndatabase = \"FREEPDB1\"\nuser = \"{user}\"\npassword = {{ secret = \"prompt\" }}\n"
+                ),
+            )
+            .unwrap();
+            let config = load(Some(&base.join("repo")), &base.join("user"));
+            assert!(config.problems.is_empty(), "{:?}", config.problems);
+            let mut trust = TrustStore::load(&base.join("user")).unwrap();
+            trust.trust(&config).unwrap();
+            let resolved = Resolver::new(&config, &trust, &SystemBackend)
+                .resolve(&ConnectionId {
+                    source: Source::Workspace,
+                    path: "c".into(),
+                })
+                .expect("resolving");
+            let result: Result<OpenConnection, OpenError> = open_connection(
+                resolved,
+                &Engines::builtin(),
+                OpenOptions {
+                    tunnels: Arc::new(TunnelPool::new()),
+                    known_hosts: KnownHosts {
+                        team_files: Vec::new(),
+                        user_file: None,
+                        app_file: base.join("user/known_hosts"),
+                    },
+                    interaction: Arc::new(Accept),
+                    password: Some(Secret::new("spelaion")),
+                    read_only_session: true,
+                },
+                Arc::new(ResultStore::new()),
+            )
+            .await;
+            result
+        }
+    };
+
+    let ro = open("spelaion_ro").await.expect("the read-only user opens");
+    assert!(
+        ro.session
+            .run_read_only("select 1 from dual", &limits(5))
+            .await
+            .is_ok()
+    );
+    for sql in [
+        "select 1 from dual; delete from spelaion.spelaion_ro_reads",
+        "select * from spelaion.spelaion_ro_reads@somelink",
+        "select utl_http.request('http://x') from dual",
+        "select * from spelaion.spelaion_ro_reads for update",
+    ] {
+        rejected(ro.session.run_read_only(sql, &limits(5)).await, sql);
+    }
+    ro.close().await;
+
+    let ora = open("spelaion").await.expect("the writable user opens");
+    let refusal = ora
+        .session
+        .run_read_only("select 1 from dual", &limits(5))
+        .await;
+    assert!(
+        matches!(refusal, Err(ReadError::Unsupported(_))),
+        "{refusal:?}"
+    );
+    ora.close().await;
+
+    let _ = std::fs::remove_dir_all(&base);
 }

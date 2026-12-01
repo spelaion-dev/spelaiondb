@@ -6,7 +6,8 @@ double-click the edge to reset its width. The focused edge can also be moved wit
 
 The **+** button at the top of the sidebar opens **Add connection**: pick a database from the
 catalog (grouped as relational, analytical and NoSQL; engines without a driver yet are shown
-as *coming soon*), fill in its form, **Test connection** and **Save**. You can also paste a
+as *coming soon*; some engines' SQL is read as standard SQL, see
+[Connections read as standard SQL](#connections-read-as-standard-sql)), fill in its form, **Test connection** and **Save**. You can also paste a
 connection URL (`postgres://user:pass@host:5432/db?sslmode=require`, `mysql://…`,
 `mariadb://…`, `sqlserver://…`, their `jdbc:` forms, `sqlite:path` or `duckdb:path`): it
 picks the engine and fills host,
@@ -35,14 +36,34 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   and dropped when it no longer opens the key (it is then asked again).
 - **SQLite and DuckDB:** pick an existing file with **Browse…**, or create an empty
   database with **New database…** (it never replaces an existing file).
+- **H2 and HSQLDB files:** pick **H2 (through JDBC)** or **HSQLDB (through JDBC)**, then an
+  existing file with **Browse…** (an H2 database is its `.mv.db` file, an HSQLDB one its
+  `.script` or `.properties` file) or a new one with **New database…**. They open through
+  SpelaionDB's JDBC bridge, a plugin that runs in the Java runtime on your computer: it needs
+  Java 17 or later (found through `JAVA_HOME`, `PATH` or the usual install folders), and
+  **Test connection** says so when there is none. A connection logs in as the file's
+  administrator (`sa` on H2, `SA` on HSQLDB) with no password; a file with another user or a
+  password does not open yet. A file someone sent cannot make the bridge run code: Java
+  functions and triggers it defines, H2's functions written as source code and its linked
+  tables do nothing, H2's file and network functions (`FILE_READ`, `FILE_WRITE`, `CSVREAD`,
+  `CSVWRITE`, `LINK_SCHEMA`) are refused even when you type them, and HSQLDB's `LOAD_FILE` and
+  text tables reach only the database's own folder. Their SQL is read as standard SQL, so
+  read-only mode, AI agents, editing rows, importing and the rest are not offered: see
+  [Connections read as standard SQL](#connections-read-as-standard-sql). Derby is not supported.
 - **A folder of CSV and Parquet files:** pick **CSV / Parquet folder** and choose the folder.
-  Each `.csv`, `.tsv` (also gzipped) and `.parquet` file in it is shown as a table named after
-  the file, read by DuckDB with its own types; you can also query a file of the folder by
-  its path (`select * from 'orders.csv'` with the full path). The connection is always
+  Each `.csv`, `.tsv` (also gzipped), `.parquet` and dBase or FoxPro `.dbf` file in it is
+  shown as a table named after the file, read by DuckDB with its own types; you can also query
+  a file of the folder by its path (`select * from 'orders.csv'` with the full path, or
+  `select * from read_dbf('…/clients.dbf')`). A `.dbf` table brings its memos from the `.dbt`
+  or `.fpt` file next to it, and its text is read in the code page its file names. The connection is always
   read-only: nothing outside the folder can be read, nothing is written to it, and AI agents
   never see it. The file says `engine = "duckdb"`, `database = "<folder>"` and
   `file_folder = true`. A file DuckDB cannot read gets no table; files added later appear
   when you reconnect.
+- **GizmoSQL:** its DuckDB backend opens as `gizmosql` or as the generic Arrow Flight SQL
+  connection. **Its SQLite backend is refused** as soon as it connects, with a message that says
+  so: it runs every statement twice (one `INSERT` adds two rows), so SpelaionDB does not use it,
+  not even to read.
 - **A SQLite file on a server:** in the SSH tab, choose a tunnel whose last hop holds the
   file, and write its path on that server. SpelaionDB runs that server's `sqlite3` (3.37 or
   later, in its safe mode, which refuses commands that touch the server's files) through
@@ -50,6 +71,13 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   application writes. The last hop must allow running commands, not only port forwarding.
   Cancelling a query ends that session (`sqlite3` stops when interrupted); reconnect to go
   on.
+- **Firebird:** Firebird 3, 4 and 5, with no Firebird client installed. The
+  database is its path on the server (`/var/lib/firebird/data/app.fdb`) or an alias. A running
+  query **cannot be cancelled yet**: it runs until the server finishes it. Firebird has no TLS:
+  use an SSH tunnel. Scripts may use `SET TERM`, and `EXECUTE BLOCK` and procedures keep the `;`s
+  of their body. Read-only mode and AI agents read in a read-only transaction, which writes no
+  row; a sequence (generator) can still move on through a function called from a `SELECT`,
+  because sequences are outside transactions.
 - **Kubernetes:** a connection can go through **Kubernetes** instead of an SSH tunnel, in
   its own tab of the form: pick a context of your kubeconfig, a namespace, the resource type
   (service, pod or deployment), its name and its port, every list read from `kubectl` as you
@@ -112,6 +140,111 @@ the password saved in the keychain, and leaves open tabs without a connection.
 
 To share connections and tunnels through a git repository, see
 [Sharing connections with a team](team.md).
+
+## Oracle: read-only mode and AI agents
+
+On Oracle, read-only mode and agents rest on the database, not on SpelaionDB: SpelaionDB
+cannot make an Oracle session read-only by itself. It offers them only when the database
+keeps the connection's user read-only and nothing in the database can write for that user.
+That needs **Oracle Database 23ai or later** and a DBA.
+
+**What the DBA sets**, for the user the connection logs in as (here `app_reader`):
+
+```sql
+-- The database keeps the user read-only (23ai and later).
+ALTER USER app_reader READ ONLY;
+
+-- The user may read the dictionary views SpelaionDB checks, either all of them at once:
+GRANT SELECT_CATALOG_ROLE TO app_reader;
+-- or only those five, run as SYS (SYSTEM cannot grant them):
+GRANT SELECT ON SYS.DBA_DB_LINKS TO app_reader;
+GRANT SELECT ON SYS.DBA_OBJECTS TO app_reader;
+GRANT SELECT ON SYS.DBA_USERS TO app_reader;
+GRANT SELECT ON SYS.DBA_HOST_ACES TO app_reader;
+GRANT SELECT ON SYS.DBA_LIBRARIES TO app_reader;
+```
+
+`SELECT_CATALOG_ROLE` is broader: it lets the user, and so the agents, read every schema's
+entries in the dictionary. The user must be a local user of its pluggable database, not a common
+user (`C##…`).
+
+**What the database must not have.** A read-only user cannot write, but code owned by a
+writable user can write for it. Each of these is such a way, and the database must have none:
+
+- **No database link**, public or private. A link opens a session of its own as the link's
+  user, who is not read-only. A writable user's code reaches that user's own private link
+  even when the read-only session cannot see the link, so every link counts, not only the ones
+  `app_reader` can see. A database that uses links is not offered.
+- **No Java outside Oracle's own schemas.** A writable user's Java can open a connection back
+  into the database and commit.
+- **No network access entry (`connect` host ACE) for a user outside Oracle's own schemas.**
+  Without one, no code can reach a service (`UTL_HTTP`, `UTL_TCP`) that writes back.
+- **No library outside Oracle's own schemas.** An external procedure needs one.
+
+**What SpelaionDB checks.** Every time a session opens, after a reconnect too, SpelaionDB asks
+the database whether the user is read-only (the dictionary's answer, and a `ROLLBACK` it must
+refuse) and whether any of the above exists. Before each agent's read it asks again about
+links, Java, network entries and libraries, because a writable user can create one at any
+time. If an answer is not the right one, the session does not open, or the agent's read is
+refused, and the message says which answer it was. **Test connection** shows the same check
+and what to ask the DBA. It counts links and the rest, and never lists their names.
+
+- A user made read-only, or writable again, while the app is connected: the session keeps
+  what the user was when it connected. Reconnect to check again.
+- A link (or Java, a network entry, a library) created later stops agents' reads at their next
+  read.
+- **Agents never write on Oracle**, whatever the connection allows.
+
+## Connections read as standard SQL
+
+SpelaionDB reads each engine's SQL with a dialect of its own: where a statement ends, what is a
+string, a name or a comment. A few engines have none yet, and their SQL is read as standard
+SQL under the engine's own name: **Arrow Flight SQL** (any server that speaks it),
+**GizmoSQL**, **InfluxDB 3** (a Flight SQL connection), **H2** and **HSQLDB** (through the JDBC
+bridge), and an engine of a plugin you added whose plugin names none of SpelaionDB's dialects.
+**Dremio** is not one of them: SpelaionDB reads its SQL with a dialect of its own.
+Their form says so under *Safety*. The standard reading is not knowledge of the server: it
+says where statements end, nothing else.
+
+- **What is read:** statements end at `;`; strings are `'…'` (a quote inside is doubled,
+  `'it''s'`); names are `"…"`; comments are `--` to the end of the line and `/* … */`. A
+  script, the statement under the cursor, `${name}` variables, `:name` parameters (written into
+  the statement as standard literals), session setup and history work as on any engine.
+- **What is not offered:** read-only mode and AI agents, whatever the server says about itself:
+  SpelaionDB has no safeguard of its own for them there. Nor editing rows, importing or copying
+  rows into them, searching their data, plans or transaction controls (commit and rollback):
+  each needs values written or bound in a way the server is known to read, and SpelaionDB
+  keeps them off whatever the engine's plugin offers.
+- **What the confirmations know:** they ask what they ask everywhere (`DROP`, `TRUNCATE`, a
+  `DELETE` or `UPDATE` without `WHERE`, and on a connection whose type confirms changes,
+  whatever SpelaionDB cannot show to be a read), but they know less of the server than on an
+  engine with a dialect of its own.
+- **On a Flight SQL connection, each statement is sent once, as a query request.** SpelaionDB
+  never chooses the update request instead and never sends a statement a second time, not even
+  after an error or a lost connection. A server that takes changes only as update requests
+  refuses them, and its error is shown as it came.
+
+**Where servers are known to read otherwise.** Some text means something else to many servers
+than to the standard:
+
+- **A backslash right before a quote** (`\'`, `\"`): MySQL's family, ClickHouse, Hive, Spark
+  and BigQuery read it as an escaped quote; the standard does not, so `'a\'b'` ends at its
+  second quote for SpelaionDB and at its third for them.
+- **A dollar quote** (`$$` or `$tag$`): PostgreSQL's family, DuckDB and H2 read it as a string
+  or a body; the standard reads it as code, so a `;` inside it ends the statement.
+
+A statement that holds either one asks before the script runs, on every connection type, and
+shows the statements as SpelaionDB split them: the server may split them differently, and
+nothing has run yet. Either one inside a string or a comment asks too, as does a `:name` value
+that ends in a backslash.
+
+SpelaionDB does not ask about these, which ordinary text does not hold:
+
+- a `;` or a quote inside a name in backquotes (`` `a;b` ``) or brackets (`[a;b]`), which the
+  standard reading takes for code;
+- `#` comments (MySQL's family, Hive), which it takes for code;
+- nested block comments (`/* /* */ */`, PostgreSQL's family and DuckDB), which it ends at the
+  first `*/`.
 
 ## MongoDB Atlas DNS seeds
 

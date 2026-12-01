@@ -9,6 +9,9 @@
   "noMatches": "No database matches the search.",
   "comingSoon": "Coming soon",
   "comingSoonHint": "{{engine}} is not supported yet",
+  "limitations": {
+    "firebird": "A running query cannot be cancelled yet"
+  },
   "needsPlugin": "Plugin not installed",
   "pluginDownloading": "Downloading the plugin…",
   "needsPluginHint": "{{engine}} needs the plugin {{plugin}}, which is not installed. Choose it to open Settings > Plugins.",
@@ -17,7 +20,8 @@
   "categories": {
     "relational": "Relational",
     "analytical": "Analytical",
-    "nosql": "NoSQL"
+    "nosql": "NoSQL",
+    "external": "Added by you, not part of SpelaionDB"
   },
   "sections": {
     "server": "Server",
@@ -65,18 +69,25 @@
     "file": "File",
     "fileHint": "An existing file, or a new empty one from “New database…”. Inside the repository the path is stored relative to it.",
     "fileFolder": "Folder",
-    "fileFolderHint": "Each CSV, TSV or Parquet file in it is shown as a table, read by DuckDB. Nothing outside the folder is read and nothing is written to it. Inside the repository the path is stored relative to it.",
+    "fileFolderHint": "Each CSV, TSV, Parquet or dBase (.dbf, with its .dbt or .fpt memos) file in it is shown as a table, read by DuckDB. Nothing outside the folder is read and nothing is written to it. Inside the repository the path is stored relative to it.",
     "chooseFileFolder": "Choose the folder of files",
     "fileFolderSafety": "A folder of files is always read-only and is never shown to AI agents.",
     "readOnly": "Read-only",
     "mcpExposed": "Expose to AI agents",
     "mcpHint": "Agents using spelaiondb mcp can only read, and every query is audited.",
     "mcpWritesUnavailable": "Writes from agents are not available for this engine yet: agents using spelaiondb mcp can only read, and every query is audited.",
+    "barrierNotes": {
+      "firebird": "Read-only mode and agents read in a read-only transaction, which writes no row. A sequence (generator) can still move on through a function called from a SELECT: sequences are outside transactions.",
+      "oracle": "Read-only mode and agents rest on this database, not on SpelaionDB. They need Oracle Database 23ai or later and a DBA who: keeps the connection's user read-only (ALTER USER … READ ONLY); lets it read the dictionary (SELECT_CATALOG_ROLE, or SELECT on SYS.DBA_DB_LINKS and four other views, granted by SYS); and leaves the database with no database link, and no Java, network access entry or library outside Oracle's own schemas. SpelaionDB checks this each time it connects and before each agent's read, and refuses otherwise. Agents never write on Oracle."
+    },
     "serviceName": "Service name",
+    "jdbcHint": "Opened through SpelaionDB's JDBC bridge, which needs Java 17 or later on this computer. It logs in as the file's administrator, with no password; a file with another user or a password does not open yet. Nothing the file defines runs, and H2's file and network functions (CSVREAD, FILE_READ…) are refused.",
+    "gizmosqlBackendHint": "Its DuckDB backend only: SpelaionDB refuses GizmoSQL's SQLite backend as it connects, because that backend runs every statement twice.",
     "localdbInstance": "LocalDB instance",
     "localdbHint": "Reached through its pipe on this computer (Windows only). SpelaionDB starts the instance with SqlLocalDB if it is not running.",
     "localdbWindowsAccount": "With no user, LocalDB logs you in with your Windows account.",
     "noBarrierSafety": "Read-only mode and agents are not available for this engine yet: SpelaionDB has no safeguard for them on it. The guard still asks before risky statements.",
+    "standardReading": "Its SQL is read as standard SQL, since SpelaionDB has no dialect of its own for this engine: statements end at ;, strings are '…' and names are \"…\". Its server may read some text differently; the guide lists where.",
     "noSqlSafety": "Read-only mode and agents are not available for this engine yet: SpelaionDB has no safeguard for them on it. The guard still asks before dropping or emptying a collection.",
     "mcpAccess": "Agents can",
     "mcpRead": "Only read",
@@ -207,6 +218,7 @@
       "target": "Reach {{host}}:{{port}}",
       "database": "Log in to {{engine}} database {{database}} as {{user}}",
       "sessionSetup": "Session setup",
+      "readBarrier": "Check that the database keeps this user read-only",
       "databaseNoName": "Log in to {{engine}} as {{user}}",
       "file": "Open the {{engine}} file {{database}}",
       "ssm": "AWS SSM session through {{target}}",
@@ -227,6 +239,15 @@
       "tls": "TLS",
       "timeout": "Timeout",
       "kubernetes": "Kubernetes",
+      "oracleWritable": "User not read-only",
+      "oracleNoReadOnlyUsers": "No read-only users",
+      "oracleCommonUser": "Common user",
+      "oracleMissingGrant": "Dictionary not readable",
+      "oracleLinks": "Database links",
+      "oracleUserJava": "User Java",
+      "oracleHostAces": "Network access entries",
+      "oracleLibraries": "User libraries",
+      "oracleCheckFailed": "Read-only check failed",
       "other": "Error",
       "ssm": "AWS SSM"
     },
@@ -245,6 +266,15 @@
       "tls": "The encrypted connection failed: check the SSL/TLS mode, the CA certificate, and that the host name matches the server's certificate (through a tunnel the real server name is still checked).",
       "timeout": "No answer in time: the server may be down, or a firewall may be dropping packets. Check the address, or raise the connect timeout if the network is only slow.",
       "kubernetes": "kubectl could not forward the port: check the context, namespace, resource and port in the Kubernetes tab, and that kubectl works from a terminal.",
+      "oracleWritable": "Read-only mode and agents need a user the database keeps read-only. Ask a DBA to run ALTER USER <user> READ ONLY for this connection's user, then test again.",
+      "oracleNoReadOnlyUsers": "This Oracle release has no read-only users. Read-only mode and agents need Oracle Database 23ai or later; turn them off for this connection.",
+      "oracleCommonUser": "This is a common user (C##…), which the check does not accept. Use a local user of the pluggable database, kept read-only.",
+      "oracleMissingGrant": "The user may not read the dictionary views the check needs. Ask a DBA to grant it SELECT_CATALOG_ROLE, or, as SYS, SELECT on SYS.DBA_DB_LINKS, DBA_OBJECTS, DBA_USERS, DBA_HOST_ACES and DBA_LIBRARIES.",
+      "oracleLinks": "A database link connects as another user, who is not read-only, so a database with links is not offered. A DBA must drop every link, or turn read-only mode and agents off for this connection.",
+      "oracleUserJava": "Java owned by a writable user can open a connection back into the database and commit. A DBA must drop the Java outside Oracle's own schemas, or turn read-only mode and agents off.",
+      "oracleHostAces": "A network access entry lets a writable user's code reach a service that writes back. A DBA must remove every connect entry for users outside Oracle's own schemas, or turn read-only mode and agents off.",
+      "oracleLibraries": "An external procedure writes through a library. A DBA must drop the libraries outside Oracle's own schemas, or turn read-only mode and agents off.",
+      "oracleCheckFailed": "The check could not run, so read-only mode and agents would be refused. See the message, then test again.",
       "other": "See the message. Copy the diagnostics to share them: secrets are left out.",
       "ssm": "AWS SSM could not start the session: check that the AWS CLI v2 and the Session Manager plugin are installed (the message names what is missing), that you are signed in (aws sso login for SSO profiles), and that the target is a managed node you may start sessions on."
     }
@@ -589,5 +619,8 @@
     "transactionHint": "In transaction mode each transaction may run on another server connection: SpelaionDB uses no prepared statements, and the session has no defaults, setup statements, schema of its own or read-only mode.",
     "noSession": "This connection goes through a pooler in transaction mode, which keeps no session settings: these are not saved. Qualify names with their schema, or set what you need inside each transaction.",
     "noReadOnly": "Not available through a pooler in transaction mode: the session's read-only mode would hold for one transaction only. Use a read-only database user, or connect through the pooler in session mode."
-  }
+  },
+  "notOurs": "Not part of SpelaionDB",
+  "notOursHint": "{{engine}} comes from the plugin {{plugin}} {{version}}, which says it is by {{author}}. It is not part of SpelaionDB: no read-only mode, nothing for agents, and its problems go to its author.",
+  "externalMissing": "This connection's engine, {{engine}}, is not part of SpelaionDB, and none of the plugins you added serves it."
 }

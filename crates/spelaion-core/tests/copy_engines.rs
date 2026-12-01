@@ -173,11 +173,7 @@ async fn sides(label: &str) -> Vec<Side> {
             ..network("sa", "Spelaion-test-1", database, host.clone(), port)
         };
         let master = session(&driver, driver.connect(&connect("master")).await.unwrap());
-        run(
-            &master,
-            "if db_id('spelaion') is null create database spelaion",
-        )
-        .await;
+        run(&master, crate::support::CREATE_SQLSERVER_SPELAION).await;
         let c = driver.connect(&connect("spelaion")).await.unwrap();
         sides.push(Side {
             label: "SQL Server",

@@ -387,6 +387,19 @@ fn check_target(session: &Session, read_only: bool) -> Result<(), ImportError> {
     if read_only {
         return Err(ImportError::ReadOnly);
     }
+    // ADR-079, point 5 (SDB-548): never into an engine read as standard SQL.
+    // An external engine's connection is limited by `open_connection` from its manifest, and
+    // says the sentence below; its dialect's name does not tell how it is read.
+    if let Some(engine) = spelaion_config::Engine::parse(session.dialect().name())
+        .filter(|engine| *engine != spelaion_config::Engine::External)
+        .filter(|engine| engine.reads_as_standard_sql())
+    {
+        return Err(ImportError::Invalid(format!(
+            "SpelaionDB reads {}'s SQL as standard SQL, having no dialect of its own for it, so \
+             it does not import or copy rows there (ADR-079)",
+            engine.label()
+        )));
+    }
     if !session.connection().capabilities().insert_rows {
         return Err(ImportError::Invalid(
             "this connection cannot import rows (a SQLite file on a server is reached through its \

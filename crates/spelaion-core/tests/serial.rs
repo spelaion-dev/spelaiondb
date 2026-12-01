@@ -1,9 +1,15 @@
 //! One test binary holds the files of `tests/` (SDB-168), and its files still run one after
-//! another, as their own binaries did: a test takes its file's turn first. The tests of one file
-//! share the turn and run in parallel as before; another file's tests wait until no test of the
-//! file holding it is still running. Files keep their own names on the shared test servers and
-//! in the temporary folder without having to know about each other, and the server-wide checks
-//! (sessions, locks, timing of cancels) see only their own file's load.
+//! another, as their own binaries did: a test takes its file's turn first. Another file's tests
+//! wait until no test of the file holding it is still running. Files keep their own names on the
+//! shared test servers and in the temporary folder without having to know about each other.
+//!
+//! **This orders files, never the tests of one file.** The tests of one file share the turn and
+//! run in parallel, on libtest's threads, against the same servers and databases. A server-wide
+//! check (a count over a whole schema or catalog, the sessions or locks of the server, a fixed
+//! object name, a global setting, the timing of a cancel) therefore sees its own file's other
+//! tests too: scope it to the test's own uniquely named objects or session, never to a name
+//! built from `std::process::id()` alone, which every test of the binary shares (SDB-550). A
+//! test that passes only with `--test-threads=1` is racing with a sibling.
 //!
 //! libtest starts tests in name order, so a file's tests mostly come together and the waits are
 //! short, at the boundaries between files.

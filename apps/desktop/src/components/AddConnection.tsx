@@ -43,7 +43,8 @@ import { ConnectionTestLog, TestSummary, useConnectionTest } from "./ConnectionT
 import { installText, openPluginsPage, pluginNeeded, usePlugins } from "../plugins";
 import { keyText } from "../shortcuts";
 
-const CATEGORIES = ["relational", "analytical", "nosql"] as const;
+// "external": the engines of plugins the user added, which are not part of SpelaionDB (ADR-055).
+const CATEGORIES = ["relational", "analytical", "nosql", "external"] as const;
 const TLS_MODES: TlsModeItem[] = ["disable", "prefer", "require", "verify-ca", "verify-full"];
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -52,7 +53,13 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const DATABASE_FILES: Record<string, { name: string; extensions: string[]; fallback: string }> = {
   sqlite: { name: "SQLite", extensions: ["sqlite", "db", "sqlite3", "db3"], fallback: "database.sqlite" },
   duckdb: { name: "DuckDB", extensions: ["duckdb", "db", "ddb"], fallback: "database.duckdb" },
+  // Through the JDBC bridge (ADR-059): an H2 database is its `.mv.db` file, an HSQLDB one is
+  // named by its `.script` (or `.properties`) file.
+  h2: { name: "H2", extensions: ["db"], fallback: "database.mv.db" },
+  hsqldb: { name: "HSQLDB", extensions: ["script", "properties"], fallback: "database.script" },
 };
+/** The engines opened through the JDBC bridge, whose form says what that needs. */
+const JDBC_BRIDGED = new Set(["h2", "hsqldb"]);
 
 export function AddConnection({ dialog }: { dialog: ConnectionDialog }) {
   const { t } = useTranslation("connections");
@@ -98,7 +105,17 @@ export function AddConnection({ dialog }: { dialog: ConnectionDialog }) {
         setPasswordStored(edited.passwordStored);
         setInitial(draft);
         setSavedEngine(draft.engine);
-        setEngine(catalog.find((e) => e.id === draft.engine) ?? null);
+        // An engine of someone else's plugin is found by its name; one no added plugin serves
+        // cannot be edited here, and says why.
+        const found =
+          draft.engine === "external"
+            ? catalog.find((e) => e.externalEngine != null && e.externalEngine === draft.externalEngine)
+            : catalog.find((e) => e.id === draft.engine);
+        if (!found && draft.engine === "external") {
+          setLoadError(t("externalMissing", { engine: draft.externalEngine ?? "" }));
+          return;
+        }
+        setEngine(found ?? null);
         // A folder of files (SDB-316) is shown as its catalog entry, like when it was added.
         setKind(catalog.find((e) => e.id === (draft.fileFolder ? "file-folder" : draft.engineKind)) ?? null);
       } catch (e) {
@@ -231,6 +248,8 @@ function EngineBadge({ engine }: { engine: EngineItem }) {
 /** The catalog entry whose form a picked entry opens: itself, or for a kind of another
  *  engine's connection (SDB-169), that engine's. */
 function connectionEngine(engines: EngineItem[], picked: EngineItem): EngineItem | null {
+  // An engine of someone else's plugin is its own form.
+  if (picked.externalEngine) return picked;
   if (!picked.engine || picked.engine === picked.id) return picked;
   return engines.find((e) => e.id === picked.engine && e.available) ?? null;
 }
@@ -321,9 +340,14 @@ function EnginePicker({
               <h3 id={`engines-${category}`}>{t(`categories.${category}`)}</h3>
               <div className="engine-grid">
                 {items.map((e) => {
-                  const needed = e.available ? pluginNeeded(plugins, e.engine ?? e.id) : null;
+                  const needed = e.available && !e.notOurs ? pluginNeeded(plugins, e.engine ?? e.id) : null;
+                  const notOurs = e.notOurs
+                    ? t("notOursHint", { engine: e.name, plugin: e.notOurs.plugin, version: e.notOurs.version, author: e.notOurs.author })
+                    : null;
                   // Its plugin's download, when one runs, wherever it was started.
                   const downloading = needed?.install.kind === "downloading" ? installText(needed, settings, i18n.language) : null;
+                  // What the engine cannot do yet, said on its card (SDB-319): empty for most.
+                  const limitation = t(`limitations.${e.id}`, { defaultValue: "" });
                   return (
                     <button
                       key={e.id}
@@ -331,20 +355,27 @@ function EnginePicker({
                       disabled={!e.available}
                       // An engine whose plugin is not installed sends to Settings > Plugins.
                       onClick={() => (needed ? openPluginsPage() : onPick(e))}
-                      title={
-                        !e.available
+                      title={[
+                        e.notOurs
+                          ? [notOurs, e.notOurs.refused].filter(Boolean).join(" ")
+                          : !e.available
                           ? t("comingSoonHint", { engine: e.name })
                           : needed
                             ? [t("needsPluginHint", { engine: e.name, plugin: needed.name }), downloading].filter(Boolean).join(" ")
-                            : e.name
-                      }
+                            : e.name,
+                        limitation,
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
                       data-needs-plugin={needed ? needed.name : undefined}
                       data-plugin-install={needed ? needed.install.kind : undefined}
                     >
                       <EngineBadge engine={e} />
                       <span className="engine-card-name">{e.name}</span>
-                      {!e.available && <span className="engine-card-soon">{t("comingSoon")}</span>}
+                      {e.notOurs && <span className="engine-card-soon">{t("notOurs")}</span>}
+                      {!e.available && !e.notOurs && <span className="engine-card-soon">{t("comingSoon")}</span>}
                       {needed && <span className="engine-card-soon">{downloading ? t("pluginDownloading") : t("needsPlugin")}</span>}
+                      {limitation && <span className="engine-card-soon">{limitation}</span>}
                     </button>
                   );
                 })}
@@ -543,8 +574,10 @@ function ConnectionForm(props: {
     name: prefill ? prefill.database.split(/[\\/]/).pop() || prefill.host : "",
     description: "",
     tags: [],
-    engine: engine.id,
+    // An engine of someone else's plugin is saved as `external`, named by `externalEngine`.
+    engine: engine.externalEngine ? "external" : engine.id,
     engineKind: props.engineKind ?? null,
+    externalEngine: engine.externalEngine ?? null,
     env: "",
     host: prefill?.host || (localdb ? `${LOCALDB_PREFIX}${LOCALDB_DEFAULT}` : network ? "localhost" : ""),
     port: prefill?.port ?? null,
@@ -788,7 +821,8 @@ function ConnectionForm(props: {
       });
       if (!path) return;
       await call(commands.createDatabase(engine.id, path));
-      const stem = (path.split(/[\\/]/).pop() ?? "").replace(/\.[^.]*$/, "");
+      // H2's file ends in two extensions: `shop.mv.db` is the database `shop`.
+      const stem = (path.split(/[\\/]/).pop() ?? "").replace(/(\.mv\.db|\.[^.]*)$/i, "");
       update(draft.name.trim() ? { database: path } : { database: path, name: stem });
     } catch (e) {
       setFileError(e instanceof Error ? e.message : String(e));
@@ -992,6 +1026,8 @@ function ConnectionForm(props: {
                   </Field>
                 )}
                 {useKubernetes && <p className="muted small">{t("kubernetes.mainHint")}</p>}
+                {/* The core refuses GizmoSQL's SQLite backend as it connects (SDB-473). */}
+                {engine.id === "gizmosql" && <p className="muted small">{t("fields.gizmosqlBackendHint")}</p>}
                 {pooler && (
                   <>
                     <Field label={t("fields.pooler")}>
@@ -1194,6 +1230,7 @@ function ConnectionForm(props: {
                 </p>
               )}
               <p className="muted small">{onServer ? t("fields.serverFileHint") : t("fields.fileHint")}</p>
+              {JDBC_BRIDGED.has(engine.id) && <p className="muted small">{t("fields.jdbcHint")}</p>}
             </fieldset>
             )
           )}
@@ -1570,11 +1607,17 @@ function ConnectionForm(props: {
             <p className="muted small">
               {agentsWrite ? t("fields.mcpWriteHint") : engine.agentWrites ? t("fields.mcpHint") : t("fields.mcpWritesUnavailable")}
             </p>
+            {/* What the engine's read barrier lets through, where it lets something (SDB-319). */}
+            {t(`fields.barrierNotes.${engine.engine ?? engine.id}`, { defaultValue: "" }) && (
+              <p className="muted small">{t(`fields.barrierNotes.${engine.engine ?? engine.id}`)}</p>
+            )}
           </fieldset> : (
             <fieldset>
               <legend>{t("sections.safety")}</legend>
               {/* ADR-056: neither has a barrier on this engine yet, so neither is offered. */}
               <p className="muted small">{engine.sql ? t("fields.noBarrierSafety") : t("fields.noSqlSafety")}</p>
+              {/* ADR-079: no dialect of ours, so the standard reading, which is no knowledge of the server. */}
+              {engine.standardReading && <p className="muted small">{t("fields.standardReading")}</p>}
             </fieldset>
           )}
           <fieldset>

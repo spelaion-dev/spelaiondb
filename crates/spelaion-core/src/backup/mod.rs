@@ -104,6 +104,7 @@ impl ToolFamily {
             | Engine::Trino
             | Engine::Presto
             | Engine::Oracle
+            | Engine::Firebird
             | Engine::Libsql
             | Engine::Cassandra
             | Engine::Tdengine
@@ -120,7 +121,10 @@ impl ToolFamily {
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi
-            | Engine::Impala => None,
+            | Engine::Impala
+            | Engine::H2
+            | Engine::Hsqldb
+            | Engine::External => None,
         }
     }
 
@@ -157,6 +161,7 @@ fn preferred_flavor(engine: Engine) -> Option<ToolFlavor> {
         | Engine::Trino
         | Engine::Presto
         | Engine::Oracle
+        | Engine::Firebird
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
@@ -173,7 +178,10 @@ fn preferred_flavor(engine: Engine) -> Option<ToolFlavor> {
         | Engine::Hive
         | Engine::Spark
         | Engine::Kyuubi
-        | Engine::Impala => None,
+        | Engine::Impala
+        | Engine::H2
+        | Engine::Hsqldb
+        | Engine::External => None,
     }
 }
 

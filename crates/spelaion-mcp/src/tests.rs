@@ -2375,3 +2375,96 @@ async fn an_agents_statement_is_recorded_with_the_database_it_ran_in() {
         assert_eq!(last.tool.as_deref(), Some("execute_write"), "{engine}");
     }
 }
+
+/// ADR-041 and ADR-055: an engine of someone else's plugin gets nothing from agents, whatever
+/// its `[mcp]` says: it is not listed, nothing reads or writes it, and the server never starts
+/// such a plugin (its engines are not even built here).
+#[tokio::test]
+async fn an_engine_of_someone_elses_plugin_gets_nothing_from_agents() {
+    let user_dir = temp("theirs");
+    std::fs::create_dir_all(user_dir.join("connections")).unwrap();
+    std::fs::write(
+        user_dir.join("connections/theirs.toml"),
+        "schema_version = 1\nname = \"Theirs\"\nengine = \"external\"\nexternal_engine = \"acme-testdb\"\nhost = \"db.internal\"\n\n[mcp]\nexposed = true\nwrites = \"allow\"\n",
+    )
+    .unwrap();
+    let server = server(None, &user_dir, false);
+    assert!(server.state.engines.external("acme-testdb").is_none());
+    assert!(!listed(&server).await.contains("~/theirs"));
+    let read = query(&server, "~/theirs", "select 1").await;
+    // Not even told it exists.
+    assert_eq!(code(&read).0, "not_exposed", "{}", body(&read));
+    let written = write(&server, "~/theirs", "delete from t").await;
+    assert!(refused(&written), "{}", body(&written));
+    assert!(server.state.sessions.lock().await.is_empty());
+}
+
+/// The read barrier reaches agents through the server on Oracle (ADR-092, SDB-476): a query on the
+/// read-only user runs, and a query on a writable user is refused with `engine_without_barrier` and
+/// `retry: false`. Needs `SPELAION_TEST_ORACLE` and the plugin.
+#[tokio::test]
+async fn oracle_agent_queries_pass_the_barrier_through_the_server() {
+    let Ok(address) = std::env::var("SPELAION_TEST_ORACLE") else {
+        eprintln!("SPELAION_TEST_ORACLE not set: MCP Oracle not tested");
+        return;
+    };
+    let (host, port) = address.rsplit_once(':').unwrap();
+    let dir = temp("oracle-barrier");
+    std::fs::create_dir_all(dir.join("connections")).unwrap();
+    for (name, user) in [("ro", "spelaion_ro"), ("ora", "spelaion")] {
+        std::fs::write(
+            dir.join(format!("connections/{name}.toml")),
+            format!(
+                "schema_version=1\nname='{name}'\nengine='oracle'\nhost='{host}'\nport={port}\nuser='{user}'\ndatabase='FREEPDB1'\n[mcp]\nexposed=true\n"
+            ),
+        )
+        .unwrap();
+    }
+    let server = server(None, &dir, true);
+    for (name, passes) in [("ro", true), ("ora", false)] {
+        let id = format!("~/{name}");
+        let access = server.begin().await;
+        let (snapshot, entry) = exposed_entry(&access, &id).unwrap();
+        let definition = snapshot.definition(entry);
+        let mut resolved = Resolver::new(&snapshot.config, &snapshot.trust, &SystemBackend)
+            .resolve(&entry.id)
+            .unwrap();
+        resolved.password =
+            spelaion_config::Password::Value(spelaion_driver_api::Secret::new("spelaion"));
+        let open = open_connection(
+            resolved,
+            &server.state.engines,
+            OpenOptions {
+                tunnels: server.state.tunnels.clone(),
+                known_hosts: KnownHosts {
+                    team_files: Vec::new(),
+                    user_file: None,
+                    app_file: dir.join("known_hosts"),
+                },
+                interaction: Arc::new(NonInteractive),
+                password: None,
+                read_only_session: true,
+            },
+            Arc::new(ResultStore::new()),
+        )
+        .await
+        .unwrap();
+        server
+            .state
+            .sessions
+            .lock()
+            .await
+            .insert((id.clone(), Use::Read), Cached::new(open, definition));
+        let result = query(&server, &id, "select 1 from dual").await;
+        if passes {
+            assert!(!refused(&result), "{id}: {}", body(&result));
+        } else {
+            assert_eq!(
+                code(&result),
+                ("engine_without_barrier".into(), false),
+                "{}",
+                body(&result)
+            );
+        }
+    }
+}

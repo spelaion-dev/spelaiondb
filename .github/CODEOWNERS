@@ -19,6 +19,14 @@
 # Which files a script's `@include` may read, and how much (ADR-078, point 7).
 /crates/spelaion-core/src/include.rs            @petilolz @frglez
 
+# The JDBC URLs the core builds, so no driver setting that runs code is passed (ADR-059).
+/crates/spelaion-core/src/jdbc.rs               @petilolz @frglez
+# The servers the core refuses as they connect: GizmoSQL's SQLite backend runs each statement
+# twice (SDB-473, ADR-079's note of 2026-11-30).
+/crates/spelaion-core/src/gizmosql.rs           @petilolz @frglez
+# What the core never writes or binds on an engine read as standard SQL (ADR-079, point 5).
+/crates/spelaion-core/src/standard_reading.rs   @petilolz @frglez
+
 # Column masking (ADR-051).
 /crates/spelaion-core/src/masking.rs            @petilolz @frglez
 /crates/spelaion-config/src/masking.rs          @petilolz @frglez
@@ -56,6 +64,7 @@
 /crates/spelaion-core/src/plugins/installed.rs  @petilolz @frglez
 /crates/spelaion-core/src/plugins/choice.rs     @petilolz @frglez
 /crates/spelaion-core/src/plugins/fetch.rs      @petilolz @frglez
+/crates/spelaion-core/src/plugins/external.rs   @petilolz @frglez
 /crates/spelaion-plugin-fetch/src/write_catalogue.rs @petilolz @frglez
 
 # The transport that brings the plugin catalogue and plugin archives (ADR-055): HTTPS at every

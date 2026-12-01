@@ -150,6 +150,7 @@ impl ExplainPolicy {
                 | Engine::Trino
                 | Engine::Presto
                 | Engine::Oracle
+                | Engine::Firebird
                 | Engine::Libsql
                 | Engine::Cassandra
                 | Engine::Tdengine
@@ -166,7 +167,10 @@ impl ExplainPolicy {
                 | Engine::Hive
                 | Engine::Spark
                 | Engine::Kyuubi
-                | Engine::Impala => None,
+                | Engine::Impala
+                | Engine::H2
+                | Engine::Hsqldb
+                | Engine::External => None,
             },
         }
     }

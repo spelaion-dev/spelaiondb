@@ -436,6 +436,9 @@ pub struct ObjectActionsItem {
     pub before_triggers: bool,
     pub trigger_function: bool,
     pub add_check_constraints: bool,
+    /// Rows can be imported into a table: the session's connection loads rows (`insert_rows`),
+    /// never on an engine read as standard SQL (ADR-079, point 5).
+    pub import_rows: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Type)]
@@ -642,6 +645,8 @@ impl From<spelaion_core::ObjectActions> for ObjectActionsItem {
             before_triggers,
             trigger_function,
             add_check_constraints,
+            // The connection's, not the dialect's: `object_actions` sets it.
+            import_rows: false,
         }
     }
 }
@@ -1931,6 +1936,9 @@ pub struct ConnectionItem {
     /// Short labels to find the connection; filtered on in the explorer.
     pub tags: Vec<String>,
     pub engine: String,
+    /// With `engine = "external"`: the engine of a plugin that is not part of SpelaionDB it
+    /// uses (ADR-055). Shown as not ours wherever the connection is.
+    pub external_engine: Option<String>,
     /// Presentation identifier. The base engine still drives commands.
     pub engine_mark: String,
     pub env: Option<String>,
@@ -4128,11 +4136,72 @@ pub struct EngineItem {
     /// session setup yet: the form does not offer them.
     pub sql: bool,
     /// The core has a read barrier for this engine, so the form offers read-only connections and
-    /// agents (`has_read_barrier`): not on an engine that is not SQL, Oracle, libSQL or Flight SQL.
+    /// agents (`has_read_barrier`): not on an engine that is not SQL, libSQL or Flight SQL. On
+    /// Oracle the form's note says what the database must have (ADR-092, SDB-477).
     pub read_barrier: bool,
     /// Agents' writes can run on this engine (`runs_agent_writes`): the form offers them only
     /// here, and says they are not available on the others.
     pub agent_writes: bool,
+    /// The core reads this engine's SQL as standard SQL, having no dialect of its own for it
+    /// (`Engine::reads_as_standard_sql`, ADR-079): the form says so next to its safety sentence.
+    pub standard_reading: bool,
+    /// For an engine of a plugin the user added (ADR-055): its name as connections give it
+    /// (`external_engine`); `engine` is then `external`.
+    pub external_engine: Option<String>,
+    /// For such an engine: whose plugin serves it. It is not part of SpelaionDB, and the
+    /// picker says so.
+    pub not_ours: Option<NotOursItem>,
+}
+
+/// The plugin, not part of SpelaionDB, that serves an engine (ADR-055, point 5): what the app
+/// shows wherever that engine appears.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NotOursItem {
+    pub plugin: String,
+    pub version: String,
+    /// Who it says it is from.
+    pub author: String,
+    /// Why its engine does not open now, in the core's words (its file changed, or is missing).
+    pub refused: Option<String>,
+}
+
+impl EngineItem {
+    /// An engine of a plugin the user added: no read-only mode, nothing for agents, and said to
+    /// be not ours (ADR-041, ADR-055).
+    pub fn of_external(engine: &spelaion_core::plugins::external::ExternalEngine) -> Option<Self> {
+        let manifest = engine.plugin.manifest.as_ref()?;
+        Some(Self {
+            id: format!("external:{}", manifest.engine),
+            name: manifest.engine_label.clone(),
+            engine: Some(spelaion_config::Engine::External.as_str().into()),
+            default_user: None,
+            default_database: None,
+            category: "external".into(),
+            access: "network".into(),
+            default_port: None,
+            available: engine.plugin.refusal().is_none(),
+            session_schema: false,
+            isolation_levels: Vec::new(),
+            sql: engine.dialect.is_sql(),
+            read_barrier: false,
+            agent_writes: false,
+            // Standard SQL unless its manifest names one of the core's dialects (ADR-041).
+            standard_reading: manifest
+                .dialect
+                .as_deref()
+                .and_then(spelaion_config::Engine::parse)
+                .unwrap_or(spelaion_config::Engine::External)
+                .reads_as_standard_sql(),
+            external_engine: Some(manifest.engine.clone()),
+            not_ours: Some(NotOursItem {
+                plugin: manifest.name.clone(),
+                version: manifest.version.clone(),
+                author: manifest.author.clone(),
+                refused: engine.plugin.refusal(),
+            }),
+        })
+    }
 }
 
 impl From<spelaion_core::EngineInfo> for EngineItem {
@@ -4156,6 +4225,11 @@ impl From<spelaion_core::EngineInfo> for EngineItem {
             sql: info.engine.is_none_or(|e| e.is_sql()),
             read_barrier: info.engine.is_none_or(spelaion_core::has_read_barrier),
             agent_writes: info.engine.is_some_and(spelaion_core::runs_agent_writes),
+            standard_reading: info
+                .engine
+                .is_some_and(spelaion_config::Engine::reads_as_standard_sql),
+            external_engine: None,
+            not_ours: None,
             isolation_levels: info
                 .engine
                 .map(|engine| {
@@ -4329,6 +4403,9 @@ pub struct ConnectionDraftItem {
     /// An available engine id from the catalog (`postgres`, `sqlite`, `duckdb`…).
     pub engine: String,
     pub engine_kind: Option<String>,
+    /// With `engine = "external"`: the engine of a plugin the user added (ADR-055).
+    #[serde(default)]
+    pub external_engine: Option<String>,
     pub env: String,
     pub host: String,
     pub port: Option<u16>,
@@ -4403,6 +4480,7 @@ impl TryFrom<ConnectionDraftItem> for spelaion_config::ConnectionDraft {
             tags: item.tags,
             engine,
             engine_kind: item.engine_kind,
+            external_engine: item.external_engine,
             env: item.env,
             host: item.host,
             port: item.port,
@@ -4491,6 +4569,7 @@ impl From<spelaion_config::ConnectionDraft> for ConnectionDraftItem {
             tags: draft.tags,
             engine: draft.engine.as_str().into(),
             engine_kind: draft.engine_kind,
+            external_engine: draft.external_engine,
             env: draft.env,
             host: draft.host,
             port: draft.port,
@@ -5260,6 +5339,9 @@ pub enum RiskKind {
     UncheckedWrite,
     DataChange,
     Execution,
+    /// The engine is read as standard SQL and the statement holds text its server may read
+    /// otherwise (ADR-079, point 6).
+    OtherReading,
 }
 
 impl From<spelaion_core::Risk> for RiskKind {
@@ -5273,6 +5355,7 @@ impl From<spelaion_core::Risk> for RiskKind {
             Risk::UncheckedWrite => Self::UncheckedWrite,
             Risk::DataChange => Self::DataChange,
             Risk::Execution => Self::Execution,
+            Risk::OtherReading => Self::OtherReading,
         }
     }
 }
@@ -6287,6 +6370,7 @@ impl From<&spelaion_core::TestStep> for TestStepItem {
             kind: match &step.kind {
                 StepKind::Resolve => TestStepKindItem::Resolve,
                 StepKind::SessionSetup => TestStepKindItem::SessionSetup,
+                StepKind::ReadBarrier => TestStepKindItem::ReadBarrier,
                 StepKind::Proxy {
                     proxy_type,
                     host,
@@ -6368,6 +6452,8 @@ impl From<&spelaion_core::TestStep> for TestStepItem {
 pub enum TestStepKindItem {
     Resolve,
     SessionSetup,
+    /// Oracle's read barrier (ADR-092, SDB-477).
+    ReadBarrier,
     Proxy {
         proxy_type: String,
         host: String,
@@ -6440,6 +6526,15 @@ pub enum FailureKindItem {
     Timeout,
     Kubernetes,
     Ssm,
+    OracleWritable,
+    OracleNoReadOnlyUsers,
+    OracleCommonUser,
+    OracleMissingGrant,
+    OracleLinks,
+    OracleUserJava,
+    OracleHostAces,
+    OracleLibraries,
+    OracleCheckFailed,
     Other,
 }
 
@@ -6462,6 +6557,15 @@ impl From<spelaion_core::FailureKind> for FailureKindItem {
             FailureKind::Timeout => Self::Timeout,
             FailureKind::Kubernetes => Self::Kubernetes,
             FailureKind::Ssm => Self::Ssm,
+            FailureKind::OracleWritable => Self::OracleWritable,
+            FailureKind::OracleNoReadOnlyUsers => Self::OracleNoReadOnlyUsers,
+            FailureKind::OracleCommonUser => Self::OracleCommonUser,
+            FailureKind::OracleMissingGrant => Self::OracleMissingGrant,
+            FailureKind::OracleLinks => Self::OracleLinks,
+            FailureKind::OracleUserJava => Self::OracleUserJava,
+            FailureKind::OracleHostAces => Self::OracleHostAces,
+            FailureKind::OracleLibraries => Self::OracleLibraries,
+            FailureKind::OracleCheckFailed => Self::OracleCheckFailed,
             FailureKind::Other => Self::Other,
         }
     }

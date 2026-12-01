@@ -194,8 +194,15 @@ pub fn engine_catalog() -> Vec<EngineInfo> {
         supported(Engine::Sqlserver, "SQL Server", Relational, Network),
         localdb(),
         supported(Engine::Oracle, "Oracle", Relational, Network),
+        // Through spelaiondb-plugin-firebird (SDB-319). A running statement cannot be cancelled
+        // yet: its card says so (`limitations.firebird`).
+        supported(Engine::Firebird, "Firebird", Relational, Network),
         // SQLite's SQL over HTTP: libSQL's server and Turso (ADR-058).
         supported(Engine::Libsql, "libSQL / Turso", Relational, Network),
+        // Files only Java can open, through the JDBC bridge's pinned plugin in the user's Java
+        // runtime (ADR-059, SDB-317); without a runtime its connection test says so.
+        supported(Engine::H2, "H2 (through JDBC)", Relational, File),
+        supported(Engine::Hsqldb, "HSQLDB (through JDBC)", Relational, File),
         // PostgreSQL's protocol, checked with each server's image (`testing/docker/pg-family`).
         kind_of(
             Engine::Postgres,
@@ -405,6 +412,8 @@ mod tests {
             Engine::Neo4j,
             Engine::Databend,
             Engine::Spanner,
+            Engine::H2,
+            Engine::Hsqldb,
         ] {
             assert_eq!(
                 catalog
@@ -472,6 +481,32 @@ mod tests {
                 other => other.as_str(),
             };
             assert_eq!(dialect.name(), expected, "{}", info.id);
+        }
+    }
+
+    /// ADR-079: an engine read as standard SQL is a SQL engine with no barrier of ours, and the
+    /// form says so for exactly the generic Flight SQL connection, GizmoSQL and the JDBC bridge's
+    /// engines, never for an engine with a dialect of its own (Dremio has one, SDB-472).
+    #[test]
+    fn the_engines_read_as_standard_sql_are_the_ones_without_a_dialect_of_their_own() {
+        let standard: Vec<_> = Engine::ALL
+            .into_iter()
+            .filter(|engine| engine.reads_as_standard_sql())
+            .collect();
+        assert_eq!(
+            standard,
+            [
+                Engine::Flightsql,
+                Engine::Gizmosql,
+                Engine::H2,
+                Engine::Hsqldb,
+                Engine::External,
+            ]
+        );
+        for engine in standard {
+            assert!(engine.is_sql(), "{}", engine.as_str());
+            assert!(!engine.has_read_barrier(), "{}", engine.as_str());
+            assert!(crate::dialect_of(engine).is_some(), "{}", engine.as_str());
         }
     }
 }

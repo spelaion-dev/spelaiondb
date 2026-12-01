@@ -102,12 +102,16 @@ jobs:
       SPELAION_TEST_CASSANDRA: 127.0.0.1:19142
       # TDengine (ADR-056), through its pinned plugin.
       SPELAION_TEST_TDENGINE: 127.0.0.1:16141
+      # Firebird 5 (SDB-319), through its pinned plugin.
+      SPELAION_TEST_FIREBIRD: 127.0.0.1:13150
       SPELAION_TEST_INFLUXDB: 127.0.0.1:18181
       # GreptimeDB (SDB-344), a MySQL connection through the MySQL plugin; its PostgreSQL port
       # only for the barrier test (SDB-343). Second phase, with the warehouses.
       SPELAION_TEST_GREPTIME_MYSQL: 127.0.0.1:18402
       SPELAION_TEST_GREPTIME_PG: 127.0.0.1:18403
       SPELAION_TEST_GIZMOSQL: 127.0.0.1:31337
+      # GizmoSQL's SQLite backend, which the core refuses (SDB-473).
+      SPELAION_TEST_GIZMOSQL_SQLITE: 127.0.0.1:31338
       # Apache Hive (SDB-176), through its pinned plugin.
       SPELAION_TEST_HIVE: 127.0.0.1:11010
       SPELAION_TEST_SSH: 127.0.0.1:2221

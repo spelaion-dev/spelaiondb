@@ -134,7 +134,7 @@ async fn engines() -> Vec<Engine> {
         let master = connect(&*engines::sqlserver(), &params).await;
         run(
             &master,
-            "if db_id('spelaion') is null create database spelaion",
+            crate::support::CREATE_SQLSERVER_SPELAION,
             ScriptOptions::default(),
             &[],
         )

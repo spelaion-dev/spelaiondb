@@ -315,6 +315,12 @@ async fn nothing_outside_the_folder_is_read_and_nothing_is_written_to_it() {
     // A sibling whose name starts with the folder's, and a file next to the folder.
     ws.write("data/sales2/secret.csv", "secret\nleaked\n");
     ws.write("data/outside.csv", "secret\nleaked\n");
+    // A dBase table next to the folder (SDB-323).
+    dbase3(
+        &ws.path("data/outside.dbf"),
+        &[("leaked", "1.00", "20260101", "T", 0)],
+        &[],
+    );
     plain_database(&ws.path("data/other.duckdb")).await;
     // `read_only = false` in the file changes nothing: a folder is always read-only.
     ws.connection(
@@ -341,6 +347,11 @@ async fn nothing_outside_the_folder_is_read_and_nothing_is_written_to_it() {
         format!("select * from read_csv('{folder}/../outside.csv')"),
         format!("select * from read_csv('{windows_style}')"),
         format!("select * from read_text('{outside}')"),
+        format!("select * from read_dbf('{folder}/../outside.dbf')"),
+        format!(
+            "select * from read_dbf('{}')",
+            sql_path(&ws.path("data/outside.dbf"))
+        ),
         format!("select * from glob('{folder}/../*')"),
         format!("attach '{other}' as other"),
         "install httpfs".into(),
@@ -368,6 +379,104 @@ async fn nothing_outside_the_folder_is_read_and_nothing_is_written_to_it() {
     // The views are still there and still read their files.
     let (_, rows) = query(&conn, "select count(*) from orders").await.unwrap();
     assert_eq!(rows, [["1"]]);
+    assert_eq!(listing(&ws.path("data")), before, "nothing is written");
+}
+
+/// A dBase III table with a memo (version 0x83): `NAME` C(10), `TOTAL` N(8,2), `DAY` D, `OK` L
+/// and `NOTE` M, whose memos are `memos` in 512-byte blocks of the `.dbt` next to it. Each row
+/// is (name, total, day, ok, memo block).
+fn dbase3(path: &Path, rows: &[(&str, &str, &str, &str, usize)], memos: &[&str]) {
+    let fields: [(&str, u8, u8, u8); 5] = [
+        ("NAME", b'C', 10, 0),
+        ("TOTAL", b'N', 8, 2),
+        ("DAY", b'D', 8, 0),
+        ("OK", b'L', 1, 0),
+        ("NOTE", b'M', 10, 0),
+    ];
+    let record_length: usize = 1 + fields.iter().map(|f| usize::from(f.2)).sum::<usize>();
+    let header_length = 32 + 32 * fields.len() + 1;
+    let mut b = vec![0u8; 32];
+    b[0] = 0x83;
+    b[4..8].copy_from_slice(&(rows.len() as u32).to_le_bytes());
+    b[8..10].copy_from_slice(&(header_length as u16).to_le_bytes());
+    b[10..12].copy_from_slice(&(record_length as u16).to_le_bytes());
+    // Windows-1252, said by the language driver.
+    b[29] = 0x03;
+    for (name, letter, length, decimals) in fields {
+        let mut d = [0u8; 32];
+        d[..name.len()].copy_from_slice(name.as_bytes());
+        d[11] = letter;
+        d[16] = length;
+        d[17] = decimals;
+        b.extend_from_slice(&d);
+    }
+    b.push(0x0D);
+    for (name, total, day, ok, block) in rows {
+        b.push(b' ');
+        b.extend_from_slice(format!("{name:<10}{total:>8}{day:8}{ok}{block:>10}").as_bytes());
+    }
+    b.push(0x1A);
+    std::fs::write(path, b).unwrap();
+    let mut memo = vec![0u8; 512];
+    for text in memos {
+        let mut block = text.as_bytes().to_vec();
+        block.extend_from_slice(&[0x1A, 0x1A]);
+        block.resize(block.len().div_ceil(512) * 512, 0);
+        memo.extend_from_slice(&block);
+    }
+    std::fs::write(path.with_extension("dbt"), memo).unwrap();
+}
+
+/// A dBase table (SDB-323) is a view of the folder like any other file, through the DuckDB
+/// plugin's `read_dbf`, with its memos and its types; its memo file is no view of its own.
+#[tokio::test]
+async fn a_dbase_table_opens_as_a_view_with_its_memos() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let ws = Workspace::new("dbase");
+    std::fs::create_dir_all(ws.path("data/old")).unwrap();
+    dbase3(
+        &ws.path("data/old/CLIENTS.DBF"),
+        &[
+            ("Ana", "1234.50", "20261115", "T", 1),
+            ("Luis", "", "        ", "?", 0),
+        ],
+        &["First note\r\nwith two lines"],
+    );
+    ws.connection(
+        "old",
+        "name = \"Old\"\nengine = \"duckdb\"\ndatabase = \"data/old\"\nfile_folder = true\n",
+    );
+    let before = listing(&ws.path("data"));
+    let conn = ws.open("old").await.expect("opening the folder");
+    let report = conn.folder.clone().expect("a folder report");
+    let views: Vec<_> = report.views.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(views, ["CLIENTS"], "{:?}", report.skipped);
+    assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+
+    let (schema, rows) = query(&conn, "select * from \"CLIENTS\"").await.unwrap();
+    let natives: Vec<_> = schema
+        .columns
+        .iter()
+        .map(|c| c.native_type.as_str())
+        .collect();
+    assert_eq!(
+        natives,
+        ["VARCHAR", "DECIMAL(8,2)", "DATE", "BOOLEAN", "VARCHAR"]
+    );
+    assert_eq!(
+        rows,
+        [
+            [
+                "Ana",
+                "1234.50",
+                "2026-11-15",
+                "true",
+                "First note\r\nwith two lines"
+            ],
+            // Blank values are NULL.
+            ["Luis", "NULL", "NULL", "NULL", "NULL"],
+        ]
+    );
     assert_eq!(listing(&ws.path("data")), before, "nothing is written");
 }
 

@@ -98,7 +98,9 @@ impl AgentFailure {
         }
         match error {
             OpenError::PasswordRequired { .. } => unavailable(false),
-            OpenError::UnknownEngine(_) => Self::new(FailureCode::PluginMissing, false),
+            OpenError::UnknownEngine(_) | OpenError::ExternalEngineMissing { .. } => {
+                Self::new(FailureCode::PluginMissing, false)
+            }
             OpenError::Tunnel(e) => Self::from_tunnel(e),
             OpenError::Kube(e) => match e {
                 KubeError::Spawn { .. } | KubeError::Kubectl(_) => unavailable(false),
@@ -124,7 +126,9 @@ impl AgentFailure {
             OpenError::NoReadOnlyBarrier(_) | OpenError::FileFolder(_) => {
                 Self::engine_without_barrier()
             }
-            OpenError::Cleartext(_) => Self::new(FailureCode::RefusedByGuard, false),
+            OpenError::Cleartext(_) | OpenError::RefusedServer(_) => {
+                Self::new(FailureCode::RefusedByGuard, false)
+            }
         }
     }
 

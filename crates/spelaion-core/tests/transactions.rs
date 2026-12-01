@@ -138,12 +138,9 @@ async fn engines() -> Vec<Engine> {
         params.tls = TlsMode::Require;
         params.database = "master".into();
         let master = connect(&*engines::sqlserver(), &params).await;
-        run(
-            &master,
-            "if db_id('spelaion') is null create database spelaion",
-        )
-        .await
-        .unwrap();
+        run(&master, crate::support::CREATE_SQLSERVER_SPELAION)
+            .await
+            .unwrap();
         params.database = "spelaion".into();
         out.push(Engine {
             name: "sqlserver",
