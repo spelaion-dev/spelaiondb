@@ -5778,6 +5778,7 @@ dependencies = [
  "parquet",
  "proptest",
  "quick-xml",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",

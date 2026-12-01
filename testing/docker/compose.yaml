@@ -13,6 +13,7 @@
 #                                                                          neo4j:7474
 #                                                                          databend:8000
 #                                                                          spanner:9020
+#                                                                          firestore:8080
 #                                                                          hive:10000
 #
 #   host ──2221──► bastion1 ──(mid network)──► sqlitehost (sqlite3 runs there)
@@ -21,7 +22,7 @@
 # Postgres is also published on 127.0.0.1:15432, MySQL on 13306, MariaDB on 13307, SQL
 # Server on 11433, ClickHouse on 18123, Trino on 18080, Presto on 18081, Oracle on 11521
 # (TCPS on 12484), libSQL on 18095, GizmoSQL on 31337 (its SQLite backend on 31338), Neo4j on 17474, Hive on 11010, Databend
-# on 18320, Spanner's emulator on 19021 and InfluxDB 3 on 18181, for tests without SSH. The proxies are on 11080 (SOCKS5) and 13128 (HTTP).
+# on 18320, Spanner's emulator on 19021, Firestore's on 18085 and InfluxDB 3 on 18181, for tests without SSH. The proxies are on 11080 (SOCKS5) and 13128 (HTTP).
 # MongoDB, whose language is not SQL (ADR-056), is on 27017.
 # PgBouncer in transaction mode, in front of that PostgreSQL, is on 16432 (SDB-396).
 name: spelaion-test
@@ -647,6 +648,26 @@ services:
     ports: ['127.0.0.1:17700:7700']
     healthcheck:
       test: ['CMD-SHELL', 'curl -fsS http://localhost:7700/health >/dev/null']
+      interval: 5s
+      timeout: 3s
+      retries: 60
+
+  # Google's Firestore emulator (SDB-336), from the Google Cloud CLI 594.0.1 image, on
+  # 127.0.0.1:18085 (SPELAION_TEST_FIRESTORE). No login: the plugin sends `Bearer owner`, which it
+  # reads as an administrator, and no credential (ADR-095). Each test uses a project of its own.
+  # It runs with the search engines, in their separate CI phase: the default phase has no room
+  # for a JVM. Its heap is bounded under the container's 512 MB.
+  firestore:
+    profiles: [documents]
+    mem_limit: 512m
+    networks: [data, direct]
+    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-emulators
+    command: ['gcloud', 'emulators', 'firestore', 'start', '--host-port=0.0.0.0:8080']
+    environment:
+      JAVA_TOOL_OPTIONS: -Xmx256m -XX:ActiveProcessorCount=2
+    ports: ['127.0.0.1:18085:8080']
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -fsS http://localhost:8080/ >/dev/null']
       interval: 5s
       timeout: 3s
       retries: 60

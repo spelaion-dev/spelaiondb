@@ -441,6 +441,7 @@ impl ConnectionDraft {
                     | Engine::Meilisearch
                     | Engine::Databend
                     | Engine::Spanner
+                    | Engine::Firestore
                     | Engine::Hive
                     | Engine::Spark
                     | Engine::Kyuubi
@@ -564,6 +565,7 @@ impl ConnectionDraft {
                 | Engine::Meilisearch
                 | Engine::Databend
                 | Engine::Spanner
+                | Engine::Firestore
                 | Engine::Hive
                 | Engine::Spark
                 | Engine::Kyuubi

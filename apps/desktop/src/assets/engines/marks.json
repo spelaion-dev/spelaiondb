@@ -51,6 +51,7 @@
     "kyuubi": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" },
     "impala": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" },
     "tdengine": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" },
-    "hsqldb": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" }
+    "hsqldb": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" },
+    "firestore": { "shows": "database", "why": "no Firestore mark in Simple Icons 16.36.0 or Devicon 2.18.0; Firebase's is another product's" }
   }
 }

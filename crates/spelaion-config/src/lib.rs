@@ -26,6 +26,7 @@ mod engine_change;
 pub mod engine_options;
 mod error;
 mod folders;
+mod google;
 mod heidisql;
 mod identity;
 mod import;
@@ -79,6 +80,8 @@ pub use edit::{
 };
 pub use engine_change::EngineChange;
 pub use error::{ConfigError, ProblemKind, ResolveError};
+pub(crate) use google::check_firestore;
+pub use google::{FIRESTORE_HOST, GOOGLE_PORT, firestore_database_ok};
 pub use heidisql::{HeidiSqlError, heidisql_has_registry, read_heidisql, read_heidisql_registry};
 pub use identity::{ConnectionKey, canonical_folder, folder_scope, repository_scope};
 pub use import::{

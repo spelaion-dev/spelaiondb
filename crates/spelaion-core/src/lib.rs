@@ -34,6 +34,7 @@ mod find;
 mod generate;
 mod geometry;
 mod gizmosql;
+mod google;
 mod group;
 mod guard;
 mod health;
@@ -198,6 +199,7 @@ pub use geometry::{
     MapCrs, MapError, MapNote, MapShape, Position, column_map, is_geometry_type, map_crs,
     read_cell_geometry, read_geometry,
 };
+pub use google::compact_service_account_key;
 pub use group::{
     GROUP_KEY_CHARS, Group, GroupCounts, GroupError, GroupFiltered, GroupRequest,
     MAX_GROUP_COLUMNS, MAX_GROUPS_COUNTED, MAX_GROUPS_RETURNED,

@@ -839,6 +839,7 @@ fn tls_of(row: &Row, engine: Option<Engine>) -> Option<ImportedTls> {
             | Engine::Meilisearch
             | Engine::Databend
             | Engine::Spanner
+            | Engine::Firestore
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi

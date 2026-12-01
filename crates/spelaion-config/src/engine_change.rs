@@ -76,6 +76,7 @@ fn passwordless(engine: Engine) -> bool {
         | Engine::Meilisearch
         | Engine::Databend
         | Engine::Spanner
+        | Engine::Firestore
         | Engine::Hive
         | Engine::Spark
         | Engine::Kyuubi

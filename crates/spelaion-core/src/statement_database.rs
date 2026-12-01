@@ -50,6 +50,7 @@ pub fn database_source(engine: Engine) -> DatabaseSource {
         | Engine::Impala
         | Engine::Databend
         | Engine::Spanner
+        | Engine::Firestore
         | Engine::Elasticsearch
         | Engine::Opensearch
         | Engine::Solr

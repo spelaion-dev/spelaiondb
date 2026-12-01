@@ -72,6 +72,7 @@ const ENGINES: &[&str] = &[
     "spark",
     "kyuubi",
     "impala",
+    "firestore",
     "elasticsearch",
     "opensearch",
     "solr",
