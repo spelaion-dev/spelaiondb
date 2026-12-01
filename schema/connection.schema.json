@@ -330,6 +330,11 @@
           "description": "Couchbase Server 7.6 and later, served only by its plugin over the cluster's Query\nService. Its SQL++ (N1QL) is shaped like SQL but its own: sent as text, one statement\nper request, read by the core's own lists (ADR-056). `database`, when set, is the one\nbucket the explorer shows. No read-only mode and no agents.",
           "type": "string",
           "const": "couchbase"
+        },
+        {
+          "description": "Harper 5 (formerly HarperDB), served only by its plugin over its operations API. Its SQL\nsubset is shaped like SQL but read by AlaSQL, not standard SQL: sent as text, one\nstatement per request, read by the core's own lists (ADR-056, ADR-096). `database`, when\nset, is the one database the explorer shows. No read-only mode and no agents.",
+          "type": "string",
+          "const": "harper"
         }
       ]
     },

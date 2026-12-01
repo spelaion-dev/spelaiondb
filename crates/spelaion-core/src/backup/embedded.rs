@@ -83,6 +83,7 @@ pub fn embedded_dump_path(
         | Engine::Orientdb
         | Engine::Couchbase
         | Engine::Surrealdb
+        | Engine::Harper
         | Engine::Flightsql
         | Engine::Dremio
         | Engine::Gizmosql
@@ -222,6 +223,7 @@ pub async fn embedded_dump(
         | Engine::Orientdb
         | Engine::Couchbase
         | Engine::Surrealdb
+        | Engine::Harper
         | Engine::Flightsql
         | Engine::Dremio
         | Engine::Gizmosql

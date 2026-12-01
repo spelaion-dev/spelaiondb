@@ -399,12 +399,17 @@ pub enum Engine {
     /// per request, read by the core's own lists (ADR-056). `database`, when set, is the one
     /// bucket the explorer shows. No read-only mode and no agents.
     Couchbase,
+    /// Harper 5 (formerly HarperDB), served only by its plugin over its operations API. Its SQL
+    /// subset is shaped like SQL but read by AlaSQL, not standard SQL: sent as text, one
+    /// statement per request, read by the core's own lists (ADR-056, ADR-096). `database`, when
+    /// set, is the one database the explorer shows. No read-only mode and no agents.
+    Harper,
 }
 
 impl Engine {
     /// Every engine, in declaration order. `tests/engine_names.rs` checks it against a match
     /// with no `_`, so a new engine fails there until it is listed here.
-    pub const ALL: [Engine; 38] = [
+    pub const ALL: [Engine; 39] = [
         Engine::Postgres,
         Engine::Sqlite,
         Engine::Mysql,
@@ -443,6 +448,7 @@ impl Engine {
         Engine::Couchdb,
         Engine::Surrealdb,
         Engine::Couchbase,
+        Engine::Harper,
     ];
 
     /// The engine a connection file names (`as_str`'s text). Read through the same names the
@@ -494,6 +500,7 @@ impl Engine {
             Engine::Couchdb => "couchdb",
             Engine::Surrealdb => "surrealdb",
             Engine::Couchbase => "couchbase",
+            Engine::Harper => "harper",
         }
     }
 
@@ -538,6 +545,7 @@ impl Engine {
             Engine::Couchdb => "CouchDB",
             Engine::Surrealdb => "SurrealDB",
             Engine::Couchbase => "Couchbase",
+            Engine::Harper => "Harper",
         }
     }
 
@@ -576,6 +584,7 @@ impl Engine {
             | Engine::Orientdb
             | Engine::Couchbase
             | Engine::Surrealdb
+            | Engine::Harper
             | Engine::Neo4j
             | Engine::Elasticsearch
             | Engine::Couchdb
@@ -619,6 +628,7 @@ impl Engine {
             | Engine::Orientdb
             | Engine::Couchbase
             | Engine::Surrealdb
+            | Engine::Harper
             | Engine::Elasticsearch
             | Engine::Couchdb
             | Engine::Opensearch
@@ -666,6 +676,7 @@ impl Engine {
             | Engine::Tdengine
             | Engine::Orientdb
             | Engine::Couchbase
+            | Engine::Harper
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
@@ -719,6 +730,7 @@ impl Engine {
             | Engine::Orientdb
             | Engine::Couchbase
             | Engine::Surrealdb
+            | Engine::Harper
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
@@ -775,6 +787,7 @@ impl Engine {
             | Engine::Orientdb
             | Engine::Couchbase
             | Engine::Surrealdb
+            | Engine::Harper
             | Engine::Neo4j
             | Engine::Elasticsearch
             | Engine::Couchdb
@@ -813,6 +826,7 @@ impl Engine {
             | Engine::Orientdb
             | Engine::Couchbase
             | Engine::Surrealdb
+            | Engine::Harper
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
@@ -862,6 +876,7 @@ impl Engine {
             | Engine::Orientdb
             | Engine::Couchbase
             | Engine::Surrealdb
+            | Engine::Harper
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
@@ -928,6 +943,8 @@ impl Engine {
             Engine::Surrealdb => Some(8000),
             // The Query Service; 18093 with TLS.
             Engine::Couchbase => Some(8093),
+            // The operations API.
+            Engine::Harper => Some(9925),
         }
     }
 }
@@ -1073,6 +1090,7 @@ impl IsolationLevel {
             | Engine::Orientdb
             | Engine::Couchbase
             | Engine::Surrealdb
+            | Engine::Harper
             | Engine::H2
             | Engine::Hsqldb
             | Engine::External => false,
@@ -1127,6 +1145,7 @@ impl Engine {
             | Engine::Orientdb
             | Engine::Couchbase
             | Engine::Surrealdb
+            | Engine::Harper
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql

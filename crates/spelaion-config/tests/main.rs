@@ -25,6 +25,7 @@ mod engine_names;
 mod external_engines;
 mod file_writes;
 mod flightsql;
+mod harper;
 mod hive;
 mod import_sources;
 mod imports;

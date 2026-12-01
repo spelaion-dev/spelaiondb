@@ -134,6 +134,18 @@
   in parentheses and every statement of a transaction are read as what they run; `fn::`,
   `http::` and `api::` calls are unknown. `USE`, and `COMMIT` or `CANCEL` on their own, are
   refused. Checked against SurrealDB 4.0.1; it has no client command lines.
+  Harper's SQL (SDB-335, ADR-096) is AlaSQL 4.22's, on `HarperScanner` in `harper.rs`: `'…'` and
+  `"…"` are both strings (a backslash escapes; a doubled quote is two strings AlaSQL joins), names
+  are in backticks or brackets (a `[` after `@` opens an array), `-- …` and `/* … */` comments do
+  not nest, `#` and `//` are code. A statement ends at a `;` outside them and **starts at its
+  first word**: the comments before it are not part of it, because Harper names a statement by
+  the text before its first space. `refuse_statement` refuses what Harper would still misread: a
+  first word not followed by a space (a line break, a tab, a sign), a statement that begins with
+  a comment or a sign, and `--` or `/*` inside a backtick name (AlaSQL strips comments before
+  parsing, without minding backticks). The guard reads Harper's four statements; anything else is
+  unknown. `browse_statement` returns `None` for a name that cannot be written (`writable_name`:
+  no backtick, `'`, `--` or `/*`). Every rule was checked against Harper 5.4.3; it has no client
+  command lines.
   Every SQL dialect has moved: a rule a splitter learns (a quote, a meta line, white space)
   goes into its scanner alone, and every reader has it.
   Client command lines (ADR-078, SDB-466): every SQL dialect's scanner reads a line that starts
@@ -142,7 +154,7 @@
   or comments in it; anywhere else an `@` is what it was (a string, `SELECT` then `@x := 1`,
   Spanner's `@{…}` hint). Every SQL dialect's `refuse_statement` refuses it
   (`refuse_client_command`: a known command that nothing resolves, `@export` for good, an
-  unknown `@word`). CQL, TDengine, OrientDB, SurrealDB and Couchbase, which are not SQL (ADR-056), have none. A new SQL dialect
+  unknown `@word`). CQL, TDengine, OrientDB, SurrealDB, Couchbase and Harper, which are not SQL (ADR-056), have none. A new SQL dialect
   checks for the line where a statement could begin and refuses it the same way
   (`tests/command_lines.rs`). Every dialect but SQL Server answers
   `None` to `first_word` for now, and the guard reads the word through its `code_ranges`.

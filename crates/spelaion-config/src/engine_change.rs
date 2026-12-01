@@ -69,6 +69,7 @@ fn passwordless(engine: Engine) -> bool {
         | Engine::Orientdb
         | Engine::Couchbase
         | Engine::Surrealdb
+        | Engine::Harper
         | Engine::Flightsql
         | Engine::Dremio
         | Engine::Gizmosql
