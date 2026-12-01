@@ -10019,18 +10019,26 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await ran(1);
     await shot("sdb-554-sqlserver-picker");
 
-    // Choosing another is a disconnect and a connect: to master, then to hr.
+    // The picker shows `database` and can be used again. The tab drops it while it connects and
+    // shows a new one after, so each check queries it again (an element held from before the
+    // switch is detached and never changes); the page's default timeout bounds the wait.
+    const pickerShows = (database) => page.waitForFunction((expected) => {
+      const select = document.querySelector('.tab-panel:not([hidden]) select[name="tab-database"]');
+      return select !== null && select.value === expected && !select.disabled;
+    }, database);
+    // Choosing another is a disconnect and a connect: to master, then to hr. A switch the user
+    // chose is not a lost connection.
     await picker.selectOption("master");
+    await pickerShows("master");
     await salesPanel.locator(".status-connected").waitFor();
-    await salesPanel.locator('select[name="tab-database"]').evaluate((el) => new Promise((done) => {
-      const check = () => (el.value === "master" ? done() : setTimeout(check, 50));
-      check();
-    }));
+    assert.equal(await salesPanel.locator(".status-lost").count(), 0, "a database switch is not a lost connection");
     await replaceQuery(salesPanel, "select name from sys.databases where db_name() = N'master' and name in (N'master', N'tempdb');");
     await run(salesPanel);
     await ran(2);
     await picker.selectOption("smoke_mssql_hr");
+    await pickerShows("smoke_mssql_hr");
     await salesPanel.locator(".status-connected").waitFor();
+    assert.equal(await salesPanel.locator(".status-lost").count(), 0, "a database switch is not a lost connection");
     await replaceQuery(salesPanel, "select name from dbo.smoke_marker cross join (values (1), (2), (3)) as n(i) where name = db_name();");
     await run(salesPanel);
     await ran(3);
@@ -10038,10 +10046,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await replaceQuery(salesPanel, "USE [smoke_mssql_sales];");
     await run(salesPanel);
     await page.locator(".tabbar .tab.active .tab-running").waitFor({ state: "detached" });
-    await salesPanel.locator('select[name="tab-database"]').evaluate((el) => new Promise((done) => {
-      const check = () => (el.value === "smoke_mssql_sales" ? done() : setTimeout(check, 50));
-      check();
-    }));
+    await pickerShows("smoke_mssql_sales");
     await page.locator(".tabbar .tab.active .close").click();
 
     // Disconnecting from its row closes its session; deleting the connection closes the rest.
