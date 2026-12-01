@@ -42,14 +42,16 @@ pub enum Password {
 }
 
 /// Which other databases of its server a connection opens, each in a session of its own
-/// (ADR-074): only a PostgreSQL connection opens any, and only what its file names. The
-/// connection's own `database` always opens, whatever this says.
+/// (ADR-074, ADR-094): only a PostgreSQL or SQL Server connection opens any, and only what its
+/// file names. The connection's own `database` always opens, whatever this says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OtherDatabases {
     /// Only its own database: every connection whose file names no others, and every engine
-    /// but PostgreSQL.
+    /// but PostgreSQL and SQL Server. A SQL Server connection with no others keeps its tab
+    /// picker's `USE` (ADR-094 point 2).
     None,
-    /// These, as the file's `databases` names them.
+    /// These, as the file's `databases` names them (matched exactly on PostgreSQL, without
+    /// regard to case on SQL Server: `Engine::database_names_ignore_case`).
     Named(Vec<String>),
     /// Every database the server lists (`all_databases`).
     All,
@@ -93,7 +95,8 @@ pub struct ResolvedConnection {
     pub file_folder: Option<PathBuf>,
     /// The databases the explorer and the database picker show (SDB-396); all when `None`.
     pub databases: Option<Vec<String>>,
-    /// The other databases of its server it opens (ADR-074): PostgreSQL only.
+    /// The other databases of its server it opens (ADR-074, ADR-094): PostgreSQL and SQL
+    /// Server only.
     pub other_databases: OtherDatabases,
     /// Where the SSH tunnel's local end listens for this connection.
     pub local_port: LocalPort,

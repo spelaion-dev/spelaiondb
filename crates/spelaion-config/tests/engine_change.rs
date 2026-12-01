@@ -357,10 +357,12 @@ fn an_engine_change_keeps_the_pooler_cleartext_and_databases_only_where_they_app
     let (next, change) = mysql.with_engine(Engine::Mariadb);
     assert!(next.cleartext_password && next.databases == ["sales", "hr"]);
     assert!(change.dropped.is_empty());
+    // On SQL Server the list is also what opens, each database in a session of its own
+    // (ADR-094 point 12): it does not mean what MySQL's does, so it is not kept.
     let (next, change) = mysql.with_engine(Engine::Sqlserver);
     assert!(!next.cleartext_password);
-    assert_eq!(next.databases, ["sales", "hr"]);
-    assert_eq!(change.dropped, ["cleartext_password"]);
+    assert!(next.databases.is_empty());
+    assert_eq!(change.dropped, ["cleartext_password", "databases"]);
     next.to_file(&fx.config()).unwrap();
     let (next, change) = mysql.with_engine(Engine::Postgres);
     assert!(!next.cleartext_password && next.databases.is_empty());

@@ -295,6 +295,21 @@
   `tests/postgres_other_databases.rs` opens one through the two-hop
   tunnel and tries each refusal; `spelaion-mcp`'s tests keep an agent on `all_databases` to
   its own database.
+  SQL Server goes through the same file (ADR-094, SDB-554): every engine test there is
+  `Engine::opens_other_databases`, names are compared with `same_name` (exact on PostgreSQL,
+  without regard to case on SQL Server; the session logs into the server's spelling), and
+  `refusal` takes a SQL Server whose family is unset (SQL Server itself, SDB-313) and refuses
+  Babelfish (`OtherDatabaseError::OtherFamily` names the engine). A SQL Server session is
+  opened with its database in the login, never moved with `USE`: `open.rs`'s
+  `stays_in_its_database` asks the server after the setup on a connection with other
+  databases and a setup, and fails it with `SetupError::MovedDatabase` (a `USE` inside
+  `EXEC(...)` moves nothing). `opens_databases_as_sessions` tells the desktop which
+  connections must not `select_database` (its command refuses with
+  `OPENS_DATABASES_AS_SESSIONS`, and `connect_from_session` skips the database it was given).
+  `follow_session_context` still follows a tab whose user typed a `USE` (ADR-094's note).
+  Tests: `tests/sqlserver_other_databases.rs` (two databases it creates, the two-hop tunnel,
+  each refusal, the read-only barrier there, the setup check) and `spelaion-mcp`'s
+  `an_agent_on_a_sql_server_connection_with_all_databases_reaches_only_its_own_database`.
   Server observation (the process monitor's other views): `observe.rs` runs each statement
   only after `classify_read_only` accepts it, as session metadata; `locks.rs` reads each
   engine's locks and waits and builds the blocking tree (ending a blocker always goes through

@@ -121,7 +121,8 @@ impl AgentFailure {
                 SetupError::Failed { .. }
                 | SetupError::Isolation { .. }
                 | SetupError::Schema { .. }
-                | SetupError::TransactionLeftOpen => unavailable(false),
+                | SetupError::TransactionLeftOpen
+                | SetupError::MovedDatabase { .. } => unavailable(false),
             },
             OpenError::NoReadOnlyBarrier(_) | OpenError::FileFolder(_) => {
                 Self::engine_without_barrier()

@@ -540,10 +540,58 @@ impl Engine {
     }
 
     /// Whether a connection of the engine may open other databases of its server, each in a
-    /// session of its own (PostgreSQL, ADR-074): what its `databases` and `all_databases`
-    /// name. A session of it never changes database.
+    /// session of its own (PostgreSQL, ADR-074; SQL Server, ADR-094): what its `databases` and
+    /// `all_databases` name. A session the core opens on one never moves to another.
     pub fn opens_other_databases(self) -> bool {
-        self == Engine::Postgres
+        match self {
+            Engine::Postgres | Engine::Sqlserver => true,
+            Engine::Mysql
+            | Engine::Mariadb
+            | Engine::Sqlite
+            | Engine::Duckdb
+            | Engine::Mongodb
+            | Engine::Clickhouse
+            | Engine::Redis
+            | Engine::Trino
+            | Engine::Presto
+            | Engine::Oracle
+            | Engine::Libsql
+            | Engine::Cassandra
+            | Engine::Tdengine
+            | Engine::Flightsql
+            | Engine::Dremio
+            | Engine::Gizmosql
+            | Engine::Neo4j
+            | Engine::Hive
+            | Engine::Spark
+            | Engine::Kyuubi
+            | Engine::Impala
+            | Engine::Databend
+            | Engine::Spanner
+            | Engine::Elasticsearch
+            | Engine::Opensearch
+            | Engine::Solr
+            | Engine::Meilisearch
+            | Engine::H2
+            | Engine::Hsqldb
+            | Engine::External
+            | Engine::Firebird => false,
+        }
+    }
+
+    /// Whether `databases` only widens what a connection of the engine reaches (PostgreSQL):
+    /// without it the connection is its own database alone. On SQL Server it also narrows the
+    /// tab's picker, which without it lists every database (ADR-094 point 2), so a copy or a
+    /// paste keeps it there.
+    pub fn databases_only_widen(self) -> bool {
+        self.opens_other_databases() && !self.chooses_databases()
+    }
+
+    /// Whether the engine's database names are matched without regard to case where a file
+    /// names them (SDB-396, ADR-094 point 2): SQL Server's, MySQL's and MariaDB's. PostgreSQL's
+    /// are case-sensitive (ADR-074).
+    pub fn database_names_ignore_case(self) -> bool {
+        self.chooses_databases()
     }
 
     /// Whether a tab of the engine chooses its database from the server's list (MySQL,

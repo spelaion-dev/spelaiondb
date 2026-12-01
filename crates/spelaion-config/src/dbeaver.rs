@@ -270,6 +270,9 @@ fn connection_of(id: &str, json: &Json, credentials: Option<&Json>) -> ImportedC
         .filter(|p| !p.is_empty())
         .map(Secret::new);
     let mut unmapped = unmapped_of(json, config);
+    if engine == Ok(Engine::Sqlserver) {
+        sqlserver_databases(config, &driver, &mut unmapped);
+    }
     let session = match &engine {
         Ok(engine) => session_of(config, *engine, &mut unmapped),
         Err(_) => SessionDraft::default(),
@@ -388,6 +391,34 @@ fn session_of(config: &Json, engine: Engine, unmapped: &mut Vec<String>) -> Sess
     }
 }
 
+/// The property with which DBeaver turns off listing every database of a SQL Server
+/// connection (its `SQLServerConstants.PROP_SHOW_ALL_DATABASES`).
+const SQLSERVER_SHOW_ALL_DATABASES: &str = "show-all-databases-azure";
+
+/// A DBeaver SQL Server connection lists every database of its server unless its
+/// `show-all-databases-azure` is false (by default it is, only for Azure and Babelfish). When
+/// it lists them, the preview says so, and it is never turned into `all_databases` (ADR-094
+/// point 11): the user turns that on in the form. The property's own line goes.
+fn sqlserver_databases(config: &Json, driver: &str, unmapped: &mut Vec<String>) {
+    let property = ["provider-properties", "properties"]
+        .into_iter()
+        .filter_map(|key| config.get(key).and_then(Json::as_object))
+        .find_map(|properties| properties.get(SQLSERVER_SHOW_ALL_DATABASES));
+    let shows_all = match property {
+        Some(value) => value.as_bool() == Some(true) || text(Some(value)) == "true",
+        None => !driver.contains("azure") && !driver.contains("babelfish"),
+    };
+    unmapped.retain(|line| *line != format!("Driver property: {SQLSERVER_SHOW_ALL_DATABASES}"));
+    if shows_all {
+        unmapped.push(SHOW_ALL_DATABASES.into());
+    }
+}
+
+/// How the preview names a client's "show all databases", never imported (ADR-074 point 12,
+/// ADR-094 point 11).
+const SHOW_ALL_DATABASES: &str =
+    "Show all databases (turn on all databases in the connection form)";
+
 /// What a DBeaver connection sets that the import leaves out, for the preview: other network
 /// handlers (its SSL settings, HTTP tunnels…), driver properties and other ways to log in. A
 /// property that may hold a secret shows its name only. Its bootstrap is the session setup
@@ -416,9 +447,7 @@ fn unmapped_of(json: &Json, config: &Json) -> Vec<String> {
                     && (value.as_bool() == Some(true) || text(Some(value)) == "true")
                 {
                     // ADR-074, point 12: never turned into `all_databases` by an import.
-                    out.push(
-                        "Show all databases (turn on all databases in the connection form)".into(),
-                    );
+                    out.push(SHOW_ALL_DATABASES.into());
                 }
             }
         }
@@ -1000,5 +1029,43 @@ mod tests {
         let off =
             serde_json::json!({"provider-properties": {"@dbeaver-show-non-default-db@": "false"}});
         assert!(unmapped_of(&none, &off).is_empty());
+    }
+
+    /// A DBeaver SQL Server connection lists every database unless told not to: the preview
+    /// says so and the import never turns `all_databases` on (ADR-094, point 11).
+    #[test]
+    fn sql_server_show_all_databases_is_listed_and_never_turned_on() {
+        let listed = |config: serde_json::Value, driver: &str| {
+            let mut unmapped = unmapped_of(&serde_json::json!({}), &config);
+            super::sqlserver_databases(&config, driver, &mut unmapped);
+            unmapped
+        };
+        let note = [super::SHOW_ALL_DATABASES];
+        assert_eq!(listed(serde_json::json!({}), "microsoft"), note);
+        assert_eq!(
+            listed(
+                serde_json::json!({"provider-properties": {"show-all-databases-azure": "true"}}),
+                "microsoft"
+            ),
+            note
+        );
+        let off = serde_json::json!({"provider-properties": {"show-all-databases-azure": "false"}});
+        assert!(listed(off, "microsoft").is_empty());
+        // Azure and Babelfish list only the connection's database by default.
+        assert!(listed(serde_json::json!({}), "azure_ms").is_empty());
+        assert!(listed(serde_json::json!({}), "babelfish_jdbc").is_empty());
+
+        let json = serde_json::json!({
+            "provider": "sqlserver", "driver": "microsoft", "name": "rds",
+            "configuration": {"host": "db", "port": "1433", "database": "master", "user": "sa"}
+        });
+        let imported = super::connection_of("rds", &json, None);
+        assert_eq!(imported.engine, Ok(Engine::Sqlserver));
+        assert!(
+            imported
+                .unmapped
+                .iter()
+                .any(|line| line == super::SHOW_ALL_DATABASES)
+        );
     }
 }

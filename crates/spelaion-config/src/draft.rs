@@ -126,11 +126,13 @@ pub struct ConnectionDraft {
     pub pooler: Option<PoolerMode>,
     /// MySQL and MariaDB: allow the cleartext password plugin (SDB-396).
     pub cleartext_password: bool,
-    /// MySQL, MariaDB and SQL Server: the databases the connection shows (SDB-396); empty for
-    /// all of them. PostgreSQL: the other databases it opens (ADR-074); empty for only its own.
+    /// MySQL and MariaDB: the databases the connection shows (SDB-396); empty for all of
+    /// them. PostgreSQL: the other databases it opens (ADR-074); empty for only its own. SQL
+    /// Server: both (ADR-094): empty keeps the picker over every database, with no database
+    /// level in the explorer.
     pub databases: Vec<String>,
-    /// PostgreSQL: it opens every database the server lists (ADR-074); `databases` is then
-    /// left out of the file.
+    /// PostgreSQL and SQL Server: it opens every database the server lists (ADR-074, ADR-094);
+    /// `databases` is then left out of the file.
     pub all_databases: bool,
     pub user: String,
     pub password: PasswordChoice,
@@ -572,12 +574,15 @@ impl ConnectionDraft {
             pooler: self.pooler.filter(|_| self.engine == Engine::Postgres),
             cleartext_password: self.cleartext_password
                 && matches!(self.engine, Engine::Mysql | Engine::Mariadb),
-            databases: tidy_databases(&self.databases, self.engine.chooses_databases()).filter(
-                |_| {
-                    self.engine.chooses_databases()
-                        || (self.engine.opens_other_databases() && !self.all_databases)
-                },
-            ),
+            // `all_databases` and `databases` are one or the other (ADR-074, ADR-094).
+            databases: tidy_databases(&self.databases, self.engine.database_names_ignore_case())
+                .filter(|_| {
+                    if self.engine.opens_other_databases() {
+                        !self.all_databases
+                    } else {
+                        self.engine.chooses_databases()
+                    }
+                }),
             all_databases: self.all_databases && self.engine.opens_other_databases(),
             user: non_empty(&self.user).filter(|_| network),
             password: password
