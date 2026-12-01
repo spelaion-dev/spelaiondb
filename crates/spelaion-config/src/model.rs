@@ -578,6 +578,7 @@ impl Engine {
             | Engine::Impala
             | Engine::Databend
             | Engine::Spanner
+            | Engine::Firestore
             | Engine::Elasticsearch
             | Engine::Opensearch
             | Engine::Solr
