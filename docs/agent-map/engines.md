@@ -197,7 +197,9 @@
     `couchbase.rs` (its splitter, backtick quoting, guard lists through
     `Dialect::statement_class`, `Dialect::refuse_statement` for transactions, and the bounded
     `SELECT META(d).id AS \`META().id\`, d.* … LIMIT 200` that opens a collection),
-    `backslash_escapes` and the picker's card (planned until the pin, with Simple Icons' mark).
+    `backslash_escapes` and the picker's card, with Simple Icons' mark. Pinned in `plugins.toml`
+    (0.1.0); its form says what one request per statement and the optional bucket mean
+    (`fields.couchbaseHint`).
   - Found against the server, and kept by the plugin's tests: a refused login and a missing role
     both come with HTTP 401 (code 2120 is the login, 13014 a role); a running request stops when
     its connection closes (the plugin cancels that way, with no role needed); a read sees the
@@ -214,9 +216,9 @@
     `INFER` over a sample of 1,000 documents with no sample values.
   - Tests: `spelaion-core`'s `tests/couchbase.rs`, a binary of its own run in the warehouses'
     phase (`testing/docker`'s `couchbase`, `warehouse` profile, 1 GB, set up by
-    `couchbase/init.sh`), with `SPELAION_TEST_COUCHBASE=127.0.0.1:18093` and, until the pin,
-    `SPELAION_DEV_PLUGIN_COUCHBASE`; the dialect's in `spelaion-dialect` (its unit tests and
-    `split_properties.rs`); the configuration's in `spelaion-config`'s `tests/couchbase.rs`.
+    `couchbase/init.sh`), with `SPELAION_TEST_COUCHBASE=127.0.0.1:18093`; the dialect's in
+    `spelaion-dialect` (its unit tests and `split_properties.rs`); the configuration's in
+    `spelaion-config`'s `tests/couchbase.rs`; the Windows smoke's Couchbase step.
 - **DuckDB is a plugin** (ADR-041, ADR-042): its driver is not in this workspace. It lives in
   `spelaion-dev/spelaiondb-plugin-duckdb` with its type zoo, and this repository pins the
   release it ships (`plugins.toml`). The core does not compile DuckDB. Here, DuckDB's tests

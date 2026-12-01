@@ -72,8 +72,8 @@ host ──127.0.0.1:2221──► bastion1 ──(mid network)──► bastion
   Service, bucket `spelaion`, user `Administrator`, password `spelaion` (`SPELAION_TEST_COUCHBASE`;
   behind the bastions `couchbase:8093`). The image sets nothing up: the health check
   (`couchbase/init.sh`) makes a one-node cluster and the bucket. In the `warehouse` profile, with
-  CI's second phase. Its tests need its plugin (`SPELAION_DEV_PLUGIN_COUCHBASE`) until it is
-  pinned; TLS and cancelling are tested in the plugin's repository.
+  CI's second phase, and the Windows smoke's Couchbase step needs it started too. TLS and
+  cancelling are tested in the plugin's repository.
 - libSQL's server (`sqld` 0.24.33) is on `127.0.0.1:18095` without authentication
   (`SPELAION_TEST_LIBSQL`; behind the bastions and the proxies `libsql:8080`). Tokens and TLS
   are tested in its plugin's repository.

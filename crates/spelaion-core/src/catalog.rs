@@ -339,10 +339,9 @@ pub fn engine_catalog() -> Vec<EngineInfo> {
         // once spelaiondb-plugin-surrealdb is pinned in plugins.toml: until then no build has its
         // driver.
         planned("surrealdb", "SurrealDB", NoSql, Network, Some(8000)),
-        // SQL++ over the cluster's Query Service, read by the core (ADR-056, SDB-332). Listed,
-        // and pickable once spelaiondb-plugin-couchbase is pinned in plugins.toml: until then
-        // no build has its driver.
-        planned("couchbase", "Couchbase", NoSql, Network, Some(8093)),
+        // SQL++ over the cluster's Query Service, read by the core, through
+        // spelaiondb-plugin-couchbase (ADR-056, SDB-332).
+        supported(Engine::Couchbase, "Couchbase", NoSql, Network),
         // HTTP request consoles, read and guarded by the core (ADR-056).
         // Open Distro is retired and is not a planned connection.
         supported(Engine::Elasticsearch, "Elasticsearch", NoSql, Network),
