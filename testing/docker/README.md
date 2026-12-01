@@ -79,6 +79,11 @@ host ──127.0.0.1:2221──► bastion1 ──(mid network)──► bastion
   (`couchbase/init.sh`) makes a one-node cluster and the bucket. In the `warehouse` profile, with
   CI's second phase, and the Windows smoke's Couchbase step needs it started too. TLS and
   cancelling are tested in the plugin's repository.
+- Harper 5.4.3 (by digest) is on `127.0.0.1:19925`, its operations API, user `admin`, password
+  `spelaion` (`SPELAION_TEST_HARPER`; behind the bastions `harper:9925`). The image creates the
+  super user from the environment; the tests make their databases and tables. In the
+  `warehouse` profile, with CI's second phase. Its tests need its plugin
+  (`SPELAION_DEV_PLUGIN_HARPER`) until it is pinned; TLS is tested in the plugin's repository.
 - libSQL's server (`sqld` 0.24.33) is on `127.0.0.1:18095` without authentication
   (`SPELAION_TEST_LIBSQL`; behind the bastions and the proxies `libsql:8080`). Tokens and TLS
   are tested in its plugin's repository.
@@ -170,8 +175,8 @@ docker compose -f testing/docker/compose.yaml up -d --force-recreate --renew-ano
 
 The main Compose project has a hard limit on every container. CI uses two phases: the default
 twenty-two services total **11,664 MiB (11.39 GiB)**; after they stop, Hive, Trino, Presto, InfluxDB, GreptimeDB,
-OrientDB, Couchbase and the two bastions total **8,576 MiB (8.375 GiB)**. The smoke job starts only the servers its app tests
-use, for **9,952 MiB (9.719 GiB)**. Running all twenty-nine at once would total 20,112 MiB
+OrientDB, Couchbase, Harper and the two bastions total **9,344 MiB (9.125 GiB)**. The smoke job starts only the servers its app tests
+use, for **9,952 MiB (9.719 GiB)**. Running all thirty at once would total 20,880 MiB
 and leave too little room for compilation. Public GitHub `ubuntu-latest` runners have
 [16 GB of RAM](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-public-repositories).
 Before starting either CI job's services, `check-memory.py` checks the resolved Compose JSON:
@@ -211,15 +216,16 @@ them to this budget.
 | GreptimeDB (separate phase) | 1024 | Container limit |
 | OrientDB (separate phase) | 768 | 384 MiB heap, 128 MiB direct buffers, 128 MiB disk cache |
 | Couchbase (separate phase) | 1024 | 256 MiB data and 256 MiB index quotas (the smallest) |
+| Harper (separate phase) | 768 | Two worker threads; Node's heap within the container |
 
-Hive, Trino, Presto, InfluxDB, GreptimeDB, OrientDB and Couchbase have the opt-in Compose
-profile `warehouse`. The required Linux job runs the workspace with `SPELAION_TEST_HIVE`,
+Hive, Trino, Presto, InfluxDB, GreptimeDB, OrientDB, Couchbase and Harper have the opt-in
+Compose profile `warehouse`. The required Linux job runs the workspace with `SPELAION_TEST_HIVE`,
 `SPELAION_TEST_TRINO`, `SPELAION_TEST_PRESTO`, `SPELAION_TEST_INFLUXDB`,
-`SPELAION_TEST_GREPTIME_MYSQL`, `SPELAION_TEST_GREPTIME_PG`, `SPELAION_TEST_ORIENTDB` and
-`SPELAION_TEST_COUCHBASE` unset, then stops its default services, starts `hive trino presto
-influxdb greptime orientdb couchbase bastion1 bastion2` and runs the complete `spelaion-core
---test hive --test trino --test influxdb --test mysql_family --test postgres_family --test
-orientdb --test couchbase` suites with real servers and SSH variables (the family suites' other servers are skipped there).
+`SPELAION_TEST_GREPTIME_MYSQL`, `SPELAION_TEST_GREPTIME_PG`, `SPELAION_TEST_ORIENTDB`,
+`SPELAION_TEST_COUCHBASE` and `SPELAION_TEST_HARPER` unset, then stops its default services,
+starts `hive trino presto influxdb greptime orientdb couchbase harper bastion1 bastion2` and
+runs the complete `spelaion-core --test hive --test trino --test influxdb --test mysql_family
+--test postgres_family --test orientdb --test couchbase --test harper` suites with real servers and SSH variables (the family suites' other servers are skipped there).
 This is part of the same required check; a failure fails that check. Linux smoke explicitly
 selects the servers named by its app connection fixtures, including Trino and Databend. The
 budget checker reads `config --profile '*'` so every service must have a limit, and takes the
@@ -230,12 +236,12 @@ On a Compose project used only by your test run, stop that phase and run the war
 
 ```bash
 docker compose -f testing/docker/compose.yaml stop
-docker compose -f testing/docker/compose.yaml up -d --build --wait hive trino presto influxdb greptime orientdb couchbase bastion1 bastion2
+docker compose -f testing/docker/compose.yaml up -d --build --wait hive trino presto influxdb greptime orientdb couchbase harper bastion1 bastion2
 SPELAION_TEST_HIVE=127.0.0.1:11010 SPELAION_TEST_TRINO=127.0.0.1:18080 \
   SPELAION_TEST_PRESTO=127.0.0.1:18081 SPELAION_TEST_INFLUXDB=127.0.0.1:18181 SPELAION_TEST_SSH=127.0.0.1:2221 \
   SPELAION_TEST_GREPTIME_MYSQL=127.0.0.1:18402 SPELAION_TEST_GREPTIME_PG=127.0.0.1:18403 \
-  SPELAION_TEST_ORIENTDB=127.0.0.1:12480 SPELAION_TEST_COUCHBASE=127.0.0.1:18093 \
-  cargo test -p spelaion-core --test hive --test trino --test influxdb --test mysql_family --test postgres_family --test orientdb --test couchbase
+  SPELAION_TEST_ORIENTDB=127.0.0.1:12480 SPELAION_TEST_COUCHBASE=127.0.0.1:18093 SPELAION_TEST_HARPER=127.0.0.1:19925 \
+  cargo test -p spelaion-core --test hive --test trino --test influxdb --test mysql_family --test postgres_family --test orientdb --test couchbase --test harper
 ```
 
 The JVMs see two processors so thread pools do not grow with a developer machine's CPU count.

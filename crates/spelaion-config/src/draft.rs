@@ -434,6 +434,7 @@ impl ConnectionDraft {
                     | Engine::Orientdb
                     | Engine::Couchbase
                     | Engine::Surrealdb
+                    | Engine::Harper
                     | Engine::Flightsql
                     | Engine::Dremio
                     | Engine::Gizmosql
@@ -562,6 +563,7 @@ impl ConnectionDraft {
                 | Engine::Orientdb
                 | Engine::Couchbase
                 | Engine::Surrealdb
+                | Engine::Harper
                 | Engine::Flightsql
                 | Engine::Dremio
                 | Engine::Gizmosql

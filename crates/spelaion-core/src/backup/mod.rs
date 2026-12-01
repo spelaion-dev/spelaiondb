@@ -111,6 +111,7 @@ impl ToolFamily {
             | Engine::Orientdb
             | Engine::Couchbase
             | Engine::Surrealdb
+            | Engine::Harper
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
@@ -173,6 +174,7 @@ fn preferred_flavor(engine: Engine) -> Option<ToolFlavor> {
         | Engine::Orientdb
         | Engine::Couchbase
         | Engine::Surrealdb
+        | Engine::Harper
         | Engine::Flightsql
         | Engine::Dremio
         | Engine::Gizmosql

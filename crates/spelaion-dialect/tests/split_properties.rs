@@ -65,6 +65,7 @@ const ENGINES: &[&str] = &[
     "orientdb",
     "surrealdb",
     "couchbase",
+    "harper",
     "flightsql",
     "dremio",
     "gizmosql",
@@ -689,6 +690,18 @@ fn extra_atoms(label: &str) -> Vec<(u32, S)> {
                     .boxed(),
             ),
         ],
+        // AlaSQL's, as Harper runs it: a backslash escapes in both strings, names are in
+        // backticks or brackets (neither holds its own closing sign nor `'`), `@[…]` is an array,
+        // and `#` and `//` are code.
+        "harper" => vec![
+            (1, backslash_string('\'')),
+            (1, backslash_string('"')),
+            (1, harper_name('`', '`')),
+            (1, harper_name('[', ']')),
+            (1, Just("@[1, 2]".to_string()).boxed()),
+            (1, Just("x # y".to_string()).boxed()),
+            (1, Just("x // y".to_string()).boxed()),
+        ],
         _ => Vec::new(),
     }
 }
@@ -717,6 +730,18 @@ fn surrealdb_name(open: char, close: char) -> S {
     ];
     prop::collection::vec(piece, 0..10)
         .prop_map(move |p| format!("{open}{}{close}", p.concat()))
+        .boxed()
+}
+
+/// A Harper name between `open` and `close`: never its closing sign or `'` inside, nor a `--` or
+/// `/*`, which the server would read as a comment.
+fn harper_name(open: char, close: char) -> S {
+    let plain: Vec<char> = format!("{BODY}\"")
+        .replace([close, '\'', '-', '/', '*'], "")
+        .chars()
+        .collect();
+    prop::collection::vec(prop::sample::select(plain), 1..10)
+        .prop_map(move |c| format!("{open}{}{close}", c.into_iter().collect::<String>()))
         .boxed()
 }
 

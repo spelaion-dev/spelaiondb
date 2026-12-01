@@ -53,6 +53,7 @@ fn asks_the_server(engine: Engine) -> bool {
         | Engine::Orientdb
         | Engine::Couchbase
         | Engine::Surrealdb
+        | Engine::Harper
         | Engine::Neo4j
         | Engine::Hive
         | Engine::Spark

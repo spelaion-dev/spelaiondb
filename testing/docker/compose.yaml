@@ -17,6 +17,7 @@
 #                                                                          surrealdb:8000
 #                                                                          hive:10000
 #                                                                          couchbase:8093
+#                                                                          harper:9925
 #
 #   host ──2221──► bastion1 ──(mid network)──► sqlitehost (sqlite3 runs there)
 #
@@ -24,7 +25,7 @@
 # Postgres is also published on 127.0.0.1:15432, MySQL on 13306, MariaDB on 13307, SQL
 # Server on 11433, ClickHouse on 18123, Trino on 18080, Presto on 18081, Oracle on 11521
 # (TCPS on 12484), libSQL on 18095, GizmoSQL on 31337 (its SQLite backend on 31338), Neo4j on 17474, Hive on 11010, Databend
-# on 18320, Spanner's emulator on 19021, Firestore's on 18085, SurrealDB on 18010, InfluxDB 3 on 18181 and Couchbase's Query Service on 18093, for tests without SSH. The proxies are on 11080 (SOCKS5) and 13128 (HTTP).
+# on 18320, Spanner's emulator on 19021, Firestore's on 18085, SurrealDB on 18010, InfluxDB 3 on 18181, Couchbase's Query Service on 18093 and Harper's operations API on 19925, for tests without SSH. The proxies are on 11080 (SOCKS5) and 13128 (HTTP).
 # MongoDB, whose language is not SQL (ADR-056), is on 27017.
 # PgBouncer in transaction mode, in front of that PostgreSQL, is on 16432 (SDB-396).
 name: spelaion-test
@@ -668,6 +669,28 @@ services:
       timeout: 60s
       retries: 60
       start_period: 10s
+    networks: [data, direct]
+
+  # Harper 5.4.3 (the official image, by digest, SDB-335), through its plugin over the operations
+  # API, on 127.0.0.1:19925 (SPELAION_TEST_HARPER); through the tunnels harper:9925. The image
+  # creates its super user from the environment: `admin`, password `spelaion`, the way the tests
+  # log in. 768 MB with two worker threads, in CI's second phase, with the warehouses: the first
+  # is at its memory budget. A heavy query can exhaust Node's heap and stop the server.
+  harper:
+    profiles: [warehouse]
+    image: harperfast/harper@sha256:536395b37d39cd9bf7da3daaa5c2eb1bb0f8581bb21df8626007675e24cbb973
+    mem_limit: 768m
+    environment:
+      HDB_ADMIN_USERNAME: admin
+      HDB_ADMIN_PASSWORD: spelaion
+      THREADS_COUNT: "2"
+    ports:
+      - "127.0.0.1:19925:9925"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -u admin:spelaion -H 'Content-Type: application/json' -d '{\"operation\":\"user_info\"}' http://127.0.0.1:9925/ -o /dev/null"]
+      interval: 3s
+      timeout: 10s
+      retries: 60
     networks: [data, direct]
 
   # HTTP search engines run in a separate CI phase to bound memory.

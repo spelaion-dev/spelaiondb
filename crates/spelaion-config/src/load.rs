@@ -621,6 +621,18 @@ pub(crate) fn validate_connection(
         .into_iter()
         .filter_map(|(k, m)| m.then_some(k))
         .collect(),
+        // A Harper connection logs in as one of its users; the database is optional (a statement
+        // names each table's database), and narrows the explorer when given.
+        Engine::Harper => [
+            (
+                "host",
+                file.host.is_none() && file.kubernetes.is_none() && file.tunnel.is_none(),
+            ),
+            ("user", file.user.is_none()),
+        ]
+        .into_iter()
+        .filter_map(|(k, m)| m.then_some(k))
+        .collect(),
         // A Spanner database is named by its path; the access token is the password.
         Engine::Spanner => [
             (
@@ -973,6 +985,12 @@ pub(crate) fn validate_connection(
                 return Err(ConfigError::new(
                     path,
                     "SurrealDB connections log in with a user and a password: client certificates are not supported",
+                ));
+            }
+            Engine::Harper => {
+                return Err(ConfigError::new(
+                    path,
+                    "Harper connections log in with a user and a password: client certificates are not supported",
                 ));
             }
         }

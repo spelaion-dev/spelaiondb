@@ -130,6 +130,11 @@ path = "tests/surrealdb.rs"
 name = "couchbase"
 path = "tests/couchbase.rs"
 
+# Harper runs in CI's warehouse phase (SDB-335).
+[[test]]
+name = "harper"
+path = "tests/harper.rs"
+
 [[bin]]
 name = "spelaion-test-fake-kubectl"
 path = "tests/support/fake_kubectl.rs"

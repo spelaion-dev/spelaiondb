@@ -22,6 +22,7 @@ pub mod duckdb;
 pub mod external;
 pub mod firebird;
 pub mod firestore;
+pub mod harper;
 pub mod hive;
 pub mod http;
 pub mod mongodb;
@@ -49,6 +50,7 @@ pub use duckdb::DuckdbDialect;
 pub use external::{EXTERNAL, ExternalDialect};
 pub use firebird::FirebirdDialect;
 pub use firestore::FirestoreDialect;
+pub use harper::HarperDialect;
 pub use hive::HiveDialect;
 pub use http::HttpDialect;
 pub use mongodb::MongodbDialect;
@@ -108,9 +110,9 @@ pub fn refuse_client_command(statement: &str) -> Option<RequestError> {
 
 /// Whether a backslash escapes the next character in a `'…'` string of the dialect named
 /// `name` (its [`Dialect::name`]), as that dialect's splitter reads it: ClickHouse, Databend,
-/// Spanner, HiveQL's engines, TDengine, OrientDB, SurrealDB and Couchbase. A literal written for them
-/// escapes `\` and `'` with a backslash, or a value ending in `\` would end its literal early
-/// (SDB-435). MySQL's
+/// Spanner, HiveQL's engines, TDengine, OrientDB, SurrealDB, Couchbase and Harper. A literal
+/// written for them escapes `\` and `'` with a backslash, or a value ending in `\` would end
+/// its literal early (SDB-435). MySQL's
 /// depends on the session's `sql_mode`, so it is not here: its literals with a backslash are
 /// written in hex instead.
 pub fn backslash_escapes(name: &str) -> bool {
@@ -127,6 +129,7 @@ pub fn backslash_escapes(name: &str) -> bool {
             | "orientdb"
             | "surrealdb"
             | "couchbase"
+            | "harper"
     )
 }
 
@@ -203,6 +206,8 @@ pub fn for_engine(engine: &str) -> Option<Arc<dyn Dialect>> {
         "surrealdb" => Some(Arc::new(SurrealdbDialect)),
         // Couchbase's SQL++, shaped like SQL but its own: sent as text, read here (ADR-056).
         "couchbase" => Some(Arc::new(CouchbaseDialect)),
+        // Harper's SQL, parsed by AlaSQL: shaped like SQL but its own, read here (ADR-096).
+        "harper" => Some(Arc::new(HarperDialect)),
         // Flight SQL: standard SQL under each engine's own name, which no barrier answers to,
         // until the engine has had its own check (ADR-079, point 2).
         "flightsql" => Some(Arc::new(StandardDialect::named("flightsql"))),
@@ -260,6 +265,7 @@ mod tests {
             ("orientdb", "orientdb"),
             ("surrealdb", "surrealdb"),
             ("couchbase", "couchbase"),
+            ("harper", "harper"),
             ("flightsql", "flightsql"),
             ("dremio", "dremio"),
             ("gizmosql", "gizmosql"),
@@ -327,6 +333,7 @@ mod tests {
             "orientdb",
             "surrealdb",
             "couchbase",
+            "harper",
             "flightsql",
             "dremio",
             "gizmosql",

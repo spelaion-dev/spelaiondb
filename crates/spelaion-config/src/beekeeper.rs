@@ -832,6 +832,7 @@ fn tls_of(row: &Row, engine: Option<Engine>) -> Option<ImportedTls> {
             | Engine::Orientdb
             | Engine::Couchbase
             | Engine::Surrealdb
+            | Engine::Harper
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql

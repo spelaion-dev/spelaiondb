@@ -222,6 +222,30 @@
     `couchbase/init.sh`), with `SPELAION_TEST_COUCHBASE=127.0.0.1:18093`; the dialect's in
     `spelaion-dialect` (its unit tests and `split_properties.rs`); the configuration's in
     `spelaion-config`'s `tests/couchbase.rs`; the Windows smoke's Couchbase step.
+- **Harper is a plugin whose SQL is read by the core** (ADR-056, ADR-096, SDB-335): its driver
+  lives in `spelaion-dev/spelaiondb-plugin-harper` and talks to Harper 5's operations API
+  (`POST /`, 9925): each statement alone in the `sql` operation, the explorer through
+  `describe_all` / `describe_database` / `describe_table`, the login checked with `user_info`;
+  no administrative operation is ever sent. `user` is required; `database`, when set, is the one
+  database the explorer shows; no client certificate.
+  - What the core has of it: `Engine::Harper` (port 9925), `spelaion-dialect`'s `harper.rs`
+    (AlaSQL's lexical rules, the first-word rule, guard lists, `browse_statement`),
+    `backslash_escapes` and the picker's card (planned until the pin; no mark in Simple Icons
+    or Devicon, so the marks-less cap is one higher).
+  - Found against the server (ADR-096 has them all): Harper runs only the first statement of a
+    request and drops the rest without a word; a statement it cannot name by its first word
+    fails with `unsupported SQL type`; a running query goes on after its client has gone (no
+    cancel), and a heavy one can exhaust Node's heap and stop the server; a table name may hold
+    `'`, which no SQL can write.
+  - No read barrier is offered (`has_read_barrier` false): Harper's roles have per-table
+    permissions, but nothing in the core proves a user holds only read ones, and a super user
+    reads the `system` tables. Read-only mode, session setup and agents are not offered.
+  - Tests: `spelaion-core`'s `tests/harper.rs`, a binary of its own run in the warehouses' phase
+    (`testing/docker`'s `harper`, `warehouse` profile, 768 MB), with
+    `SPELAION_TEST_HARPER=127.0.0.1:19925` and, until the pin, `SPELAION_DEV_PLUGIN_HARPER`; they
+    make their databases and tables through the operations API, which SQL cannot. The dialect's
+    in `spelaion-dialect` (its unit tests and `split_properties.rs`); the configuration's in
+    `spelaion-config`'s `tests/harper.rs`.
 - **DuckDB is a plugin** (ADR-041, ADR-042): its driver is not in this workspace. It lives in
   `spelaion-dev/spelaiondb-plugin-duckdb` with its type zoo, and this repository pins the
   release it ships (`plugins.toml`). The core does not compile DuckDB. Here, DuckDB's tests

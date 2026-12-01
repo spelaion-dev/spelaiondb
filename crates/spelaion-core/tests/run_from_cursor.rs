@@ -206,6 +206,23 @@ fn cases(dialect: &str) -> Vec<Case> {
                 first: "select \"b\\\";\" AS b",
             },
         ],
+        "harper" => vec![
+            // A `;` in a `--` comment, a doubled quote, a backtick and a bracket name stays put,
+            // and the comment before a statement is not part of it.
+            Case {
+                script: "select 1; -- a;\nselect 'it''s;|';\nselect `x;y`, [p;q] from t;\nselect 4",
+                before: 1,
+                skipped: "select 1",
+                first: "select 'it''s;'",
+            },
+            // `#` is code in Harper's SQL, so the `;` after it ends the statement.
+            Case {
+                script: "select 1 # a;\nselect \"b\\\";\" AS b|;\nselect 3",
+                before: 1,
+                skipped: "select 1 # a",
+                first: "select \"b\\\";\" AS b",
+            },
+        ],
         "elasticsearch" | "opensearch" | "solr" | "meilisearch" | "couchdb" => vec![Case {
             script: "# Requests\nGET /one\n\nGET /a/_search\n{\n\"query\": {\"match\": \
                      {\"text\": \"DELETE /x|\"}}\n}\n\nDELETE /b\n",

@@ -43,6 +43,7 @@ pub fn database_source(engine: Engine) -> DatabaseSource {
         | Engine::Orientdb
         | Engine::Couchbase
         | Engine::Surrealdb
+        | Engine::Harper
         | Engine::Flightsql
         | Engine::Dremio
         | Engine::Gizmosql
