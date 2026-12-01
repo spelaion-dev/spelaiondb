@@ -1625,7 +1625,10 @@ async fn add_connection(
     state: State<'_, AppState>,
 ) -> CmdResult<ConnectionKeyItem> {
     let draft = ConnectionDraft::try_from(draft)?;
-    let password = password.map(Secret::new);
+    // A Google engine's key is kept as its four fields, or refused (ADR-095).
+    let password = password
+        .map(|p| spelaion_core::secret_to_keep(draft.engine, Secret::new(p)))
+        .transpose()?;
     let key = {
         let config = state.folder_config(repository.as_deref()).await?;
         let file = draft.to_file(&config).map_err(|e| e.to_string())?;
@@ -1731,7 +1734,10 @@ async fn update_connection(
     state: State<'_, AppState>,
 ) -> CmdResult<()> {
     let draft = ConnectionDraft::try_from(draft)?;
-    let password = password.map(Secret::new);
+    // A Google engine's key is kept as its four fields, or refused (ADR-095).
+    let password = password
+        .map(|p| spelaion_core::secret_to_keep(draft.engine, Secret::new(p)))
+        .transpose()?;
     {
         let (config, id) = state.connection_config(&connection).await?;
         let file = draft.to_file(&config).map_err(|e| e.to_string())?;
@@ -2378,6 +2384,7 @@ async fn connect(
         spelaion_config::Password::Prompt { save_to } => save_to.clone(),
         spelaion_config::Password::None | spelaion_config::Password::Value(_) => None,
     };
+    let engine = resolved.engine;
     let password = password.map(Secret::new);
     let options = OpenOptions {
         tunnels: state.tunnels.clone(),
@@ -2430,10 +2437,12 @@ async fn connect(
         };
     // Remember in the keychain only if it was asked for and the connection worked.
     if remember && let (Some(account), Some(secret)) = (save_to, &password) {
+        // A Google engine's key is kept as its four fields (ADR-095).
+        let secret = spelaion_core::secret_to_keep(engine, secret.clone())?;
         let config = state.config().await;
         let resolver = Resolver::new(&config, &trust, &SystemBackend);
         resolver
-            .remember_password(&account, secret)
+            .remember_password(&account, &secret)
             .map_err(|e| e.to_string())?;
     }
     let server_version = open

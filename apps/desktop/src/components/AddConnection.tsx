@@ -530,6 +530,10 @@ function ConnectionForm(props: {
   // SQL Server LocalDB (ADR-068): the instance is named in place of a host and reached through
   // its pipe on this machine, so there is no port, tunnel, Kubernetes or certificate to set.
   const localdb = (props.initial?.engineKind ?? props.engineKind) === "localdb";
+  // Firestore (ADR-095): without a host it is Google's own, whose host, port and TLS the core
+  // fixes and whose credential is a service account key or an access token; with a host it is
+  // the emulator, which takes no credential.
+  const firestore = engine.id === "firestore";
   // A SQLite file may be on a server, opened there through an SSH tunnel (ADR-018).
   const remoteFile = engine.id === "sqlite";
   const tunnelsAllowed = (network && !localdb) || remoteFile;
@@ -583,7 +587,7 @@ function ConnectionForm(props: {
     engineKind: props.engineKind ?? null,
     externalEngine: engine.externalEngine ?? null,
     env: "",
-    host: prefill?.host || (localdb ? `${LOCALDB_PREFIX}${LOCALDB_DEFAULT}` : network ? "localhost" : ""),
+    host: prefill?.host || (localdb ? `${LOCALDB_PREFIX}${LOCALDB_DEFAULT}` : network && !firestore ? "localhost" : ""),
     port: prefill?.port ?? null,
     database: prefill?.database ?? "",
     fileFolder,
@@ -696,6 +700,7 @@ function ConnectionForm(props: {
   // whose writes the core can run (SDB-325).
   const agentsWrite = draft.mcpWrites && draft.mcpExposed && !draft.readOnly && engine.agentWrites;
   const selectedType = pickedType(connectionTypes, draft.env, savedType);
+  const firestoreEmulator = firestore && draft.host.trim() !== "";
   // What the core receives: the form's choices mapped to the configuration format.
   const passwordMode: PasswordMode =
     !network || auth === "none"
@@ -723,6 +728,19 @@ function ConnectionForm(props: {
     kubernetes: tunnelsAllowed && network && useKubernetes ? kubernetes : null,
     // A LocalDB instance has no port and no certificate to verify (the core refuses both).
     ...(localdb ? { port: null, tlsCa: "", tlsMode: draft.tlsMode === "verify-ca" || draft.tlsMode === "verify-full" ? "prefer" : draft.tlsMode } : {}),
+    // Firestore has no user and no TLS of the file's; the emulator takes no credential, and
+    // Google's own has no port (the core refuses each, ADR-095).
+    ...(firestore
+      ? {
+          user: "",
+          tlsMode: "prefer" as TlsModeItem,
+          tlsCa: "",
+          tlsCert: "",
+          tlsKey: "",
+          port: firestoreEmulator ? draft.port : null,
+          passwordMode: firestoreEmulator ? ("none" as PasswordMode) : passwordMode === "none" ? ("prompt" as PasswordMode) : passwordMode,
+        }
+      : {}),
     // ADR-056: nothing of what such an engine has not got yet is saved (the form hides it, but
     // a connection whose engine was changed may still carry it).
     ...(engine.sql
@@ -740,7 +758,7 @@ function ConnectionForm(props: {
       ? { readOnly: false, sessionSetup: "", ignoreSetupErrors: false, defaultSchema: "", isolation: null }
       : {}),
   };
-  const typedPassword = auth === "password" ? password : "";
+  const typedPassword = auth === "password" && !firestoreEmulator ? password : "";
   const busy = saving || test.running;
 
   // A TLS mode that does not check the server, on a host that is not this machine (SDB-395):
@@ -919,6 +937,8 @@ function ConnectionForm(props: {
   // An engine whose language is not SQL runs no session setup (ADR-056).
   const tabs: FormTab[] = (network && localdb
     ? ["main", "session", "options"] as FormTab[]
+    : network && firestore
+    ? ["main", "ssh", "session", "options"] as FormTab[]
     : network
     ? ["main", "ssl", "ssh", "kubernetes", "session", "options"] as FormTab[]
     : remoteFile
@@ -1010,9 +1030,15 @@ function ConnectionForm(props: {
                   </>
                 ) : (
                 <div className="form-pair">
-                  <Field label={t("fields.host")} className="grow">
-                    <input type="text" value={draft.host} onChange={(e) => update({ host: e.target.value })} />
+                  <Field label={firestore ? t("fields.firestoreHost") : t("fields.host")} className="grow">
+                    <input
+                      type="text"
+                      value={draft.host}
+                      placeholder={firestore ? t("fields.firestoreHostPlaceholder") : ""}
+                      onChange={(e) => update({ host: e.target.value })}
+                    />
                   </Field>
+                  {(!firestore || firestoreEmulator) && (
                   <Field label={t("fields.port")} className="port">
                     <input
                       type="number"
@@ -1023,13 +1049,20 @@ function ConnectionForm(props: {
                       onChange={(e) => update({ port: e.target.value ? Number(e.target.value) : null })}
                     />
                   </Field>
+                  )}
                 </div>
                 )}
-                {!localdb && tlsNote(tlsWarning)}
+                {firestore && <p className="muted small">{firestoreEmulator ? t("fields.firestoreEmulatorHint") : t("fields.firestoreGoogleHint")}</p>}
+                {!localdb && !firestore && tlsNote(tlsWarning)}
                 {/* A libSQL server serves one database per address (ADR-058). */}
                 {engine.id !== "libsql" && (
                   <Field label={engine.id === "oracle" ? t("fields.serviceName") : t("fields.database")}>
-                    <input type="text" value={draft.database} placeholder={engine.id === "oracle" ? "FREEPDB1" : ""} onChange={(e) => update({ database: e.target.value })} />
+                    <input
+                      type="text"
+                      value={draft.database}
+                      placeholder={engine.id === "oracle" ? "FREEPDB1" : firestore ? "projects/my-project/databases/(default)" : ""}
+                      onChange={(e) => update({ database: e.target.value })}
+                    />
                   </Field>
                 )}
                 {useKubernetes && <p className="muted small">{t("kubernetes.mainHint")}</p>}
@@ -1057,11 +1090,15 @@ function ConnectionForm(props: {
               </fieldset>
               <fieldset>
                 <legend>{t("sections.authentication")}</legend>
+                {firestoreEmulator ? (
+                  <p className="muted small">{t("fields.firestoreEmulatorAuth")}</p>
+                ) : (
+                <>
                 <Field label={t("fields.authentication")}>
                   <select aria-label={t("fields.authentication")} value={auth} onChange={(e) => { setAuth(e.target.value as AuthMethod); changed(); }}>
                     <option value="password">{t("auth.password")}</option>
                     <option value="env">{t("auth.env")}</option>
-                    <option value="none">{t("auth.none")}</option>
+                    {!firestore && <option value="none">{t("auth.none")}</option>}
                     {passwordless && <option value="token">{t("auth.token")}</option>}
                     {initial?.passwordMode === "other" && <option value="other">{t("auth.other")}</option>}
                   </select>
@@ -1080,15 +1117,17 @@ function ConnectionForm(props: {
                     <p className="muted small">{t(`cloudToken.${cloudToken}Hint`)}</p>
                   </>
                 )}
+                {!firestore && (
                 <Field label={t("fields.user")}>
                   <input type="text" value={draft.user} autoComplete="off" onChange={(e) => update({ user: e.target.value })} />
                 </Field>
+                )}
                 {localdb && <p className="muted small">{t("fields.localdbWindowsAccount")}</p>}
                 {/* The core's rule: a SQL login's password crosses LocalDB's pipe without TLS (ADR-068). */}
                 {localdb && tlsNote(tlsWarning)}
                 {auth === "password" && (
                   <>
-                    <Field label={t("fields.password")}>
+                    <Field label={firestore ? t("fields.firestoreCredential") : t("fields.password")}>
                       <input
                         type="password"
                         value={password}
@@ -1109,6 +1148,7 @@ function ConnectionForm(props: {
                       {t("fields.savePassword")}
                     </label>
                     <p className="muted small">{keychain === false ? t("auth.noKeychainHint") : savePassword ? t("auth.savedHint") : t("auth.askHint")}</p>
+                    {firestore && <p className="muted small">{t("fields.firestoreCredentialHint")}</p>}
                   </>
                 )}
                 {auth === "other" && (
@@ -1143,6 +1183,8 @@ function ConnectionForm(props: {
                       <p className="error small" role="alert">{t("fields.cleartextPasswordRoute")}</p>
                     )}
                   </>
+                )}
+                </>
                 )}
               </fieldset>
               {opensDatabases && (

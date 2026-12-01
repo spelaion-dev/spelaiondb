@@ -377,7 +377,10 @@
   database), and `SPELAION_TEST_SSH` and `SPELAION_TEST_SOCKS`; `SPELAION_DEV_PLUGIN_SPANNER` in a
   development build. Google itself is not tested.
 - **Firestore only exists as a plugin** (SDB-336): `spelaion-dev/spelaiondb-plugin-firestore`
-  (its REST API v1). Its picker card is `planned` until the plugin is pinned. What the core has:
+  (its REST API v1), pinned at 0.1.0. Its picker card is supported; the form's Firestore branch
+  (`AddConnection.tsx`, `firestore`) has no user, TLS tab or Kubernetes, shows the port and asks
+  for no credential once an emulator address is typed, and the desktop stores a typed key through
+  `spelaion_core::secret_to_keep` (four fields, ADR-095). What the core has:
   - `Engine::Firestore`; `database` is `projects/<p>/databases/<d>` (`spelaion-config`'s
     `google.rs`, `check_firestore`). **Without a `host` it is Google's own Firestore**: the
     resolver sets `firestore.googleapis.com`, port 443 and `verify-full`, and the file must

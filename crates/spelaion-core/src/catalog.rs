@@ -342,8 +342,9 @@ pub fn engine_catalog() -> Vec<EngineInfo> {
         supported(Engine::Solr, "Solr", NoSql, Network),
         supported(Engine::Meilisearch, "Meilisearch", NoSql, Network),
         // Through spelaiondb-plugin-firestore, its queries read by the core (ADR-056) and its
-        // Google credentials held by the core (ADR-095). Planned until its plugin is pinned.
-        planned("firestore", "Firestore", NoSql, Network, None),
+        // Google credentials held by the core (ADR-095): Google's own without a host, the
+        // emulator with one.
+        supported(Engine::Firestore, "Firestore", NoSql, Network),
     ]
 }
 
@@ -422,6 +423,7 @@ mod tests {
             Engine::Spanner,
             Engine::H2,
             Engine::Hsqldb,
+            Engine::Firestore,
         ] {
             assert_eq!(
                 catalog
