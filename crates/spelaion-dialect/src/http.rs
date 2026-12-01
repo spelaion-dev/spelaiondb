@@ -1,6 +1,8 @@
 //! HTTP consoles (ADR-056). A statement is `METHOD /path?key=value`, followed by an
 //! optional JSON body. Only a path on the connection's server can become a request.
 
+mod couchdb;
+
 use serde_json::{Map, Value, json};
 use spelaion_driver_api::{
     Dialect, ObjectInfo, ObjectKind, RequestClass, RequestError, StatementSpan,
@@ -44,6 +46,9 @@ impl Dialect for HttpDialect {
     fn browse_statement(&self, object: &ObjectInfo) -> Option<String> {
         if object.kind != ObjectKind::Collection {
             return None;
+        }
+        if self.engine == "couchdb" {
+            return couchdb::browse_statement(&object.schema, &object.name);
         }
         let name = &object.name;
         // A catalogue name is data too: it must not introduce another path or query.
@@ -241,6 +246,11 @@ pub fn request_class(engine: &str, request: &Value) -> RequestClass {
     let Some(method) = request["method"].as_str() else {
         return RequestClass::Unknown;
     };
+    // CouchDB's routes are its own: none of the search engines' rules below apply to them
+    // (a document may well have a field named `script`).
+    if engine == "couchdb" {
+        return couchdb::request_class(method, path);
+    }
     if method == "DELETE" {
         return RequestClass::Drop;
     }

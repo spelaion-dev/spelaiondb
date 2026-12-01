@@ -35,7 +35,8 @@
     "elasticsearch": "elasticsearch.svg",
     "opensearch": "opensearch.svg",
     "solr": "apachesolr.svg",
-    "meilisearch": "meilisearch.svg"
+    "meilisearch": "meilisearch.svg",
+    "couchdb": "apachecouchdb.svg"
   },
   "colored": ["sqlserver", "oracle"],
   "without": {

@@ -418,6 +418,7 @@ fn tls_mode(engine: Engine, mode: i64, unmapped: &mut Vec<String>) -> Option<Tls
         | Engine::Gizmosql
         | Engine::Neo4j
         | Engine::Elasticsearch
+        | Engine::Couchdb
         | Engine::Opensearch
         | Engine::Solr
         | Engine::Meilisearch

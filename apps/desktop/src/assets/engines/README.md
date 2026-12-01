@@ -45,6 +45,7 @@ policy](https://www.apache.org/foundation/marks).
 | `opensearch.svg` | OpenSearch | simple-icons@16.36.0 `icons/opensearch.svg` | CC0-1.0 |
 | `apachesolr.svg` | Solr | simple-icons@16.36.0 `icons/apachesolr.svg` | Apache-2.0 (as Simple Icons lists it) |
 | `meilisearch.svg` | Meilisearch | simple-icons@16.36.0 `icons/meilisearch.svg` | CC0-1.0 |
+| `apachecouchdb.svg` | CouchDB | simple-icons@16.36.0 `icons/apachecouchdb.svg` | Apache-2.0 (as Simple Icons lists it) |
 
 The marks of the files above that are one colour are drawn in the interface's text colour in
 the dark theme (`.engine-icon` in `styles.css`); the Devicon originals of SQL Server and

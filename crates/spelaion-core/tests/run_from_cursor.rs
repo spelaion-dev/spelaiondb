@@ -173,7 +173,7 @@ fn cases(dialect: &str) -> Vec<Case> {
                 first: "if (1 = 1) {\n  select 2;\n  select 3;\n}",
             },
         ],
-        "elasticsearch" | "opensearch" | "solr" | "meilisearch" => vec![Case {
+        "elasticsearch" | "opensearch" | "solr" | "meilisearch" | "couchdb" => vec![Case {
             script: "# Requests\nGET /one\n\nGET /a/_search\n{\n\"query\": {\"match\": \
                      {\"text\": \"DELETE /x|\"}}\n}\n\nDELETE /b\n",
             before: 1,

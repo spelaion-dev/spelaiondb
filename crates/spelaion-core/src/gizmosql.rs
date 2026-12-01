@@ -60,6 +60,7 @@ fn asks_the_server(engine: Engine) -> bool {
         | Engine::Spanner
         | Engine::Firestore
         | Engine::Elasticsearch
+        | Engine::Couchdb
         | Engine::Opensearch
         | Engine::Solr
         | Engine::Meilisearch

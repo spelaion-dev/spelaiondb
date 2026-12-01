@@ -609,6 +609,7 @@ pub(crate) fn validate_connection(
         | Engine::Tdengine
         | Engine::Neo4j
         | Engine::Elasticsearch
+        | Engine::Couchdb
         | Engine::Opensearch
         | Engine::Solr
         | Engine::Meilisearch => [(
@@ -850,6 +851,7 @@ pub(crate) fn validate_connection(
             | Engine::Tdengine
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch

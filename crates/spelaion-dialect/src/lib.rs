@@ -215,6 +215,8 @@ pub fn for_engine(engine: &str) -> Option<Arc<dyn Dialect>> {
         "opensearch" => Some(Arc::new(HttpDialect::named("opensearch"))),
         "solr" => Some(Arc::new(HttpDialect::named("solr"))),
         "meilisearch" => Some(Arc::new(HttpDialect::named("meilisearch"))),
+        // CouchDB's HTTP API, in the same request language with its own routes (SDB-333).
+        "couchdb" => Some(Arc::new(HttpDialect::named("couchdb"))),
         // An engine of someone else's plugin, before its manifest is known (the editor's own
         // reading): standard SQL under the one name no barrier answers to. A session reads its
         // script with the dialect its manifest names (`ExternalDialect`).
@@ -258,6 +260,7 @@ mod tests {
             ("spark", "spark"),
             ("kyuubi", "kyuubi"),
             ("impala", "impala"),
+            ("couchdb", "couchdb"),
         ] {
             let found = for_engine(engine).unwrap_or_else(|| panic!("{engine} has no dialect"));
             assert_eq!(found.name(), dialect, "{engine}");

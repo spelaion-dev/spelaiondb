@@ -695,6 +695,32 @@ services:
       timeout: 3s
       retries: 60
 
+  # Apache CouchDB 3.5.3 (SDB-333), the official image, one node, on 127.0.0.1:15984
+  # (SPELAION_TEST_COUCHDB): its HTTP API, administrator `spelaion`, password `spelaion`. Each
+  # test creates and deletes databases of its own. It runs with the search engines and the
+  # Firestore emulator, in their separate CI phase. It starts as one node, which creates its
+  # system databases (_users, _replicator); the setting is written before the image's own
+  # entrypoint runs, because that entrypoint fails on a file mounted read-only in its folder.
+  # It uses about 140 MiB.
+  couchdb:
+    profiles: [documents]
+    mem_limit: 384m
+    networks: [data, direct]
+    image: couchdb:3.5.3
+    environment:
+      COUCHDB_USER: spelaion
+      COUCHDB_PASSWORD: spelaion
+    entrypoint:
+      - sh
+      - -c
+      - 'printf "[couchdb]\nsingle_node = true\nmax_dbs_open = 100\n" > /opt/couchdb/etc/local.d/single-node.ini && exec tini -- /docker-entrypoint.sh /opt/couchdb/bin/couchdb'
+    ports: ['127.0.0.1:15984:5984']
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -fsS http://localhost:5984/_up >/dev/null']
+      interval: 5s
+      timeout: 3s
+      retries: 60
+
 networks:
   public: {}
   direct: {}

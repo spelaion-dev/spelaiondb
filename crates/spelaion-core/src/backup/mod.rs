@@ -114,6 +114,7 @@ impl ToolFamily {
             | Engine::Gizmosql
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
@@ -173,6 +174,7 @@ fn preferred_flavor(engine: Engine) -> Option<ToolFlavor> {
         | Engine::Gizmosql
         | Engine::Neo4j
         | Engine::Elasticsearch
+        | Engine::Couchdb
         | Engine::Opensearch
         | Engine::Solr
         | Engine::Meilisearch

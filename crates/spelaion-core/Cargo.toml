@@ -110,6 +110,11 @@ path = "tests/search.rs"
 name = "firestore"
 path = "tests/firestore.rs"
 
+# CouchDB runs in CI's search and document phase too (SDB-333).
+[[test]]
+name = "couchdb"
+path = "tests/couchdb.rs"
+
 # OrientDB runs in CI's warehouse phase (SDB-346).
 [[test]]
 name = "orientdb"

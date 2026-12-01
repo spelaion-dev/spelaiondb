@@ -53,6 +53,7 @@ pub fn database_source(engine: Engine) -> DatabaseSource {
         | Engine::Spanner
         | Engine::Firestore
         | Engine::Elasticsearch
+        | Engine::Couchdb
         | Engine::Opensearch
         | Engine::Solr
         | Engine::Meilisearch

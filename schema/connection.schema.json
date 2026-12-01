@@ -315,6 +315,11 @@
           "description": "OrientDB 3.2, a multi-model (document and graph) database served only by its plugin over\nthe server's HTTP API, one database per connection. Its SQL is shaped like SQL but its\nown: sent as text, one statement per request, read by the core's own lists (ADR-056).\nNo read-only mode and no agents.",
           "type": "string",
           "const": "orientdb"
+        },
+        {
+          "description": "Apache CouchDB 3, a document database served only by its plugin over its HTTP API. Its\nlanguage is the core's HTTP requests (a method, a plain path, a JSON body), the same the\nsearch engines use; the explorer shows its databases as schemas. No read-only mode and\nno agents.",
+          "type": "string",
+          "const": "couchdb"
         }
       ]
     },
