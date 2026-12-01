@@ -108,6 +108,20 @@
   the scanner's code: `LET`, `PROFILE`, a block's statements and a statement inside
   parentheses are read as what they run, the worst of them deciding. Every rule was checked
   against OrientDB 3.2.58; it has no client command lines (`@rid` is code).
+  SurrealDB (SDB-334) was written on a scanner too: `SurrealScanner` in `surrealdb.rs` reads
+  `'…'` and `"…"` strings (backslash escapes, also after a prefix such as `d'…'`), names in
+  backticks or `⟨…⟩`, `/* */` comments that do not nest and `--`, `#` and `//` line comments. A
+  `/` where no value has ended (a statement's start, a sign) starts a regular expression, read
+  as a literal; after a value it divides; after a word the scanner reads a division, and
+  `refuse_statement` refuses a statement where a `/` after a keyword (`KEYWORDS`) would hide a
+  quote, a comment, a `;` or a bracket if the server read it as a regular expression (its parser
+  decides: `value / 2` is one, `in / 2` a division). A `;` inside `{ … }` does not end the
+  statement, and neither does one inside a transaction: from a statement starting with `BEGIN`
+  to the `;` after one starting with `COMMIT` or `CANCEL` is one statement, sent in one request.
+  Its guard reads the scanner's tokens: `LET`, blocks (told from objects by `key:`), statements
+  in parentheses and every statement of a transaction are read as what they run; `fn::`,
+  `http::` and `api::` calls are unknown. `USE`, and `COMMIT` or `CANCEL` on their own, are
+  refused. Checked against SurrealDB 4.0.1; it has no client command lines.
   Every SQL dialect has moved: a rule a splitter learns (a quote, a meta line, white space)
   goes into its scanner alone, and every reader has it.
   Client command lines (ADR-078, SDB-466): every SQL dialect's scanner reads a line that starts
@@ -116,7 +130,7 @@
   or comments in it; anywhere else an `@` is what it was (a string, `SELECT` then `@x := 1`,
   Spanner's `@{…}` hint). Every SQL dialect's `refuse_statement` refuses it
   (`refuse_client_command`: a known command that nothing resolves, `@export` for good, an
-  unknown `@word`). CQL, TDengine and OrientDB, which are not SQL (ADR-056), have none. A new SQL dialect
+  unknown `@word`). CQL, TDengine, OrientDB and SurrealDB, which are not SQL (ADR-056), have none. A new SQL dialect
   checks for the line where a statement could begin and refuses it the same way
   (`tests/command_lines.rs`). Every dialect but SQL Server answers
   `None` to `first_word` for now, and the guard reads the word through its `code_ranges`.

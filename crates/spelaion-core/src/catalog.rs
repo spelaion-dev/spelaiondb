@@ -335,6 +335,10 @@ pub fn engine_catalog() -> Vec<EngineInfo> {
         // (ADR-056, SDB-346). A running statement cannot be cancelled: its card says so
         // (`limitations.orientdb`).
         supported(Engine::Orientdb, "OrientDB", NoSql, Network),
+        // SurrealQL over its HTTP API, read by the core (ADR-056, SDB-334). Listed, and pickable
+        // once spelaiondb-plugin-surrealdb is pinned in plugins.toml: until then no build has its
+        // driver.
+        planned("surrealdb", "SurrealDB", NoSql, Network, Some(8000)),
         // HTTP request consoles, read and guarded by the core (ADR-056).
         // Open Distro is retired and is not a planned connection.
         supported(Engine::Elasticsearch, "Elasticsearch", NoSql, Network),

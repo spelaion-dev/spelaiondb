@@ -41,6 +41,7 @@ pub fn database_source(engine: Engine) -> DatabaseSource {
         | Engine::Cassandra
         | Engine::Tdengine
         | Engine::Orientdb
+        | Engine::Surrealdb
         | Engine::Flightsql
         | Engine::Dremio
         | Engine::Gizmosql

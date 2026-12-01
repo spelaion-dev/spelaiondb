@@ -564,8 +564,9 @@ pub(crate) fn validate_connection(
         // The service name is the database; the thin driver has no operating-system login,
         // so a user is always needed (ADR-059). Firebird's database is its path on the server
         // or an alias, and its plugin logs in with a user and a password (SDB-319). OrientDB's
-        // HTTP API names the database in every request and logs in as one of its users (SDB-346).
-        Engine::Oracle | Engine::Firebird | Engine::Orientdb => [
+        // HTTP API names the database in every request and logs in as one of its users (SDB-346),
+        // and so does SurrealDB's, whose database is `namespace/database` (SDB-334).
+        Engine::Oracle | Engine::Firebird | Engine::Orientdb | Engine::Surrealdb => [
             (
                 "host",
                 file.host.is_none() && file.kubernetes.is_none() && file.tunnel.is_none(),
@@ -918,7 +919,23 @@ pub(crate) fn validate_connection(
                     "OrientDB connections log in with a user and a password: client certificates are not supported",
                 ));
             }
+            Engine::Surrealdb => {
+                return Err(ConfigError::new(
+                    path,
+                    "SurrealDB connections log in with a user and a password: client certificates are not supported",
+                ));
+            }
         }
+    }
+    // Every SurrealDB request names a namespace and a database (SDB-334).
+    if file.engine == Engine::Surrealdb
+        && let Some(database) = &file.database
+        && !surrealdb_place(database)
+    {
+        return Err(ConfigError::new(
+            path,
+            "a SurrealDB connection's database is written namespace/database (for example main/main)",
+        ));
     }
     if let Some(seconds) = file.keepalive {
         if file.engine.is_file() && seconds > 0 {
@@ -1007,6 +1024,20 @@ pub(crate) fn validate_connection(
         }
     }
     Ok(file)
+}
+
+/// Whether `database` names a SurrealDB namespace and a database: two parts around one `/`. One
+/// with a `${…}` variable is checked by the plugin, once the variable is expanded.
+fn surrealdb_place(database: &str) -> bool {
+    if database.contains("${") {
+        return true;
+    }
+    match database.split_once('/') {
+        Some((namespace, database)) => {
+            !namespace.trim().is_empty() && !database.trim().is_empty() && !database.contains('/')
+        }
+        None => false,
+    }
 }
 
 pub(crate) fn validate_tunnel(path: &Path, file: TunnelFile) -> Result<TunnelFile, ConfigError> {

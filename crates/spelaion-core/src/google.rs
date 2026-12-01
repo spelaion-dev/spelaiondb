@@ -80,7 +80,8 @@ pub(crate) fn google_host(engine: Engine) -> Option<&'static str> {
         | Engine::Hsqldb
         | Engine::External
         | Engine::Firebird
-        | Engine::Orientdb => None,
+        | Engine::Orientdb
+        | Engine::Surrealdb => None,
     }
 }
 

@@ -14,6 +14,7 @@
 #                                                                          databend:8000
 #                                                                          spanner:9020
 #                                                                          firestore:8080
+#                                                                          surrealdb:8000
 #                                                                          hive:10000
 #
 #   host ──2221──► bastion1 ──(mid network)──► sqlitehost (sqlite3 runs there)
@@ -22,7 +23,7 @@
 # Postgres is also published on 127.0.0.1:15432, MySQL on 13306, MariaDB on 13307, SQL
 # Server on 11433, ClickHouse on 18123, Trino on 18080, Presto on 18081, Oracle on 11521
 # (TCPS on 12484), libSQL on 18095, GizmoSQL on 31337 (its SQLite backend on 31338), Neo4j on 17474, Hive on 11010, Databend
-# on 18320, Spanner's emulator on 19021, Firestore's on 18085 and InfluxDB 3 on 18181, for tests without SSH. The proxies are on 11080 (SOCKS5) and 13128 (HTTP).
+# on 18320, Spanner's emulator on 19021, Firestore's on 18085, SurrealDB on 18010 and InfluxDB 3 on 18181, for tests without SSH. The proxies are on 11080 (SOCKS5) and 13128 (HTTP).
 # MongoDB, whose language is not SQL (ADR-056), is on 27017.
 # PgBouncer in transaction mode, in front of that PostgreSQL, is on 16432 (SDB-396).
 name: spelaion-test
@@ -611,6 +612,24 @@ services:
       test: ["CMD-SHELL", "curl -sf -u admin:spelaion http://127.0.0.1:2480/connect/spelaion -o /dev/null || (curl -sf -u root:spelaion-root -X POST -H 'Content-Type: application/json' -d '{\"adminPassword\":\"spelaion\"}' http://127.0.0.1:2480/database/spelaion/plocal/graph -o /dev/null && curl -sf -u admin:spelaion http://127.0.0.1:2480/connect/spelaion -o /dev/null)"]
       interval: 3s
       timeout: 10s
+      retries: 60
+    networks: [data, direct]
+
+  # SurrealDB 4.0.1 (SDB-334): its HTTP API on 127.0.0.1:18010 (SPELAION_TEST_SURREALDB); through
+  # the tunnels surrealdb:8000. The root user is `root` with `spelaion`, the data is kept in memory
+  # and the tests use the server's default namespace and database, `main/main`. The image has no
+  # shell: its own program is the health check. It runs in CI's search and document phase: the
+  # first is at its memory budget.
+  surrealdb:
+    profiles: [documents]
+    image: surrealdb/surrealdb@sha256:408eb8e5c9436670525e2bc2634b1e50ba74ce1b447eaf0094c35f73b67f9cb6
+    command: ['start', '--user', 'root', '--pass', 'spelaion', 'memory']
+    mem_limit: 384m
+    ports: ['127.0.0.1:18010:8000']
+    healthcheck:
+      test: ['CMD', '/surreal', 'isready', '--endpoint', 'http://127.0.0.1:8000']
+      interval: 2s
+      timeout: 5s
       retries: 60
     networks: [data, direct]
 

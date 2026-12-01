@@ -173,6 +173,23 @@ fn cases(dialect: &str) -> Vec<Case> {
                 first: "if (1 = 1) {\n  select 2;\n  select 3;\n}",
             },
         ],
+        "surrealdb" => vec![
+            // `--`, `#` and `//` are comments, and a `;` inside a regular expression is not an
+            // end.
+            Case {
+                script: "select 1;\nselect 'a;|b' = /;/;\n-- c\n# d\nselect 3;\n\nselect 4",
+                before: 1,
+                skipped: "select 1",
+                first: "select 'a;b' = /;/",
+            },
+            // A whole transaction is one statement.
+            Case {
+                script: "select 1;\nbegin;\n  create t:1;\n  cre|ate t:2;\ncommit;\nselect 4",
+                before: 1,
+                skipped: "select 1",
+                first: "begin;\n  create t:1;\n  create t:2;\ncommit",
+            },
+        ],
         "elasticsearch" | "opensearch" | "solr" | "meilisearch" | "couchdb" => vec![Case {
             script: "# Requests\nGET /one\n\nGET /a/_search\n{\n\"query\": {\"match\": \
                      {\"text\": \"DELETE /x|\"}}\n}\n\nDELETE /b\n",
