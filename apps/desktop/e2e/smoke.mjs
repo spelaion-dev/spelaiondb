@@ -9964,7 +9964,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
     await wizard.getByRole("button", { name: "Save", exact: true }).click();
     await wizard.waitFor({ state: "detached" });
-    assert.match(readFileSync(join(userDir, "connections", "sql-server-databases.toml"), "utf8"), /databases = \["smoke_mssql_sales", "SMOKE_MSSQL_HR"\]/);
+    assert.match(readFileSync(join(userDir, "connections", "sql-server-databases.toml"), "utf8"), /databases = \[\s*"smoke_mssql_sales",\s*"SMOKE_MSSQL_HR",?\s*\]/);
 
     const node = page.locator('.node:has(> .connection-row:has-text("SQL Server databases"))');
     await node.locator(".connection-row .twisty").click();
