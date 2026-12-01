@@ -120,8 +120,7 @@ jobs:
       SPELAION_TEST_HIVE: 127.0.0.1:11010
       # OrientDB (SDB-346), through its pinned plugin. Second phase, with the warehouses.
       SPELAION_TEST_ORIENTDB: 127.0.0.1:12480
-      # Couchbase (SDB-332). Second phase, with the warehouses. Its tests are skipped until its
-      # plugin is pinned (they need SPELAION_DEV_PLUGIN_COUCHBASE until then).
+      # Couchbase (SDB-332), through its pinned plugin. Second phase, with the warehouses.
       SPELAION_TEST_COUCHBASE: 127.0.0.1:18093
       # SurrealDB (SDB-334). The search and document phase. Its tests are skipped until its
       # plugin is pinned (they need SPELAION_DEV_PLUGIN_SURREALDB until then).

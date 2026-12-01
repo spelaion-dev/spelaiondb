@@ -89,6 +89,19 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   others) and opens one with a bounded `SELECT`. Read-only mode and AI agents are not offered:
   SpelaionDB has no read barrier for OrientDB yet; the guard still asks before dropping a class
   or changing every record. Gremlin is not supported.
+- **Couchbase:** Couchbase Server 7.6 or later through its Query Service (port 8093 by default,
+  18093 with TLS), with a user of the cluster. The **Database** is optional: a bucket name shows
+  only that bucket in the explorer; otherwise every bucket the user may read is listed, each
+  scope as `bucket.scope` with its collections. Write SQL++ (N1QL): `--` and `/* */` are
+  comments, names may be quoted with backticks, and a statement names its keyspace as
+  `bucket.scope.collection`. Each statement is sent in a request of its own, so a transaction
+  cannot span statements: `BEGIN WORK`, `START TRANSACTION`, `COMMIT`, `ROLLBACK` and `SAVEPOINT`
+  are refused. A running query can be cancelled. A collection without an index is read by a
+  sequential scan, which sees a write a moment later; create a primary index for a collection you
+  write and read at once. Opening a collection runs a bounded `SELECT` with each document's key
+  first, as `META().id`. Read-only mode and AI agents are not offered: SpelaionDB has no read
+  barrier for Couchbase yet; the guard still asks before dropping anything or changing every
+  document.
 - **Other databases of the server (PostgreSQL and SQL Server):** the **Databases** choice
   says what the connection opens besides its own database: nothing (**Only** its database),
   **These databases too** (one name per line; PostgreSQL's names are case-sensitive, SQL

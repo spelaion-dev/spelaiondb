@@ -39,8 +39,8 @@
 # Redis, Trino and Presto (one plugin), Oracle, libSQL, Cassandra, Flight SQL (one plugin for its
 # engines), Neo4j, TDengine, HiveServer2 (one plugin for Hive, Spark, Kyuubi and Impala),
 # Databend, Spanner, the HTTP search engines (one plugin), the JDBC bridge (one plugin for H2 and
-# HSQLDB), Firebird, OrientDB, Firestore and CouchDB. None of their drivers is compiled into the
-# core: these builds, inside the installer, are what serves those engines.
+# HSQLDB), Firebird, OrientDB, Firestore, CouchDB and Couchbase. None of their drivers is
+# compiled into the core: these builds, inside the installer, are what serves those engines.
 
 schema_version = 1
 
@@ -806,3 +806,37 @@ archive = "spelaiondb-plugin-couchdb-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
 archive_sha256 = "9c72a4d7cc5adafdf13e5a9dc06a507c465016c44ffd10f213f27a6f3a4c180c"
 archive_size = 2550027
 program_sha256 = "66490ab310a8e2f858e466aee8dd5389f0a04e2722db2affd89ce35773975b08"
+
+# Couchbase Server 7.6 and later: SQL++ over the cluster's Query Service, one statement per
+# request (SDB-332). A running statement is cancelled by closing its connection.
+[[plugin]]
+name = "spelaiondb-plugin-couchbase"
+repository = "spelaion-dev/spelaiondb-plugin-couchbase"
+version = "0.1.0"
+protocol = "1.5"
+engines = ["couchbase"]
+min_app = "0.20.0"
+
+[plugin.platform.aarch64-apple-darwin]
+archive = "spelaiondb-plugin-couchbase-0.1.0-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "cc3608f4bfa76a1fb03a43f2517245819c1c8a8965a624eee4ca4bcf8d04a6ab"
+archive_size = 2298293
+program_sha256 = "f1f554d7fcceb6d40e22c0f9ef7def31355e7a36f67053cae902f3c250afdb7e"
+
+[plugin.platform.x86_64-apple-darwin]
+archive = "spelaiondb-plugin-couchbase-0.1.0-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "eec9efd18e8a14e8b227a6be43e4fc49e7e85f5ba59ea9d09021740c2165ce34"
+archive_size = 2463116
+program_sha256 = "25daec8205e362d5a1c0dcee1362316d3f979542a62161831465d81200882a2e"
+
+[plugin.platform.x86_64-pc-windows-msvc]
+archive = "spelaiondb-plugin-couchbase-0.1.0-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "f1d0f6dbaff97c15ed065331fbd0adeda7de43613b66584784fd3144ed9e5ef8"
+archive_size = 2439777
+program_sha256 = "9fcd59b42efde2b160bb72ec41d668a6fc4ec52e1c9351e5eae9adb14ec2c132"
+
+[plugin.platform.x86_64-unknown-linux-gnu]
+archive = "spelaiondb-plugin-couchbase-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "63c937bdce32c8172556d5e1173ffe8a3a302b03036d61f8db5fab6a981c2616"
+archive_size = 2713095
+program_sha256 = "852f0e2ec8da30c91789a4bd4d6972cca4dfe31299ffb3ffedb3f52d267d4c3d"

@@ -10404,6 +10404,68 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await classPanel.locator(".statusline", { hasText: /\d+ rows?/ }).waitFor();
   await shot("12a9-orientdb");
 
+  step("Couchbase: a new connection, SQL++ split by the core, BEGIN WORK refused, a guarded update, a collection opened from the explorer (SDB-332)");
+  // It needs testing/docker's `couchbase` (the `warehouse` profile) started.
+  await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+  wizard = page.locator(".modal.wizard");
+  await wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^Couchbase$/ }) }).click();
+  await wizard.getByLabel("Name", { exact: true }).fill("Couchbase (Docker)");
+  await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+  await wizard.getByLabel("Port", { exact: true }).fill("18093");
+  await wizard.getByLabel("Database", { exact: true }).fill("spelaion");
+  await wizard.getByText(/^One statement per request to the cluster's Query Service/).waitFor();
+  await wizard.getByLabel("User", { exact: true }).fill("Administrator");
+  await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+  await wizard.getByLabel("Password", { exact: true }).fill("spelaion");
+  await wizard.getByRole("tab", { name: "Options" }).click();
+  await wizard.getByText(/^Read-only mode and agents are not available for this engine yet/).waitFor();
+  await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.locator(".test-result", { hasText: /Connected · Couchbase Server 8\./ }).waitFor();
+  await wizard.getByRole("button", { name: "Save", exact: true }).click();
+  await wizard.waitFor({ state: "detached" });
+  assert.match(readFileSync(join(userDir, "connections", "couchbase-docker.toml"), "utf8"), /engine = "couchbase"/);
+  // `--` is a comment, `#` is not; a `;` inside a string stays in it. Read by its key, which
+  // sees the write at once (a collection without an index sees it a moment later).
+  panel = await newQuery("Couchbase (Docker)", [
+    "-- one document; its name holds a `;`",
+    "UPSERT INTO spelaion._default._default (KEY, VALUE) VALUES ('smoke1', {'name': 'a;b'});",
+    "SELECT META(d).id AS id, d.name FROM spelaion._default._default AS d USE KEYS 'smoke1'",
+  ].join("\n"));
+  await run(panel);
+  await page.getByRole("dialog").getByText("Password for Couchbase (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  // Each statement is a request of its own: a transaction is refused, never sent.
+  await replaceQuery(panel, "BEGIN WORK");
+  await run(panel);
+  await panel.getByText(/is not run here: each Couchbase statement is sent in a request of its own/).first().waitFor();
+  // The guard reads SQL++'s own statements: an UPDATE without WHERE or USE KEYS changes all.
+  await replaceQuery(panel, "UPDATE spelaion._default._default SET smoke = true");
+  await run(panel);
+  risk = page.getByRole("dialog", { name: "Run these statements?" });
+  assert.equal(await risk.locator(".risk-list pre").innerText(), "UPDATE spelaion._default._default SET smoke = true");
+  await page.keyboard.press("Enter");
+  await risk.waitFor({ state: "detached" });
+  // Each scope is a schema, `bucket.scope`; a collection opens with a bounded SELECT, its key
+  // first.
+  await page.locator('.connection-row:has-text("Couchbase (Docker)") .twisty').click();
+  await page.getByRole("dialog").getByText("Password for Couchbase (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const couchbaseScope = page.getByRole("button", { name: "Expand or collapse schema spelaion._default", exact: true });
+  if ((await couchbaseScope.getAttribute("aria-expanded")) !== "true") await couchbaseScope.click();
+  const couchbaseCollections = couchbaseScope.locator("xpath=..").getByRole("button", { name: "Expand or collapse Collections", exact: true });
+  if ((await couchbaseCollections.getAttribute("aria-expanded")) !== "true") await couchbaseCollections.click();
+  const tabsBeforeCollectionOpen = await page.getByRole("tab").count();
+  await couchbaseScope.locator("xpath=..").locator(".leaf-row", { hasText: /^_default/ }).dblclick();
+  await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeCollectionOpen);
+  const collectionOpened = page.locator(".tab-panel:not([hidden])");
+  await collectionOpened.locator(".cm-content", { hasText: "SELECT META(d).id AS `META().id`, d.* FROM `spelaion`.`_default`.`_default` AS d LIMIT 200" }).waitFor();
+  await collectionOpened.locator(".statusline", { hasText: /\d+ rows?/ }).waitFor();
+  await shot("12aa-couchbase");
+
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
   wizard = page.locator(".modal.wizard");
   await wizard.locator(".engine-card", { hasText: "PostgreSQL" }).click();

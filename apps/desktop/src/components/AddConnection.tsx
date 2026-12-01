@@ -1072,6 +1072,8 @@ function ConnectionForm(props: {
                 {engine.id === "orientdb" && <p className="muted small">{t("fields.orientdbHint")}</p>}
                 {/* Listing every database needs a server administrator in CouchDB 3 (SDB-333). */}
                 {engine.id === "couchdb" && <p className="muted small">{t("fields.couchdbHint")}</p>}
+                {/* An optional bucket, one statement per request, no transactions (SDB-332). */}
+                {engine.id === "couchbase" && <p className="muted small">{t("fields.couchbaseHint")}</p>}
                 {pooler && (
                   <>
                     <Field label={t("fields.pooler")}>
