@@ -50,6 +50,7 @@ fn asks_the_server(engine: Engine) -> bool {
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
+        | Engine::Orientdb
         | Engine::Neo4j
         | Engine::Hive
         | Engine::Spark

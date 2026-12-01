@@ -34,6 +34,7 @@ mod mcp_clients;
 mod mongodb;
 mod moves;
 mod network_profiles;
+mod orientdb;
 mod pgadmin;
 mod poolers;
 mod postgres_databases;

@@ -378,12 +378,17 @@ pub enum Engine {
     /// A connection with a host is the emulator, without credentials. No read-only mode and no
     /// agents.
     Firestore,
+    /// OrientDB 3.2, a multi-model (document and graph) database served only by its plugin over
+    /// the server's HTTP API, one database per connection. Its SQL is shaped like SQL but its
+    /// own: sent as text, one statement per request, read by the core's own lists (ADR-056).
+    /// No read-only mode and no agents.
+    Orientdb,
 }
 
 impl Engine {
     /// Every engine, in declaration order. `tests/engine_names.rs` checks it against a match
     /// with no `_`, so a new engine fails there until it is listed here.
-    pub const ALL: [Engine; 34] = [
+    pub const ALL: [Engine; 35] = [
         Engine::Postgres,
         Engine::Sqlite,
         Engine::Mysql,
@@ -418,6 +423,7 @@ impl Engine {
         Engine::External,
         Engine::Firebird,
         Engine::Firestore,
+        Engine::Orientdb,
     ];
 
     /// The engine a connection file names (`as_str`'s text). Read through the same names the
@@ -465,6 +471,7 @@ impl Engine {
             Engine::External => "external",
             Engine::Firebird => "firebird",
             Engine::Firestore => "firestore",
+            Engine::Orientdb => "orientdb",
         }
     }
 
@@ -505,6 +512,7 @@ impl Engine {
             Engine::External => "External engine (not part of SpelaionDB)",
             Engine::Firebird => "Firebird",
             Engine::Firestore => "Firestore",
+            Engine::Orientdb => "OrientDB",
         }
     }
 
@@ -540,6 +548,7 @@ impl Engine {
             | Engine::Redis
             | Engine::Cassandra
             | Engine::Tdengine
+            | Engine::Orientdb
             | Engine::Neo4j
             | Engine::Elasticsearch
             | Engine::Opensearch
@@ -579,6 +588,7 @@ impl Engine {
             | Engine::Databend
             | Engine::Spanner
             | Engine::Firestore
+            | Engine::Orientdb
             | Engine::Elasticsearch
             | Engine::Opensearch
             | Engine::Solr
@@ -622,6 +632,7 @@ impl Engine {
             | Engine::Libsql
             | Engine::Cassandra
             | Engine::Tdengine
+            | Engine::Orientdb
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
@@ -671,6 +682,7 @@ impl Engine {
             | Engine::Redis
             | Engine::Cassandra
             | Engine::Tdengine
+            | Engine::Orientdb
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
@@ -723,6 +735,7 @@ impl Engine {
             | Engine::Redis
             | Engine::Cassandra
             | Engine::Tdengine
+            | Engine::Orientdb
             | Engine::Neo4j
             | Engine::Elasticsearch
             | Engine::Opensearch
@@ -757,6 +770,7 @@ impl Engine {
             | Engine::Libsql
             | Engine::Cassandra
             | Engine::Tdengine
+            | Engine::Orientdb
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
@@ -802,6 +816,7 @@ impl Engine {
             | Engine::Libsql
             | Engine::Cassandra
             | Engine::Tdengine
+            | Engine::Orientdb
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
@@ -860,6 +875,8 @@ impl Engine {
             Engine::Firebird => Some(3050),
             // The emulator's: Google's own host and port are the core's (ADR-095).
             Engine::Firestore => Some(8080),
+            // The HTTP API; the binary protocol's 2424 is not used.
+            Engine::Orientdb => Some(2480),
         }
     }
 }
@@ -1002,6 +1019,7 @@ impl IsolationLevel {
             | Engine::Redis
             | Engine::Cassandra
             | Engine::Tdengine
+            | Engine::Orientdb
             | Engine::H2
             | Engine::Hsqldb
             | Engine::External => false,
@@ -1052,6 +1070,7 @@ impl Engine {
             | Engine::Libsql
             | Engine::Cassandra
             | Engine::Tdengine
+            | Engine::Orientdb
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql

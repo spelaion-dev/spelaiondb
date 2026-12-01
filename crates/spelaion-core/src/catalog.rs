@@ -331,6 +331,10 @@ pub fn engine_catalog() -> Vec<EngineInfo> {
         supported(Engine::Tdengine, "TDengine", Analytical, Network),
         // Cypher over the HTTP Query API (ADR-056).
         supported(Engine::Neo4j, "Neo4j", NoSql, Network),
+        // OrientDB's SQL over its HTTP API, read by the core (ADR-056, SDB-346). Listed, and
+        // pickable once spelaiondb-plugin-orientdb is pinned in plugins.toml: until then no
+        // build has its driver.
+        planned("orientdb", "OrientDB", NoSql, Network, Some(2480)),
         // HTTP request consoles, read and guarded by the core (ADR-056).
         // Open Distro is retired and is not a planned connection.
         supported(Engine::Elasticsearch, "Elasticsearch", NoSql, Network),

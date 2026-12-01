@@ -100,6 +100,35 @@
   only stops waiting. The explorer shows super tables as partitioned tables and at most 1,000
   child tables per database. Tests: `spelaion-core`'s `tests/tdengine.rs` with
   `SPELAION_TEST_TDENGINE=127.0.0.1:16141` (or `SPELAION_DEV_PLUGIN_TDENGINE`).
+- **OrientDB is a plugin whose SQL is its own** (ADR-056, SDB-346), the same way as TDengine:
+  its driver lives in `spelaion-dev/spelaiondb-plugin-orientdb` and talks to OrientDB 3.2's HTTP
+  API, one statement per request (`POST /command/<database>/sql`), one database per connection
+  (`database` and `user` are required; no client certificate). The binary protocol is not used:
+  no maintained Rust client speaks it. Gremlin is not offered: the core cannot read it.
+  - What the core has of it: `Engine::Orientdb` (port 2480), `spelaion-dialect`'s
+    `orientdb.rs` (its splitter, backtick quoting, guard lists through
+    `Dialect::statement_class`, and `Dialect::refuse_statement` for `BEGIN`, `COMMIT` and
+    `ROLLBACK` on their own: each request opens and closes the database, so a transaction
+    cannot span two statements; a script block such as `IF (true) { BEGIN; …; COMMIT; }` is one
+    statement, run in one request), `backslash_escapes` (literals escape `\` and `'` with a
+    backslash: a doubled quote is a parse error there) and the picker's card.
+  - Found against the server, and kept by the plugin's tests: a body sent as a form is
+    URL-decoded (`+` a space, `%41` an `A`), so the plugin sends JSON only; the `sql` language
+    refuses a second statement in a request; the plain listener does not answer a TLS hello
+    for about 16 seconds (the plugin's `prefer` gives up after two); a class whose name holds a
+    backslash broke the test database's schema (OrientDB's bug: never create one in a test).
+  - No read barrier is offered (`has_read_barrier` false): the server keeps a `reader` role,
+    but nothing in the core proves a connection's user has only that role, and server-side
+    functions run as their own code. Read-only mode, session setup and agents are not offered.
+  - The explorer: the database is the one schema; its classes come from `metadata:schema`
+    (vertex classes `node_label`, edge classes `relationship_type`, the others `collection`;
+    OrientDB's own classes left out) and open with `SELECT FROM \`Class\` LIMIT 200`.
+  - The picker lists it as planned until `plugins.toml` pins the plugin; it has no mark in
+    Simple Icons or Devicon. Tests: `spelaion-core`'s `tests/orientdb.rs`, a binary of its own
+    run in the warehouses' phase (`testing/docker`'s `orientdb`, `warehouse` profile, 768 MB),
+    with `SPELAION_TEST_ORIENTDB=127.0.0.1:12480` and, until the pin,
+    `SPELAION_DEV_PLUGIN_ORIENTDB`; the dialect's in `spelaion-dialect` (its unit tests and
+    `split_properties.rs`).
 - **DuckDB is a plugin** (ADR-041, ADR-042): its driver is not in this workspace. It lives in
   `spelaion-dev/spelaiondb-plugin-duckdb` with its type zoo, and this repository pins the
   release it ships (`plugins.toml`). The core does not compile DuckDB. Here, DuckDB's tests

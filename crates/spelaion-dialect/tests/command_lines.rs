@@ -145,7 +145,8 @@ fn a_quote_in_a_command_line_hides_nothing_after_it() {
 
 #[test]
 fn languages_that_are_not_sql_have_no_command_lines() {
-    for engine in ["cassandra", "tdengine"] {
+    // OrientDB's `@rid`, `@class` and `@this` are code at a line's start too.
+    for engine in ["cassandra", "tdengine", "orientdb"] {
         let d = dialect(engine);
         let script = "@set x = 1\nselect 1";
         assert_eq!(statements(d.as_ref(), script).len(), 1, "{engine}");

@@ -563,8 +563,9 @@ pub(crate) fn validate_connection(
         .collect(),
         // The service name is the database; the thin driver has no operating-system login,
         // so a user is always needed (ADR-059). Firebird's database is its path on the server
-        // or an alias, and its plugin logs in with a user and a password (SDB-319).
-        Engine::Oracle | Engine::Firebird => [
+        // or an alias, and its plugin logs in with a user and a password (SDB-319). OrientDB's
+        // HTTP API names the database in every request and logs in as one of its users (SDB-346).
+        Engine::Oracle | Engine::Firebird | Engine::Orientdb => [
             (
                 "host",
                 file.host.is_none() && file.kubernetes.is_none() && file.tunnel.is_none(),
@@ -907,6 +908,12 @@ pub(crate) fn validate_connection(
                 return Err(ConfigError::new(
                     path,
                     "Firestore logs in with a service account key or an access token: it has no client certificates",
+                ));
+            }
+            Engine::Orientdb => {
+                return Err(ConfigError::new(
+                    path,
+                    "OrientDB connections log in with a user and a password: client certificates are not supported",
                 ));
             }
         }

@@ -431,6 +431,7 @@ impl ConnectionDraft {
                     | Engine::Libsql
                     | Engine::Cassandra
                     | Engine::Tdengine
+                    | Engine::Orientdb
                     | Engine::Flightsql
                     | Engine::Dremio
                     | Engine::Gizmosql
@@ -555,6 +556,7 @@ impl ConnectionDraft {
                 | Engine::Libsql
                 | Engine::Cassandra
                 | Engine::Tdengine
+                | Engine::Orientdb
                 | Engine::Flightsql
                 | Engine::Dremio
                 | Engine::Gizmosql

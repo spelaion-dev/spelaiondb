@@ -78,7 +78,8 @@ pub(crate) fn google_host(engine: Engine) -> Option<&'static str> {
         | Engine::H2
         | Engine::Hsqldb
         | Engine::External
-        | Engine::Firebird => None,
+        | Engine::Firebird
+        | Engine::Orientdb => None,
     }
 }
 

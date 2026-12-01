@@ -99,6 +99,15 @@
   tells an unapplied `BEGIN … BATCH` (whose `;` do not end it) without reading the statement
   again at every `;`. `words` and `batch_class`, which the guard reads, read the scanner's code
   ranges.
+  OrientDB (SDB-346) was written on a scanner: `OrientdbScanner` in `orientdb.rs` reads
+  `'…'` and `"…"` strings (backslash escapes, never a doubled quote), backtick names as the
+  server's lexer does (the longest name: a backtick after a backslash ends it only when no later
+  backtick can) and `/* */` comments that do not nest; `--`, `//` and `#` are code (the server
+  refuses them as comments, and `#12:0` is a record). A `;` inside `{ … }` of the code (a script
+  block, JSON content, a `MATCH` pattern) does not end the statement. Its guard reads tokens of
+  the scanner's code: `LET`, `PROFILE`, a block's statements and a statement inside
+  parentheses are read as what they run, the worst of them deciding. Every rule was checked
+  against OrientDB 3.2.58; it has no client command lines (`@rid` is code).
   Every SQL dialect has moved: a rule a splitter learns (a quote, a meta line, white space)
   goes into its scanner alone, and every reader has it.
   Client command lines (ADR-078, SDB-466): every SQL dialect's scanner reads a line that starts
@@ -107,7 +116,7 @@
   or comments in it; anywhere else an `@` is what it was (a string, `SELECT` then `@x := 1`,
   Spanner's `@{…}` hint). Every SQL dialect's `refuse_statement` refuses it
   (`refuse_client_command`: a known command that nothing resolves, `@export` for good, an
-  unknown `@word`). CQL and TDengine, which are not SQL (ADR-056), have none. A new SQL dialect
+  unknown `@word`). CQL, TDengine and OrientDB, which are not SQL (ADR-056), have none. A new SQL dialect
   checks for the line where a statement could begin and refuses it the same way
   (`tests/command_lines.rs`). Every dialect but SQL Server answers
   `None` to `first_word` for now, and the guard reads the word through its `code_ranges`.

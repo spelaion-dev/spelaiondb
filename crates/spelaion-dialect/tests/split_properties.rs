@@ -62,6 +62,7 @@ const ENGINES: &[&str] = &[
     "libsql",
     "cassandra",
     "tdengine",
+    "orientdb",
     "flightsql",
     "dremio",
     "gizmosql",
@@ -356,15 +357,19 @@ fn plain_atom() -> S {
 }
 
 /// What every SQL dialect reads alike: words, `'…'`, `"…"` (a string or a name), `--` and
-/// `/* */` comments.
-fn common_atoms() -> Vec<(u32, S)> {
-    vec![
+/// `/* */` comments. OrientDB reads `--` as code (its server refuses it as a comment), so its
+/// statements hold none.
+fn common_atoms(label: &str) -> Vec<(u32, S)> {
+    let mut atoms = vec![
         (6, plain_atom()),
         (2, single_quoted()),
         (1, double_quoted()),
-        (1, line_comment()),
         (1, block_comment()),
-    ]
+    ];
+    if label != "orientdb" {
+        atoms.push((1, line_comment()));
+    }
+    atoms
 }
 
 /// A string whose body holds `\'` and `\\`, for the dialects where a backslash escapes.
@@ -614,12 +619,42 @@ fn extra_atoms(label: &str) -> Vec<(u32, S)> {
             (1, backslash_string('"')),
             (1, doubled('`', '`')),
         ],
+        "orientdb" => vec![
+            (1, backslash_string('\'')),
+            (1, backslash_string('"')),
+            (1, orientdb_name()),
+            // A record, and code that only a comment would hide elsewhere.
+            (1, Just("#12:0".to_string()).boxed()),
+            (1, Just("x -- y".to_string()).boxed()),
+            // JSON content and a pattern: a `;` in their strings, braces in their code.
+            (
+                1,
+                single_quoted()
+                    .prop_map(|v| format!("{{\"k\": {v}, \"n\": [1, {{\"m\": 2}}]}}"))
+                    .boxed(),
+            ),
+            (1, Just("{class: V, as: v}".to_string()).boxed()),
+        ],
         _ => Vec::new(),
     }
 }
 
+/// An OrientDB name in backticks, with `` \` `` inside: never a backslash right before its
+/// closing backtick, which the server would read as part of the name when a later backtick
+/// can end it.
+fn orientdb_name() -> S {
+    let plain: Vec<char> = format!("{BODY}'\"*/").chars().collect();
+    let piece = prop_oneof![
+        3 => prop::sample::select(plain).prop_map(String::from),
+        1 => Just("\\`".to_string()),
+    ];
+    prop::collection::vec(piece, 0..10)
+        .prop_map(|p| format!("`{}`", p.concat()))
+        .boxed()
+}
+
 fn atom(label: &str) -> S {
-    let atoms: Vec<(u32, S)> = common_atoms()
+    let atoms: Vec<(u32, S)> = common_atoms(label)
         .into_iter()
         .chain(extra_atoms(label))
         .collect();
@@ -1639,5 +1674,37 @@ proptest! {
         check_shape("cassandra", dialect.as_ref(), &script)?;
         let spans = dialect.split_statements(&script);
         prop_assert_eq!(texts(&spans, &script), expected);
+    }
+}
+
+// -------------------------------------------------------------------------------- OrientDB
+
+fn orientdb_statement() -> S {
+    let inner = || statement_with("select", atom("orientdb"), 5);
+    let block = |head: &'static str| {
+        prop::collection::vec(inner(), 1..4)
+            .prop_map(move |s| format!("{head} {{ {}; }}", s.join("; ")))
+    };
+    prop_oneof![
+        3 => inner(),
+        1 => block("if (x = 1)"),
+        1 => block("foreach ($i in [1, 2])"),
+        1 => block("while ($i < 3)").prop_map(|b| format!("if (true) {{ {b}; select 1 }}")),
+    ]
+    .boxed()
+}
+
+proptest! {
+    #![proptest_config(config(256))]
+
+    /// OrientDB scripts with blocks split back: a block, with the `;` inside it, is one
+    /// statement, as the server runs it in one request.
+    #[test]
+    fn orientdb_scripts_split_back((expected, script) in script_of(orientdb_statement())) {
+        let dialect = dialect("orientdb");
+        check_shape("orientdb", dialect.as_ref(), &script)?;
+        let spans = dialect.split_statements(&script);
+        prop_assert_eq!(texts(&spans, &script), expected);
+        prop_assert!(left_out("orientdb", dialect.as_ref(), &script).is_none());
     }
 }

@@ -53,7 +53,7 @@ Oracle keep their colours.
 ## Engines without a mark
 
 Simple Icons 16.36.0 and Devicon 2.18.0 have none for Databend, Dremio, GizmoSQL, Apache
-Kyuubi, Apache Impala and TDengine: they show the interface's own database icon (Lucide's
+Kyuubi, Apache Impala, TDengine and OrientDB: they show the interface's own database icon (Lucide's
 shape, `components/Icons.tsx`), never a made-up logo. OceanBase and Valkey have none either and
 show the mark of the engine whose protocol they speak (MySQL, Redis). The CSV / Parquet folder
 is not a server and shows a folder. When one of these marks reaches either project, add the
