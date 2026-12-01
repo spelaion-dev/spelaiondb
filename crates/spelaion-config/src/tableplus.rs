@@ -422,6 +422,7 @@ fn tls_mode(engine: Engine, mode: i64, unmapped: &mut Vec<String>) -> Option<Tls
         | Engine::Meilisearch
         | Engine::Databend
         | Engine::Spanner
+        | Engine::Firestore
         | Engine::Hive
         | Engine::Spark
         | Engine::Kyuubi

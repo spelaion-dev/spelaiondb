@@ -372,12 +372,18 @@ pub enum Engine {
     /// barrier is a read-only transaction, read back from `MON$TRANSACTIONS`. A running
     /// statement cannot be cancelled yet.
     Firebird,
+    /// Google Cloud Firestore, served only by its plugin over its REST API (SDB-336). Its
+    /// language is the query builder of Firestore's libraries, read by the core (ADR-056); its
+    /// credentials are a service account key the core signs with, or an access token (ADR-095).
+    /// A connection with a host is the emulator, without credentials. No read-only mode and no
+    /// agents.
+    Firestore,
 }
 
 impl Engine {
     /// Every engine, in declaration order. `tests/engine_names.rs` checks it against a match
     /// with no `_`, so a new engine fails there until it is listed here.
-    pub const ALL: [Engine; 33] = [
+    pub const ALL: [Engine; 34] = [
         Engine::Postgres,
         Engine::Sqlite,
         Engine::Mysql,
@@ -411,6 +417,7 @@ impl Engine {
         Engine::Hsqldb,
         Engine::External,
         Engine::Firebird,
+        Engine::Firestore,
     ];
 
     /// The engine a connection file names (`as_str`'s text). Read through the same names the
@@ -457,6 +464,7 @@ impl Engine {
             Engine::Hsqldb => "hsqldb",
             Engine::External => "external",
             Engine::Firebird => "firebird",
+            Engine::Firestore => "firestore",
         }
     }
 
@@ -496,6 +504,7 @@ impl Engine {
             Engine::Hsqldb => "HSQLDB",
             Engine::External => "External engine (not part of SpelaionDB)",
             Engine::Firebird => "Firebird",
+            Engine::Firestore => "Firestore",
         }
     }
 
@@ -535,7 +544,8 @@ impl Engine {
             | Engine::Elasticsearch
             | Engine::Opensearch
             | Engine::Solr
-            | Engine::Meilisearch => false,
+            | Engine::Meilisearch
+            | Engine::Firestore => false,
         }
     }
 
@@ -621,6 +631,7 @@ impl Engine {
             | Engine::Impala
             | Engine::Databend
             | Engine::Spanner
+            | Engine::Firestore
             | Engine::Elasticsearch
             | Engine::Opensearch
             | Engine::Solr
@@ -676,7 +687,9 @@ impl Engine {
             // Reached through the JDBC bridge (ADR-059): no dialect of ours, no barrier tested.
             | Engine::H2
             | Engine::Hsqldb
-            | Engine::External => false,
+            | Engine::External
+            // Its language only reads, but no barrier of the engine's own is known (ADR-056).
+            | Engine::Firestore => false,
         }
     }
 
@@ -716,6 +729,7 @@ impl Engine {
             | Engine::Meilisearch
             | Engine::Databend
             | Engine::Spanner
+            | Engine::Firestore
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi
@@ -752,6 +766,7 @@ impl Engine {
             | Engine::Meilisearch
             | Engine::Databend
             | Engine::Spanner
+            | Engine::Firestore
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi
@@ -796,6 +811,7 @@ impl Engine {
             | Engine::Meilisearch
             | Engine::Databend
             | Engine::Spanner
+            | Engine::Firestore
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi
@@ -841,6 +857,8 @@ impl Engine {
             // The plugin's own engine: the connection says its port.
             Engine::External => None,
             Engine::Firebird => Some(3050),
+            // The emulator's: Google's own host and port are the core's (ADR-095).
+            Engine::Firestore => Some(8080),
         }
     }
 }
@@ -1003,6 +1021,7 @@ impl IsolationLevel {
             | Engine::Meilisearch
             | Engine::Databend
             | Engine::Spanner
+            | Engine::Firestore
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi
@@ -1042,6 +1061,7 @@ impl Engine {
             | Engine::Meilisearch
             | Engine::Databend
             | Engine::Spanner
+            | Engine::Firestore
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi

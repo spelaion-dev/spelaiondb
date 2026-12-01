@@ -346,6 +346,32 @@
   `SPELAION_TEST_SPANNER=127.0.0.1:19021` (Google's emulator; the tests create its instance and
   database), and `SPELAION_TEST_SSH` and `SPELAION_TEST_SOCKS`; `SPELAION_DEV_PLUGIN_SPANNER` in a
   development build. Google itself is not tested.
+- **Firestore only exists as a plugin** (SDB-336): `spelaion-dev/spelaiondb-plugin-firestore`
+  (its REST API v1). Its picker card is `planned` until the plugin is pinned. What the core has:
+  - `Engine::Firestore`; `database` is `projects/<p>/databases/<d>` (`spelaion-config`'s
+    `google.rs`, `check_firestore`). **Without a `host` it is Google's own Firestore**: the
+    resolver sets `firestore.googleapis.com`, port 443 and `verify-full`, and the file must
+    name a `password` (a service account key or an access token). **With a host it is the
+    emulator**, over plain HTTP: a `password`, a `user`, `[tls]` or the Google host typed by hand
+    are refused (ADR-095, points 5, 6 and 8).
+  - Google credentials (ADR-095), `spelaion-core`'s `google.rs`, called from `connect_driver`:
+    `prepare` turns the password into a token (a key's JSON is parsed and a one-hour
+    self-signed JWT is signed with `ring`, `aud` = `https://firestore.googleapis.com/`; anything
+    else must look like an OAuth token, a path is refused), and `renewable` checks the plugin
+    takes `renew_password` (protocol 1.5) right after connecting, then wraps the session in
+    `Renewing`, whose task signs a new token every 50 minutes (a minute after a failure) until
+    the session drops. Access tokens are not renewed yet (re-resolving a `cmd:` reference is
+    ADR-095's point 4, SDB-556). `compact_service_account_key` is what a form stores in
+    the keychain. Bigtable takes this same model; Spanner keeps its own until SDB-557.
+  - `spelaion-dialect`'s `firestore.rs`: the query builder of Firestore's libraries
+    (`collection`, `collectionGroup`, `doc`, then `where`, `orderBy`, `limit`, `offset`,
+    `select`, `get`), each statement the `runQuery` body or the document's name the plugin is
+    sent, under the session's `current_database`. Everything reads; `request_class` says
+    `Unknown` for anything it did not write. **No read-only mode and no agents** (ADR-056,
+    point 6). Its tests: `tests/firestore.rs`, a binary of its own run in CI's search and
+    document phase (the default phase has no room for the emulator's JVM), with
+    `SPELAION_TEST_FIRESTORE=127.0.0.1:18085` and `SPELAION_DEV_PLUGIN_FIRESTORE` in a
+    development build. Google itself is not tested.
 - **GizmoSQL's backends** (SDB-473, ADR-079's note of 2026-11-30). GizmoSQL 1.42.3 serves DuckDB
   or SQLite and says which in its server name and version, which the plugin gives as
   `server_version` (`gizmosql duckdb v1.5.6`, `gizmosql sqlite 3`). Each finding is a test in

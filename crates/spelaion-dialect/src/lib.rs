@@ -20,6 +20,7 @@ pub mod dremio;
 pub mod duckdb;
 pub mod external;
 pub mod firebird;
+pub mod firestore;
 pub mod hive;
 pub mod http;
 pub mod mongodb;
@@ -43,6 +44,7 @@ pub use dremio::DremioDialect;
 pub use duckdb::DuckdbDialect;
 pub use external::{EXTERNAL, ExternalDialect};
 pub use firebird::FirebirdDialect;
+pub use firestore::FirestoreDialect;
 pub use hive::HiveDialect;
 pub use http::HttpDialect;
 pub use mongodb::MongodbDialect;
@@ -196,6 +198,7 @@ pub fn for_engine(engine: &str) -> Option<Arc<dyn Dialect>> {
         "spark" => Some(Arc::new(HiveDialect::named("spark"))),
         "kyuubi" => Some(Arc::new(HiveDialect::named("kyuubi"))),
         "impala" => Some(Arc::new(HiveDialect::named("impala"))),
+        "firestore" => Some(Arc::new(FirestoreDialect)),
         "elasticsearch" => Some(Arc::new(HttpDialect::named("elasticsearch"))),
         "opensearch" => Some(Arc::new(HttpDialect::named("opensearch"))),
         "solr" => Some(Arc::new(HttpDialect::named("solr"))),

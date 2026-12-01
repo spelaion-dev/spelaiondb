@@ -75,6 +75,11 @@ host ──127.0.0.1:2221──► bastion1 ──(mid network)──► bastion
 - Google's Spanner emulator 1.5.28 is on `127.0.0.1:19021`, its REST API, without a login
   (`SPELAION_TEST_SPANNER`; behind the bastions and the proxies `spanner:9020`). The tests
   create its instance and database; TLS is tested in its plugin's repository.
+- Google's Firestore emulator (the Google Cloud CLI 594.0.1 `emulators` image, about 1.7 GB)
+  is on `127.0.0.1:18085`, its REST API, without a login (`SPELAION_TEST_FIRESTORE`; behind
+  the bastions and the proxies `firestore:8080`). It is in the `documents` profile and runs
+  with the search engines, in CI's last phase: start it by name. Each test empties and fills
+  a project of its own; Google's mode (TLS and a token) is tested in its plugin's repository.
 - SQL Server (Developer edition, Microsoft's image `mcr.microsoft.com/mssql/server:2022-latest`,
   about 1.5 GB): user `sa`, password `Spelaion-test-1`; the tests create the `spelaion`
   database. It encrypts with its own self-signed certificate.
@@ -169,6 +174,7 @@ them to this budget.
 | TDengine | 256 | Container limit |
 | Firebird | 128 | 32 MiB of sorts in memory (`TempCacheLimit`) |
 | Databend, Spanner emulator, InfluxDB (each) | 1024 | Container limit |
+| Firestore emulator (search and document phase) | 512 | 256 MiB heap (`JAVA_TOOL_OPTIONS`) |
 | Hive (separate phase) | 1536 | 768 MiB heap, 128 MiB direct buffers, 64 MiB code cache |
 | GreptimeDB (separate phase) | 1024 | Container limit |
 

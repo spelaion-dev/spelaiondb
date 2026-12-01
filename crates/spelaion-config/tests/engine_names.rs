@@ -41,11 +41,12 @@ fn position(engine: Engine) -> usize {
         Engine::Hsqldb => 30,
         Engine::External => 31,
         Engine::Firebird => 32,
+        Engine::Firestore => 33,
     }
 }
 
 /// The number of arms above: one more than the last position.
-const ENGINES: usize = 33;
+const ENGINES: usize = 34;
 
 #[test]
 fn every_engine_is_listed_once() {

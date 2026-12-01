@@ -619,6 +619,11 @@ pub(crate) fn validate_connection(
         .collect(),
         // What another person's engine needs is its plugin's to say, when it connects.
         Engine::External => Vec::new(),
+        // Without a host it is Google's own Firestore, whose host the core fixes (ADR-095).
+        Engine::Firestore => [("database", file.database.is_none())]
+            .into_iter()
+            .filter_map(|(k, m)| m.then_some(k))
+            .collect(),
     };
     if !missing.is_empty() {
         return Err(ConfigError::new(
@@ -629,6 +634,9 @@ pub(crate) fn validate_connection(
                 missing.join(", ")
             ),
         ));
+    }
+    if file.engine == Engine::Firestore {
+        crate::check_firestore(&file).map_err(|e| ConfigError::new(path, e))?;
     }
     // A LocalDB instance is reached through its pipe on this machine: no network route, no port
     // and no certificate to verify.
@@ -893,6 +901,12 @@ pub(crate) fn validate_connection(
                 return Err(ConfigError::new(
                     path,
                     "Firebird logs in with a user and a password: it has no client certificates",
+                ));
+            }
+            Engine::Firestore => {
+                return Err(ConfigError::new(
+                    path,
+                    "Firestore logs in with a service account key or an access token: it has no client certificates",
                 ));
             }
         }

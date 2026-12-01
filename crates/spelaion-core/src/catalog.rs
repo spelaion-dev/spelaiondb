@@ -337,6 +337,9 @@ pub fn engine_catalog() -> Vec<EngineInfo> {
         supported(Engine::Opensearch, "OpenSearch", NoSql, Network),
         supported(Engine::Solr, "Solr", NoSql, Network),
         supported(Engine::Meilisearch, "Meilisearch", NoSql, Network),
+        // Through spelaiondb-plugin-firestore, its queries read by the core (ADR-056) and its
+        // Google credentials held by the core (ADR-095). Planned until its plugin is pinned.
+        planned("firestore", "Firestore", NoSql, Network, None),
     ]
 }
 

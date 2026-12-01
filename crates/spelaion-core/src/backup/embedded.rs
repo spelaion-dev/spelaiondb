@@ -90,6 +90,7 @@ pub fn embedded_dump_path(
         | Engine::Meilisearch
         | Engine::Databend
         | Engine::Spanner
+        | Engine::Firestore
         | Engine::Hive
         | Engine::Spark
         | Engine::Kyuubi
@@ -224,6 +225,7 @@ pub async fn embedded_dump(
         | Engine::Meilisearch
         | Engine::Databend
         | Engine::Spanner
+        | Engine::Firestore
         | Engine::Hive
         | Engine::Spark
         | Engine::Kyuubi

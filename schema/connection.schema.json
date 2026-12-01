@@ -305,6 +305,11 @@
           "description": "Firebird 3 to 5, served by its plugin over Firebird's wire protocol (SDB-319). Its read\nbarrier is a read-only transaction, read back from `MON$TRANSACTIONS`. A running\nstatement cannot be cancelled yet.",
           "type": "string",
           "const": "firebird"
+        },
+        {
+          "description": "Google Cloud Firestore, served only by its plugin over its REST API (SDB-336). Its\nlanguage is the query builder of Firestore's libraries, read by the core (ADR-056); its\ncredentials are a service account key the core signs with, or an access token (ADR-095).\nA connection with a host is the emulator, without credentials. No read-only mode and no\nagents.",
+          "type": "string",
+          "const": "firestore"
         }
       ]
     },

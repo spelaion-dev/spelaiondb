@@ -34,6 +34,10 @@
 
 # Secrets, repository trust and SSH host keys (ADR-009, ADR-022, ADR-007).
 /crates/spelaion-config/src/secrets.rs          @petilolz @frglez
+# Google credentials: the key the core signs tokens with, where a credential may be sent, and
+# what a Google engine's connection file may say (ADR-095).
+/crates/spelaion-core/src/google.rs             @petilolz @frglez
+/crates/spelaion-config/src/google.rs           @petilolz @frglez
 # The encrypted file personal connections and their passwords move in (ADR-088).
 /crates/spelaion-config/src/connections_file.rs     @petilolz @frglez
 /crates/spelaion-config/src/connection_transfer.rs  @petilolz @frglez

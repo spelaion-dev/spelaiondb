@@ -54,6 +54,7 @@ fn shape(engine: Engine) -> Option<(&'static str, &'static [&'static str])> {
         | Engine::Impala
         | Engine::Databend
         | Engine::Spanner
+        | Engine::Firestore
         | Engine::Elasticsearch
         | Engine::Opensearch
         | Engine::Solr
@@ -93,6 +94,7 @@ pub fn default_user(engine: Engine) -> Option<&'static str> {
         | Engine::Impala
         | Engine::Databend
         | Engine::Spanner
+        | Engine::Firestore
         | Engine::Elasticsearch
         | Engine::Opensearch
         | Engine::Solr

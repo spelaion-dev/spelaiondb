@@ -558,8 +558,12 @@ impl<'a> Resolver<'a> {
                 )?)
             }
         };
+        // Firestore without a host is Google's own, whose host, port and TLS are the core's;
+        // with one it is the emulator, which speaks plain HTTP (ADR-095, points 5 and 6).
+        let google = file.engine == Engine::Firestore && file.host.is_none();
         let host = match text(&file.host)? {
             Some(host) => host,
+            None if google => crate::FIRESTORE_HOST.into(),
             // Through Kubernetes the host only names the server for TLS.
             None if kubernetes.is_some() => "localhost".into(),
             None if file.tunnel.is_some() && !file.engine.is_file() => {
@@ -611,6 +615,12 @@ impl<'a> Resolver<'a> {
             // The engine's own settings the file asks for (ADR-056, SDB-396).
             options: crate::engine_options::of(file),
         };
+        if google {
+            params.port = crate::GOOGLE_PORT;
+            params.tls = TlsMode::VerifyFull;
+        } else if file.engine == Engine::Firestore {
+            params.tls = TlsMode::Disable;
+        }
         // A folder of files is an in-memory DuckDB database that the core fills with a view of
         // each file, and it only reads (SDB-316): whatever the file says, it is read-only.
         let file_folder = file

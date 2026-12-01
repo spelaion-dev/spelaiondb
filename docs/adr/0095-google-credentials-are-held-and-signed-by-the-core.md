@@ -1,6 +1,6 @@
 # ADR-095: Google credentials are secrets the core holds: a service account key is signed with in the core and the plugin only ever gets short-lived tokens, renewed by the core; an emulator gets no credential at all
 
-- **Status:** Accepted (not implemented)
+- **Status:** Accepted (partly implemented: see "Implementation")
 - **Date:** 2026-12-01 (recommended option, under Pablo's standing yes for v0.20)
 - **Builds on:** ADR-009 (secrets by reference, keychain entry names), ADR-041 (engines as
   plugins: a plugin gets only what `connect` says), ADR-042 (protocol versions), ADR-055 (our
@@ -170,6 +170,22 @@ connection test may show it as the identity that connected.
 - **A login through SpelaionDB's own OAuth client** (a browser sign-in, the refresh token kept in
   the keychain under the connection's entry and exchanged by the core) is an item of its own,
   which needs a person to register and verify the client with Google.
+
+## Implementation (2026-12-01, SDB-336)
+- **Done:** protocol 1.5's `renew_password` (`docs/plugin-protocol.md`, the SDK, the host, which
+  adds every renewed password to the secrets it scrubs, and `spelaion-test-plugin`); the
+  configuration's rules of points 5, 6 and 8 (`spelaion-config`'s `google.rs`, and the resolver,
+  which fixes Google's host, port 443 and `verify-full` for a connection without a host and
+  plain HTTP for the emulator); the core's `google.rs` (points 1 to 4 for keys): a key read
+  and its token signed as `connect_driver` runs, a plugin that refuses the first renewal
+  refused, and a task that signs a new token every 50 minutes for as long as the session lives.
+  `compact_service_account_key` is what a form stores; the form comes with the plugin's pin.
+- **Point 4, as built:** a renewal that fails (a plugin's error) is tried again a minute later,
+  and the session keeps its token meanwhile; it is not written to a log, since `connect_driver`
+  has none to write to. **Access tokens are not renewed yet**: resolving a `cmd:`, `env:` or
+  `op://` reference again needs the resolver's secret backend in the session, an item of its
+  own (SDB-556). Until then such a session ends when Google refuses its token, and reconnecting resolves
+  the reference again.
 
 ## Consequences
 - A Firestore connection works with a service account key stored once in the keychain, with
