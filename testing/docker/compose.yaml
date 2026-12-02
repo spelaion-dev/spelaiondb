@@ -47,6 +47,19 @@ services:
   bastion2:
     mem_limit: 64m
     build: ./bastion
+    # Two more listeners shaped like an old server (SDB-562, ADR-097), with no AEAD cipher, so
+    # a MAC must be agreed: 2200 offers only hmac-sha1 and hmac-md5 (reached), 2201 only
+    # hmac-md5 (refused, naming both sides' MACs). Port 22 stays as sshd_config says.
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        ssh-keygen -A
+        && /usr/sbin/sshd -p 2200 -o PidFile=/run/sshd-2200.pid
+        -o Ciphers=aes128-ctr,aes192-ctr,aes256-ctr -o MACs=hmac-sha1,hmac-md5
+        && /usr/sbin/sshd -p 2201 -o PidFile=/run/sshd-2201.pid
+        -o Ciphers=aes128-ctr,aes192-ctr,aes256-ctr -o MACs=hmac-md5
+        && exec /usr/sbin/sshd -D -e
     volumes:
       - ./keys/authorized_keys:/etc/ssh/authorized_keys/spelaion:ro
     networks: [mid, data]
