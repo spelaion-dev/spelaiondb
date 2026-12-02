@@ -10795,7 +10795,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for Harper (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  const harperSchema = page.getByRole("button", { name: "Expand or collapse schema smoke", exact: true });
+  // Scoped to this connection's tree: another engine's step has a `smoke` schema too.
+  const harperNode = page.locator('.node:has(> .connection-row:has-text("Harper (Docker)"))');
+  const harperSchema = harperNode.getByRole("button", { name: "Expand or collapse schema smoke", exact: true });
   if ((await harperSchema.getAttribute("aria-expanded")) !== "true") await harperSchema.click();
   const harperTables = harperSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
   if ((await harperTables.getAttribute("aria-expanded")) !== "true") await harperTables.click();
@@ -10807,6 +10809,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await harperOpened.locator(".statusline", { hasText: /\d+ rows?/ }).waitFor();
   await shot("12ab-harper");
   await harperOp({ operation: "drop_database", database: "smoke" });
+  // Collapsed, so the next steps' explorer is not crowded by Harper's tree.
+  await page.locator('.connection-row:has-text("Harper (Docker)") .twisty').click();
+  await page.locator('.connection-row:has-text("Harper (Docker)") .twisty[aria-expanded="false"]').waitFor();
 
   step("CouchDB: a new connection, requests read by the core, a path refused, a guarded delete, documents and a view opened from the explorer (SDB-333)");
   {
@@ -10884,7 +10889,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for CouchDB (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  const couchdbSchema = page.getByRole("button", { name: "Expand or collapse schema smoke", exact: true });
+  // Scoped to this connection's tree: Harper's step has a `smoke` schema too.
+  const couchdbNode = page.locator('.node:has(> .connection-row:has-text("CouchDB (Docker)"))');
+  const couchdbSchema = couchdbNode.getByRole("button", { name: "Expand or collapse schema smoke", exact: true });
   if ((await couchdbSchema.getAttribute("aria-expanded")) !== "true") await couchdbSchema.click();
   const couchdbCollections = couchdbSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Collections", exact: true });
   if ((await couchdbCollections.getAttribute("aria-expanded")) !== "true") await couchdbCollections.click();
