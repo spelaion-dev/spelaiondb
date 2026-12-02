@@ -280,6 +280,10 @@
   (`plan/clickhouse.rs`, `tests/plans_clickhouse.rs`; no ANALYZE). Its
   tests: `tests/clickhouse.rs` with `SPELAION_TEST_CLICKHOUSE=127.0.0.1:18123` (and
   `SPELAION_TEST_SSH` for the tunnel); `SPELAION_DEV_PLUGIN_CLICKHOUSE` in a development build.
+  The test ClickHouse is plain HTTP, so every test connects with `TlsMode::Disable`, never the
+  default `prefer`: the plugin up to 0.1.3 sometimes waited the whole connect timeout on
+  `prefer`'s TLS greeting there, which was CI's "could not connect … within 15 s" (SDB-465;
+  fixed in the plugin, whose own tests keep `prefer` on a plain port).
 - **Trino and Presto are one plugin** (`spelaion-dev/spelaiondb-plugin-trino`, engines `trino`
   and `presto`: the same HTTP protocol, results polled page by page through `nextUri`, the
   session kept in the client), pinned in `plugins.toml`. One dialect for both
