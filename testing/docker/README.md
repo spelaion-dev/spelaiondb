@@ -15,6 +15,11 @@ host ──127.0.0.1:2221──► bastion1 ──(mid network)──► bastion
   databases' networks, so it reaches `bastion2` and `postgres` by name. Tests:
   `SPELAION_TEST_SOCKS=127.0.0.1:11080 SPELAION_TEST_HTTP_PROXY=127.0.0.1:13128`.
 - `bastion2` and `postgres` only resolve from inside the chain.
+- `bastion2` also listens like an old server (SDB-562, ADR-097), with only AES-CTR ciphers, so a
+  MAC must be agreed: `bastion2:2200` offers only `hmac-sha1` and `hmac-md5`, `bastion2:2201`
+  only `hmac-md5` (`spelaion-ssh`'s `a_server_that_offers_only_sha1_macs_is_reached` and
+  `a_server_with_no_mac_in_common_names_both_sides`). An older `bastion2` lacks them: `… up -d
+  --wait bastion2` recreates it.
 - Postgres is also published on `127.0.0.1:15432`, MySQL on `127.0.0.1:13306`, MariaDB
   on `127.0.0.1:13307`, SQL Server on `127.0.0.1:11433`, ClickHouse (HTTP) on `127.0.0.1:18123`,
   Trino on `127.0.0.1:18080`, Presto on `127.0.0.1:18081` and GizmoSQL (Flight SQL) on

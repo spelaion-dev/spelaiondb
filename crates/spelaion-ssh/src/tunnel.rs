@@ -5,10 +5,10 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use russh::Preferred;
 use russh::client::{self, DisconnectReason, Handle};
 use russh::keys::{Algorithm, PublicKeyOrCertificate};
 use russh::{ChannelMsg, ChannelWriteHalf, Sig};
+use russh::{Preferred, cipher, kex, mac};
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
 use tokio::process::Child;
@@ -528,10 +528,7 @@ impl Tunnel {
                 keepalive_interval: spec.options.keepalive_interval,
                 keepalive_max: usize::try_from(spec.options.keepalive_count).unwrap_or(usize::MAX),
                 nodelay: true,
-                preferred: Preferred {
-                    key: preferred_key_types(&pinned, &Preferred::DEFAULT.key).into(),
-                    ..Preferred::DEFAULT
-                },
+                preferred: preferred(&pinned),
                 ..Default::default()
             })
         };
@@ -1143,6 +1140,65 @@ pub(crate) fn seconds(duration: Duration) -> String {
     }
 }
 
+/// The key exchanges a hop offers (ADR-097): russh's defaults, with the ECDH curves OpenSSH's
+/// client also offers in the place OpenSSH gives them (after Curve25519, before finite-field
+/// Diffie-Hellman). russh has no `sntrup761x25519-sha512`, the one other OpenSSH default. The
+/// last four are not exchanges: they announce extensions (`ext-info-c`) and the strict key
+/// exchange that closes Terrapin (`kex-strict-c-v00@openssh.com`); russh sends only the client's.
+const KEX_ORDER: &[kex::Name] = &[
+    kex::MLKEM768X25519_SHA256,
+    kex::CURVE25519,
+    kex::CURVE25519_PRE_RFC_8731,
+    kex::ECDH_SHA2_NISTP256,
+    kex::ECDH_SHA2_NISTP384,
+    kex::ECDH_SHA2_NISTP521,
+    kex::DH_GEX_SHA256,
+    kex::DH_G18_SHA512,
+    kex::DH_G17_SHA512,
+    kex::DH_G16_SHA512,
+    kex::DH_G15_SHA512,
+    kex::DH_G14_SHA256,
+    kex::EXTENSION_SUPPORT_AS_CLIENT,
+    kex::EXTENSION_SUPPORT_AS_SERVER,
+    kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
+    kex::EXTENSION_OPENSSH_STRICT_KEX_AS_SERVER,
+];
+
+/// The ciphers a hop offers (ADR-097): russh's defaults, with `aes128-gcm@openssh.com`, which
+/// OpenSSH's client offers and russh leaves out, beside the other AES-GCM.
+const CIPHER_ORDER: &[cipher::Name] = &[
+    cipher::CHACHA20_POLY1305,
+    cipher::AES_256_GCM,
+    cipher::AES_128_GCM,
+    cipher::AES_256_CTR,
+    cipher::AES_192_CTR,
+    cipher::AES_128_CTR,
+];
+
+/// The MACs a hop offers (ADR-097): russh's defaults (SHA-2), then HMAC-SHA1, which OpenSSH's
+/// client still offers, so an old server that has nothing newer is reached as `ssh` reaches it.
+/// SHA-1 goes last: a server with any SHA-2 MAC never gets it. russh has no `umac-*`.
+const MAC_ORDER: &[mac::Name] = &[
+    mac::HMAC_SHA512_ETM,
+    mac::HMAC_SHA256_ETM,
+    mac::HMAC_SHA512,
+    mac::HMAC_SHA256,
+    mac::HMAC_SHA1_ETM,
+    mac::HMAC_SHA1,
+];
+
+/// What a hop offers its server (ADR-097): the algorithms above, the host key types `known_hosts`
+/// pins for it first, and russh's compression.
+fn preferred(pinned: &[Algorithm]) -> Preferred {
+    Preferred {
+        kex: KEX_ORDER.into(),
+        key: preferred_key_types(pinned, &Preferred::DEFAULT.key).into(),
+        cipher: CIPHER_ORDER.into(),
+        mac: MAC_ORDER.into(),
+        ..Preferred::DEFAULT
+    }
+}
+
 /// The host key types a hop asks its server for: russh's defaults, with those `known_hosts`
 /// pins for the host first. A server usually has several keys and a file often pins one
 /// (the one `ssh` first negotiated): asked in the default order, the server would present
@@ -1298,6 +1354,141 @@ mod tests {
         // A pinned type russh does not offer is not added.
         let dsa = preferred_key_types(&[Algorithm::Dsa], defaults);
         assert_eq!(dsa, defaults.to_vec());
+    }
+
+    /// OpenSSH 10.0's client defaults (`ssh -G host`), the reference ADR-097 compares with.
+    const OPENSSH_KEX: &[&str] = &[
+        "mlkem768x25519-sha256",
+        "sntrup761x25519-sha512",
+        "sntrup761x25519-sha512@openssh.com",
+        "curve25519-sha256",
+        "curve25519-sha256@libssh.org",
+        "ecdh-sha2-nistp256",
+        "ecdh-sha2-nistp384",
+        "ecdh-sha2-nistp521",
+        "diffie-hellman-group-exchange-sha256",
+        "diffie-hellman-group16-sha512",
+        "diffie-hellman-group18-sha512",
+        "diffie-hellman-group14-sha256",
+    ];
+    const OPENSSH_CIPHERS: &[&str] = &[
+        "chacha20-poly1305@openssh.com",
+        "aes128-gcm@openssh.com",
+        "aes256-gcm@openssh.com",
+        "aes128-ctr",
+        "aes192-ctr",
+        "aes256-ctr",
+    ];
+    const OPENSSH_MACS: &[&str] = &[
+        "umac-64-etm@openssh.com",
+        "umac-128-etm@openssh.com",
+        "hmac-sha2-256-etm@openssh.com",
+        "hmac-sha2-512-etm@openssh.com",
+        "hmac-sha1-etm@openssh.com",
+        "umac-64@openssh.com",
+        "umac-128@openssh.com",
+        "hmac-sha2-256",
+        "hmac-sha2-512",
+        "hmac-sha1",
+    ];
+
+    fn strings<T: AsRef<str>>(names: &[T]) -> Vec<&str> {
+        names.iter().map(AsRef::as_ref).collect()
+    }
+
+    /// Ours keeps every russh default, adds only what OpenSSH's client offers, and russh
+    /// implements every name.
+    fn widens_only_with_openssh<T: AsRef<str>>(ours: &[T], russh: &[T], openssh: &[&str]) {
+        for name in strings(russh) {
+            assert!(
+                strings(ours).contains(&name),
+                "{name}: a russh default left out"
+            );
+        }
+        for name in strings(ours) {
+            assert!(
+                strings(russh).contains(&name) || openssh.contains(&name),
+                "{name}: neither a russh default nor an OpenSSH client default"
+            );
+        }
+        let mut seen = strings(ours);
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), ours.len(), "a name is offered twice");
+    }
+
+    #[test]
+    fn a_hop_offers_what_openssh_offers_and_nothing_older() {
+        let offered = preferred(&[]);
+        let defaults = Preferred::DEFAULT;
+        widens_only_with_openssh(&offered.kex, &defaults.kex, OPENSSH_KEX);
+        widens_only_with_openssh(&offered.cipher, &defaults.cipher, OPENSSH_CIPHERS);
+        widens_only_with_openssh(&offered.mac, &defaults.mac, OPENSSH_MACS);
+        // The extension announcements are names russh sends, not exchanges it runs.
+        let extension =
+            |name: &str| name.starts_with("ext-info-") || name.starts_with("kex-strict-");
+        for name in strings(&offered.kex) {
+            assert!(
+                extension(name) || kex::Name::try_from(name).is_ok(),
+                "{name}: not in russh"
+            );
+        }
+        for name in strings(&offered.cipher) {
+            assert!(cipher::Name::try_from(name).is_ok(), "{name}: not in russh");
+        }
+        for name in strings(&offered.mac) {
+            assert!(mac::Name::try_from(name).is_ok(), "{name}: not in russh");
+        }
+        // The gaps russh's defaults left, closed.
+        for name in [
+            "ecdh-sha2-nistp256",
+            "ecdh-sha2-nistp384",
+            "ecdh-sha2-nistp521",
+        ] {
+            assert!(strings(&offered.kex).contains(&name), "{name}");
+        }
+        assert!(strings(&offered.cipher).contains(&"aes128-gcm@openssh.com"));
+        // The strict key exchange (Terrapin) and extension negotiation stay announced.
+        assert!(strings(&offered.kex).contains(&"kex-strict-c-v00@openssh.com"));
+        assert!(strings(&offered.kex).contains(&"ext-info-c"));
+        // SHA-1 MACs last, after every SHA-2 one.
+        assert_eq!(
+            strings(&offered.mac),
+            [
+                "hmac-sha2-512-etm@openssh.com",
+                "hmac-sha2-256-etm@openssh.com",
+                "hmac-sha2-512",
+                "hmac-sha2-256",
+                "hmac-sha1-etm@openssh.com",
+                "hmac-sha1",
+            ]
+        );
+        // Never by default: what OpenSSH's client no longer offers.
+        let all: Vec<&str> = strings(&offered.kex)
+            .into_iter()
+            .chain(strings(&offered.cipher))
+            .chain(strings(&offered.mac))
+            .collect();
+        for name in all {
+            for old in [
+                "md5",
+                "group1-sha1",
+                "group14-sha1",
+                "exchange-sha1",
+                "3des",
+                "arcfour",
+            ] {
+                assert!(!name.contains(old), "{name} is offered");
+            }
+            assert!(!name.ends_with("-cbc"), "{name} is offered");
+            assert!(!matches!(name, "none" | "clear"), "{name} is offered");
+        }
+        // Host key types and compression are russh's, as before.
+        assert_eq!(offered.key, defaults.key);
+        assert_eq!(
+            strings(&offered.compression),
+            strings(&defaults.compression)
+        );
     }
 
     #[test]

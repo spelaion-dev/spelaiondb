@@ -9,7 +9,13 @@
   SpelaionDB's, where the first that names the host decides. Each hop
   asks its server for the key types pinned for it first (`hostkeys::pinned_algorithms`, as
   OpenSSH does), so a file that pins only an ECDSA or RSA key still verifies the server; the
-  check never changes. A tunnel's `TunnelState` is opening, up, down (with its reason) or
+  check never changes. Its key exchanges, ciphers and MACs are `tunnel.rs`'s `KEX_ORDER`,
+  `CIPHER_ORDER` and `MAC_ORDER` (ADR-097): russh's defaults widened only with what OpenSSH's
+  client offers by default (the ECDH curves, `aes128-gcm@openssh.com`, and HMAC-SHA1 after
+  every SHA-2 MAC), never anything older (MD5, `diffie-hellman-group1-sha1`, CBC, 3DES,
+  arcfour); `a_hop_offers_what_openssh_offers_and_nothing_older` holds that against OpenSSH
+  10.0's list, and testing/docker's `bastion2:2200` and `:2201` are old servers to reach and to
+  refuse. A tunnel's `TunnelState` is opening, up, down (with its reason) or
   closed, changed only through its `open`, `lose` and `close` (the first reason wins; closing
   keeps a lost tunnel's reason); SSH and Kubernetes tunnels share it, and every reader matches
   it exhaustively. A hop or SSM session lost while a later hop opens fails the opening with

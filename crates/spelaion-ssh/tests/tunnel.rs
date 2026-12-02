@@ -590,6 +590,64 @@ async fn auth_failures_say_which_hop_and_what_was_tried() {
     }
 }
 
+/// bastion2's listener on 2200 offers only `hmac-sha1` and `hmac-md5`, as an old server does,
+/// and its listener on 2201 only `hmac-md5` (testing/docker's compose; SDB-562, ADR-097).
+fn through_bastion2_on(host: &str, port: u16, bastion2_port: u16) -> TunnelSpec {
+    let mut spec = two_hops(host, port);
+    spec.hops[1].port = bastion2_port;
+    spec
+}
+
+#[tokio::test]
+async fn a_server_that_offers_only_sha1_macs_is_reached() {
+    let Some((host, port)) = bastion() else {
+        return;
+    };
+    let known = TempKnownHosts::new("sha1-macs");
+    let tunnel = Tunnel::open(
+        &through_bastion2_on(&host, port, 2200),
+        postgres(),
+        &known.known(),
+        TestUi::accepting(),
+    )
+    .await
+    .expect("a hop whose server has only hmac-sha1 and hmac-md5");
+    assert_eq!(*tunnel.state().borrow(), TunnelState::Up);
+    let conn = pg_through(&tunnel).await;
+    assert_eq!(scalar(&*conn, "select 2").await.unwrap(), "2");
+    tunnel.close().await;
+}
+
+#[tokio::test]
+async fn a_server_with_no_mac_in_common_names_both_sides() {
+    let Some((host, port)) = bastion() else {
+        return;
+    };
+    let known = TempKnownHosts::new("md5-macs");
+    match Tunnel::open(
+        &through_bastion2_on(&host, port, 2201),
+        postgres(),
+        &known.known(),
+        TestUi::accepting(),
+    )
+    .await
+    {
+        Err(SshError::Connect {
+            hop: 1, message, ..
+        }) => {
+            // Its MACs and ours, so the person sees what the server would need.
+            assert!(message.contains("Mac"), "{message}");
+            assert!(message.contains("hmac-md5"), "{message}");
+            assert!(message.contains("hmac-sha2-256"), "{message}");
+            assert!(message.contains("hmac-sha1"), "{message}");
+        }
+        other => panic!(
+            "expected no common MAC at hop 2: {:?}",
+            other.map(|_| ()).err()
+        ),
+    }
+}
+
 #[tokio::test]
 async fn unreachable_hops_are_reported() {
     let Some((host, port)) = bastion() else {
