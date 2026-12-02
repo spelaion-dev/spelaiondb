@@ -17,8 +17,8 @@ use spelaion_plugin_protocol::ipc::{BatchDecoder, BatchEncoder, Decoded};
 use spelaion_plugin_protocol::{
     CATALOG_KINDS, CatalogRequest, Connect, ConnectResult, CreateDatabase, ErrorData, Execute,
     Frame, FrameError, Initialize, InitializeResult, InsertRows, InsertRowsResult, Message,
-    Program, RpcError, Run, SessionRequest, StreamCredit, StreamDone, StreamError, StreamId,
-    StreamNotice, VERSION, Version, code, method, read_frame, write_frame,
+    Program, RenewPassword, RpcError, Run, SessionRequest, StreamCredit, StreamDone, StreamError,
+    StreamId, StreamNotice, VERSION, Version, code, method, read_frame, write_frame,
 };
 use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
 use tokio::task::JoinSet;
@@ -749,6 +749,15 @@ async fn on_session(
         }
         method::KEEP_ALIVE => {
             json!({ "state": connection.keep_alive().await.map_err(driver_error)? })
+        }
+        // 1.5 (ADR-095): a core that chose an older version never sends it.
+        method::RENEW_PASSWORD => {
+            let request: RenewPassword = message.params()?;
+            connection
+                .renew_password(Secret::new(request.password))
+                .await
+                .map_err(driver_error)?;
+            json!({})
         }
         method::TRANSACTION_STATE => {
             json!({ "state": connection.transaction_state().await.map_err(driver_error)? })

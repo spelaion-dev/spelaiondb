@@ -62,6 +62,8 @@ pub mod method {
     pub const SERVER_OBJECT_DEFINITION: &str = "server_object_definition";
     // 1.4 (SDB-220).
     pub const DESCRIBE_TABLES: &str = "describe_tables";
+    // 1.5 (ADR-095).
+    pub const RENEW_PASSWORD: &str = "renew_password";
 
     // Notifications from the plugin.
     pub const SESSION_CLOSED: &str = "session.closed";
@@ -391,6 +393,16 @@ pub struct CreateDatabase {
     pub engine: String,
     /// What `connect`'s `database` will be: the file's path.
     pub database: String,
+}
+
+/// `renew_password` (1.5, ADR-095): a new password for an open session, which the plugin uses
+/// for every request it starts from then on. The core renews short-lived credentials with it
+/// (Google's tokens); like `connect`'s, this password is never written anywhere. No `Debug`: it
+/// carries the password.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct RenewPassword {
+    pub session: u64,
+    pub password: String,
 }
 
 /// A request that names only its session.

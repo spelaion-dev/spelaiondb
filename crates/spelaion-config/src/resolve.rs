@@ -26,7 +26,7 @@ use crate::model::{
 use crate::secrets::{SecretBackend, SecretRef};
 use crate::trust::TrustStore;
 use crate::tunnel_draft::TunnelDraft;
-use crate::types::{ConnectionType, ConnectionTypes, Safeguards};
+use crate::types::{ConnectionType, ConnectionTypes, Safeguards, Waivers};
 use crate::vars::{expand, resolve_path};
 
 /// State of a password after resolving.
@@ -42,14 +42,16 @@ pub enum Password {
 }
 
 /// Which other databases of its server a connection opens, each in a session of its own
-/// (ADR-074): only a PostgreSQL connection opens any, and only what its file names. The
-/// connection's own `database` always opens, whatever this says.
+/// (ADR-074, ADR-094): only a PostgreSQL or SQL Server connection opens any, and only what its
+/// file names. The connection's own `database` always opens, whatever this says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OtherDatabases {
     /// Only its own database: every connection whose file names no others, and every engine
-    /// but PostgreSQL.
+    /// but PostgreSQL and SQL Server. A SQL Server connection with no others keeps its tab
+    /// picker's `USE` (ADR-094 point 2).
     None,
-    /// These, as the file's `databases` names them.
+    /// These, as the file's `databases` names them (matched exactly on PostgreSQL, without
+    /// regard to case on SQL Server: `Engine::database_names_ignore_case`).
     Named(Vec<String>),
     /// Every database the server lists (`all_databases`).
     All,
@@ -93,7 +95,8 @@ pub struct ResolvedConnection {
     pub file_folder: Option<PathBuf>,
     /// The databases the explorer and the database picker show (SDB-396); all when `None`.
     pub databases: Option<Vec<String>>,
-    /// The other databases of its server it opens (ADR-074): PostgreSQL only.
+    /// The other databases of its server it opens (ADR-074, ADR-094): PostgreSQL and SQL
+    /// Server only.
     pub other_databases: OtherDatabases,
     /// Where the SSH tunnel's local end listens for this connection.
     pub local_port: LocalPort,
@@ -149,12 +152,37 @@ impl ResolvedConnection {
             .is_some_and(ConnectionType::is_production)
     }
 
-    /// What its type asks for (ADR-029): `guard.rs` and the edit policy apply it.
+    /// What its type asks for (ADR-029), with no waiver taken off: session setup, tasks,
+    /// imports and everything that is not the editor's own run or table edit apply it.
     pub fn safeguards(&self) -> Safeguards {
         self.kind
             .as_ref()
             .map(|kind| kind.safeguards)
             .unwrap_or_default()
+    }
+
+    /// What the editor's run and table edits ask for: [`Resolved::safeguards`] with the
+    /// questions this user waived for themselves taken off (ADR-098), as `config`'s personal
+    /// `connection-types.toml` says now, so a waiver turned on or off applies to connections
+    /// already open. Nothing is waived on a type a team defined when the connection was
+    /// resolved. Never for anything that runs by itself.
+    pub fn editor_safeguards(&self, config: &Config) -> Safeguards {
+        let Some(kind) = &self.kind else {
+            return Safeguards::default();
+        };
+        if !kind.waivable() {
+            return kind.safeguards;
+        }
+        let waivers = config
+            .user_types
+            .file()
+            .and_then(|file| file.types.get(&kind.id))
+            .map(|personal| Waivers {
+                data_changes: personal.waive_confirm_data_changes,
+                execution: personal.waive_confirm_execution,
+            })
+            .unwrap_or_default();
+        kind.safeguards.without(waivers)
     }
 }
 
@@ -555,8 +583,12 @@ impl<'a> Resolver<'a> {
                 )?)
             }
         };
+        // Firestore without a host is Google's own, whose host, port and TLS are the core's;
+        // with one it is the emulator, which speaks plain HTTP (ADR-095, points 5 and 6).
+        let google = file.engine == Engine::Firestore && file.host.is_none();
         let host = match text(&file.host)? {
             Some(host) => host,
+            None if google => crate::FIRESTORE_HOST.into(),
             // Through Kubernetes the host only names the server for TLS.
             None if kubernetes.is_some() => "localhost".into(),
             None if file.tunnel.is_some() && !file.engine.is_file() => {
@@ -608,6 +640,12 @@ impl<'a> Resolver<'a> {
             // The engine's own settings the file asks for (ADR-056, SDB-396).
             options: crate::engine_options::of(file),
         };
+        if google {
+            params.port = crate::GOOGLE_PORT;
+            params.tls = TlsMode::VerifyFull;
+        } else if file.engine == Engine::Firestore {
+            params.tls = TlsMode::Disable;
+        }
         // A folder of files is an in-memory DuckDB database that the core fills with a view of
         // each file, and it only reads (SDB-316): whatever the file says, it is read-only.
         let file_folder = file

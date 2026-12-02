@@ -44,6 +44,10 @@ fn shape(engine: Engine) -> Option<(&'static str, &'static [&'static str])> {
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
+        | Engine::Orientdb
+        | Engine::Couchbase
+        | Engine::Surrealdb
+        | Engine::Harper
         | Engine::Flightsql
         | Engine::Dremio
         | Engine::Gizmosql
@@ -54,7 +58,9 @@ fn shape(engine: Engine) -> Option<(&'static str, &'static [&'static str])> {
         | Engine::Impala
         | Engine::Databend
         | Engine::Spanner
+        | Engine::Firestore
         | Engine::Elasticsearch
+        | Engine::Couchdb
         | Engine::Opensearch
         | Engine::Solr
         | Engine::Meilisearch
@@ -83,6 +89,10 @@ pub fn default_user(engine: Engine) -> Option<&'static str> {
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
+        | Engine::Orientdb
+        | Engine::Couchbase
+        | Engine::Surrealdb
+        | Engine::Harper
         | Engine::Flightsql
         | Engine::Dremio
         | Engine::Gizmosql
@@ -93,7 +103,9 @@ pub fn default_user(engine: Engine) -> Option<&'static str> {
         | Engine::Impala
         | Engine::Databend
         | Engine::Spanner
+        | Engine::Firestore
         | Engine::Elasticsearch
+        | Engine::Couchdb
         | Engine::Opensearch
         | Engine::Solr
         | Engine::Meilisearch

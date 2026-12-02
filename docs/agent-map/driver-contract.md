@@ -43,6 +43,11 @@
   (SQLite's in `tests/sqlite.rs`; every engine's in the core's `tests/er_diagram.rs`), and
   `spelaion-plugin-host`'s `conformance.rs` compares it with `describe_table` (up to 100 tables
   of the first schema that is not a system one) in every plugin's own CI.
+  `renew_password` (ADR-095, protocol 1.5) gives an open session a new password for the
+  requests it starts from then on: the core renews a Google token with it. Its default refuses;
+  the host refuses it for a plugin below 1.5 and adds the new password to the secrets it takes
+  out of that plugin's output. A wrapper that sits between `google.rs`'s `Renewing` and the
+  plugin must pass it on (`Renewing` holds the plugin's connection directly).
   `list_columns` is every
   column of a schema in one catalog query (metadata search, ADR-043), and `execute_bound` runs
   one read with text values bound to `bound_placeholder`'s placeholders (MySQL binds them to

@@ -412,16 +412,22 @@ fn tls_mode(engine: Engine, mode: i64, unmapped: &mut Vec<String>) -> Option<Tls
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
+        | Engine::Orientdb
+        | Engine::Couchbase
+        | Engine::Surrealdb
+        | Engine::Harper
         | Engine::Flightsql
         | Engine::Dremio
         | Engine::Gizmosql
         | Engine::Neo4j
         | Engine::Elasticsearch
+        | Engine::Couchdb
         | Engine::Opensearch
         | Engine::Solr
         | Engine::Meilisearch
         | Engine::Databend
         | Engine::Spanner
+        | Engine::Firestore
         | Engine::Hive
         | Engine::Spark
         | Engine::Kyuubi

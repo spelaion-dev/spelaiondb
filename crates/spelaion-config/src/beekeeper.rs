@@ -829,16 +829,22 @@ fn tls_of(row: &Row, engine: Option<Engine>) -> Option<ImportedTls> {
             | Engine::Libsql
             | Engine::Cassandra
             | Engine::Tdengine
+            | Engine::Orientdb
+            | Engine::Couchbase
+            | Engine::Surrealdb
+            | Engine::Harper
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
             | Engine::Databend
             | Engine::Spanner
+            | Engine::Firestore
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi

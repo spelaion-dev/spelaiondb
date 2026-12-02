@@ -138,6 +138,13 @@ fn cases(dialect: &str) -> Vec<Case> {
             skipped: "db.a",
             first: "db.b.find({x: ';'})",
         }],
+        "firestore" => vec![Case {
+            script: "collection(\"a\")\n// c; d\ndoc('b/x;|y');collection(\"c\")\n  .where(\"n\", \
+                     \">\", 1)\n  .limit(2)\n\ncollectionGroup(\"d\")\n",
+            before: 1,
+            skipped: "collection(\"a\")",
+            first: "doc('b/x;y')",
+        }],
         "redis" => vec![Case {
             script: "SET a 1\r\n\n   GET| a   \n#GET b\nDEL a",
             before: 1,
@@ -150,7 +157,73 @@ fn cases(dialect: &str) -> Vec<Case> {
             skipped: "(n)",
             first: "MATCH (m) RETURN 'a;b'",
         }],
-        "elasticsearch" | "opensearch" | "solr" | "meilisearch" => vec![Case {
+        "orientdb" => vec![
+            // `--` is code in OrientDB SQL: the only comment is `/* */`.
+            Case {
+                script: "select 1;\nselect 'a;|b';\n/* c */\nselect 3;\n\nselect 4",
+                before: 1,
+                skipped: "select 1",
+                first: "select 'a;b'",
+            },
+            // A `;` inside an IF block's braces does not end the statement.
+            Case {
+                script: "select 1;\nif (1 = 1) {\n  select 2;\n  sel|ect 3;\n};\nselect 4",
+                before: 1,
+                skipped: "select 1",
+                first: "if (1 = 1) {\n  select 2;\n  select 3;\n}",
+            },
+        ],
+        "surrealdb" => vec![
+            // `--`, `#` and `//` are comments, and a `;` inside a regular expression is not an
+            // end.
+            Case {
+                script: "select 1;\nselect 'a;|b' = /;/;\n-- c\n# d\nselect 3;\n\nselect 4",
+                before: 1,
+                skipped: "select 1",
+                first: "select 'a;b' = /;/",
+            },
+            // A whole transaction is one statement.
+            Case {
+                script: "select 1;\nbegin;\n  create t:1;\n  cre|ate t:2;\ncommit;\nselect 4",
+                before: 1,
+                skipped: "select 1",
+                first: "begin;\n  create t:1;\n  create t:2;\ncommit",
+            },
+        ],
+        "couchbase" => vec![
+            // A `;` in a `--` comment, a doubled quote and a name in backticks stays where it is.
+            Case {
+                script: "select 1; -- a;\nselect 'it''s;|';\nselect `x;y` from t;\nselect 4",
+                before: 1,
+                skipped: "select 1",
+                first: "-- a;\nselect 'it''s;'",
+            },
+            // `#` is code in SQL++, so the `;` after it ends the statement.
+            Case {
+                script: "select 1 # a;\nselect \"b\\\";\" AS b|;\nselect 3",
+                before: 1,
+                skipped: "select 1 # a",
+                first: "select \"b\\\";\" AS b",
+            },
+        ],
+        "harper" => vec![
+            // A `;` in a `--` comment, a doubled quote, a backtick and a bracket name stays put,
+            // and the comment before a statement is not part of it.
+            Case {
+                script: "select 1; -- a;\nselect 'it''s;|';\nselect `x;y`, [p;q] from t;\nselect 4",
+                before: 1,
+                skipped: "select 1",
+                first: "select 'it''s;'",
+            },
+            // `#` is code in Harper's SQL, so the `;` after it ends the statement.
+            Case {
+                script: "select 1 # a;\nselect \"b\\\";\" AS b|;\nselect 3",
+                before: 1,
+                skipped: "select 1 # a",
+                first: "select \"b\\\";\" AS b",
+            },
+        ],
+        "elasticsearch" | "opensearch" | "solr" | "meilisearch" | "couchdb" => vec![Case {
             script: "# Requests\nGET /one\n\nGET /a/_search\n{\n\"query\": {\"match\": \
                      {\"text\": \"DELETE /x|\"}}\n}\n\nDELETE /b\n",
             before: 1,

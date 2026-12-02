@@ -398,13 +398,17 @@ const CLOUD_TOKENS: CloudToken[] = ["awsRds", "azureAd", "googleCloudSql"];
 const PASSWORDLESS_ENGINES = ["postgres", "mysql", "mariadb"];
 type FormTab = "main" | "ssl" | "ssh" | "kubernetes" | "session" | "options";
 
-/** Which other databases of its server a PostgreSQL connection opens (ADR-074). */
+/** Which other databases of its server a PostgreSQL or SQL Server connection opens (ADR-074,
+ *  ADR-094). */
 type OtherDatabasesChoice = "own" | "named" | "all";
 const OTHER_DATABASES: OtherDatabasesChoice[] = ["own", "named", "all"];
 
-function otherDatabasesLabel(choice: OtherDatabasesChoice, database: string, t: (key: string, options?: Record<string, string>) => string): string {
+function otherDatabasesLabel(choice: OtherDatabasesChoice, database: string, sqlserver: boolean, t: (key: string, options?: Record<string, string>) => string): string {
   switch (choice) {
-    case "own": return database.trim() ? t("fields.otherDatabasesOwn", { database: database.trim() }) : t("fields.otherDatabasesOwnUnnamed");
+    // On SQL Server "its own only" keeps the tab's picker over every database (ADR-094 point 2).
+    case "own":
+      if (sqlserver) return database.trim() ? t("fields.otherDatabasesOwnSqlserver", { database: database.trim() }) : t("fields.otherDatabasesOwnUnnamedSqlserver");
+      return database.trim() ? t("fields.otherDatabasesOwn", { database: database.trim() }) : t("fields.otherDatabasesOwnUnnamed");
     case "named": return t("fields.otherDatabasesNamed");
     case "all": return t("fields.otherDatabasesAll");
     default: { const never: never = choice; return never; }
@@ -526,6 +530,10 @@ function ConnectionForm(props: {
   // SQL Server LocalDB (ADR-068): the instance is named in place of a host and reached through
   // its pipe on this machine, so there is no port, tunnel, Kubernetes or certificate to set.
   const localdb = (props.initial?.engineKind ?? props.engineKind) === "localdb";
+  // Firestore (ADR-095): without a host it is Google's own, whose host, port and TLS the core
+  // fixes and whose credential is a service account key or an access token; with a host it is
+  // the emulator, which takes no credential.
+  const firestore = engine.id === "firestore";
   // A SQLite file may be on a server, opened there through an SSH tunnel (ADR-018).
   const remoteFile = engine.id === "sqlite";
   const tunnelsAllowed = (network && !localdb) || remoteFile;
@@ -579,7 +587,7 @@ function ConnectionForm(props: {
     engineKind: props.engineKind ?? null,
     externalEngine: engine.externalEngine ?? null,
     env: "",
-    host: prefill?.host || (localdb ? `${LOCALDB_PREFIX}${LOCALDB_DEFAULT}` : network ? "localhost" : ""),
+    host: prefill?.host || (localdb ? `${LOCALDB_PREFIX}${LOCALDB_DEFAULT}` : network && !firestore ? "localhost" : ""),
     port: prefill?.port ?? null,
     database: prefill?.database ?? "",
     fileFolder,
@@ -675,11 +683,14 @@ function ConnectionForm(props: {
   const pooler = engine.id === "postgres";
   const transactionPooled = pooler && draft.pooler === "transaction";
   const cleartext = engine.id === "mysql" || engine.id === "mariadb";
-  const choosesDatabases = cleartext || engine.id === "sqlserver";
-  // ADR-074: a PostgreSQL connection opens only its own database, the ones it names, or all
-  // of its server's; never behind a pooler (the core refuses it). Picked here, the choice wins
-  // over what the draft implies, so "these databases" holds while its list is still empty.
-  const opensDatabases = engine.id === "postgres";
+  // MySQL's and MariaDB's list only narrows what is shown; SQL Server's also says what opens.
+  const choosesDatabases = cleartext;
+  // ADR-074, ADR-094: a PostgreSQL or SQL Server connection opens only its own database, the ones
+  // it names, or all of its server's; never behind a pooler (the core refuses it). Picked here,
+  // the choice wins over what the draft implies, so "these databases" holds while its list is
+  // still empty.
+  const sqlserverDatabases = engine.id === "sqlserver";
+  const opensDatabases = engine.id === "postgres" || sqlserverDatabases;
   const [databaseChoice, setDatabaseChoice] = useState<OtherDatabasesChoice | null>(null);
   const otherDatabases: OtherDatabasesChoice = databaseChoice ?? (draft.allDatabases ? "all" : draft.databases.some((name) => name.trim()) ? "named" : "own");
   // A hint only: the core checks when it opens (a certificate checked, or a profile with SSH
@@ -689,6 +700,7 @@ function ConnectionForm(props: {
   // whose writes the core can run (SDB-325).
   const agentsWrite = draft.mcpWrites && draft.mcpExposed && !draft.readOnly && engine.agentWrites;
   const selectedType = pickedType(connectionTypes, draft.env, savedType);
+  const firestoreEmulator = firestore && draft.host.trim() !== "";
   // What the core receives: the form's choices mapped to the configuration format.
   const passwordMode: PasswordMode =
     !network || auth === "none"
@@ -716,6 +728,19 @@ function ConnectionForm(props: {
     kubernetes: tunnelsAllowed && network && useKubernetes ? kubernetes : null,
     // A LocalDB instance has no port and no certificate to verify (the core refuses both).
     ...(localdb ? { port: null, tlsCa: "", tlsMode: draft.tlsMode === "verify-ca" || draft.tlsMode === "verify-full" ? "prefer" : draft.tlsMode } : {}),
+    // Firestore has no user and no TLS of the file's; the emulator takes no credential, and
+    // Google's own has no port (the core refuses each, ADR-095).
+    ...(firestore
+      ? {
+          user: "",
+          tlsMode: "prefer" as TlsModeItem,
+          tlsCa: "",
+          tlsCert: "",
+          tlsKey: "",
+          port: firestoreEmulator ? draft.port : null,
+          passwordMode: firestoreEmulator ? ("none" as PasswordMode) : passwordMode === "none" ? ("prompt" as PasswordMode) : passwordMode,
+        }
+      : {}),
     // ADR-056: nothing of what such an engine has not got yet is saved (the form hides it, but
     // a connection whose engine was changed may still carry it).
     ...(engine.sql
@@ -733,7 +758,7 @@ function ConnectionForm(props: {
       ? { readOnly: false, sessionSetup: "", ignoreSetupErrors: false, defaultSchema: "", isolation: null }
       : {}),
   };
-  const typedPassword = auth === "password" ? password : "";
+  const typedPassword = auth === "password" && !firestoreEmulator ? password : "";
   const busy = saving || test.running;
 
   // A TLS mode that does not check the server, on a host that is not this machine (SDB-395):
@@ -912,6 +937,8 @@ function ConnectionForm(props: {
   // An engine whose language is not SQL runs no session setup (ADR-056).
   const tabs: FormTab[] = (network && localdb
     ? ["main", "session", "options"] as FormTab[]
+    : network && firestore
+    ? ["main", "ssh", "session", "options"] as FormTab[]
     : network
     ? ["main", "ssl", "ssh", "kubernetes", "session", "options"] as FormTab[]
     : remoteFile
@@ -1003,9 +1030,15 @@ function ConnectionForm(props: {
                   </>
                 ) : (
                 <div className="form-pair">
-                  <Field label={t("fields.host")} className="grow">
-                    <input type="text" value={draft.host} onChange={(e) => update({ host: e.target.value })} />
+                  <Field label={firestore ? t("fields.firestoreHost") : t("fields.host")} className="grow">
+                    <input
+                      type="text"
+                      value={draft.host}
+                      placeholder={firestore ? t("fields.firestoreHostPlaceholder") : ""}
+                      onChange={(e) => update({ host: e.target.value })}
+                    />
                   </Field>
+                  {(!firestore || firestoreEmulator) && (
                   <Field label={t("fields.port")} className="port">
                     <input
                       type="number"
@@ -1016,18 +1049,35 @@ function ConnectionForm(props: {
                       onChange={(e) => update({ port: e.target.value ? Number(e.target.value) : null })}
                     />
                   </Field>
+                  )}
                 </div>
                 )}
-                {!localdb && tlsNote(tlsWarning)}
+                {firestore && <p className="muted small">{firestoreEmulator ? t("fields.firestoreEmulatorHint") : t("fields.firestoreGoogleHint")}</p>}
+                {!localdb && !firestore && tlsNote(tlsWarning)}
                 {/* A libSQL server serves one database per address (ADR-058). */}
                 {engine.id !== "libsql" && (
                   <Field label={engine.id === "oracle" ? t("fields.serviceName") : t("fields.database")}>
-                    <input type="text" value={draft.database} placeholder={engine.id === "oracle" ? "FREEPDB1" : ""} onChange={(e) => update({ database: e.target.value })} />
+                    <input
+                      type="text"
+                      value={draft.database}
+                      placeholder={engine.id === "oracle" ? "FREEPDB1" : firestore ? "projects/my-project/databases/(default)" : engine.id === "surrealdb" ? "main/main" : ""}
+                      onChange={(e) => update({ database: e.target.value })}
+                    />
                   </Field>
                 )}
                 {useKubernetes && <p className="muted small">{t("kubernetes.mainHint")}</p>}
                 {/* The core refuses GizmoSQL's SQLite backend as it connects (SDB-473). */}
                 {engine.id === "gizmosql" && <p className="muted small">{t("fields.gizmosqlBackendHint")}</p>}
+                {/* One statement per HTTP request: the core refuses a transaction on its own (SDB-346). */}
+                {engine.id === "orientdb" && <p className="muted small">{t("fields.orientdbHint")}</p>}
+                {/* Listing every database needs a server administrator in CouchDB 3 (SDB-333). */}
+                {engine.id === "couchdb" && <p className="muted small">{t("fields.couchdbHint")}</p>}
+                {/* An optional bucket, one statement per request, no transactions (SDB-332). */}
+                {engine.id === "couchbase" && <p className="muted small">{t("fields.couchbaseHint")}</p>}
+                {/* A namespace and a database; one statement or one whole transaction per request (SDB-334). */}
+                {engine.id === "surrealdb" && <p className="muted small">{t("fields.surrealdbHint")}</p>}
+                {/* An optional database, one statement per request, no cancel (SDB-335). */}
+                {engine.id === "harper" && <p className="muted small">{t("fields.harperHint")}</p>}
                 {pooler && (
                   <>
                     <Field label={t("fields.pooler")}>
@@ -1048,11 +1098,15 @@ function ConnectionForm(props: {
               </fieldset>
               <fieldset>
                 <legend>{t("sections.authentication")}</legend>
+                {firestoreEmulator ? (
+                  <p className="muted small">{t("fields.firestoreEmulatorAuth")}</p>
+                ) : (
+                <>
                 <Field label={t("fields.authentication")}>
                   <select aria-label={t("fields.authentication")} value={auth} onChange={(e) => { setAuth(e.target.value as AuthMethod); changed(); }}>
                     <option value="password">{t("auth.password")}</option>
                     <option value="env">{t("auth.env")}</option>
-                    <option value="none">{t("auth.none")}</option>
+                    {!firestore && <option value="none">{t("auth.none")}</option>}
                     {passwordless && <option value="token">{t("auth.token")}</option>}
                     {initial?.passwordMode === "other" && <option value="other">{t("auth.other")}</option>}
                   </select>
@@ -1071,15 +1125,17 @@ function ConnectionForm(props: {
                     <p className="muted small">{t(`cloudToken.${cloudToken}Hint`)}</p>
                   </>
                 )}
+                {!firestore && (
                 <Field label={t("fields.user")}>
                   <input type="text" value={draft.user} autoComplete="off" onChange={(e) => update({ user: e.target.value })} />
                 </Field>
+                )}
                 {localdb && <p className="muted small">{t("fields.localdbWindowsAccount")}</p>}
                 {/* The core's rule: a SQL login's password crosses LocalDB's pipe without TLS (ADR-068). */}
                 {localdb && tlsNote(tlsWarning)}
                 {auth === "password" && (
                   <>
-                    <Field label={t("fields.password")}>
+                    <Field label={firestore ? t("fields.firestoreCredential") : t("fields.password")}>
                       <input
                         type="password"
                         value={password}
@@ -1100,6 +1156,7 @@ function ConnectionForm(props: {
                       {t("fields.savePassword")}
                     </label>
                     <p className="muted small">{keychain === false ? t("auth.noKeychainHint") : savePassword ? t("auth.savedHint") : t("auth.askHint")}</p>
+                    {firestore && <p className="muted small">{t("fields.firestoreCredentialHint")}</p>}
                   </>
                 )}
                 {auth === "other" && (
@@ -1135,6 +1192,8 @@ function ConnectionForm(props: {
                     )}
                   </>
                 )}
+                </>
+                )}
               </fieldset>
               {opensDatabases && (
                 <fieldset>
@@ -1153,7 +1212,7 @@ function ConnectionForm(props: {
                             update({ allDatabases: choice === "all" });
                           }}
                         />
-                        {otherDatabasesLabel(choice, draft.database, t)}
+                        {otherDatabasesLabel(choice, draft.database, sqlserverDatabases, t)}
                       </label>
                     ))}
                   </div>
@@ -1170,7 +1229,7 @@ function ConnectionForm(props: {
                       />
                     </Field>
                   )}
-                  <p className="muted small">{t(draft.pooler !== null ? "fields.otherDatabasesPooler" : "fields.otherDatabasesHint")}</p>
+                  <p className="muted small">{t(draft.pooler !== null ? "fields.otherDatabasesPooler" : sqlserverDatabases ? "fields.otherDatabasesHintSqlserver" : "fields.otherDatabasesHint")}</p>
                 </fieldset>
               )}
               {choosesDatabases && (

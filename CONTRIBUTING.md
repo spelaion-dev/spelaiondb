@@ -45,7 +45,7 @@ docker compose -f testing/docker/compose.yaml up -d --build --wait
 SPELAION_TEST_PG=127.0.0.1:15432 SPELAION_TEST_MYSQL=127.0.0.1:13306 SPELAION_TEST_MARIADB=127.0.0.1:13307 SPELAION_TEST_MSSQL=127.0.0.1:11433 SPELAION_TEST_CLICKHOUSE=127.0.0.1:18123 SPELAION_TEST_ORACLE=127.0.0.1:11521 SPELAION_TEST_LIBSQL=127.0.0.1:18095 SPELAION_TEST_NEO4J=127.0.0.1:17474 SPELAION_TEST_DATABEND=127.0.0.1:18320 SPELAION_TEST_SPANNER=127.0.0.1:19021 SPELAION_TEST_GIZMOSQL=127.0.0.1:31337 SPELAION_TEST_GIZMOSQL_SQLITE=127.0.0.1:31338 SPELAION_TEST_SSH=127.0.0.1:2221 SPELAION_TEST_MONGO=127.0.0.1:27017 SPELAION_TEST_REDIS=127.0.0.1:16379 SPELAION_TEST_CASSANDRA=127.0.0.1:19142 SPELAION_TEST_TDENGINE=127.0.0.1:16141 SPELAION_TEST_FIREBIRD=127.0.0.1:13150 cargo test --workspace
 ```
 
-Hive, Trino, Presto and InfluxDB run in a separate phase to leave memory for the compiler. After the
+Hive, Trino, Presto, InfluxDB, OrientDB and Couchbase run in a separate phase to leave memory for the compiler. After the
 default workspace tests, follow the isolated warehouse phase in
 [the test environment](testing/docker/README.md#ci-memory-budget); the workspace pass alone
 does not test these engines.
@@ -125,7 +125,9 @@ Both drive the release build in `target/release` with `examples/demo` and a temp
 folder, so they never touch your configuration, AI clients, kubeconfig or keychain. Both need
 `python examples/demo/make-shop-db.py` run once (the Windows one runs it again at the start of
 every run, since the run changes that database) and the Docker services up
-(`docker compose -f testing/docker/compose.yaml up -d --wait`).
+(`docker compose -f testing/docker/compose.yaml up -d --wait`). The Windows test's Firestore,
+CouchDB and SurrealDB steps also need their servers, which are started by name
+(`… up -d --wait firestore couchdb surrealdb`).
 
 - **Windows**: `node e2e/smoke.mjs` (from `apps/desktop`). The whole test: Playwright over
   WebView2's debugging port. It stays out of your way, so you can keep using the computer: the

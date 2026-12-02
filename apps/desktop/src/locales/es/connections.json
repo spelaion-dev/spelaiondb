@@ -10,7 +10,9 @@
   "comingSoon": "Próximamente",
   "comingSoonHint": "{{engine}} todavía no está soportado",
   "limitations": {
-    "firebird": "Todavía no se puede cancelar una consulta en curso"
+    "firebird": "Todavía no se puede cancelar una consulta en curso",
+    "orientdb": "No se puede cancelar una consulta en curso",
+    "surrealdb": "No se puede cancelar una consulta en curso"
   },
   "needsPlugin": "Plugin no instalado",
   "pluginDownloading": "Descargando el plugin…",
@@ -82,9 +84,21 @@
     },
     "serviceName": "Nombre del servicio",
     "jdbcHint": "Se abre con el puente JDBC de SpelaionDB, que necesita Java 17 o posterior en este equipo. Entra como el administrador del fichero, sin contraseña; un fichero con otro usuario o con contraseña aún no se abre. No se ejecuta nada que defina el fichero, y se rechazan las funciones de ficheros y de red de H2 (CSVREAD, FILE_READ…).",
+    "orientdbHint": "Una base de datos por conexión, leída por su puerto HTTP (2480). Cada sentencia se envía por separado, así que BEGIN, COMMIT y ROLLBACK se rechazan; un bloque de script (IF, WHILE, FOREACH) se ejecuta entero, en una sola petición. Gremlin no está soportado.",
+    "couchdbHint": "Se llega por su API HTTP (5984), entrando con el usuario y la contraseña. Solo un administrador del servidor puede listar todas las bases de datos: cualquier otro usuario escribe aquí la suya. Las peticiones se escriben como un método, una ruta y un cuerpo JSON opcional (POST /mibd/_find).",
+    "couchbaseHint": "Una sentencia por petición al Query Service del cluster (puerto 8093, 18093 con TLS), así que BEGIN WORK, COMMIT y ROLLBACK se rechazan. La base de datos es opcional: un bucket hace que el explorador muestre solo ese bucket; las sentencias nombran su keyspace como bucket.scope.collection. Una colección sin índice ve una escritura un momento después.",
+    "surrealdbHint": "Se escribe namespace/base de datos (main/main en un servidor nuevo); el selector de base de datos de la pestaña pasa a otra base de datos de los namespaces, y USE se rechaza. Cada sentencia se envía por separado, así que LET dura una sentencia; una transacción entera, de BEGIN a COMMIT, se ejecuta en una sola petición. Entran usuarios root, de namespace y de base de datos; los usuarios de registro y las consultas en vivo no están soportados.",
+    "harperHint": "Se llega por su API de operaciones (puerto 9925), entrando con un usuario de Harper. Una sentencia por petición, y una consulta en marcha no se puede cancelar. La base de datos es opcional: hace que el explorador muestre solo esa base de datos; las sentencias nombran cada tabla como base_de_datos.tabla. Las tablas se crean en el Studio de Harper o con su API de operaciones: su SQL no tiene CREATE.",
     "gizmosqlBackendHint": "Solo su backend DuckDB: SpelaionDB rechaza el backend SQLite de GizmoSQL al conectar, porque ese backend ejecuta cada sentencia dos veces.",
     "localdbInstance": "Instancia de LocalDB",
     "localdbHint": "Se llega por su canalización en este equipo (solo Windows). SpelaionDB inicia la instancia con SqlLocalDB si no está en marcha.",
+    "firestoreHost": "Dirección del emulador",
+    "firestoreHostPlaceholder": "Vacía para el Firestore de Google",
+    "firestoreGoogleHint": "Sin dirección, SpelaionDB se conecta al Firestore de Google (firestore.googleapis.com, con TLS verificado) y no envía su credencial a ningún otro sitio. Para usar el emulador, escribe su dirección.",
+    "firestoreEmulatorHint": "El emulador, por HTTP sin cifrar: no lleva credencial, así que no se envía ninguna.",
+    "firestoreEmulatorAuth": "El emulador de Firestore no lleva credencial: no se pide ni se envía nada.",
+    "firestoreCredential": "Clave de cuenta de servicio o token de acceso",
+    "firestoreCredentialHint": "Pega la clave de cuenta de servicio entera (su JSON) o un token de acceso. SpelaionDB guarda la clave en el llavero y firma con ella tokens de una hora, así que el plugin nunca ve la clave. Para usar tu propia cuenta de Google, pon en el fichero de la conexión otra referencia con gcloud auth print-access-token.",
     "localdbWindowsAccount": "Sin usuario, LocalDB te conecta con tu cuenta de Windows.",
     "noBarrierSafety": "El modo solo lectura y los agentes aún no están disponibles para este motor: SpelaionDB todavía no tiene una salvaguarda para ellos en él. El aviso de seguridad sigue preguntando antes de las sentencias de riesgo.",
     "standardReading": "Su SQL se lee como SQL estándar, porque SpelaionDB no tiene un dialecto propio para este motor: las sentencias terminan en ;, las cadenas van entre '…' y los nombres entre \"…\". Su servidor puede leer algunos textos de otra forma; la guía dice dónde.",
@@ -177,7 +191,10 @@
     "otherDatabasesAll": "Todas las bases de datos del servidor",
     "otherDatabasesPlaceholder": "facturacion",
     "otherDatabasesHint": "Cada base de datos se abre en una sesión propia, con los ajustes de esta conexión: modo de solo lectura, tipo, enmascarado y ruta. Los agentes solo llegan a la base de datos propia de la conexión. Una base de datos que necesite otros ajustes necesita su propia conexión.",
-    "otherDatabasesPooler": "Una conexión a través de un pooler solo abre su propia base de datos: el pooler enruta según su propia lista de nombres."
+    "otherDatabasesPooler": "Una conexión a través de un pooler solo abre su propia base de datos: el pooler enruta según su propia lista de nombres.",
+    "otherDatabasesOwnSqlserver": "Solo {{database}} (una pestaña aún puede cambiar de base de datos con USE)",
+    "otherDatabasesOwnUnnamedSqlserver": "Solo su propia base de datos (una pestaña aún puede cambiar de base de datos con USE)",
+    "otherDatabasesHintSqlserver": "Con una lista, o con todas, el explorador muestra cada base de datos y una pestaña abre una sesión en la que elige, con los ajustes de esta conexión: modo de solo lectura, tipo, enmascarado y ruta. Los nombres no distinguen mayúsculas. Los agentes solo llegan a la base de datos propia de la conexión, y una sentencia aún puede nombrar otra base de datos, como permita el servidor. Una base de datos que necesite otros ajustes necesita su propia conexión."
   },
   "tls": {
     "disable": "Desactivado",

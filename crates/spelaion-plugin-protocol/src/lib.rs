@@ -12,13 +12,13 @@ mod message;
 pub use frame::{Frame, FrameError, MAX_FRAME, read_frame, write_frame};
 pub use message::{
     CatalogRequest, Connect, ConnectResult, CreateDatabase, ErrorData, Execute, Initialize,
-    InitializeResult, InsertRows, InsertRowsResult, Message, PlanRun, Program, RpcError, Run,
-    SessionRequest, StreamCredit, StreamDone, StreamError, StreamId, StreamNotice, Version, code,
-    method,
+    InitializeResult, InsertRows, InsertRowsResult, Message, PlanRun, Program, RenewPassword,
+    RpcError, Run, SessionRequest, StreamCredit, StreamDone, StreamError, StreamId, StreamNotice,
+    Version, code, method,
 };
 
 /// The version this build of the protocol speaks.
-pub const VERSION: Version = Version { major: 1, minor: 4 };
+pub const VERSION: Version = Version { major: 1, minor: 5 };
 
 /// The version that added requests (`Run::Request`) and connection options (ADR-056).
 pub const REQUESTS: Version = Version { major: 1, minor: 1 };
@@ -40,6 +40,11 @@ pub const BYTES: Version = Version { major: 1, minor: 3 };
 /// 1.4 is SpelaionDB 0.17's version: whatever else 0.17 adds to the protocol joins it, with a
 /// constant of its own, rather than another version.
 pub const BATCHED_TABLES: Version = Version { major: 1, minor: 4 };
+
+/// The version that added `renew_password`: a new password for an open session, with which the
+/// core renews short-lived credentials (ADR-095). 1.5 is SpelaionDB 0.20's version: whatever else
+/// 0.20 adds to the protocol joins it, with a constant of its own.
+pub const RENEWED_PASSWORDS: Version = Version { major: 1, minor: 5 };
 
 /// How many record batches a plugin may have sent on a stream without credit given back, when
 /// it has no reason to choose otherwise.

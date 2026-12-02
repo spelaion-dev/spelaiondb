@@ -1893,4 +1893,106 @@ mod tests {
         }
         assert!(tried >= 20, "{tried}");
     }
+
+    /// SDB-561: MySQL's and MariaDB's SHOW statements only read, so a connection whose type
+    /// confirms data changes asks nothing for them, and still asks for a real write.
+    #[test]
+    fn show_statements_ask_nothing_where_data_changes_are_confirmed() {
+        let shows = [
+            "show full processlist",
+            "SHOW PROCESSLIST",
+            "show index from t",
+            "show keys from t from d",
+            "show table status like 'x'",
+            "show grants",
+            "show grants for 'u'@'%'",
+            "show warnings limit 5",
+            "show errors",
+            "show count(*) warnings",
+            "show engine innodb status",
+            "show engines",
+            "show create table t",
+            "show create procedure p",
+            "show create database d",
+            "show create schema if not exists `d`",
+            "show create sequence d.s",
+            "show create package body p",
+            "show open tables",
+            "show binary log status",
+            "show replica status",
+            "show profiles",
+            "show explain for 1",
+        ];
+        for engine in ["mysql", "mariadb"] {
+            let dialect = spelaion_dialect::for_engine(engine).expect("a dialect");
+            for sql in shows {
+                assert_eq!(
+                    script_risks(dialect.as_ref(), sql, &PRODUCTION),
+                    [],
+                    "{engine}: {sql}"
+                );
+            }
+            let script =
+                "show full processlist;\ninsert into t values (1);\nshow create database d";
+            assert_eq!(
+                script_risks(dialect.as_ref(), script, &PRODUCTION)
+                    .into_iter()
+                    .map(|r| (r.index, r.risk))
+                    .collect::<Vec<_>>(),
+                [(1, Risk::DataChange)],
+                "{engine}"
+            );
+            // Still a question: what neither sqlparser nor the narrow reader reads (a comment
+            // included), and SHOW CREATE USER, which prints a password hash and is left for a
+            // decision.
+            for sql in [
+                "show create user u",
+                "show create database d /* why */",
+                "show create database d e",
+            ] {
+                assert_eq!(
+                    script_risks(dialect.as_ref(), sql, &PRODUCTION)
+                        .into_iter()
+                        .map(|r| r.risk)
+                        .collect::<Vec<_>>(),
+                    [Risk::DataChange],
+                    "{engine}: {sql}"
+                );
+            }
+        }
+    }
+
+    /// ADR-098: a user's waivers turn off the type's data change and execution questions in
+    /// the editor, never the destructive ones.
+    #[test]
+    fn waived_questions_go_and_destructive_ones_stay() {
+        let waived = PRODUCTION.without(spelaion_config::Waivers {
+            data_changes: true,
+            execution: true,
+        });
+        let every_run = EVERY_RUN.without(spelaion_config::Waivers {
+            data_changes: false,
+            execution: true,
+        });
+        let script = "insert into t values (1);
+            update t set x = 1 where id = 1;
+            delete from t;
+            update t set x = 1;
+            drop table t;
+            select 1";
+        let destructive = [(2, Risk::DeleteAll), (3, Risk::UpdateAll), (4, Risk::Drop)];
+        assert_eq!(risks_with(script, &waived), destructive);
+        assert_eq!(risks_with(script, &every_run), destructive);
+        // Without the waiver, the type asks as before.
+        assert_eq!(
+            risks_with(script, &PRODUCTION),
+            [
+                (0, Risk::DataChange),
+                (1, Risk::DataChange),
+                (2, Risk::DeleteAll),
+                (3, Risk::UpdateAll),
+                (4, Risk::Drop)
+            ]
+        );
+    }
 }

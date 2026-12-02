@@ -41,10 +41,13 @@ policy](https://www.apache.org/foundation/marks).
 | `apachespark.svg` | Spark SQL | simple-icons@16.36.0 `icons/apachespark.svg` | Apache-2.0 (as Simple Icons lists it) |
 | `scylladb.svg` | ScyllaDB | simple-icons@16.36.0 `icons/scylladb.svg` | CC0-1.0 |
 | `neo4j.svg` | Neo4j | simple-icons@16.36.0 `icons/neo4j.svg` | CC0-1.0 |
+| `couchbase.svg` | Couchbase | simple-icons@16.36.0 `icons/couchbase.svg` | CC0-1.0 |
+| `surrealdb.svg` | SurrealDB | simple-icons@16.36.0 `icons/surrealdb.svg` | CC0-1.0 |
 | `elasticsearch.svg` | Elasticsearch | simple-icons@16.36.0 `icons/elasticsearch.svg` | CC0-1.0 |
 | `opensearch.svg` | OpenSearch | simple-icons@16.36.0 `icons/opensearch.svg` | CC0-1.0 |
 | `apachesolr.svg` | Solr | simple-icons@16.36.0 `icons/apachesolr.svg` | Apache-2.0 (as Simple Icons lists it) |
 | `meilisearch.svg` | Meilisearch | simple-icons@16.36.0 `icons/meilisearch.svg` | CC0-1.0 |
+| `apachecouchdb.svg` | CouchDB | simple-icons@16.36.0 `icons/apachecouchdb.svg` | Apache-2.0 (as Simple Icons lists it) |
 
 The marks of the files above that are one colour are drawn in the interface's text colour in
 the dark theme (`.engine-icon` in `styles.css`); the Devicon originals of SQL Server and
@@ -53,7 +56,7 @@ Oracle keep their colours.
 ## Engines without a mark
 
 Simple Icons 16.36.0 and Devicon 2.18.0 have none for Databend, Dremio, GizmoSQL, Apache
-Kyuubi, Apache Impala and TDengine: they show the interface's own database icon (Lucide's
+Kyuubi, Apache Impala, TDengine, OrientDB and Harper: they show the interface's own database icon (Lucide's
 shape, `components/Icons.tsx`), never a made-up logo. OceanBase and Valkey have none either and
 show the mark of the engine whose protocol they speak (MySQL, Redis). The CSV / Parquet folder
 is not a server and shows a folder. When one of these marks reaches either project, add the

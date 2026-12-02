@@ -372,12 +372,44 @@ pub enum Engine {
     /// barrier is a read-only transaction, read back from `MON$TRANSACTIONS`. A running
     /// statement cannot be cancelled yet.
     Firebird,
+    /// Google Cloud Firestore, served only by its plugin over its REST API (SDB-336). Its
+    /// language is the query builder of Firestore's libraries, read by the core (ADR-056); its
+    /// credentials are a service account key the core signs with, or an access token (ADR-095).
+    /// A connection with a host is the emulator, without credentials. No read-only mode and no
+    /// agents.
+    Firestore,
+    /// OrientDB 3.2, a multi-model (document and graph) database served only by its plugin over
+    /// the server's HTTP API, one database per connection. Its SQL is shaped like SQL but its
+    /// own: sent as text, one statement per request, read by the core's own lists (ADR-056).
+    /// No read-only mode and no agents.
+    Orientdb,
+    /// Apache CouchDB 3, a document database served only by its plugin over its HTTP API. Its
+    /// language is the core's HTTP requests (a method, a plain path, a JSON body), the same the
+    /// search engines use; the explorer shows its databases as schemas. No read-only mode and
+    /// no agents.
+    Couchdb,
+    /// SurrealDB 4, a multi-model database served only by its plugin over the server's HTTP API.
+    /// A connection's database is a namespace and a database, `namespace/database`, which the
+    /// tab's picker changes. SurrealQL is shaped like SQL but its own: sent as text, one
+    /// statement (or one whole transaction) per request, read by the core's own lists
+    /// (ADR-056). No read-only mode and no agents.
+    Surrealdb,
+    /// Couchbase Server 7.6 and later, served only by its plugin over the cluster's Query
+    /// Service. Its SQL++ (N1QL) is shaped like SQL but its own: sent as text, one statement
+    /// per request, read by the core's own lists (ADR-056). `database`, when set, is the one
+    /// bucket the explorer shows. No read-only mode and no agents.
+    Couchbase,
+    /// Harper 5 (formerly HarperDB), served only by its plugin over its operations API. Its SQL
+    /// subset is shaped like SQL but read by AlaSQL, not standard SQL: sent as text, one
+    /// statement per request, read by the core's own lists (ADR-056, ADR-096). `database`, when
+    /// set, is the one database the explorer shows. No read-only mode and no agents.
+    Harper,
 }
 
 impl Engine {
     /// Every engine, in declaration order. `tests/engine_names.rs` checks it against a match
     /// with no `_`, so a new engine fails there until it is listed here.
-    pub const ALL: [Engine; 33] = [
+    pub const ALL: [Engine; 39] = [
         Engine::Postgres,
         Engine::Sqlite,
         Engine::Mysql,
@@ -411,6 +443,12 @@ impl Engine {
         Engine::Hsqldb,
         Engine::External,
         Engine::Firebird,
+        Engine::Firestore,
+        Engine::Orientdb,
+        Engine::Couchdb,
+        Engine::Surrealdb,
+        Engine::Couchbase,
+        Engine::Harper,
     ];
 
     /// The engine a connection file names (`as_str`'s text). Read through the same names the
@@ -457,6 +495,12 @@ impl Engine {
             Engine::Hsqldb => "hsqldb",
             Engine::External => "external",
             Engine::Firebird => "firebird",
+            Engine::Firestore => "firestore",
+            Engine::Orientdb => "orientdb",
+            Engine::Couchdb => "couchdb",
+            Engine::Surrealdb => "surrealdb",
+            Engine::Couchbase => "couchbase",
+            Engine::Harper => "harper",
         }
     }
 
@@ -496,6 +540,12 @@ impl Engine {
             Engine::Hsqldb => "HSQLDB",
             Engine::External => "External engine (not part of SpelaionDB)",
             Engine::Firebird => "Firebird",
+            Engine::Firestore => "Firestore",
+            Engine::Orientdb => "OrientDB",
+            Engine::Couchdb => "CouchDB",
+            Engine::Surrealdb => "SurrealDB",
+            Engine::Couchbase => "Couchbase",
+            Engine::Harper => "Harper",
         }
     }
 
@@ -531,27 +581,28 @@ impl Engine {
             | Engine::Redis
             | Engine::Cassandra
             | Engine::Tdengine
+            | Engine::Orientdb
+            | Engine::Couchbase
+            | Engine::Surrealdb
+            | Engine::Harper
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
-            | Engine::Meilisearch => false,
+            | Engine::Meilisearch
+            | Engine::Firestore => false,
         }
     }
 
     /// Whether a connection of the engine may open other databases of its server, each in a
-    /// session of its own (PostgreSQL, ADR-074): what its `databases` and `all_databases`
-    /// name. A session of it never changes database.
+    /// session of its own (PostgreSQL, ADR-074; SQL Server, ADR-094): what its `databases` and
+    /// `all_databases` name. A session the core opens on one never moves to another.
     pub fn opens_other_databases(self) -> bool {
-        self == Engine::Postgres
-    }
-
-    /// Whether a tab of the engine chooses its database from the server's list (MySQL,
-    /// MariaDB, SQL Server): what a connection's `databases` narrows (SDB-396).
-    pub fn chooses_databases(self) -> bool {
         match self {
-            Engine::Mysql | Engine::Mariadb | Engine::Sqlserver => true,
-            Engine::Postgres
+            Engine::Postgres | Engine::Sqlserver => true,
+            Engine::Mysql
+            | Engine::Mariadb
             | Engine::Sqlite
             | Engine::Duckdb
             | Engine::Mongodb
@@ -573,7 +624,72 @@ impl Engine {
             | Engine::Impala
             | Engine::Databend
             | Engine::Spanner
+            | Engine::Firestore
+            | Engine::Orientdb
+            | Engine::Couchbase
+            | Engine::Surrealdb
+            | Engine::Harper
             | Engine::Elasticsearch
+            | Engine::Couchdb
+            | Engine::Opensearch
+            | Engine::Solr
+            | Engine::Meilisearch
+            | Engine::H2
+            | Engine::Hsqldb
+            | Engine::External
+            | Engine::Firebird => false,
+        }
+    }
+
+    /// Whether `databases` only widens what a connection of the engine reaches (PostgreSQL):
+    /// without it the connection is its own database alone. On SQL Server it also narrows the
+    /// tab's picker, which without it lists every database (ADR-094 point 2), so a copy or a
+    /// paste keeps it there.
+    pub fn databases_only_widen(self) -> bool {
+        self.opens_other_databases() && !self.chooses_databases()
+    }
+
+    /// Whether the engine's database names are matched without regard to case where a file
+    /// names them (SDB-396, ADR-094 point 2): SQL Server's, MySQL's and MariaDB's. PostgreSQL's
+    /// are case-sensitive (ADR-074), and so are SurrealDB's namespaces and databases.
+    pub fn database_names_ignore_case(self) -> bool {
+        self.chooses_databases() && self != Engine::Surrealdb
+    }
+
+    /// Whether a tab of the engine chooses its database from the server's list (MySQL,
+    /// MariaDB, SQL Server): what a connection's `databases` narrows (SDB-396).
+    pub fn chooses_databases(self) -> bool {
+        match self {
+            // SurrealDB's tab picks one of its namespaces' databases (SDB-334).
+            Engine::Mysql | Engine::Mariadb | Engine::Sqlserver | Engine::Surrealdb => true,
+            Engine::Postgres
+            | Engine::Sqlite
+            | Engine::Duckdb
+            | Engine::Mongodb
+            | Engine::Clickhouse
+            | Engine::Redis
+            | Engine::Trino
+            | Engine::Presto
+            | Engine::Oracle
+            | Engine::Libsql
+            | Engine::Cassandra
+            | Engine::Tdengine
+            | Engine::Orientdb
+            | Engine::Couchbase
+            | Engine::Harper
+            | Engine::Flightsql
+            | Engine::Dremio
+            | Engine::Gizmosql
+            | Engine::Neo4j
+            | Engine::Hive
+            | Engine::Spark
+            | Engine::Kyuubi
+            | Engine::Impala
+            | Engine::Databend
+            | Engine::Spanner
+            | Engine::Firestore
+            | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
@@ -611,11 +727,16 @@ impl Engine {
             | Engine::Redis
             | Engine::Cassandra
             | Engine::Tdengine
+            | Engine::Orientdb
+            | Engine::Couchbase
+            | Engine::Surrealdb
+            | Engine::Harper
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
@@ -628,7 +749,9 @@ impl Engine {
             // Reached through the JDBC bridge (ADR-059): no dialect of ours, no barrier tested.
             | Engine::H2
             | Engine::Hsqldb
-            | Engine::External => false,
+            | Engine::External
+            // Its language only reads, but no barrier of the engine's own is known (ADR-056).
+            | Engine::Firestore => false,
         }
     }
 
@@ -661,13 +784,19 @@ impl Engine {
             | Engine::Redis
             | Engine::Cassandra
             | Engine::Tdengine
+            | Engine::Orientdb
+            | Engine::Couchbase
+            | Engine::Surrealdb
+            | Engine::Harper
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
             | Engine::Databend
             | Engine::Spanner
+            | Engine::Firestore
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi
@@ -694,16 +823,22 @@ impl Engine {
             | Engine::Libsql
             | Engine::Cassandra
             | Engine::Tdengine
+            | Engine::Orientdb
+            | Engine::Couchbase
+            | Engine::Surrealdb
+            | Engine::Harper
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
             | Engine::Databend
             | Engine::Spanner
+            | Engine::Firestore
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi
@@ -738,16 +873,22 @@ impl Engine {
             | Engine::Libsql
             | Engine::Cassandra
             | Engine::Tdengine
+            | Engine::Orientdb
+            | Engine::Couchbase
+            | Engine::Surrealdb
+            | Engine::Harper
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
             | Engine::Databend
             | Engine::Spanner
+            | Engine::Firestore
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi
@@ -793,6 +934,17 @@ impl Engine {
             // The plugin's own engine: the connection says its port.
             Engine::External => None,
             Engine::Firebird => Some(3050),
+            // The emulator's: Google's own host and port are the core's (ADR-095).
+            Engine::Firestore => Some(8080),
+            // The HTTP API; the binary protocol's 2424 is not used.
+            Engine::Orientdb => Some(2480),
+            Engine::Couchdb => Some(5984),
+            // Its HTTP API.
+            Engine::Surrealdb => Some(8000),
+            // The Query Service; 18093 with TLS.
+            Engine::Couchbase => Some(8093),
+            // The operations API.
+            Engine::Harper => Some(9925),
         }
     }
 }
@@ -935,6 +1087,10 @@ impl IsolationLevel {
             | Engine::Redis
             | Engine::Cassandra
             | Engine::Tdengine
+            | Engine::Orientdb
+            | Engine::Couchbase
+            | Engine::Surrealdb
+            | Engine::Harper
             | Engine::H2
             | Engine::Hsqldb
             | Engine::External => false,
@@ -950,11 +1106,13 @@ impl IsolationLevel {
             | Engine::Gizmosql
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
             | Engine::Databend
             | Engine::Spanner
+            | Engine::Firestore
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi
@@ -984,16 +1142,22 @@ impl Engine {
             | Engine::Libsql
             | Engine::Cassandra
             | Engine::Tdengine
+            | Engine::Orientdb
+            | Engine::Couchbase
+            | Engine::Surrealdb
+            | Engine::Harper
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
             | Engine::Databend
             | Engine::Spanner
+            | Engine::Firestore
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi
@@ -1256,6 +1420,15 @@ pub struct ConnectionTypeConfig {
     /// patterns. They add up across layers, and no connection's `never` unmasks them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mask_columns: Vec<String>,
+    /// The personal file only (ADR-098): this user is not asked before data changes in the
+    /// editor on this type, unless a team defines it. Dropping, truncating and changing every
+    /// row still ask. An error in a team's file.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub waive_confirm_data_changes: bool,
+    /// The personal file only (ADR-098): this user is not asked before every run in the editor
+    /// on this type, unless a team defines it. An error in a team's file.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub waive_confirm_execution: bool,
 }
 
 /// The tones a connection type's badge can have: a fixed palette the app draws for the light

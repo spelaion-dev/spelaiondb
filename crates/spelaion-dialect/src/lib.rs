@@ -14,18 +14,22 @@ use std::sync::Arc;
 use spelaion_driver_api::{Dialect, RequestError, StatementSpan};
 
 pub mod clickhouse;
+pub mod couchbase;
 pub mod cql;
 pub mod databend;
 pub mod dremio;
 pub mod duckdb;
 pub mod external;
 pub mod firebird;
+pub mod firestore;
+pub mod harper;
 pub mod hive;
 pub mod http;
 pub mod mongodb;
 pub mod mysql;
 pub mod neo4j;
 pub mod oracle;
+pub mod orientdb;
 pub mod postgres;
 pub mod redis;
 mod scanner;
@@ -33,28 +37,34 @@ pub mod spanner;
 pub mod sqlite;
 pub mod sqlserver;
 pub mod standard;
+pub mod surrealdb;
 pub mod tdengine;
 pub mod trino;
 
 pub use clickhouse::ClickhouseDialect;
+pub use couchbase::CouchbaseDialect;
 pub use cql::CqlDialect;
 pub use databend::DatabendDialect;
 pub use dremio::DremioDialect;
 pub use duckdb::DuckdbDialect;
 pub use external::{EXTERNAL, ExternalDialect};
 pub use firebird::FirebirdDialect;
+pub use firestore::FirestoreDialect;
+pub use harper::HarperDialect;
 pub use hive::HiveDialect;
 pub use http::HttpDialect;
 pub use mongodb::MongodbDialect;
 pub use mysql::MysqlDialect;
 pub use neo4j::Neo4jDialect;
 pub use oracle::OracleDialect;
+pub use orientdb::OrientdbDialect;
 pub use postgres::PostgresDialect;
 pub use redis::RedisDialect;
 pub use spanner::SpannerDialect;
 pub use sqlite::SqliteDialect;
 pub use sqlserver::SqlServerDialect;
 pub use standard::StandardDialect;
+pub use surrealdb::SurrealdbDialect;
 pub use tdengine::TdengineDialect;
 pub use trino::TrinoDialect;
 
@@ -100,14 +110,26 @@ pub fn refuse_client_command(statement: &str) -> Option<RequestError> {
 
 /// Whether a backslash escapes the next character in a `'…'` string of the dialect named
 /// `name` (its [`Dialect::name`]), as that dialect's splitter reads it: ClickHouse, Databend,
-/// Spanner, HiveQL's engines and TDengine. A literal written for them escapes `\` and `'` with
-/// a backslash, or a value ending in `\` would end its literal early (SDB-435). MySQL's
+/// Spanner, HiveQL's engines, TDengine, OrientDB, SurrealDB, Couchbase and Harper. A literal
+/// written for them escapes `\` and `'` with a backslash, or a value ending in `\` would end
+/// its literal early (SDB-435). MySQL's
 /// depends on the session's `sql_mode`, so it is not here: its literals with a backslash are
 /// written in hex instead.
 pub fn backslash_escapes(name: &str) -> bool {
     matches!(
         name,
-        "clickhouse" | "databend" | "spanner" | "hive" | "spark" | "kyuubi" | "impala" | "tdengine"
+        "clickhouse"
+            | "databend"
+            | "spanner"
+            | "hive"
+            | "spark"
+            | "kyuubi"
+            | "impala"
+            | "tdengine"
+            | "orientdb"
+            | "surrealdb"
+            | "couchbase"
+            | "harper"
     )
 }
 
@@ -178,6 +200,14 @@ pub fn for_engine(engine: &str) -> Option<Arc<dyn Dialect>> {
         "cassandra" => Some(Arc::new(CqlDialect)),
         // Shaped like SQL, but its own: sent as text, read here (ADR-056).
         "tdengine" => Some(Arc::new(TdengineDialect)),
+        // OrientDB's SQL, shaped like SQL but its own: sent as text, read here (ADR-056).
+        "orientdb" => Some(Arc::new(OrientdbDialect)),
+        // SurrealQL, shaped like SQL but its own: sent as text, read here (ADR-056).
+        "surrealdb" => Some(Arc::new(SurrealdbDialect)),
+        // Couchbase's SQL++, shaped like SQL but its own: sent as text, read here (ADR-056).
+        "couchbase" => Some(Arc::new(CouchbaseDialect)),
+        // Harper's SQL, parsed by AlaSQL: shaped like SQL but its own, read here (ADR-096).
+        "harper" => Some(Arc::new(HarperDialect)),
         // Flight SQL: standard SQL under each engine's own name, which no barrier answers to,
         // until the engine has had its own check (ADR-079, point 2).
         "flightsql" => Some(Arc::new(StandardDialect::named("flightsql"))),
@@ -196,10 +226,13 @@ pub fn for_engine(engine: &str) -> Option<Arc<dyn Dialect>> {
         "spark" => Some(Arc::new(HiveDialect::named("spark"))),
         "kyuubi" => Some(Arc::new(HiveDialect::named("kyuubi"))),
         "impala" => Some(Arc::new(HiveDialect::named("impala"))),
+        "firestore" => Some(Arc::new(FirestoreDialect)),
         "elasticsearch" => Some(Arc::new(HttpDialect::named("elasticsearch"))),
         "opensearch" => Some(Arc::new(HttpDialect::named("opensearch"))),
         "solr" => Some(Arc::new(HttpDialect::named("solr"))),
         "meilisearch" => Some(Arc::new(HttpDialect::named("meilisearch"))),
+        // CouchDB's HTTP API, in the same request language with its own routes (SDB-333).
+        "couchdb" => Some(Arc::new(HttpDialect::named("couchdb"))),
         // An engine of someone else's plugin, before its manifest is known (the editor's own
         // reading): standard SQL under the one name no barrier answers to. A session reads its
         // script with the dialect its manifest names (`ExternalDialect`).
@@ -229,6 +262,10 @@ mod tests {
             ("oracle", "oracle"),
             ("cassandra", "cassandra"),
             ("tdengine", "tdengine"),
+            ("orientdb", "orientdb"),
+            ("surrealdb", "surrealdb"),
+            ("couchbase", "couchbase"),
+            ("harper", "harper"),
             ("flightsql", "flightsql"),
             ("dremio", "dremio"),
             ("gizmosql", "gizmosql"),
@@ -242,6 +279,7 @@ mod tests {
             ("spark", "spark"),
             ("kyuubi", "kyuubi"),
             ("impala", "impala"),
+            ("couchdb", "couchdb"),
         ] {
             let found = for_engine(engine).unwrap_or_else(|| panic!("{engine} has no dialect"));
             assert_eq!(found.name(), dialect, "{engine}");
@@ -292,6 +330,10 @@ mod tests {
             "libsql",
             "cassandra",
             "tdengine",
+            "orientdb",
+            "surrealdb",
+            "couchbase",
+            "harper",
             "flightsql",
             "dremio",
             "gizmosql",

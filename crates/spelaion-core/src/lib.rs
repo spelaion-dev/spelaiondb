@@ -34,6 +34,7 @@ mod find;
 mod generate;
 mod geometry;
 mod gizmosql;
+mod google;
 mod group;
 mod guard;
 mod health;
@@ -198,6 +199,7 @@ pub use geometry::{
     MapCrs, MapError, MapNote, MapShape, Position, column_map, is_geometry_type, map_crs,
     read_cell_geometry, read_geometry,
 };
+pub use google::{compact_service_account_key, secret_to_keep};
 pub use group::{
     GROUP_KEY_CHARS, Group, GroupCounts, GroupError, GroupFiltered, GroupRequest,
     MAX_GROUP_COLUMNS, MAX_GROUPS_COUNTED, MAX_GROUPS_RETURNED,
@@ -256,8 +258,9 @@ pub use open_tabs::{
     tab_scope, window_sets,
 };
 pub use other_database::{
-    Configuration, ConnectionDatabases, OtherDatabaseError, change_session_database,
-    connection_databases, database_owner, file_opens_database, open_other_database,
+    Configuration, ConnectionDatabases, OPENS_DATABASES_AS_SESSIONS, OtherDatabaseError,
+    change_session_database, connection_databases, database_owner, file_opens_database,
+    open_other_database, opens_databases_as_sessions,
 };
 pub use panics::{INTERNAL_ERROR, Panicked, catch_panic, install_panic_log};
 pub use params::{ParamError, bind_params, script_params};

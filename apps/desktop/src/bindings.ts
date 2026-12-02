@@ -1178,6 +1178,13 @@ export const commands = {
 	 */
 	saveConnectionType: (id: string, draft: ConnectionTypeDraft_Deserialize) => typedError<null, string>(__TAURI_INVOKE("save_connection_type", { id, draft })),
 	/**
+	 *  Turns one of the editor's questions off (`waived`) or back on for this user on a type
+	 *  (ADR-098), in their own `connection-types.toml`: from the run dialog's "Don't ask again"
+	 *  and from Settings › Connection types. Refused on a type a team defines, which stays as
+	 *  strict as the team set it.
+	 */
+	setConnectionTypeWaiver: (id: string, question: WaivedQuestionItem, waived: boolean) => typedError<null, string>(__TAURI_INVOKE("set_connection_type_waiver", { id, question, waived })),
+	/**
 	 *  Removes the user's definition of a connection type: a type of their own goes, and a
 	 *  built-in or team one goes back to how the others define it.
 	 */
@@ -1262,8 +1269,9 @@ export const commands = {
 	 */
 	connectDatabase: (source: string, session: string, database: string) => typedError<null, string>(__TAURI_INVOKE("connect_database", { source, session, database })),
 	/**
-	 *  Moves the editor tab `session` to `database` of its connection (ADR-074 point 4, SDB-505):
-	 *  on PostgreSQL a session never changes database, so this is a new session on that database,
+	 *  Moves the editor tab `session` to `database` of its connection (ADR-074 point 4, SDB-505,
+	 *  ADR-094 point 4): a session the core opened never changes database (on SQL Server never with
+	 *  `USE`), so this is a new session on that database,
 	 *  opened through the core (`open_other_database`, with its refusals) with the password typed
 	 *  for the tab, which then takes the tab's place; the old one is closed (its transaction, which
 	 *  the page asked about, rolls back). Refused while a run goes on. Nothing the user ran is run
@@ -2762,6 +2770,10 @@ export type ConnectionTypeDraft_Deserialize = {
 	smartCommit?: boolean,
 	/**  Column patterns every connection of the type masks (ADR-051). */
 	maskColumns?: string[],
+	/**  This user is not asked before data changes in the editor (ADR-098). */
+	waiveConfirmDataChanges?: boolean,
+	/**  This user is not asked before every run in the editor (ADR-098). */
+	waiveConfirmExecution?: boolean,
 };
 
 /**
@@ -2781,6 +2793,10 @@ export type ConnectionTypeDraft_Serialize = {
 	smartCommit: boolean,
 	/**  Column patterns every connection of the type masks (ADR-051). */
 	maskColumns: string[],
+	/**  This user is not asked before data changes in the editor (ADR-098). */
+	waiveConfirmDataChanges: boolean,
+	/**  This user is not asked before every run in the editor (ADR-098). */
+	waiveConfirmExecution: boolean,
 };
 
 /**
@@ -2812,6 +2828,15 @@ export type ConnectionTypeItem_Deserialize = {
 	maskColumns: string[],
 	/**  The team's: the user cannot remove them. */
 	inheritedMaskColumns: string[],
+	/**
+	 *  What the editor asks before a run and before applying table edits: `safeguards` with
+	 *  this user's waivers taken off (ADR-098).
+	 */
+	editor: SafeguardsItem_Deserialize,
+	/**  The editor's questions this user turned off for themselves (ADR-098). */
+	waivers: WaiversItem,
+	/**  This user may turn its questions off: no team defines it (ADR-098). */
+	waivable: boolean,
 };
 
 /**
@@ -2837,6 +2862,15 @@ export type ConnectionTypeItem_Serialize = {
 	maskColumns: string[],
 	/**  The team's: the user cannot remove them. */
 	inheritedMaskColumns: string[],
+	/**
+	 *  What the editor asks before a run and before applying table edits: `safeguards` with
+	 *  this user's waivers taken off (ADR-098).
+	 */
+	editor: SafeguardsItem_Serialize,
+	/**  The editor's questions this user turned off for themselves (ADR-098). */
+	waivers: WaiversItem,
+	/**  This user may turn its questions off: no team defines it (ADR-098). */
+	waivable: boolean,
 };
 
 /**  What exporting personal connections wrote (ADR-088). */
@@ -8907,6 +8941,15 @@ export type ValuePickerKind = "temporal" | "choice" | "foreignKey";
 export type VariableItem = {
 	name: string,
 	value: string,
+};
+
+/**  One of the editor's questions a user may turn off for themselves (ADR-098). */
+export type WaivedQuestionItem = "dataChanges" | "execution";
+
+/**  The editor's questions a user turned off on a type (ADR-098). */
+export type WaiversItem = {
+	dataChanges: boolean,
+	execution: boolean,
 };
 
 /**

@@ -99,6 +99,53 @@
   tells an unapplied `BEGIN … BATCH` (whose `;` do not end it) without reading the statement
   again at every `;`. `words` and `batch_class`, which the guard reads, read the scanner's code
   ranges.
+  OrientDB (SDB-346) was written on a scanner: `OrientdbScanner` in `orientdb.rs` reads
+  `'…'` and `"…"` strings (backslash escapes, never a doubled quote), backtick names as the
+  server's lexer does (the longest name: a backtick after a backslash ends it only when no later
+  backtick can) and `/* */` comments that do not nest; `--`, `//` and `#` are code (the server
+  refuses them as comments, and `#12:0` is a record). A `;` inside `{ … }` of the code (a script
+  block, JSON content, a `MATCH` pattern) does not end the statement. Its guard reads tokens of
+  the scanner's code: `LET`, `PROFILE`, a block's statements and a statement inside
+  parentheses are read as what they run, the worst of them deciding. Every rule was checked
+  against OrientDB 3.2.58; it has no client command lines (`@rid` is code).
+  Couchbase's SQL++ (SDB-332) was written on a scanner too: `CouchbaseScanner` in
+  `couchbase.rs` reads `'…'` (a backslash escapes, or the quote is doubled), `"…"` (a backslash
+  escapes; never doubled) and backtick names (a backslash escapes, or the backtick is doubled),
+  `-- …` line comments and `/* … */` comments that do not nest (an optimizer hint `/*+ … */` is
+  one); `#` and `//` are code. A statement ends at any `;` outside them. Its guard reads tokens of
+  the scanner's code: an `UPDATE` or `DELETE` is bounded by its own `WHERE` or `USE KEYS` (not a
+  subquery's), every `DROP` drops, users, buckets, roles and prepared statements are unknown, and
+  a statement inside parentheses is read as what it runs. `refuse_statement` refuses a
+  transaction (`BEGIN`, `START`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `SET TRANSACTION`): the
+  service ties one to a `txid` no later request carries. `browse_statement` splits the plugin's
+  `bucket.scope` schema at its last `.`. Every rule was checked against Couchbase Server 8.0.2
+  (Community); it has no client command lines.
+  SurrealDB (SDB-334) was written on a scanner too: `SurrealScanner` in `surrealdb.rs` reads
+  `'…'` and `"…"` strings (backslash escapes, also after a prefix such as `d'…'`), names in
+  backticks or `⟨…⟩`, `/* */` comments that do not nest and `--`, `#` and `//` line comments. A
+  `/` where no value has ended (a statement's start, a sign) starts a regular expression, read
+  as a literal; after a value it divides; after a word the scanner reads a division, and
+  `refuse_statement` refuses a statement where a `/` after a keyword (`KEYWORDS`) would hide a
+  quote, a comment, a `;` or a bracket if the server read it as a regular expression (its parser
+  decides: `value / 2` is one, `in / 2` a division). A `;` inside `{ … }` does not end the
+  statement, and neither does one inside a transaction: from a statement starting with `BEGIN`
+  to the `;` after one starting with `COMMIT` or `CANCEL` is one statement, sent in one request.
+  Its guard reads the scanner's tokens: `LET`, blocks (told from objects by `key:`), statements
+  in parentheses and every statement of a transaction are read as what they run; `fn::`,
+  `http::` and `api::` calls are unknown. `USE`, and `COMMIT` or `CANCEL` on their own, are
+  refused. Checked against SurrealDB 4.0.1; it has no client command lines.
+  Harper's SQL (SDB-335, ADR-096) is AlaSQL 4.22's, on `HarperScanner` in `harper.rs`: `'…'` and
+  `"…"` are both strings (a backslash escapes; a doubled quote is two strings AlaSQL joins), names
+  are in backticks or brackets (a `[` after `@` opens an array), `-- …` and `/* … */` comments do
+  not nest, `#` and `//` are code. A statement ends at a `;` outside them and **starts at its
+  first word**: the comments before it are not part of it, because Harper names a statement by
+  the text before its first space. `refuse_statement` refuses what Harper would still misread: a
+  first word not followed by a space (a line break, a tab, a sign), a statement that begins with
+  a comment or a sign, and `--` or `/*` inside a backtick name (AlaSQL strips comments before
+  parsing, without minding backticks). The guard reads Harper's four statements; anything else is
+  unknown. `browse_statement` returns `None` for a name that cannot be written (`writable_name`:
+  no backtick, `'`, `--` or `/*`). Every rule was checked against Harper 5.4.3; it has no client
+  command lines.
   Every SQL dialect has moved: a rule a splitter learns (a quote, a meta line, white space)
   goes into its scanner alone, and every reader has it.
   Client command lines (ADR-078, SDB-466): every SQL dialect's scanner reads a line that starts
@@ -107,7 +154,17 @@
   or comments in it; anywhere else an `@` is what it was (a string, `SELECT` then `@x := 1`,
   Spanner's `@{…}` hint). Every SQL dialect's `refuse_statement` refuses it
   (`refuse_client_command`: a known command that nothing resolves, `@export` for good, an
-  unknown `@word`). CQL and TDengine, which are not SQL (ADR-056), have none. A new SQL dialect
+  unknown `@word`). CQL, TDengine, OrientDB, SurrealDB, Couchbase and Harper, which are not SQL (ADR-056), have none. A new SQL dialect
   checks for the line where a statement could begin and refuses it the same way
   (`tests/command_lines.rs`). Every dialect but SQL Server answers
   `None` to `first_word` for now, and the guard reads the word through its `code_ranges`.
+- **The HTTP request language** (`http.rs`, ADR-056) is one `HttpDialect` named after each
+  engine that speaks it: Elasticsearch, OpenSearch, Solr, Meilisearch and CouchDB. What they
+  share is the reading (`split`: a request starts at a method at a line's start outside a JSON
+  body, `#` lines are comments; `to_request`: one method, one plain path from `/` without
+  escapes, dot segments or a host, query parameters decoded and unique, a JSON body read whole)
+  and `validate_path`. What is each engine's is its guard routes and what the explorer opens:
+  the search engines' in `request_class` and `browse_statement` themselves, CouchDB's in its
+  own module, `http/couchdb.rs`, which `request_class` and `browse_statement` hand CouchDB's
+  requests to before any search engine rule. A new HTTP engine gets a module of its own the same
+  way, and its routes are matched by name, never by falling into another engine's `_` arm.

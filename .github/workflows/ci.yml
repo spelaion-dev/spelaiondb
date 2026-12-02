@@ -90,6 +90,10 @@ jobs:
       SPELAION_TEST_OPENSEARCH: 127.0.0.1:19201
       SPELAION_TEST_SOLR: 127.0.0.1:18983
       SPELAION_TEST_MEILISEARCH: 127.0.0.1:17700
+      # Google's Firestore emulator (SDB-336), through its plugin, in the search phase.
+      SPELAION_TEST_FIRESTORE: 127.0.0.1:18085
+      # CouchDB (SDB-333), through its pinned plugin, in the search and document phase.
+      SPELAION_TEST_COUCHDB: 127.0.0.1:15984
       # Databend (SDB-351), through its pinned plugin.
       SPELAION_TEST_DATABEND: 127.0.0.1:18320
       # Google's Spanner emulator (SDB-352), through its pinned plugin.
@@ -114,6 +118,14 @@ jobs:
       SPELAION_TEST_GIZMOSQL_SQLITE: 127.0.0.1:31338
       # Apache Hive (SDB-176), through its pinned plugin.
       SPELAION_TEST_HIVE: 127.0.0.1:11010
+      # OrientDB (SDB-346), through its pinned plugin. Second phase, with the warehouses.
+      SPELAION_TEST_ORIENTDB: 127.0.0.1:12480
+      # Couchbase (SDB-332), through its pinned plugin. Second phase, with the warehouses.
+      SPELAION_TEST_COUCHBASE: 127.0.0.1:18093
+      # SurrealDB (SDB-334), through its pinned plugin. The search and document phase.
+      SPELAION_TEST_SURREALDB: 127.0.0.1:18010
+      # Harper (SDB-335), through its pinned plugin. Second phase, with the warehouses.
+      SPELAION_TEST_HARPER: 127.0.0.1:19925
       SPELAION_TEST_SSH: 127.0.0.1:2221
       SPELAION_TEST_SSH_AGENT: "1"
       # The test proxies (ADR-027) from testing/docker/proxy.
@@ -245,33 +257,34 @@ jobs:
           fi
       - if: steps.scope.outputs.rust != 'false'
         # These suites run in the following phase, after the other servers release their RAM.
-        run: env -u SPELAION_TEST_HIVE -u SPELAION_TEST_TRINO -u SPELAION_TEST_PRESTO -u SPELAION_TEST_INFLUXDB -u SPELAION_TEST_GREPTIME_MYSQL -u SPELAION_TEST_GREPTIME_PG -u SPELAION_TEST_ELASTICSEARCH -u SPELAION_TEST_OPENSEARCH -u SPELAION_TEST_SOLR -u SPELAION_TEST_MEILISEARCH cargo test --workspace --locked
+        run: env -u SPELAION_TEST_HIVE -u SPELAION_TEST_TRINO -u SPELAION_TEST_PRESTO -u SPELAION_TEST_INFLUXDB -u SPELAION_TEST_GREPTIME_MYSQL -u SPELAION_TEST_GREPTIME_PG -u SPELAION_TEST_ORIENTDB -u SPELAION_TEST_COUCHBASE -u SPELAION_TEST_HARPER -u SPELAION_TEST_ELASTICSEARCH -u SPELAION_TEST_OPENSEARCH -u SPELAION_TEST_SOLR -u SPELAION_TEST_MEILISEARCH -u SPELAION_TEST_FIRESTORE -u SPELAION_TEST_COUCHDB -u SPELAION_TEST_SURREALDB cargo test --workspace --locked
       - name: Warehouse services and integration tests
         timeout-minutes: 20
         if: steps.scope.outputs.rust != 'false'
         run: |
           docker compose -f testing/docker/compose.yaml stop
-          services=(hive trino presto influxdb greptime bastion1 bastion2)
+          services=(hive trino presto influxdb greptime orientdb couchbase harper bastion1 bastion2)
           docker compose -f testing/docker/compose.yaml --profile '*' config --format json \
             | python3 testing/docker/check-memory.py "$(docker info --format '{{.MemTotal}}')" "${services[@]}"
           if ! timeout --kill-after=30s 900 docker compose -f testing/docker/compose.yaml up -d --build --wait "${services[@]}"; then
             bash testing/docker/diagnostics.sh
             exit 1
           fi
-          cargo test --locked -p spelaion-core --test hive --test trino --test influxdb --test mysql_family --test postgres_family
-      - name: Search services and integration tests
+          cargo test --locked -p spelaion-core --test hive --test trino --test influxdb --test mysql_family --test postgres_family --test orientdb --test couchbase --test harper
+      - name: Search and document services and integration tests
         timeout-minutes: 20
         if: steps.scope.outputs.rust != 'false'
         run: |
           docker compose -f testing/docker/compose.yaml stop
-          services=(elasticsearch opensearch solr meilisearch)
+          # The bastions carry tunnel tests of CouchDB and SurrealDB.
+          services=(elasticsearch opensearch solr meilisearch firestore couchdb surrealdb bastion1 bastion2)
           docker compose -f testing/docker/compose.yaml --profile '*' config --format json \
             | python3 testing/docker/check-memory.py "$(docker info --format '{{.MemTotal}}')" "${services[@]}"
           if ! timeout --kill-after=30s 900 docker compose -f testing/docker/compose.yaml up -d --wait "${services[@]}"; then
             bash testing/docker/diagnostics.sh
             exit 1
           fi
-          cargo test --locked -p spelaion-core --test search
+          cargo test --locked -p spelaion-core --test search --test firestore --test couchdb --test surrealdb
       # The app's own unit tests: its library says `test = false` because the test executable of
       # a Tauri crate does not start on Windows, so `--workspace` skips them. Here, on Linux, it
       # starts: named, they run.

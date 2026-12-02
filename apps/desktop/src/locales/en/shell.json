@@ -319,7 +319,11 @@
     "cancel": "Cancel",
     "run": "Run anyway",
     "runIn": "Run anyway ({{seconds}})",
-    "runInHint": "Read the statements first: “Run anyway” is enabled after the pause set in Settings → Scripts."
+    "runInHint": "Read the statements first: “Run anyway” is enabled after the pause set in Settings → Scripts.",
+    "waiveAndRun": "Run, and don't ask again on {{type}}",
+    "waiving": "Saving…",
+    "waiveWhere": "“Don't ask again” turns off data change questions on {{type}} for you only; turn them back on in Settings → Connection types. Dropping, truncating and changing every row still ask.",
+    "waiveFailed": "Could not turn the question off: {{detail}}"
   },
   "sql": {
     "preview": "View rows",

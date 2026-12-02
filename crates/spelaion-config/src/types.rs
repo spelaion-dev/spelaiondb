@@ -4,7 +4,10 @@
 //! A connection's `env` names a type by id. The looks of a type (name, colors, description)
 //! come from the personal layer, then the team's, then the built-in one. Its safeguards only
 //! add up across layers: no file can switch one off, so Production always confirms data
-//! changes. Every decision is made here and in the core; the app only shows the result.
+//! changes. The one exception is ADR-098's: a user's personal file may waive the editor's data
+//! change and execution questions for themselves on a type no team defines
+//! ([`ConnectionType::editor_safeguards`]); the safeguards themselves stay as they are. Every
+//! decision is made here and in the core; the app only shows the result.
 //!
 //! With several folders open (ADR-075), a folder's connection sees its own folder's types and
 //! the user's, as with one folder. A personal connection sees every open, trusted folder's
@@ -65,6 +68,16 @@ impl Safeguards {
         }
     }
 
+    /// These safeguards with the editor's questions `waivers` turns off taken off (ADR-098);
+    /// every other safeguard stays.
+    pub fn without(self, waivers: Waivers) -> Safeguards {
+        Safeguards {
+            confirm_data_changes: self.confirm_data_changes && !waivers.data_changes,
+            confirm_execution: self.confirm_execution && !waivers.execution,
+            ..self
+        }
+    }
+
     fn of(config: &ConnectionTypeConfig) -> Safeguards {
         Safeguards {
             confirm_execution: config.confirm_execution,
@@ -99,11 +112,35 @@ pub struct ConnectionType {
     pub mask_columns: Vec<String>,
     /// The team layer's `mask_columns` alone: what the user cannot remove.
     pub inherited_mask_columns: Vec<String>,
+    /// The questions this user turned off for themselves (ADR-098): only what the personal
+    /// layer waives, and nothing on a type a team defines.
+    pub waivers: Waivers,
+}
+
+/// The editor's questions a user turned off for themselves on a type (ADR-098).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Waivers {
+    /// Not asked before data changes in the editor, nor before applying table edits.
+    pub data_changes: bool,
+    /// Not asked before every run in the editor.
+    pub execution: bool,
 }
 
 impl ConnectionType {
     pub fn is_production(&self) -> bool {
         self.id == PRODUCTION
+    }
+
+    /// May this user waive its questions (ADR-098)? Not when a team defines it.
+    pub fn waivable(&self) -> bool {
+        !self.team
+    }
+
+    /// What the editor asks for before a run and before applying table edits: its safeguards
+    /// with this user's waivers taken off (ADR-098). Everything else (session setup, tasks,
+    /// imports, agents) reads [`ConnectionType::safeguards`], which no waiver touches.
+    pub fn editor_safeguards(&self) -> Safeguards {
+        self.safeguards.without(self.waivers)
     }
 }
 
@@ -350,7 +387,16 @@ fn merge(layers: &[(Layer, &ConnectionTypesFile)]) -> Vec<ConnectionType> {
                 built_in.map(|b| b.safeguards).unwrap_or_default(),
                 |all, team| all.tighten(Safeguards::of(team)),
             );
+            // A user's waivers apply only where no team defines the type (ADR-098).
+            let waivers = match (team, personal) {
+                (None, Some(p)) => Waivers {
+                    data_changes: p.waive_confirm_data_changes,
+                    execution: p.waive_confirm_execution,
+                },
+                _ => Waivers::default(),
+            };
             ConnectionType {
+                waivers,
                 name: pick(|c| &c.name)
                     .map(|n| n.trim().to_string())
                     .or_else(|| built_in.map(|b| b.name.to_string()))

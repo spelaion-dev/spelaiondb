@@ -88,6 +88,14 @@
           "items": {
             "type": "string"
           }
+        },
+        "waive_confirm_data_changes": {
+          "description": "The personal file only (ADR-098): this user is not asked before data changes in the\neditor on this type, unless a team defines it. Dropping, truncating and changing every\nrow still ask. An error in a team's file.",
+          "type": "boolean"
+        },
+        "waive_confirm_execution": {
+          "description": "The personal file only (ADR-098): this user is not asked before every run in the editor\non this type, unless a team defines it. An error in a team's file.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false

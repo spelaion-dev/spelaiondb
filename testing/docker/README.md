@@ -15,6 +15,11 @@ host ──127.0.0.1:2221──► bastion1 ──(mid network)──► bastion
   databases' networks, so it reaches `bastion2` and `postgres` by name. Tests:
   `SPELAION_TEST_SOCKS=127.0.0.1:11080 SPELAION_TEST_HTTP_PROXY=127.0.0.1:13128`.
 - `bastion2` and `postgres` only resolve from inside the chain.
+- `bastion2` also listens like an old server (SDB-562, ADR-097), with only AES-CTR ciphers, so a
+  MAC must be agreed: `bastion2:2200` offers only `hmac-sha1` and `hmac-md5`, `bastion2:2201`
+  only `hmac-md5` (`spelaion-ssh`'s `a_server_that_offers_only_sha1_macs_is_reached` and
+  `a_server_with_no_mac_in_common_names_both_sides`). An older `bastion2` lacks them: `… up -d
+  --wait bastion2` recreates it.
 - Postgres is also published on `127.0.0.1:15432`, MySQL on `127.0.0.1:13306`, MariaDB
   on `127.0.0.1:13307`, SQL Server on `127.0.0.1:11433`, ClickHouse (HTTP) on `127.0.0.1:18123`,
   Trino on `127.0.0.1:18080`, Presto on `127.0.0.1:18081` and GizmoSQL (Flight SQL) on
@@ -63,6 +68,22 @@ host ──127.0.0.1:2221──► bastion1 ──(mid network)──► bastion
   start) is on `127.0.0.1:11010` without authentication (`SPELAION_TEST_HIVE`; behind the
   bastions `hive:10000`). Its JVM is bounded (`mem_limit`), like every new JVM service here.
   Spark's Thrift server, Kyuubi and Impala are tested in the HiveServer2 plugin's repository.
+- OrientDB 3.2.58 (by digest) is on `127.0.0.1:12480`, its HTTP API, database `spelaion`, user
+  `admin`, password `spelaion` (`SPELAION_TEST_ORIENTDB`; behind the bastions `orientdb:2480`).
+  The image creates no database: the health check creates it. In the `warehouse` profile, with
+  CI's second phase, and the Windows smoke's OrientDB step needs it started too. TLS is tested in
+  the plugin's repository.
+- Couchbase Server Community Edition 8.0.2 (by digest) is on `127.0.0.1:18093`, its Query
+  Service, bucket `spelaion`, user `Administrator`, password `spelaion` (`SPELAION_TEST_COUCHBASE`;
+  behind the bastions `couchbase:8093`). The image sets nothing up: the health check
+  (`couchbase/init.sh`) makes a one-node cluster and the bucket. In the `warehouse` profile, with
+  CI's second phase, and the Windows smoke's Couchbase step needs it started too. TLS and
+  cancelling are tested in the plugin's repository.
+- Harper 5.4.3 (by digest) is on `127.0.0.1:19925`, its operations API, user `admin`, password
+  `spelaion` (`SPELAION_TEST_HARPER`; behind the bastions `harper:9925`). The image creates the
+  super user from the environment; the tests make their databases and tables. In the
+  `warehouse` profile, with CI's second phase, and the Windows smoke's Harper step needs it
+  started too. TLS is tested in the plugin's repository.
 - libSQL's server (`sqld` 0.24.33) is on `127.0.0.1:18095` without authentication
   (`SPELAION_TEST_LIBSQL`; behind the bastions and the proxies `libsql:8080`). Tokens and TLS
   are tested in its plugin's repository.
@@ -75,6 +96,25 @@ host ──127.0.0.1:2221──► bastion1 ──(mid network)──► bastion
 - Google's Spanner emulator 1.5.28 is on `127.0.0.1:19021`, its REST API, without a login
   (`SPELAION_TEST_SPANNER`; behind the bastions and the proxies `spanner:9020`). The tests
   create its instance and database; TLS is tested in its plugin's repository.
+- Google's Firestore emulator (the Google Cloud CLI 594.0.1 `emulators` image, about 1.7 GB)
+  is on `127.0.0.1:18085`, its REST API, without a login (`SPELAION_TEST_FIRESTORE`; behind
+  the bastions and the proxies `firestore:8080`). It is in the `documents` profile and runs
+  with the search engines, in CI's last phase: start it by name. Each test empties and fills
+  a project of its own; Google's mode (TLS and a token) is tested in its plugin's repository.
+- Apache CouchDB 3.5.3 (the official image, one node) is on `127.0.0.1:15984`, its HTTP API,
+  administrator `spelaion`, password `spelaion` (`SPELAION_TEST_COUCHDB`; behind the bastions
+  `couchdb:5984`). It is in the `documents` profile and runs with the search engines and the
+  Firestore emulator, in CI's last phase, which starts the bastions too for its tunnel test: start
+  them by name; the Windows smoke's CouchDB step needs it started too. Each test creates and
+  deletes databases of its own. CouchDB locks a user out after
+  a few failed logins, so no test logs the administrator in with a wrong password. TLS is tested in
+  the plugin's repository.
+- SurrealDB 4.0.1 (by digest) is on `127.0.0.1:18010`, its HTTP API, root user `root`, password
+  `spelaion`, its data in memory (`SPELAION_TEST_SURREALDB`; behind the bastions
+  `surrealdb:8000`). The tests use the server's default namespace and database, `main/main`.
+  It is in the `documents` profile and runs with the search engines, in CI's last phase, with
+  the two bastions: start it by name; the Windows smoke's SurrealDB step needs it started too.
+  TLS and namespace and database users are tested in the plugin's repository.
 - SQL Server (Developer edition, Microsoft's image `mcr.microsoft.com/mssql/server:2022-latest`,
   about 1.5 GB): user `sa`, password `Spelaion-test-1`; the tests create the `spelaion`
   database. It encrypts with its own self-signed certificate.
@@ -134,9 +174,9 @@ docker compose -f testing/docker/compose.yaml up -d --force-recreate --renew-ano
 ## CI memory budget
 
 The main Compose project has a hard limit on every container. CI uses two phases: the default
-twenty-two services total **11,664 MiB (11.39 GiB)**; after they stop, Hive, Trino, Presto, InfluxDB, GreptimeDB and
-the two bastions total **6,784 MiB (6.625 GiB)**. The smoke job starts only the servers its app tests
-use, for **9,952 MiB (9.719 GiB)**. Running all twenty-seven at once would total 18,320 MiB
+twenty-two services total **11,664 MiB (11.39 GiB)**; after they stop, Hive, Trino, Presto, InfluxDB, GreptimeDB,
+OrientDB, Couchbase, Harper and the two bastions total **9,344 MiB (9.125 GiB)**. The smoke job starts only the servers its app tests
+use, for **9,952 MiB (9.719 GiB)**. Running all thirty at once would total 20,880 MiB
 and leave too little room for compilation. Public GitHub `ubuntu-latest` runners have
 [16 GB of RAM](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-public-repositories).
 Before starting either CI job's services, `check-memory.py` checks the resolved Compose JSON:
@@ -169,16 +209,23 @@ them to this budget.
 | TDengine | 256 | Container limit |
 | Firebird | 128 | 32 MiB of sorts in memory (`TempCacheLimit`) |
 | Databend, Spanner emulator, InfluxDB (each) | 1024 | Container limit |
+| Firestore emulator (search and document phase) | 512 | 256 MiB heap (`JAVA_TOOL_OPTIONS`) |
+| CouchDB (search and document phase) | 384 | Container limit; about 140 MiB in use, at most 100 open databases (`max_dbs_open`) |
+| SurrealDB (search and document phase) | 384 | Container limit; its data in memory |
 | Hive (separate phase) | 1536 | 768 MiB heap, 128 MiB direct buffers, 64 MiB code cache |
 | GreptimeDB (separate phase) | 1024 | Container limit |
+| OrientDB (separate phase) | 768 | 384 MiB heap, 128 MiB direct buffers, 128 MiB disk cache |
+| Couchbase (separate phase) | 1024 | 256 MiB data and 256 MiB index quotas (the smallest) |
+| Harper (separate phase) | 768 | Two worker threads; Node's heap within the container |
 
-Hive, Trino, Presto, InfluxDB and GreptimeDB have the opt-in Compose profile `warehouse`. The
-required Linux job runs the workspace with `SPELAION_TEST_HIVE`, `SPELAION_TEST_TRINO`,
-`SPELAION_TEST_PRESTO`, `SPELAION_TEST_INFLUXDB`, `SPELAION_TEST_GREPTIME_MYSQL` and
-`SPELAION_TEST_GREPTIME_PG` unset, then stops its default services, starts
-`hive trino presto influxdb greptime bastion1 bastion2` and runs the complete
-`spelaion-core --test hive --test trino --test influxdb --test mysql_family --test postgres_family`
-suites with real servers and SSH variables (the family suites' other servers are skipped there).
+Hive, Trino, Presto, InfluxDB, GreptimeDB, OrientDB, Couchbase and Harper have the opt-in
+Compose profile `warehouse`. The required Linux job runs the workspace with `SPELAION_TEST_HIVE`,
+`SPELAION_TEST_TRINO`, `SPELAION_TEST_PRESTO`, `SPELAION_TEST_INFLUXDB`,
+`SPELAION_TEST_GREPTIME_MYSQL`, `SPELAION_TEST_GREPTIME_PG`, `SPELAION_TEST_ORIENTDB`,
+`SPELAION_TEST_COUCHBASE` and `SPELAION_TEST_HARPER` unset, then stops its default services,
+starts `hive trino presto influxdb greptime orientdb couchbase harper bastion1 bastion2` and
+runs the complete `spelaion-core --test hive --test trino --test influxdb --test mysql_family
+--test postgres_family --test orientdb --test couchbase --test harper` suites with real servers and SSH variables (the family suites' other servers are skipped there).
 This is part of the same required check; a failure fails that check. Linux smoke explicitly
 selects the servers named by its app connection fixtures, including Trino and Databend. The
 budget checker reads `config --profile '*'` so every service must have a limit, and takes the
@@ -189,11 +236,12 @@ On a Compose project used only by your test run, stop that phase and run the war
 
 ```bash
 docker compose -f testing/docker/compose.yaml stop
-docker compose -f testing/docker/compose.yaml up -d --build --wait hive trino presto influxdb greptime bastion1 bastion2
+docker compose -f testing/docker/compose.yaml up -d --build --wait hive trino presto influxdb greptime orientdb couchbase harper bastion1 bastion2
 SPELAION_TEST_HIVE=127.0.0.1:11010 SPELAION_TEST_TRINO=127.0.0.1:18080 \
   SPELAION_TEST_PRESTO=127.0.0.1:18081 SPELAION_TEST_INFLUXDB=127.0.0.1:18181 SPELAION_TEST_SSH=127.0.0.1:2221 \
   SPELAION_TEST_GREPTIME_MYSQL=127.0.0.1:18402 SPELAION_TEST_GREPTIME_PG=127.0.0.1:18403 \
-  cargo test -p spelaion-core --test hive --test trino --test influxdb --test mysql_family --test postgres_family
+  SPELAION_TEST_ORIENTDB=127.0.0.1:12480 SPELAION_TEST_COUCHBASE=127.0.0.1:18093 SPELAION_TEST_HARPER=127.0.0.1:19925 \
+  cargo test -p spelaion-core --test hive --test trino --test influxdb --test mysql_family --test postgres_family --test orientdb --test couchbase --test harper
 ```
 
 The JVMs see two processors so thread pools do not grow with a developer machine's CPU count.

@@ -342,16 +342,22 @@ impl Engines {
             | Engine::Libsql
             | Engine::Cassandra
             | Engine::Tdengine
+            | Engine::Orientdb
+            | Engine::Couchbase
+            | Engine::Surrealdb
+            | Engine::Harper
             | Engine::Flightsql
             | Engine::Dremio
             | Engine::Gizmosql
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
             | Engine::Databend
             | Engine::Spanner
+            | Engine::Firestore
             | Engine::Hive
             | Engine::Spark
             | Engine::Kyuubi
@@ -896,6 +902,7 @@ pub(crate) async fn finish_session_setup(
     restricted: bool,
 ) -> Result<SetupReport, OpenError> {
     let report = apply_session_setup(session, resolved, restricted).await?;
+    stays_in_its_database(session, resolved).await?;
     // The server must say the session is read-only now (SDB-170): one that accepted the
     // statement and stayed writable gets no read-only connection, whatever it calls itself.
     let engine = session.dialect().name();
@@ -909,6 +916,37 @@ pub(crate) async fn finish_session_setup(
         ));
     }
     Ok(report)
+}
+
+/// A SQL Server connection that opens several databases opens each in a session of its own,
+/// logged into it (ADR-094 point 4): a setup that moved the session (`USE`, also from dynamic
+/// SQL) fails it. Asked to the server, never read from the setup's text. Nothing to ask when
+/// the connection has no setup or opens only its own database, or off SQL Server.
+async fn stays_in_its_database(
+    session: &Session,
+    resolved: &ResolvedConnection,
+) -> Result<(), OpenError> {
+    if resolved.engine != spelaion_config::Engine::Sqlserver
+        || matches!(
+            resolved.other_databases,
+            spelaion_config::OtherDatabases::None
+        )
+        || resolved.session.setup.is_none()
+    {
+        return Ok(());
+    }
+    let expected = resolved.params.database.clone();
+    let found = session.connection().current_database().await?;
+    match found {
+        // SQL Server's names, as the server compares them by default (ADR-094 point 2).
+        Some(found) if found.eq_ignore_ascii_case(&expected) => Ok(()),
+        Some(found) => Err(SetupError::MovedDatabase { expected, found }.into()),
+        None => Err(SetupError::MovedDatabase {
+            expected,
+            found: "no database".into(),
+        }
+        .into()),
+    }
 }
 
 /// Opens the tunnel a connection goes through, if any, and points `params` at its local end:
@@ -1172,6 +1210,16 @@ pub(crate) async fn connect_driver(
     // The JDBC bridge's engines get the URL the core builds from the file's path (ADR-059).
     let bridged = crate::jdbc::bridged_params(resolved.engine, params)?;
     let params = bridged.as_ref().unwrap_or(params);
+    // A Google engine's credential becomes a token the core signs or holds, sent only to
+    // Google's own host; an emulator gets none (ADR-095).
+    let google = crate::google::prepare(resolved.engine, params)
+        .transpose()
+        .map_err(|reason| OpenError::Driver(crate::google::refused(reason)))?;
+    let (params, renewal) = match google {
+        Some(prepared) => (std::borrow::Cow::Owned(prepared.params), prepared.renewal),
+        None => (std::borrow::Cow::Borrowed(params), None),
+    };
+    let params = params.as_ref();
     let connection = if resolved.engine.is_file() && params.remote.is_none() {
         driver.connect(params).await?
     } else {
@@ -1187,6 +1235,14 @@ pub(crate) async fn connect_driver(
         drop(connection);
         return Err(OpenError::RefusedServer(reason));
     }
+    // A token the core signed is renewed by the core for as long as the session lives; a plugin
+    // that cannot take a renewed one is refused now, not an hour later (ADR-095, point 4).
+    let connection = match renewal {
+        Some(renewal) => crate::google::renewable(connection, renewal)
+            .await
+            .map_err(|reason| OpenError::Driver(crate::google::refused(reason)))?,
+        None => connection,
+    };
     Ok(connection)
 }
 

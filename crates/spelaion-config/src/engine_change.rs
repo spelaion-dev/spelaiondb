@@ -66,16 +66,22 @@ fn passwordless(engine: Engine) -> bool {
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
+        | Engine::Orientdb
+        | Engine::Couchbase
+        | Engine::Surrealdb
+        | Engine::Harper
         | Engine::Flightsql
         | Engine::Dremio
         | Engine::Gizmosql
         | Engine::Neo4j
         | Engine::Elasticsearch
+        | Engine::Couchdb
         | Engine::Opensearch
         | Engine::Solr
         | Engine::Meilisearch
         | Engine::Databend
         | Engine::Spanner
+        | Engine::Firestore
         | Engine::Hive
         | Engine::Spark
         | Engine::Kyuubi
@@ -308,10 +314,12 @@ impl ConnectionDraft {
         // The engine's own settings (SDB-396): each only where its engine has it.
         let pooler_kept = to == Engine::Postgres;
         let cleartext_kept = matches!(to, Engine::Mysql | Engine::Mariadb);
-        // `databases` means what is shown on MySQL, MariaDB and SQL Server and what is opened
-        // on PostgreSQL (ADR-074): kept only where it means the same.
-        let databases_kept = (self.engine.chooses_databases() && to.chooses_databases())
-            || (self.engine.opens_other_databases() && to.opens_other_databases());
+        // `databases` means what is shown on MySQL and MariaDB, what is opened on PostgreSQL
+        // (ADR-074) and both on SQL Server (ADR-094): kept only where it means the same.
+        let databases_kept = (self.engine.chooses_databases()
+            || self.engine.opens_other_databases())
+            && self.engine.chooses_databases() == to.chooses_databases()
+            && self.engine.opens_other_databases() == to.opens_other_databases();
         if pooler_kept {
             report.keep_if("pooler", self.pooler.is_some());
         } else {
@@ -330,7 +338,8 @@ impl ConnectionDraft {
             report.drop_if("databases", !self.databases.is_empty());
             next.databases.clear();
         }
-        if to.opens_other_databases() {
+        // Never kept into another engine (ADR-094 point 12): what it opens is that server's.
+        if to == self.engine {
             report.keep_if("all_databases", self.all_databases);
         } else {
             report.drop_if("all_databases", self.all_databases);

@@ -40,6 +40,10 @@ pub fn database_source(engine: Engine) -> DatabaseSource {
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
+        | Engine::Orientdb
+        | Engine::Couchbase
+        | Engine::Surrealdb
+        | Engine::Harper
         | Engine::Flightsql
         | Engine::Dremio
         | Engine::Gizmosql
@@ -50,7 +54,9 @@ pub fn database_source(engine: Engine) -> DatabaseSource {
         | Engine::Impala
         | Engine::Databend
         | Engine::Spanner
+        | Engine::Firestore
         | Engine::Elasticsearch
+        | Engine::Couchdb
         | Engine::Opensearch
         | Engine::Solr
         | Engine::Meilisearch

@@ -2313,6 +2313,37 @@ async fn an_agent_on_a_connection_with_all_databases_reaches_only_its_own_databa
     assert!(!listed.contains("spelaion_gis"), "{listed}");
 }
 
+/// ADR-094 point 8: on SQL Server too, a connection that opens every database of its server is,
+/// to agents, its own database alone: its sessions log into the file's `database`.
+#[tokio::test]
+async fn an_agent_on_a_sql_server_connection_with_all_databases_reaches_only_its_own_database() {
+    let Ok(address) = std::env::var("SPELAION_TEST_MSSQL") else {
+        eprintln!("SPELAION_TEST_MSSQL not set: agents and SQL Server's all_databases not tested");
+        return;
+    };
+    let (host, port) = address.rsplit_once(':').unwrap();
+    let user_dir = temp("mssql-all-databases");
+    std::fs::create_dir_all(user_dir.join("connections")).unwrap();
+    std::fs::write(
+        user_dir.join("connections/wide.toml"),
+        format!(
+            "schema_version = 1\nengine = \"sqlserver\"\nhost = \"{host}\"\nport = {port}\nuser = \"sa\"\ndatabase = \"master\"\npassword = {{ secret = \"cmd:echo Spelaion-test-1\" }}\nall_databases = true\n\n[tls]\nmode = \"require\"\n\n[mcp]\nexposed = true\n"
+        ),
+    )
+    .unwrap();
+    let server = server(None, &user_dir, false);
+    let answer = query(&server, "~/wide", "select db_name() as here").await;
+    let text = body(&answer);
+    assert!(!refused(&answer), "{text}");
+    assert!(text.contains("\"master\""), "{text}");
+    let listed = listed(&server).await;
+    assert_eq!(
+        listed.lines().filter(|l| l.contains("~/wide")).count(),
+        1,
+        "{listed}"
+    );
+}
+
 /// SDB-32: a statement's audit entry carries the database it ran in where the engine has one to
 /// tell apart from the connection: none on SQLite, the connection's own on PostgreSQL, the
 /// session's current one on MySQL (read from the session, no SQL of ours). A refused write

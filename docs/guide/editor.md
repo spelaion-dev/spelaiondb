@@ -7,9 +7,10 @@ to the user. Double-click a MySQL or MariaDB database in the connected explorer 
 query tab already connected to it. Queries and table tabs opened from the connected explorer
 use their own sessions, without asking again for the password already provided there.
 
-A PostgreSQL connection that opens other databases of its server (see
-[Connections](connections.md)) gives its tabs a database selector too, with the connection's
-own database and the others it opens. A PostgreSQL session cannot change database, so
+A PostgreSQL or SQL Server connection that opens other databases of its server (see
+[Connections](connections.md)) gives its tabs a database selector with the connection's own
+database and the others it opens. Each database has sessions of its own (a PostgreSQL session
+cannot change database, and such a SQL Server connection never moves one with `USE`), so
 choosing another one disconnects the tab and connects it to that database: it is refused
 while a script runs, it asks first if a transaction is open (which is rolled back), nothing
 you ran is run again, and the rows on screen, read in the other database, can no longer be
@@ -17,7 +18,9 @@ edited. A tab opened from a database in the explorer is on that database. The ta
 its database: restored after a restart it comes back disconnected, and connects to that
 database when run; if the connection no longer opens it, the tab comes back on the
 connection's own database with a note. Bookmarks and a table's saved filters are kept per
-database.
+database. On SQL Server a `USE` you type still runs, as the server allows, and the selector
+shows the database the session is in; one the connection does not open shows there but cannot
+be chosen.
 
 **Ctrl+Enter** runs the selection or, without one, the statement under the cursor, which is
 highlighted for a moment. The core finds it with the same dialect splitter that runs scripts
@@ -79,6 +82,14 @@ whose environment is `prod`/`production`, every statement that is not a read. Th
 in a confirmation dialog where **Cancel** has the focus; nothing runs until you choose
 **Run anyway**. This is a safety net against slips; read-only mode remains the barrier for
 connections that must never change.
+
+The questions a connection type adds can be turned off for yourself: **Run, and don't ask again
+on Production** in that dialog, or **Don't ask me before data changes** and **Don't ask me before
+every run** in Settings → Connection types. They are saved in your own `connection-types.toml`
+and can be turned back on there. Dropping, truncating and changing every row still ask, writes
+still wait for Commit where smart commit is on, and a type your team defines in the repository's
+`.spelaion/connection-types.toml` keeps every question the team set. `spelaiondb check` reminds
+you of the Production types on which you turned them off.
 
 ## Keyboard shortcuts
 

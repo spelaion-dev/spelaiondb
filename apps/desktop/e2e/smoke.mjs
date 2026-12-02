@@ -767,6 +767,9 @@ try {
     ["spelaiondb-plugin-spanner", "Google Cloud Spanner"],
     ["spelaiondb-plugin-hive", "Apache Hive, Apache Impala, Apache Kyuubi, Spark SQL (Thrift server)"],
     ["spelaiondb-plugin-jdbc", "H2 (through JDBC), HSQLDB (through JDBC)"],
+    ["spelaiondb-plugin-firestore", "Firestore"],
+    ["spelaiondb-plugin-couchdb", "CouchDB"],
+    ["spelaiondb-plugin-surrealdb", "SurrealDB"],
   ]) {
     const row = pluginList.locator(`[data-plugin="${plugin}"]`);
     await row.getByText(engines, { exact: true }).waitFor();
@@ -9125,14 +9128,54 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await replaceQuery(panel, "create temp table smart_tx (id int);");
   await run(panel);
   const prodRisk = page.getByRole("dialog", { name: "Run these statements?" });
-  await prodRisk.getByRole("button", { name: "Run anyway" }).click();
+  // ADR-098: only data changes on a type no team defines, so the dialog offers to stop asking,
+  // for this user only, and says where to turn it back on.
+  await prodRisk.getByText(/turns off data change questions on Production for you only/).waitFor();
+  await shot("09a-dont-ask-again");
+  await prodRisk.getByRole("button", { name: "Run, and don't ask again on Production" }).click();
   await prodRisk.waitFor({ state: "detached" });
+  assert.match(readFileSync(join(userDir, "connection-types.toml"), "utf8"), /\[types\.prod\][^[]*waive_confirm_data_changes = true/);
   await panel.locator(".tx-badge", { hasText: "TX open · 1" }).waitFor();
   assert.ok(!(await prodAutoCommit.isChecked()));
   await shot("09a-smart-commit");
   await panel.getByRole("button", { name: "Rollback", exact: true }).click();
   await panel.locator(".tx-badge").waitFor({ state: "detached" });
   await page.waitForFunction(() => document.querySelector(".tab-panel:not([hidden]) .transaction-controls input[type=checkbox]")?.checked === true);
+  // The next change runs without the question, in the same tab; smart commit still holds it.
+  await replaceQuery(panel, "create temp table smart_tx_again (id int);");
+  await run(panel);
+  await panel.locator(".tx-badge", { hasText: "TX open · 1" }).waitFor();
+  assert.equal(await page.getByRole("dialog", { name: "Run these statements?" }).count(), 0);
+  // A drop still asks: no waiver reaches the destructive questions.
+  await replaceQuery(panel, "drop table smart_tx_again;");
+  await run(panel);
+  const prodDrop = page.getByRole("dialog", { name: "Run these statements?" });
+  await prodDrop.getByText("DROP: removes the object and everything in it").waitFor();
+  assert.equal(await prodDrop.getByRole("button", { name: /don't ask again/ }).count(), 0);
+  await prodDrop.getByRole("button", { name: "Cancel" }).click();
+  await prodDrop.waitFor({ state: "detached" });
+  await panel.getByRole("button", { name: "Rollback", exact: true }).click();
+  await panel.locator(".tx-badge").waitFor({ state: "detached" });
+  // Turned back on in Settings › Connection types, where the list says it is off for this user.
+  await withSettings("types", async (settings) => {
+    const production = settings.getByRole("listitem", { name: "Production" });
+    await production.getByText(/not asking you before data changes/).waitFor();
+    await production.getByRole("button", { name: "Edit…" }).click();
+    const prodEditor = page.getByRole("dialog", { name: "Connection type Production" });
+    const dontAsk = prodEditor.getByRole("checkbox", { name: "Don't ask me before data changes" });
+    assert.ok(await dontAsk.isChecked());
+    await dontAsk.uncheck();
+    await prodEditor.getByRole("button", { name: "Save" }).click();
+    await prodEditor.waitFor({ state: "detached" });
+    await production.getByText(/not asking you before data changes/).waitFor({ state: "detached" });
+  });
+  assert.doesNotMatch(readFileSync(join(userDir, "connection-types.toml"), "utf8"), /waive_confirm_data_changes/);
+  // Asked again, in the tab that is still open.
+  await replaceQuery(panel, "create temp table smart_tx_asked (id int);");
+  await run(panel);
+  const askedAgain = page.getByRole("dialog", { name: "Run these statements?" });
+  await askedAgain.getByRole("button", { name: "Cancel" }).click();
+  await askedAgain.waitFor({ state: "detached" });
 
   step("add connection: catalog by category, test and save (personal, nothing in the repo)");
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
@@ -9932,6 +9975,134 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.ok(await sqlServerMonitor.getByRole("button", { name: "End connection" }).isEnabled());
   await activities.getByRole("button", { name: "Connections", exact: true }).click();
 
+  step("explorer: a SQL Server connection's databases, each in a session of its own (ADR-094, SDB-554)");
+  {
+    // Two databases of the server, each with a row that says which one it is.
+    const sqlcmd = (sql) => execFileSync("docker", [
+      "compose", "-f", join(root, "testing/docker/compose.yaml"), "exec", "-T", "sqlserver",
+      "/opt/mssql-tools18/bin/sqlcmd", "-C", "-S", "localhost", "-U", "sa", "-P", "Spelaion-test-1",
+      "-b", "-h", "-1", "-W", "-Q", `SET NOCOUNT ON; ${sql}`,
+    ], { encoding: "utf8" }).trim();
+    for (const database of ["smoke_mssql_hr", "smoke_mssql_sales"]) {
+      sqlcmd(`IF DB_ID(N'${database}') IS NULL CREATE DATABASE [${database}]`);
+      sqlcmd(`USE [${database}]; IF OBJECT_ID(N'dbo.smoke_marker') IS NULL CREATE TABLE dbo.smoke_marker (name nvarchar(128)); DELETE FROM dbo.smoke_marker; INSERT INTO dbo.smoke_marker VALUES (N'${database}')`);
+    }
+    // Landing in master, as an RDS login does, and naming the two others in the form.
+    await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+    const wizard = page.locator(".modal.wizard");
+    await wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^SQL Server$/ }) }).click();
+    await wizard.getByLabel("Name", { exact: true }).fill("SQL Server databases");
+    await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+    await wizard.getByLabel("Port", { exact: true }).fill("11433");
+    await wizard.getByLabel("Database", { exact: true }).fill("master");
+    await wizard.getByLabel("User", { exact: true }).fill("sa");
+    await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+    const choices = wizard.getByRole("radiogroup", { name: "Databases" });
+    // Its own only keeps the picker's USE, and says so (ADR-094 point 2).
+    await choices.getByRole("radio", { name: "Only master (a tab can still change database with USE)" }).waitFor();
+    await choices.getByRole("radio", { name: "These databases too" }).check();
+    await wizard.locator('textarea[name="databases"]').fill("smoke_mssql_sales\nSMOKE_MSSQL_HR");
+    await shot("sdb-554-sqlserver-form");
+    await wizard.getByRole("tab", { name: "Options" }).click();
+    await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+    await wizard.getByRole("button", { name: "Save", exact: true }).click();
+    await wizard.waitFor({ state: "detached" });
+    assert.match(readFileSync(join(userDir, "connections", "sql-server-databases.toml"), "utf8"), /databases = \[\s*"smoke_mssql_sales",\s*"SMOKE_MSSQL_HR",?\s*\]/);
+
+    const node = page.locator('.node:has(> .connection-row:has-text("SQL Server databases"))');
+    await node.locator(".connection-row .twisty").click();
+    await page.getByRole("dialog").getByText("Password for SQL Server databases").waitFor();
+    await page.getByLabel("Password", { exact: true }).fill("Spelaion-test-1");
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    // Its own database first, then the two it names (matched without regard to case), in the
+    // server's order; no other database of the server.
+    const databaseRow = (name) => node.locator(".database-row").filter({ has: page.locator(".label", { hasText: new RegExp(`^${name}$`) }) });
+    await databaseRow("master \\(its own\\)").waitFor();
+    await databaseRow("smoke_mssql_hr").waitFor();
+    await databaseRow("smoke_mssql_sales").waitFor();
+    assert.equal(await node.locator(".database-row").count(), 3);
+    assert.equal(await databaseRow("tempdb").count(), 0, "a database the file does not name is not listed");
+    // Logins are the server's: under the connection, not under a database.
+    await node.locator(".folder-row .label", { hasText: /^Logins$/ }).first().waitFor();
+    assert.equal(await node.locator(".database-node .folder-row .label", { hasText: /^Logins$/ }).count(), 0);
+
+    // Expanding another database opens exactly one more session, logged into it.
+    const sessionsOn = (database) => Number(sqlcmd(`SELECT count(*) FROM sys.dm_exec_sessions WHERE is_user_process = 1 AND database_id = DB_ID(N'${database}')`));
+    const before = sessionsOn("smoke_mssql_sales");
+    const sales = databaseRow("smoke_mssql_sales");
+    const salesNode = node.locator(".database-node").filter({
+      has: page.locator(".database-row").filter({ has: page.locator(".label", { hasText: /^smoke_mssql_sales$/ }) }),
+    });
+    await sales.locator(".twisty").click();
+    await salesNode.locator(".row .label", { hasText: /^dbo$/ }).first().waitFor();
+    assert.equal(sessionsOn("smoke_mssql_sales"), before + 1, "one session for the expanded database");
+    // Its users and roles belong to it: under its row.
+    await salesNode.locator(".row .label", { hasText: /^Users$/ }).first().waitFor();
+    await shot("sdb-554-sqlserver-databases");
+    await setTheme("dark", "dark");
+    await shot("sdb-554-sqlserver-databases-dark");
+    await setTheme("light", "light");
+
+    // A query opened from its row is on that database, with the session picker, never USE's.
+    await sales.click({ button: "right" });
+    await page.getByRole("menu", { name: "Database smoke_mssql_sales" }).getByRole("menuitem", { name: "New query", exact: true }).click();
+    const salesPanel = page.locator(".tab-panel:not([hidden])");
+    const ran = async (rows) => {
+      await salesPanel.locator(".statusline", { hasText: new RegExp(`(^|[^0-9])${rows} rows?\\b`) }).waitFor();
+      await page.locator(".tabbar .tab.active .tab-running").waitFor({ state: "detached" });
+    };
+    await salesPanel.locator(".status-connected").waitFor();
+    const picker = salesPanel.locator('select[name="tab-database"]');
+    await picker.waitFor();
+    assert.equal(await salesPanel.locator('select[aria-label="Database"]:not([name="tab-database"])').count(), 0, "no USE picker on such a connection");
+    assert.equal(await picker.inputValue(), "smoke_mssql_sales");
+    await salesPanel.locator(".cm-content").click();
+    await page.keyboard.insertText("select name from dbo.smoke_marker where name = db_name();");
+    await run(salesPanel);
+    await ran(1);
+    await shot("sdb-554-sqlserver-picker");
+
+    // The picker shows `database` and can be used again. The tab drops it while it connects and
+    // shows a new one after, so each check queries it again (an element held from before the
+    // switch is detached and never changes); the page's default timeout bounds the wait.
+    const pickerShows = (database) => page.waitForFunction((expected) => {
+      const select = document.querySelector('.tab-panel:not([hidden]) select[name="tab-database"]');
+      return select !== null && select.value === expected && !select.disabled;
+    }, database);
+    // Choosing another is a disconnect and a connect: to master, then to hr. A switch the user
+    // chose is not a lost connection.
+    await picker.selectOption("master");
+    await pickerShows("master");
+    await salesPanel.locator(".status-connected").waitFor();
+    assert.equal(await salesPanel.locator(".status-lost").count(), 0, "a database switch is not a lost connection");
+    await replaceQuery(salesPanel, "select name from sys.databases where db_name() = N'master' and name in (N'master', N'tempdb');");
+    await run(salesPanel);
+    await ran(2);
+    await picker.selectOption("smoke_mssql_hr");
+    await pickerShows("smoke_mssql_hr");
+    await salesPanel.locator(".status-connected").waitFor();
+    assert.equal(await salesPanel.locator(".status-lost").count(), 0, "a database switch is not a lost connection");
+    await replaceQuery(salesPanel, "select name from dbo.smoke_marker cross join (values (1), (2), (3)) as n(i) where name = db_name();");
+    await run(salesPanel);
+    await ran(3);
+    // A USE typed by the user still runs; the picker shows where the session is.
+    await replaceQuery(salesPanel, "USE [smoke_mssql_sales];");
+    await run(salesPanel);
+    await page.locator(".tabbar .tab.active .tab-running").waitFor({ state: "detached" });
+    await pickerShows("smoke_mssql_sales");
+    await page.locator(".tabbar .tab.active .close").click();
+
+    // Disconnecting from its row closes its session; deleting the connection closes the rest.
+    await sales.click({ button: "right" });
+    await page.getByRole("menu", { name: "Database smoke_mssql_sales" }).getByRole("menuitem", { name: "Disconnect", exact: true }).click();
+    await salesNode.locator(".row .label", { hasText: /^dbo$/ }).first().waitFor({ state: "detached" });
+    await (await connectionMenu("SQL Server databases")).getByRole("menuitem", { name: "Delete…" }).click();
+    const deleteDatabases = page.getByRole("dialog", { name: "Delete connection?" });
+    await deleteDatabases.getByRole("button", { name: "Delete connection", exact: true }).click();
+    await deleteDatabases.waitFor({ state: "detached" });
+    await page.locator(".connection-row", { hasText: "SQL Server databases" }).waitFor({ state: "detached" });
+  }
+
   step("MongoDB: a new connection, shell statements sent as commands, a collection opened from the explorer");
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
   wizard = page.locator(".modal.wizard");
@@ -10209,6 +10380,215 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.keyboard.press("Enter");
   await risk.waitFor({ state: "detached" });
 
+  // testing/docker's `orientdb` is in the `warehouse` profile: start it for this step
+  // (`docker compose -f testing/docker/compose.yaml up -d --wait orientdb`).
+  step("OrientDB: a new connection, a script split by the core, BEGIN refused, a guarded delete, a class opened from the explorer");
+  await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+  wizard = page.locator(".modal.wizard");
+  const orientdbCard = wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^OrientDB$/ }) });
+  // Its HTTP API cannot cancel a running statement: the card says so.
+  await orientdbCard.locator(".engine-card-soon", { hasText: "A running query cannot be cancelled" }).waitFor();
+  await orientdbCard.click();
+  await wizard.getByLabel("Name", { exact: true }).fill("OrientDB (Docker)");
+  await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+  await wizard.getByLabel("Port", { exact: true }).fill("12480");
+  await wizard.getByLabel("Database", { exact: true }).fill("spelaion");
+  await wizard.getByText(/^One database per connection, read through its HTTP port/).waitFor();
+  await wizard.getByLabel("User", { exact: true }).fill("admin");
+  await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+  await wizard.getByLabel("Password", { exact: true }).fill("spelaion");
+  await wizard.getByRole("tab", { name: "Options" }).click();
+  await wizard.getByText(/^Read-only mode and agents are not available for this engine yet/).waitFor();
+  await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.locator(".test-result", { hasText: /Connected · OrientDB 3\./ }).waitFor();
+  await wizard.getByRole("button", { name: "Save", exact: true }).click();
+  await wizard.waitFor({ state: "detached" });
+  assert.match(readFileSync(join(userDir, "connections", "orientdb-docker.toml"), "utf8"), /engine = "orientdb"/);
+  // `--` is no comment in OrientDB's SQL, `/* */` is; a `;` inside a string stays in it.
+  panel = await newQuery("OrientDB (Docker)", [
+    "CREATE CLASS SmokeNode IF NOT EXISTS EXTENDS V;",
+    "CREATE VERTEX SmokeNode SET name = 'a;b';",
+    "/* one row, however many runs came before */",
+    "SELECT name FROM SmokeNode WHERE name = 'a;b' LIMIT 1",
+  ].join("\n"));
+  await run(panel);
+  await page.getByRole("dialog").getByText("Password for OrientDB (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  // Each statement is a request of its own: a transaction on its own is refused, never sent.
+  await replaceQuery(panel, "BEGIN");
+  await run(panel);
+  await panel.getByText(/is not run here: each OrientDB statement is sent in a request of its own/).first().waitFor();
+  // The guard reads OrientDB's own statements.
+  await replaceQuery(panel, "DELETE VERTEX SmokeNode");
+  await run(panel);
+  risk = page.getByRole("dialog", { name: "Run these statements?" });
+  assert.equal(await risk.locator(".risk-list pre").innerText(), "DELETE VERTEX SmokeNode");
+  await page.keyboard.press("Enter");
+  await risk.waitFor({ state: "detached" });
+  // The database is the one schema; a vertex class opens with a bounded SELECT.
+  await page.locator('.connection-row:has-text("OrientDB (Docker)") .twisty').click();
+  await page.getByRole("dialog").getByText("Password for OrientDB (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const orientdbSchema = page.getByRole("button", { name: "Expand or collapse schema spelaion", exact: true });
+  if ((await orientdbSchema.getAttribute("aria-expanded")) !== "true") await orientdbSchema.click();
+  const orientdbClasses = orientdbSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
+  if ((await orientdbClasses.getAttribute("aria-expanded")) !== "true") await orientdbClasses.click();
+  const tabsBeforeClass = await page.getByRole("tab").count();
+  await orientdbSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^SmokeNode/ }).dblclick();
+  await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeClass);
+  const classPanel = page.locator(".tab-panel:not([hidden])");
+  await classPanel.locator(".cm-content", { hasText: "SELECT FROM `SmokeNode` LIMIT 200" }).waitFor();
+  await classPanel.locator(".statusline", { hasText: /\d+ rows?/ }).waitFor();
+  await shot("12a9-orientdb");
+
+  step("Couchbase: a new connection, SQL++ split by the core, BEGIN WORK refused, a guarded update, a collection opened from the explorer (SDB-332)");
+  // It needs testing/docker's `couchbase` (the `warehouse` profile) started.
+  await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+  wizard = page.locator(".modal.wizard");
+  await wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^Couchbase$/ }) }).click();
+  await wizard.getByLabel("Name", { exact: true }).fill("Couchbase (Docker)");
+  await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+  await wizard.getByLabel("Port", { exact: true }).fill("18093");
+  await wizard.getByLabel("Database", { exact: true }).fill("spelaion");
+  await wizard.getByText(/^One statement per request to the cluster's Query Service/).waitFor();
+  await wizard.getByLabel("User", { exact: true }).fill("Administrator");
+  await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+  await wizard.getByLabel("Password", { exact: true }).fill("spelaion");
+  await wizard.getByRole("tab", { name: "Options" }).click();
+  await wizard.getByText(/^Read-only mode and agents are not available for this engine yet/).waitFor();
+  await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.locator(".test-result", { hasText: /Connected · Couchbase Server 8\./ }).waitFor();
+  await wizard.getByRole("button", { name: "Save", exact: true }).click();
+  await wizard.waitFor({ state: "detached" });
+  assert.match(readFileSync(join(userDir, "connections", "couchbase-docker.toml"), "utf8"), /engine = "couchbase"/);
+  // `--` is a comment, `#` is not; a `;` inside a string stays in it. Read by its key, which
+  // sees the write at once (a collection without an index sees it a moment later).
+  panel = await newQuery("Couchbase (Docker)", [
+    "-- one document; its name holds a `;`",
+    "UPSERT INTO spelaion._default._default (KEY, VALUE) VALUES ('smoke1', {'name': 'a;b'});",
+    "SELECT META(d).id AS id, d.name FROM spelaion._default._default AS d USE KEYS 'smoke1'",
+  ].join("\n"));
+  await run(panel);
+  await page.getByRole("dialog").getByText("Password for Couchbase (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  // Each statement is a request of its own: a transaction is refused, never sent.
+  await replaceQuery(panel, "BEGIN WORK");
+  await run(panel);
+  await panel.getByText(/is not run here: each Couchbase statement is sent in a request of its own/).first().waitFor();
+  // The guard reads SQL++'s own statements: an UPDATE without WHERE or USE KEYS changes all.
+  await replaceQuery(panel, "UPDATE spelaion._default._default SET smoke = true");
+  await run(panel);
+  risk = page.getByRole("dialog", { name: "Run these statements?" });
+  assert.equal(await risk.locator(".risk-list pre").innerText(), "UPDATE spelaion._default._default SET smoke = true");
+  await page.keyboard.press("Enter");
+  await risk.waitFor({ state: "detached" });
+  // Each scope is a schema, `bucket.scope`; a collection opens with a bounded SELECT, its key
+  // first.
+  await page.locator('.connection-row:has-text("Couchbase (Docker)") .twisty').click();
+  await page.getByRole("dialog").getByText("Password for Couchbase (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const couchbaseScope = page.getByRole("button", { name: "Expand or collapse schema spelaion._default", exact: true });
+  if ((await couchbaseScope.getAttribute("aria-expanded")) !== "true") await couchbaseScope.click();
+  const couchbaseCollections = couchbaseScope.locator("xpath=..").getByRole("button", { name: "Expand or collapse Collections", exact: true });
+  if ((await couchbaseCollections.getAttribute("aria-expanded")) !== "true") await couchbaseCollections.click();
+  const tabsBeforeCollectionOpen = await page.getByRole("tab").count();
+  await couchbaseScope.locator("xpath=..").locator(".leaf-row", { hasText: /^_default/ }).dblclick();
+  await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeCollectionOpen);
+  const collectionOpened = page.locator(".tab-panel:not([hidden])");
+  await collectionOpened.locator(".cm-content", { hasText: "SELECT META(d).id AS `META().id`, d.* FROM `spelaion`.`_default`.`_default` AS d LIMIT 200" }).waitFor();
+  await collectionOpened.locator(".statusline", { hasText: /\d+ rows?/ }).waitFor();
+  await shot("12aa-couchbase");
+
+  // testing/docker's `surrealdb` is in the `documents` profile: start it for this step
+  // (`docker compose -f testing/docker/compose.yaml up -d --wait surrealdb`).
+  step("SurrealDB: a new connection on main/main, a transaction sent whole, USE refused, a guarded delete, the tab's picker, a table opened from the explorer (SDB-334)");
+  await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+  wizard = page.locator(".modal.wizard");
+  const surrealdbCard = wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^SurrealDB$/ }) });
+  // Its HTTP API cannot cancel a running statement: the card says so.
+  await surrealdbCard.locator(".engine-card-soon", { hasText: "A running query cannot be cancelled" }).waitFor();
+  await surrealdbCard.click();
+  await wizard.getByLabel("Name", { exact: true }).fill("SurrealDB (Docker)");
+  await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+  await wizard.getByLabel("Port", { exact: true }).fill("18010");
+  assert.equal(await wizard.getByLabel("Database", { exact: true }).getAttribute("placeholder"), "main/main");
+  await wizard.getByLabel("Database", { exact: true }).fill("main/main");
+  await wizard.getByText(/^Written namespace\/database/).waitFor();
+  await wizard.getByLabel("User", { exact: true }).fill("root");
+  await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+  await wizard.getByLabel("Password", { exact: true }).fill("spelaion");
+  await wizard.getByRole("tab", { name: "Options" }).click();
+  await wizard.getByText(/^Read-only mode and agents are not available for this engine yet/).waitFor();
+  await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.locator(".test-result", { hasText: /Connected · SurrealDB 4\./ }).waitFor();
+  await wizard.getByRole("button", { name: "Save", exact: true }).click();
+  await wizard.waitFor({ state: "detached" });
+  assert.match(readFileSync(join(userDir, "connections", "surrealdb-docker.toml"), "utf8"), /engine = "surrealdb"/);
+  // `#` is a comment, a `;` inside a string or a regular expression stays in it, and a
+  // transaction is one statement, sent whole.
+  panel = await newQuery("SurrealDB (Docker)", [
+    "DEFINE TABLE IF NOT EXISTS smoke_node;",
+    "DEFINE DATABASE IF NOT EXISTS smoke_other;",
+    "BEGIN;",
+    "UPSERT smoke_node:a SET name = 'a;b';",
+    "COMMIT;",
+    "# one row, however many runs came before",
+    "SELECT name FROM smoke_node WHERE name = /^a;b$/",
+  ].join("\n"));
+  await run(panel);
+  await page.getByRole("dialog").getByText("Password for SurrealDB (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  // `USE` would last one request: refused, never sent; the tab's picker moves the session.
+  await replaceQuery(panel, "USE DB smoke_other");
+  await run(panel);
+  await panel.getByText(/is not run here: each SurrealDB request names its namespace and database/).first().waitFor();
+  const surrealdbDatabase = panel.getByLabel("Database", { exact: true });
+  await page.waitForFunction((el) => !el.disabled && el.value === "main/main", await surrealdbDatabase.elementHandle());
+  await surrealdbDatabase.selectOption("main/smoke_other");
+  await page.waitForFunction((el) => !el.disabled && el.value === "main/smoke_other", await surrealdbDatabase.elementHandle());
+  await replaceQuery(panel, "RETURN $session.db");
+  await run(panel);
+  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  const surrealdbGrid = panel.getByRole("grid");
+  await surrealdbGrid.focus();
+  await surrealdbGrid.getByRole("gridcell", { name: /^Row 1, value \(.*\): smoke_other$/ }).waitFor();
+  await surrealdbDatabase.selectOption("main/main");
+  await page.waitForFunction((el) => !el.disabled && el.value === "main/main", await surrealdbDatabase.elementHandle());
+  // The guard reads SurrealQL's own statements.
+  await replaceQuery(panel, "DELETE smoke_node");
+  await run(panel);
+  risk = page.getByRole("dialog", { name: "Run these statements?" });
+  assert.equal(await risk.locator(".risk-list pre").innerText(), "DELETE smoke_node");
+  await risk.getByRole("button", { name: "Cancel" }).click();
+  await risk.waitFor({ state: "detached" });
+  // The database is the one schema; a table opens with a bounded SELECT.
+  await page.locator('.connection-row:has-text("SurrealDB (Docker)") .twisty').click();
+  await page.getByRole("dialog").getByText("Password for SurrealDB (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const surrealdbSchema = page.getByRole("button", { name: "Expand or collapse schema main", exact: true });
+  if ((await surrealdbSchema.getAttribute("aria-expanded")) !== "true") await surrealdbSchema.click();
+  const surrealdbTables = surrealdbSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Collections", exact: true });
+  if ((await surrealdbTables.getAttribute("aria-expanded")) !== "true") await surrealdbTables.click();
+  const tabsBeforeSurrealTable = await page.getByRole("tab").count();
+  await surrealdbSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^smoke_node/ }).dblclick();
+  await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeSurrealTable);
+  const surrealTablePanel = page.locator(".tab-panel:not([hidden])");
+  await surrealTablePanel.locator(".cm-content", { hasText: "SELECT * FROM `smoke_node` LIMIT 200" }).waitFor();
+  await surrealTablePanel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await shot("12a10-surrealdb");
+
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
   wizard = page.locator(".modal.wizard");
   await wizard.locator(".engine-card", { hasText: "PostgreSQL" }).click();
@@ -10272,6 +10652,263 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.match(saved, /\[mcp\]\nexposed = true\nwrites = "allow"/);
   assert.doesNotMatch(saved, /wrong|password = "/);
   assert.ok(!existsSync(join(demo, ".spelaion", "connections", "shop-copy.toml")), "personal connections stay out of the repository");
+
+  step("Firestore: the emulator without a credential, queries read by the core, a collection opened from the explorer (SDB-336)");
+  {
+    // testing/docker's emulator (started by name: `up -d --wait firestore`), its smoke project
+    // emptied and filled as its administrator.
+    const emulator = "http://127.0.0.1:18085";
+    const database = "projects/spelaion-smoke/databases/(default)";
+    const admin = { authorization: "Bearer owner", "content-type": "application/json" };
+    const emptied = await fetch(`${emulator}/emulator/v1/${database}/documents`, { method: "DELETE", headers: admin });
+    assert.ok(emptied.ok, `the Firestore emulator answers on ${emulator}: start it with up -d --wait firestore`);
+    const writes = [
+      ["smoke/alice", { name: { stringValue: "Alice" }, age: { integerValue: "30" } }],
+      ["smoke/bob", { name: { stringValue: "Bob" }, age: { integerValue: "15" } }],
+    ].map(([path, fields]) => ({ update: { name: `${database}/documents/${path}`, fields } }));
+    const written = await fetch(`${emulator}/v1/${database}/documents:commit`, { method: "POST", headers: admin, body: JSON.stringify({ writes }) });
+    assert.ok(written.ok, `the emulator took the documents: ${written.status}`);
+  }
+  await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+  wizard = page.locator(".modal.wizard");
+  await wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^Firestore$/ }) }).click();
+  // Google's own Firestore is the default: no address, no port, no user, no TLS of the file's,
+  // and its credential is a key or a token (ADR-095).
+  assert.deepEqual(await wizard.getByRole("tab").allTextContents(), ["Main", "SSH", "Options"]);
+  assert.equal(await wizard.getByLabel("Emulator address", { exact: true }).inputValue(), "");
+  assert.equal(await wizard.getByLabel("Port", { exact: true }).count(), 0);
+  assert.equal(await wizard.getByLabel("User", { exact: true }).count(), 0);
+  await wizard.getByLabel("Service account key or access token", { exact: true }).waitFor();
+  await wizard.getByText(/^Without an address, SpelaionDB connects to Google's own Firestore/).waitFor();
+  // The emulator: its address, and nothing asked or sent.
+  await wizard.getByLabel("Name", { exact: true }).fill("Firestore emulator (Docker)");
+  await wizard.getByLabel("Emulator address", { exact: true }).fill("127.0.0.1");
+  await wizard.getByLabel("Port", { exact: true }).fill("18085");
+  await wizard.getByLabel("Database", { exact: true }).fill("projects/spelaion-smoke/databases/(default)");
+  await wizard.getByText("The Firestore emulator takes no credential: nothing is asked or sent.").waitFor();
+  assert.equal(await wizard.getByLabel("Service account key or access token", { exact: true }).count(), 0);
+  await wizard.getByRole("tab", { name: "Options" }).click();
+  await wizard.getByText(/^Read-only mode and agents are not available for this engine yet/).waitFor();
+  await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.locator(".test-result", { hasText: /Connected · Firestore emulator/ }).waitFor();
+  await shot("12a7-firestore-form");
+  await wizard.getByRole("button", { name: "Save", exact: true }).click();
+  await wizard.waitFor({ state: "detached" });
+  {
+    const file = readFileSync(join(userDir, "connections", "firestore-emulator-docker.toml"), "utf8");
+    assert.match(file, /engine = "firestore"/);
+    assert.match(file, /host = "127.0.0.1"/);
+    assert.doesNotMatch(file, /password|user =|\[tls\]|read_only|\[session\]/);
+  }
+  // The core reads each statement and sends the query it made of it.
+  panel = await newQuery("Firestore emulator (Docker)", 'collection("smoke")\n  .where("age", ">=", 18)\n  .orderBy("age", "desc")\n  .limit(10)');
+  await run(panel);
+  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  // The grid draws its cells; the active one is read through its accessible name. The emulator
+  // gives a document's fields in the order they were written: `_id`, then `name`, then `age`.
+  const firestoreGrid = panel.getByRole("grid");
+  await firestoreGrid.focus();
+  await firestoreGrid.getByRole("gridcell", { name: /^Row 1, _id \(.*\): alice$/ }).waitFor();
+  await page.keyboard.press("ArrowRight");
+  await firestoreGrid.getByRole("gridcell", { name: /^Row 1, name \(.*\): Alice$/ }).waitFor();
+  await page.keyboard.press("ArrowRight");
+  await firestoreGrid.getByRole("gridcell", { name: /^Row 1, age \(.*\): 30$/ }).waitFor();
+  // What the core cannot read is refused where it is, and nothing is sent.
+  await replaceQuery(panel, 'collection("smoke").add({"name": "Carol"})');
+  await run(panel);
+  await panel.getByText(/add\(…\) is not read/).first().waitFor();
+  // The explorer lists the root collections; opening one runs a bounded query.
+  await page.locator('.connection-row:has-text("Firestore emulator (Docker)") .twisty').click();
+  const firestoreSchema = page.getByRole("button", { name: "Expand or collapse schema (default)", exact: true });
+  if ((await firestoreSchema.getAttribute("aria-expanded")) !== "true") await firestoreSchema.click();
+  const firestoreCollections = firestoreSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Collections", exact: true });
+  if ((await firestoreCollections.getAttribute("aria-expanded")) !== "true") await firestoreCollections.click();
+  const tabsBeforeFirestore = await page.getByRole("tab").count();
+  await firestoreSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^smoke/ }).dblclick();
+  await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeFirestore);
+  const firestorePanel = page.locator(".tab-panel:not([hidden])");
+  await firestorePanel.locator(".cm-content", { hasText: 'collection("smoke").limit(200)' }).waitFor();
+  await firestorePanel.locator(".statusline", { hasText: "2 rows" }).waitFor();
+  await shot("12a7-firestore");
+
+  step("Harper: a new connection, its SQL split by the core, a line break after the first word refused, a guarded delete, a table opened from the explorer (SDB-335)");
+  // It needs testing/docker's `harper` (the `warehouse` profile) started. Harper's SQL cannot
+  // create a database or a table: the operations API makes them, as Harper's Studio would.
+  const harperOp = async (body) => {
+    const r = await fetch("http://127.0.0.1:19925/", {
+      method: "POST",
+      headers: { Authorization: `Basic ${Buffer.from("admin:spelaion").toString("base64")}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { ok: r.ok, text: await r.text() };
+  };
+  await harperOp({ operation: "drop_database", database: "smoke" });
+  const harperDb = await harperOp({ operation: "create_database", database: "smoke" });
+  assert.ok(harperDb.ok, harperDb.text);
+  const harperTable = await harperOp({ operation: "create_table", database: "smoke", table: "items", primary_key: "id" });
+  assert.ok(harperTable.ok, harperTable.text);
+  await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+  wizard = page.locator(".modal.wizard");
+  await wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^Harper$/ }) }).click();
+  await wizard.getByLabel("Name", { exact: true }).fill("Harper (Docker)");
+  await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+  await wizard.getByLabel("Port", { exact: true }).fill("19925");
+  await wizard.getByLabel("Database", { exact: true }).fill("smoke");
+  await wizard.getByText(/^Reached through its operations API/).waitFor();
+  await wizard.getByLabel("User", { exact: true }).fill("admin");
+  await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+  await wizard.getByLabel("Password", { exact: true }).fill("spelaion");
+  await wizard.getByRole("tab", { name: "Options" }).click();
+  await wizard.getByText(/^Read-only mode and agents are not available for this engine yet/).waitFor();
+  await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.locator(".test-result", { hasText: /Connected · Harper 5\./ }).waitFor();
+  await wizard.getByRole("button", { name: "Save", exact: true }).click();
+  await wizard.waitFor({ state: "detached" });
+  assert.match(readFileSync(join(userDir, "connections", "harper-docker.toml"), "utf8"), /engine = "harper"/);
+  // The comment before a statement is left out of it (Harper names a statement by its first
+  // word); a `;` inside a string stays in it; each statement is a request of its own.
+  panel = await newQuery("Harper (Docker)", [
+    "-- one record; its name holds a `;`",
+    "INSERT INTO smoke.items (id, name) VALUES (1, 'a;b');",
+    "SELECT id, name FROM smoke.items WHERE id = 1",
+  ].join("\n"));
+  await run(panel);
+  await page.getByRole("dialog").getByText("Password for Harper (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  // Harper would misread a line break after the first word: refused with its place, never sent.
+  await replaceQuery(panel, "SELECT\n* FROM smoke.items");
+  await run(panel);
+  await panel.getByText(/Harper reads a statement's kind from the text before its first space/).first().waitFor();
+  // The guard reads Harper's statements: a DELETE without WHERE deletes every record.
+  await replaceQuery(panel, "DELETE FROM smoke.items");
+  await run(panel);
+  risk = page.getByRole("dialog", { name: "Run these statements?" });
+  assert.equal(await risk.locator(".risk-list pre").innerText(), "DELETE FROM smoke.items");
+  await page.keyboard.press("Enter");
+  await risk.waitFor({ state: "detached" });
+  // Each database is a schema, its tables open with a bounded SELECT.
+  await page.locator('.connection-row:has-text("Harper (Docker)") .twisty').click();
+  await page.getByRole("dialog").getByText("Password for Harper (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  // Scoped to this connection's tree: another engine's step has a `smoke` schema too.
+  const harperNode = page.locator('.node:has(> .connection-row:has-text("Harper (Docker)"))');
+  const harperSchema = harperNode.getByRole("button", { name: "Expand or collapse schema smoke", exact: true });
+  if ((await harperSchema.getAttribute("aria-expanded")) !== "true") await harperSchema.click();
+  const harperTables = harperSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
+  if ((await harperTables.getAttribute("aria-expanded")) !== "true") await harperTables.click();
+  const tabsBeforeHarperTable = await page.getByRole("tab").count();
+  await harperSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^items/ }).dblclick();
+  await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeHarperTable);
+  const harperOpened = page.locator(".tab-panel:not([hidden])");
+  await harperOpened.locator(".cm-content", { hasText: "SELECT * FROM `smoke`.`items` LIMIT 200" }).waitFor();
+  await harperOpened.locator(".statusline", { hasText: /\d+ rows?/ }).waitFor();
+  await shot("12ab-harper");
+  await harperOp({ operation: "drop_database", database: "smoke" });
+  // Collapsed, so the next steps' explorer is not crowded by Harper's tree.
+  await page.locator('.connection-row:has-text("Harper (Docker)") .twisty').click();
+  await page.locator('.connection-row:has-text("Harper (Docker)") .twisty[aria-expanded="false"]').waitFor();
+
+  step("CouchDB: a new connection, requests read by the core, a path refused, a guarded delete, documents and a view opened from the explorer (SDB-333)");
+  {
+    // testing/docker's CouchDB (started by name: `up -d --wait couchdb`), its smoke database
+    // dropped and filled as its administrator.
+    const server = "http://127.0.0.1:15984";
+    const admin = { authorization: `Basic ${Buffer.from("spelaion:spelaion").toString("base64")}`, "content-type": "application/json" };
+    const dropped = await fetch(`${server}/smoke`, { method: "DELETE", headers: admin });
+    assert.ok(dropped.ok || dropped.status === 404, `CouchDB answers on ${server}: start it with up -d --wait couchdb`);
+    assert.ok((await fetch(`${server}/smoke`, { method: "PUT", headers: admin })).ok, "the smoke database is created");
+    const docs = [
+      { _id: "alice", name: "Alice", age: 30 },
+      { _id: "bob", name: "Bob", age: 15 },
+      { _id: "_design/reports", views: { by_age: { map: "function (doc) { if (doc.age) emit(doc.age, doc.name); }" } } },
+    ];
+    const written = await fetch(`${server}/smoke/_bulk_docs`, { method: "POST", headers: admin, body: JSON.stringify({ docs }) });
+    assert.ok(written.ok, `CouchDB took the documents: ${written.status}`);
+  }
+  await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+  wizard = page.locator(".modal.wizard");
+  await wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^CouchDB$/ }) }).click();
+  await wizard.getByLabel("Name", { exact: true }).fill("CouchDB (Docker)");
+  await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+  await wizard.getByLabel("Port", { exact: true }).fill("15984");
+  await wizard.getByLabel("Database", { exact: true }).fill("smoke");
+  await wizard.getByText(/^Reached through its HTTP API \(5984\)/).waitFor();
+  await wizard.getByLabel("User", { exact: true }).fill("spelaion");
+  await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+  await wizard.getByLabel("Password", { exact: true }).fill("spelaion");
+  await wizard.getByRole("tab", { name: "Options" }).click();
+  await wizard.getByText(/^Read-only mode and agents are not available for this engine yet/).waitFor();
+  await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.locator(".test-result", { hasText: /Connected · CouchDB 3\./ }).waitFor();
+  await shot("12a7-couchdb-form");
+  await wizard.getByRole("button", { name: "Save", exact: true }).click();
+  await wizard.waitFor({ state: "detached" });
+  {
+    const file = readFileSync(join(userDir, "connections", "couchdb-docker.toml"), "utf8");
+    assert.match(file, /engine = "couchdb"/);
+    assert.doesNotMatch(file, /password = "|read_only|\[session\]/);
+  }
+  // The core splits the script at each method and sends the request it read: the JSON body
+  // whole, its braces and strings kept.
+  panel = await newQuery("CouchDB (Docker)", [
+    "# documents of adults",
+    "GET /smoke/alice",
+    "",
+    "POST /smoke/_find",
+    '{"selector": {"age": {"$gte": 18}}, "fields": ["_id", "name", "age"]}',
+  ].join("\n"));
+  await run(panel);
+  await page.getByRole("dialog").getByText("Password for CouchDB (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  const couchdbGrid = panel.getByRole("grid");
+  await couchdbGrid.focus();
+  await couchdbGrid.getByRole("gridcell", { name: /^Row 1, _id \(.*\): alice$/ }).waitFor();
+  // A path that could leave the server is refused where it is, and never sent.
+  await replaceQuery(panel, "GET /smoke/../_node/_local/_config");
+  await run(panel);
+  await panel.getByText(/expected a plain path from \/ on this connection's server/).first().waitFor();
+  // The guard reads CouchDB's own routes: deleting a database is asked about first. Cancel has
+  // the focus, so Enter leaves the database where it is.
+  await replaceQuery(panel, "DELETE /smoke");
+  await run(panel);
+  risk = page.getByRole("dialog", { name: "Run these statements?" });
+  assert.equal(await risk.locator(".risk-list pre").innerText(), "DELETE /smoke");
+  await page.keyboard.press("Enter");
+  await risk.waitFor({ state: "detached" });
+  // The connection's database is the one schema: `_all_docs` opens with a Mango query, a view
+  // with a bounded read.
+  await page.locator('.connection-row:has-text("CouchDB (Docker)") .twisty').click();
+  await page.getByRole("dialog").getByText("Password for CouchDB (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  // Scoped to this connection's tree: Harper's step has a `smoke` schema too.
+  const couchdbNode = page.locator('.node:has(> .connection-row:has-text("CouchDB (Docker)"))');
+  const couchdbSchema = couchdbNode.getByRole("button", { name: "Expand or collapse schema smoke", exact: true });
+  if ((await couchdbSchema.getAttribute("aria-expanded")) !== "true") await couchdbSchema.click();
+  const couchdbCollections = couchdbSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Collections", exact: true });
+  if ((await couchdbCollections.getAttribute("aria-expanded")) !== "true") await couchdbCollections.click();
+  const tabsBeforeAllDocs = await page.getByRole("tab").count();
+  await couchdbSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^_all_docs/ }).dblclick();
+  await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeAllDocs);
+  const allDocsPanel = page.locator(".tab-panel:not([hidden])");
+  await allDocsPanel.locator(".cm-content", { hasText: "POST /smoke/_find" }).waitFor();
+  // Mango leaves the design document out.
+  await allDocsPanel.locator(".statusline", { hasText: "2 rows" }).waitFor();
+  const tabsBeforeView = await page.getByRole("tab").count();
+  await couchdbSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^_design\/reports\/_view\/by_age/ }).dblclick();
+  await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeView);
+  const viewPanel = page.locator(".tab-panel:not([hidden])");
+  await viewPanel.locator(".cm-content", { hasText: "GET /smoke/_design/reports/_view/by_age?limit=200" }).waitFor();
+  await viewPanel.locator(".statusline", { hasText: "2 rows" }).waitFor();
+  await shot("12a7-couchdb");
 
   step("edit a connection: same file, comments of the form kept, location fixed");
   await (await connectionMenu("Docker PG (wizard)")).getByRole("menuitem", { name: "Edit…" }).click();

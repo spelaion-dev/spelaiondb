@@ -78,6 +78,72 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   of their body. Read-only mode and AI agents read in a read-only transaction, which writes no
   row; a sequence (generator) can still move on through a function called from a `SELECT`,
   because sequences are outside transactions.
+- **OrientDB:** OrientDB 3.x through its HTTP port (2480 by default), one database per
+  connection, with a user and a password of that database (new databases have no default
+  users). Write OrientDB's own SQL: `/* */` is its only comment, names may be quoted with
+  backticks, and a script block (`IF`, `WHILE`, `FOREACH`) keeps the `;`s inside its braces.
+  Each statement is sent in a request of its own, so a transaction cannot span statements:
+  `BEGIN`, `COMMIT` and `ROLLBACK` on their own are refused, while a block runs whole, in one
+  request. A running query **cannot be cancelled**: the HTTP API has no way to, so it runs until
+  the server finishes it. The explorer lists the database's classes (vertices, edges and the
+  others) and opens one with a bounded `SELECT`. Read-only mode and AI agents are not offered:
+  SpelaionDB has no read barrier for OrientDB yet; the guard still asks before dropping a class
+  or changing every record. Gremlin is not supported.
+- **Couchbase:** Couchbase Server 7.6 or later through its Query Service (port 8093 by default,
+  18093 with TLS), with a user of the cluster. The **Database** is optional: a bucket name shows
+  only that bucket in the explorer; otherwise every bucket the user may read is listed, each
+  scope as `bucket.scope` with its collections. Write SQL++ (N1QL): `--` and `/* */` are
+  comments, names may be quoted with backticks, and a statement names its keyspace as
+  `bucket.scope.collection`. Each statement is sent in a request of its own, so a transaction
+  cannot span statements: `BEGIN WORK`, `START TRANSACTION`, `COMMIT`, `ROLLBACK` and `SAVEPOINT`
+  are refused. A running query can be cancelled. A collection without an index is read by a
+  sequential scan, which sees a write a moment later; create a primary index for a collection you
+  write and read at once. Opening a collection runs a bounded `SELECT` with each document's key
+  first, as `META().id`. Read-only mode and AI agents are not offered: SpelaionDB has no read
+  barrier for Couchbase yet; the guard still asks before dropping anything or changing every
+  document.
+- **SurrealDB:** SurrealDB 4 through its HTTP port (8000 by default), with a root, namespace or
+  database user. The database is written `namespace/database` (`main/main` on a new server);
+  the tab's database picker lists the namespaces' databases the user may see and moves the tab
+  to another. Write SurrealQL: `--`, `#`, `//` and `/* */` are comments, names may be quoted
+  with backticks or `⟨…⟩`, and a block (`IF`, `FOR`, `{ … }`) keeps the `;`s inside its braces.
+  Each statement is sent in a request of its own, so nothing lasts past it: `LET` holds for one
+  statement (put it in a block to use it), and `USE` is refused (use the picker). A whole
+  transaction, from `BEGIN` to `COMMIT` or `CANCEL`, is one statement and runs in one request.
+  A `/` after a keyword that could start a regular expression or divide, where the two would
+  run different things, is refused: put what it divides in parentheses. A running query
+  **cannot be cancelled**: the HTTP API has no way to. The explorer lists the database's tables
+  (relation tables apart) and opens one with a bounded `SELECT`. Read-only mode and AI agents
+  are not offered: SpelaionDB has no read barrier for SurrealDB yet; the guard still asks
+  before removing a table or changing every record. Record users and live queries are not
+  supported.
+- **Harper:** Harper 5 (formerly HarperDB) through its operations API (port 9925 by default),
+  with a Harper user. The **Database** is optional: a database name shows only that database in
+  the explorer; otherwise every database the user may read is listed, each with its tables.
+  Write Harper's SQL: `SELECT`, `INSERT`, `UPDATE` and `DELETE`, naming each table as
+  `database.table`. Names go in backticks or brackets; `'…'` and `"…"` are both strings. Harper
+  reads a statement's kind from the text before its first space, so a statement must begin with
+  its keyword followed by a space: SpelaionDB refuses one that begins with a comment or has a
+  line break right after its first word, before sending it. Its SQL cannot create databases or
+  tables: make them in Harper's Studio or its operations API. Each statement is sent in a request
+  of its own, and a running query cannot be cancelled: Harper goes on with it after SpelaionDB
+  stops waiting. Opening a table runs `SELECT * FROM \`database\`.\`table\` LIMIT 200`.
+  Read-only mode and AI agents are not offered: SpelaionDB has no read barrier for Harper yet;
+  the guard still asks before an `UPDATE` or `DELETE` without `WHERE`.
+- **Other databases of the server (PostgreSQL and SQL Server):** the **Databases** choice
+  says what the connection opens besides its own database: nothing (**Only** its database),
+  **These databases too** (one name per line; PostgreSQL's names are case-sensitive, SQL
+  Server's are not), or **Every database of the server**. Each database opens in a session of
+  its own with this connection's settings (read-only mode, type, masking, route), logged into
+  that database, and the explorer and a tab's database selector show them (see
+  [Explorer](explorer.md) and [Running SQL](editor.md)). AI agents only ever reach the
+  connection's own database. On SQL Server, **Only** its database keeps what a SQL Server
+  connection always did: a tab's selector lists every database and changes with `USE`; a file
+  that already listed databases shows the same ones, now also in the explorer. A SQL Server
+  connection with a list never moves a session with `USE` itself, and a session setup that does
+  fails the session. Babelfish keeps its own database. A statement can still name another
+  database (`other.dbo.t`) or `USE` it, as the server allows: the list is what SpelaionDB opens,
+  not a permission.
 - **Kubernetes:** a connection can go through **Kubernetes** instead of an SSH tunnel, in
   its own tab of the form: pick a context of your kubeconfig, a namespace, the resource type
   (service, pod or deployment), its name and its port, every list read from `kubectl` as you
@@ -279,6 +345,122 @@ forwarding is not supported.
 MongoDB plugin 0.1.1 is pinned for this support. DNS discovery and its validation are tested
 against a local DNS stand-in, and the plugin is tested against a local TLS replica set,
 including through SSH. A real Atlas cluster has **not been tested**.
+
+## Firestore
+
+A Firestore connection names its database as Google does:
+`projects/<project>/databases/<database>`, where the default database is `(default)`.
+
+**Google's own Firestore.** Leave **Emulator address** empty. SpelaionDB connects to
+`firestore.googleapis.com` with verified TLS and sends the credential to no other host. The
+credential goes in **Service account key or access token**:
+
+- **A service account key.** Paste the whole JSON file Google gives. SpelaionDB keeps four of
+  its fields in the system keychain (the account's e-mail, the key's id, the private key and the
+  project). It signs one-hour tokens with the key and renews them while the connection is open,
+  so the plugin never sees the key.
+- **Your own Google account.** In the connection file, use a reference that prints a token,
+  for example `password = { secret = "cmd:gcloud auth print-access-token" }`. Such a token is
+  not renewed yet: when Google refuses it after an hour, reconnect.
+
+SpelaionDB never reads `GOOGLE_APPLICATION_CREDENTIALS`, gcloud's own files or the metadata
+server.
+
+**The emulator.** Type its address and port. It is reached over plain HTTP and takes no
+credential, so the form asks for none, and a connection file with a host and a password is
+refused.
+
+```toml
+schema_version = 1
+engine = "firestore"
+database = "projects/shop-prod/databases/(default)"
+password = { secret = "keychain" }
+```
+
+**Queries** use the query builder of Firestore's own libraries. SpelaionDB reads each one and
+sends Firestore the exact query it read:
+
+```js
+collection("users").where("age", ">=", 18).orderBy("age", "desc").limit(50)
+collectionGroup("orders").where("status", "in", ["paid", "sent"])
+doc("users/alice")
+```
+
+- **Methods:** `where`, `orderBy`, `limit`, `offset`, `select` and an optional `get()`.
+- **Operators:** `==`, `!=`, `<`, `<=`, `>`, `>=`, `array-contains`, `array-contains-any`, `in`
+  and `not-in`.
+- **Values:** JSON, plus `timestamp("…")` and `ref("path")`.
+
+Anything else, writes included, is refused before it is sent. Results show one row per
+document:
+
+- `_id` comes first: the document's id, or its path in a collection group.
+- Then the fields of the first rows, as typed columns.
+- Last comes a `…` column with whatever did not fit.
+
+Opening a collection in the explorer shows its first 200 documents.
+
+**Not available:**
+
+- writes;
+- read-only mode and AI agents;
+- subcollections in the explorer;
+- aggregations.
+
+Google's servers themselves have **not been tested**: the tests run against Google's emulator.
+
+## CouchDB
+
+A CouchDB connection reaches CouchDB 3 through its HTTP API (port 5984 by default), with TLS
+when the connection asks for it. The user and password log in with HTTP Basic; without a user,
+the server answers as it answers anyone. JWT and proxy authentication are not supported.
+
+**Database** is optional for a server administrator, whose explorer lists every database. Any
+other user names a database there: CouchDB lets only administrators list the server's
+databases, so the explorer shows just that one.
+
+**Requests** are written as CouchDB's documentation writes them: a method, a path from `/` and
+an optional JSON body on the lines below. A script holds several; each starts with a method at
+the start of a line, and `#` starts a comment line:
+
+```http
+# Open orders, newest first
+POST /orders/_find
+{"selector": {"status": "open"}, "sort": [{"created": "desc"}], "limit": 50}
+
+GET /orders/_design/reports/_view/by_customer?group=true
+```
+
+- The path is plain. `%` escapes, `..`, `//`, `#` and a host are refused before anything is
+  sent, so a document whose id needs escaping is read with `_find` or `_all_docs` instead.
+  Query parameters go after `?`, each once.
+- Before anything runs, the core asks before deleting a database, a design document or an index,
+  and before `_purge`. On a `prod`/`production` connection it also asks before any write, and
+  before what it does not classify: the server's configuration, nodes and sessions, `_users`,
+  `_replicator`, replications, a database's `_security`, and a design document's `_show`,
+  `_list`, `_update` and `_rewrite` functions.
+- A running request can be cancelled.
+
+**Results:**
+
+- A Mango query shows one row per document, `_id` and `_rev` first. When no index served the
+  query, CouchDB's warning comes as a notice.
+- A view, `_all_docs` and `_changes` show one row per element.
+- A document or any other answer shows as one row.
+- Columns are the fields of the first rows, as typed columns. Last comes a `…` column with
+  whatever did not fit.
+
+**The explorer** lists each database. In it are `_all_docs`, each design document (Mango indexes
+marked as such) and each design document's views. Opening `_all_docs` runs a Mango query and
+opening a view reads it, 200 rows at most; opening a design document shows it.
+
+**Not available:**
+
+- read-only mode and AI agents;
+- results streamed as they arrive (an answer is read whole, up to 64 MiB).
+
+Tested against CouchDB 3.5.3, the official image, directly and through SSH. TLS is tested in the
+plugin's repository.
 
 ## Importing from other clients
 

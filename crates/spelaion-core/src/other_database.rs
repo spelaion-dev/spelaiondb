@@ -1,22 +1,28 @@
-//! The other databases of a PostgreSQL connection (ADR-074): which ones it opens, and opening a
-//! session on one of them. Every decision is here; the explorer and the tabs only ask.
+//! The other databases of a PostgreSQL connection (ADR-074) or a SQL Server one (ADR-094):
+//! which ones it opens, and opening a session on one of them. Every decision is here; the
+//! explorer and the tabs only ask.
 //!
 //! - **What it opens** ([`connection_databases`]): its own database, and the others its file
 //!   names (`databases`) or every one the server lists (`all_databases`), read from the
 //!   driver's `list_databases` on its own session and narrowed to the file's names, compared
-//!   exactly (PostgreSQL's names are case-sensitive). A plugin that cannot list them leaves the
-//!   connection with its own database, with the reason.
+//!   exactly on PostgreSQL (its names are case-sensitive) and without regard to case on SQL
+//!   Server (as its picker's filter always was, SDB-396). A plugin that cannot list them leaves
+//!   the connection with its own database, with the reason.
 //! - **Opening one** ([`open_other_database`]): a new session, never a switch (point 4). It is
 //!   the connection's own resolved definition with only `ConnectParams.database` changed: the
 //!   same host, user, password, TLS and route (the same tunnel of the pool, point 5), the same
 //!   read-only mode, masking, connection type and setup statements, through
 //!   [`crate::open_connection`] like every session. Its default schema is not set (it is the
 //!   connection's own database's): it starts with the server's `search_path`.
-//! - **Refused**, each with its own reason ([`OtherDatabaseError`]): an engine or a server that
-//!   is not PostgreSQL itself (point 7), a pooler (point 7), a file that names no other
-//!   database, a name the file does not name (exactly), a name the server does not list, and a
-//!   database another connection with the same login has as its own (point 3), which is named
-//!   so the user opens that one instead.
+//! - **Refused**, each with its own reason ([`OtherDatabaseError`]): an engine that opens no
+//!   other database, a server that is not PostgreSQL itself or SQL Server itself (ADR-074
+//!   point 7, ADR-094 point 6: Babelfish), a pooler (point 7), a file that names no other
+//!   database, a name the file does not name, a name the server does not list, and a database
+//!   another connection with the same login has as its own (point 3), which is named so the
+//!   user opens that one instead.
+//!
+//! On SQL Server a session is opened with the database in its login, never moved with `USE`
+//! (ADR-094 point 4); [`crate::open_connection`] fails a session whose setup moved it.
 //!
 //! Agents never come here (point 8): the MCP server opens the file's `database` only.
 
@@ -55,14 +61,15 @@ impl ConnectionDatabases {
 /// Why a session on another database was not opened.
 #[derive(Debug, thiserror::Error)]
 pub enum OtherDatabaseError {
-    /// Only a PostgreSQL connection opens other databases.
-    #[error("only a PostgreSQL connection opens other databases of its server")]
-    NotPostgres,
-    /// The server is not PostgreSQL itself: its other databases are not checked yet.
+    /// Only a PostgreSQL or SQL Server connection opens other databases.
+    #[error("only a PostgreSQL or SQL Server connection opens other databases of its server")]
+    EngineOpensNone,
+    /// The server is not PostgreSQL itself, or not SQL Server itself: its other databases are
+    /// not checked yet.
     #[error(
-        "this server is {family}, not PostgreSQL itself: other databases of its server are not opened yet"
+        "this server is {family}, not {engine} itself: other databases of its server are not opened yet"
     )]
-    OtherFamily { family: String },
+    OtherFamily { family: String, engine: String },
     /// A pooler routes by its own list of names, not the server's.
     #[error(
         "this connection goes through a pooler, which routes by its own list of names: it opens only its own database"
@@ -73,12 +80,13 @@ pub enum OtherDatabaseError {
         "this connection opens only its own database: name the others in its `databases`, or set `all_databases`"
     )]
     NoneNamed,
-    /// Not one of the names the file lists (compared exactly: PostgreSQL's names are
-    /// case-sensitive).
+    /// Not one of the names the file lists (compared exactly on PostgreSQL, whose names are
+    /// case-sensitive; without regard to case on SQL Server).
     #[error("{database} is not one of the databases this connection names")]
     NotNamed { database: String },
-    /// Not a database the server lists for this user (a template, one that refuses
-    /// connections, one without `CONNECT`, or none of that name).
+    /// Not a database the server lists for this user (on PostgreSQL a template, one that
+    /// refuses connections, one without `CONNECT`; on SQL Server one that is offline or that the
+    /// login may not enter; or none of that name).
     #[error("{database} is not a database this server lists for this user")]
     NotListed { database: String },
     /// Another connection with the same login has it as its own database: it opens only as
@@ -99,8 +107,9 @@ pub enum OtherDatabaseError {
     Open(#[from] OpenError),
 }
 
-/// Whether a connection's file still opens `database` (ADR-074): its own, one its `databases`
-/// names (exactly), or any under `all_databases`. A restored tab that was on a database its file
+/// Whether a connection's file still opens `database` (ADR-074, ADR-094): its own, one its
+/// `databases` names (exactly on PostgreSQL, without regard to case on SQL Server), or any under
+/// `all_databases`. A restored tab that was on a database its file
 /// no longer opens comes back on its connection's own, with a note (SDB-505). Under
 /// `all_databases` the server's list decides when the tab connects.
 pub fn file_opens_database(file: &ConnectionFile, database: &str) -> bool {
@@ -108,16 +117,38 @@ pub fn file_opens_database(file: &ConnectionFile, database: &str) -> bool {
         || (file.engine.opens_other_databases()
             && file.pooler.is_none()
             && (file.all_databases
-                || file
-                    .databases
-                    .as_ref()
-                    .is_some_and(|names| names.iter().any(|n| n == database))))
+                || file.databases.as_ref().is_some_and(|names| {
+                    names.iter().any(|n| same_name(file.engine, n, database))
+                })))
 }
+
+/// Whether `a` and `b` name the same database of `engine`'s server, as the file names them:
+/// exactly on PostgreSQL, without regard to case on SQL Server (ADR-094 point 2).
+fn same_name(engine: Engine, a: &str, b: &str) -> bool {
+    if engine.database_names_ignore_case() {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
+/// Whether this connection opens its other databases each in a session of its own (its file
+/// names some, or all: ADR-074, ADR-094). Such a connection's tabs never change database with
+/// `USE` on their session (`select_database`, ADR-094 point 4): the picker opens a session on the
+/// one chosen ([`change_session_database`]). A SQL Server connection that opens only its own
+/// database keeps its picker's `USE` (point 2).
+pub fn opens_databases_as_sessions(resolved: &ResolvedConnection) -> bool {
+    resolved.engine.opens_other_databases()
+        && !matches!(resolved.other_databases, OtherDatabases::None)
+}
+
+/// Why `select_database` is refused on a connection that opens its databases as sessions.
+pub const OPENS_DATABASES_AS_SESSIONS: &str = "this connection opens each of its databases in a session of its own: choose the database in the tab's database picker";
 
 /// The databases `own` opens: its own, and the others its file names or the server lists.
 pub async fn connection_databases(own: &OpenConnection) -> ConnectionDatabases {
     let database = own.resolved.params.database.clone();
-    if own.resolved.engine != Engine::Postgres
+    if !own.resolved.engine.opens_other_databases()
         || matches!(own.resolved.other_databases, OtherDatabases::None)
     {
         return ConnectionDatabases::Own(database);
@@ -137,12 +168,11 @@ pub async fn connection_databases(own: &OpenConnection) -> ConnectionDatabases {
             };
         }
     };
+    let engine = own.resolved.engine;
     let mut names = vec![database.clone()];
-    names.extend(
-        listed
-            .into_iter()
-            .filter(|name| *name != database && named(&own.resolved.other_databases, name)),
-    );
+    names.extend(listed.into_iter().filter(|name| {
+        !same_name(engine, name, &database) && named(engine, &own.resolved.other_databases, name)
+    }));
     ConnectionDatabases::Several(names)
 }
 
@@ -177,9 +207,10 @@ pub async fn open_other_database(
         return Ok(open_connection(saved, engines, options, results).await?);
     }
     server_refusal(own)?;
+    let engine = own.resolved.engine;
     match &own.resolved.other_databases {
         OtherDatabases::None => return Err(OtherDatabaseError::NoneNamed),
-        OtherDatabases::Named(names) if !names.iter().any(|n| n == database) => {
+        OtherDatabases::Named(names) if !names.iter().any(|n| same_name(engine, n, database)) => {
             return Err(OtherDatabaseError::NotNamed {
                 database: database.to_string(),
             });
@@ -194,20 +225,25 @@ pub async fn open_other_database(
         });
     }
     // Only what the server lists for this user: never a template or a database that refuses
-    // connections, even under `all_databases`.
+    // connections, even under `all_databases`. On SQL Server the name the server lists is the
+    // one the session logs into.
     let listed = own
         .session
         .connection()
         .list_databases()
         .await
         .map_err(|e| OtherDatabaseError::Unlisted(e.to_string()))?;
-    if !listed.iter().any(|n| n == database) {
+    let Some(listed) = listed
+        .iter()
+        .find(|n| n.as_str() == database)
+        .or_else(|| listed.iter().find(|n| same_name(engine, n, database)))
+    else {
         return Err(OtherDatabaseError::NotListed {
             database: database.to_string(),
         });
-    }
+    };
     Ok(open_connection(
-        on_database(&own.resolved, database),
+        on_database(&own.resolved, listed),
         engines,
         options,
         results,
@@ -215,8 +251,9 @@ pub async fn open_other_database(
     .await?)
 }
 
-/// A tab's change of database (ADR-074 point 4, SDB-505): on PostgreSQL a session never changes
-/// database, so this opens a new session on `database` of `current`'s connection, as
+/// A tab's change of database (ADR-074 point 4, SDB-505, ADR-094 point 4): a session the core
+/// opened never changes database, so this opens a new session on `database` of `current`'s
+/// connection, as
 /// [`open_other_database`] does with its refusals, for the caller to put in `current`'s place.
 /// Refused while `current` runs a script, waits on an error's answer, or is cancelling one:
 /// nothing the user ran is cut short or run again. The caller asks about an open transaction
@@ -248,7 +285,7 @@ pub fn database_owner(
     database: &str,
     configuration: &Configuration<'_>,
 ) -> Option<(ConnectionId, String)> {
-    if database == own.resolved.params.database || own.resolved.engine != Engine::Postgres {
+    if database == own.resolved.params.database || !own.resolved.engine.opens_other_databases() {
         return None;
     }
     if saved(configuration, &own.resolved).is_some_and(|saved| saved.params.database == database) {
@@ -299,28 +336,37 @@ fn refusal(
     pooled: bool,
     family: Option<&ServerFamily>,
 ) -> Result<(), OtherDatabaseError> {
-    if engine != Engine::Postgres {
-        return Err(OtherDatabaseError::NotPostgres);
+    if !engine.opens_other_databases() {
+        return Err(OtherDatabaseError::EngineOpensNone);
     }
     if pooled {
         return Err(OtherDatabaseError::Pooler);
     }
+    let other = |family: &str| OtherDatabaseError::OtherFamily {
+        family: family.to_string(),
+        engine: engine.label().to_string(),
+    };
+    if engine == Engine::Sqlserver {
+        // Only Babelfish is told apart; a server that does not say is SQL Server itself
+        // (SDB-313, ADR-094 point 6).
+        return match family {
+            None => Ok(()),
+            Some(family) => Err(other(family.name())),
+        };
+    }
     match family {
         Some(ServerFamily::PostgreSql) => Ok(()),
-        Some(family) => Err(OtherDatabaseError::OtherFamily {
-            family: family.name().to_string(),
-        }),
-        None => Err(OtherDatabaseError::OtherFamily {
-            family: "a server whose kind could not be read".into(),
-        }),
+        Some(family) => Err(other(family.name())),
+        None => Err(other("a server whose kind could not be read")),
     }
 }
 
-/// Whether the file's choice takes `name` (exactly).
-fn named(choice: &OtherDatabases, name: &str) -> bool {
+/// Whether the file's choice takes `name` (exactly on PostgreSQL, without regard to case on SQL
+/// Server).
+fn named(engine: Engine, choice: &OtherDatabases, name: &str) -> bool {
     match choice {
         OtherDatabases::None => false,
-        OtherDatabases::Named(names) => names.iter().any(|n| n == name),
+        OtherDatabases::Named(names) => names.iter().any(|n| same_name(engine, n, name)),
         OtherDatabases::All => true,
     }
 }
@@ -346,11 +392,14 @@ fn owner(
         .filter(|entry| entry.id != own.id && entry.file.engine == own.engine)
         .find(|entry| match resolver.resolve(&entry.id) {
             Ok(other) => {
-                other.params.database == database && crate::session_source::same_login(own, &other)
+                same_name(own.engine, &other.params.database, database)
+                    && crate::session_source::same_login(own, &other)
             }
             Err(_) => {
                 let file = &entry.file;
-                file.database.as_deref() == Some(database)
+                file.database
+                    .as_deref()
+                    .is_some_and(|d| same_name(own.engine, d, database))
                     && file.host.as_deref() == Some(own.params.host.as_str())
                     && file.port.unwrap_or(own.params.port) == own.params.port
                     && file.user.as_deref() == Some(own.params.user.as_str())
@@ -369,7 +418,7 @@ mod tests {
         assert!(refusal(Engine::Postgres, false, Some(&postgres)).is_ok());
         assert!(matches!(
             refusal(Engine::Mysql, false, Some(&ServerFamily::MySql)),
-            Err(OtherDatabaseError::NotPostgres)
+            Err(OtherDatabaseError::EngineOpensNone)
         ));
         assert!(matches!(
             refusal(Engine::Postgres, true, Some(&postgres)),
@@ -385,7 +434,7 @@ mod tests {
         ] {
             let refused = refusal(Engine::Postgres, false, Some(&family));
             assert!(
-                matches!(&refused, Err(OtherDatabaseError::OtherFamily { family: f }) if f == family.name()),
+                matches!(&refused, Err(OtherDatabaseError::OtherFamily { family: f, .. }) if f == family.name()),
                 "{family:?}: {refused:?}"
             );
         }
@@ -397,12 +446,36 @@ mod tests {
     }
 
     #[test]
-    fn the_files_names_are_compared_exactly() {
+    fn sql_server_itself_opens_other_databases_and_babelfish_does_not() {
+        // A SQL Server that does not say otherwise is SQL Server (SDB-313).
+        assert!(refusal(Engine::Sqlserver, false, None).is_ok());
+        let refused = refusal(Engine::Sqlserver, false, Some(&ServerFamily::Babelfish));
+        assert!(
+            matches!(&refused, Err(OtherDatabaseError::OtherFamily { family, engine })
+                if family == "Babelfish" && engine == "SQL Server"),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn the_files_names_are_compared_exactly_on_postgresql() {
+        let pg = Engine::Postgres;
         let list = OtherDatabases::Named(vec!["billing".into()]);
-        assert!(named(&list, "billing"));
-        assert!(!named(&list, "Billing"));
-        assert!(!named(&list, "billing "));
-        assert!(named(&OtherDatabases::All, "anything"));
-        assert!(!named(&OtherDatabases::None, "billing"));
+        assert!(named(pg, &list, "billing"));
+        assert!(!named(pg, &list, "Billing"));
+        assert!(!named(pg, &list, "billing "));
+        assert!(named(pg, &OtherDatabases::All, "anything"));
+        assert!(!named(pg, &OtherDatabases::None, "billing"));
+    }
+
+    #[test]
+    fn the_files_names_are_compared_without_case_on_sql_server() {
+        let mssql = Engine::Sqlserver;
+        let list = OtherDatabases::Named(vec!["cert_cpt".into()]);
+        assert!(named(mssql, &list, "cert_cpt"));
+        assert!(named(mssql, &list, "Cert_CPT"));
+        assert!(!named(mssql, &list, "cert_cpt "));
+        assert!(!named(mssql, &list, "cert_luckia"));
+        assert!(!named(mssql, &OtherDatabases::None, "cert_cpt"));
     }
 }

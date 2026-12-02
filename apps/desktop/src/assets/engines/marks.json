@@ -32,10 +32,13 @@
     "cassandra": "apachecassandra.svg",
     "scylladb": "scylladb.svg",
     "neo4j": "neo4j.svg",
+    "couchbase": "couchbase.svg",
+    "surrealdb": "surrealdb.svg",
     "elasticsearch": "elasticsearch.svg",
     "opensearch": "opensearch.svg",
     "solr": "apachesolr.svg",
-    "meilisearch": "meilisearch.svg"
+    "meilisearch": "meilisearch.svg",
+    "couchdb": "apachecouchdb.svg"
   },
   "colored": ["sqlserver", "oracle"],
   "without": {
@@ -51,6 +54,9 @@
     "kyuubi": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" },
     "impala": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" },
     "tdengine": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" },
-    "hsqldb": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" }
+    "hsqldb": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" },
+    "firestore": { "shows": "database", "why": "no Firestore mark in Simple Icons 16.36.0 or Devicon 2.18.0; Firebase's is another product's" },
+    "orientdb": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" },
+    "harper": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" }
   }
 }

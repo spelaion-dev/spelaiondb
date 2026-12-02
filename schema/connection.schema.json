@@ -305,6 +305,36 @@
           "description": "Firebird 3 to 5, served by its plugin over Firebird's wire protocol (SDB-319). Its read\nbarrier is a read-only transaction, read back from `MON$TRANSACTIONS`. A running\nstatement cannot be cancelled yet.",
           "type": "string",
           "const": "firebird"
+        },
+        {
+          "description": "Google Cloud Firestore, served only by its plugin over its REST API (SDB-336). Its\nlanguage is the query builder of Firestore's libraries, read by the core (ADR-056); its\ncredentials are a service account key the core signs with, or an access token (ADR-095).\nA connection with a host is the emulator, without credentials. No read-only mode and no\nagents.",
+          "type": "string",
+          "const": "firestore"
+        },
+        {
+          "description": "OrientDB 3.2, a multi-model (document and graph) database served only by its plugin over\nthe server's HTTP API, one database per connection. Its SQL is shaped like SQL but its\nown: sent as text, one statement per request, read by the core's own lists (ADR-056).\nNo read-only mode and no agents.",
+          "type": "string",
+          "const": "orientdb"
+        },
+        {
+          "description": "Apache CouchDB 3, a document database served only by its plugin over its HTTP API. Its\nlanguage is the core's HTTP requests (a method, a plain path, a JSON body), the same the\nsearch engines use; the explorer shows its databases as schemas. No read-only mode and\nno agents.",
+          "type": "string",
+          "const": "couchdb"
+        },
+        {
+          "description": "SurrealDB 4, a multi-model database served only by its plugin over the server's HTTP API.\nA connection's database is a namespace and a database, `namespace/database`, which the\ntab's picker changes. SurrealQL is shaped like SQL but its own: sent as text, one\nstatement (or one whole transaction) per request, read by the core's own lists\n(ADR-056). No read-only mode and no agents.",
+          "type": "string",
+          "const": "surrealdb"
+        },
+        {
+          "description": "Couchbase Server 7.6 and later, served only by its plugin over the cluster's Query\nService. Its SQL++ (N1QL) is shaped like SQL but its own: sent as text, one statement\nper request, read by the core's own lists (ADR-056). `database`, when set, is the one\nbucket the explorer shows. No read-only mode and no agents.",
+          "type": "string",
+          "const": "couchbase"
+        },
+        {
+          "description": "Harper 5 (formerly HarperDB), served only by its plugin over its operations API. Its SQL\nsubset is shaped like SQL but read by AlaSQL, not standard SQL: sent as text, one\nstatement per request, read by the core's own lists (ADR-056, ADR-096). `database`, when\nset, is the one database the explorer shows. No read-only mode and no agents.",
+          "type": "string",
+          "const": "harper"
         }
       ]
     },

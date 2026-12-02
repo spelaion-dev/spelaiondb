@@ -80,16 +80,22 @@ pub fn embedded_dump_path(
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
+        | Engine::Orientdb
+        | Engine::Couchbase
+        | Engine::Surrealdb
+        | Engine::Harper
         | Engine::Flightsql
         | Engine::Dremio
         | Engine::Gizmosql
         | Engine::Neo4j
         | Engine::Elasticsearch
+        | Engine::Couchdb
         | Engine::Opensearch
         | Engine::Solr
         | Engine::Meilisearch
         | Engine::Databend
         | Engine::Spanner
+        | Engine::Firestore
         | Engine::Hive
         | Engine::Spark
         | Engine::Kyuubi
@@ -214,16 +220,22 @@ pub async fn embedded_dump(
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
+        | Engine::Orientdb
+        | Engine::Couchbase
+        | Engine::Surrealdb
+        | Engine::Harper
         | Engine::Flightsql
         | Engine::Dremio
         | Engine::Gizmosql
         | Engine::Neo4j
         | Engine::Elasticsearch
+        | Engine::Couchdb
         | Engine::Opensearch
         | Engine::Solr
         | Engine::Meilisearch
         | Engine::Databend
         | Engine::Spanner
+        | Engine::Firestore
         | Engine::Hive
         | Engine::Spark
         | Engine::Kyuubi

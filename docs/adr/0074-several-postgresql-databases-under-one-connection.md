@@ -8,6 +8,8 @@
 - **Amends:** ADR-024 (the explorer of such a connection has a database level), ADR-037 (the
   default schema applies in the connection's own database)
 - **Decides:** SDB-45
+- **Extended by:** ADR-094 (a SQL Server connection opens the other databases of its server the
+  same way, with the same keys; without them it keeps its picker's `USE`)
 
 ## Context
 A connection is one file with one `database`. On MySQL, MariaDB and SQL Server that is only

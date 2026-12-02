@@ -331,12 +331,33 @@ pub fn engine_catalog() -> Vec<EngineInfo> {
         supported(Engine::Tdengine, "TDengine", Analytical, Network),
         // Cypher over the HTTP Query API (ADR-056).
         supported(Engine::Neo4j, "Neo4j", NoSql, Network),
+        // OrientDB's SQL over its HTTP API, read by the core, through spelaiondb-plugin-orientdb
+        // (ADR-056, SDB-346). A running statement cannot be cancelled: its card says so
+        // (`limitations.orientdb`).
+        supported(Engine::Orientdb, "OrientDB", NoSql, Network),
+        // SurrealQL over its HTTP API, read by the core, through spelaiondb-plugin-surrealdb
+        // (ADR-056, SDB-334). A running statement cannot be cancelled: its card says so
+        // (`limitations.surrealdb`).
+        supported(Engine::Surrealdb, "SurrealDB", NoSql, Network),
+        // SQL++ over the cluster's Query Service, read by the core, through
+        // spelaiondb-plugin-couchbase (ADR-056, SDB-332).
+        supported(Engine::Couchbase, "Couchbase", NoSql, Network),
+        // Harper's SQL over its operations API, read by the core, through
+        // spelaiondb-plugin-harper (ADR-056, ADR-096, SDB-335).
+        supported(Engine::Harper, "Harper", NoSql, Network),
         // HTTP request consoles, read and guarded by the core (ADR-056).
         // Open Distro is retired and is not a planned connection.
         supported(Engine::Elasticsearch, "Elasticsearch", NoSql, Network),
         supported(Engine::Opensearch, "OpenSearch", NoSql, Network),
         supported(Engine::Solr, "Solr", NoSql, Network),
         supported(Engine::Meilisearch, "Meilisearch", NoSql, Network),
+        // Through spelaiondb-plugin-firestore, its queries read by the core (ADR-056) and its
+        // Google credentials held by the core (ADR-095): Google's own without a host, the
+        // emulator with one.
+        supported(Engine::Firestore, "Firestore", NoSql, Network),
+        // CouchDB's HTTP API, in the core's HTTP request language with CouchDB's own routes,
+        // through spelaiondb-plugin-couchdb (ADR-056, SDB-333).
+        supported(Engine::Couchdb, "CouchDB", NoSql, Network),
     ]
 }
 
@@ -410,10 +431,14 @@ mod tests {
             Engine::Cassandra,
             Engine::Tdengine,
             Engine::Neo4j,
+            Engine::Orientdb,
+            Engine::Surrealdb,
             Engine::Databend,
             Engine::Spanner,
             Engine::H2,
             Engine::Hsqldb,
+            Engine::Firestore,
+            Engine::Couchdb,
         ] {
             assert_eq!(
                 catalog

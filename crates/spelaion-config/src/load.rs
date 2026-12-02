@@ -247,10 +247,15 @@ pub fn load(start: Option<&Path>, user_dir: &Path) -> Config {
         }
     }
     config.workspace_root = start.and_then(find_workspace);
-    config.user_types = load_types(&user_dir.join(CONNECTION_TYPES_FILE), &mut config.problems);
+    config.user_types = load_types(
+        &user_dir.join(CONNECTION_TYPES_FILE),
+        false,
+        &mut config.problems,
+    );
     if let Some(root) = &config.workspace_root {
         config.team_types = load_types(
             &workspace_dir(root).join(CONNECTION_TYPES_FILE),
+            true,
             &mut config.problems,
         );
     }
@@ -306,11 +311,19 @@ pub fn load(start: Option<&Path>, user_dir: &Path) -> Config {
     config
 }
 
-fn load_types(path: &Path, problems: &mut Vec<ConfigError>) -> TypesLayer {
+fn load_types(path: &Path, team: bool, problems: &mut Vec<ConfigError>) -> TypesLayer {
     if !path.exists() {
         return TypesLayer::Absent;
     }
-    match parse_file::<ConnectionTypesFile>(path).and_then(|file| validate_types(path, file)) {
+    match parse_file::<ConnectionTypesFile>(path)
+        .and_then(|file| validate_types(path, file))
+        .and_then(|file| {
+            if team {
+                refuse_team_waivers(path, file)
+            } else {
+                Ok(file)
+            }
+        }) {
         Ok(file) => TypesLayer::Loaded {
             path: path.to_path_buf(),
             file,
@@ -343,6 +356,25 @@ pub(crate) fn validate_types(
     check_version(path, file.schema_version)?;
     for (id, kind) in &file.types {
         validate_type(id, kind).map_err(|m| ConfigError::new(path, m))?;
+    }
+    Ok(file)
+}
+
+/// A team's `connection-types.toml` may not waive a question (ADR-098): only a user may, for
+/// themselves, in the personal file. A repository can never loosen anyone.
+fn refuse_team_waivers(
+    path: &Path,
+    file: ConnectionTypesFile,
+) -> Result<ConnectionTypesFile, ConfigError> {
+    for (id, kind) in &file.types {
+        if kind.waive_confirm_data_changes || kind.waive_confirm_execution {
+            return Err(ConfigError::new(
+                path,
+                format!(
+                    "connection type {id:?}: waive_confirm_data_changes and waive_confirm_execution belong in a user's own connection-types.toml, never in a team's"
+                ),
+            ));
+        }
     }
     Ok(file)
 }
@@ -563,13 +595,39 @@ pub(crate) fn validate_connection(
         .collect(),
         // The service name is the database; the thin driver has no operating-system login,
         // so a user is always needed (ADR-059). Firebird's database is its path on the server
-        // or an alias, and its plugin logs in with a user and a password (SDB-319).
-        Engine::Oracle | Engine::Firebird => [
+        // or an alias, and its plugin logs in with a user and a password (SDB-319). OrientDB's
+        // HTTP API names the database in every request and logs in as one of its users (SDB-346),
+        // and so does SurrealDB's, whose database is `namespace/database` (SDB-334).
+        Engine::Oracle | Engine::Firebird | Engine::Orientdb | Engine::Surrealdb => [
             (
                 "host",
                 file.host.is_none() && file.kubernetes.is_none() && file.tunnel.is_none(),
             ),
             ("database", file.database.is_none()),
+            ("user", file.user.is_none()),
+        ]
+        .into_iter()
+        .filter_map(|(k, m)| m.then_some(k))
+        .collect(),
+        // A Couchbase connection logs in to the cluster as one of its users; the bucket is
+        // optional (a statement names its keyspace), and narrows the explorer when given.
+        Engine::Couchbase => [
+            (
+                "host",
+                file.host.is_none() && file.kubernetes.is_none() && file.tunnel.is_none(),
+            ),
+            ("user", file.user.is_none()),
+        ]
+        .into_iter()
+        .filter_map(|(k, m)| m.then_some(k))
+        .collect(),
+        // A Harper connection logs in as one of its users; the database is optional (a statement
+        // names each table's database), and narrows the explorer when given.
+        Engine::Harper => [
+            (
+                "host",
+                file.host.is_none() && file.kubernetes.is_none() && file.tunnel.is_none(),
+            ),
             ("user", file.user.is_none()),
         ]
         .into_iter()
@@ -608,6 +666,7 @@ pub(crate) fn validate_connection(
         | Engine::Tdengine
         | Engine::Neo4j
         | Engine::Elasticsearch
+        | Engine::Couchdb
         | Engine::Opensearch
         | Engine::Solr
         | Engine::Meilisearch => [(
@@ -619,6 +678,11 @@ pub(crate) fn validate_connection(
         .collect(),
         // What another person's engine needs is its plugin's to say, when it connects.
         Engine::External => Vec::new(),
+        // Without a host it is Google's own Firestore, whose host the core fixes (ADR-095).
+        Engine::Firestore => [("database", file.database.is_none())]
+            .into_iter()
+            .filter_map(|(k, m)| m.then_some(k))
+            .collect(),
     };
     if !missing.is_empty() {
         return Err(ConfigError::new(
@@ -629,6 +693,9 @@ pub(crate) fn validate_connection(
                 missing.join(", ")
             ),
         ));
+    }
+    if file.engine == Engine::Firestore {
+        crate::check_firestore(&file).map_err(|e| ConfigError::new(path, e))?;
     }
     // A LocalDB instance is reached through its pipe on this machine: no network route, no port
     // and no certificate to verify.
@@ -731,16 +798,16 @@ pub(crate) fn validate_connection(
             "cleartext_password is for MySQL and MariaDB: the mysql_clear_password authentication plugin",
         ));
     }
-    // ADR-074: on PostgreSQL `databases` and `all_databases` say which other databases the
-    // connection opens. One or the other, and never behind a pooler, which routes by its own
-    // list of names, not the server's.
+    // ADR-074 and ADR-094: on PostgreSQL and SQL Server `databases` and `all_databases` say
+    // which other databases the connection opens. One or the other, and never behind a pooler,
+    // which routes by its own list of names, not the server's.
     if file.all_databases {
         if !file.engine.opens_other_databases() {
             let label = file.engine.label();
             return Err(ConfigError::new(
                 path,
                 format!(
-                    "all_databases is for PostgreSQL, whose connection may open the other databases of its server; {label} has no such list: remove `all_databases`"
+                    "all_databases is for PostgreSQL and SQL Server, whose connections may open the other databases of their server; {label} has no such list: remove `all_databases`"
                 ),
             ));
         }
@@ -841,6 +908,7 @@ pub(crate) fn validate_connection(
             | Engine::Tdengine
             | Engine::Neo4j
             | Engine::Elasticsearch
+            | Engine::Couchdb
             | Engine::Opensearch
             | Engine::Solr
             | Engine::Meilisearch
@@ -895,7 +963,47 @@ pub(crate) fn validate_connection(
                     "Firebird logs in with a user and a password: it has no client certificates",
                 ));
             }
+            Engine::Firestore => {
+                return Err(ConfigError::new(
+                    path,
+                    "Firestore logs in with a service account key or an access token: it has no client certificates",
+                ));
+            }
+            Engine::Orientdb => {
+                return Err(ConfigError::new(
+                    path,
+                    "OrientDB connections log in with a user and a password: client certificates are not supported",
+                ));
+            }
+            Engine::Couchbase => {
+                return Err(ConfigError::new(
+                    path,
+                    "Couchbase connections log in with a user and a password: client certificates are not supported",
+                ));
+            }
+            Engine::Surrealdb => {
+                return Err(ConfigError::new(
+                    path,
+                    "SurrealDB connections log in with a user and a password: client certificates are not supported",
+                ));
+            }
+            Engine::Harper => {
+                return Err(ConfigError::new(
+                    path,
+                    "Harper connections log in with a user and a password: client certificates are not supported",
+                ));
+            }
         }
+    }
+    // Every SurrealDB request names a namespace and a database (SDB-334).
+    if file.engine == Engine::Surrealdb
+        && let Some(database) = &file.database
+        && !surrealdb_place(database)
+    {
+        return Err(ConfigError::new(
+            path,
+            "a SurrealDB connection's database is written namespace/database (for example main/main)",
+        ));
     }
     if let Some(seconds) = file.keepalive {
         if file.engine.is_file() && seconds > 0 {
@@ -984,6 +1092,20 @@ pub(crate) fn validate_connection(
         }
     }
     Ok(file)
+}
+
+/// Whether `database` names a SurrealDB namespace and a database: two parts around one `/`. One
+/// with a `${…}` variable is checked by the plugin, once the variable is expanded.
+fn surrealdb_place(database: &str) -> bool {
+    if database.contains("${") {
+        return true;
+    }
+    match database.split_once('/') {
+        Some((namespace, database)) => {
+            !namespace.trim().is_empty() && !database.trim().is_empty() && !database.contains('/')
+        }
+        None => false,
+    }
 }
 
 pub(crate) fn validate_tunnel(path: &Path, file: TunnelFile) -> Result<TunnelFile, ConfigError> {

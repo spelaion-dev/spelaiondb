@@ -5,8 +5,9 @@
 //! `let _turn = crate::serial::file_turn(module_path!());`.
 //!
 //! `cargo test -p spelaion-core edit_source` runs one file (its tests' names start with it).
-//! `hive`, `trino`, `influxdb`, `mysql_family`, `postgres_family` and `search` stay binaries of
-//! their own, run apart by name (`--test hive`) in CI's and AGENTS.md's later phases.
+//! `hive`, `trino`, `influxdb`, `mysql_family`, `postgres_family`, `search`, `firestore`,
+//! `orientdb`, `couchdb`, `surrealdb`, `couchbase` and `harper` stay binaries of their own,
+//! run apart by name (`--test hive`) in CI's and AGENTS.md's later phases.
 //!
 //! A new test file is a module here, uses `crate::engines` or `crate::support` instead of
 //! declaring them, and takes its turn in each test.
@@ -101,6 +102,7 @@ mod session_sqlserver;
 mod settings_transfer;
 mod shown_databases;
 mod spanner;
+mod sqlserver_other_databases;
 mod tdengine;
 mod tls_warning;
 mod transactions;
@@ -134,6 +136,12 @@ fn every_test_takes_its_files_turn() {
             "mysql_family.rs",
             "postgres_family.rs",
             "search.rs",
+            "firestore.rs",
+            "orientdb.rs",
+            "couchdb.rs",
+            "surrealdb.rs",
+            "couchbase.rs",
+            "harper.rs",
             "main.rs",
             "serial.rs",
         ];

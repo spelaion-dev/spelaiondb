@@ -266,7 +266,7 @@ impl Driver for Made {
         Ok(Box::new(MadeConnection {
             kept,
             engine: self.0,
-            password,
+            password: Mutex::new(password),
             params: format!(
                 "{}:{} user={} tls={:?} addr={:?} read_only={} app={:?} timeout={:?} ca={:?} \
                  options={:?}",
@@ -329,7 +329,7 @@ impl Kept {
 struct MadeConnection {
     kept: Option<Kept>,
     engine: &'static str,
-    password: String,
+    password: Mutex<String>,
     params: String,
     capabilities: Capabilities,
     cancelled: Arc<Notify>,
@@ -436,6 +436,11 @@ fn events(events: Vec<Result<ExecEvent>>) -> Result<EventStream> {
 impl Connection for MadeConnection {
     fn capabilities(&self) -> &Capabilities {
         &self.capabilities
+    }
+
+    async fn renew_password(&self, password: spelaion_driver_api::Secret) -> Result<()> {
+        *self.password.lock().expect("lock poisoned") = password.expose().to_string();
+        Ok(())
     }
 
     async fn execute(&self, sql: &str, opts: &ExecOptions) -> Result<EventStream> {
@@ -588,18 +593,20 @@ impl Connection for MadeConnection {
             }
             ["panic"] => panic!("the driver panicked"),
             // The password, wherever a careless driver could put it.
+            // The one it has now: a renewed one replaces the first (ADR-095).
             ["leak"] => {
-                eprintln!("debug: connected with password {}", self.password);
+                let password = self.password.lock().expect("lock poisoned").clone();
+                eprintln!("debug: connected with password {password}");
                 events(vec![
                     Ok(ExecEvent::Notice(Notice {
                         severity: "WARNING".into(),
-                        message: format!("your password is {}", self.password),
+                        message: format!("your password is {password}"),
                     })),
                     Err(DriverError::Database {
-                        code: Some(self.password.clone()),
-                        message: format!("bad statement near {}", self.password),
-                        detail: Some(format!("detail {}", self.password)),
-                        hint: Some(format!("hint {}", self.password)),
+                        code: Some(password.clone()),
+                        message: format!("bad statement near {password}"),
+                        detail: Some(format!("detail {password}")),
+                        hint: Some(format!("hint {password}")),
                         position: Some(3),
                     }),
                 ])

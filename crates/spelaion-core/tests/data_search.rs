@@ -100,7 +100,13 @@ async fn engines() -> Vec<(&'static str, Session, &'static str)> {
         ));
     }
     if let Some((host, port)) = server("SPELAION_TEST_CLICKHOUSE") {
-        let params = login(host, port, "spelaion", "spelaion", "spelaion");
+        // The test server is plain HTTP, as every other ClickHouse test here says: `prefer`
+        // would first greet it with TLS, which the plugin up to 0.1.3 sometimes waited on
+        // for the whole connect timeout (SDB-465, fixed in the plugin).
+        let params = ConnectParams {
+            tls: TlsMode::Disable,
+            ..login(host, port, "spelaion", "spelaion", "spelaion")
+        };
         out.push((
             "clickhouse",
             session(&*engines::clickhouse(), params).await,

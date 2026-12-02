@@ -50,6 +50,10 @@ fn asks_the_server(engine: Engine) -> bool {
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
+        | Engine::Orientdb
+        | Engine::Couchbase
+        | Engine::Surrealdb
+        | Engine::Harper
         | Engine::Neo4j
         | Engine::Hive
         | Engine::Spark
@@ -57,7 +61,9 @@ fn asks_the_server(engine: Engine) -> bool {
         | Engine::Impala
         | Engine::Databend
         | Engine::Spanner
+        | Engine::Firestore
         | Engine::Elasticsearch
+        | Engine::Couchdb
         | Engine::Opensearch
         | Engine::Solr
         | Engine::Meilisearch

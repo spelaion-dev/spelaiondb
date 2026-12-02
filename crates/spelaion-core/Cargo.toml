@@ -43,6 +43,9 @@ uuid = { version = "1", features = ["v4"] }
 specta = { version = "=2.0.0-rc.26", features = ["derive"], optional = true }
 # Content hashes of `.sql` files, to notice a change on disk (sql_file.rs, ADR-036).
 sha2 = "0.10"
+# Tokens signed with a Google service account's key (google.rs, ADR-095): the RSA that rustls
+# already brings into the build, and nothing of Google's.
+ring = "0.17"
 # plugins.toml, compiled in, is read when the engines are set up (plugins/pins.rs).
 toml = "1"
 # The signature of the plugin catalogue (plugins/catalogue.rs, ADR-055): the verifier the
@@ -101,6 +104,36 @@ path = "tests/postgres_family.rs"
 [[test]]
 name = "search"
 path = "tests/search.rs"
+
+# Firestore's emulator runs in CI's search and document phase (SDB-336).
+[[test]]
+name = "firestore"
+path = "tests/firestore.rs"
+
+# CouchDB runs in CI's search and document phase too (SDB-333).
+[[test]]
+name = "couchdb"
+path = "tests/couchdb.rs"
+
+# OrientDB runs in CI's warehouse phase (SDB-346).
+[[test]]
+name = "orientdb"
+path = "tests/orientdb.rs"
+
+# SurrealDB runs in CI's warehouse phase (SDB-334).
+[[test]]
+name = "surrealdb"
+path = "tests/surrealdb.rs"
+
+# Couchbase runs in CI's warehouse phase (SDB-332).
+[[test]]
+name = "couchbase"
+path = "tests/couchbase.rs"
+
+# Harper runs in CI's warehouse phase (SDB-335).
+[[test]]
+name = "harper"
+path = "tests/harper.rs"
 
 [[bin]]
 name = "spelaion-test-fake-kubectl"
