@@ -17,7 +17,7 @@ use sqlparser::ast::{
 };
 use sqlparser::dialect::OracleDialect;
 use sqlparser::parser::Parser;
-use sqlparser::tokenizer::{Token, Tokenizer};
+use sqlparser::tokenizer::{Token, Tokenizer, Whitespace};
 
 use crate::guard::sql_dialect;
 
@@ -100,6 +100,9 @@ pub fn classify_read_only(engine: &str, sql: &str) -> Result<ReadKind, String> {
     }
     reject_unicode_escapes(engine, sql)?;
     reject_client_command(engine, sql)?;
+    if mysql_show_create(engine, sql) {
+        return Ok(ReadKind::Show);
+    }
     let dialect = sql_dialect(engine);
     let statements = Parser::parse_sql(dialect.as_ref(), sql)
         .map_err(|e| format!("could not parse the statement: {e}"))?;
@@ -109,6 +112,56 @@ pub fn classify_read_only(engine: &str, sql: &str) -> Result<ReadKind, String> {
         _ => return Err("only one statement per query is allowed".into()),
     };
     read_statement(engine, statement)
+}
+
+/// Is `sql` one of MySQL's or MariaDB's `SHOW CREATE` statements that sqlparser 0.63 does not
+/// parse (SDB-561), written exactly: `SHOW CREATE {DATABASE | SCHEMA} [IF NOT EXISTS] <name>`,
+/// `SHOW CREATE SEQUENCE <name>` or `SHOW CREATE PACKAGE [BODY] <name>`, where a name is one or
+/// two plain or backquoted names joined by a dot, and an optional `;` ends it. They only print
+/// a definition. Anything else, a comment included, is left to the parser, which refuses it.
+/// `SHOW CREATE USER` is not one of them: it prints the account's password hash.
+fn mysql_show_create(engine: &str, sql: &str) -> bool {
+    if !matches!(engine, "mysql" | "mariadb") {
+        return false;
+    }
+    let dialect = sql_dialect(engine);
+    let Ok(tokens) = Tokenizer::new(dialect.as_ref(), sql).tokenize() else {
+        return false;
+    };
+    let mut code: Vec<&Token> = Vec::new();
+    for token in &tokens {
+        match token {
+            Token::Whitespace(Whitespace::Space | Whitespace::Newline | Whitespace::Tab) => {}
+            // A comment may hide what a server runs (`/*! … */`): never read past one here.
+            Token::Whitespace(_) => return false,
+            other => code.push(other),
+        }
+    }
+    if code.last().is_some_and(|t| matches!(t, Token::SemiColon)) {
+        code.pop();
+    }
+    let keyword = |i: usize, expected: &str| matches!(code.get(i), Some(Token::Word(w)) if w.quote_style.is_none() && w.value.eq_ignore_ascii_case(expected));
+    if !keyword(0, "show") || !keyword(1, "create") {
+        return false;
+    }
+    let mut i = 3;
+    if keyword(2, "database") || keyword(2, "schema") {
+        if keyword(3, "if") && keyword(4, "not") && keyword(5, "exists") {
+            i = 6;
+        }
+    } else if keyword(2, "package") {
+        if keyword(3, "body") {
+            i = 4;
+        }
+    } else if !keyword(2, "sequence") {
+        return false;
+    }
+    let name = |i: usize| matches!(code.get(i), Some(Token::Word(_)));
+    match code.len().checked_sub(i) {
+        Some(1) => name(i),
+        Some(3) => name(i) && matches!(code.get(i + 1), Some(Token::Period)) && name(i + 2),
+        _ => false,
+    }
 }
 
 /// [`classify_read_only`] of one statement sqlparser has already read.
@@ -151,7 +204,10 @@ fn read_statement(engine: &str, statement: &Statement) -> Result<ReadKind, Strin
         | Statement::ShowSchemas { .. }
         | Statement::ShowFunctions { .. }
         | Statement::ShowCollation { .. }
-        | Statement::ShowCharset(_) => Ok(ReadKind::Show),
+        | Statement::ShowCharset(_)
+        // MySQL and MariaDB show other users' sessions only with the PROCESS privilege, as
+        // `information_schema.PROCESSLIST` does, which is already a read (SDB-561).
+        | Statement::ShowProcessList { .. } => Ok(ReadKind::Show),
         other => Err(format!("{} is not a read statement", kind_name(other))),
     }?;
 
@@ -311,6 +367,9 @@ pub fn classify_read_only_connection(engine: &str, sql: &str) -> Result<(), Stri
     }
     reject_unicode_escapes(engine, sql)?;
     reject_client_command(engine, sql)?;
+    if mysql_show_create(engine, sql) {
+        return Ok(());
+    }
     let dialect = sql_dialect(engine);
     let statements = Parser::parse_sql(dialect.as_ref(), sql)
         .map_err(|e| format!("could not parse the statement: {e}"))?;
@@ -2293,5 +2352,66 @@ mod tests {
                 "should refuse: {sql}"
             );
         }
+    }
+
+    /// SDB-561: `SHOW [FULL] PROCESSLIST` reads, as `information_schema.PROCESSLIST` does, for
+    /// agents and on a read-only connection alike; so do the `SHOW CREATE` forms sqlparser does
+    /// not parse, read exactly, and nothing around them.
+    #[test]
+    fn mysql_shows_that_only_read_are_reads() {
+        for engine in ["mysql", "mariadb"] {
+            for sql in [
+                "show full processlist",
+                "SHOW PROCESSLIST;",
+                "show create database d",
+                "SHOW CREATE SCHEMA IF NOT EXISTS `my db`;",
+                "show create sequence d.s",
+                "show create package p",
+                "show create package body `d`.`p`",
+            ] {
+                assert_eq!(
+                    classify_read_only(engine, sql),
+                    Ok(ReadKind::Show),
+                    "{engine}: {sql}"
+                );
+                assert_eq!(
+                    classify_read_only_connection(engine, sql),
+                    Ok(()),
+                    "{engine}: {sql}"
+                );
+            }
+            assert_eq!(
+                classify_read_only(engine, "select * from information_schema.PROCESSLIST"),
+                Ok(ReadKind::Query)
+            );
+            for sql in [
+                // It prints the account's password hash: left for a decision.
+                "show create user u",
+                "show create user 'u'@'%'",
+                "show create database",
+                "show create database d e",
+                "show create database d; drop table t",
+                "show create database d.e.f",
+                "show create database d /* x */",
+                "show create database d /*! , (select 1) */",
+                "show create database d -- x",
+                "show create table",
+                "show create index i",
+                "SHOW CREATE DATABASE \"d\"",
+                "show create",
+                "create database d",
+            ] {
+                assert!(
+                    classify_read_only(engine, sql).is_err(),
+                    "{engine} should refuse: {sql}"
+                );
+                assert!(
+                    classify_read_only_connection(engine, sql).is_err(),
+                    "{engine} should refuse: {sql}"
+                );
+            }
+        }
+        // Only MySQL's and MariaDB's.
+        assert!(classify_read_only("postgres", "show create database d").is_err());
     }
 }
