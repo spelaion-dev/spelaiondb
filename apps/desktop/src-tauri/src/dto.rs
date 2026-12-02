@@ -1840,6 +1840,12 @@ pub struct ConnectionTypeDraft {
     /// Column patterns every connection of the type masks (ADR-051).
     #[serde(default)]
     pub mask_columns: Vec<String>,
+    /// This user is not asked before data changes in the editor (ADR-098).
+    #[serde(default)]
+    pub waive_confirm_data_changes: bool,
+    /// This user is not asked before every run in the editor (ADR-098).
+    #[serde(default)]
+    pub waive_confirm_execution: bool,
 }
 
 impl From<&spelaion_config::ConnectionTypeConfig> for ConnectionTypeDraft {
@@ -1856,6 +1862,8 @@ impl From<&spelaion_config::ConnectionTypeConfig> for ConnectionTypeDraft {
             manual_commit: c.manual_commit,
             smart_commit: c.smart_commit,
             mask_columns: c.mask_columns.clone(),
+            waive_confirm_data_changes: c.waive_confirm_data_changes,
+            waive_confirm_execution: c.waive_confirm_execution,
         }
     }
 }
@@ -1874,6 +1882,8 @@ impl From<ConnectionTypeDraft> for spelaion_config::ConnectionTypeConfig {
             manual_commit: d.manual_commit,
             smart_commit: d.smart_commit,
             mask_columns: d.mask_columns,
+            waive_confirm_data_changes: d.waive_confirm_data_changes,
+            waive_confirm_execution: d.waive_confirm_execution,
         }
     }
 }
@@ -1901,6 +1911,38 @@ pub struct ConnectionTypeItem {
     pub mask_columns: Vec<String>,
     /// The team's: the user cannot remove them.
     pub inherited_mask_columns: Vec<String>,
+    /// What the editor asks before a run and before applying table edits: `safeguards` with
+    /// this user's waivers taken off (ADR-098).
+    pub editor: SafeguardsItem,
+    /// The editor's questions this user turned off for themselves (ADR-098).
+    pub waivers: WaiversItem,
+    /// This user may turn its questions off: no team defines it (ADR-098).
+    pub waivable: bool,
+}
+
+/// The editor's questions a user turned off on a type (ADR-098).
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WaiversItem {
+    pub data_changes: bool,
+    pub execution: bool,
+}
+
+/// One of the editor's questions a user may turn off for themselves (ADR-098).
+#[derive(Debug, Clone, Copy, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum WaivedQuestionItem {
+    DataChanges,
+    Execution,
+}
+
+impl From<WaivedQuestionItem> for spelaion_config::WaivedQuestion {
+    fn from(q: WaivedQuestionItem) -> Self {
+        match q {
+            WaivedQuestionItem::DataChanges => Self::DataChanges,
+            WaivedQuestionItem::Execution => Self::Execution,
+        }
+    }
 }
 
 impl From<&spelaion_config::ConnectionType> for ConnectionTypeItem {
@@ -1918,6 +1960,12 @@ impl From<&spelaion_config::ConnectionType> for ConnectionTypeItem {
             personal: t.personal.as_ref().map(ConnectionTypeDraft::from),
             mask_columns: t.mask_columns.clone(),
             inherited_mask_columns: t.inherited_mask_columns.clone(),
+            editor: t.editor_safeguards().into(),
+            waivers: WaiversItem {
+                data_changes: t.waivers.data_changes,
+                execution: t.waivers.execution,
+            },
+            waivable: t.waivable(),
         }
     }
 }

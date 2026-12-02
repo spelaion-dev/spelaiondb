@@ -9128,14 +9128,54 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await replaceQuery(panel, "create temp table smart_tx (id int);");
   await run(panel);
   const prodRisk = page.getByRole("dialog", { name: "Run these statements?" });
-  await prodRisk.getByRole("button", { name: "Run anyway" }).click();
+  // ADR-098: only data changes on a type no team defines, so the dialog offers to stop asking,
+  // for this user only, and says where to turn it back on.
+  await prodRisk.getByText(/turns off data change questions on Production for you only/).waitFor();
+  await shot("09a-dont-ask-again");
+  await prodRisk.getByRole("button", { name: "Run, and don't ask again on Production" }).click();
   await prodRisk.waitFor({ state: "detached" });
+  assert.match(readFileSync(join(userDir, "connection-types.toml"), "utf8"), /\[types\.prod\][^[]*waive_confirm_data_changes = true/);
   await panel.locator(".tx-badge", { hasText: "TX open · 1" }).waitFor();
   assert.ok(!(await prodAutoCommit.isChecked()));
   await shot("09a-smart-commit");
   await panel.getByRole("button", { name: "Rollback", exact: true }).click();
   await panel.locator(".tx-badge").waitFor({ state: "detached" });
   await page.waitForFunction(() => document.querySelector(".tab-panel:not([hidden]) .transaction-controls input[type=checkbox]")?.checked === true);
+  // The next change runs without the question, in the same tab; smart commit still holds it.
+  await replaceQuery(panel, "create temp table smart_tx_again (id int);");
+  await run(panel);
+  await panel.locator(".tx-badge", { hasText: "TX open · 1" }).waitFor();
+  assert.equal(await page.getByRole("dialog", { name: "Run these statements?" }).count(), 0);
+  // A drop still asks: no waiver reaches the destructive questions.
+  await replaceQuery(panel, "drop table smart_tx_again;");
+  await run(panel);
+  const prodDrop = page.getByRole("dialog", { name: "Run these statements?" });
+  await prodDrop.getByText("DROP: removes the object and everything in it").waitFor();
+  assert.equal(await prodDrop.getByRole("button", { name: /don't ask again/ }).count(), 0);
+  await prodDrop.getByRole("button", { name: "Cancel" }).click();
+  await prodDrop.waitFor({ state: "detached" });
+  await panel.getByRole("button", { name: "Rollback", exact: true }).click();
+  await panel.locator(".tx-badge").waitFor({ state: "detached" });
+  // Turned back on in Settings › Connection types, where the list says it is off for this user.
+  await withSettings("types", async (settings) => {
+    const production = settings.getByRole("listitem", { name: "Production" });
+    await production.getByText(/not asking you before data changes/).waitFor();
+    await production.getByRole("button", { name: "Edit…" }).click();
+    const prodEditor = page.getByRole("dialog", { name: "Connection type Production" });
+    const dontAsk = prodEditor.getByRole("checkbox", { name: "Don't ask me before data changes" });
+    assert.ok(await dontAsk.isChecked());
+    await dontAsk.uncheck();
+    await prodEditor.getByRole("button", { name: "Save" }).click();
+    await prodEditor.waitFor({ state: "detached" });
+    await production.getByText(/not asking you before data changes/).waitFor({ state: "detached" });
+  });
+  assert.doesNotMatch(readFileSync(join(userDir, "connection-types.toml"), "utf8"), /waive_confirm_data_changes/);
+  // Asked again, in the tab that is still open.
+  await replaceQuery(panel, "create temp table smart_tx_asked (id int);");
+  await run(panel);
+  const askedAgain = page.getByRole("dialog", { name: "Run these statements?" });
+  await askedAgain.getByRole("button", { name: "Cancel" }).click();
+  await askedAgain.waitFor({ state: "detached" });
 
   step("add connection: catalog by category, test and save (personal, nothing in the repo)");
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();

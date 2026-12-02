@@ -1961,4 +1961,38 @@ mod tests {
             }
         }
     }
+
+    /// ADR-098: a user's waivers turn off the type's data change and execution questions in
+    /// the editor, never the destructive ones.
+    #[test]
+    fn waived_questions_go_and_destructive_ones_stay() {
+        let waived = PRODUCTION.without(spelaion_config::Waivers {
+            data_changes: true,
+            execution: true,
+        });
+        let every_run = EVERY_RUN.without(spelaion_config::Waivers {
+            data_changes: false,
+            execution: true,
+        });
+        let script = "insert into t values (1);
+            update t set x = 1 where id = 1;
+            delete from t;
+            update t set x = 1;
+            drop table t;
+            select 1";
+        let destructive = [(2, Risk::DeleteAll), (3, Risk::UpdateAll), (4, Risk::Drop)];
+        assert_eq!(risks_with(script, &waived), destructive);
+        assert_eq!(risks_with(script, &every_run), destructive);
+        // Without the waiver, the type asks as before.
+        assert_eq!(
+            risks_with(script, &PRODUCTION),
+            [
+                (0, Risk::DataChange),
+                (1, Risk::DataChange),
+                (2, Risk::DeleteAll),
+                (3, Risk::UpdateAll),
+                (4, Risk::Drop)
+            ]
+        );
+    }
 }

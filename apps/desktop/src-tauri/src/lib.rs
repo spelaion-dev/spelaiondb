@@ -1069,6 +1069,38 @@ async fn delete_connection_type(id: String, state: State<'_, AppState>) -> CmdRe
     Ok(())
 }
 
+/// Turns one of the editor's questions off (`waived`) or back on for this user on a type
+/// (ADR-098), in their own `connection-types.toml`: from the run dialog's "Don't ask again"
+/// and from Settings › Connection types. Refused on a type a team defines, which stays as
+/// strict as the team set it.
+#[command]
+async fn set_connection_type_waiver(
+    id: String,
+    question: WaivedQuestionItem,
+    waived: bool,
+    state: State<'_, AppState>,
+) -> CmdResult<()> {
+    state.reload().await;
+    let trust = TrustStore::load(&state.user_dir).map_err(|e| e.to_string())?;
+    let config = state.config().await;
+    let types = spelaion_config::ConnectionTypes::load(&config, &trust);
+    let kind = types
+        .get(&id)
+        .ok_or_else(|| format!("there is no connection type {id:?}"))?;
+    if waived && !kind.waivable() {
+        return Err(format!(
+            "{} is defined by the team's .spelaion/connection-types.toml: its questions stay as the team set them",
+            kind.name
+        ));
+    }
+    let id = kind.id.clone();
+    drop(config);
+    spelaion_config::set_personal_waiver(&state.user_dir, &id, question.into(), waived)
+        .map_err(|e| e.to_string())?;
+    state.reload().await;
+    Ok(())
+}
+
 /// The personal range of local ports for SSH tunnels (`[tunnels]` in `user.toml`), if set.
 #[command]
 async fn tunnel_ports(state: State<'_, AppState>) -> CmdResult<Option<TunnelPortsItem>> {
@@ -3244,8 +3276,13 @@ pub(crate) async fn start_script(
     // settings and transaction control (ADR-053), whatever was confirmed; then what needs
     // confirmation, which the UI asks first (`script_risks`): a run that skipped the question
     // is refused by the core, whatever its error mode.
-    spelaion_core::check_run(&open.session, &sql, &open.resolved.safeguards(), confirmed)
-        .map_err(|e| e.to_string())?;
+    spelaion_core::check_run(
+        &open.session,
+        &sql,
+        &open.resolved.editor_safeguards(&*state.config().await),
+        confirmed,
+    )
+    .map_err(|e| e.to_string())?;
     // What runs is what was checked: a file the run included that changed since the guard's
     // question refuses it before anything runs (ADR-078, point 4). Only hashed, never read again.
     if !included.is_empty() {
@@ -3733,8 +3770,14 @@ async fn variable_is_valid(name: String, value: String) -> CmdResult<bool> {
     Ok(spelaion_core::is_variable_name(&name) && spelaion_core::is_variable_value(&value))
 }
 
-fn risks_of(open: &OpenConnection, sql: &str) -> Vec<spelaion_core::RiskyStatement> {
-    spelaion_core::run_risks(&open.session, sql, &open.resolved.safeguards())
+/// The editor's questions before a run: the type's safeguards with this user's waivers, as
+/// the personal file says now (ADR-098).
+fn risks_of(
+    open: &OpenConnection,
+    sql: &str,
+    config: &Config,
+) -> Vec<spelaion_core::RiskyStatement> {
+    spelaion_core::run_risks(&open.session, sql, &open.resolved.editor_safeguards(config))
 }
 
 /// Statements of a script that need confirmation before `run_script`: a DELETE or UPDATE
@@ -3746,7 +3789,7 @@ async fn script_risks(
     state: State<'_, AppState>,
 ) -> CmdResult<Vec<RiskyItem>> {
     let open = state.session(&session).await?;
-    Ok(risks_of(&open, &sql)
+    Ok(risks_of(&open, &sql, &*state.config().await)
         .into_iter()
         .map(RiskyItem::from)
         .collect())
@@ -6763,7 +6806,9 @@ async fn apply_table_edits(
     spelaion_core::check_edit_policy(
         // The connection's read-only, or the session's (SDB-395).
         open.session.is_read_only(),
-        open.resolved.safeguards().confirm_data_changes,
+        open.resolved
+            .editor_safeguards(&*state.config().await)
+            .confirm_data_changes,
         confirmed,
     )
     .map_err(|e| e.to_string())?;
@@ -6844,7 +6889,9 @@ async fn load_value_file(
     spelaion_core::check_edit_policy(
         // The connection's read-only, or the session's (SDB-395).
         open.session.is_read_only(),
-        open.resolved.safeguards().confirm_data_changes,
+        open.resolved
+            .editor_safeguards(&*state.config().await)
+            .confirm_data_changes,
         confirmed,
     )
     .map_err(|e| e.to_string())?;
@@ -7292,6 +7339,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_user_vars,
             list_connection_types,
             save_connection_type,
+            set_connection_type_waiver,
             delete_connection_type,
             tunnel_ports,
             network_profiles,

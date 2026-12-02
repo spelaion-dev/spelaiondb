@@ -7,6 +7,7 @@ import { call, commands } from "../api";
 import { usePreferences } from "../preferences";
 import { tabLabel } from "../connect";
 import { useApp, useDialogs } from "../store";
+import { refreshConnections } from "./Sidebar";
 
 export function Dialogs() {
   const password = useDialogs((s) => s.password);
@@ -359,10 +360,17 @@ const SHOWN_SQL = 400;
 /** A connection that asks before every run lists at most this many statements. */
 const SHOWN_STATEMENTS = 20;
 
+/** Turning a type's data change questions off from the dialog (ADR-098): a state of this
+ *  page only. */
+type Waiving = { kind: "idle" } | { kind: "saving" } | { kind: "failed"; error: string };
+
 function RiskDialog() {
   const { t } = useTranslation("shell");
   const request = useDialogs((s) => s.risk);
   const cancel = useRef<HTMLButtonElement>(null);
+  const [waiving, setWaiving] = useState<Waiving>({ kind: "idle" });
+  // Each question starts without the last one's failure.
+  useEffect(() => setWaiving({ kind: "idle" }), [request]);
   // Cancel has the focus: Enter by habit must not run a DROP.
   useEffect(() => cancel.current?.focus(), []);
   // Only because the connection's type asks before every run (ADR-029): nothing risky as such.
@@ -380,8 +388,36 @@ function RiskDialog() {
   }, [wait]);
   if (!request) return null;
   const hidden = request.statements.length - SHOWN_STATEMENTS;
+  // "Don't ask again" only when every question is a data change on a type the core says this
+  // user may waive: never for a drop, a truncate or a change of every row (ADR-098).
+  const waiver = request.waiver && request.statements.every((s) => s.risk === "dataChange") ? request.waiver : null;
+  const busy = waiving.kind === "saving";
+  async function waiveAndRun(typeId: string) {
+    if (!request) return;
+    setWaiving({ kind: "saving" });
+    try {
+      await call(commands.setConnectionTypeWaiver(typeId, "dataChanges", true));
+      await refreshConnections();
+      request.resolve(true);
+    } catch (e) {
+      setWaiving({ kind: "failed", error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  const waiveError = (() => {
+    switch (waiving.kind) {
+      case "idle":
+      case "saving":
+        return null;
+      case "failed":
+        return waiving.error;
+      default: {
+        const never: never = waiving;
+        return never;
+      }
+    }
+  })();
   return (
-    <Modal title={t("risk.title")} onCancel={() => request.resolve(false)}>
+    <Modal title={t("risk.title")} onCancel={() => !busy && request.resolve(false)}>
       <p>
         {t(onlyExecution ? "risk.executionExplanation" : onlyOtherReading ? "risk.otherReadingExplanation" : "risk.explanation", {
           connection: request.connection,
@@ -397,13 +433,24 @@ function RiskDialog() {
         ))}
         {hidden > 0 && <li className="muted small">{t("risk.more", { count: hidden })}</li>}
       </ul>
+      {waiver && <p className="muted small">{t("risk.waiveWhere", { type: waiver.typeName })}</p>}
+      {waiveError && (
+        <p className="error small" role="alert">
+          {t("risk.waiveFailed", { detail: waiveError })}
+        </p>
+      )}
       <div className="modal-actions">
-        <button ref={cancel} onClick={() => request.resolve(false)}>
+        <button ref={cancel} disabled={busy} onClick={() => request.resolve(false)}>
           {t("risk.cancel")}
         </button>
+        {waiver && (
+          <button disabled={wait > 0 || busy} onClick={() => void waiveAndRun(waiver.typeId)}>
+            {busy ? t("risk.waiving") : t("risk.waiveAndRun", { type: waiver.typeName })}
+          </button>
+        )}
         <button
           className={onlyExecution ? undefined : "danger"}
-          disabled={wait > 0}
+          disabled={wait > 0 || busy}
           title={wait > 0 ? t("risk.runInHint") : undefined}
           onClick={() => request.resolve(true)}
         >

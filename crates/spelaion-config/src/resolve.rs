@@ -26,7 +26,7 @@ use crate::model::{
 use crate::secrets::{SecretBackend, SecretRef};
 use crate::trust::TrustStore;
 use crate::tunnel_draft::TunnelDraft;
-use crate::types::{ConnectionType, ConnectionTypes, Safeguards};
+use crate::types::{ConnectionType, ConnectionTypes, Safeguards, Waivers};
 use crate::vars::{expand, resolve_path};
 
 /// State of a password after resolving.
@@ -152,12 +152,37 @@ impl ResolvedConnection {
             .is_some_and(ConnectionType::is_production)
     }
 
-    /// What its type asks for (ADR-029): `guard.rs` and the edit policy apply it.
+    /// What its type asks for (ADR-029), with no waiver taken off: session setup, tasks,
+    /// imports and everything that is not the editor's own run or table edit apply it.
     pub fn safeguards(&self) -> Safeguards {
         self.kind
             .as_ref()
             .map(|kind| kind.safeguards)
             .unwrap_or_default()
+    }
+
+    /// What the editor's run and table edits ask for: [`Resolved::safeguards`] with the
+    /// questions this user waived for themselves taken off (ADR-098), as `config`'s personal
+    /// `connection-types.toml` says now, so a waiver turned on or off applies to connections
+    /// already open. Nothing is waived on a type a team defined when the connection was
+    /// resolved. Never for anything that runs by itself.
+    pub fn editor_safeguards(&self, config: &Config) -> Safeguards {
+        let Some(kind) = &self.kind else {
+            return Safeguards::default();
+        };
+        if !kind.waivable() {
+            return kind.safeguards;
+        }
+        let waivers = config
+            .user_types
+            .file()
+            .and_then(|file| file.types.get(&kind.id))
+            .map(|personal| Waivers {
+                data_changes: personal.waive_confirm_data_changes,
+                execution: personal.waive_confirm_execution,
+            })
+            .unwrap_or_default();
+        kind.safeguards.without(waivers)
     }
 }
 

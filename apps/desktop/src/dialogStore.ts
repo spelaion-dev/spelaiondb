@@ -98,10 +98,19 @@ export interface ScriptErrorRequest {
 }
 
 /** Statements the core wants confirmed before they run. */
+/** A connection type whose data change questions this user may turn off from the dialog
+ *  (ADR-098): the core said it is waivable. */
+export interface RiskWaiver {
+  typeId: string;
+  typeName: string;
+}
+
 export interface RiskRequest {
   connection: string;
   /** `place`: the included file and line a statement comes from (ADR-078). */
   statements: { sql: string; risk: RiskKind; place?: string }[];
+  /** Offered only when every statement is a data change (ADR-098). */
+  waiver?: RiskWaiver;
   resolve(run: boolean): void;
 }
 
@@ -138,7 +147,7 @@ interface DialogStore extends Shown {
   askChoice(request: Omit<ChoiceRequest, "resolve">): Promise<string | null>;
   askParams(names: string[], previous: Record<string, string>, variables?: boolean): Promise<Record<string, string> | null>;
   askStatements(statements: string[]): Promise<number[] | "all" | null>;
-  askRisks(connection: string, statements: RiskRequest["statements"]): Promise<boolean>;
+  askRisks(connection: string, statements: RiskRequest["statements"], waiver?: RiskWaiver): Promise<boolean>;
   askScriptError(request: Omit<ScriptErrorRequest, "resolve">): Promise<ErrorAnswerItem>;
   askPassword(connectionName: string, canRemember: boolean, error: string | null): Promise<{ password: string; remember: boolean } | null>;
   askTrust(workspace: string | null): Promise<boolean>;
@@ -211,7 +220,7 @@ export const useDialogs = create<DialogStore>((set, get) => {
     askParams: (names, previous, variables) => ask("params", { names, previous, variables }),
     askStatements: (statements) => ask("statements", { statements }),
     askScriptError: (request) => ask("scriptError", request),
-    askRisks: (connection, statements) => ask("risk", { connection, statements }),
+    askRisks: (connection, statements, waiver) => ask("risk", { connection, statements, ...(waiver ? { waiver } : {}) }),
     askPassword: (connectionName, canRemember, error) => ask("password", { connectionName, canRemember, error }),
     askTrust: (workspace) => ask("trust", { workspace }),
     askChange: (change) => ask("change", change),

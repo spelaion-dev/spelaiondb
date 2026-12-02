@@ -247,10 +247,15 @@ pub fn load(start: Option<&Path>, user_dir: &Path) -> Config {
         }
     }
     config.workspace_root = start.and_then(find_workspace);
-    config.user_types = load_types(&user_dir.join(CONNECTION_TYPES_FILE), &mut config.problems);
+    config.user_types = load_types(
+        &user_dir.join(CONNECTION_TYPES_FILE),
+        false,
+        &mut config.problems,
+    );
     if let Some(root) = &config.workspace_root {
         config.team_types = load_types(
             &workspace_dir(root).join(CONNECTION_TYPES_FILE),
+            true,
             &mut config.problems,
         );
     }
@@ -306,11 +311,19 @@ pub fn load(start: Option<&Path>, user_dir: &Path) -> Config {
     config
 }
 
-fn load_types(path: &Path, problems: &mut Vec<ConfigError>) -> TypesLayer {
+fn load_types(path: &Path, team: bool, problems: &mut Vec<ConfigError>) -> TypesLayer {
     if !path.exists() {
         return TypesLayer::Absent;
     }
-    match parse_file::<ConnectionTypesFile>(path).and_then(|file| validate_types(path, file)) {
+    match parse_file::<ConnectionTypesFile>(path)
+        .and_then(|file| validate_types(path, file))
+        .and_then(|file| {
+            if team {
+                refuse_team_waivers(path, file)
+            } else {
+                Ok(file)
+            }
+        }) {
         Ok(file) => TypesLayer::Loaded {
             path: path.to_path_buf(),
             file,
@@ -343,6 +356,25 @@ pub(crate) fn validate_types(
     check_version(path, file.schema_version)?;
     for (id, kind) in &file.types {
         validate_type(id, kind).map_err(|m| ConfigError::new(path, m))?;
+    }
+    Ok(file)
+}
+
+/// A team's `connection-types.toml` may not waive a question (ADR-098): only a user may, for
+/// themselves, in the personal file. A repository can never loosen anyone.
+fn refuse_team_waivers(
+    path: &Path,
+    file: ConnectionTypesFile,
+) -> Result<ConnectionTypesFile, ConfigError> {
+    for (id, kind) in &file.types {
+        if kind.waive_confirm_data_changes || kind.waive_confirm_execution {
+            return Err(ConfigError::new(
+                path,
+                format!(
+                    "connection type {id:?}: waive_confirm_data_changes and waive_confirm_execution belong in a user's own connection-types.toml, never in a team's"
+                ),
+            ));
+        }
     }
     Ok(file)
 }

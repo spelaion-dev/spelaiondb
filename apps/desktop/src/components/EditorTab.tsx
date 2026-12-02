@@ -6,13 +6,13 @@ import { type ConnectionKey, connectionOfTag, connectionTag, keyOf, listedConnec
 import { Channel } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { call, commands, type CellEditItem, type CellInputItem, type ColumnFilterItem, type PendingEditItem, type PendingEdits, type ScriptEvent } from "../api";
+import { call, commands, type CellEditItem, type ConnectionTypeItem, type CellInputItem, type ColumnFilterItem, type PendingEditItem, type PendingEdits, type ScriptEvent } from "../api";
 import { startJob, type Job } from "../jobs";
 import type { IncludedFileItem, ResolvedScriptItem, ScriptEchoItem, StatementOriginItem } from "../bindings";
 import type { ExplorerDatabaseItem_Serialize as ExplorerDatabaseItem, KeyTableItem, LoadEstimateItem_Serialize as LoadEstimateItem, LoadSourceItem, PlanSummary_Serialize as PlanSummary, PlanCapabilities_Serialize as PlanCapabilities, ResultPlacementItem, StatementEndItem } from "../bindings";
 import { byteSize } from "../plugins";
 import { PlanViewer } from "./PlanViewer";
-import { DEFAULT_PAGE_SIZE, EDITOR_COMMAND_EVENT, EDITS_COMMAND_EVENT, SAVE_QUERY_EVENT, useApp, type EditorCommand, useDialogs, type FilterMode, type ResultMeta, type ResultTabCommand, type RunState, type SortState, type TableView, type Tab, type Translation } from "../store";
+import { DEFAULT_PAGE_SIZE, EDITOR_COMMAND_EVENT, EDITS_COMMAND_EVENT, SAVE_QUERY_EVENT, useApp, type EditorCommand, useDialogs, type FilterMode, type ResultMeta, type ResultTabCommand, type RiskWaiver, type RunState, type SortState, type TableView, type Tab, type Translation } from "../store";
 import { confirmOpenTransactions, connectTabFromExplorer, explorerDatabase, openTabSession, schemasRefreshed, SET_ACTIVE_SCHEMA_EVENT, tabLabel } from "../connect";
 import { detachResults, reattachResults, sendMirror, serveRequests, type ResultsMirror, type ResultsRequest } from "../resultsWindow";
 import { connectionTooltip } from "../connectionInfo";
@@ -126,6 +126,12 @@ type PressedRun =
   | { kind: "run"; request: RunRequest; placement: ResultPlacementItem }
   | { kind: "explain"; request: RunRequest };
 
+
+/** The type whose data change questions this user may turn off from the run dialog: only one
+ *  the core says is waivable and that asks before data changes (ADR-098). */
+function waiverOf(kind: ConnectionTypeItem | null | undefined): RiskWaiver | undefined {
+  return kind && kind.waivable && kind.safeguards.confirmDataChanges ? { typeId: kind.id, typeName: kind.name } : undefined;
+}
 export function EditorTab({ tab }: { tab: Tab }) {
   // Its connection, as the status line, the buttons and the effects below read it (SDB-371).
   const tabStatus = statusName(tab);
@@ -486,9 +492,9 @@ export function EditorTab({ tab }: { tab: Tab }) {
       if (held.cells.length + held.deleted.length + held.inserts.length === 0) return;
       let confirmed = false;
       // The core decided the type's safeguards; it refuses unconfirmed edits too.
-      if (connection?.kind?.safeguards.confirmDataChanges) {
+      if (connection?.kind?.editor.confirmDataChanges) {
         const statements = await call(commands.previewTableEdits(tab.id, result.id, view.schema, view.name));
-        const ok = await useDialogs.getState().askRisks(connection.name, statements.map((sql) => ({ sql, risk: "dataChange" as const })));
+        const ok = await useDialogs.getState().askRisks(connection.name, statements.map((sql) => ({ sql, risk: "dataChange" as const })), waiverOf(connection.kind));
         if (!ok) return;
         confirmed = true;
       }
@@ -512,9 +518,9 @@ export function EditorTab({ tab }: { tab: Tab }) {
     saving.set(true);
     try {
       let confirmed = false;
-      if (connection?.kind?.safeguards.confirmDataChanges) {
+      if (connection?.kind?.editor.confirmDataChanges) {
         const statements = await call(commands.previewLoadValueFile(tab.id, result.id, view.schema, view.name, row, column, path));
-        const ok = await useDialogs.getState().askRisks(connection.name, statements.map((sql) => ({ sql, risk: "dataChange" as const })));
+        const ok = await useDialogs.getState().askRisks(connection.name, statements.map((sql) => ({ sql, risk: "dataChange" as const })), waiverOf(connection.kind));
         if (!ok) return;
         confirmed = true;
       }
@@ -1500,7 +1506,7 @@ export function EditorTab({ tab }: { tab: Tab }) {
           ...(place ? { place } : {}),
         };
       });
-      if (!(await useDialogs.getState().askRisks(connection?.name ?? "", statements))) return;
+      if (!(await useDialogs.getState().askRisks(connection?.name ?? "", statements, waiverOf(connection?.kind)))) return;
       confirmed = true;
     }
     // The results stay until the core says which ones the run replaced (its first event): it

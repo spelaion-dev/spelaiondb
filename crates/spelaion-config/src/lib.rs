@@ -53,7 +53,7 @@ mod workbench;
 
 pub use accounts::{connection_account, key_passphrase_account, proxy_account, tunnel_account};
 pub use beekeeper::{BeekeeperError, beekeeper_dir, read_beekeeper};
-pub use check::{Finding, Severity, check_workspace};
+pub use check::{Finding, Severity, check_workspace, personal_waiver_notes};
 pub use conn_url::{UrlConnection, UrlError, parse_connection_url};
 pub use connection_transfer::{
     ConnectionsExported, ImportItem, ImportResult, ItemKind, ItemOutcome, ItemState, TransferError,
@@ -138,8 +138,10 @@ pub use tunnel_draft::{
     hop_key_path, tunnel_passwords_stored, tunnel_revision, tunnel_users, tunnels_dir,
     update_tunnel, update_tunnel_at_revision,
 };
-pub use types::{ConnectionType, ConnectionTypes, PRODUCTION, Safeguards, type_id};
-pub use types_edit::{remove_personal_type, set_personal_type};
+pub use types::{ConnectionType, ConnectionTypes, PRODUCTION, Safeguards, Waivers, type_id};
+pub use types_edit::{
+    WaivedQuestion, remove_personal_type, set_personal_type, set_personal_waiver,
+};
 pub use workbench::{WorkbenchError, WorkbenchPasswords, read_workbench, workbench_dir};
 
 /// JSON Schema of each file type, for validation and autocompletion in the editor.

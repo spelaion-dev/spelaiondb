@@ -83,6 +83,14 @@ in a confirmation dialog where **Cancel** has the focus; nothing runs until you 
 **Run anyway**. This is a safety net against slips; read-only mode remains the barrier for
 connections that must never change.
 
+The questions a connection type adds can be turned off for yourself: **Run, and don't ask again
+on Production** in that dialog, or **Don't ask me before data changes** and **Don't ask me before
+every run** in Settings → Connection types. They are saved in your own `connection-types.toml`
+and can be turned back on there. Dropping, truncating and changing every row still ask, writes
+still wait for Commit where smart commit is on, and a type your team defines in the repository's
+`.spelaion/connection-types.toml` keeps every question the team set. `spelaiondb check` reminds
+you of the Production types on which you turned them off.
+
 ## Keyboard shortcuts
 
 | Keys | Action |
