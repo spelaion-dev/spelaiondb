@@ -1401,6 +1401,15 @@ pub struct ConnectionTypeConfig {
     /// patterns. They add up across layers, and no connection's `never` unmasks them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mask_columns: Vec<String>,
+    /// The personal file only (ADR-098): this user is not asked before data changes in the
+    /// editor on this type, unless a team defines it. Dropping, truncating and changing every
+    /// row still ask. An error in a team's file.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub waive_confirm_data_changes: bool,
+    /// The personal file only (ADR-098): this user is not asked before every run in the editor
+    /// on this type, unless a team defines it. An error in a team's file.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub waive_confirm_execution: bool,
 }
 
 /// The tones a connection type's badge can have: a fixed palette the app draws for the light

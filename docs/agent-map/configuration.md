@@ -155,7 +155,15 @@
   trusted, or in the user's `connection-types.toml`); looks come from the user first, and
   safeguards only add up across layers, so nothing can loosen Production. Any change there
   needs tests that try to get around it (`tests/connection_types.rs`); `types_edit.rs` writes
-  the user's types.
+  the user's types. ADR-098's one exception: the personal file's `waive_confirm_data_changes`
+  and `waive_confirm_execution` (a team file with either does not load, `load.rs`'s
+  `refuse_team_waivers`) turn those questions off for this user on a type no team defines
+  (`ConnectionType::waivers`, `waivable`). The safeguards stay as they were:
+  `Resolved::safeguards` is what session setup, tasks, imports, plans and agents read, and only
+  the editor's run and table edits read `Resolved::editor_safeguards(config)`, which takes the
+  personal file as it is now (`set_personal_waiver` writes one key). `check.rs`'s
+  `personal_waiver_notes` is what `spelaiondb check` prints after its findings, never failing
+  it. Tests: `tests/type_waivers.rs`.
   Several folders open (ADR-075, SDB-497): each folder is one `Config`, loaded alone with the
   personal layer; never build a `Config` or a resolver over two repositories. A folder's
   connection sees its own folder and the personal layer: its folder's types, its folder's

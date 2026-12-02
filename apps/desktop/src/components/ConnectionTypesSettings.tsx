@@ -33,6 +33,8 @@ const EMPTY: ConnectionTypeDraft = {
   manualCommit: false,
   smartCommit: false,
   maskColumns: [],
+  waiveConfirmDataChanges: false,
+  waiveConfirmExecution: false,
 };
 
 function message(e: unknown): string {
@@ -149,6 +151,9 @@ function safeguardsText(type: ConnectionTypeItem, t: (key: string, options?: Rec
     s.closeIdleAfter ? t("types.closesAfter", { minutes: Math.max(1, Math.round(s.closeIdleAfter / 60)) }) : null,
     s.closeIdleTransactionAfter ? t("types.rollsBackAfter", { minutes: Math.max(1, Math.round(s.closeIdleTransactionAfter / 60)) }) : null,
     type.maskColumns.length > 0 ? t("types.masks", { patterns: type.maskColumns.join(", ") }) : null,
+    // ADR-098: the questions this user turned off still show, so none is forgotten.
+    type.waivers.dataChanges && s.confirmDataChanges ? t("types.waivedDataChanges") : null,
+    type.waivers.execution && s.confirmExecution ? t("types.waivedExecution") : null,
   ].filter((p): p is string => p !== null);
   return parts.length > 0 ? parts.join(" · ") : t("types.noSafeguards");
 }
@@ -166,6 +171,11 @@ function TypeEditor({ editing, onCancel, onSaved }: { editing: Editing; onCancel
   const shownTone: ToneItem = draft.tone ?? base?.tone ?? "neutral";
   const minutes = draft.closeIdleAfter ? String(Math.round(draft.closeIdleAfter / 60)) : "";
   const transactionMinutes = draft.closeIdleTransactionAfter ? String(Math.round(draft.closeIdleTransactionAfter / 60)) : "";
+  // What the type asks with this draft, and whether this user may turn it off (ADR-098): the
+  // core says a team type is not waivable.
+  const asksDataChanges = draft.confirmDataChanges || Boolean(inherited?.confirmDataChanges);
+  const asksExecution = draft.confirmExecution || Boolean(inherited?.confirmExecution);
+  const waivable = base?.waivable ?? true;
 
   async function save() {
     setSaving(true);
@@ -301,6 +311,38 @@ function TypeEditor({ editing, onCancel, onSaved }: { editing: Editing; onCancel
             <p className="muted small">{t("types.inheritedHint")}</p>
           )}
         </fieldset>
+        {/* ADR-098: the editor's questions this user turns off for themselves; the core
+            ignores them on a type the team defines, and the destructive risks always ask. */}
+        {(asksDataChanges || asksExecution) && (
+          <fieldset>
+            <legend>{t("types.yourQuestions")}</legend>
+            {asksDataChanges && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  name="waiveConfirmDataChanges"
+                  checked={waivable && draft.waiveConfirmDataChanges}
+                  disabled={!waivable}
+                  onChange={(e) => update({ waiveConfirmDataChanges: e.target.checked })}
+                />
+                {t("types.waiveDataChanges")}
+              </label>
+            )}
+            {asksExecution && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  name="waiveConfirmExecution"
+                  checked={waivable && draft.waiveConfirmExecution}
+                  disabled={!waivable}
+                  onChange={(e) => update({ waiveConfirmExecution: e.target.checked })}
+                />
+                {t("types.waiveExecution")}
+              </label>
+            )}
+            <p className="muted small">{waivable ? t("types.waiveHint") : t("types.waiveTeam")}</p>
+          </fieldset>
+        )}
         <fieldset>
           <legend>{t("types.masking")}</legend>
           {/* ADR-051: one pattern per line; every layer's patterns add up. */}

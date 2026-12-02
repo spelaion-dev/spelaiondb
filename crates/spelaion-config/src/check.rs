@@ -26,6 +26,42 @@ pub struct Finding {
     pub message: String,
 }
 
+/// What `spelaiondb check` tells this user, apart from the repository's findings (ADR-098):
+/// each type that confirms data changes (Production, or one like it) on which this user turned
+/// a question off for themselves, so a waiver is never forgotten. `config` is loaded with the
+/// user's directory; only waivers that apply are told (none on a type a trusted folder
+/// defines). A note never fails the check.
+pub fn personal_waiver_notes(config: &Config, trust: &crate::trust::TrustStore) -> Vec<String> {
+    let file = match &config.user_types {
+        crate::load::TypesLayer::Loaded { path, .. } => path.display().to_string(),
+        crate::load::TypesLayer::Absent | crate::load::TypesLayer::Broken(_) => {
+            return Vec::new();
+        }
+    };
+    ConnectionTypes::load(config, trust)
+        .all()
+        .iter()
+        .filter(|kind| kind.safeguards.confirm_data_changes)
+        .filter_map(|kind| {
+            let off: Vec<&str> = [
+                (kind.waivers.data_changes, "before data changes"),
+                (kind.waivers.execution, "before every run"),
+            ]
+            .into_iter()
+            .filter_map(|(waived, what)| waived.then_some(what))
+            .collect();
+            (!off.is_empty()).then(|| {
+                format!(
+                    "you are not asked {} on {} ({}) connections: you turned it off in {file}; dropping, truncating and changing every row still ask",
+                    off.join(" nor "),
+                    kind.name,
+                    kind.id
+                )
+            })
+        })
+        .collect()
+}
+
 /// Checks the repository whose root (the folder holding `.spelaion/`) is `root`.
 pub fn check_workspace(root: &Path) -> Vec<Finding> {
     // A user directory that does not exist: only the repository's files are loaded.

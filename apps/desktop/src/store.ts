@@ -814,6 +814,7 @@ export type {
   PasswordRequest,
   QuestionKind,
   RiskRequest,
+  RiskWaiver,
   ScriptErrorRequest,
   TextRequest,
   TrustRequest,

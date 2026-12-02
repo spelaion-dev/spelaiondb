@@ -71,7 +71,9 @@ enum Command {
     },
     /// Checks a repository's `.spelaion/` for a team's CI or pre-commit hook: files that do
     /// not load, passwords written in commands, private keys in the repository… Exits with 1
-    /// when it finds an error (or a warning, with --strict). Reads nothing personal.
+    /// when it finds an error (or a warning, with --strict). It reads nothing personal for its
+    /// findings; it then notes, from your own connection-types.toml, each Production-like type
+    /// on which you turned a question off (ADR-098), which never fails it.
     Check {
         /// Repository directory (defaults to the one containing the current directory).
         path: Option<PathBuf>,
@@ -93,8 +95,10 @@ enum Command {
     },
 }
 
-/// `spelaiondb check`: prints each finding and fails when it must (ADR-022).
-fn check(path: Option<PathBuf>, strict: bool) -> Result<()> {
+/// `spelaiondb check`: prints each finding and fails when it must (ADR-022), then a note for
+/// each Production-like type on which this user turned a question off (ADR-098). The notes
+/// never change the exit status.
+fn check(path: Option<PathBuf>, strict: bool, personal: Option<PathBuf>) -> Result<()> {
     let start = workspace_or_cwd(path)?;
     let root = find_workspace(&start).ok_or_else(|| {
         anyhow!(
@@ -122,6 +126,14 @@ fn check(path: Option<PathBuf>, strict: bool) -> Result<()> {
         "{}: {errors} error(s), {warnings} warning(s)",
         spelaion_config::workspace_dir(&root).display()
     );
+    if let Some(dir) = personal.filter(|dir| dir.is_dir()) {
+        let config = load(Some(&root), &dir);
+        if let Ok(trust) = TrustStore::load(&dir) {
+            for note in spelaion_config::personal_waiver_notes(&config, &trust) {
+                println!("note: {note}");
+            }
+        }
+    }
     if errors > 0 || (strict && warnings > 0) {
         return Err(anyhow!("the check failed"));
     }
@@ -178,9 +190,11 @@ async fn main() -> Result<()> {
         }
         return Ok(());
     }
-    // Checking a repository needs no personal directory (it runs in CI).
+    // Checking a repository needs no personal directory (it runs in CI): it is only read, when
+    // it exists, for the notes about this user's own waivers (ADR-098).
     if let Command::Check { path, strict } = cli.command {
-        return check(path, strict);
+        let personal = cli.user_dir.clone().or_else(default_user_dir);
+        return check(path, strict, personal);
     }
     let user_dir = user_dir(&cli)?;
     match cli.command {

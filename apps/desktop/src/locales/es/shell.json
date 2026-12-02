@@ -319,7 +319,11 @@
     "cancel": "Cancelar",
     "run": "Ejecutar de todos modos",
     "runIn": "Ejecutar de todos modos ({{seconds}})",
-    "runInHint": "Lee antes las sentencias: “Ejecutar de todos modos” se activa tras la pausa elegida en Ajustes → Scripts."
+    "runInHint": "Lee antes las sentencias: “Ejecutar de todos modos” se activa tras la pausa elegida en Ajustes → Scripts.",
+    "waiveAndRun": "Ejecutar y no volver a preguntar en {{type}}",
+    "waiving": "Guardando…",
+    "waiveWhere": "«No volver a preguntar» desactiva solo para ti las preguntas por cambios de datos en {{type}}; vuelve a activarlas en Ajustes → Tipos de conexión. Borrar, vaciar o cambiar todas las filas sigue preguntando.",
+    "waiveFailed": "No se pudo desactivar la pregunta: {{detail}}"
   },
   "sql": {
     "preview": "Ver filas",

@@ -70,6 +70,16 @@ pub fn set_personal_type(
     flag(table, "confirm_data_changes", kind.confirm_data_changes);
     flag(table, "manual_commit", kind.manual_commit);
     flag(table, "smart_commit", kind.smart_commit);
+    flag(
+        table,
+        "waive_confirm_data_changes",
+        kind.waive_confirm_data_changes,
+    );
+    flag(
+        table,
+        "waive_confirm_execution",
+        kind.waive_confirm_execution,
+    );
     for (key, value) in [
         ("close_idle_after", kind.close_idle_after),
         (
@@ -124,7 +134,64 @@ fn tidy(kind: &ConnectionTypeConfig) -> ConnectionTypeConfig {
             .map(|p| p.trim().to_string())
             .filter(|p| !p.is_empty())
             .collect(),
+        waive_confirm_data_changes: kind.waive_confirm_data_changes,
+        waive_confirm_execution: kind.waive_confirm_execution,
     }
+}
+
+/// Which of the editor's questions [`set_personal_waiver`] sets (ADR-098).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaivedQuestion {
+    DataChanges,
+    Execution,
+}
+
+/// Turns one of the editor's questions off (`waived`) or back on for this user on type `id`
+/// (ADR-098), in the personal file only, leaving the rest of the type and the file as they are.
+/// A built-in type gets a personal table with just this key. Whether the type may be waived (no
+/// team defines it) is the caller's to check; on a team type the key is ignored anyway.
+pub fn set_personal_waiver(
+    user_dir: &Path,
+    id: &str,
+    question: WaivedQuestion,
+    waived: bool,
+) -> Result<(), ConfigError> {
+    let path = user_dir.join(CONNECTION_TYPES_FILE);
+    validate_type(id, &ConnectionTypeConfig::default()).map_err(|m| ConfigError::new(&path, m))?;
+    let key = match question {
+        WaivedQuestion::DataChanges => "waive_confirm_data_changes",
+        WaivedQuestion::Execution => "waive_confirm_execution",
+    };
+    let mut doc = if path.is_file() {
+        read_doc(&path)?.1
+    } else if !waived {
+        return Ok(());
+    } else {
+        let mut doc = DocumentMut::new();
+        doc["schema_version"] = toml_edit::value(i64::from(SCHEMA_VERSION));
+        doc
+    };
+    if !doc.contains_table("types") {
+        let mut types = Table::new();
+        types.set_implicit(true);
+        doc["types"] = Item::Table(types);
+    }
+    let types = doc["types"]
+        .as_table_mut()
+        .ok_or_else(|| ConfigError::new(&path, "[types] is not a table"))?;
+    if waived {
+        if types.get(id).and_then(Item::as_table).is_none() {
+            types.insert(id, Item::Table(Table::new()));
+        }
+        let table = types[id]
+            .as_table_mut()
+            .ok_or_else(|| ConfigError::new(&path, format!("[types.{id}] is not a table")))?;
+        table[key] = toml_edit::value(true);
+    } else if let Some(table) = types.get_mut(id).and_then(Item::as_table_mut) {
+        // The table stays, even empty: it may be a personal type of its own.
+        table.remove(key);
+    }
+    save(&path, &doc)
 }
 
 /// The edited file must still load before it replaces the old one.

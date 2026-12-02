@@ -50,6 +50,7 @@ mod surrealdb;
 mod tableplus;
 mod tdengine;
 mod trust_updates;
+mod type_waivers;
 mod workbench;
 
 /// Every test of this binary takes its file's turn, so no file's tests overlap another's.
