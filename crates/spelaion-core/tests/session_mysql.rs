@@ -379,3 +379,59 @@ async fn ctrl_enter_creates_a_procedure_written_under_another_delimiter() {
     assert!(failures.is_empty(), "{failures:?}");
     assert_eq!(started, 1, "one statement sent");
 }
+
+/// SDB-561: on a read-only connection whose type confirms data changes, MySQL's SHOW
+/// statements that only read run without a question, and the server answers each with rows;
+/// a write still asks.
+#[tokio::test]
+async fn shows_run_without_a_question_on_a_production_read_only_connection() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some(session) = session().await else {
+        return;
+    };
+    let session = session.with_read_only(true);
+    let production = spelaion_config::Safeguards {
+        confirm_data_changes: true,
+        ..spelaion_config::Safeguards::default()
+    };
+    for sql in [
+        "show full processlist",
+        "show processlist",
+        "show create database spelaion",
+        "show create schema if not exists `spelaion`",
+        "show grants",
+        "show table status",
+        // Not `SHOW ENGINE INNODB STATUS`: the test user has no PROCESS privilege.
+        "show warnings",
+    ] {
+        assert!(
+            spelaion_core::check_run(&session, sql, &production, false).is_ok(),
+            "{sql} asked or was refused"
+        );
+        let events: Vec<CoreEvent> = session.run_script(sql).collect().await;
+        let failures: Vec<String> = events
+            .iter()
+            .filter_map(|e| match e {
+                CoreEvent::StatementFailed { error, .. } => Some(error.message.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(failures.is_empty(), "{sql}: {failures:?}");
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, CoreEvent::ResultStarted { .. })),
+            "{sql}: a result"
+        );
+    }
+    let writable = spelaion_core::check_run(
+        &session.with_read_only(false),
+        "insert into t values (1)",
+        &production,
+        false,
+    );
+    assert!(matches!(
+        writable,
+        Err(spelaion_core::RunRefused::NeedsConfirmation(_))
+    ));
+}

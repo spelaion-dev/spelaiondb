@@ -104,7 +104,13 @@
   by `open_connection`), and `session_setup.rs` first sets PostgreSQL's, MySQL's and MariaDB's
   own read-only mode; `tests/read_only_connection.rs` tries to get around it on every engine.
   `session_read_only.rs` (SDB-395) puts one editor session behind the same barrier on request,
-  only ever stricter (`tests/session_read_only.rs`). `tls_warning.rs` decides the warning about a
+  only ever stricter (`tests/session_read_only.rs`). A statement the guard should not ask about
+  on Production is one `classify_read_only` reads: a SHOW that only reads goes into
+  `read_statement`'s list (SDB-561 added `SHOW [FULL] PROCESSLIST`; sqlparser reads most other
+  MySQL `SHOW`s as `ShowVariable`). The MySQL/MariaDB `SHOW CREATE` forms sqlparser 0.63 does
+  not parse (`DATABASE`/`SCHEMA`, `SEQUENCE`, `PACKAGE [BODY]`) are read from the tokens by
+  `mysql_show_create`, exactly and with no comment; `SHOW CREATE USER` stays a question, since
+  it prints a password hash. `tls_warning.rs` decides the warning about a
   TLS mode that does not check the server on a host that is not this machine, for the form, the
   connection test and the explorer (`tests/tls_warning.rs`).
   A MySQL/MariaDB statement with executable comments (`/*!50001 … */`, `/*M! … */`) is
