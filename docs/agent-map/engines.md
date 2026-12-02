@@ -222,6 +222,12 @@
     `couchbase/init.sh`), with `SPELAION_TEST_COUCHBASE=127.0.0.1:18093`; the dialect's in
     `spelaion-dialect` (its unit tests and `split_properties.rs`); the configuration's in
     `spelaion-config`'s `tests/couchbase.rs`; the Windows smoke's Couchbase step.
+  - The core's tests create and drop indexes one at a time (`INDEX_CHANGES`), and each
+    statement and explorer request there has a 60 s limit (SDB-567). On a bucket with no index,
+    two builds at once can stall `CREATE PRIMARY INDEX`: the indexer retries the second one
+    (`ErrPartialVbStart`) while the first opens the bucket's maintenance stream. The Query
+    Service's own `timeout` is 0, no limit, so only the core's statement timeout ends such a
+    wait. A new test that makes an index goes through `collection()`.
 - **Harper is a plugin whose SQL is read by the core** (ADR-056, ADR-096, SDB-335): its driver
   lives in `spelaion-dev/spelaiondb-plugin-harper` and talks to Harper 5's operations API
   (`POST /`, 9925): each statement alone in the `sql` operation, the explorer through
