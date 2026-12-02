@@ -26,7 +26,7 @@ use spelaion_config::{
 };
 use spelaion_core::{
     AgentView, CoreEvent, Engines, OpenConnection, OpenOptions, ResultId, ResultStore, Risk,
-    TunnelPool, agent_view, open_connection, script_risks,
+    ScriptOptions, TunnelPool, agent_view, open_connection, script_risks,
 };
 use spelaion_driver_api::{ObjectKind, Secret, Value};
 use spelaion_ssh::KnownHosts;
@@ -148,9 +148,26 @@ struct Ran {
     errors: Vec<(usize, String)>,
 }
 
+/// How long one statement may take before the core cancels it and it fails as timed out: a
+/// statement the service never answers fails the test instead of hanging the job (SDB-567).
+const STATEMENT_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// An explorer request, which no statement timeout bounds, within [`STATEMENT_TIMEOUT`].
+async fn bounded<T>(what: &str, request: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(STATEMENT_TIMEOUT, request)
+        .await
+        .unwrap_or_else(|_| panic!("{what} had no answer within {STATEMENT_TIMEOUT:?}"))
+}
+
 async fn run(open: &OpenConnection, script: &str) -> Ran {
     let mut ran = Ran::default();
-    let mut events = open.session.run_script(script);
+    let mut events = open.session.run_script_with(
+        script,
+        ScriptOptions {
+            statement_timeout: Some(STATEMENT_TIMEOUT),
+            ..ScriptOptions::default()
+        },
+    );
     while let Some(event) = events.next().await {
         match event {
             CoreEvent::ResultStarted { result, .. } => ran.results.push(result),
@@ -175,9 +192,23 @@ async fn collection(open: &OpenConnection, test: &str, name: &str) -> String {
     let keyspace = format!("spelaion.{scope}.{name}");
     let ran = run(
         open,
-        &format!("CREATE SCOPE IF NOT EXISTS spelaion.{scope}; CREATE COLLECTION {keyspace}"),
+        &format!("CREATE SCOPE IF NOT EXISTS spelaion.{scope}"),
     )
     .await;
+    assert!(ran.errors.is_empty(), "{:?}", ran.errors);
+    // The Query Service, too, sees a new scope only a moment after it is created.
+    let mut ran = Ran::default();
+    for _ in 0..120 {
+        ran = run(open, &format!("CREATE COLLECTION IF NOT EXISTS {keyspace}")).await;
+        let scope_unseen = ran
+            .errors
+            .iter()
+            .any(|(_, message)| message.contains("Scope not found"));
+        if !scope_unseen {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
     assert!(ran.errors.is_empty(), "{:?}", ran.errors);
     let probe = format!("SELECT RAW 1 FROM {keyspace} LIMIT 1");
     let mut seen = false;
@@ -189,13 +220,23 @@ async fn collection(open: &OpenConnection, test: &str, name: &str) -> String {
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     assert!(seen, "the Query Service never saw {keyspace}");
+    let _turn = INDEX_CHANGES.acquire().await.expect("never closed");
     let ran = run(open, &format!("CREATE PRIMARY INDEX ON {keyspace}")).await;
     assert!(ran.errors.is_empty(), "{:?}", ran.errors);
     keyspace
 }
 
+/// One index of the bucket is created or dropped at a time, across the tests of this binary
+/// (SDB-567). When the bucket's first index finishes building, the indexer opens the bucket's
+/// maintenance stream; an index still catching up at that moment is refused by the projector
+/// (`ErrPartialVbStart`) and retried every 6 s, for a minute or, on a loaded runner, past the
+/// job's limit, while its `CREATE PRIMARY INDEX` waits unanswered. A fresh server's bucket has
+/// no index, and dropping the last one closes that stream again.
+static INDEX_CHANGES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
 /// Drops the scope of the test `test`, with what it made in it.
 async fn drop_scope(open: &OpenConnection, test: &str) {
+    let _turn = INDEX_CHANGES.acquire().await.expect("never closed");
     run(
         open,
         &format!("DROP SCOPE IF EXISTS spelaion.{}", scope(test)),
@@ -319,7 +360,9 @@ async fn the_explorer_browses_scopes_and_collections() {
     // `system:scopes` lists a new scope a moment after it is created.
     let mut schemas = Vec::new();
     for _ in 0..120 {
-        schemas = connection.list_schemas().await.unwrap();
+        schemas = bounded("list_schemas", connection.list_schemas())
+            .await
+            .unwrap();
         if schemas.iter().any(|s| s.name == ours) {
             break;
         }
@@ -331,7 +374,9 @@ async fn the_explorer_browses_scopes_and_collections() {
             "{name}: {schemas:?}"
         );
     }
-    let objects = connection.list_objects(&ours).await.unwrap();
+    let objects = bounded("list_objects", connection.list_objects(&ours))
+        .await
+        .unwrap();
     let object = objects
         .iter()
         .find(|o| o.name == "orders" && o.kind == ObjectKind::Collection)
@@ -355,8 +400,7 @@ async fn the_explorer_browses_scopes_and_collections() {
     };
     let mut columns = Vec::new();
     for _ in 0..120 {
-        columns = connection
-            .describe_table(&ours, "orders")
+        columns = bounded("describe_table", connection.describe_table(&ours, "orders"))
             .await
             .unwrap()
             .columns;
@@ -472,7 +516,9 @@ async fn couchbase_through_two_bastions() {
     let ran = run(&open, "SELECT 'behind two bastions' AS s").await;
     assert!(ran.errors.is_empty(), "{:?}", ran.errors);
     assert_eq!(cell(&open, ran.results[0], 0, 0), "behind two bastions");
-    let schemas = open.session.connection().list_schemas().await.unwrap();
+    let schemas = bounded("list_schemas", open.session.connection().list_schemas())
+        .await
+        .unwrap();
     assert!(
         schemas.iter().any(|s| s.name == "spelaion._default"),
         "{schemas:?}"
