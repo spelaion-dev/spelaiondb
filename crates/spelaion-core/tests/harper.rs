@@ -9,7 +9,7 @@
 //!
 //! A test binary of its own, run with the warehouses' memory-bounded phase (`testing/docker`'s
 //! `warehouse` profile). It needs `SPELAION_TEST_HARPER` (127.0.0.1:19925, user `admin`, password
-//! `spelaion`) and, until the plugin is pinned, one built on this machine
+//! `spelaion`) and the plugin: the pinned build or one built on this machine
 //! (`SPELAION_DEV_PLUGIN_HARPER`). The tunnel test also needs `SPELAION_TEST_SSH`. Without them
 //! the tests are skipped, which does not count as tested.
 //!
@@ -37,10 +37,6 @@ fn server() -> Option<(String, u16)> {
         eprintln!("SPELAION_TEST_HARPER not set: test skipped");
         return None;
     };
-    if std::env::var_os("SPELAION_DEV_PLUGIN_HARPER").is_none() {
-        eprintln!("SPELAION_DEV_PLUGIN_HARPER not set: the plugin is not pinned yet, test skipped");
-        return None;
-    }
     let (host, port) = addr.rsplit_once(':').expect("host:port");
     Some((host.to_string(), port.parse().expect("a port")))
 }

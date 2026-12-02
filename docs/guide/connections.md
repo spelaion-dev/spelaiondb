@@ -117,6 +117,19 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   are not offered: SpelaionDB has no read barrier for SurrealDB yet; the guard still asks
   before removing a table or changing every record. Record users and live queries are not
   supported.
+- **Harper:** Harper 5 (formerly HarperDB) through its operations API (port 9925 by default),
+  with a Harper user. The **Database** is optional: a database name shows only that database in
+  the explorer; otherwise every database the user may read is listed, each with its tables.
+  Write Harper's SQL: `SELECT`, `INSERT`, `UPDATE` and `DELETE`, naming each table as
+  `database.table`. Names go in backticks or brackets; `'…'` and `"…"` are both strings. Harper
+  reads a statement's kind from the text before its first space, so a statement must begin with
+  its keyword followed by a space: SpelaionDB refuses one that begins with a comment or has a
+  line break right after its first word, before sending it. Its SQL cannot create databases or
+  tables: make them in Harper's Studio or its operations API. Each statement is sent in a request
+  of its own, and a running query cannot be cancelled: Harper goes on with it after SpelaionDB
+  stops waiting. Opening a table runs `SELECT * FROM \`database\`.\`table\` LIMIT 200`.
+  Read-only mode and AI agents are not offered: SpelaionDB has no read barrier for Harper yet;
+  the guard still asks before an `UPDATE` or `DELETE` without `WHERE`.
 - **Other databases of the server (PostgreSQL and SQL Server):** the **Databases** choice
   says what the connection opens besides its own database: nothing (**Only** its database),
   **These databases too** (one name per line; PostgreSQL's names are case-sensitive, SQL

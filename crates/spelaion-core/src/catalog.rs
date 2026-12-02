@@ -342,10 +342,9 @@ pub fn engine_catalog() -> Vec<EngineInfo> {
         // SQL++ over the cluster's Query Service, read by the core, through
         // spelaiondb-plugin-couchbase (ADR-056, SDB-332).
         supported(Engine::Couchbase, "Couchbase", NoSql, Network),
-        // Harper's SQL over its operations API, read by the core (ADR-056, ADR-096, SDB-335).
-        // Listed, and pickable once spelaiondb-plugin-harper is pinned in plugins.toml: until
-        // then no build has its driver.
-        planned("harper", "Harper", NoSql, Network, Some(9925)),
+        // Harper's SQL over its operations API, read by the core, through
+        // spelaiondb-plugin-harper (ADR-056, ADR-096, SDB-335).
+        supported(Engine::Harper, "Harper", NoSql, Network),
         // HTTP request consoles, read and guarded by the core (ADR-056).
         // Open Distro is retired and is not a planned connection.
         supported(Engine::Elasticsearch, "Elasticsearch", NoSql, Network),

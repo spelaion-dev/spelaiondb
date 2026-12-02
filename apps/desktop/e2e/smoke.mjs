@@ -10732,6 +10732,82 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await firestorePanel.locator(".statusline", { hasText: "2 rows" }).waitFor();
   await shot("12a7-firestore");
 
+  step("Harper: a new connection, its SQL split by the core, a line break after the first word refused, a guarded delete, a table opened from the explorer (SDB-335)");
+  // It needs testing/docker's `harper` (the `warehouse` profile) started. Harper's SQL cannot
+  // create a database or a table: the operations API makes them, as Harper's Studio would.
+  const harperOp = async (body) => {
+    const r = await fetch("http://127.0.0.1:19925/", {
+      method: "POST",
+      headers: { Authorization: `Basic ${Buffer.from("admin:spelaion").toString("base64")}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { ok: r.ok, text: await r.text() };
+  };
+  await harperOp({ operation: "drop_database", database: "smoke" });
+  const harperDb = await harperOp({ operation: "create_database", database: "smoke" });
+  assert.ok(harperDb.ok, harperDb.text);
+  const harperTable = await harperOp({ operation: "create_table", database: "smoke", table: "items", primary_key: "id" });
+  assert.ok(harperTable.ok, harperTable.text);
+  await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+  wizard = page.locator(".modal.wizard");
+  await wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^Harper$/ }) }).click();
+  await wizard.getByLabel("Name", { exact: true }).fill("Harper (Docker)");
+  await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+  await wizard.getByLabel("Port", { exact: true }).fill("19925");
+  await wizard.getByLabel("Database", { exact: true }).fill("smoke");
+  await wizard.getByText(/^Reached through its operations API/).waitFor();
+  await wizard.getByLabel("User", { exact: true }).fill("admin");
+  await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+  await wizard.getByLabel("Password", { exact: true }).fill("spelaion");
+  await wizard.getByRole("tab", { name: "Options" }).click();
+  await wizard.getByText(/^Read-only mode and agents are not available for this engine yet/).waitFor();
+  await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+  await wizard.getByRole("button", { name: "Test connection" }).click();
+  await wizard.locator(".test-result", { hasText: /Connected · Harper 5\./ }).waitFor();
+  await wizard.getByRole("button", { name: "Save", exact: true }).click();
+  await wizard.waitFor({ state: "detached" });
+  assert.match(readFileSync(join(userDir, "connections", "harper-docker.toml"), "utf8"), /engine = "harper"/);
+  // The comment before a statement is left out of it (Harper names a statement by its first
+  // word); a `;` inside a string stays in it; each statement is a request of its own.
+  panel = await newQuery("Harper (Docker)", [
+    "-- one record; its name holds a `;`",
+    "INSERT INTO smoke.items (id, name) VALUES (1, 'a;b');",
+    "SELECT id, name FROM smoke.items WHERE id = 1",
+  ].join("\n"));
+  await run(panel);
+  await page.getByRole("dialog").getByText("Password for Harper (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  // Harper would misread a line break after the first word: refused with its place, never sent.
+  await replaceQuery(panel, "SELECT\n* FROM smoke.items");
+  await run(panel);
+  await panel.getByText(/Harper reads a statement's kind from the text before its first space/).first().waitFor();
+  // The guard reads Harper's statements: a DELETE without WHERE deletes every record.
+  await replaceQuery(panel, "DELETE FROM smoke.items");
+  await run(panel);
+  risk = page.getByRole("dialog", { name: "Run these statements?" });
+  assert.equal(await risk.locator(".risk-list pre").innerText(), "DELETE FROM smoke.items");
+  await page.keyboard.press("Enter");
+  await risk.waitFor({ state: "detached" });
+  // Each database is a schema, its tables open with a bounded SELECT.
+  await page.locator('.connection-row:has-text("Harper (Docker)") .twisty').click();
+  await page.getByRole("dialog").getByText("Password for Harper (Docker)").waitFor();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const harperSchema = page.getByRole("button", { name: "Expand or collapse schema smoke", exact: true });
+  if ((await harperSchema.getAttribute("aria-expanded")) !== "true") await harperSchema.click();
+  const harperTables = harperSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
+  if ((await harperTables.getAttribute("aria-expanded")) !== "true") await harperTables.click();
+  const tabsBeforeHarperTable = await page.getByRole("tab").count();
+  await harperSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^items/ }).dblclick();
+  await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeHarperTable);
+  const harperOpened = page.locator(".tab-panel:not([hidden])");
+  await harperOpened.locator(".cm-content", { hasText: "SELECT * FROM `smoke`.`items` LIMIT 200" }).waitFor();
+  await harperOpened.locator(".statusline", { hasText: /\d+ rows?/ }).waitFor();
+  await shot("12ab-harper");
+  await harperOp({ operation: "drop_database", database: "smoke" });
+
   step("CouchDB: a new connection, requests read by the core, a path refused, a guarded delete, documents and a view opened from the explorer (SDB-333)");
   {
     // testing/docker's CouchDB (started by name: `up -d --wait couchdb`), its smoke database
