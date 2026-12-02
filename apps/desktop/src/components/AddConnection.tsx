@@ -1076,6 +1076,8 @@ function ConnectionForm(props: {
                 {engine.id === "couchbase" && <p className="muted small">{t("fields.couchbaseHint")}</p>}
                 {/* A namespace and a database; one statement or one whole transaction per request (SDB-334). */}
                 {engine.id === "surrealdb" && <p className="muted small">{t("fields.surrealdbHint")}</p>}
+                {/* An optional database, one statement per request, no cancel (SDB-335). */}
+                {engine.id === "harper" && <p className="muted small">{t("fields.harperHint")}</p>}
                 {pooler && (
                   <>
                     <Field label={t("fields.pooler")}>

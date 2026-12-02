@@ -82,8 +82,8 @@ host ──127.0.0.1:2221──► bastion1 ──(mid network)──► bastion
 - Harper 5.4.3 (by digest) is on `127.0.0.1:19925`, its operations API, user `admin`, password
   `spelaion` (`SPELAION_TEST_HARPER`; behind the bastions `harper:9925`). The image creates the
   super user from the environment; the tests make their databases and tables. In the
-  `warehouse` profile, with CI's second phase. Its tests need its plugin
-  (`SPELAION_DEV_PLUGIN_HARPER`) until it is pinned; TLS is tested in the plugin's repository.
+  `warehouse` profile, with CI's second phase, and the Windows smoke's Harper step needs it
+  started too. TLS is tested in the plugin's repository.
 - libSQL's server (`sqld` 0.24.33) is on `127.0.0.1:18095` without authentication
   (`SPELAION_TEST_LIBSQL`; behind the bastions and the proxies `libsql:8080`). Tokens and TLS
   are tested in its plugin's repository.
