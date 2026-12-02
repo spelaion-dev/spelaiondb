@@ -212,34 +212,34 @@ program_sha256 = "fff838d1f4656bcad0243ee8e6ddba87b286ac8d1dc92a44f46bd494d412ee
 [[plugin]]
 name = "spelaiondb-plugin-clickhouse"
 repository = "spelaion-dev/spelaiondb-plugin-clickhouse"
-version = "0.1.3"
+version = "0.1.4"
 protocol = "1.3"
 engines = ["clickhouse"]
 min_app = "0.10.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-clickhouse-0.1.3-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "ed3900cad389f92041722a825669fc5677a387d0f8ee2a80f5ae4351a4427ddb"
-archive_size = 2275275
-program_sha256 = "b54b9ce498662b618802d4802af617cd40bc82c1c2bdb8683f4199c69e4e8ee6"
+archive = "spelaiondb-plugin-clickhouse-0.1.4-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "36192bbaf11440cc302d2f824961e1ae07e6ad57f05dbd72e08a4dbc14b443a4"
+archive_size = 2273698
+program_sha256 = "e7cebef3ee5e81cd9b95e8e987ff1272fcebd879d372bb13da8616a724f7bad5"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-clickhouse-0.1.3-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "6990262fd18d37752c4205c6b0520ba5dd4d4b3b8e4d8a843a1e94488e25f0cf"
-archive_size = 2436987
-program_sha256 = "49e154ff3c242a084ea56217f82364e7584308fc24be9c9006491774a1d39cd0"
+archive = "spelaiondb-plugin-clickhouse-0.1.4-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "eb8c6a2513aa46c66993316308ddc1a7103de1062dd622cdf4a1ea7ad0b55d03"
+archive_size = 2437557
+program_sha256 = "b612634574e102531b95a61fa5dba58e307c285cb1e690d45c37f038ae65d6f9"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-clickhouse-0.1.3-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "dc968ee734b9bdd1e8179d1fac19467f001e128b20292251d9beaee73d442999"
-archive_size = 2413304
-program_sha256 = "83184538c2e422a5681ba3f9eb583fc1448034d2b7207d7e7af12f0c703b2d24"
+archive = "spelaiondb-plugin-clickhouse-0.1.4-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "6965c818b6d36838647fcfcd2d4ae5d82311ccc1294d92cec90354edfbc73a64"
+archive_size = 2414233
+program_sha256 = "742406606af76aee1d2860a182d972046a7c35acaf28fa1581f557aa3f7d0287"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-clickhouse-0.1.3-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "a4a50516a4ed3784639937cdddabcc8ea40f1a780e23dd871451f7ed8f74609a"
-archive_size = 2685776
-program_sha256 = "21a4c242abb0d3c6327224b75ff217d9794358a5f062dd380685a9062ca0764e"
+archive = "spelaiondb-plugin-clickhouse-0.1.4-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "bf21c97c8829512a947440bad79e2cdd7e139fb089f1c503cbd144743d340a32"
+archive_size = 2683995
+program_sha256 = "9d93af41dc19109801f026906bce4dbe335738f2f4584446112be9c22eafb0b5"
 [[plugin]]
 name = "spelaiondb-plugin-redis"
 repository = "spelaion-dev/spelaiondb-plugin-redis"
