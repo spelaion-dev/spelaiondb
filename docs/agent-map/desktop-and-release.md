@@ -419,6 +419,19 @@
   `.result-tab-count`; the active segment is `.result-tab-item.active` (the name and its close
   button) or `.messages-tab.active`. The grid outlines the active cell after its lines are drawn,
   so no separator covers the accent.
+- A table data tab is the object tab archetype (ADR-100, point 2): `EditorTab` draws it without
+  the connection row, as one `.object-panel` whose children are, in order, `.object-bar` (logo,
+  connection, type badge, `schema.object`, the tab's status and chips, and `.object-tools`),
+  `.table-bar` (`TableDataBar`: WHERE, ORDER BY, Apply), `.object-edit-row` and the
+  `.results-pane`. `Results` takes `objectLayout`: it draws no result tabs, portals its
+  `.result-tools` into `.object-tools`, and ends with `.object-status` (`TablePager` at the left;
+  `editabilityStatus`' words, then the `.statusline` with the rows and the time, at the right).
+  `ResultGrid` portals the row edit bar into `.object-edit-row` (`editBarTarget`) only when the
+  core says the rows can be edited, so the row is empty and hidden otherwise; the query result's
+  bar keeps its own place and order. The smoke test reads that order and the panel's border and
+  shadow, and the result's id from `.result-view[data-result]` (there is no result tab). Header
+  key marks come from the core: the primary key from `describe_table` (`primaryKey` prop), the
+  foreign keys from `table_keys` (`keyColumns`), drawn with `PATHS.key` and `PATHS.link`.
 - Dialogs are drawn by `DialogFrame.tsx` (ADR-100, point 4): `DialogFrame` (title,
   `description`, `onClose`, `closeDisabled`, `footer`, `onKeyDown`, the body as children),
   `DialogFooter` (`secondary` at the left, the actions in `.modal-actions` at the right) and

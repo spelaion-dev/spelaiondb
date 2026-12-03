@@ -57,6 +57,10 @@ const textPairs = [
   ["--fg", "--panel"],
   // A hovered result tab on the segmented control's track (ADR-099).
   ["--fg", "--bg"],
+  // A table data tab's row edit bar (ADR-100): its buttons and "No pending changes" on the
+  // editor's quieter surface.
+  ["--fg", "--editor-bg"],
+  ["--muted", "--editor-bg"],
   // Values colored by their type in the grid (SDB-385), on its rows and its striped rows.
   ["--value-number", "--grid-bg"],
   ["--value-number", "--grid-stripe"],

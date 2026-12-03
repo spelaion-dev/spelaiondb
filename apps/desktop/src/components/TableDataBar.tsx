@@ -1,6 +1,7 @@
-// The bar of a table data tab: WHERE and ORDER BY typed by the user (the core writes and
-// checks the SELECT), rows per page, the pages (first, previous, a page by number, next, last),
-// an exact count on demand and "Load every row" (SDB-386).
+// A table data tab's rows (ADR-100, point 2): its filter bar, WHERE and ORDER BY typed by the
+// user (the core writes and checks the SELECT), then Apply; and its pages at the left of the
+// status line: rows per page, the pages (first, previous, a page by number, next, last), an exact
+// count on demand and "Load every row" (SDB-386).
 
 import { type ConnectionKey } from "../connectionKey";
 import { useEffect, useMemo, useState } from "react";
@@ -13,19 +14,11 @@ import { Icon } from "./Icons";
 
 export const PAGE_SIZES = [100, 500, 1000, 5000];
 
+/** The filter bar: WHERE and ORDER BY as fields labeled inside, then Apply. */
 export function TableDataBar(props: {
   view: TableView;
-  /** Rows of the page on screen (`null` while none has loaded). */
-  shown: number | null;
   busy: boolean;
   onChange(patch: Partial<TableView>): void;
-  onCount(): void;
-  /** The last page: the core counts the rows, then the tab shows the page holding the last. */
-  onLast(): void;
-  /** "Load every row…": says how many rows and how much memory first. */
-  onLoadAll(): void;
-  /** The table has no primary key: its pages are not exact (ADR-054), and the bar says so. */
-  keyless: boolean;
   pending: number;
   /** For the filter box's memory (SDB-381): the tab's connection and session, the columns of
    *  the page on screen, and whether that page loaded without an error. */
@@ -36,9 +29,8 @@ export function TableDataBar(props: {
   columns: string[];
   loaded: boolean;
 }) {
-  const { view, shown, busy } = props;
-  const { t, i18n } = useTranslation("editor");
-  const numbers = useMemo(() => new Intl.NumberFormat(i18n.language), [i18n.language]);
+  const { view, busy } = props;
+  const { t } = useTranslation("editor");
   const [filter, setFilter] = useState(view.filter);
   const [orderBy, setOrderBy] = useState(view.orderBy);
   // A header click writes the ORDER BY: show it.
@@ -46,9 +38,6 @@ export function TableDataBar(props: {
   useEffect(() => setFilter(view.filter), [view.filter]);
 
   const locked = busy || props.pending > 0;
-  const first = view.page * view.pageSize;
-  const full = shown !== null && shown >= view.pageSize;
-  const pages = view.total === undefined ? undefined : Math.max(1, Math.ceil(view.total / view.pageSize));
   return (
     <form
       className="table-bar"
@@ -81,25 +70,41 @@ export function TableDataBar(props: {
         disabled={locked}
       />
       <label className="table-clause">
-        <span className="mono">ORDER BY</span>
+        <span className="table-clause-label" aria-hidden="true">ORDER BY</span>
         <input value={orderBy} onChange={(e) => setOrderBy(e.target.value)} placeholder={t("table.orderPlaceholder")} spellCheck={false} aria-label="ORDER BY" />
       </label>
       <button type="submit" disabled={locked}>
         {t("table.apply")}
       </button>
-      <div className="spacer" />
-      <select
-        aria-label={t("table.pageSize")}
-        value={view.pageSize}
-        disabled={locked}
-        onChange={(e) => props.onChange({ pageSize: Number(e.target.value), page: 0, all: undefined })}
-      >
-        {PAGE_SIZES.map((n) => (
-          <option key={n} value={n}>
-            {t("table.perPage", { count: n, formattedCount: numbers.format(n) })}
-          </option>
-        ))}
-      </select>
+    </form>
+  );
+}
+
+/** The pages of a table data tab, at the left of its status line (ADR-100, point 2). */
+export function TablePager(props: {
+  view: TableView;
+  /** Rows of the page on screen (`null` while none has loaded). */
+  shown: number | null;
+  busy: boolean;
+  onChange(patch: Partial<TableView>): void;
+  onCount(): void;
+  /** The last page: the core counts the rows, then the tab shows the page holding the last. */
+  onLast(): void;
+  /** "Load every row…": says how many rows and how much memory first. */
+  onLoadAll(): void;
+  /** The table has no primary key: its pages are not exact (ADR-054), and the pager says so. */
+  keyless: boolean;
+  pending: number;
+}) {
+  const { view, shown, busy } = props;
+  const { t, i18n } = useTranslation("editor");
+  const numbers = useMemo(() => new Intl.NumberFormat(i18n.language), [i18n.language]);
+  const locked = busy || props.pending > 0;
+  const first = view.page * view.pageSize;
+  const full = shown !== null && shown >= view.pageSize;
+  const pages = view.total === undefined ? undefined : Math.max(1, Math.ceil(view.total / view.pageSize));
+  return (
+    <div className="table-pager">
       {view.all ? (
         <>
           <span className="small table-range" role="status">
@@ -125,6 +130,18 @@ export function TableDataBar(props: {
           }
         />
       )}
+      <select
+        aria-label={t("table.pageSize")}
+        value={view.pageSize}
+        disabled={locked}
+        onChange={(e) => props.onChange({ pageSize: Number(e.target.value), page: 0, all: undefined })}
+      >
+        {PAGE_SIZES.map((n) => (
+          <option key={n} value={n}>
+            {t("table.perPage", { count: n, formattedCount: numbers.format(n) })}
+          </option>
+        ))}
+      </select>
       {props.keyless && !view.all && <span className="muted small" title={t("pages.keylessHint")}>{t("pages.keyless")}</span>}
       <button type="button" className="ghost" disabled={busy} title={t("table.countHint")} onClick={props.onCount}>
         {t("table.count")}
@@ -134,7 +151,7 @@ export function TableDataBar(props: {
           {t("pages.loadAll")}
         </button>
       )}
-    </form>
+    </div>
   );
 }
 

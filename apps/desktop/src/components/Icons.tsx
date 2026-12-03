@@ -177,10 +177,14 @@ export type IconName = keyof typeof ICONS;
  *  result grid's canvas, through `PATHS`). */
 export const ICON_STROKE = 1.6;
 
-/** Lucide's arrows as paths on its 24px grid, for the result grid's canvas, which draws a
- *  foreign key's mark and a column's sort direction itself and cannot hold a component. */
+/** Lucide's shapes as paths on its 24px grid, for the result grid's canvas, which draws a key
+ *  column's mark, a foreign key cell's link and a column's sort direction itself and cannot hold
+ *  a component. */
 export const PATHS = {
-  arrowUpRight: ["M7 7h10v10", "M7 17 17 7"],
+  // `link`: a foreign key, in its header and as the link on its cells (ADR-100).
+  link: ["M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71", "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"],
+  // `key`: a primary key column's header (ADR-100); its circle as a path.
+  key: ["m2 21 9.6-9.6", "m7.5 15.5 2.3 2.3a1 1 0 0 1 0 1.4l-2.1 2.1a1 1 0 0 1-1.4 0L4 19", "M21 7.5a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0"],
   // A column's sort direction in the grid's header, drawn on the same canvas.
   arrowUp: ["m5 12 7-7 7 7", "M12 19V5"],
   arrowDown: ["M12 5v14", "m19 12-7 7-7-7"],
