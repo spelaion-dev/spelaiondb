@@ -154,6 +154,54 @@ for (const [name, theme] of [["light", light], ["dark", dark]]) {
   });
 }
 
+// One-color engine marks (ADR-099), drawn in each theme on the explorer (`--sidebar`, its hovered
+// row and its selected row's `--accent-soft`), the "add connection" picker's cards (`--panel`
+// and their hovered `--accent-soft`), the import preview and the process monitor (`--panel`,
+// `--bg`). The rule: the brand color, or the first step of 5% toward black (light theme) or
+// white (dark theme) that reaches 3:1 on all of them. marks.json keeps the result, so a
+// change of theme tokens fails here with the values to write.
+const markSurfaces = (theme) => [
+  ["--sidebar", tokenColor(theme, "--sidebar")],
+  ["--panel", tokenColor(theme, "--panel")],
+  ["--bg", tokenColor(theme, "--bg")],
+  ["--accent-soft over --sidebar", blended(theme, "--accent-soft", "--sidebar")],
+  ["--accent-soft over --panel", blended(theme, "--accent-soft", "--panel")],
+  ["--hover over --sidebar", blended(theme, "--hover", "--sidebar")],
+];
+
+/** `hex` moved `share` of the way to `target` (sRGB channels, rounded). */
+function mixed(hex, target, share) {
+  return "#" + [0, 1, 2].map((i) => {
+    const from = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+    return Math.round(from + (target - from) * share).toString(16).padStart(2, "0");
+  }).join("");
+}
+
+function markColor(brand, surfaces, target) {
+  for (let step = 0; step <= 20; step++) {
+    const color = mixed(brand.toLowerCase(), target, step / 20);
+    if (surfaces.every(([, surface]) => contrast(color, surface) >= 3)) return color;
+  }
+  assert.fail(`${brand} reaches 3:1 on no step`);
+}
+
+const marks = JSON.parse(readFileSync(resolve(import.meta.dirname, "../src/assets/engines/marks.json"), "utf8"));
+for (const [name, theme, target] of [["light", light, 0], ["dark", dark, 255]]) {
+  test(`one-color engine marks reach 3:1 on their surfaces in the ${name} theme`, () => {
+    const surfaces = markSurfaces(theme);
+    assert.ok(Object.keys(marks.tints).length > 30);
+    for (const [engine, tint] of Object.entries(marks.tints)) {
+      const color = tint[name];
+      assert.match(color, /^#[\da-f]{6}$/, `${engine}: ${color}`);
+      for (const [surfaceName, surface] of surfaces) {
+        const ratio = contrast(color, surface);
+        assert.ok(ratio >= 3, `${engine} ${color} on ${surfaceName} ${surface} is ${ratio.toFixed(2)}:1`);
+      }
+      assert.equal(color, markColor(tint.brand, surfaces, target), `${engine}'s ${name} color follows the rule`);
+    }
+  });
+}
+
 test("the connected status and the test's ok marks use --success, not a literal green", () => {
   for (const selector of [".status-connected", ".test-result .ok", ".test-log header .ok", ".test-log .step.ok .icon"]) {
     const start = css.indexOf(`\n${selector} {`);

@@ -2,6 +2,12 @@
 // `assets/engines/marks.json`, also read by the desktop crate's test that every engine of the
 // core's catalogue is in it: a new engine cannot be added without that decision. The files
 // come only from licensed sources, listed in `assets/engines/README.md`.
+//
+// A multicolored mark (`colored`) is the file as it is, in both themes. A one-color mark is
+// the file's shape used as a mask and painted in its `tints` entry (ADR-099): the brand color,
+// or the shade or tint of it that reaches 3:1 on the surfaces marks are drawn on, per theme.
+// `scripts/contrast.test.mjs` checks those values against the theme tokens.
+import type { CSSProperties } from "react";
 import table from "../assets/engines/marks.json";
 import { Icon } from "./Icons";
 
@@ -12,7 +18,15 @@ interface Without {
 }
 
 const MARKS = table.marks as Record<string, string>;
-const COLORED = new Set<string>(table.colored);
+interface Tint {
+  /** The color the mark's source gives it. */
+  brand: string;
+  /** What it is drawn in on each theme's surfaces. */
+  light: string;
+  dark: string;
+}
+
+const TINTS = table.tints as Record<string, Tint>;
 const WITHOUT = table.without as Record<string, Without>;
 
 // Every mark's file, as the address Vite gives it.
@@ -30,7 +44,12 @@ export function EngineIcon({ engine, fallback }: { engine: string | null; fallba
   const without = engine ? WITHOUT[engine] : undefined;
   const shown = own ? engine : without?.shows === "folder" || without?.shows === "database" ? null : fallback ?? null;
   const src = own ?? (shown ? fileOf(shown) : undefined);
-  if (src && shown) return <img className={`engine-icon ${COLORED.has(shown) ? "colored" : ""}`} src={src} alt="" aria-hidden="true" />;
+  const tint = shown ? TINTS[shown] : undefined;
+  if (src && tint) {
+    const paint = { "--mark": `url("${src}")`, "--mark-light": tint.light, "--mark-dark": tint.dark } as CSSProperties;
+    return <span className="engine-icon engine-mark" style={paint} aria-hidden="true" />;
+  }
+  if (src && shown) return <img className="engine-icon" src={src} alt="" aria-hidden="true" />;
   // No licensed mark: a deliberate neutral one, in the interface's own icon set.
   return (
     <span className="engine-icon engine-icon-fallback" aria-hidden="true">

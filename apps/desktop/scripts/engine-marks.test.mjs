@@ -51,7 +51,26 @@ test("an engine has a mark or a reason, never both, and the list without one sta
   // 16 with Firestore (SDB-336), OrientDB (SDB-346) and Harper (SDB-335): neither package has
   // their marks, and Firebase's is another product's.
   assert.ok(Object.keys(table.without).length <= 16, "most engines have a mark: look for one before adding to the list");
+});
+
+test("a mark is multicolored or one color with its tints, never both (ADR-099)", () => {
   for (const id of table.colored) assert.ok(id in table.marks, id);
+  for (const id of Object.keys(table.tints)) assert.ok(id in table.marks, id);
+  for (const [id, file] of Object.entries(table.marks)) {
+    const colored = table.colored.includes(id);
+    assert.notEqual(colored, id in table.tints, `${id} is in exactly one of \`colored\` and \`tints\``);
+    const svg = readFileSync(resolve(assets, file), "utf8");
+    const paints = new Set([...svg.matchAll(/\b(?:fill|stroke|stop-color)="([^"]+)"/g)]
+      .map((m) => m[1].toLowerCase()).filter((paint) => paint !== "none"));
+    if (colored) {
+      // Its own colors are what is drawn: a gradient, or more than one paint.
+      assert.ok(paints.size > 1 || /Gradient/.test(svg), `${file} is multicolored: ${[...paints]}`);
+    } else {
+      // Drawn as a mask, so only its shape counts; a paint it names is its brand color.
+      assert.ok(paints.size <= 1, `${file} is one color: ${[...paints]}`);
+      for (const paint of paints) assert.equal(paint, table.tints[id].brand.toLowerCase(), `${file}'s color is its brand`);
+    }
+  }
 });
 
 test("every mark is a file of the folder, credited in its README, with nothing that runs", () => {
@@ -61,7 +80,7 @@ test("every mark is a file of the folder, credited in its README, with nothing t
     assert.ok(readme.includes(`\`${file}\``), `${file} is credited in assets/engines/README.md`);
     const svg = readFileSync(path, "utf8");
     assert.match(svg, /^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/, `${file} is an SVG`);
-    // Shown as <img>, where scripts never run; still, a mark holds only shapes.
+    // Shown as <img> or a CSS mask, where scripts never run; still, a mark holds only shapes.
     assert.doesNotMatch(svg, /<script|\bon[a-z]+\s*=|javascript:|<foreignObject|xlink:href\s*=\s*"(?!#)|href\s*=\s*"(?!#)/i, file);
   }
 });

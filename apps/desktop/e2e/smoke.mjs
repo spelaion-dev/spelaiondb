@@ -377,6 +377,17 @@ try {
     await settled();
     await page.screenshot({ path: join(shots, `${name}.png`) });
   };
+  // An engine mark drew its file: an <img> that loaded, or a one-color mark's mask, painted
+  // (ADR-099: `.engine-mark`, its file in `--mark`).
+  const markDrawn = (locator) => locator.evaluate(async (mark) => {
+    if (mark instanceof HTMLImageElement) return mark.complete && mark.naturalWidth > 0;
+    const url = /^url\("(.+)"\)$/.exec(mark.style.getPropertyValue("--mark").trim())?.[1];
+    if (!url) return false;
+    const image = new Image();
+    image.src = url;
+    try { await image.decode(); } catch { return false; }
+    return image.naturalWidth > 0 && getComputedStyle(mark).backgroundColor !== "rgba(0, 0, 0, 0)";
+  });
   // The folder menu (SDB-397, ADR-075): Add folder… adds a folder beside the open ones
   // (`__spelaionOpenFolder` answers the folder chooser); each open folder has its Close.
   const folderMenu = () => page.getByRole("menu", { name: "Folders" });
@@ -8343,7 +8354,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await page.getByRole("button", { name: "Expand or collapse schema spelaion", exact: true }).waitFor();
-  assert.ok(await page.locator('.connection-row:has-text("MySQL (Docker)") img.engine-icon').evaluate((icon) => icon.complete && icon.naturalWidth > 0));
+  assert.ok(await markDrawn(page.locator('.connection-row:has-text("MySQL (Docker)") .engine-mark')));
   await connectionsActivity.click();
   await sidebar.waitFor({ state: "hidden" });
   await connectionsActivity.click();
@@ -9199,10 +9210,20 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.equal(await wizard.locator(".engine-card", { hasText: "Open Distro" }).count(), 0);
   // Every card shows a mark that loaded, or the icon set's database or folder (SDB-363): never
   // a text character, and the engines with a licensed mark show theirs.
-  const marks = await wizard.locator(".engine-card").evaluateAll((cards) => cards.map((card) => {
-    const img = card.querySelector("img.engine-icon");
-    return { name: card.textContent.trim(), img: Boolean(img), loaded: img ? img.complete && img.naturalWidth > 0 : false, icon: Boolean(card.querySelector(".engine-icon-fallback svg")) };
-  }));
+  const marks = await wizard.locator(".engine-card").evaluateAll((cards) => Promise.all(cards.map(async (card) => {
+    // An <img> (a multicolored mark) or a one-color mark's mask (ADR-099), as `markDrawn`.
+    const mark = card.querySelector("img.engine-icon, .engine-mark");
+    let loaded = false;
+    if (mark instanceof HTMLImageElement) loaded = mark.complete && mark.naturalWidth > 0;
+    else if (mark) {
+      const url = /^url\("(.+)"\)$/.exec(mark.style.getPropertyValue("--mark").trim())?.[1];
+      const image = new Image();
+      if (url) image.src = url;
+      loaded = Boolean(url) && await image.decode().then(() => image.naturalWidth > 0, () => false) &&
+        getComputedStyle(mark).backgroundColor !== "rgba(0, 0, 0, 0)";
+    }
+    return { name: card.textContent.trim(), img: Boolean(mark), loaded, icon: Boolean(card.querySelector(".engine-icon-fallback svg")) };
+  })));
   assert.ok(marks.length > 40, `${marks.length} cards`);
   for (const mark of marks) assert.ok(mark.img ? mark.loaded : mark.icon, `${mark.name}: ${JSON.stringify(mark)}`);
   for (const name of ["Trino", "Neo4j", "libSQL / Turso", "YugabyteDB", "Valkey", "Arrow Flight SQL", "Meilisearch"]) {
@@ -9225,7 +9246,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // A named kind keeps the picker mark after saving, and a folder keeps its folder icon.
   {
     const markCases = [
-      { picker: "CockroachDB", name: "Marked CockroachDB", selector: "img.engine-icon", field: "Host", value: "localhost" },
+      { picker: "CockroachDB", name: "Marked CockroachDB", selector: ".engine-mark", field: "Host", value: "localhost" },
       { picker: "CSV / Parquet folder", name: "Marked file folder", selector: ".engine-icon-fallback svg", field: "Folder", value: join(demo, "data") },
     ];
     const recorded = [];
@@ -9274,7 +9295,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await wizard.getByRole("button", { name: "Import connections from another client…" }).click();
     await wizard.getByRole("button", { name: "Import from DBeaver", exact: true }).click();
     const preview = wizard.getByRole("listitem").filter({ hasText: "CockroachDB import fixture" });
-    assert.equal(await preview.locator("img.engine-icon").evaluate(element => element.outerHTML), recorded[0].mark);
+    assert.equal(await preview.locator(".engine-mark").evaluate(element => element.outerHTML), recorded[0].mark);
     // Back to the list of clients, then back to the engines.
     await wizard.getByRole("button", { name: "Back", exact: true }).click();
     await wizard.getByRole("list", { name: "Clients to import from" }).waitFor();
@@ -9435,6 +9456,29 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await run(panel);
   await panel.locator(".statusline", { hasText: "3 rows" }).waitFor();
   await shot("12a3-duckdb");
+  {
+    // One-color marks follow the theme (ADR-099): each is painted in marks.json's color for
+    // the theme, here in the explorer; PostgreSQL's multicolored file is an <img>.
+    const tints = JSON.parse(readFileSync(join(import.meta.dirname, "../src/assets/engines/marks.json"), "utf8")).tints;
+    const rgb = (hex) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
+    const duckRow = page.locator(".connection-row", { hasText: "analytics" });
+    await duckRow.locator(".label").click();
+    assert.ok(await markDrawn(duckRow.locator(".engine-mark")));
+    assert.ok(await markDrawn(page.locator('.connection-row:has-text("Postgres (Docker)") img.engine-icon')));
+    const themeBefore = await page.evaluate(() => document.documentElement.dataset.theme);
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate((value) => {
+        document.documentElement.dataset.theme = value;
+        window.dispatchEvent(new Event("spelaion-themechange"));
+      }, theme);
+      assert.equal(await duckRow.locator(".engine-mark").evaluate((mark) => getComputedStyle(mark).backgroundColor), rgb(tints.duckdb[theme]));
+      await shot(`sdb-578-explorer-marks-${theme}`);
+    }
+    await page.evaluate((theme) => {
+      document.documentElement.dataset.theme = theme;
+      window.dispatchEvent(new Event("spelaion-themechange"));
+    }, themeBefore);
+  }
   step("copy to another connection: Shop's orders into the DuckDB file, columns mapped, the statements shown, the rows copied (ADR-069)");
   {
     // Reached through the explorer's tree: the palette lists only objects of open schemas, and

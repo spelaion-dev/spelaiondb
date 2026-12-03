@@ -169,7 +169,13 @@ Each role is defined for both themes:
   page's, in the activity bar, is a plug (`plug`), not a chip.
 - No text characters as icons (`+`, `×`, `⋯`, `▸`, `▾`): their size and weight change with
   the font and the system.
-- Engine logos keep their brand colors; nothing else in the interface is multicolored.
+- Engine logos keep their brand colors; nothing else in the interface is multicolored. A
+  multicolored logo (PostgreSQL, SQL Server, Firebird) is drawn as its file is, in both themes. A
+  one-color logo is its file's shape as a mask, painted in its brand color, or in the shade
+  (light theme) or tint (dark theme) of it that reaches 3:1 against `--sidebar`, `--panel`,
+  `--bg` and `--accent-soft` over them (ADR-099); the values live in
+  `src/assets/engines/marks.json` and `contrast.test.mjs` checks them (the rule is in
+  `src/assets/engines/README.md`).
 - An icon without visible text has an accessible name and a tooltip with its name and
   shortcut.
 - Every icon goes through `Icon` (`components/Icons.tsx`), by a name that says what it means
