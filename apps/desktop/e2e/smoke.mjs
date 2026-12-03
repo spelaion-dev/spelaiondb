@@ -7740,6 +7740,9 @@ try {
     await replaceQuery(readOnlyPanel, "select id from only_here;");
     await run(readOnlyPanel);
     await readOnlyPanel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    // Its result has no row edit bar, and says why (ADR-099, point 8).
+    await readOnlyPanel.locator(".result-read-only", { hasText: "Read-only: the connection is read-only" }).waitFor();
+    assert.equal(await readOnlyPanel.getByRole("button", { name: "Add row" }).count(), 0);
     await page.locator(".tabbar .tab.active .close").click();
     // Writable again, so the cleanup below can drop the schema.
     await (await connectionMenu("PG session setup")).getByRole("menuitem", { name: "Edit…" }).click();
@@ -8069,7 +8072,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     const connectionList = shown.locator(".toolbar select").first();
     const mariadb = await connectionList.locator("option", { hasText: "MariaDB (Docker) (" }).first().getAttribute("value");
     await connectionList.selectOption(mariadb);
-    await shown.getByRole("button", { name: "Add row" }).and(shown.locator(":disabled")).waitFor();
+    // Without a session to ask, no row edit bar is drawn (ADR-099, point 8).
+    await shown.getByRole("button", { name: "Add row" }).waitFor({ state: "detached" });
     await replaceQuery(shown, "select :marker;");
     await run(shown);
     await logIn("MariaDB (Docker)");
@@ -8078,10 +8082,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await values.getByRole("button", { name: "Cancel", exact: true }).click();
     await values.waitFor({ state: "detached" });
     await activeTab.locator(".dot-connected").waitFor();
-    // The editability check runs again on MariaDB's session: the core says no.
-    await page.waitForTimeout(1_000);
-    assert.ok(await shown.getByRole("button", { name: "Add row" }).isDisabled(), "the grid stays read-only");
-    await shown.locator("span.muted", { hasText: /^Read-only$/ }).first().waitFor();
+    // The editability check runs again on MariaDB's session: the core says no, and why.
+    await shown.locator(".result-read-only", { hasText: "Read-only: the rows were read on another connection or database: run the query again" }).waitFor();
+    assert.equal(await shown.getByRole("button", { name: "Add row" }).count(), 0, "the grid stays read-only, with no edit bar");
     const box = await shown.locator(".grid-scroller").boundingBox();
     await page.mouse.dblclick(box.x + 52 + 110 + 20, box.y + 34 + 12);
     await page.waitForTimeout(300);
@@ -8560,6 +8563,18 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.equal(await page.getByRole("dialog").count(), 0);
   await panel.locator(".table-range", { hasText: "rows 1–3" }).waitFor();
   await panel.getByRole("button", { name: "Add row" }).and(panel.locator(":enabled")).waitFor();
+  // An editable table data tab keeps its whole row edit bar and says nothing read-only
+  // (ADR-099, point 8).
+  for (const name of ["Add row", "Duplicate selected row", "Delete selected rows", "Revert the selected rows' changes", "Undo", "Redo", "Save changes", "Discard"]) {
+    assert.equal(await panel.locator(".result-edit-toolbar").getByRole("button", { name, exact: true }).count(), 1, `the table data tab's ${name}`);
+  }
+  assert.equal(await panel.locator(".result-read-only").count(), 0, "an editable table data tab says nothing read-only");
+  await shot("sdb-580-table-data-editable-light");
+  {
+    const themeBefore = await page.evaluate(() => { const theme = document.documentElement.dataset.theme; document.documentElement.dataset.theme = "dark"; return theme; });
+    await shot("sdb-580-table-data-editable-dark");
+    await page.evaluate((theme) => { if (theme === undefined) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme; }, themeBefore);
+  }
   // What loads a table's page again (Apply, saving the edits) replaces its grid: the one
   // shown goes away and another is mounted when the new page arrives. A click or a key sent
   // in between reaches no grid, so wait for the new one, ready to be edited (Add row is
@@ -8930,8 +8945,18 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await run(panel);
   await page.waitForFunction((el) => !el.isConnected, previousEditResult);
   await panel.locator(".statusline", { hasText: "4 rows" }).waitFor();
-  await panel.getByRole("toolbar", { name: "Row actions" }).getByText("Read-only", { exact: true }).waitFor();
-  assert.ok(await panel.getByRole("button", { name: "Add row" }).isDisabled());
+  // A read-only query result draws no row edit bar; its line says why, in the core's words
+  // (ADR-099, point 8).
+  await panel.getByRole("toolbar", { name: "Row actions" }).getByText("Read-only: a query result that is not a plain SELECT of one table", { exact: true }).waitFor();
+  assert.equal(await panel.locator(".result-row-actions").count(), 0, "a read-only query result has no row edit bar");
+  assert.equal(await panel.getByRole("button", { name: "Add row" }).count(), 0);
+  assert.equal(await panel.getByRole("button", { name: "Save changes" }).count(), 0);
+  await shot("sdb-580-query-read-only-light");
+  {
+    const themeBefore = await page.evaluate(() => { const theme = document.documentElement.dataset.theme; document.documentElement.dataset.theme = "dark"; return theme; });
+    await shot("sdb-580-query-read-only-dark");
+    await page.evaluate((theme) => { if (theme === undefined) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme; }, themeBefore);
+  }
   // A join is not paged (ADR-054: its pages could not be fetched exactly): it ran as written,
   // every row at once, with no page controls.
   assert.equal(await panel.getByRole("group", { name: "Query result pages" }).count(), 0);
@@ -9971,8 +9996,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await panel.getByRole("button", { name: "Add row" }).and(panel.locator(":enabled")).waitFor();
   await sqlServerDatabase.selectOption("spelaion");
   await page.waitForFunction((el) => !el.disabled && el.value === "spelaion", await sqlServerDatabase.elementHandle());
-  await panel.getByRole("button", { name: "Add row" }).and(panel.locator(":disabled")).waitFor();
-  await panel.locator("span.muted", { hasText: /^Read-only$/ }).first().waitFor();
+  await panel.locator(".result-read-only", { hasText: "Read-only: the rows were read on another connection or database: run the query again" }).waitFor();
+  assert.equal(await panel.getByRole("button", { name: "Add row" }).count(), 0, "no row edit bar on rows read in another database");
   {
     const box = await panel.locator(".grid-scroller").boundingBox();
     await page.mouse.dblclick(box.x + 52 + 110 + 20, box.y + 34 + 12);

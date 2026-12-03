@@ -1432,9 +1432,15 @@ export const commands = {
 	/**
 	 *  The table whose foreign keys a query's result follows like a table data tab (SDB-93), or
 	 *  none: the core matches the rows to one table, on a read-only connection too. The same
-	 *  answer says whether the session permits editing, so both actions share the catalog read.
+	 *  answer says whether the result can be edited and why not (ADR-099, point 8), so both
+	 *  share the catalog read.
 	 */
-	queryKeyTable: (session: string, result: number, sql: string) => typedError<KeyTableItem | null, string>(__TAURI_INVOKE("query_key_table", { session, result, sql })),
+	queryKeyTable: (session: string, result: number, sql: string) => typedError<QueryTableItem_Serialize, string>(__TAURI_INVOKE("query_key_table", { session, result, sql })),
+	/**
+	 *  Whether a table data tab of `schema.name` can be edited and why not (ADR-099, point 8),
+	 *  with the table described again from the catalog.
+	 */
+	tableEditability: (session: string, schema: string, name: string) => typedError<EditabilityItem, string>(__TAURI_INVOKE("table_editability", { session, schema, name })),
 	/**  The UI's answer to a tunnel dialog (unknown host, passphrase…). */
 	answerInteraction: (id: number, accept: boolean, secret: string | null, remember: boolean) => typedError<null, string>(__TAURI_INVOKE("answer_interaction", { id, accept, secret, remember })),
 	/**
@@ -3498,6 +3504,9 @@ export type EchoLineItem =
 /**  An included file starts: its name. */
 { kind: "included"; file: string };
 
+/**  Whether the page may offer to edit a result's rows, as the core decides it (ADR-099). */
+export type EditabilityItem = { kind: "editable" } | { kind: "readOnly"; reason: ReadOnlyReasonItem };
+
 /**  A column as a structure form shows it (ADR-047): every field is SQL as the engine writes it. */
 export type EditableColumnItem = EditableColumnItem_Serialize | EditableColumnItem_Deserialize;
 
@@ -4835,7 +4844,6 @@ export type KeyTableItem = {
 	schema: string,
 	name: string,
 	primaryKey: string[],
-	writable: boolean,
 };
 
 /**  Where a followed key leads: a table data tab of `schema.table` with the core's `filter`. */
@@ -6910,6 +6918,30 @@ export type ProxyDraftItem_Serialize = {
 export type ProxyTypeItem = "socks5" | "http";
 
 /**
+ *  A query result's table, if its rows are matched to one, and whether they can be edited
+ *  (ADR-099, point 8): both from one catalog read.
+ */
+export type QueryTableItem = QueryTableItem_Serialize | QueryTableItem_Deserialize;
+
+/**
+ *  A query result's table, if its rows are matched to one, and whether they can be edited
+ *  (ADR-099, point 8): both from one catalog read.
+ */
+export type QueryTableItem_Deserialize = {
+	table?: KeyTableItem | null,
+	editability: EditabilityItem,
+};
+
+/**
+ *  A query result's table, if its rows are matched to one, and whether they can be edited
+ *  (ADR-099, point 8): both from one catalog read.
+ */
+export type QueryTableItem_Serialize = {
+	table: KeyTableItem | null,
+	editability: EditabilityItem,
+};
+
+/**
  *  The window was asked to close while sessions are open: the UI calls `quit_asking`, looks for
  *  work that quitting would lose and calls `quit_app` or `quit_cancelled` (ADR-031).
  */
@@ -6933,6 +6965,9 @@ export type RawWindow_Serialize = {
 	nextOffset: number | null,
 	total: number,
 };
+
+/**  Why a result's rows cannot be edited: `spelaion_core::ReadOnlyReason`. */
+export type ReadOnlyReasonItem = "connectionReadOnly" | "sessionReadOnly" | "standardReading" | "queryOnEngine" | "notOneTable" | "tableNotCertain" | "notATable" | "noPrimaryKey" | "keyNotInResult" | "notTableColumns" | "otherSource" | "tableChanged";
 
 export type RecentFileItem = {
 	path: string,

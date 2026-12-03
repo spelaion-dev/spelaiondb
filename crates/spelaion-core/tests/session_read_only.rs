@@ -20,8 +20,8 @@ use spelaion_config::{
     ConnectionId, Resolver, Safeguards, Source, SystemBackend, TrustStore, load,
 };
 use spelaion_core::{
-    CoreEvent, Engines, OpenConnection, OpenOptions, ResultStore, RunRefused, SessionReadOnlyError,
-    TunnelPool, check_run, open_connection, set_session_read_only,
+    CoreEvent, Engines, OpenConnection, OpenOptions, ReadOnlyReason, ResultStore, RunRefused,
+    SessionReadOnlyError, TunnelPool, check_run, open_connection, set_session_read_only,
 };
 use spelaion_driver_api::{ExecEvent, ExecOptions, Secret};
 use spelaion_ssh::{KnownHosts, NonInteractive};
@@ -396,6 +396,12 @@ async fn a_session_made_read_only_refuses_writes_on_every_engine_and_can_be_turn
             assert!(open.session.is_read_only(), "{label}");
             assert!(open.session.is_session_read_only(), "{label}");
             assert!(!open.session.is_connection_read_only(), "{label}");
+            // Its results are read-only for that reason (ADR-099, point 8).
+            assert_eq!(
+                open.session.read_only_reason(),
+                Some(ReadOnlyReason::SessionReadOnly),
+                "{label}"
+            );
             // Reads still run.
             run(&open, &format!("select v from {t}"))
                 .await
@@ -436,6 +442,7 @@ async fn a_session_made_read_only_refuses_writes_on_every_engine_and_can_be_turn
                 .await
                 .unwrap_or_else(|e| panic!("{label}: {e}"));
             assert!(!open.session.is_read_only(), "{label}");
+            assert_eq!(open.session.read_only_reason(), None, "{label}");
             run(&open, &format!("insert into {t} values (2, 20)"))
                 .await
                 .unwrap_or_else(|e| panic!("{label}: writable again: {e}"));
@@ -543,6 +550,13 @@ async fn nothing_makes_a_read_only_connections_session_writable() {
                 let _ = set_session_read_only(&open, false).await;
             }
             assert!(open.session.is_read_only(), "{label}");
+            // The connection's reason comes first, whatever the session's mark.
+            let _ = set_session_read_only(&open, true).await;
+            assert_eq!(
+                open.session.read_only_reason(),
+                Some(ReadOnlyReason::ConnectionReadOnly),
+                "{label}"
+            );
             for sql in (target.writes)(&t) {
                 refused(label, &open, &sql).await;
             }

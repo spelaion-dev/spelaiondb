@@ -26,9 +26,6 @@ export function TableDataBar(props: {
   onLoadAll(): void;
   /** The table has no primary key: its pages are not exact (ADR-054), and the bar says so. */
   keyless: boolean;
-  /** Editing (ADR-014): `null` while the primary key is unknown, `false` without one. */
-  editable: boolean | null;
-  readOnlyConnection: boolean;
   pending: number;
   /** For the filter box's memory (SDB-381): the tab's connection and session, the columns of
    *  the page on screen, and whether that page loaded without an error. */
@@ -137,7 +134,6 @@ export function TableDataBar(props: {
           {t("pages.loadAll")}
         </button>
       )}
-      {props.editable === false && <span className="muted small" title={t(props.readOnlyConnection ? "edit.readOnlyConnection" : "edit.readOnlyHint")}>{t("edit.readOnly")}</span>}
     </form>
   );
 }

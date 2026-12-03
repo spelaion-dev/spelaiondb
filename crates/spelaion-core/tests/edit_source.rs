@@ -17,9 +17,9 @@ use std::sync::Arc;
 
 use futures_util::StreamExt;
 use spelaion_core::{
-    CellEdit, CellInput, CoreEvent, EditError, PendingEdit, ResultId, ResultStore, Session,
-    TablePage, apply_edits, edit_statements, editable_query_table, file_change, result_edit_table,
-    table_page_sql_by_key,
+    CellEdit, CellInput, CoreEvent, EditError, Editability, PendingEdit, ReadOnlyReason, ResultId,
+    ResultStore, Session, TablePage, apply_edits, edit_statements, editable_query_table,
+    file_change, query_editability, result_edit_table, table_page_sql_by_key,
 };
 use spelaion_driver_api::{ConnectParams, Driver, Secret, TlsMode, Value};
 
@@ -234,6 +234,14 @@ async fn refused(
         editable_query_table(session, result, QUERY, false).await,
         Ok(None),
         "{label}: {why}: editable"
+    );
+    // The page is told why (ADR-099, point 8).
+    assert_eq!(
+        query_editability(session, result, QUERY)
+            .await
+            .map(|matched| matched.editability),
+        Ok(Editability::ReadOnly(ReadOnlyReason::OtherSource)),
+        "{label}: {why}: the reason"
     );
     let table = table(pair, session).await;
     let target = session.edit_target().await.unwrap();

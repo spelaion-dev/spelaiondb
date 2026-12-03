@@ -21,6 +21,7 @@ mod data_search;
 pub mod diagnostics;
 mod display;
 mod edit;
+mod editability;
 mod editor_snippets;
 mod er;
 mod export;
@@ -160,6 +161,9 @@ pub use edit::{
     CellInput, EditError, EditTarget, RowChange, UpdateCopyError, UpdateSource, UpdateTable,
     apply_edits, check_edit_policy, edit_statements, editable_query_source, editable_query_table,
     result_edit_table, update_copy_table,
+};
+pub use editability::{
+    Editability, QueryEditability, ReadOnlyReason, query_editability, table_editability,
 };
 pub use editor_snippets::{
     MAX_SCRIPT_TEMPLATE, MAX_SNIPPET_BODY, MAX_SNIPPET_DESCRIPTION, MAX_SNIPPET_NAME, MAX_SNIPPETS,

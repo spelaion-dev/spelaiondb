@@ -14,9 +14,10 @@ use std::sync::Arc;
 
 use futures_util::StreamExt;
 use spelaion_core::{
-    CoreEvent, FollowError, KeyDirection, KeyRef, ReferenceOutcome, ResultId, ResultStore, Session,
-    TableKey, TablePage, check_key_table, find_key, follow, key_rows, query_key_table,
-    read_references, reference_targets, table_keys, table_page_sql,
+    CoreEvent, Editability, FollowError, KeyDirection, KeyRef, ReadOnlyReason, ReferenceOutcome,
+    ResultId, ResultStore, Session, TableKey, TablePage, check_key_table, find_key, follow,
+    key_rows, query_editability, query_key_table, read_references, reference_targets,
+    table_editability, table_keys, table_page_sql,
 };
 use spelaion_driver_api::{ConnectParams, Driver, Secret, TlsMode};
 
@@ -609,6 +610,18 @@ async fn query_results_of_one_table_follow_its_keys_on_every_engine() {
         assert!(table.object.name.eq_ignore_ascii_case(order), "{label}");
         assert_eq!(table.object.schema, schema, "{label}");
         let (schema_name, order_name) = (table.object.schema.clone(), table.object.name.clone());
+        // The same read says its rows can be edited (ADR-099, point 8), as a table data tab of
+        // that table can be.
+        let editable = query_editability(&session, orders, &sql)
+            .await
+            .unwrap_or_else(|e| panic!("{label}: {e}"));
+        assert_eq!(editable.editability, Editability::Editable, "{label}");
+        assert_eq!(editable.table.as_ref(), Some(&table), "{label}");
+        assert_eq!(
+            table_editability(&session, &table),
+            Editability::Editable,
+            "{label}"
+        );
         assert_eq!(
             check_key_table(&session, orders, &schema_name, &order_name).await,
             Ok(()),
@@ -676,6 +689,13 @@ async fn query_results_of_one_table_follow_its_keys_on_every_engine() {
             Ok(false),
             "{label}: a join"
         );
+        assert_eq!(
+            query_editability(&session, joined, &sql)
+                .await
+                .map(|matched| (matched.table.is_some(), matched.editability)),
+            Ok((false, Editability::ReadOnly(ReadOnlyReason::NotOneTable))),
+            "{label}: a join's reason"
+        );
         let (keyless, sql) = query(format!("SELECT customer FROM {order}")).await;
         assert_eq!(
             query_key_table(&session, keyless, &sql)
@@ -683,6 +703,21 @@ async fn query_results_of_one_table_follow_its_keys_on_every_engine() {
                 .map(|t| t.is_some()),
             Ok(false),
             "{label}: without the primary key"
+        );
+        assert_eq!(
+            query_editability(&session, keyless, &sql)
+                .await
+                .map(|matched| matched.editability),
+            Ok(Editability::ReadOnly(ReadOnlyReason::KeyNotInResult)),
+            "{label}: without the primary key's reason"
+        );
+        // A table without a primary key: its data tab is read-only for that reason.
+        let mut keyless_table = table.clone();
+        keyless_table.primary_key.clear();
+        assert_eq!(
+            table_editability(&session, &keyless_table),
+            Editability::ReadOnly(ReadOnlyReason::NoPrimaryKey),
+            "{label}"
         );
 
         // The table dropped and created again since the query ran: its keys are not followed.

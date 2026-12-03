@@ -81,7 +81,7 @@ export function ResultsWindow({ context }: { context: ResultsContext }) {
             connection={mirror.connection}
             table={null}
             // Row edits stay in the tab, whose pending edits the core keeps with its session.
-            editingState="readOnly"
+            editingState={{ kind: "detached" }}
             pendingEdits={false}
             refreshDisabled={mirror.refreshDisabled}
             restoringView={mirror.restoringView}
