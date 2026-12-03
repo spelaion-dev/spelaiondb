@@ -373,8 +373,11 @@
   Its only `!important` exemption is `[hidden] { display: none !important }`.
   Pull request CI compares the counts with the base commit so an entry can only decrease.
   `scripts/contrast.test.mjs` checks text, icon and focus token pairs in both themes, the
-  grid's translucent highlights blended over its rows, and the soft selection (`--accent-soft`)
-  blended over each surface a selected item sits on.
+  grid's translucent highlights blended over its rows, the soft selection (`--accent-soft`)
+  blended over each surface a selected item sits on, and each one-color engine mark's
+  `light` and `dark` color from `src/assets/engines/marks.json` at 3:1 on the surfaces marks
+  are drawn on (ADR-099; the rule is in that folder's README). `EngineIcon` draws those marks as
+  a CSS mask (`.engine-mark`, a `span`) and the multicolored ones (`colored`) as `<img>`.
 - Selection is a soft fill, never an edge or a shadow (ADR-099): a selected or active item gets
   `--accent-soft` and `--radius-md`, inset from its region's edges by a margin (with the padding
   reduced by as much, so its content does not move), and hover stays `--hover`. A new list,

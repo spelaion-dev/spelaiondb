@@ -49,9 +49,26 @@ policy](https://www.apache.org/foundation/marks).
 | `meilisearch.svg` | Meilisearch | simple-icons@16.36.0 `icons/meilisearch.svg` | CC0-1.0 |
 | `apachecouchdb.svg` | CouchDB | simple-icons@16.36.0 `icons/apachecouchdb.svg` | Apache-2.0 (as Simple Icons lists it) |
 
-The marks of the files above that are one colour are drawn in the interface's text colour in
-the dark theme (`.engine-icon` in `styles.css`); the Devicon originals of SQL Server and
-Oracle keep their colours.
+## How marks are drawn
+
+The files are never edited; `marks.json` says how each is drawn (ADR-099):
+
+- `colored`: the multicolored files (Devicon's PostgreSQL, SQL Server and Firebird) are drawn as
+  they are, in both themes.
+- `tints`: every other mark is one color (the Simple Icons files have no fill; Devicon's MySQL,
+  Oracle and YugabyteDB are one color too). Its shape is used as a CSS mask (`.engine-mark` in
+  `styles.css`) and painted in its entry's `light` or `dark` color. `brand` is the color its
+  source gives it: Simple Icons' `hex`, Devicon's `color`, or the fill the file names.
+- The rule for `light` and `dark`: the brand color, or the first step of 5% toward black (light
+  theme) or white (dark theme) that reaches 3:1 against every surface a mark is drawn on:
+  `--sidebar`, `--panel`, `--bg`, `--accent-soft` over `--sidebar` and over `--panel` (a
+  selected or hovered row or card) and `--hover` over `--sidebar`.
+  `scripts/contrast.test.mjs` checks each value against the theme tokens and that it is what the
+  rule gives, and `scripts/engine-marks.test.mjs` that every mark is in exactly one of the two
+  lists and that a `tints` file names no color but its brand.
+
+A new one-color mark gets its brand color and the two values the rule gives (the test's failure
+message says them); a change of a surface token that breaks a mark fails the test the same way.
 
 ## Engines without a mark
 
