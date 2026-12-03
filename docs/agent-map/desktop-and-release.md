@@ -372,8 +372,15 @@
   `node scripts/check-ui-tokens.mjs --print-baseline` prints the current counts for comparison.
   Its only `!important` exemption is `[hidden] { display: none !important }`.
   Pull request CI compares the counts with the base commit so an entry can only decrease.
-  `scripts/contrast.test.mjs` checks text, icon and focus token pairs in both themes, and the
-  grid's translucent highlights blended over its rows.
+  `scripts/contrast.test.mjs` checks text, icon and focus token pairs in both themes, the
+  grid's translucent highlights blended over its rows, and the soft selection (`--accent-soft`)
+  blended over each surface a selected item sits on.
+- Selection is a soft fill, never an edge or a shadow (ADR-099): a selected or active item gets
+  `--accent-soft` and `--radius-md`, inset from its region's edges by a margin (with the padding
+  reduced by as much, so its content does not move), and hover stays `--hover`. A new list,
+  tree or side panel follows that rule; a new surface under it gets a pair in the soft-selection
+  test. Editor tabs are chips (`.tab` reserves a transparent border; `.tab.active` fills it with
+  `--line`). The split's focused pane keeps its accent edge: it is focus, not selection.
 - The grid's canvas reads its colors and fonts through `currentGridTheme()` in
   `ResultGrid.tsx`: one computed style per theme and device pixel ratio, cached under that key,
   never one per frame. A new color or font the canvas draws with goes into that object, read

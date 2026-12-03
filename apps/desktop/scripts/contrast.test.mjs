@@ -136,6 +136,24 @@ for (const [name, theme] of [["light", light], ["dark", dark]]) {
   });
 }
 
+// The soft selection (ADR-099): `--accent-soft` laid over each surface a selected row or item
+// sits on (the explorer and side panels, the activity bar, pages and panels, the Settings
+// sections). Its text is --fg, and the icons in it (the activity bar's, the explorer's muted
+// ones) stay at 3:1.
+const selectionSurfaces = ["--sidebar", "--activity-bg", "--panel", "--bg"];
+for (const [name, theme] of [["light", light], ["dark", dark]]) {
+  test(`the soft selection keeps its text at 4.5:1 and its icons at 3:1 in the ${name} theme`, () => {
+    for (const surface of selectionSurfaces) {
+      const bg = blended(theme, "--accent-soft", surface);
+      for (const [foreground, minimum] of [["--fg", 4.5], ["--muted", 3]]) {
+        const fg = tokenColor(theme, foreground);
+        const ratio = contrast(fg, bg);
+        assert.ok(ratio >= minimum, `${foreground} ${fg} on --accent-soft over ${surface} (${bg}) is ${ratio.toFixed(2)}:1`);
+      }
+    }
+  });
+}
+
 test("the connected status and the test's ok marks use --success, not a literal green", () => {
   for (const selector of [".status-connected", ".test-result .ok", ".test-log header .ok", ".test-log .step.ok .icon"]) {
     const start = css.indexOf(`\n${selector} {`);
