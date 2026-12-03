@@ -1,6 +1,6 @@
 {
   "title": "Servidor MCP",
-  "intro": "MCP (Model Context Protocol) permite a asistentes de IA como Claude, Codex o Cursor usar herramientas. El servidor de SpelaionDB, spelaiondb mcp, les da las conexiones que expones a los agentes: pueden listar y describir objetos y lanzar consultas de solo lectura, y solo escriben en las conexiones que lo permiten. Cada llamada queda registrada en este equipo.",
+  "intro": "Permite a asistentes de IA como Claude, Codex o Cursor usar las conexiones que expones a los agentes a través del servidor de SpelaionDB, spelaiondb mcp, y registra cada llamada en este equipo.",
   "sections": "Secciones del servidor MCP",
   "tabs": {
     "configuration": "Configuración",
@@ -50,6 +50,7 @@
     "doneBackup": "{{client}} está configurado; el archivo anterior se ha guardado como {{backup}}. Reinícialo para que cargue las herramientas de SpelaionDB."
   },
   "activity": {
+    "title": "Llamadas registradas",
     "views": "Vistas de la actividad",
     "events": "Eventos",
     "sessions": "Sesiones",

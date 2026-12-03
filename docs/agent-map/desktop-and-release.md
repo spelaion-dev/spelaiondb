@@ -207,6 +207,21 @@
   `TasksPage.tsx` (a page like the MCP page: `isPage` in `store.ts`), the dialogs' button is
   `SaveTaskDialog.tsx` (`useSaveTask`); the Windows smoke test's "saved tasks" step saves an
   export, runs it from the view and from `spelaiondb task run`, and reads both runs back.
+- Full pages (ADR-100, point 5) are drawn by `FullPage.tsx`: `PageHeader` (the `h1`, one
+  sentence, an optional `state` at the right), `PageBanner` (`warning` or `danger`, its action a
+  text button) and `PagePanel` (a `--line` panel with a 40px header: an `h2` title and one
+  `action`; `as="aside"` or `"nav"` keeps a landmark, named by its title). The MCP page and Tasks
+  use them on `.full-page`; Settings stays the wizard-sized modal (`SettingsDialog`) with only
+  its padding aligned. The MCP page's sections and the activity's Events / Sessions are
+  `Segmented` (`Segmented.tsx`, a radio group, the same file as SDB-583's dialogs), so the smoke
+  test reaches them with `getByRole("radio", { name, exact: true })`, never `tab`; the MCP step
+  checks the header, the sections and a panel's 40px header and takes `sdb-584-mcp-page-light`
+  and `-dark`. Kept for the smoke test: `.mcp-page`, the "AI clients" list of `role="group"`
+  rows, `.mcp-state`, `.mcp-client-path`, `.mcp-cli code`, the "Manual configuration for …"
+  complementary, `tr[data-connection]`, `.tasks-page`, `.tasks-folder-name`, `[data-task]`, Run
+  (now the task panel's header action), `.tasks-result` and `.tasks-run[data-origin]`.
+  `contrast.test.mjs` checks the segmented control's pairs and that no full-page rule draws
+  `--accent` text on `--accent-soft` (SDB-594).
 - Split view (SDB-30): the editor area's layout is `useApp`'s `layout`, a `SplitLayout` union
   (`src/splitView.ts`: one tab, or two in panes `first` / `second`, side by side or one above the
   other, with the first pane's share), changed only through its transitions (`split`, `show`,

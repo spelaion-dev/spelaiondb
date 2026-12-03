@@ -1177,7 +1177,7 @@
   },
   "tasks": {
     "title": "Tareas",
-    "intro": "Exportaciones, importaciones, copias de seguridad y ejecuciones de archivos SQL guardadas con sus opciones. Una tarea solo se ejecuta cuando pulsas Ejecutar, o cuando tu propio programador ejecuta spelaiondb task run NOMBRE: nada se ejecuta solo.",
+    "intro": "Exportaciones, importaciones, copias de seguridad y ejecuciones de archivos SQL guardadas con sus opciones, que solo se ejecutan cuando pulsas Ejecutar o tu propio programador ejecuta spelaiondb task run NOMBRE.",
     "listLabel": "Tareas guardadas",
     "loading": "Cargando tareas…",
     "loadFailed": "No se pudieron leer las tareas: {{reason}}",
