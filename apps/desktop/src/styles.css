@@ -113,6 +113,9 @@
   --shadow-active-side: inset -2px 0 var(--accent);
   /* A side panel laid over the editor in a narrow window (the history). */
   --shadow-panel-overlay: -8px 0 20px rgba(0, 0, 0, 0.12);
+  /* The raised results panel of the editor tab (ADR-099), the only shadow in the workspace
+     below the overlays. */
+  --shadow-panel: 0 1px 3px rgba(0, 0, 0, 0.06), 0 4px 12px rgba(0, 0, 0, 0.05);
   --shadow-plan-selected-row: inset 3px 0 var(--accent);
   --shadow-plan-selected-node: 0 0 0 1px var(--accent);
   --backdrop: rgba(0, 0, 0, 0.35);
@@ -143,6 +146,8 @@
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
+  /* The editor tab's two panels, the editor and the results (ADR-099). */
+  --radius-panel: 8px;
   /* Dots and spinners. */
   --radius-round: 50%;
   --control-sm: 24px;
@@ -277,6 +282,7 @@
   --shadow-active-tab: inset 0 -2px var(--accent);
   --shadow-active-side: inset -2px 0 var(--accent);
   --shadow-panel-overlay: -8px 0 20px rgba(0, 0, 0, 0.3);
+  --shadow-panel: 0 1px 3px rgba(0, 0, 0, 0.3), 0 4px 12px rgba(0, 0, 0, 0.25);
   --shadow-plan-selected-row: inset 3px 0 var(--accent);
   --shadow-plan-selected-node: 0 0 0 1px var(--accent);
   --backdrop: rgba(0, 0, 0, 0.5);
@@ -2025,6 +2031,35 @@ select {
 .results-pane {
   min-height: 0;
   display: flex;
+}
+/* A query tab's editor and results are two panels on the window's surface (ADR-099), 6px
+   between them and around them. The gap between them is the divider, still the
+   keyboard-resizable separator. A table's tab and the other views stay flat. */
+.editor-panels {
+  padding: var(--space-sm);
+  background: var(--bg);
+}
+.editor-panels > .editor-pane,
+.editor-panels > .results-pane,
+.editor-panels > .results-detached {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+}
+.editor-panels > .editor-pane { background: var(--editor-bg); }
+.editor-panels > .results-pane,
+.editor-panels > .results-detached { background: var(--panel); }
+/* Detached results leave no divider: the bar keeps the gap above it. */
+.editor-panels > .results-detached { margin-top: var(--space-sm); }
+.editor-panels > .divider {
+  flex: 0 0 var(--space-sm);
+  height: var(--space-sm);
+  background: transparent;
+  border-radius: var(--radius-sm);
+}
+.editor-panels > .divider:hover,
+.editor-panels > .divider:focus-visible {
+  background: var(--accent);
 }
 
 /* ---------------------------------------------------------------- results */

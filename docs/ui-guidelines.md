@@ -118,16 +118,25 @@ Each role is defined for both themes:
 ### Shape, depth and size
 
 - Radius: `--radius-sm` 4px (badges, chips, checkboxes, the grid's selection), `--radius-md`
-  6px (buttons, inputs, tabs, list and menu items) and `--radius-lg` 10px (menus, popovers,
-  dialogs, toasts); dots and spinners are round (`--radius-round`). A control that sits flush in
-  a list or bar has no radius (`border-radius: initial`).
-- The workspace is flat. Only layers above it cast a shadow: `--shadow-popover` for menus,
-  popovers, tooltips and autocompletion, and `--shadow-dialog` for dialogs, with `--backdrop`
-  behind modal ones; the history laid over the editor in a narrow window has
-  `--shadow-panel-overlay`. Panels, cards and buttons have no shadow. A 2px accent edge is
-  drawn as an inset shadow: `--shadow-selected-row` for a selected sidebar row or row field,
-  `--shadow-active-tab` under the active result tab and `--shadow-active-side` beside the
-  active result side action.
+  6px (buttons, inputs, tabs, list and menu items), `--radius-panel` 8px (the editor tab's two
+  panels) and `--radius-lg` 10px (menus, popovers, dialogs, toasts); dots and spinners are round
+  (`--radius-round`). A control that sits flush in a list or bar has no radius
+  (`border-radius: initial`).
+- A query tab is two panels (ADR-099): the SQL editor on `--editor-bg` and the results on
+  `--panel`, each with a 1px `--line` border and `--radius-panel`, on the window's `--bg` with
+  `--space-sm` (6px) between them and around them (`.editor-panels` in `EditorTab`). The gap
+  between them is the separator: it stays a keyboard-resizable splitter and shows the accent on
+  hover and focus. Results shown in their own window leave the bar that says so in the results'
+  place, as a panel. Nothing else in the workspace is a card: a table's tab, the explorer, lists,
+  menus and dialogs keep the rules below.
+- The rest of the workspace is flat. Only layers above it cast a shadow: `--shadow-popover` for
+  menus, popovers, tooltips and autocompletion, and `--shadow-dialog` for dialogs, with
+  `--backdrop` behind modal ones; the history laid over the editor in a narrow window has
+  `--shadow-panel-overlay`. `--shadow-panel` is defined in both themes for the raised results
+  panel (ADR-099, point 3) and is not drawn yet. Cards and buttons have no shadow. A 2px accent
+  edge is drawn as an inset shadow: `--shadow-selected-row` for a selected sidebar row or row
+  field, `--shadow-active-tab` under the active result tab and `--shadow-active-side` beside
+  the active result side action.
 - Heights: `--control-sm` 24px (icon buttons in toolbars, inline controls), `--control-md`
   28px (buttons, inputs and selects) and `--control-lg` 32px (welcome and empty-state
   actions). Rows in lists, trees and menus are `--row-h` (26px); result grid rows are 24px to

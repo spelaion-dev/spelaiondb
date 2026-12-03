@@ -2044,7 +2044,7 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
           <button className="ghost small" onClick={() => updateTab(tab.id, { restoreNotes: undefined })}>{t("restore.dismiss")}</button>
         </div>
       )}
-      <div className="editor-body" ref={body}>
+      <div className={tab.table ? "editor-body" : "editor-body editor-panels"} ref={body}>
         {tab.table && (
           <TableDataBar
             view={tab.table}
