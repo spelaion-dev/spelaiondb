@@ -1,6 +1,8 @@
 # ADR-031: Transactions you can see and control: manual commit per tab, smart commit per type
 
-- **Status:** Accepted (implemented; extended by ADR-081: idle transactions rolled back)
+- **Status:** Accepted (implemented; extended by ADR-081: idle transactions rolled back; point 6
+  superseded in part by ADR-101: a user may waive a type's smart commit for themselves on types
+  no team defines)
 - **Date:** 2026-11-07
 - **Builds on:** ADR-028 (idle sessions), ADR-029 (connection types), ADR-014 (table edits),
   ADR-019 (agents' writes)
