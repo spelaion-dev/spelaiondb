@@ -1,5 +1,5 @@
 // The result tabs of an editor tab (SDB-378): one per result the core keeps for it, with its
-// name, its pin and its menu. Which results a run replaces, the names and the pins are the
+// name, its count, its pin and its menu, drawn as a segmented control (ADR-099). Which results a run replaces, the names and the pins are the
 // core's: this draws them and asks through the registry's commands, like the tab strip.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -20,6 +20,7 @@ export function ResultTabList({
   activeResult,
   session,
   messages,
+  messageCount,
   messagesError,
   onSelect,
 }: {
@@ -30,6 +31,8 @@ export function ResultTabList({
   session: string | null;
   /** The label of the messages tab. */
   messages: string;
+  /** How many messages the run has: the messages tab shows it beside its label. */
+  messageCount: number;
   /** A message is an error: the tab shows a warning mark, and says so to assistive technology. */
   messagesError: boolean;
   onSelect(id: number | null): void;
@@ -74,6 +77,7 @@ export function ResultTabList({
             >
               {result.pinned && <Icon name="pin" />}
               <span className="result-tab-name">{name}</span>
+              <span className="result-tab-count">{t("results.rows", { count: result.rows, formattedCount: numbers.format(result.rows) })}</span>
               {result.pinned && <span className="sr-only">{t("resultTabs.pinned")}</span>}
             </button>
             {session && active && ended(result) && (
@@ -91,6 +95,7 @@ export function ResultTabList({
       })}
       <button className={`messages-tab${activeResult === null || !results.some((r) => r.id === activeResult) ? " active" : ""}`} onClick={() => onSelect(null)}>
         {messages}
+        {messageCount > 0 && <span className="result-tab-count">{numbers.format(messageCount)}</span>}
         {messagesError && (
           <>
             {" "}

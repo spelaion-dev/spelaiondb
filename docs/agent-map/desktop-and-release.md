@@ -378,3 +378,8 @@
   `ResultGrid.tsx`: one computed style per theme and device pixel ratio, cached under that key,
   never one per frame. A new color or font the canvas draws with goes into that object, read
   from a token defined in both themes.
+- The result tabs (`ResultTabs.tsx`) are a segmented control (ADR-099): the name stays alone in
+  `.result-tab-name` (the smoke test matches it exactly) and the count goes in
+  `.result-tab-count`; the active segment is `.result-tab-item.active` (the name and its close
+  button) or `.messages-tab.active`. The grid outlines the active cell after its lines are drawn,
+  so no separator covers the accent.

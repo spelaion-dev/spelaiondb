@@ -108,14 +108,15 @@
   --shadow-dialog: 0 12px 40px rgba(0, 0, 0, 0.25);
   /* The accent edge of a selected explorer row. */
   --shadow-selected-row: inset 2px 0 var(--accent);
-  /* The accent edge under the active result tab, and beside the active result side action. */
-  --shadow-active-tab: inset 0 -2px var(--accent);
+  /* The accent edge beside the active result side action. */
   --shadow-active-side: inset -2px 0 var(--accent);
   /* A side panel laid over the editor in a narrow window (the history). */
   --shadow-panel-overlay: -8px 0 20px rgba(0, 0, 0, 0.12);
   /* The raised results panel of the editor tab (ADR-099), the only shadow in the workspace
      below the overlays. */
   --shadow-panel: 0 1px 3px rgba(0, 0, 0, 0.06), 0 4px 12px rgba(0, 0, 0, 0.05);
+  /* The active segment of a segmented control (the result tabs, ADR-099) on its track. */
+  --shadow-segment: 0 1px 2px rgba(0, 0, 0, 0.1), 0 0 0 1px rgba(0, 0, 0, 0.04);
   --shadow-plan-selected-row: inset 3px 0 var(--accent);
   --shadow-plan-selected-node: 0 0 0 1px var(--accent);
   --backdrop: rgba(0, 0, 0, 0.35);
@@ -279,10 +280,10 @@
   --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.45);
   --shadow-dialog: 0 12px 40px rgba(0, 0, 0, 0.55);
   --shadow-selected-row: inset 2px 0 var(--accent);
-  --shadow-active-tab: inset 0 -2px var(--accent);
   --shadow-active-side: inset -2px 0 var(--accent);
   --shadow-panel-overlay: -8px 0 20px rgba(0, 0, 0, 0.3);
   --shadow-panel: 0 1px 3px rgba(0, 0, 0, 0.3), 0 4px 12px rgba(0, 0, 0, 0.25);
+  --shadow-segment: 0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --shadow-plan-selected-row: inset 3px 0 var(--accent);
   --shadow-plan-selected-node: 0 0 0 1px var(--accent);
   --backdrop: rgba(0, 0, 0, 0.5);
@@ -1408,7 +1409,10 @@ select {
   width: var(--control-sm);
   height: var(--control-sm);
 }
-.result-tabs .results-maximize { padding: 0; margin-bottom: var(--space-xs); border-radius: var(--radius-md); }
+.result-tabs .results-maximize { padding: 0; border-radius: var(--radius-md); }
+/* The toolbar takes the free space before it; detach and maximize follow it at the end. */
+.result-tabs > .result-tools ~ .results-maximize,
+.result-tabs > .results-maximize + .results-maximize { margin-left: 0; }
 .results-maximize.active { color: var(--accent); }
 .empty:has(> .results-maximize) { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-md); }
 .tab-panel {
@@ -2049,6 +2053,12 @@ select {
 .editor-panels > .editor-pane { background: var(--editor-bg); }
 .editor-panels > .results-pane,
 .editor-panels > .results-detached { background: var(--panel); }
+/* The results are the raised panel (ADR-099): a stronger border and the workspace's only
+   shadow below the overlays. */
+.editor-panels > .results-pane {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-panel);
+}
 /* Detached results leave no divider: the bar keeps the gap above it. */
 .editor-panels > .results-detached { margin-top: var(--space-sm); }
 .editor-panels > .divider {
@@ -2076,17 +2086,34 @@ select {
   align-items: center;
   flex: 0 0 auto;
   min-width: 0;
+  min-height: var(--bar-h);
   gap: var(--space-md);
-  padding: var(--space-xs) var(--space-md) 0;
+  padding: var(--space-xs) var(--space-md);
   border-bottom: 1px solid var(--line);
 }
+/* The result tabs are a segmented control (ADR-099): a track on the window's quiet surface, the
+   active result (with its close button) or the messages on --panel, raised by --shadow-segment. */
 .result-tab-list {
   display: flex;
-  align-self: stretch;
-  flex: 1 1 auto;
+  align-items: center;
+  flex: 0 1 auto;
   min-width: 70px;
   gap: var(--space-2xs);
+  padding: var(--space-2xs);
   overflow-x: auto;
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+/* The run's time and connection, after the tabs; the first thing to give way to the toolbar. */
+.result-run-meta {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
 }
 .result-tools {
   display: flex;
@@ -2094,25 +2121,42 @@ select {
   align-items: center;
   gap: var(--space-md);
   min-width: 0;
-  padding-bottom: var(--space-xs);
+  margin-inline-start: auto;
 }
 /* Only the result tabs look like tabs (SDB-523): the toolbar beside them is in the same bar, and
    its buttons are ghost icon buttons and toggles, never tabs. */
 .result-tab-list button {
   flex: 0 0 auto;
+  min-height: var(--control-sm);
   white-space: nowrap;
   border: none;
-  border-top-left-radius: var(--radius-md);
-  border-top-right-radius: var(--radius-md);
-  border-bottom-left-radius: initial;
-  border-bottom-right-radius: initial;
+  border-radius: var(--radius-sm);
   background: transparent;
-  padding: var(--space-xs) var(--space-lg);
+  padding: 0 var(--space-md);
   color: var(--muted);
+}
+.result-tab-list button:hover {
+  color: var(--fg);
+}
+.result-tab-item.active,
+.result-tab-list .messages-tab.active {
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: var(--shadow-segment);
 }
 .result-tab-list button.active {
   color: var(--fg);
-  box-shadow: var(--shadow-active-tab);
+}
+/* A tab's count: its rows, or how many messages the run has. */
+.result-tab-count {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.result-tab-count::before {
+  content: "·";
+  margin-inline-end: var(--space-xs);
+  color: var(--faint);
 }
 .result-tools button.ghost:not(.active),
 .result-tabs > .results-maximize:not(.active) {

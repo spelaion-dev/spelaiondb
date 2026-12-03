@@ -55,6 +55,8 @@ const textPairs = [
   ["--muted", "--bg"],
   ["--fg", "--sidebar"],
   ["--fg", "--panel"],
+  // A hovered result tab on the segmented control's track (ADR-099).
+  ["--fg", "--bg"],
   // Values colored by their type in the grid (SDB-385), on its rows and its striped rows.
   ["--value-number", "--grid-bg"],
   ["--value-number", "--grid-stripe"],

@@ -1043,7 +1043,7 @@ try {
       select i, case when i = 100000 then (select count(*) from spin) else i end as value from rows;`);
     await run(busy);
     await busy.locator('.grid-scroller[aria-label^="Result with "]:not([aria-label="Result with 0 rows"])').waitFor();
-    await busy.getByRole("button", { name: "Messages", exact: true }).click();
+    await busy.locator(".result-tab-list").getByRole("button", { name: /^Messages/ }).click();
     await cancel.click();
     await progress.waitFor({ state: "detached" });
     await busy.locator(".result-tab-list").getByRole("button", { name: /^Messages/ }).click();
@@ -1665,7 +1665,7 @@ try {
   await countButton.click();
   await queryPages.getByText("rows 1–500 of 50,000").waitFor();
   await shot("04a-query-pages");
-  const previousPageResult = await panel.getByRole("button", { name: "Result 1", exact: true }).elementHandle();
+  const previousPageResult = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
   await queryPages.getByLabel("Rows per page").selectOption("100");
   await page.waitForFunction((el) => !el.isConnected, previousPageResult);
   await panel.locator(".statusline", { hasText: "100 rows" }).waitFor();
@@ -2562,7 +2562,7 @@ try {
   await page.keyboard.press("End");
   // The last run's statement started with the comment "-- the third": the core named its
   // result tab from it (SDB-378).
-  let previousResult = await panel.getByRole("button", { name: "the third", exact: true }).elementHandle();
+  let previousResult = await panel.getByRole("button", { name: /^the third(?! \w)/ }).elementHandle();
   await actions.locator(".editor-action-run[data-run-target]").click();
   await page.waitForFunction((button) => !button.isConnected, previousResult);
   await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
@@ -2576,7 +2576,7 @@ try {
   await sqlEditor.click();
   await page.keyboard.press("Control+Home");
   await page.keyboard.press("Shift+End");
-  previousResult = await panel.getByRole("button", { name: "Result 1", exact: true }).elementHandle();
+  previousResult = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
   await actions.locator(".editor-action-run[data-run-target]").click();
   await page.waitForFunction((button) => !button.isConnected, previousResult);
   await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
@@ -2923,7 +2923,7 @@ try {
   await page.keyboard.press("Enter");
   await picker.waitFor({ state: "detached" });
   await resultTabs.nth(2).waitFor();
-  assert.equal(await resultTabs.nth(2).innerText(), "the third");
+  assert.equal(await resultTabs.nth(2).locator(".result-tab-name").innerText(), "the third");
 
   step("run from the cursor to the end: the second and third statements, by its shortcut and from the menu");
   await sqlEditor.click();
@@ -5336,7 +5336,7 @@ try {
   });
   await panel.getByRole("button", { name: "Count", exact: true }).click();
   await page.waitForFunction(() => window.__sdb141.pending.length === 1);
-  const firstPageResult = await panel.getByRole("button", { name: "Result 1", exact: true }).elementHandle();
+  const firstPageResult = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
   await panel.getByRole("button", { name: "Next page" }).click();
   await range.filter({ hasText: "rows 501–1,000" }).waitFor();
   await page.waitForFunction((button) => !button.isConnected, firstPageResult);
@@ -8003,13 +8003,13 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await database.selectOption("information_schema");
     await page.waitForFunction((el) => !el.disabled && el.value === "information_schema", await database.elementHandle());
     await replaceQuery(panel, "select 1 where database() = 'information_schema';");
-    let previousResult = await panel.getByRole("button", { name: "Result 1", exact: true }).elementHandle();
+    let previousResult = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
     await run(panel);
     await page.waitForFunction((el) => !el.isConnected, previousResult);
     await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
     await page.waitForFunction((el) => !el.disabled, await database.elementHandle());
     await replaceQuery(panel, "use spelaion; select 1 where database() = 'spelaion';");
-    previousResult = await panel.getByRole("button", { name: "Result 1", exact: true }).elementHandle();
+    previousResult = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
     await run(panel);
     await page.waitForFunction((el) => !el.isConnected, previousResult);
     await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
@@ -8306,7 +8306,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await run(panel);
   await panel.locator(".statusline", { hasText: "230 rows" }).waitFor();
   let mysqlPages = panel.getByRole("group", { name: "Query result pages" });
-  const firstMysqlResult = await panel.getByRole("button", { name: "Result 1", exact: true }).elementHandle();
+  const firstMysqlResult = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
   await mysqlPages.getByLabel("Rows per page").selectOption("100");
   await page.waitForFunction((el) => !el.isConnected, firstMysqlResult);
   await panel.locator(".statusline", { hasText: "100 rows" }).waitFor();
@@ -8886,7 +8886,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await valueEditor.fill("viewer shortcut");
     const valueBar = panel.locator(".cell-viewer").getByRole("toolbar", { name: "Value actions" });
     assert.ok((await valueBar.boundingBox()).y >= (await valueEditor.boundingBox()).y + (await valueEditor.boundingBox()).height, "the value actions are below the editor");
-    const beforeSave = await panel.getByRole("button", { name: "Result 1", exact: true }).elementHandle();
+    const beforeSave = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
     await valueEditor.press("Control+s");
     await panel.getByRole("status").filter({ hasText: "Applied 1 change" }).waitFor();
     await page.waitForFunction((el) => !el.isConnected, beforeSave);
@@ -8901,7 +8901,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await panel.locator(".cm-content").click();
   await page.keyboard.press("Control+a");
   await page.keyboard.insertText("select * from smoke_edit a join smoke_edit b on a.id = b.id;");
-  const previousEditResult = await panel.getByRole("button", { name: "Result 1", exact: true }).elementHandle();
+  const previousEditResult = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
   await run(panel);
   await page.waitForFunction((el) => !el.isConnected, previousEditResult);
   await panel.locator(".statusline", { hasText: "4 rows" }).waitFor();
@@ -8957,7 +8957,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.evaluate(() => delete window.__spelaionSavePath);
     assert.ok(readFileSync(savedIcon).equals(icon), "the saved file has the value's bytes");
     // A file loaded into the cell: one UPDATE by key, applied at once, then the query runs again.
-    const beforeLoad = await panel.getByRole("button", { name: "Result 1", exact: true }).elementHandle();
+    const beforeLoad = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
     await page.evaluate((target) => (window.__spelaionOpenPath = target), smallIcon);
     await viewer.getByRole("button", { name: "Load from file…" }).click();
     await panel.getByRole("status").filter({ hasText: "Loaded 32x32.png into img" }).waitFor();
@@ -8979,7 +8979,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     assert.ok(readFileSync(menuSaved).equals(readFileSync(smallIcon)), "the cell menu saves the loaded file's bytes");
     // XML in a read-only result is pretty-printed; a value past the limit waits for "Load anyway".
     await replaceQuery(panel, "select concat(doc) as doc, repeat('a', 2200000) as big from smoke_blob;");
-    const beforeXml = await panel.getByRole("button", { name: "Result 1", exact: true }).elementHandle();
+    const beforeXml = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
     await run(panel);
     await page.waitForFunction((el) => !el.isConnected, beforeXml);
     await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
@@ -9078,7 +9078,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await keyRows.getByRole("button", { name: /customer 77/ }).click();
     await page.waitForFunction((el) => el.value === "77", await viewer.getByRole("textbox", { name: "New value for ref_id" }).elementHandle());
     // Saved like any edit: one UPDATE by primary key, then the query runs again.
-    const beforeSave = await panel.getByRole("button", { name: "Result 1", exact: true }).elementHandle();
+    const beforeSave = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
     await viewer.getByRole("textbox", { name: "New value for ref_id" }).press("Control+s");
     await panel.getByRole("status").filter({ hasText: "Applied 1 change" }).waitFor();
     await page.waitForFunction((el) => !el.isConnected, beforeSave);
