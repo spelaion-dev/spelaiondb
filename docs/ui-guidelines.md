@@ -152,9 +152,14 @@ Each role is defined for both themes:
 
 ### Icons
 
-- One outline set for the whole app: Lucide (`lucide-react`, ISC license) at 16px with its
-  default stroke, 20px in the activity bar, in `currentColor`, centered in a square target of
-  at least 24px. An icon Lucide lacks is drawn on the same 24px grid with the same stroke.
+- One outline set for the whole app: Lucide (`lucide-react`, ISC license) at 16px, 20px in the
+  activity bar, in `currentColor`, centered in a square target of at least 24px. Its stroke is
+  lighter than Lucide's default: 1.6 on the 24px grid, with round caps and joins (ADR-099), set
+  once as `ICON_STROKE` in `components/Icons.tsx`; nothing sets an icon's stroke by hand. An
+  icon Lucide lacks, or one drawn on a canvas (the result grid's sort and foreign key arrows),
+  is drawn on the same 24px grid with that same stroke.
+- A query tab's icon is a document with code (`file-code`), not a terminal prompt; the MCP
+  page's, in the activity bar, is a plug (`plug`), not a chip.
 - No text characters as icons (`+`, `×`, `⋯`, `▸`, `▾`): their size and weight change with
   the font and the system.
 - Engine logos keep their brand colors; nothing else in the interface is multicolored.

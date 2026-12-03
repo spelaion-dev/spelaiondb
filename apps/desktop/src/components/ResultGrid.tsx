@@ -23,7 +23,7 @@ import { commandKeys, commandSpec, KEYS, matchesShortcut, type KeyId } from "../
 import { commandShortcut, keyText, shortcutText, withShortcut } from "../shortcuts";
 import { useExport } from "./ExportDialog";
 import { CellViewer, ViewerModes, chooseValueFile, saveValueToFile, type ViewerMode } from "./CellViewer";
-import { Icon, PATHS } from "./Icons";
+import { ICON_STROKE, Icon, PATHS } from "./Icons";
 import { ReferencesPanel } from "./ReferencesPanel";
 import { CalcPanel } from "./CalcPanel";
 import { GroupPanel } from "./GroupPanel";
@@ -173,7 +173,7 @@ function drawPaths(ctx: CanvasRenderingContext2D, name: keyof typeof PATHS, x: n
   ctx.translate(x, y);
   ctx.scale(size / 24, size / 24);
   ctx.strokeStyle = color;
-  ctx.lineWidth = 2;
+  ctx.lineWidth = ICON_STROKE;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   for (const path of paths) ctx.stroke(path);

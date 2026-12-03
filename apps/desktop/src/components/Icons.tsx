@@ -1,6 +1,7 @@
 // The app's one icon set, Lucide (`lucide-react`, ISC), behind one component (SDB-73,
-// docs/ui-guidelines.md): 16px with Lucide's own stroke, 20px in the activity bar, in
-// `currentColor`, hidden from assistive technology (the button around it carries the name).
+// docs/ui-guidelines.md): 16px, 20px in the activity bar, drawn with one lighter stroke
+// (`ICON_STROKE`, ADR-099) with round caps and joins, in `currentColor`, hidden from assistive
+// technology (the button around it carries the name).
 // Each icon is imported on its own, so only the ones listed here reach the bundle.
 
 import {
@@ -22,8 +23,8 @@ import {
   CircleX,
   Columns3,
   CopyPlus,
-  Cpu,
   Database,
+  FileCode,
   FilePlus2,
   FileText,
   Folder,
@@ -70,7 +71,6 @@ import {
   Star,
   Table,
   TableProperties,
-  Terminal,
   Trash2,
   TriangleAlert,
   Undo2,
@@ -124,10 +124,11 @@ const ICONS = {
   saved: Bookmark,
   // The Tasks view (ADR-089).
   tasks: ListChecks,
-  mcp: Cpu,
+  // The MCP page: a plug, what an assistant connects to (ADR-099).
+  mcp: Plug,
   settings: Settings,
   // A tab's kind: a query, a SQL file, table data, a table's details, an ER diagram, a notebook.
-  query: Terminal,
+  query: FileCode,
   file: FileText,
   table: Table,
   details: Info,
@@ -171,6 +172,11 @@ const ICONS = {
 
 export type IconName = keyof typeof ICONS;
 
+/** The width of every icon's stroke on Lucide's 24px grid (ADR-099), lighter than Lucide's 2.
+ *  `Icon` draws with it, and so does anything that draws one of Lucide's shapes itself (the
+ *  result grid's canvas, through `PATHS`). */
+export const ICON_STROKE = 1.6;
+
 /** Lucide's arrows as paths on its 24px grid, for the result grid's canvas, which draws a
  *  foreign key's mark and a column's sort direction itself and cannot hold a component. */
 export const PATHS = {
@@ -185,5 +191,5 @@ export const PATHS = {
  *  `className` adds a place's own class (a tab's kind takes the tab's colour) to `icon`. */
 export function Icon({ name, size = 16, filled = false, className }: { name: IconName; size?: 16 | 20; filled?: boolean; className?: string }) {
   const Shape = ICONS[name];
-  return <Shape className={className ? `icon ${className}` : "icon"} size={size} fill={filled ? "currentColor" : "none"} aria-hidden="true" focusable="false" />;
+  return <Shape className={className ? `icon ${className}` : "icon"} size={size} strokeWidth={ICON_STROKE} strokeLinecap="round" strokeLinejoin="round" fill={filled ? "currentColor" : "none"} aria-hidden="true" focusable="false" />;
 }
