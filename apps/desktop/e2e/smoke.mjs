@@ -12761,7 +12761,28 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("button", { name: "MCP server", exact: true }).click();
   const mcp = page.locator(".mcp-page");
   await mcp.getByRole("heading", { name: "MCP server", level: 1 }).waitFor();
-  await mcp.getByRole("tab", { name: "Configuration", selected: true }).waitFor();
+  // A full page (ADR-100, SDB-584): a header with the title and one sentence, the sections as a
+  // segmented control (a radio group, no tabs), and --line panels without shadow, each with a
+  // 40px header. Drawn in both themes for review.
+  const sections = mcp.getByRole("radiogroup", { name: "MCP server sections" });
+  await sections.getByRole("radio", { name: "Configuration", exact: true, checked: true }).waitFor();
+  assert.deepEqual(await sections.getByRole("radio").allTextContents(), ["Configuration", "Activity", "Security"]);
+  assert.equal(await mcp.getByRole("tablist").count(), 0, "the sections are no longer tabs");
+  assert.equal(await mcp.locator(".page-header h1 + .page-description").count(), 1);
+  const panelLook = await mcp.locator(".page-panel").first().evaluate((panel) => ({
+    shadow: getComputedStyle(panel).boxShadow,
+    border: getComputedStyle(panel).borderTopStyle,
+    header: panel.querySelector(":scope > .page-panel-header").getBoundingClientRect().height,
+  }));
+  assert.equal(panelLook.shadow, "none");
+  assert.equal(panelLook.border, "solid");
+  assert.ok(Math.abs(panelLook.header - 40) < 1.5, `a panel's header is ${panelLook.header}px tall`);
+  await mcp.locator(".mcp-client-list .mcp-client-row").first().waitFor();
+  await setTheme("light", "light");
+  await shot("sdb-584-mcp-page-light");
+  await setTheme("dark", "dark");
+  await shot("sdb-584-mcp-page-dark");
+  await setTheme("light", "light");
   await mcp.locator(".mcp-cli code", { hasText: fakeCli }).waitFor();
   const clientCards = mcp.getByRole("list", { name: "AI clients" }).getByRole("group");
   await clientCards.first().waitFor();
@@ -12818,7 +12839,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.ok(!existsSync(join(clientsHome, ".claude.json")), "nothing is written without a click");
 
   step("MCP server page, Security: default tool output and read-only mode for every agent");
-  await mcp.getByRole("tab", { name: "Security" }).click();
+  await mcp.getByRole("radio", { name: "Security", exact: true }).click();
   const shopAccess = mcp.locator('tr[data-connection="shop"]');
   await shopAccess.getByText("The connection does not let agents write.").waitFor();
   await mcp.getByRole("radio", { name: /TOON/ }).check();
@@ -12829,7 +12850,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("button", { name: "Connections", exact: true }).click();
   await mcp.waitFor({ state: "detached" });
   await page.getByRole("button", { name: "MCP server", exact: true }).click();
-  await mcp.getByRole("tab", { name: "Security" }).click();
+  await mcp.getByRole("radio", { name: "Security", exact: true }).click();
   await mcp.getByRole("switch", { name: "Every agent is read-only" }).and(page.locator(":checked")).waitFor();
   await mcp.getByRole("radio", { name: /TOON/ }).and(page.locator(":checked")).waitFor();
   await mcp.getByRole("switch", { name: "Every agent is read-only" }).uncheck();
@@ -12839,7 +12860,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
 
   step("MCP server page, Activity: calls from a real spelaiondb mcp, filtered, exported and cleared");
   await page.getByRole("button", { name: "MCP server", exact: true }).click();
-  await mcp.getByRole("tab", { name: "Activity" }).click();
+  await mcp.getByRole("radio", { name: "Activity", exact: true }).click();
   await mcp.getByText("No MCP calls yet.", { exact: false }).waitFor();
   // A real agent session over stdio, as an AI client runs it, on this run's folder.
   await agentSession([
@@ -12897,11 +12918,11 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     assert.equal(await opened.locator(".result-tabs button", { hasText: /^Result/ }).count(), 0, "opened, not run");
     await shot("mcp-open-in-editor");
     await page.getByRole("button", { name: "MCP server", exact: true }).click();
-    await mcp.getByRole("tab", { name: "Activity" }).click();
+    await mcp.getByRole("radio", { name: "Activity", exact: true }).click();
     await mcp.getByRole("status").filter({ hasText: "4 events" }).waitFor();
   }
   // Sessions: the agent's process, opening into its calls.
-  await mcp.getByRole("tab", { name: "Sessions" }).click();
+  await mcp.getByRole("radio", { name: "Sessions", exact: true }).click();
   const sessions = mcp.getByRole("table", { name: "Sessions" });
   await sessions.getByRole("row").filter({ hasText: "smoke-agent" }).getByText("4 calls").waitFor();
   await sessions.getByRole("row").filter({ hasText: "smoke-agent" }).getByRole("button", { name: "Show calls" }).click();
@@ -12939,7 +12960,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
 
     // Security: each folder's `shop` under its folder; the override of one leaves the other.
     await page.getByRole("button", { name: "MCP server", exact: true }).click();
-    await mcp.getByRole("tab", { name: "Security" }).click();
+    await mcp.getByRole("radio", { name: "Security", exact: true }).click();
     await mcp.getByText("An agent's MCP server serves one folder", { exact: false }).waitFor();
     const shopIn = (root) => mcp.locator(`tbody[data-folder="${root.replaceAll("\\", "\\\\")}"] tr[data-connection="shop"]`);
     await shopIn(secondRoot).waitFor();
@@ -12969,7 +12990,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // Activity: a server started in each folder, told apart and filtered by folder.
     await agentSession([["run_query", { connection: "shop", sql: "select 'from the second folder'" }]], second);
     await agentSession([["run_query", { connection: "shop", sql: "select 'from the demo folder'" }]]);
-    await mcp.getByRole("tab", { name: "Activity" }).click();
+    await mcp.getByRole("radio", { name: "Activity", exact: true }).click();
     await mcp.getByRole("button", { name: "Refresh" }).click();
     const folderFilter = mcp.getByLabel("Folder", { exact: true });
     await folderFilter.locator("option", { hasText: "second-folder" }).waitFor({ state: "attached" });
@@ -12995,7 +13016,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await events.getByText("Log cleared").waitFor();
     await folderFilter.selectOption("all");
     // Leave the second folder's restriction as it was.
-    await mcp.getByRole("tab", { name: "Security" }).click();
+    await mcp.getByRole("radio", { name: "Security", exact: true }).click();
     await restrict(secondRoot, false);
 
     await page.getByRole("button", { name: "Connections", exact: true }).click();

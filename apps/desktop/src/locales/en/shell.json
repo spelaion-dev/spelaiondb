@@ -1177,7 +1177,7 @@
   },
   "tasks": {
     "title": "Tasks",
-    "intro": "Exports, imports, backups and SQL file runs saved with their options. A task runs only when you click Run, or when your own scheduler runs spelaiondb task run NAME: nothing runs on its own.",
+    "intro": "Exports, imports, backups and SQL file runs saved with their options, which run only when you click Run or your own scheduler runs spelaiondb task run NAME.",
     "listLabel": "Saved tasks",
     "loading": "Loading tasks…",
     "loadFailed": "Could not read the tasks: {{reason}}",

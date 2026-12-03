@@ -119,7 +119,7 @@ Each role is defined for both themes:
 
 - Radius: `--radius-sm` 4px (badges, chips, checkboxes, the grid's selection), `--radius-md`
   6px (buttons, inputs, tabs, list and menu items), `--radius-panel` 8px (the editor tab's two
-  panels) and `--radius-lg` 10px (menus, popovers, dialogs, toasts); dots and spinners are round
+  panels, a full page's panels and banners) and `--radius-lg` 10px (menus, popovers, dialogs, toasts); dots and spinners are round
   (`--radius-round`). A control that sits flush in a list or bar has no radius
   (`border-radius: initial`).
 - A query tab is two panels (ADR-099): the SQL editor on `--editor-bg` and the results on
@@ -276,6 +276,36 @@ animate data, the grid, layout changes or anything while the user types. Under
   name. Every key it shows comes from the registry, so a changed shortcut shows there too.
   With no recent files the list is not drawn. The column fits 1280×800; at smaller heights the
   list scrolls first, then the panel.
+- **Full pages** (ADR-100, point 5; `components/FullPage.tsx`) are what the activity bar opens in
+  place of the workspace: the MCP page and Tasks. A page fills the space beside the activity bar,
+  without the explorer, on `--panel` with 24px of padding at the top and 32px at the sides
+  (`.full-page`), its parts 16px apart. In order:
+  - the header (`PageHeader`): the title in `--text-xl` (the page's one `h1`), one sentence in
+    `--muted` of what the page is for, and at the right the page's state when it has one, as a
+    status chip with its dot. Neither page has one today: the app does not run the MCP server,
+    each AI client starts its own;
+  - the page's sections, when it has several (the MCP page's Configuration, Activity and
+    Security), as a segmented control under the header (`Segmented` with `.page-sections`, the
+    control described under **Dialogs**; the chosen option `--fg`, the others `--muted` on the
+    `--bg` track), never
+    underlined tabs or `--accent` text on the soft fill. A choice inside a section (the MCP
+    activity's Events and Sessions) is the same control, as its panel's action;
+  - a banner (`PageBanner`) for a state of the whole page: a soft fill at `--radius-panel`
+    (`--warning-soft` with `--warning-fg` for a risk, as the missing `spelaiondb` command;
+    `--danger-soft` with `--danger-fg` for a failure, as Tasks that could not be read), with
+    its icon, its sentence and its action as a text button (Retry);
+  - the content in panels (`PagePanel`): a 1px `--line` border, `--radius-panel`, no shadow, and
+    a 40px header with the title (an `h2` in `--text-md` at 600) and at most one action at the
+    right (Tasks' Run, the activity's views). The body has 12px of padding; a list or a table
+    runs to the panel's edges, with rows divided by `--line` (`.page-list`). A list whose rows
+    are selected (`.page-list-select`: the AI clients, the saved tasks) insets each row's soft
+    fill 4px from the lines, and its secondary text turns `--fg` on it. A row has at most two
+    buttons of its own; a state on it is a status chip (`.status-chip`: the status's `-soft`
+    fill and `-fg` text, or `--muted` on `--bg` when neutral).
+
+  Settings has the same section list at the left with the soft fill, and its section's title in
+  `--text-xl` with 24px and 32px of padding, but stays the wizard-sized modal "A modal dialog"
+  describes: it opens over the workspace and closes with Escape or Ctrl+W.
 - **Scrollbars.** Thin and themed in every scrolling region, the grid included: a transparent
   track and a thumb from a token that widens on hover. Check them on WebKitGTK. One global rule
   in `styles.css` draws them from the `--scrollbar-*` tokens; a region never sets its own
@@ -425,7 +455,8 @@ to an action that is also in a context menu, never its only way in.
   There are no toasts, and no dialog only to say something worked.
 - **A banner** (`.banner`, `role="status"` or `alert`) holds a state of a whole region until it
   is resolved or dismissed: a failed load with Retry, restored-tab notes, an update, the MCP
-  production warning.
+  production warning. On a full page it is the page's soft banner (`PageBanner`, see "Full
+  pages").
 - **A screen that fails to render** (SDB-398) shows its own panel in its place, never a blank
   window (`ScreenBoundary`: the explorer, each tab, the process monitor, the MCP page, Settings,
   and the whole app as the last resort): what failed, "Reload this screen" (primary), "Copy

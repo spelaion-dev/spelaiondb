@@ -8,6 +8,8 @@ import { chooseSavePath } from "../dialogs";
 import { folderLabels } from "../folderLabels";
 import { keyOf, listedConnection } from "../connectionIdentity";
 import { useApp } from "../store";
+import { PagePanel } from "./FullPage";
+import { Segmented } from "./Segmented";
 
 /** The folder filter's value: every folder, one folder's root, or the entries with none. */
 type FolderChoice = { kind: "all" } | { kind: "folder"; root: string } | { kind: "noFolder" };
@@ -39,6 +41,7 @@ function openInEditor(event: AuditEventItem) {
   app.setSidebarSection("connections");
 }
 type Sub = "events" | "sessions";
+const SUBS: Sub[] = ["events", "sessions"];
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -49,32 +52,34 @@ export function ActivityTab() {
   const [sub, setSub] = useState<Sub>("events");
   const [session, setSession] = useState<AuditSessionItem | null>(null);
   return (
-    <div className="mcp-activity">
-      <div className="mcp-subtabs" role="tablist" aria-label={t("activity.views")}>
-        {(["events", "sessions"] as Sub[]).map((name) => (
-          <button
-            key={name}
-            role="tab"
-            aria-selected={sub === name}
-            onClick={() => {
-              setSub(name);
-              if (name === "sessions") setSession(null);
-            }}
-          >
-            {t(`activity.${name}`)}
-          </button>
-        ))}
-      </div>
-      {sub === "events" && <Events session={session} onLeaveSession={() => setSession(null)} />}
-      {sub === "sessions" && (
-        <Sessions
-          onOpen={(s) => {
-            setSession(s);
-            setSub("events");
+    <PagePanel
+      title={t("activity.title")}
+      titleId="mcp-activity-title"
+      className="mcp-activity"
+      action={
+        <Segmented<Sub>
+          label={t("activity.views")}
+          value={sub}
+          options={SUBS.map((name) => ({ value: name, label: t(`activity.${name}`) }))}
+          onChange={(name) => {
+            setSub(name);
+            if (name === "sessions") setSession(null);
           }}
         />
-      )}
-    </div>
+      }
+    >
+      <div className="page-panel-body">
+        {sub === "events" && <Events session={session} onLeaveSession={() => setSession(null)} />}
+        {sub === "sessions" && (
+          <Sessions
+            onOpen={(s) => {
+              setSession(s);
+              setSub("events");
+            }}
+          />
+        )}
+      </div>
+    </PagePanel>
   );
 }
 

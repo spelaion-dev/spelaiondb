@@ -239,3 +239,44 @@ test("the status dots are drawn from --success and --muted, not a literal color"
     assert.ok(new RegExp(String.raw`--status-dot-color:\s*var\(${token}\)`).test(rule), `${selector}: ${rule.trim()}`);
   }
 });
+
+/** The declarations of the rule written exactly as `selector`, by property. */
+function declarations(selector) {
+  const found = {};
+  postcss.parse(css).walkRules((rule) => {
+    if (rule.selector === selector) for (const decl of rule.nodes.filter((node) => node.type === "decl")) found[decl.prop] = decl.value.trim();
+  });
+  return found;
+}
+
+// A segmented control (the full pages' sections, the MCP activity's views, a dialog's choice;
+// SDB-594): the chosen option's text is --fg on --panel, the others --muted on the --bg track,
+// and both pairs reach 4.5:1. The MCP page's sections once drew --accent on --accent-soft,
+// about 3.6:1 in the light theme.
+test("a segmented control's options keep their text at 4.5:1 in both themes", () => {
+  const track = declarations(".segment-control");
+  const option = declarations(".segment-control .segment");
+  const chosen = declarations(".segment-control .segment.active");
+  assert.equal(track.background, "var(--bg)");
+  assert.equal(option.color, "var(--muted)");
+  assert.equal(chosen.background, "var(--panel)");
+  assert.equal(chosen.color, "var(--fg)");
+  for (const theme of [light, dark]) {
+    for (const [foreground, surface] of [["--fg", "--panel"], ["--muted", "--bg"], ["--fg", "--bg"]]) {
+      const ratio = contrast(tokenColor(theme, foreground), tokenColor(theme, surface));
+      assert.ok(ratio >= 4.5, `${foreground} on ${surface} is ${ratio.toFixed(2)}:1`);
+    }
+  }
+});
+
+test("no rule of the full pages draws --accent text on the soft fill", () => {
+  const offenders = [];
+  postcss.parse(css).walkRules((rule) => {
+    if (!/\.(?:mcp|tasks|page|segment)-/.test(rule.selector)) return;
+    const decls = rule.nodes.filter((node) => node.type === "decl");
+    const soft = decls.some((decl) => /^background(?:-color)?$/.test(decl.prop) && decl.value.includes("var(--accent-soft)"));
+    const accentText = decls.some((decl) => decl.prop === "color" && decl.value.trim() === "var(--accent)");
+    if (soft && accentText) offenders.push(rule.selector);
+  });
+  assert.deepEqual(offenders, []);
+});

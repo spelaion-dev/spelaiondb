@@ -15,10 +15,13 @@ import {
   type McpSettingsItem,
   type ToolOutputItem,
 } from "../api";
+import type { McpInstallStateItem } from "../bindings";
 import { useApp } from "../store";
 import { folderLabels } from "../folderLabels";
 import { ActivityTab } from "./ActivityTab";
 import { TypeBadge } from "./TypeBadge";
+import { PageBanner, PageHeader, PagePanel } from "./FullPage";
+import { Segmented } from "./Segmented";
 
 type McpTab = "configuration" | "activity" | "security";
 const TABS: McpTab[] = ["configuration", "activity", "security"];
@@ -31,32 +34,18 @@ export function McpPage() {
   const { t } = useTranslation("mcp");
   const [tab, setTab] = useState<McpTab>("configuration");
   return (
-    <section className="mcp-page" aria-labelledby="mcp-title">
-      <header className="mcp-header">
-        <h1 id="mcp-title">{t("title")}</h1>
-        <p>{t("intro")}</p>
-      </header>
-      <div className="mcp-tabs" role="tablist" aria-label={t("sections")}>
-        {TABS.map((name) => (
-          <button
-            key={name}
-            id={`mcp-tab-${name}`}
-            role="tab"
-            aria-selected={tab === name}
-            aria-controls={`mcp-panel-${name}`}
-            tabIndex={tab === name ? 0 : -1}
-            onClick={() => setTab(name)}
-            onKeyDown={(e) => {
-              const index = TABS.indexOf(name);
-              const next = e.key === "ArrowRight" ? TABS[(index + 1) % TABS.length] : e.key === "ArrowLeft" ? TABS[(index + TABS.length - 1) % TABS.length] : undefined;
-              if (next) setTab(next);
-            }}
-          >
-            {t(`tabs.${name}`)}
-          </button>
-        ))}
-      </div>
-      <div className="mcp-panel" role="tabpanel" id={`mcp-panel-${tab}`} aria-labelledby={`mcp-tab-${tab}`}>
+    <section className="full-page mcp-page" aria-labelledby="mcp-title">
+      {/* ADR-100: the page has no state of its own to show at the right; the app does not run
+          the server, each AI client starts its own over stdio. */}
+      <PageHeader titleId="mcp-title" title={t("title")} description={t("intro")} />
+      <Segmented<McpTab>
+        className="page-sections"
+        label={t("sections")}
+        value={tab}
+        options={TABS.map((name) => ({ value: name, label: t(`tabs.${name}`) }))}
+        onChange={setTab}
+      />
+      <div className="mcp-section" role="region" aria-label={t(`tabs.${tab}`)}>
         {tab === "configuration" && <ConfigurationTab />}
         {tab === "activity" && <ActivityTab />}
         {tab === "security" && <SecurityTab />}
@@ -66,6 +55,16 @@ export function McpPage() {
 }
 
 // --- Configuration ----------------------------------------------------------------------
+
+/** Each client's state as a status chip: set up, set up otherwise or unreadable (a risk), or
+ *  not yet (neutral). */
+const STATE_TONES: Record<McpInstallStateItem, string> = {
+  noFile: "status-chip-neutral",
+  notInstalled: "status-chip-neutral",
+  installed: "status-chip-success",
+  different: "status-chip-warning",
+  unreadable: "status-chip-warning",
+};
 
 function ConfigurationTab() {
   const { t } = useTranslation("mcp");
@@ -94,49 +93,56 @@ function ConfigurationTab() {
   const current = clients?.clients.find((c) => c.id === selected) ?? clients?.clients[0] ?? null;
   return (
     <div className="mcp-configuration">
-      <div className="mcp-clients">
-        {clients && !clients.cli && <p className="banner" role="alert">{t("config.noCli")}</p>}
-        {clients?.cli && (
-          <p className="muted mcp-cli">
-            {t(`config.cli.${clients.cli.source}`)} <code>{clients.cli.path}</code>
-          </p>
-        )}
-        {error && <p className="error" role="alert">{error}</p>}
-        {notice && <p className="mcp-notice" role="status">{notice}</p>}
-        <ul className="mcp-client-list" aria-label={t("config.clients")}>
-          {clients?.clients.map((client) => (
-            <li key={client.id}>
-              <div
-                className={`mcp-client-card${client.id === current?.id ? " selected" : ""}`}
-                role="group"
-                aria-label={client.name}
-                onClick={() => setSelected(client.id)}
-              >
-                <div className="mcp-client-head">
-                  <button className="link mcp-client-name" aria-pressed={client.id === current?.id} onClick={() => setSelected(client.id)}>
-                    {client.name}
-                  </button>
-                  <span className={`badge mcp-state mcp-state-${client.state}`}>{t(`config.state.${client.state}`)}</span>
-                </div>
-                <code className="mcp-client-path" title={client.path}>{client.path}</code>
-                {client.problem && <p className="error mcp-client-problem">{client.problem}</p>}
-                <button
-                  className={client.state === "installed" ? "" : "primary"}
-                  disabled={!clients.cli || client.state === "installed" || client.state === "unreadable"}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSelected(client.id);
-                    void review(client);
-                  }}
+      {clients && !clients.cli && (
+        <PageBanner tone="warning" role="alert">
+          {t("config.noCli")}
+        </PageBanner>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      {notice && <p className="mcp-notice" role="status">{notice}</p>}
+      <div className="mcp-configuration-panels">
+        <PagePanel title={t("config.clients")} titleId="mcp-clients-title" className="mcp-clients">
+          {clients?.cli && (
+            <p className="muted mcp-cli">
+              {t(`config.cli.${clients.cli.source}`)} <code>{clients.cli.path}</code>
+            </p>
+          )}
+          <ul className="page-list page-list-select mcp-client-list" aria-label={t("config.clients")}>
+            {clients?.clients.map((client) => (
+              <li key={client.id}>
+                <div
+                  className={`mcp-client-row${client.id === current?.id ? " selected" : ""}`}
+                  role="group"
+                  aria-label={client.name}
+                  onClick={() => setSelected(client.id)}
                 >
-                  {client.state === "different" ? t("config.update") : t("config.install")}
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
+                  <div className="mcp-client-text">
+                    <div className="mcp-client-head">
+                      <button className="link mcp-client-name" aria-pressed={client.id === current?.id} onClick={() => setSelected(client.id)}>
+                        {client.name}
+                      </button>
+                      <span className={`status-chip mcp-state ${STATE_TONES[client.state]}`}>{t(`config.state.${client.state}`)}</span>
+                    </div>
+                    <code className="mcp-client-path" title={client.path}>{client.path}</code>
+                    {client.problem && <p className="error mcp-client-problem">{client.problem}</p>}
+                  </div>
+                  <button
+                    disabled={!clients.cli || client.state === "installed" || client.state === "unreadable"}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelected(client.id);
+                      void review(client);
+                    }}
+                  >
+                    {client.state === "different" ? t("config.update") : t("config.install")}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </PagePanel>
+        {current && <ManualConfig client={current} />}
       </div>
-      {current && <ManualConfig client={current} />}
       {plan && (
         <InstallDialog
           plan={plan}
@@ -174,23 +180,24 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 function ManualConfig({ client }: { client: McpClientItem }) {
   const { t } = useTranslation("mcp");
   return (
-    <aside className="mcp-manual" aria-label={t("config.manualFor", { client: client.name })}>
-      <h2>{t("config.manualFor", { client: client.name })}</h2>
-      <p className="muted">{t(client.manualLanguage === "toml" ? "config.manualToml" : "config.manualJson", { path: client.path })}</p>
-      <div className="mcp-code">
-        <pre aria-label={t("config.manualConfig")}>{client.manualConfig}</pre>
-        <CopyButton text={client.manualConfig} label={t("config.copyConfig")} />
+    <PagePanel as="aside" title={t("config.manualFor", { client: client.name })} titleId="mcp-manual-title" className="mcp-manual">
+      <div className="page-panel-body">
+        <p className="muted">{t(client.manualLanguage === "toml" ? "config.manualToml" : "config.manualJson", { path: client.path })}</p>
+        <div className="mcp-code">
+          <pre aria-label={t("config.manualConfig")}>{client.manualConfig}</pre>
+          <CopyButton text={client.manualConfig} label={t("config.copyConfig")} />
+        </div>
+        {client.addCommand && (
+          <>
+            <p className="muted">{t("config.orCommand")}</p>
+            <div className="mcp-code">
+              <pre aria-label={t("config.addCommand")}>{client.addCommand}</pre>
+              <CopyButton text={client.addCommand} label={t("config.copyCommand")} />
+            </div>
+          </>
+        )}
       </div>
-      {client.addCommand && (
-        <>
-          <p className="muted">{t("config.orCommand")}</p>
-          <div className="mcp-code">
-            <pre aria-label={t("config.addCommand")}>{client.addCommand}</pre>
-            <CopyButton text={client.addCommand} label={t("config.copyCommand")} />
-          </div>
-        </>
-      )}
-    </aside>
+    </PagePanel>
   );
 }
 
@@ -308,42 +315,46 @@ function SecurityTab() {
   return (
     <div className="mcp-security">
       {error && <p className="error" role="alert">{error}</p>}
-      <section aria-labelledby="mcp-output-title">
-        <h2 id="mcp-output-title">{t("security.output.title")}</h2>
-        <p className="muted">{t("security.output.intro")}</p>
-        <fieldset className="settings-choice" disabled={!settings} aria-labelledby="mcp-output-title">
-          {(["json", "toon"] as ToolOutputItem[]).map((format) => (
-            <label key={format}>
-              <input
-                type="radio"
-                name="mcp-output"
-                checked={settings?.outputFormat === format}
-                onChange={() => void update({ outputFormat: format }, () => call(commands.setMcpOutputFormat(format)))}
-              />
-              <span>
-                <strong>{t(`security.output.${format}`)}</strong> <span className="muted">{t(`security.output.${format}Hint`)}</span>
-              </span>
-            </label>
-          ))}
-        </fieldset>
-      </section>
-      <section aria-labelledby="mcp-readonly-title">
-        <h2 id="mcp-readonly-title">{t("security.readOnly.title")}</h2>
-        <label className="mcp-switch">
-          <input
-            type="checkbox"
-            role="switch"
-            checked={settings?.readOnly ?? false}
-            disabled={!settings}
-            onChange={(e) => {
-              const on = e.currentTarget.checked;
-              void update({ readOnly: on }, () => call(commands.setMcpReadOnly(on)));
-            }}
-          />
-          <span>{t("security.readOnly.switch")}</span>
-        </label>
-        <p className="muted">{t("security.readOnly.hint")}</p>
-        <p className="muted">{t("security.access.oneFolder")}</p>
+      <PagePanel title={t("security.output.title")} titleId="mcp-output-title">
+        <div className="page-panel-body">
+          <p className="muted">{t("security.output.intro")}</p>
+          <fieldset className="settings-choice" disabled={!settings} aria-labelledby="mcp-output-title">
+            {(["json", "toon"] as ToolOutputItem[]).map((format) => (
+              <label key={format}>
+                <input
+                  type="radio"
+                  name="mcp-output"
+                  checked={settings?.outputFormat === format}
+                  onChange={() => void update({ outputFormat: format }, () => call(commands.setMcpOutputFormat(format)))}
+                />
+                <span>
+                  <strong>{t(`security.output.${format}`)}</strong> <span className="muted">{t(`security.output.${format}Hint`)}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        </div>
+      </PagePanel>
+      <PagePanel title={t("security.readOnly.title")} titleId="mcp-readonly-title">
+        <div className="page-panel-body">
+          <label className="mcp-switch">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={settings?.readOnly ?? false}
+              disabled={!settings}
+              onChange={(e) => {
+                const on = e.currentTarget.checked;
+                void update({ readOnly: on }, () => call(commands.setMcpReadOnly(on)));
+              }}
+            />
+            <span>{t("security.readOnly.switch")}</span>
+          </label>
+          <p className="muted">{t("security.readOnly.hint")}</p>
+        </div>
+      </PagePanel>
+      <PagePanel title={t("security.access.title")} titleId="mcp-access-title">
+        <p className="muted page-panel-note">{t("security.access.oneFolder")}</p>
         <table className="mcp-access" aria-label={t("security.access.title")}>
           <thead>
             <tr>
@@ -415,8 +426,8 @@ function SecurityTab() {
             );
           })}
         </table>
-        <p className="muted">{t("security.access.change")}</p>
-      </section>
+        <p className="muted page-panel-note">{t("security.access.change")}</p>
+      </PagePanel>
     </div>
   );
 }
