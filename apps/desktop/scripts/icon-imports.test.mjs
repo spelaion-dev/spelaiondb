@@ -22,3 +22,15 @@ test("only Icons.tsx imports lucide-react", () => {
     .map((path) => relative(src, path).replaceAll("\\", "/"));
   assert.deepEqual(importers, ["components/Icons.tsx"]);
 });
+
+// ADR-099: one lighter stroke, set once in Icons.tsx, that `Icon` and the grid's canvas draw with.
+test("icons draw with the one ICON_STROKE, 1.6", () => {
+  const icons = readFileSync(join(src, "components/Icons.tsx"), "utf8");
+  assert.match(icons, /export const ICON_STROKE = 1\.6;/);
+  assert.match(icons, /strokeWidth=\{ICON_STROKE\} strokeLinecap="round" strokeLinejoin="round"/);
+  const handSet = sources(src)
+    .filter((path) => /strokeWidth=|absoluteStrokeWidth/.test(readFileSync(path, "utf8")))
+    .map((path) => relative(src, path).replaceAll("\\", "/"));
+  assert.deepEqual(handSet, ["components/Icons.tsx"]);
+  assert.match(readFileSync(join(src, "components/ResultGrid.tsx"), "utf8"), /ctx\.lineWidth = ICON_STROKE;/);
+});
