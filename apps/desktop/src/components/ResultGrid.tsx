@@ -7,6 +7,8 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
+import type { ReadOnlyReasonItem } from "../bindings";
 import { call, commands, type CopySpecialItem, type UpdateSourceItem, type BlockItem, type BulkActionItem, type CellEditItem, type CellRange, type ColumnFilterItem, type FilterOpItem, type KeyTargetItem, type NameStyleItem, type TableKeyItem, type TextFormat } from "../api";
 import { startJob, type Job } from "../jobs";
 import { readClipboardText } from "../clipboardText";
@@ -330,7 +332,82 @@ function filterLabel(filter: ColumnFilterItem, columns: ResultMeta["columns"]): 
 }
 
 
-export type GridEditingState = "checking" | "readOnly" | "available";
+/** Whether the grid offers row edits (ADR-099, point 8). Only an editable result draws the
+ *  row edit bar; a read-only one says why in its place, with the core's reason. */
+export type GridEditingState =
+  /** The core has not answered yet: the bar is drawn, disabled. */
+  | { kind: "checking" }
+  /** The core says the rows can be edited. */
+  | { kind: "available" }
+  /** The core says they cannot, and why. */
+  | { kind: "readOnly"; reason: ReadOnlyReasonItem }
+  /** The core could not tell (its catalog read failed): nothing is offered. */
+  | { kind: "unchecked"; detail: string }
+  /** Results shown in a window of their own (ADR-083): their rows are edited in the tab. */
+  | { kind: "detached" }
+  /** The tab has no session to ask: nothing is offered and nothing is said. */
+  | { kind: "disconnected" };
+
+/** What the status line says in place of the row edit bar, or null where the bar is drawn
+ *  or nothing is said. */
+function readOnlyStatus(state: GridEditingState, t: TFunction<"editor">): string | null {
+  switch (state.kind) {
+    case "checking":
+    case "available":
+    case "disconnected":
+      return null;
+    case "readOnly":
+      return t("edit.readOnlyBecause", { reason: readOnlyReason(state.reason, t) });
+    case "unchecked":
+      return t("edit.readOnlyUnchecked", { detail: state.detail });
+    case "detached":
+      return t("edit.readOnlyDetached");
+    default: {
+      const never: never = state;
+      return never;
+    }
+  }
+}
+
+/** The core's reason, in words. */
+function readOnlyReason(reason: ReadOnlyReasonItem, t: TFunction<"editor">): string {
+  switch (reason) {
+    case "connectionReadOnly": return t("edit.readOnlyReasons.connectionReadOnly");
+    case "sessionReadOnly": return t("edit.readOnlyReasons.sessionReadOnly");
+    case "standardReading": return t("edit.readOnlyReasons.standardReading");
+    case "queryOnEngine": return t("edit.readOnlyReasons.queryOnEngine");
+    case "notOneTable": return t("edit.readOnlyReasons.notOneTable");
+    case "tableNotCertain": return t("edit.readOnlyReasons.tableNotCertain");
+    case "notATable": return t("edit.readOnlyReasons.notATable");
+    case "noPrimaryKey": return t("edit.readOnlyReasons.noPrimaryKey");
+    case "keyNotInResult": return t("edit.readOnlyReasons.keyNotInResult");
+    case "notTableColumns": return t("edit.readOnlyReasons.notTableColumns");
+    case "otherSource": return t("edit.readOnlyReasons.otherSource");
+    case "tableChanged": return t("edit.readOnlyReasons.tableChanged");
+    default: {
+      const never: never = reason;
+      return never;
+    }
+  }
+}
+
+/** Whether the row edit bar is drawn for this state. */
+function drawsRowActions(state: GridEditingState): boolean {
+  switch (state.kind) {
+    case "checking":
+    case "available":
+      return true;
+    case "readOnly":
+    case "unchecked":
+    case "detached":
+    case "disconnected":
+      return false;
+    default: {
+      const never: never = state;
+      return never;
+    }
+  }
+}
 
 export function ResultGrid({
   result,
@@ -2173,7 +2250,8 @@ export function ResultGrid({
   const pageBusy = pagingLocked || !!paging?.loading || !!cellEditor || sorting;
   const pageCanLoad = !!paging?.hasMore && (paging.total === undefined || result.rows < paging.total);
   const pageStart = paging ? queryPage * paging.pageSize : 0;
-  const showRowActions = editingState !== undefined || editing !== undefined;
+  const showRowActions = editingState ? drawsRowActions(editingState) : editing !== undefined;
+  const readOnlyText = editingState ? readOnlyStatus(editingState, t) : null;
   const editActionsDisabled = !editing || editing.busy || sorting;
   const hasPendingEdits = !!editing && (editing.inserts.length > 0 || editing.deleted.length > 0 || Object.keys(editing.cells).length > 0);
   const updatedRows = editing?.updatedRows ?? 0;
@@ -3005,7 +3083,7 @@ export function ResultGrid({
       )}
       <span className="grid-selection">{selectionText}</span>
     </div>
-    {(showRowActions || paging) && (
+    {(showRowActions || readOnlyText !== null || paging) && (
       <div className="result-editing">
         {editing && editing.inserts.length > 0 && <div className="pending-rows" aria-label={t("edit.newRows")}>
           {editing.inserts.map((values, index) => <div className="pending-row" key={index}>
@@ -3014,7 +3092,8 @@ export function ResultGrid({
             <button className="ghost small" aria-label={t("edit.removeNewRow", { number: index + 1 })} title={t("edit.removeNewRow", { number: index + 1 })} disabled={editing.busy || sorting} onClick={() => editing.onRemoveInsert(index)}><Icon name="x" /></button>
           </div>)}
         </div>}
-        <div className="result-edit-toolbar" role="toolbar" aria-label={t(showRowActions ? "edit.toolbar" : "queryPaging.label")}>
+        <div className="result-edit-toolbar" role="toolbar" aria-label={t(showRowActions || readOnlyText !== null ? "edit.toolbar" : "queryPaging.label")}>
+          {readOnlyText !== null && <span className="small muted result-read-only" role="status" title={readOnlyText}>{readOnlyText}</span>}
           {showRowActions && <>
             <div className="result-row-actions" role="group" aria-label={t("edit.toolbar")}>
               <button type="button" className="ghost" title={t("edit.shortcutAdd", { shortcut: keyText("addRow") })} aria-label={t("edit.addRow")} disabled={editActionsDisabled || !ended(result)} onClick={() => setInserting({ values: [] })}><Icon name="addRow" /><span>{t("edit.addRow")}</span></button>
@@ -3028,14 +3107,10 @@ export function ResultGrid({
               <button type="button" className={hasPendingEdits ? "primary" : ""} title={t("edit.shortcutSave", { shortcut: keyText("saveEdits") })} aria-label={t("edit.saveChanges")} disabled={editActionsDisabled || !hasPendingEdits} onClick={() => { scrollerRef.current?.focus(); editing?.onApply(); }}><Icon name="save" /><span>{t("edit.saveChanges")}</span></button>
               <button type="button" className="ghost" title={t("edit.shortcutDiscard", { shortcut: keyText("discardEdits") })} aria-label={t("edit.discard")} disabled={editActionsDisabled || !hasPendingEdits} onClick={editing?.onDiscard}><Icon name="discard" /><span>{t("edit.discard")}</span></button>
             </div>
-            <span
-              className={`small result-edit-count${hasPendingEdits ? " has-pending" : " muted"}`}
-              role="status"
-              title={editingState === "readOnly" ? t("edit.queryReadOnlyHint") : undefined}
-            >
+            <span className={`small result-edit-count${hasPendingEdits ? " has-pending" : " muted"}`} role="status">
               {hasPendingEdits && editing
                 ? t("edit.counts", { inserted: editing.inserts.length, deleted: editing.deleted.length, updated: updatedRows })
-                : t(editingState === "checking" ? "edit.checking" : editingState === "readOnly" ? "edit.readOnly" : "edit.noPending")}
+                : t(editingState?.kind === "checking" ? "edit.checking" : "edit.noPending")}
             </span>
           </>}
           {paging && <>

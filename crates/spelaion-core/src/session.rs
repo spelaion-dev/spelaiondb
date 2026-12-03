@@ -528,6 +528,20 @@ impl Session {
         self.read_only || self.is_session_read_only()
     }
 
+    /// Why the session edits no rows, whatever the result (ADR-099, point 8): its connection is
+    /// read-only, the user made it read-only, or its engine is read as standard SQL.
+    pub fn read_only_reason(&self) -> Option<crate::ReadOnlyReason> {
+        if self.read_only {
+            Some(crate::ReadOnlyReason::ConnectionReadOnly)
+        } else if self.is_session_read_only() {
+            Some(crate::ReadOnlyReason::SessionReadOnly)
+        } else if self.standard_reading.is_some() {
+            Some(crate::ReadOnlyReason::StandardReading)
+        } else {
+            None
+        }
+    }
+
     /// The session's connection is read-only (ADR-053): nothing done to the session loosens it.
     pub fn is_connection_read_only(&self) -> bool {
         self.read_only

@@ -128,7 +128,7 @@ const QUERY_TABLE_ENGINES: [&str; 5] = ["postgres", "mysql", "sqlserver", "sqlit
 /// The table a query's `result` shows, with the target its statements are written through,
 /// or why its rows cannot be matched to that table's rows: the rule of
 /// [`editable_query_table`], with its reasons (SDB-388).
-async fn query_result_table(
+pub(crate) async fn query_result_table(
     session: &Session,
     result: ResultId,
     sql: &str,

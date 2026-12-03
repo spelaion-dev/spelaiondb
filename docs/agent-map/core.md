@@ -238,6 +238,15 @@
   before anything else, refuses another table's keys or a table replaced since (its identity,
   SDB-433); a table data page is bound to its table too (SDB-440). A result with no table bound
   (a view's page) is read as a page of the table named, as before.
+  `editability.rs` (ADR-099, point 8) tells the page whether a result's rows can be edited and,
+  if not, why (`ReadOnlyReason`: the session's own reasons first, `Session::read_only_reason`,
+  then the query rule's, mapped from `UpdateCopyError` with an exhaustive match). The app's
+  `query_key_table` returns it with the matched table from one catalog read, and
+  `table_editability` answers for a table data tab; the page draws the row edit bar only on
+  `Editable`. It decides nothing the edit itself does not check again. A new reason is a new
+  variant in both the core's enum and the app's `ReadOnlyReasonItem`, with its words in the
+  grid; tests: `tests/references.rs`, `tests/edit_source.rs`, `tests/read_only_connection.rs`
+  and `tests/session_read_only.rs`.
   `data_search.rs` (ADR-043) searches a value in the tables the user chose: one `SELECT` per
   table written from the catalog and the columns' types, the value always bound as a parameter
   (`Connection::execute_bound`), each a read in the engine's read-only transaction in a session

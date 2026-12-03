@@ -5841,23 +5841,45 @@ async fn server_object_definition(
 
 /// The table whose foreign keys a query's result follows like a table data tab (SDB-93), or
 /// none: the core matches the rows to one table, on a read-only connection too. The same
-/// answer says whether the session permits editing, so both actions share the catalog read.
+/// answer says whether the result can be edited and why not (ADR-099, point 8), so both
+/// share the catalog read.
 #[command]
 async fn query_key_table(
     session: String,
     result: u32,
     sql: String,
     state: State<'_, AppState>,
-) -> CmdResult<Option<KeyTableItem>> {
+) -> CmdResult<QueryTableItem> {
     let open = state.session(&session).await?;
-    let table =
-        spelaion_core::query_key_table(&open.session, ResultId(result.into()), &sql).await?;
-    Ok(table.map(|table| KeyTableItem {
-        schema: table.object.schema,
-        name: table.object.name,
-        primary_key: table.primary_key,
-        writable: !open.session.is_read_only(),
-    }))
+    let matched =
+        spelaion_core::query_editability(&open.session, ResultId(result.into()), &sql).await?;
+    Ok(QueryTableItem {
+        table: matched.table.map(|table| KeyTableItem {
+            schema: table.object.schema,
+            name: table.object.name,
+            primary_key: table.primary_key,
+        }),
+        editability: matched.editability.into(),
+    })
+}
+
+/// Whether a table data tab of `schema.name` can be edited and why not (ADR-099, point 8),
+/// with the table described again from the catalog.
+#[command]
+async fn table_editability(
+    session: String,
+    schema: String,
+    name: String,
+    state: State<'_, AppState>,
+) -> CmdResult<EditabilityItem> {
+    let open = state.session(&session).await?;
+    let table = open
+        .session
+        .connection()
+        .describe_table(&schema, &name)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(spelaion_core::table_editability(&open.session, &table).into())
 }
 
 /// SQL for a table written by the core with the engine's quoting (preview, SELECT, INSERT,
@@ -7418,6 +7440,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             table_templates,
             join_sql,
             query_key_table,
+            table_editability,
             answer_interaction,
             key_passphrase_remembered,
             forget_key_passphrase,

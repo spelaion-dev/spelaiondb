@@ -3741,7 +3741,72 @@ pub struct KeyTableItem {
     pub schema: String,
     pub name: String,
     pub primary_key: Vec<String>,
-    pub writable: bool,
+}
+
+/// A query result's table, if its rows are matched to one, and whether they can be edited
+/// (ADR-099, point 8): both from one catalog read.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryTableItem {
+    pub table: Option<KeyTableItem>,
+    pub editability: EditabilityItem,
+}
+
+/// Whether the page may offer to edit a result's rows, as the core decides it (ADR-099).
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum EditabilityItem {
+    Editable,
+    ReadOnly { reason: ReadOnlyReasonItem },
+}
+
+/// Why a result's rows cannot be edited: `spelaion_core::ReadOnlyReason`.
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ReadOnlyReasonItem {
+    ConnectionReadOnly,
+    SessionReadOnly,
+    StandardReading,
+    QueryOnEngine,
+    NotOneTable,
+    TableNotCertain,
+    NotATable,
+    NoPrimaryKey,
+    KeyNotInResult,
+    NotTableColumns,
+    OtherSource,
+    TableChanged,
+}
+
+impl From<spelaion_core::Editability> for EditabilityItem {
+    fn from(editability: spelaion_core::Editability) -> Self {
+        match editability {
+            spelaion_core::Editability::Editable => Self::Editable,
+            spelaion_core::Editability::ReadOnly(reason) => Self::ReadOnly {
+                reason: reason.into(),
+            },
+        }
+    }
+}
+
+impl From<spelaion_core::ReadOnlyReason> for ReadOnlyReasonItem {
+    fn from(reason: spelaion_core::ReadOnlyReason) -> Self {
+        use spelaion_core::ReadOnlyReason as R;
+        match reason {
+            R::ConnectionReadOnly => Self::ConnectionReadOnly,
+            R::SessionReadOnly => Self::SessionReadOnly,
+            R::StandardReading => Self::StandardReading,
+            R::QueryOnEngine => Self::QueryOnEngine,
+            R::NotOneTable => Self::NotOneTable,
+            R::TableNotCertain => Self::TableNotCertain,
+            R::NotATable => Self::NotATable,
+            R::NoPrimaryKey => Self::NoPrimaryKey,
+            R::KeyNotInResult => Self::KeyNotInResult,
+            R::NotTableColumns => Self::NotTableColumns,
+            R::OtherSource => Self::OtherSource,
+            R::TableChanged => Self::TableChanged,
+        }
+    }
 }
 
 /// Where rows copied as UPDATE statements come from (SDB-388): a table data tab's table, or

@@ -16,8 +16,8 @@ use spelaion_config::{
 };
 use spelaion_core::plan::{ExplainOptions, ExplainPolicy, explain};
 use spelaion_core::{
-    CoreEvent, Engines, OpenConnection, OpenError, OpenOptions, ResultStore, RunRefused,
-    TunnelPool, check_run, open_connection, run_risks,
+    CoreEvent, Engines, OpenConnection, OpenError, OpenOptions, ReadOnlyReason, ResultStore,
+    RunRefused, TunnelPool, check_run, open_connection, run_risks,
 };
 use spelaion_driver_api::{ExecEvent, ExecOptions, Secret, Value};
 use spelaion_ssh::{KnownHosts, NonInteractive};
@@ -450,6 +450,7 @@ async fn read_only_servers_run_reads_settings_and_transactions_and_refuse_every_
                 .await
                 .unwrap_or_else(|e| panic!("{label}: {e}"));
             assert!(!plain.session.is_read_only(), "{label}");
+            assert_eq!(plain.session.read_only_reason(), None, "{label}");
             run(&plain, &(server.create)(&t))
                 .await
                 .unwrap_or_else(|e| panic!("{label}: {e}"));
@@ -486,6 +487,12 @@ async fn read_only_servers_run_reads_settings_and_transactions_and_refuse_every_
                     .await
                     .unwrap_or_else(|e| panic!("{label} {attempt}: {e}"));
                 assert!(open.session.is_read_only(), "{label}");
+                // Its results are read-only for that reason (ADR-099, point 8).
+                assert_eq!(
+                    open.session.read_only_reason(),
+                    Some(ReadOnlyReason::ConnectionReadOnly),
+                    "{label}"
+                );
                 assert_eq!(
                     value(&open, &format!("select v from {t} where id = 1")).await,
                     "10",
