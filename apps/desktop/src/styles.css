@@ -106,10 +106,6 @@
   --tone-neutral-text: #ffffff;
   --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.18);
   --shadow-dialog: 0 12px 40px rgba(0, 0, 0, 0.25);
-  /* The accent edge of a selected explorer row. */
-  --shadow-selected-row: inset 2px 0 var(--accent);
-  /* The accent edge beside the active result side action. */
-  --shadow-active-side: inset -2px 0 var(--accent);
   /* A side panel laid over the editor in a narrow window (the history). */
   --shadow-panel-overlay: -8px 0 20px rgba(0, 0, 0, 0.12);
   /* The raised results panel of the editor tab (ADR-099), the only shadow in the workspace
@@ -117,7 +113,6 @@
   --shadow-panel: 0 1px 3px rgba(0, 0, 0, 0.06), 0 4px 12px rgba(0, 0, 0, 0.05);
   /* The active segment of a segmented control (the result tabs, ADR-099) on its track. */
   --shadow-segment: 0 1px 2px rgba(0, 0, 0, 0.1), 0 0 0 1px rgba(0, 0, 0, 0.04);
-  --shadow-plan-selected-row: inset 3px 0 var(--accent);
   --shadow-plan-selected-node: 0 0 0 1px var(--accent);
   --backdrop: rgba(0, 0, 0, 0.35);
   /* Scales, the same in both themes. */
@@ -279,12 +274,9 @@
   --tone-neutral-text: #ffffff;
   --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.45);
   --shadow-dialog: 0 12px 40px rgba(0, 0, 0, 0.55);
-  --shadow-selected-row: inset 2px 0 var(--accent);
-  --shadow-active-side: inset -2px 0 var(--accent);
   --shadow-panel-overlay: -8px 0 20px rgba(0, 0, 0, 0.3);
   --shadow-panel: 0 1px 3px rgba(0, 0, 0, 0.3), 0 4px 12px rgba(0, 0, 0, 0.25);
   --shadow-segment: 0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.06);
-  --shadow-plan-selected-row: inset 3px 0 var(--accent);
   --shadow-plan-selected-node: 0 0 0 1px var(--accent);
   --backdrop: rgba(0, 0, 0, 0.5);
   color-scheme: dark;
@@ -475,13 +467,16 @@ select {
 .activity-bar .activity-button[aria-pressed="true"] {
   color: var(--fg);
 }
+/* The open panel or page: a soft fill inset from the bar's edges (ADR-099), not an edge. */
 .activity-bar .activity-button[aria-pressed="true"]::before {
   position: absolute;
-  inset: var(--space-sm) auto var(--space-sm) 0;
-  width: 2px;
+  inset: var(--space-xs) var(--space-sm);
   content: "";
-  background: var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
 }
+/* Positioned too, the icon is painted after the fill, over it. */
+.activity-bar .activity-button > * { position: relative; }
 .activity-bar .activity-button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -4px;
@@ -743,6 +738,7 @@ select {
 }
 /* The rows of the folder it would land in: one soft block, not a box per row. */
 .connection-row.drop-target {
+  border-radius: initial;
   background: var(--accent-soft);
 }
 .connection-row.dragged {
@@ -751,17 +747,21 @@ select {
 .node .children {
   padding-left: var(--space-xl);
 }
+/* A row is inset from the panel's edges, so its hover and its selection (a soft fill with
+   --radius-md, ADR-099) never touch them; the padding keeps its content where it was. */
 .row {
   display: flex;
   align-items: center;
   gap: var(--space-sm);
-  padding: 3px 10px;
+  margin: 0 var(--space-xs);
+  padding: 3px var(--space-sm);
+  border-radius: var(--radius-md);
   cursor: default;
   white-space: nowrap;
   user-select: none;
 }
 .row:hover {
-  background: var(--accent-soft);
+  background: var(--hover);
 }
 .row .label {
   flex: 1;
@@ -889,15 +889,18 @@ select {
 }
 .row.selected {
   background: var(--accent-soft);
-  box-shadow: var(--shadow-selected-row);
+}
+/* On the soft fill, --muted text would fall under 4.5:1: a selected row's details are --fg. */
+.row.selected .muted {
+  color: var(--fg);
 }
 .folder-row .label {
   color: var(--muted);
 }
 /* Rows without children line up with the labels of rows that have a twisty (its 16px and the
-   row's gap after the row's padding). */
+   row's gap after the row's padding and inset). */
 .leaf-row {
-  padding-left: 32px;
+  padding-left: 28px;
 }
 .leaf-row .label .muted {
   margin-left: 1px;
@@ -942,17 +945,19 @@ select {
   display: flex;
   align-items: center;
   gap: 9px;
-  width: 100%;
+  /* Inset from the panel's edges, like the explorer's rows (ADR-099). */
+  width: calc(100% - 2 * var(--space-xs));
   min-width: 0;
   min-height: 32px;
-  padding: 5px 14px;
+  margin: 0 var(--space-xs);
+  padding: 5px 10px;
   border: 0;
-  border-radius: initial;
+  border-radius: var(--radius-md);
   background: transparent;
   text-align: left;
 }
-.process-connection:hover:not(:disabled), .process-connection.active { background: var(--accent-soft); }
-.process-connection.active { box-shadow: var(--shadow-selected-row); }
+.process-connection:hover:not(:disabled) { background: var(--hover); }
+.process-connection.active { background: var(--accent-soft); }
 .process-connection:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .process-connection-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Search across the database (ADR-043): names from the explorer's catalog, values in chosen
@@ -1197,6 +1202,8 @@ select {
   height: var(--control-md);
   min-width: 0;
   padding: 0 var(--space-xs) 0 var(--space-md);
+  /* A chip (ADR-099): every tab keeps a border's width, so the active one's never moves it. */
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   color: var(--muted);
   font-size: var(--text-md);
@@ -1209,27 +1216,11 @@ select {
   transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 .tab:hover { background: var(--hover); color: var(--fg); }
-/* One active indicator: the panel surface and a 2px accent edge. */
-.tab.active { background: var(--panel); color: var(--fg); }
-.tab.active::after {
-  content: "";
-  position: absolute;
-  left: var(--space-sm);
-  right: var(--space-sm);
-  bottom: 0;
-  height: 2px;
-  background: var(--accent);
-}
-/* The tab shown in the other pane of a split (SDB-30): on screen too, with a neutral edge. */
-.tab.beside::after {
-  content: "";
-  position: absolute;
-  left: var(--space-sm);
-  right: var(--space-sm);
-  bottom: 0;
-  height: 2px;
-  background: var(--line-strong);
-}
+/* The active tab is the one chip with a surface: --panel inside a --line border. */
+.tab.active { background: var(--panel); border-color: var(--line); color: var(--fg); }
+/* The tab shown in the other pane of a split (SDB-30): on screen too, so its chip keeps the
+   border and no surface. */
+.tab.beside { border-color: var(--line); }
 .tab.active .tab-label { font-weight: 600; }
 .tab:focus-visible, .tab .close:focus-visible, .new-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .tab-icon { width: 16px; height: 16px; flex: none; color: var(--muted); }
@@ -1432,7 +1423,8 @@ select {
 .tab-panel[data-pane] { position: relative; outline: none; }
 .tab-panel[data-pane="first"] { grid-area: first; }
 .tab-panel[data-pane="second"] { grid-area: second; }
-/* The focused pane: a 2px accent edge along its top, as the active tab has one. */
+/* The focused pane of a split (SDB-30): a 2px accent edge along its top. It marks where the
+   keyboard and the next tab go, not a selection, so it stays an edge (ADR-099). */
 .tab-panel.focused-pane::before {
   position: absolute;
   inset: 0 0 auto;
@@ -2770,7 +2762,7 @@ select {
   flex-direction: column;
   gap: 2px;
   width: 190px;
-  padding: 16px 10px;
+  padding: 16px var(--space-sm);
   border-right: 1px solid var(--line);
   background: var(--bg);
 }
@@ -2778,15 +2770,16 @@ select {
   text-align: left;
   border: none;
   background: none;
-  padding: 7px 10px;
+  padding: 7px 14px;
   border-radius: var(--radius-md);
 }
 .settings-nav button:hover {
-  background: var(--accent-soft);
+  background: var(--hover);
 }
+/* The open section: the soft fill with --fg text (--accent on it falls under 4.5:1). */
 .settings-nav button[aria-current="page"] {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--fg);
   font-weight: 600;
 }
 .settings-page {
@@ -3657,28 +3650,32 @@ select {
   display: flex;
   flex-direction: column;
   align-items: center;
+  gap: var(--space-2xs);
   padding-top: var(--space-xs);
   border-left: 1px solid var(--line);
   background: var(--panel);
 }
+/* Inset 4px from the column's edges: the open panel's action is a soft fill (ADR-099). */
 .result-side-action {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: var(--control-lg);
-  height: 34px;
+  width: var(--control-md);
+  height: var(--control-lg);
   padding: 0;
   border: 0;
-  border-radius: initial;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted);
 }
-.result-side-action:hover,
+.result-side-action:hover {
+  color: var(--fg);
+  background: var(--hover);
+}
 .result-side-action.active {
   color: var(--fg);
   background: var(--accent-soft);
 }
-.result-side-action.active { box-shadow: var(--shadow-active-side); }
 .viewer-resizer {
   flex: 0 0 5px;
   cursor: col-resize;
@@ -4025,8 +4022,13 @@ span.pick-key {
 .row-field:hover {
   background: var(--editor-active);
 }
+/* The picked column: a soft fill inset from the panel's edges (ADR-099), its separator hidden. */
 .row-field.active {
-  box-shadow: var(--shadow-selected-row);
+  margin: 0 var(--space-xs);
+  padding-inline: var(--space-md);
+  border-bottom-color: transparent;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
 }
 .row-field dt {
   font-weight: 600;
@@ -5775,7 +5777,8 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .plan-table th:first-child { z-index:var(--z-plan-corner); background:var(--grid-header); }
 .plan-table tr:hover td { background:var(--grid-stripe); }
 .plan-table tr.selected td { background:var(--accent-soft); }
-.plan-table tr.selected td:first-child { background:var(--panel); box-shadow:var(--shadow-plan-selected-row); }
+/* The sticky first cell keeps an opaque surface under the soft fill (ADR-099: no accent edge). */
+.plan-table tr.selected td:first-child { background:linear-gradient(var(--accent-soft), var(--accent-soft)), var(--panel); }
 .plan-tree-label { display:flex; align-items:center; }
 .plan-disclosure { padding:0; width:24px; height:24px; flex-shrink:0; }
 .plan-disclosure.expanded .icon { transform:rotate(90deg); }
@@ -6351,7 +6354,9 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   text-align: left;
 }
 .tasks-row:hover { background: var(--hover); }
-.tasks-row.selected { background: var(--accent-soft); box-shadow: var(--shadow-selected-row); }
+.tasks-row.selected { background: var(--accent-soft); }
+/* On the soft fill, --muted would fall under 4.5:1. */
+.tasks-row.selected .tasks-row-meta { color: var(--fg); }
 .tasks-row-name { font-size: var(--text-md); line-height: var(--leading-md); }
 .tasks-row-meta { font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--muted); }
 .tasks-detail { min-width: 0; }
