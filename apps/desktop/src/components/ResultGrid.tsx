@@ -894,10 +894,6 @@ export function ResultGrid({
         ctx.fillStyle = findCurrent && findCurrent.row === row && findCurrent.col === col ? c.foundCurrent : c.found;
         ctx.fillRect(x, y, w, ROW_H);
       }
-      if (selection && selection.focus.row === row && selection.focus.col === col) {
-        ctx.strokeStyle = c.accent;
-        ctx.strokeRect(x + 0.5, y + 0.5, w - 1, ROW_H - 1);
-      }
       const editKey = `${row}:${col}`;
       const edited = editing !== undefined && editKey in editing.cells;
       if (edited) {
@@ -1021,6 +1017,25 @@ export function ResultGrid({
     if (frozenCol !== null) {
       // A double line marks where the frozen column ends.
       ctx.fillRect(Math.round(fixedRight) - 2, HEADER_H, 2, size.h);
+    }
+    // The active cell, outlined with the accent over the grid's lines (ADR-099); a scrolled
+    // column's outline stays out of the frozen one.
+    if (selection && selection.focus.row >= first && selection.focus.row < last) {
+      const { row, col } = selection.focus;
+      const frozen = col === frozenCol;
+      const w = frozen ? frozenW : (widths[col] ?? 0);
+      if (w > 0) {
+        const x = frozen ? rowNumW : rowNumW + (offsets[col] ?? 0) - left;
+        const y = HEADER_H + row * ROW_H - top;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(frozen ? rowNumW : fixedRight, HEADER_H, size.w, size.h);
+        ctx.clip();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = c.accent;
+        ctx.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(w) - 1, ROW_H - 1);
+        ctx.restore();
+      }
     }
 
     // Row number column (fixed on the left).

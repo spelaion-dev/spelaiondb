@@ -129,14 +129,16 @@ Each role is defined for both themes:
   hover and focus. Results shown in their own window leave the bar that says so in the results'
   place, as a panel. Nothing else in the workspace is a card: a table's tab, the explorer, lists,
   menus and dialogs keep the rules below.
+- The results are the raised panel (ADR-099): their border is `--line-strong` instead of
+  `--line` and they cast `--shadow-panel`, the only shadow in the workspace below the overlays.
 - The rest of the workspace is flat. Only layers above it cast a shadow: `--shadow-popover` for
   menus, popovers, tooltips and autocompletion, and `--shadow-dialog` for dialogs, with
   `--backdrop` behind modal ones; the history laid over the editor in a narrow window has
-  `--shadow-panel-overlay`. `--shadow-panel` is defined in both themes for the raised results
-  panel (ADR-099, point 3) and is not drawn yet. Cards and buttons have no shadow. A 2px accent
-  edge is drawn as an inset shadow: `--shadow-selected-row` for a selected sidebar row or row
-  field, `--shadow-active-tab` under the active result tab and `--shadow-active-side` beside
-  the active result side action.
+  `--shadow-panel-overlay`. Inside a bar, the one other shadow is `--shadow-segment`, which
+  lifts the active segment of a segmented control (the result tabs) off its track. Cards and
+  buttons have no shadow. A 2px accent edge is drawn as an inset shadow: `--shadow-selected-row`
+  for a selected sidebar row or row field and `--shadow-active-side` beside the active result
+  side action.
 - Heights: `--control-sm` 24px (icon buttons in toolbars, inline controls), `--control-md`
   28px (buttons, inputs and selects) and `--control-lg` 32px (welcome and empty-state
   actions). Rows in lists, trees and menus are `--row-h` (26px); result grid rows are 24px to
@@ -246,6 +248,15 @@ animate data, the grid, layout changes or anything while the user types. Under
 - A cell panel must distinguish editable values from read-only values and `NULL` from an empty
   string. Make the selected column and row clear, and expose row and cell actions to keyboard
   users as well as pointer users.
+- The results panel's header (ADR-099) holds, in this order: the result tabs as a segmented
+  control (a track on `--bg` with `--radius-md`; the active result, with its close button, or
+  the messages on `--panel` with `--shadow-segment`; each tab with its count, "6 rows" for a
+  result and how many messages for Messages), then the run's time and connection in `--muted`
+  (the first thing to shorten when the bar is narrow), then the result toolbar, detach and
+  maximize at the end. A result tab keeps its menu, pin, rename (F2) and close button whatever
+  it looks like.
+- The grid draws its header and its row number column on `--grid-header`, 1px row and column
+  separators in `--grid-line`, and the active cell outlined with `--accent` over those lines.
 - The result grid remains backed by the core and rendered as a canvas (ADR-010). Keyboard
   support alone does not make its contents accessible to screen readers: provide an accessible
   way to reach headers, values and selection when working on that area, without moving result

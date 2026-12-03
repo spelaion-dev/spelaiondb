@@ -2326,6 +2326,7 @@ export function Results({
   const selectedRows = useRef<Record<number, number[]>>({});
   // A connection that could not open may need a plugin that is not installed.
   const connectionEngine = useApp((s) => (connection ? listedConnection(s.connections, connection)?.engine ?? null : null));
+  const connectionName = useApp((s) => (connection ? listedConnection(s.connections, connection)?.name ?? null : null));
   const maximizeButton = maximize && (
     <button
       className={`ghost results-maximize${maximize.maximized ? " active" : ""}`}
@@ -2358,9 +2359,19 @@ export function Results({
           activeResult={run.activeResult}
           session={table ? null : session}
           messages={t("results.messages")}
+          messageCount={run.messages.length}
           messagesError={run.messages.some((m) => m.kind === "error")}
           onSelect={onSelect}
         />
+        {/* The run's time and its connection (ADR-099), once it has ended. */}
+        {(() => {
+          if (running) return null;
+          const meta = [
+            run.elapsedMs != null ? t("results.duration", { duration: numbers.format(Math.round(run.elapsedMs)) }) : "",
+            connectionName ?? "",
+          ].filter((part) => part !== "").join(" · ");
+          return meta ? <span className="result-run-meta" title={meta}>{meta}</span> : null;
+        })()}
         {active && <div className="result-tools">
           {canRefresh && <span ref={setRefreshSlot} />}
           {!restoringView && <ResultFilter
