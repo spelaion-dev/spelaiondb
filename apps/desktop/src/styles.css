@@ -2222,7 +2222,7 @@ select {
 }
 /* A query tab's editor and results are two panels on the window's surface (ADR-099), 6px
    between them and around them. The gap between them is the divider, still the
-   keyboard-resizable separator. A table's tab and the other views stay flat. */
+   keyboard-resizable separator. A table data tab is one panel (`.object-panel`, below). */
 .editor-panels {
   padding: var(--space-sm);
   background: var(--bg);
@@ -4552,32 +4552,204 @@ span.pick-key {
 }
 
 /* ---------------------------------------------------------------- table data tab */
+/* A table data tab is one raised panel (ADR-100, the object tab archetype): 6px around it on the
+   window's surface, the results' border and shadow, and its bars as rows divided by a line, in
+   order: the object bar, the filter bar, the row edit bar, the grid and the status line. */
+.object-panels {
+  padding: var(--space-sm);
+  background: var(--bg);
+}
+.object-panel {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-panel);
+}
+.object-panel > .results-pane {
+  flex: 1 1 0;
+}
+/* What the tab shows (the connection's logo and name, its type, the schema and the object) and
+   the result's tools at the right. */
+.object-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-md);
+  min-width: 0;
+  min-height: var(--bar-h);
+  padding: var(--space-xs) var(--space-md) var(--space-xs) var(--space-lg);
+  border-bottom: 1px solid var(--line);
+}
+.object-source {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+.object-connection,
+.object-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.object-connection { color: var(--muted); }
+.object-name { flex: 0 1 auto; }
+.object-schema { color: var(--muted); }
+.object-schema::after {
+  content: ".";
+  color: var(--faint);
+}
+.object-table { font-weight: 600; }
+.object-bar > .type-badge,
+.object-bar > .session-read-only,
+.object-bar > .status-lost {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+/* The connection's state and version: the first thing to shorten when the bar is narrow. */
+.object-bar > .status:not(.status-lost) {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.object-tools {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  margin-inline-start: auto;
+}
+.object-tools > .result-tools { margin-inline-start: 0; }
+/* The filter bar: WHERE and ORDER BY as fields with their labels inside, then Apply. */
 .table-bar {
   display: flex;
+  flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
   border-bottom: 1px solid var(--line);
   background: var(--panel);
-  flex-wrap: wrap;
 }
 .table-clause {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-sm);
   flex: 1 1 140px;
   min-width: 110px;
+  height: var(--control-md);
+  padding: 0 var(--space-sm);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--panel);
 }
-.table-clause span {
-  font-size: var(--text-sm);
+.table-clause:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.table-clause-label {
+  flex: none;
   color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   white-space: nowrap;
 }
 .table-clause input {
   flex: 1;
   min-width: 0;
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: initial;
+  background: transparent;
+  font-family: var(--font-code);
   font-size: var(--text-md);
+}
+/* The field draws the focus ring around the label and the text. */
+.table-clause input:focus-visible { outline: none; }
+/* The row edit bar, on the editor's quieter surface; not drawn (the row is empty) on rows the
+   core says cannot be edited. */
+.object-edit-row {
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  background: var(--editor-bg);
+}
+.object-edit-row:empty { display: none; }
+.object-edit-row > .result-editing {
+  border-top: none;
+  background: transparent;
+}
+.object-edit-row .result-edit-toolbar {
+  min-height: var(--bar-h);
+  padding: var(--space-2xs) var(--space-md);
+}
+.object-edit-row .result-edit-toolbar button { height: var(--control-md); }
+.result-history-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  padding-left: var(--space-md);
+  border-left: 1px solid var(--line);
+}
+.object-edit-row .result-commit-actions {
+  padding-left: 0;
+  border-left: none;
+}
+/* The pending changes' count: amber, as everything pending (ADR-029, ADR-100). */
+.pending-badge {
+  padding: var(--space-2xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning-fg);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* The status line: the pages at the left; how the rows can be edited, the rows and the time at
+   the right. */
+.object-status {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-lg);
+  min-height: var(--bar-h);
+  padding: var(--space-2xs) var(--space-md);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.object-status > .statusline {
+  padding: 0;
+  border-top: none;
+  font-variant-numeric: tabular-nums;
+}
+.table-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-md);
+  min-width: 0;
+  white-space: nowrap;
+}
+.table-pager select { height: var(--control-sm); }
+.table-editability {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* The filter box's memory (SDB-381): suggestions under the box, the default's badge and star. */
 .table-filter-box {

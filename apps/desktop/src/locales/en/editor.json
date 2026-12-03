@@ -582,7 +582,12 @@
     "defaultHint": "This table's tab opens with this filter",
     "defaultRefused": "The saved default filter was not applied: {{reason}}",
     "dropRefused": "Drop it",
-    "memoryFailed": "Could not save the filter: {{reason}}"
+    "memoryFailed": "Could not save the filter: {{reason}}",
+    "object": {
+      "label": "{{schema}}.{{name}} on {{connection}}",
+      "noConnection": "No connection",
+      "tools": "Table data tools"
+    }
   },
   "queryPaging": {
     "label": "Query result pages",
@@ -640,13 +645,14 @@
       "tableChanged": "the table was dropped or replaced since: run the query again"
     },
     "checking": "Checking editability…",
+    "editable": "Editable: changes are saved by the primary key",
     "addRow": "Add row",
     "addRowTitle": "New row",
     "addRowHint": "Empty fields take the column default. Nothing is written until Apply.",
     "defaultValue": "default",
     "addRowConfirm": "Add",
-    "pending_one": "{{count}} pending change",
-    "pending_other": "{{count}} pending changes",
+    "pending_one": "{{formattedCount}} pending change",
+    "pending_other": "{{formattedCount}} pending changes",
     "apply": "Apply",
     "discard": "Discard",
     "applied_one": "Applied {{count}} change",

@@ -1,7 +1,8 @@
 // An editor tab: its own session in the core (ADR-004), editor, execution and results.
 
 import { useConnectionName } from "../folders";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { type ConnectionKey, connectionOfTag, connectionTag, keyOf, listedConnection, stillOnConnection, tabConnection, tabConnectionOf, tabOnConnection } from "../connectionKey";
 import { Channel } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
@@ -24,7 +25,7 @@ import { latestOnly } from "../latestRequest";
 import { ExportButton } from "./ExportButton";
 import { ResultFilter } from "./ResultFilter";
 import { defaultChart, ResultChart, type ChartSettings } from "./ResultChart";
-import { ResultGrid, type GridEditing, type GridEditingState } from "./ResultGrid";
+import { editabilityStatus, ResultGrid, type GridEditing, type GridEditingState } from "./ResultGrid";
 import { TransposedView } from "./TransposedView";
 import { RunOptionsButton, runOptionsOf } from "./RunOptions";
 import { showsSummary, summaryMessages, summaryShort } from "../scriptRun";
@@ -38,9 +39,10 @@ import { SqlEditor, type NameAction, type RunLabel, type RunRequest, type SqlEdi
 import { ScriptOutline } from "./ScriptOutline";
 import type { ResolvedName } from "../sqlCompletion";
 import { commandShortcut, commandTitle } from "../shortcuts";
-import { TableDataBar } from "./TableDataBar";
+import { TableDataBar, TablePager } from "./TableDataBar";
 import { TransactionControls } from "./TransactionControls";
 import { TypeBadge } from "./TypeBadge";
+import { EngineIcon } from "./EngineIcon";
 import { toggleResultsMaximized } from "../tabActions";
 import { Icon } from "./Icons";
 import { MissingPlugin } from "./MissingPlugin";
@@ -353,6 +355,10 @@ export function EditorTab({ tab }: { tab: Tab }) {
   };
   /** The table's primary key (`null` until known): editing needs one. */
   const [primaryKey, setPrimaryKey] = useState<string[] | null>(null);
+  /** A table data tab's panel rows that its results draw into (ADR-100): the object bar's tools
+   *  and the row edit bar. */
+  const [toolsSlot, setToolsSlot] = useState<HTMLDivElement | null>(null);
+  const [editSlot, setEditSlot] = useState<HTMLDivElement | null>(null);
   const [columnComments, setColumnComments] = useState<Record<string, string>>({});
   const [queryTarget, setQueryTarget] = useState<{ result: number; table: KeyTableItem | null; answer: EditabilityAnswer } | null>(null);
   /** The core's answer for a table data tab's table (ADR-099, point 8). */
@@ -1946,13 +1952,110 @@ export function EditorTab({ tab }: { tab: Tab }) {
     }
   };
   const planControls = <div className="plan-run-controls"><label className="check"><input type="checkbox" checked={analyzePlan} disabled={running || capabilities?.analyze === false} onChange={e => setAnalyzePlan(e.target.checked)} />ANALYZE</label><label className="check"><input type="checkbox" checked={planBuffers && capabilities?.buffers !== false} disabled={running || !analyzePlan || capabilities?.buffers === false} onChange={e => setPlanBuffers(e.target.checked)} />BUFFERS</label><button disabled={running || actionState.current.runBlocked} onClick={() => void explainPressed()}>{t("plan.explain")}</button><span className="muted small">{t(analyzePlan ? "plan.executesHelp" : "plan.estimatedHelp")}</span>{capabilities?.analyzeUnavailable && capabilities.estimated && <span className="muted small">{t(capabilities.analyzeUnavailable === "engine" ? "plan.noAnalyzeHelp" : "plan.readOnlyHelp")}</span>}<button className="ghost" aria-label={t(maximized ? "restoreResults" : "maximizeResults", { shortcut: commandShortcut("results.maximize") })} title={t(maximized ? "restoreResults" : "maximizeResults", { shortcut: commandShortcut("results.maximize") })} onClick={() => toggleResultsMaximized(tab.id)}><Icon name={maximized ? "minimize" : "maximize"} /></button>{tab.run?.messages.length ? <details className="plan-run-messages"><summary>{t("results.messages")}</summary>{tab.run.messages.map((item, index) => <p key={index}>{item.translation ? translated(item.translation, t, numbers) : item.text}</p>)}</details> : null}</div>;
+  // The tab's state, in its connection row or, on a table data tab, in its object bar (ADR-100).
+  const statusNode = lost ? (
+    <span className="status status-lost" role="alert" title={lost.transactionOpen ? `${lost.reason}
+${t("transaction.lostWithTransaction")}` : lost.reason}>
+      {lost.idleSeconds !== null ? t("status.idleClosed", { minutes: idleMinutes(lost.idleSeconds) }) : t("status.lost")}
+      {lost.transactionOpen && <span className="small">{t("transaction.lostWithTransaction")}</span>}
+      <button className="ghost small" disabled={workspaceChanging} onClick={() => void reconnect()}>
+        {t("reconnect")}
+      </button>
+    </span>
+  ) : (
+    <span className={`status status-${tabStatus}`}>
+      {t(`status.${tabStatus}`)}{version ? ` · ${version}` : ""}
+    </span>
+  );
+  const sessionChip = sessionReadOnly(tab) && (
+    <button
+      type="button"
+      className="session-read-only"
+      aria-pressed="true"
+      title={t("session.readOnlyHint")}
+      disabled={running}
+      onClick={() => void setSessionReadOnly(false)}
+    >
+      {t("session.readOnlyChip")}
+    </button>
+  );
+  const waitingNode = (
+    <>
+      {waitingRun.kind === "waiting" && (
+        <span className="small muted" role="status">
+          {t(waitingKey(waitingRun.waitFor))}{" "}
+          <button className="ghost small" onClick={() => setWaitingRun(NOT_WAITING)}>{t("runWait.dontRun")}</button>
+        </span>
+      )}
+      {notice && (
+        <span className={`small format-error ${notice.error ? "error" : "muted"}`} role={notice.error ? "alert" : "status"}>
+          {notice.text}
+        </span>
+      )}
+    </>
+  );
+  const resultsArea = resultsWindow ? (
+    // The results are in their own window (SDB-30): the run's status stays here, with the
+    // way to that window and back.
+    <div className="results-detached" role="status">
+      <Icon name="detach" />
+      <span className="results-detached-text">{running ? runStatusLine : t("detach.shownElsewhere")}</span>
+      <button onClick={() => void detach()}>{t("detach.show")}</button>
+      <button onClick={() => void reattachResults(tab.id).catch((e: unknown) => setNotice({ text: t("detach.failed", { reason: message(e) }), error: true }))}>{t("detach.reattach")}</button>
+    </div>
+  ) : (
+    <div style={{ flex: tab.table || maximized ? "1 1 0" : `${1 - editorShare} 1 0` }} className="results-pane">
+      {planOpen && plan ? <PlanViewer key={plan.id} summary={plan} controls={planControls} onBack={() => { setPlan(null); setPlanOpen(false); }} /> : <>{planOpen && planControls}<Results
+        maximize={tab.table ? undefined : { maximized, onToggle: () => toggleResultsMaximized(tab.id) }}
+        onDetach={tab.table ? undefined : () => void detach()}
+        run={tab.run}
+        running={running}
+        connectFailed={mirror.connectFailed}
+        runStatus={runStatusLine}
+        cancelRequested={cancelRequested}
+        session={tab.id}
+        connection={ownConnection}
+        table={tab.table ? { schema: tab.table.schema, name: tab.table.name, filter: tab.table.filter, orderBy: tab.table.orderBy } : null}
+        serverSort={tab.table ? { sort: tab.table.sort ?? NO_TABLE_SORT, onSort: (sort) => void sortTable(sort) } : undefined}
+        tableData={tab.table ? { schema: tab.table.schema, name: tab.table.name, filter: tab.table.filter, onFilter: (filter) => changeView({ filter, page: 0, all: undefined, total: undefined }), connection: ownConnection } : undefined}
+        keyTable={keyTable}
+        editing={editing}
+        columnComments={tab.table ? columnComments : undefined}
+        editingState={editingState}
+        pendingEdits={pendingCount > 0}
+        refreshDisabled={refreshDisabled}
+        restoringView={refreshRestoring}
+        rowOffset={tab.table && !tab.table.all ? tab.table.page * tab.table.pageSize : 0}
+        objectLayout={tab.table ? {
+          tools: toolsSlot,
+          editBar: editSlot,
+          pager: (
+            <TablePager
+              view={tab.table}
+              shown={tab.run?.results[0] ? (tab.run.results[0].total ?? tab.run.results[0].rows) : null}
+              busy={running || savingEdits || pageLoading}
+              onChange={changeView}
+              onCount={() => void countTable()}
+              onLast={() => void lastTablePage()}
+              onLoadAll={() => void loadAllTable()}
+              keyless={primaryKey !== null && primaryKey.length === 0}
+              pending={pendingCount}
+            />
+          ),
+          editability: editabilityStatus(editingState, t),
+          primaryKey: primaryKey ?? undefined,
+        } : undefined}
+        {...resultsCallbacks}
+      /></>}
+    </div>
+  );
   return (
     <div className="editor-tab">
       <span className="sr-only" role="status">{runStatusLine}</span>
       {variablesOpen && !tab.table && (
         <VariablesDialog tabId={tab.id} connection={tabConnection(tab)} connectionName={connection?.name ?? null} onClose={() => setVariablesOpen(false)} />
       )}
-      <div className="toolbar">
+      {!tab.table && <div className="toolbar">
         <select
           value={ownConnection ? connectionTag(ownConnection) : ""}
           onChange={(e) => void changeConnection(e.target.value)}
@@ -2013,47 +2116,13 @@ export function EditorTab({ tab }: { tab: Tab }) {
             {schemas.map((name) => <option key={name} value={name}>{name}</option>)}
           </select>
         )}
-        {lost ? (
-          <span className="status status-lost" role="alert" title={lost.transactionOpen ? `${lost.reason}
-${t("transaction.lostWithTransaction")}` : lost.reason}>
-            {lost.idleSeconds !== null ? t("status.idleClosed", { minutes: idleMinutes(lost.idleSeconds) }) : t("status.lost")}
-            {lost.transactionOpen && <span className="small">{t("transaction.lostWithTransaction")}</span>}
-            <button className="ghost small" disabled={workspaceChanging} onClick={() => void reconnect()}>
-              {t("reconnect")}
-            </button>
-          </span>
-        ) : (
-          <span className={`status status-${tabStatus}`}>
-            {t(`status.${tabStatus}`)}{version ? ` · ${version}` : ""}
-          </span>
-        )}
+        {statusNode}
         {kind && <TypeBadge type={kind} />}
         {!tab.table && tabStatus === "connected" && <TransactionControls tab={tab} running={running} onNotice={setNotice} />}
-        {sessionReadOnly(tab) && (
-          <button
-            type="button"
-            className="session-read-only"
-            aria-pressed="true"
-            title={t("session.readOnlyHint")}
-            disabled={running}
-            onClick={() => void setSessionReadOnly(false)}
-          >
-            {t("session.readOnlyChip")}
-          </button>
-        )}
-        {waitingRun.kind === "waiting" && (
-          <span className="small muted" role="status">
-            {t(waitingKey(waitingRun.waitFor))}{" "}
-            <button className="ghost small" onClick={() => setWaitingRun(NOT_WAITING)}>{t("runWait.dontRun")}</button>
-          </span>
-        )}
-        {notice && (
-          <span className={`small format-error ${notice.error ? "error" : "muted"}`} role={notice.error ? "alert" : "status"}>
-            {notice.text}
-          </span>
-        )}
+        {sessionChip}
+        {waitingNode}
         <div className="spacer" />
-      </div>
+      </div>}
       {tab.setupSkipped && tab.setupSkipped.length > 0 && (
         <div className="banner restore-notes setup-skipped" role="status" aria-label={t("setupSkipped.title")}>
           <div>
@@ -2098,24 +2167,41 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
           <button className="ghost small" onClick={() => updateTab(tab.id, { restoreNotes: undefined })}>{t("restore.dismiss")}</button>
         </div>
       )}
-      <div className={tab.table ? "editor-body" : "editor-body editor-panels"} ref={body}>
+      <div className={tab.table ? "editor-body object-panels" : "editor-body editor-panels"} ref={body}>
         {tab.table && (
-          <TableDataBar
-            view={tab.table}
-            database={tab.database ?? null}
-            shown={tab.run?.results[0] ? (tab.run.results[0].total ?? tab.run.results[0].rows) : null}
-            busy={running || savingEdits || pageLoading}
-            onChange={changeView}
-            onCount={() => void countTable()}
-            onLast={() => void lastTablePage()}
-            onLoadAll={() => void loadAllTable()}
-            keyless={primaryKey !== null && primaryKey.length === 0}
-            pending={pendingCount}
-            connection={ownConnection}
-            session={tab.id}
-            columns={tableColumns}
-            loaded={!!tab.run && !running && !tab.run.error && tab.run.results.length > 0}
-          />
+          // A table data tab is one raised panel (ADR-100): the object bar, the filter bar, the
+          // row edit bar (only when the core says the rows can be edited), the grid and the
+          // status line, as rows divided by a line.
+          <div className="object-panel">
+            <div className="object-bar">
+              <span className="object-source" title={connection ? connectionTooltip(connection) : undefined}>
+                <EngineIcon engine={connection?.engine ?? null} />
+                <span className="object-connection">{connection ? shownName(connection) : t("table.object.noConnection")}</span>
+              </span>
+              {kind && <TypeBadge type={kind} />}
+              <span className="object-name" title={`${tab.table.schema}.${tab.table.name}`}>
+                {tab.table.schema && <span className="object-schema">{tab.table.schema}</span>}
+                <span className="object-table">{tab.table.name}</span>
+              </span>
+              {statusNode}
+              {sessionChip}
+              {waitingNode}
+              <div className="object-tools" role="toolbar" aria-label={t("table.object.tools")} ref={setToolsSlot} />
+            </div>
+            <TableDataBar
+              view={tab.table}
+              database={tab.database ?? null}
+              busy={running || savingEdits || pageLoading}
+              onChange={changeView}
+              pending={pendingCount}
+              connection={ownConnection}
+              session={tab.id}
+              columns={tableColumns}
+              loaded={!!tab.run && !running && !tab.run.error && tab.run.results.length > 0}
+            />
+            <div className="object-edit-row" ref={setEditSlot} />
+            {resultsArea}
+          </div>
         )}
         {!tab.table && (
         <>
@@ -2210,42 +2296,7 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
         />
         </>
         )}
-        {resultsWindow ? (
-          // The results are in their own window (SDB-30): the run's status stays here, with the
-          // way to that window and back.
-          <div className="results-detached" role="status">
-            <Icon name="detach" />
-            <span className="results-detached-text">{running ? runStatusLine : t("detach.shownElsewhere")}</span>
-            <button onClick={() => void detach()}>{t("detach.show")}</button>
-            <button onClick={() => void reattachResults(tab.id).catch((e: unknown) => setNotice({ text: t("detach.failed", { reason: message(e) }), error: true }))}>{t("detach.reattach")}</button>
-          </div>
-        ) : (
-        <div style={{ flex: tab.table || maximized ? "1 1 0" : `${1 - editorShare} 1 0` }} className="results-pane">
-          {planOpen && plan ? <PlanViewer key={plan.id} summary={plan} controls={planControls} onBack={() => { setPlan(null); setPlanOpen(false); }} /> : <>{planOpen && planControls}<Results
-            maximize={tab.table ? undefined : { maximized, onToggle: () => toggleResultsMaximized(tab.id) }}
-            onDetach={tab.table ? undefined : () => void detach()}
-            run={tab.run}
-            running={running}
-            connectFailed={mirror.connectFailed}
-            runStatus={runStatusLine}
-            cancelRequested={cancelRequested}
-            session={tab.id}
-            connection={ownConnection}
-            table={tab.table ? { schema: tab.table.schema, name: tab.table.name, filter: tab.table.filter, orderBy: tab.table.orderBy } : null}
-            serverSort={tab.table ? { sort: tab.table.sort ?? NO_TABLE_SORT, onSort: (sort) => void sortTable(sort) } : undefined}
-            tableData={tab.table ? { schema: tab.table.schema, name: tab.table.name, filter: tab.table.filter, onFilter: (filter) => changeView({ filter, page: 0, all: undefined, total: undefined }), connection: ownConnection } : undefined}
-            keyTable={keyTable}
-            editing={editing}
-            columnComments={tab.table ? columnComments : undefined}
-            editingState={editingState}
-            pendingEdits={pendingCount > 0}
-            refreshDisabled={refreshDisabled}
-            restoringView={refreshRestoring}
-            rowOffset={tab.table && !tab.table.all ? tab.table.page * tab.table.pageSize : 0}
-            {...resultsCallbacks}
-          /></>}
-        </div>
-        )}
+        {!tab.table && resultsArea}
       </div>
     </div>
   );
@@ -2314,7 +2365,18 @@ export function Results({
   onCancelLoad,
   maximize,
   onDetach,
+  objectLayout,
 }: {
+  /** A table data tab (ADR-100): no result tabs; the result's toolbar goes into the object
+   *  bar (`tools`), the row edit bar into its row of the panel (`editBar`), and the status line
+   *  holds the pages and how the rows can be edited. The targets are `null` until mounted. */
+  objectLayout?: {
+    tools: HTMLElement | null;
+    editBar: HTMLElement | null;
+    pager: ReactNode;
+    editability: { text: string; readOnly: boolean } | null;
+    primaryKey?: string[];
+  };
   /** The button that hides the SQL editor (SQL tabs only). */
   maximize?: { maximized: boolean; onToggle(): void };
   /** Shows the results in a window of their own (SDB-30; SQL tabs only, not in that window). */
@@ -2396,6 +2458,93 @@ export function Results({
   const canRefresh = !!active && (!!table || !!active.refreshable);
   const showMessages = active === null;
   const error = run.error ? translatedError(run.error, t, numbers) : null;
+  // The result's toolbar: in the results' header, or in a table data tab's object bar (ADR-100).
+  const resultTools = active && <div className="result-tools">
+    {canRefresh && <span ref={setRefreshSlot} />}
+    {!restoringView && <ResultFilter
+      key={`filter-${active.id}-${active.refreshScrollRow === undefined ? 0 : 1}`}
+      result={active}
+      scope={serverSort ? "page" : active.paging?.hasMore ? "loaded" : undefined}
+      errorId={`result-filter-error-${active.id}`}
+      onError={(message) => setFilterError(message ? { result: active.id, message } : null)}
+      onFiltered={(filter, rows, total) => onFiltered(active.id, filter, rows, total)}
+      onPending={(pending) => setFilteringResult(pending ? active.id : null)}
+      locked={restoringView || !!active.paging?.loading || (editing !== undefined && (editing.inserts.length > 0 || editing.deleted.length > 0 || Object.keys(editing.cells).length > 0))}
+    />}
+    <ExportButton
+      key={`export-${active.id}`}
+      result={active}
+      session={session}
+      connection={connection}
+      sql={table ? null : (active.sql ?? null)}
+      table={table}
+      hidden={hiddenColumns[active.id] ?? []}
+    />
+    <button
+      type="button"
+      className={`ghost result-chart-toggle${chartShown[active.id] ? " active" : ""}`}
+      aria-pressed={!!chartShown[active.id]}
+      aria-label={t(chartShown[active.id] ? "chart.hide" : "chart.show")}
+      title={t(chartShown[active.id] ? "chart.hide" : "chart.show")}
+      onClick={() => {
+        if (!(active.id in charts)) setCharts((current) => ({ ...current, [active.id]: defaultChart(active.columns) }));
+        setChartShown((current) => ({ ...current, [active.id]: !current[active.id] }));
+      }}
+    >
+      <Icon name="chart" />
+    </button>
+    <button
+      type="button"
+      className={`ghost result-transpose-toggle${transposed[active.id] ? " active" : ""}`}
+      aria-pressed={!!transposed[active.id]}
+      aria-label={t(transposed[active.id] ? "transpose.hide" : "transpose.show")}
+      title={t(transposed[active.id] ? "transpose.hide" : "transpose.show")}
+      disabled={!transposed[active.id] && active.rows === 0}
+      onClick={() => setTransposed((current) => {
+        const { [active.id]: shown, ...rest } = current;
+        if (shown) return rest;
+        // The selected rows, or the current one: the first row without a selection.
+        const rows = selectedRows.current[active.id] ?? [];
+        return { ...current, [active.id]: rows.length > 0 ? rows : [0] };
+      })}
+    >
+      <Icon name="transpose" />
+    </button>
+  </div>;
+  const statusLine = (
+    <div className="statusline">
+      {!running && (
+        <span>
+          {(() => {
+            if (!active) return "";
+            const filtered = !!(active.filter || active.columnFilters?.length);
+            // A result cut short says so, and why, in words (SDB-367).
+            const partial = partialText(active.end, active.total ?? active.rows, t, numbers);
+            const rows = filtered
+              ? t("results.rowsFiltered", { count: active.rows, formattedCount: numbers.format(active.rows), total: numbers.format(active.total ?? active.rows) })
+              : t("results.rows", { count: active.rows, formattedCount: numbers.format(active.rows) });
+            return (
+              <>
+                {partial && !filtered ? "" : `${rows}${ended(active) ? "" : t("results.loading")} · `}
+                {partial && (
+                  <>
+                    <span className="status-partial" title={t("results.partial.hint")}>{partial}</span>
+                    {" · "}
+                  </>
+                )}
+              </>
+            );
+          })()}
+          {(() => {
+            const short = summaryShort(run.summary);
+            return short ? `${translated(short, t, numbers)} · ` : "";
+          })()}
+          {run.elapsedMs != null ? t("results.duration", { duration: numbers.format(Math.round(run.elapsedMs)) }) : ""}
+        </span>
+      )}
+      {error && !showMessages && <span className="status-error">{t("results.error", { message: error.split("\n")[0] })}</span>}
+    </div>
+  );
   return (
     <div className="results" onKeyDown={(event) => {
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
@@ -2405,7 +2554,7 @@ export function Results({
         if (!target?.closest('[role="dialog"]') && active && filteringResult !== active.id && editing && !editing.busy) editing.onApply();
       }
     }}>
-      <div className="result-tabs">
+      {objectLayout ? objectLayout.tools && resultTools && createPortal(resultTools, objectLayout.tools) : <div className="result-tabs">
         <ResultTabList
           results={run.results}
           activeResult={run.activeResult}
@@ -2424,58 +2573,7 @@ export function Results({
           ].filter((part) => part !== "").join(" · ");
           return meta ? <span className="result-run-meta" title={meta}>{meta}</span> : null;
         })()}
-        {active && <div className="result-tools">
-          {canRefresh && <span ref={setRefreshSlot} />}
-          {!restoringView && <ResultFilter
-            key={`filter-${active.id}-${active.refreshScrollRow === undefined ? 0 : 1}`}
-            result={active}
-            scope={serverSort ? "page" : active.paging?.hasMore ? "loaded" : undefined}
-            errorId={`result-filter-error-${active.id}`}
-            onError={(message) => setFilterError(message ? { result: active.id, message } : null)}
-            onFiltered={(filter, rows, total) => onFiltered(active.id, filter, rows, total)}
-            onPending={(pending) => setFilteringResult(pending ? active.id : null)}
-            locked={restoringView || !!active.paging?.loading || (editing !== undefined && (editing.inserts.length > 0 || editing.deleted.length > 0 || Object.keys(editing.cells).length > 0))}
-          />}
-          <ExportButton
-            key={`export-${active.id}`}
-            result={active}
-            session={session}
-            connection={connection}
-            sql={table ? null : (active.sql ?? null)}
-            table={table}
-            hidden={hiddenColumns[active.id] ?? []}
-          />
-          <button
-            type="button"
-            className={`ghost result-chart-toggle${chartShown[active.id] ? " active" : ""}`}
-            aria-pressed={!!chartShown[active.id]}
-            aria-label={t(chartShown[active.id] ? "chart.hide" : "chart.show")}
-            title={t(chartShown[active.id] ? "chart.hide" : "chart.show")}
-            onClick={() => {
-              if (!(active.id in charts)) setCharts((current) => ({ ...current, [active.id]: defaultChart(active.columns) }));
-              setChartShown((current) => ({ ...current, [active.id]: !current[active.id] }));
-            }}
-          >
-            <Icon name="chart" />
-          </button>
-          <button
-            type="button"
-            className={`ghost result-transpose-toggle${transposed[active.id] ? " active" : ""}`}
-            aria-pressed={!!transposed[active.id]}
-            aria-label={t(transposed[active.id] ? "transpose.hide" : "transpose.show")}
-            title={t(transposed[active.id] ? "transpose.hide" : "transpose.show")}
-            disabled={!transposed[active.id] && active.rows === 0}
-            onClick={() => setTransposed((current) => {
-              const { [active.id]: shown, ...rest } = current;
-              if (shown) return rest;
-              // The selected rows, or the current one: the first row without a selection.
-              const rows = selectedRows.current[active.id] ?? [];
-              return { ...current, [active.id]: rows.length > 0 ? rows : [0] };
-            })}
-          >
-            <Icon name="transpose" />
-          </button>
-        </div>}
+        {!objectLayout && resultTools}
         {onDetach && (
           <button
             className="ghost results-maximize results-detach"
@@ -2487,7 +2585,7 @@ export function Results({
           </button>
         )}
         {maximizeButton}
-      </div>
+      </div>}
       {running && <ResultRunProgress key={run.startedAt} startedAt={run.startedAt} status={runStatus} cancelRequested={cancelRequested} onCancel={onCancelRun} />}
       {active && filterError?.result === active.id && <div id={`result-filter-error-${active.id}`} className="result-filter-error" role="alert">{filterError.message}</div>}
       <div className="result-body">
@@ -2511,7 +2609,7 @@ export function Results({
           />
         )}
         {active ? (
-          <div className="result-view" hidden={!!chartShown[active.id] || !!transposed[active.id]}>
+          <div className="result-view" data-result={active.id} hidden={!!chartShown[active.id] || !!transposed[active.id]}>
           <ResultGrid
             result={active}
             onChart={(columns) => {
@@ -2550,6 +2648,8 @@ export function Results({
             onSelectedRows={(rows) => { selectedRows.current[active.id] = rows; }}
             onTranspose={(rows) => setTransposed((current) => ({ ...current, [active.id]: rows }))}
             onRunAgain={!running && (active.paging?.sql ?? active.sql) ? () => onRunAgain(active.id) : undefined}
+            editBarTarget={objectLayout ? objectLayout.editBar : undefined}
+            primaryKey={objectLayout?.primaryKey}
           />
           </div>
         ) : (
@@ -2564,38 +2664,18 @@ export function Results({
           </div>
         )}
       </div>
-      <div className="statusline">
-        {!running && (
-          <span>
-            {(() => {
-              if (!active) return "";
-              const filtered = !!(active.filter || active.columnFilters?.length);
-              // A result cut short says so, and why, in words (SDB-367).
-              const partial = partialText(active.end, active.total ?? active.rows, t, numbers);
-              const rows = filtered
-                ? t("results.rowsFiltered", { count: active.rows, formattedCount: numbers.format(active.rows), total: numbers.format(active.total ?? active.rows) })
-                : t("results.rows", { count: active.rows, formattedCount: numbers.format(active.rows) });
-              return (
-                <>
-                  {partial && !filtered ? "" : `${rows}${ended(active) ? "" : t("results.loading")} · `}
-                  {partial && (
-                    <>
-                      <span className="status-partial" title={t("results.partial.hint")}>{partial}</span>
-                      {" · "}
-                    </>
-                  )}
-                </>
-              );
-            })()}
-            {(() => {
-              const short = summaryShort(run.summary);
-              return short ? `${translated(short, t, numbers)} · ` : "";
-            })()}
-            {run.elapsedMs != null ? t("results.duration", { duration: numbers.format(Math.round(run.elapsedMs)) }) : ""}
-          </span>
-        )}
-        {error && !showMessages && <span className="status-error">{t("results.error", { message: error.split("\n")[0] })}</span>}
-      </div>
+      {objectLayout ? (
+        // A table data tab's status line (ADR-100): its pages at the left; at the right how its
+        // rows can be edited, then the rows and the time.
+        <div className="object-status">
+          {objectLayout.pager}
+          <div className="spacer" />
+          {objectLayout.editability && (
+            <span className={`table-editability${objectLayout.editability.readOnly ? " result-read-only" : ""}`} role="status" title={objectLayout.editability.text}>{objectLayout.editability.text}</span>
+          )}
+          {statusLine}
+        </div>
+      ) : statusLine}
     </div>
   );
 }

@@ -177,7 +177,7 @@ export function TableFilterBox(props: {
     <>
       {/* Not a <label>: the list of suggestions sits inside, and the box is named by aria-label. */}
       <div className="table-clause table-filter-box">
-        <span className="mono" aria-hidden="true">WHERE</span>
+        <span className="table-clause-label" aria-hidden="true">WHERE</span>
         <input
           ref={input}
           value={value}

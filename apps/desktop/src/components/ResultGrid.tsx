@@ -154,7 +154,8 @@ const NUMERIC = new Set(["int", "float", "decimal"]);
 const BOOL_TRUE = new Set(["t", "true", "1"]);
 const BOOL_FALSE = new Set(["f", "false", "0"]);
 const CHECK = 12;
-/** The link drawn at the right of a foreign key cell: a click on it opens the referenced row. */
+/** The link drawn at the right of a foreign key cell (a click on it opens the referenced row),
+ *  and the key or link before a key column's name in the header (ADR-100). */
 const KEY_ICON = 12;
 const KEY_GAP = 4;
 /** The grid's own key for following a foreign key (Ctrl+click does it too). */
@@ -184,7 +185,22 @@ function drawPaths(ctx: CanvasRenderingContext2D, name: keyof typeof PATHS, x: n
 
 /** Lucide's arrow-up-right at `KEY_ICON` pixels, its top-left corner at (x, y). */
 function drawKeyIcon(ctx: CanvasRenderingContext2D, x: number, y: number, color: string) {
-  drawPaths(ctx, "arrowUpRight", x, y, KEY_ICON, color);
+  drawPaths(ctx, "link", x, y, KEY_ICON, color);
+}
+
+/** What a column's header marks before its name (ADR-100): part of the table's primary key, or
+ *  of one of its foreign keys. */
+type KeyMark = "primary" | "foreign" | null;
+
+function keyMarkIcon(mark: Exclude<KeyMark, null>): keyof typeof PATHS {
+  switch (mark) {
+    case "primary": return "key";
+    case "foreign": return "link";
+    default: {
+      const never: never = mark;
+      return never;
+    }
+  }
 }
 
 interface Cell {
@@ -369,6 +385,30 @@ function readOnlyStatus(state: GridEditingState, t: TFunction<"editor">): string
   }
 }
 
+/** How a table data tab's rows can be edited, for the right of its status line (ADR-100): the
+ *  core's answer in words and whether it is a read-only one, or null when the tab has no
+ *  session to ask. */
+export function editabilityStatus(state: GridEditingState, t: TFunction<"editor">): { text: string; readOnly: boolean } | null {
+  switch (state.kind) {
+    case "checking":
+      return { text: t("edit.checking"), readOnly: false };
+    case "available":
+      return { text: t("edit.editable"), readOnly: false };
+    case "disconnected":
+      return null;
+    case "readOnly":
+    case "unchecked":
+    case "detached": {
+      const text = readOnlyStatus(state, t);
+      return text === null ? null : { text, readOnly: true };
+    }
+    default: {
+      const never: never = state;
+      return never;
+    }
+  }
+}
+
 /** The core's reason, in words. */
 function readOnlyReason(reason: ReadOnlyReasonItem, t: TFunction<"editor">): string {
   switch (reason) {
@@ -438,6 +478,8 @@ export function ResultGrid({
   onSelectedRows,
   onRunAgain,
   onTranspose,
+  editBarTarget,
+  primaryKey,
 }: {
   result: ResultMeta;
   session: string;
@@ -497,6 +539,13 @@ export function ResultGrid({
   onTranspose?(rows: number[]): void;
   /** Runs the query of a result the core no longer keeps (SDB-367). */
   onRunAgain?(): void;
+  /** A table data tab (ADR-100): its row edit bar is a row of the tab's panel above the grid,
+   *  drawn here (`null` until that row is mounted). Its read-only reason is in the tab's status
+   *  line, not here. */
+  editBarTarget?: HTMLElement | null;
+  /** The table's primary key (a table data tab's, from the core's description): its columns'
+   *  headers show a key. */
+  primaryKey?: string[];
 }) {
   // The sort the headers show: the table data tab's, else the core's sort of the loaded rows,
   // else the one a paged query's pages were read with.
@@ -600,6 +649,18 @@ export function ResultGrid({
     }
     return byColumn;
   }, [keys, result.columns]);
+  /** The header's key marks (ADR-100): a primary key column's key, else a foreign key's link. */
+  const keyMarks = useMemo(() => {
+    const marks = new Map<number, Exclude<KeyMark, null>>();
+    for (const column of keyColumns.keys()) marks.set(column, "foreign");
+    for (const name of primaryKey ?? []) {
+      const exact = result.columns.findIndex((c) => c.name === name);
+      const loose = result.columns.flatMap((c, i) => (c.name.toLowerCase() === name.toLowerCase() ? [i] : []));
+      const at = exact >= 0 ? exact : loose.length === 1 ? (loose[0] ?? -1) : -1;
+      if (at >= 0) marks.set(at, "primary");
+    }
+    return marks;
+  }, [keyColumns, primaryKey, result.columns]);
   const viewerModes: ViewerMode[] = keyTable && keys.length > 0 ? ["cell", "row", "references", "calc", "group"] : ["cell", "row", "calc", "group"];
   const shownMode: ViewerMode = viewerModes.includes(viewerMode) ? viewerMode : "cell";
   const referencesShown = viewer && shownMode === "references";
@@ -923,14 +984,14 @@ export function ResultGrid({
   }, [activeRow, activeColumn, activeEdits, activeDeleted, result.id, result.rows, result.columns, visibleCols, view, t, numbers, keyColumns, rowOffset, accessibleCellId]);
 
   // What `draw` needs, always up to date (draw is called outside the React cycle).
-  const live = useRef({ result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, sorting, editing, gridLook, frozenCol, findCache, findCurrent, keyColumns, rowOffset });
-  live.current = { result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, sorting, editing, gridLook, frozenCol, findCache, findCurrent, keyColumns, rowOffset };
+  const live = useRef({ result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, sorting, editing, gridLook, frozenCol, findCache, findCurrent, keyColumns, keyMarks, rowOffset });
+  live.current = { result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, sorting, editing, gridLook, frozenCol, findCache, findCurrent, keyColumns, keyMarks, rowOffset };
 
   function draw() {
     const canvas = canvasRef.current;
     const scroller = scrollerRef.current;
     if (!canvas || !scroller) return;
-    const { result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, editing, gridLook, frozenCol, findCache, findCurrent, keyColumns, rowOffset } = live.current;
+    const { result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, editing, gridLook, frozenCol, findCache, findCurrent, keyColumns, keyMarks, rowOffset } = live.current;
     const deletedRows = new Set(editing?.deleted ?? []);
     const range = selection ? bounds(selection) : null;
     const sparseRows = selection?.rows ? new Set(selection.rows) : null;
@@ -1162,7 +1223,14 @@ export function ResultGrid({
         comment ?? "",
       ].filter((part) => part !== "").join(" · ");
       const nameY = typeLine ? 13 : HEADER_H / 2;
-      ctx.fillText(fit(ctx, meta.name, w - PAD * 2 - markW), x + PAD, nameY);
+      // A key column's key or link before its name (ADR-100), in the muted color.
+      const keyMark = keyMarks.get(col) ?? null;
+      const keyW = keyMark ? KEY_ICON + KEY_GAP : 0;
+      if (keyMark) {
+        drawPaths(ctx, keyMarkIcon(keyMark), x + PAD, nameY - KEY_ICON / 2, KEY_ICON, c.muted);
+        ctx.fillStyle = c.text;
+      }
+      ctx.fillText(fit(ctx, meta.name, w - PAD * 2 - markW - keyW), x + PAD + keyW, nameY);
       if (sorted) {
         const right = x + w - PAD;
         if (position) {
@@ -1718,7 +1786,7 @@ export function ResultGrid({
     const theme = currentGridTheme();
     if (!ctx || !meta) return widths[col] ?? MIN_RESIZE;
     ctx.font = theme.headerFont;
-    let widest = ctx.measureText(meta.name).width + 14;
+    let widest = ctx.measureText(meta.name).width + 14 + (keyMarks.has(col) ? KEY_ICON + KEY_GAP : 0);
     ctx.font = theme.typeFont;
     widest = Math.max(widest, ctx.measureText(meta.nativeType).width);
     ctx.font = dataFont(theme);
@@ -2255,6 +2323,46 @@ export function ResultGrid({
   const editActionsDisabled = !editing || editing.busy || sorting;
   const hasPendingEdits = !!editing && (editing.inserts.length > 0 || editing.deleted.length > 0 || Object.keys(editing.cells).length > 0);
   const updatedRows = editing?.updatedRows ?? 0;
+  /** A table data tab's row edit bar is a row of its panel (ADR-100), drawn into `editBarTarget`. */
+  const objectEditBar = editBarTarget !== undefined;
+  /** Rows with a pending change: new, deleted or updated. */
+  const pendingChanges = (editing?.inserts.length ?? 0) + (editing?.deleted.length ?? 0) + updatedRows;
+  const editCounts = t("edit.counts", { inserted: editing?.inserts.length ?? 0, deleted: editing?.deleted.length ?? 0, updated: updatedRows });
+  const pendingRows = editing && editing.inserts.length > 0 && <div className="pending-rows" aria-label={t("edit.newRows")}>
+    {editing.inserts.map((values, index) => <div className="pending-row" key={index}>
+      <Icon name="plus" className="pending-row-mark" />
+      <button className="ghost small pending-row-values" title={t("edit.editNewRow")} disabled={editing.busy || sorting} onClick={() => setInserting({ values, index })}>{values.length ? values.map(({ column, value }) => `${result.columns[column]?.name ?? column}: ${value === null ? "NULL" : value}`).join(" · ") : t("edit.defaultRow")}</button>
+      <button className="ghost small" aria-label={t("edit.removeNewRow", { number: index + 1 })} title={t("edit.removeNewRow", { number: index + 1 })} disabled={editing.busy || sorting} onClick={() => editing.onRemoveInsert(index)}><Icon name="x" /></button>
+    </div>)}
+  </div>;
+  const rowActions = (
+    <div className="result-row-actions" role="group" aria-label={t("edit.toolbar")}>
+      <button type="button" className="ghost" title={t("edit.shortcutAdd", { shortcut: keyText("addRow") })} aria-label={t("edit.addRow")} disabled={editActionsDisabled || !ended(result)} onClick={() => setInserting({ values: [] })}><Icon name="addRow" /><span>{t("edit.addRow")}</span></button>
+      <button type="button" className="ghost" title={t("edit.shortcutDuplicate", { shortcut: keyText("duplicateRow") })} aria-label={t("edit.duplicateRow")} disabled={editActionsDisabled || !selection || editing?.deleted.includes(selection.focus.row)} onClick={() => void duplicateRow()}><Icon name="duplicateRow" /><span>{t("edit.duplicateAction")}</span></button>
+      <button type="button" className="ghost" title={t("edit.shortcutDelete", { shortcut: keyText("deleteSelectedRows") })} aria-label={t("edit.deleteSelected")} disabled={editActionsDisabled || !selection} onClick={() => editing?.onDelete(selectedRows())}><Icon name="delete" /><span>{t("edit.deleteAction")}</span></button>
+      <button type="button" className="ghost" title={`${t("edit.revertSelected")} (${REVERT_SHORTCUT})`} aria-label={t("edit.revertSelected")} disabled={editActionsDisabled || !selection} onClick={() => editing?.onRevert(selectedRows())}><Icon name="revert" /><span>{t("edit.revertAction")}</span></button>
+    </div>
+  );
+  const undoButton = <button type="button" className="ghost" title={withShortcut(t("edit.undo"), commandShortcut("edits.undo"))} aria-label={t("edit.undo")} disabled={editActionsDisabled || !editing?.canUndo} onClick={() => { scrollerRef.current?.focus(); editing?.onUndo(); }}><Icon name="undo" /></button>;
+  const redoButton = <button type="button" className="ghost" title={withShortcut(t("edit.redo"), commandShortcut("edits.redo"))} aria-label={t("edit.redo")} disabled={editActionsDisabled || !editing?.canRedo} onClick={() => { scrollerRef.current?.focus(); editing?.onRedo(); }}><Icon name="redo" /></button>;
+  const saveButton = (look: "primary" | "") => <button type="button" className={look} title={t("edit.shortcutSave", { shortcut: keyText("saveEdits") })} aria-label={t("edit.saveChanges")} disabled={editActionsDisabled || !hasPendingEdits} onClick={() => { scrollerRef.current?.focus(); editing?.onApply(); }}><Icon name="save" /><span>{t("edit.saveChanges")}</span></button>;
+  const discardButton = <button type="button" className="ghost" title={t("edit.shortcutDiscard", { shortcut: keyText("discardEdits") })} aria-label={t("edit.discard")} disabled={editActionsDisabled || !hasPendingEdits} onClick={editing?.onDiscard}><Icon name="discard" /><span>{t("edit.discard")}</span></button>;
+  // A query result's bar keeps its order (ADR-099): undo, redo, save and discard together.
+  const commitActions = (
+    <div className="result-commit-actions" role="group" aria-label={t("edit.pendingActions")}>
+      {undoButton}
+      {redoButton}
+      {saveButton(hasPendingEdits ? "primary" : "")}
+      {discardButton}
+    </div>
+  );
+  const editCount = (
+    <span className={`small result-edit-count${hasPendingEdits ? " has-pending" : " muted"}`} role="status">
+      {hasPendingEdits && editing
+        ? editCounts
+        : t(editingState?.kind === "checking" ? "edit.checking" : "edit.noPending")}
+    </span>
+  );
 
   function onGridScroll() {
     const scroller = scrollerRef.current;
@@ -3083,35 +3191,15 @@ export function ResultGrid({
       )}
       <span className="grid-selection">{selectionText}</span>
     </div>
-    {(showRowActions || readOnlyText !== null || paging) && (
+    {(objectEditBar ? !!paging : (showRowActions || readOnlyText !== null || !!paging)) && (
       <div className="result-editing">
-        {editing && editing.inserts.length > 0 && <div className="pending-rows" aria-label={t("edit.newRows")}>
-          {editing.inserts.map((values, index) => <div className="pending-row" key={index}>
-            <Icon name="plus" className="pending-row-mark" />
-            <button className="ghost small pending-row-values" title={t("edit.editNewRow")} disabled={editing.busy || sorting} onClick={() => setInserting({ values, index })}>{values.length ? values.map(({ column, value }) => `${result.columns[column]?.name ?? column}: ${value === null ? "NULL" : value}`).join(" · ") : t("edit.defaultRow")}</button>
-            <button className="ghost small" aria-label={t("edit.removeNewRow", { number: index + 1 })} title={t("edit.removeNewRow", { number: index + 1 })} disabled={editing.busy || sorting} onClick={() => editing.onRemoveInsert(index)}><Icon name="x" /></button>
-          </div>)}
-        </div>}
-        <div className="result-edit-toolbar" role="toolbar" aria-label={t(showRowActions || readOnlyText !== null ? "edit.toolbar" : "queryPaging.label")}>
-          {readOnlyText !== null && <span className="small muted result-read-only" role="status" title={readOnlyText}>{readOnlyText}</span>}
-          {showRowActions && <>
-            <div className="result-row-actions" role="group" aria-label={t("edit.toolbar")}>
-              <button type="button" className="ghost" title={t("edit.shortcutAdd", { shortcut: keyText("addRow") })} aria-label={t("edit.addRow")} disabled={editActionsDisabled || !ended(result)} onClick={() => setInserting({ values: [] })}><Icon name="addRow" /><span>{t("edit.addRow")}</span></button>
-              <button type="button" className="ghost" title={t("edit.shortcutDuplicate", { shortcut: keyText("duplicateRow") })} aria-label={t("edit.duplicateRow")} disabled={editActionsDisabled || !selection || editing?.deleted.includes(selection.focus.row)} onClick={() => void duplicateRow()}><Icon name="duplicateRow" /><span>{t("edit.duplicateAction")}</span></button>
-              <button type="button" className="ghost" title={t("edit.shortcutDelete", { shortcut: keyText("deleteSelectedRows") })} aria-label={t("edit.deleteSelected")} disabled={editActionsDisabled || !selection} onClick={() => editing?.onDelete(selectedRows())}><Icon name="delete" /><span>{t("edit.deleteAction")}</span></button>
-              <button type="button" className="ghost" title={`${t("edit.revertSelected")} (${REVERT_SHORTCUT})`} aria-label={t("edit.revertSelected")} disabled={editActionsDisabled || !selection} onClick={() => editing?.onRevert(selectedRows())}><Icon name="revert" /><span>{t("edit.revertAction")}</span></button>
-            </div>
-            <div className="result-commit-actions" role="group" aria-label={t("edit.pendingActions")}>
-              <button type="button" className="ghost" title={withShortcut(t("edit.undo"), commandShortcut("edits.undo"))} aria-label={t("edit.undo")} disabled={editActionsDisabled || !editing?.canUndo} onClick={() => { scrollerRef.current?.focus(); editing?.onUndo(); }}><Icon name="undo" /></button>
-              <button type="button" className="ghost" title={withShortcut(t("edit.redo"), commandShortcut("edits.redo"))} aria-label={t("edit.redo")} disabled={editActionsDisabled || !editing?.canRedo} onClick={() => { scrollerRef.current?.focus(); editing?.onRedo(); }}><Icon name="redo" /></button>
-              <button type="button" className={hasPendingEdits ? "primary" : ""} title={t("edit.shortcutSave", { shortcut: keyText("saveEdits") })} aria-label={t("edit.saveChanges")} disabled={editActionsDisabled || !hasPendingEdits} onClick={() => { scrollerRef.current?.focus(); editing?.onApply(); }}><Icon name="save" /><span>{t("edit.saveChanges")}</span></button>
-              <button type="button" className="ghost" title={t("edit.shortcutDiscard", { shortcut: keyText("discardEdits") })} aria-label={t("edit.discard")} disabled={editActionsDisabled || !hasPendingEdits} onClick={editing?.onDiscard}><Icon name="discard" /><span>{t("edit.discard")}</span></button>
-            </div>
-            <span className={`small result-edit-count${hasPendingEdits ? " has-pending" : " muted"}`} role="status">
-              {hasPendingEdits && editing
-                ? t("edit.counts", { inserted: editing.inserts.length, deleted: editing.deleted.length, updated: updatedRows })
-                : t(editingState?.kind === "checking" ? "edit.checking" : "edit.noPending")}
-            </span>
+        {!objectEditBar && pendingRows}
+        <div className="result-edit-toolbar" role="toolbar" aria-label={t(!objectEditBar && (showRowActions || readOnlyText !== null) ? "edit.toolbar" : "queryPaging.label")}>
+          {!objectEditBar && readOnlyText !== null && <span className="small muted result-read-only" role="status" title={readOnlyText}>{readOnlyText}</span>}
+          {!objectEditBar && showRowActions && <>
+            {rowActions}
+            {commitActions}
+            {editCount}
           </>}
           {paging && <>
             <div className="spacer" />
@@ -3153,9 +3241,30 @@ export function ResultGrid({
             </div>
           </>}
         </div>
-        {editing && inserting && <InsertRowDialog columns={result.columns} initial={inserting.values} onAdd={(values) => { if (inserting.index === undefined) editing.onInsert(values); else editing.onUpdateInsert(inserting.index, values); setInserting(null); }} onCancel={() => setInserting(null)} />}
       </div>
     )}
+    {objectEditBar && showRowActions && editBarTarget && createPortal(
+      <div className="result-editing">
+        {pendingRows}
+        <div className="result-edit-toolbar" role="toolbar" aria-label={t("edit.toolbar")}>
+          {rowActions}
+          <div className="result-history-actions">
+            {undoButton}
+            {redoButton}
+          </div>
+          <div className="spacer" />
+          <div className="result-commit-actions" role="group" aria-label={t("edit.pendingActions")}>
+            {hasPendingEdits && editing
+              ? <span className="pending-badge" role="status" title={editCounts}>{t("edit.pending", { count: pendingChanges, formattedCount: numbers.format(pendingChanges) })}</span>
+              : <span className="small muted result-edit-count" role="status">{t("edit.noPending")}</span>}
+            {discardButton}
+            {saveButton("primary")}
+          </div>
+        </div>
+      </div>,
+      editBarTarget,
+    )}
+    {editing && inserting && <InsertRowDialog columns={result.columns} initial={inserting.values} onAdd={(values) => { if (inserting.index === undefined) editing.onInsert(values); else editing.onUpdateInsert(inserting.index, values); setInserting(null); }} onCancel={() => setInserting(null)} />}
     </div>
     {viewer && <>
     <div

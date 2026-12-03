@@ -5343,9 +5343,57 @@ try {
   };
   await range.filter({ hasText: "rows 1–500" }).waitFor();
   await panel.getByText("This page only", { exact: true }).waitFor();
-  const beforeRefresh = await panel.locator(".result-tab-item.active").getAttribute("data-result");
+  // One raised panel below the tab strip (ADR-100): the object bar, the filter bar, the row edit
+  // bar (only on rows the core says can be edited), the grid and the status line, as rows of the
+  // panel in that order; the result's tools in the object bar, no result tabs.
+  {
+    const editability = panel.locator(".object-status .table-editability").filter({ hasText: /^(Editable|Read-only)/ });
+    await editability.waitFor();
+    const editable = (await editability.innerText()).startsWith("Editable");
+    if (editable) await panel.getByRole("button", { name: "Add row" }).and(panel.locator(":enabled")).waitFor();
+    const look = await panel.locator(".object-panel").evaluate((el) => {
+      const style = getComputedStyle(el);
+      const probe = document.createElement("span");
+      probe.style.borderColor = getComputedStyle(document.documentElement).getPropertyValue("--line-strong").trim();
+      document.body.append(probe);
+      const lineStrong = getComputedStyle(probe).borderTopColor;
+      probe.remove();
+      const top = (selector) => {
+        const found = el.querySelector(selector);
+        return found && found.getClientRects().length > 0 ? found.getBoundingClientRect().top : null;
+      };
+      return {
+        rows: [...el.children].map((child) => child.classList[0]),
+        shadow: style.boxShadow,
+        radius: style.borderTopLeftRadius,
+        border: style.borderTopColor,
+        lineStrong,
+        tops: [".object-bar", ".table-bar", ".object-edit-row", ".grid-scroller", ".object-status"].map(top),
+        tools: !!el.querySelector(".object-bar .result-tools .export-button"),
+        logo: !!el.querySelector(".object-bar .engine-icon"),
+        object: el.querySelector(".object-bar .object-table")?.textContent ?? "",
+        resultTabs: el.querySelectorAll(".result-tabs").length,
+      };
+    });
+    assert.deepEqual(look.rows, ["object-bar", "table-bar", "object-edit-row", "results-pane"], JSON.stringify(look));
+    assert.notEqual(look.shadow, "none", "the table data panel is raised");
+    assert.equal(look.radius, "8px", "--radius-panel");
+    assert.equal(look.border, look.lineStrong, "the raised panel's border is --line-strong");
+    assert.ok(look.tools && look.logo && look.object === "orders", JSON.stringify(look));
+    assert.equal(look.resultTabs, 0, "a table data tab has no result tabs");
+    const tops = look.tops.filter((top, i) => i !== 2 || editable);
+    assert.ok(tops.every((top) => top !== null), JSON.stringify(look.tops));
+    assert.deepEqual([...tops].sort((a, b) => a - b), tops, `the bars in order: ${JSON.stringify(look.tops)}`);
+    assert.equal(look.tops[2] === null, !editable, "the row edit bar only on editable rows");
+    await shot("sdb-581-table-data-light");
+    // Through Settings, as a user switches it (SDB-607), not only the page's attribute.
+    await setTheme("dark", "dark");
+    await shot("sdb-581-table-data-dark");
+    await setTheme("light", "light");
+  }
+  const beforeRefresh = await panel.locator(".result-view").getAttribute("data-result");
   await panel.locator(".result-tools").getByRole("button", { name: "Refresh", exact: true }).click();
-  await page.waitForFunction(([old]) => document.querySelector('.tab-panel:not([hidden]) .result-tab-item.active')?.getAttribute("data-result") !== old, [beforeRefresh]);
+  await page.waitForFunction(([old]) => document.querySelector('.tab-panel:not([hidden]) .result-view')?.getAttribute("data-result") !== old, [beforeRefresh]);
   await range.filter({ hasText: "rows 1–500" }).waitFor();
   // Export takes every row the WHERE keeps, in the ORDER BY, not only the page on screen.
   await panel.getByRole("textbox", { name: "WHERE" }).fill("id > 49000");
@@ -5421,7 +5469,7 @@ try {
   });
   await panel.getByRole("button", { name: "Count", exact: true }).click();
   await page.waitForFunction(() => window.__sdb141.pending.length === 1);
-  const firstPageResult = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
+  const firstPageResult = await panel.locator(".grid-scroller").elementHandle();
   await panel.getByRole("button", { name: "Next page" }).click();
   await range.filter({ hasText: "rows 501–1,000" }).waitFor();
   await page.waitForFunction((button) => !button.isConnected, firstPageResult);
@@ -5447,7 +5495,7 @@ try {
 
   step("table data: a page by its number, the last page, a row number and a row transposed (SDB-386)");
   {
-    const pages = panel.locator(".table-bar").getByRole("group", { name: "Pages" });
+    const pages = panel.locator(".object-status").getByRole("group", { name: "Pages" });
     const pageNumber = pages.getByRole("textbox", { name: "Page number" });
     await pageNumber.fill("7");
     await pageNumber.press("Enter");
@@ -8710,7 +8758,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await newRow.getByRole("textbox", { name: "id", exact: true }).fill("4");
     await newRow.getByRole("textbox", { name: "name", exact: true }).fill("four");
     await newRow.getByRole("button", { name: "Add", exact: true }).click();
-    await panel.getByText("Inserted: 2 · Deleted: 1 · Updated: 2").waitFor();
+    // The pending rows as one amber count (ADR-100), what each change is in its tooltip.
+    await panel.locator(".pending-badge", { hasText: /^5 pending changes$/ }).and(panel.locator('[title="Inserted: 2 · Deleted: 1 · Updated: 2"]')).waitFor();
     assert.ok(await panel.getByRole("button", { name: "Next page" }).isDisabled());
     await shot("07d-editing-pending");
     // The note that says what was applied is shown for a moment: wait for it from the start.
@@ -8774,7 +8823,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
       const now = await panel.locator(".grid-scroller").boundingBox();
       return [now.x + 52 + x + 20, now.y + 34 + 12 + row * 24];
     };
-    const counts = (updated) => panel.getByText(`Inserted: 0 · Deleted: 0 · Updated: ${updated}`);
+    const counts = (updated) => panel.locator(`.pending-badge[title="Inserted: 0 · Deleted: 0 · Updated: ${updated}"]`);
     // The four names: upper case from the cell menu's submenu.
     const selectDown = async (x) => {
       await page.mouse.click(...(await cell(0, x)));

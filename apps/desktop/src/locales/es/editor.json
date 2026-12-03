@@ -582,7 +582,12 @@
     "defaultHint": "La pestaña de esta tabla se abre con este filtro",
     "defaultRefused": "El filtro predeterminado guardado no se ha aplicado: {{reason}}",
     "dropRefused": "Quitarlo",
-    "memoryFailed": "No se pudo guardar el filtro: {{reason}}"
+    "memoryFailed": "No se pudo guardar el filtro: {{reason}}",
+    "object": {
+      "label": "{{schema}}.{{name}} en {{connection}}",
+      "noConnection": "Sin conexión",
+      "tools": "Herramientas de los datos de la tabla"
+    }
   },
   "queryPaging": {
     "label": "Páginas del resultado de la consulta",
@@ -640,13 +645,14 @@
       "tableChanged": "la tabla se eliminó o se reemplazó desde entonces: vuelve a ejecutar la consulta"
     },
     "checking": "Comprobando si se puede editar…",
+    "editable": "Editable: los cambios se guardan por la clave primaria",
     "addRow": "Añadir fila",
     "addRowTitle": "Fila nueva",
     "addRowHint": "Los campos vacíos toman el valor por defecto de la columna. No se escribe nada hasta Aplicar.",
     "defaultValue": "por defecto",
     "addRowConfirm": "Añadir",
-    "pending_one": "{{count}} cambio pendiente",
-    "pending_other": "{{count}} cambios pendientes",
+    "pending_one": "{{formattedCount}} cambio pendiente",
+    "pending_other": "{{formattedCount}} cambios pendientes",
     "apply": "Aplicar",
     "discard": "Descartar",
     "applied_one": "Aplicado {{count}} cambio",
