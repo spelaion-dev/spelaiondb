@@ -1,6 +1,7 @@
 # ADR-098: A user may turn off a connection type's data change and execution confirmations for themselves
 
-- **Status:** Accepted
+- **Status:** Accepted (implemented in SDB-563; extended by ADR-101: a third waiver,
+  `waive_smart_commit`, so point 4's "smart commit" no longer holds)
 - **Date:** 2026-12-02 (recommended option, under Pablo's standing yes for v0.20)
 - **Supersedes:** ADR-029, point 5, "Safeguards only add up", for `confirm_data_changes` and
   `confirm_execution` in the personal layer only
