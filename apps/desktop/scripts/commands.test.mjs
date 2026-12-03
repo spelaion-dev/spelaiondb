@@ -48,7 +48,7 @@ const MENUS = {
   tab: { file: "components/TabBar.tsx", fn: "TabMenu", pattern: /item\("([^"]+)"\)/g },
   file: { file: "components/FileMenu.tsx", fn: "FileMenu", pattern: /<CommandMenuItem id="([^"]+)"/g },
   activity: { file: "components/ActivityBar.tsx", fn: "ActivityBar", pattern: /<ActivityButton command="([^"]+)"/g },
-  welcome: { file: "App.tsx", fn: "App", pattern: /<WelcomeButton command="([^"]+)"/g },
+  welcome: { file: "components/WelcomeScreen.tsx", fn: "WelcomeScreen", pattern: /<WelcomeButton command="([^"]+)"/g },
   result: { file: "components/ResultTabs.tsx", fn: "ResultTabMenu", pattern: /item\("([^"]+)"\)/g },
 };
 

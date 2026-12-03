@@ -1594,29 +1594,47 @@ select {
   flex: 1;
   min-height: 0;
 }
+/* The welcome screen (ADR-100, point 3): a `--line` panel without shadow, 6px around it as the
+   query tab's panels, holding a centered column about 520px wide. At small heights the recent
+   list scrolls first, then the panel. */
+.welcome-screen {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-sm);
+  background: var(--bg);
+}
+.welcome-panel {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+}
 .welcome {
-  margin: auto;
+  display: flex;
+  flex-direction: column;
   width: min(520px, 100%);
-  padding: var(--space-3xl);
+  max-height: 100%;
+  min-height: 0;
+  margin: auto;
+  padding: var(--space-3xl) var(--space-2xl);
   color: var(--muted);
 }
 .welcome h1 {
-  margin: 0 0 var(--space-md);
+  margin: 0;
   color: var(--fg);
   font-size: var(--text-2xl);
   line-height: var(--leading-2xl);
   font-weight: 600;
 }
-.welcome p {
-  line-height: 1.5;
-}
-.welcome .welcome-eyebrow {
-  margin: 0 0 var(--space-md);
-  color: var(--muted);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+.welcome .welcome-sentence {
+  margin: var(--space-md) 0 0;
+  line-height: var(--leading-lg);
 }
 .welcome-actions {
   display: flex;
@@ -1625,10 +1643,86 @@ select {
   margin-top: var(--space-xl);
 }
 .welcome-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-md);
   min-height: var(--control-lg);
 }
-.welcome .welcome-shortcut {
-  margin: var(--space-lg) 0 0;
+/* The primary action's shortcut, inside the button, in the button's own text color. */
+.welcome-actions .welcome-button-keys {
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.welcome-recent {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin-top: var(--space-2xl);
+}
+.welcome-recent-title {
+  margin: 0 0 var(--space-sm);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.welcome-recent-list {
+  min-height: calc(var(--control-lg) * 2);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.welcome-recent-list li + li {
+  border-top: 1px solid var(--line);
+}
+.welcome-recent-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  width: 100%;
+  min-height: var(--control-lg);
+  padding: var(--space-xs) var(--space-lg);
+  border: 0;
+  border-radius: initial;
+  background: transparent;
+  color: var(--fg);
+  text-align: start;
+}
+.welcome-recent-row:hover {
+  background: var(--hover);
+}
+.welcome-recent-row:focus-visible {
+  outline-offset: -2px;
+}
+.welcome-recent-icon {
+  flex: none;
+  color: var(--muted);
+}
+.welcome-recent-name {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.welcome-recent-detail {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.welcome .welcome-keys {
+  margin: var(--space-xl) 0 0;
   font-size: var(--text-sm);
 }
 

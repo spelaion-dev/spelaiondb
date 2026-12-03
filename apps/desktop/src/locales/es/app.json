@@ -2,8 +2,11 @@
   "retryConnections": "Reintentar la carga de conexiones",
   "closeTab": "Cerrar {{name}}",
   "newQueryShortcut": "Nueva consulta ({{shortcut}})",
-  "welcomeEyebrow": "Espacio de trabajo de bases de datos",
   "welcome": "Selecciona una conexión a la izquierda o abre una consulta nueva.",
+  "welcomeScreen": {
+    "paletteKeys": "{{shortcut}} todos los comandos",
+    "openObjectKeys": "{{shortcut}} abrir un objeto por nombre"
+  },
   "newQuery": "Nueva consulta",
   "resizeSidebar": "Ajustar la anchura del panel de conexiones",
   "resizeSidebarHint": "Arrastra para ajustar el panel de conexiones. Doble clic para restablecer.",
@@ -101,7 +104,6 @@
       "data": "Datos de tabla"
     },
     "palette": "Mostrar todos los comandos",
-    "paletteHint": "{{shortcut}} muestra todos los comandos.",
     "openObject": "Abrir objeto por nombre…",
     "nextTab": "Pestaña siguiente",
     "previousTab": "Pestaña anterior",

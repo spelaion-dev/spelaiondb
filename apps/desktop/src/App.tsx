@@ -37,8 +37,7 @@ import { answerQuitRequest, answerWindowCloseRequest, explorerSessionClosed, new
 import { connectionTag, keyOf, listedConnection, type ConnectionKey } from "./connectionKey";
 import { explorerConnectionOf, windowConnection, windowContext } from "./windowContext";
 import { DEFAULT_SHARE, MAX_SHARE, MIN_SHARE, paneOf, resized, type Pane, type SplitLayout } from "./splitView";
-import { commandSpec, globalCommandFor, type CommandId } from "./commandRegistry";
-import { commandShortcut, commandTitle } from "./shortcuts";
+import { globalCommandFor } from "./commandRegistry";
 import { activeContext, isCommandId, runCommand } from "./commands";
 import { commands, events } from "./api";
 import { usePreferences } from "./preferences";
@@ -49,6 +48,7 @@ import { sessionLost } from "./tabState";
 import { topDialog, useModalFocus } from "./modalFocus";
 import { restoreTabs } from "./tabPersistence";
 import { ScreenBoundary } from "./components/ScreenBoundary";
+import { WelcomeScreen } from "./components/WelcomeScreen";
 import { openLaunchRequest } from "./launch";
 
 const EDITOR_MIN = 360;
@@ -308,18 +308,7 @@ export default function App() {
           >
             {layout.kind === "split" && <SplitResizer layout={layout} workspace={workspaceRef} />}
             {tabIds.length === 0 ? (
-              <div className="welcome">
-                <p className="welcome-eyebrow">{t("welcomeEyebrow")}</p>
-                <h1>SpelaionDB</h1>
-                <p>{t("welcome")}</p>
-                <div className="welcome-actions">
-                  <WelcomeButton command="tab.new" primary />
-                  <WelcomeButton command="connection.add" />
-                  <WelcomeButton command="file.open" />
-                </div>
-                <p className="welcome-shortcut">{t("newQueryShortcut", { shortcut: commandShortcut("tab.new") })}</p>
-                <p className="welcome-shortcut">{t("commands.paletteHint", { shortcut: commandShortcut("palette.show") })}</p>
-              </div>
+              <WelcomeScreen />
             ) : (
               // All mounted (the editor keeps its state); only the active one is visible, or the
               // two panes of a split (SDB-30).
@@ -456,17 +445,6 @@ const TabPanel = memo(function TabPanel({ id, active, pane }: { id: string; acti
     </div>
   );
 });
-
-/** A welcome screen action: a command of the registry, named as in the palette. */
-function WelcomeButton({ command, primary = false }: { command: CommandId; primary?: boolean }) {
-  const { t } = useTranslation();
-  const spec = commandSpec(command);
-  return (
-    <button className={primary ? "primary" : undefined} data-command={command} title={commandTitle(t(spec.label), command)} onClick={() => runCommand(command, activeContext("menu"))}>
-      {t(spec.label)}
-    </button>
-  );
-}
 
 /** A new version is out: installing waits for the user's click (ADR-021). */
 function UpdateNotice() {

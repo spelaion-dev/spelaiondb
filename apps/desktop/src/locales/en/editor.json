@@ -304,7 +304,7 @@
     "searchLabel": "Search query history",
     "privacyHelp": "SQL is saved locally. Turn off saving for a connection in its form (right-click → Edit… → Options) before running SQL with secrets. Previous entries are kept.",
     "noMatches": "No matching queries.",
-    "empty": "No queries saved yet.",
+    "empty": "No queries run yet. Every query you run is kept here.",
     "error": "Error",
     "ok": "Success",
     "duration": "{{duration}} ms",
