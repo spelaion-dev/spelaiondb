@@ -3271,6 +3271,125 @@ select {
   gap: 8px;
   margin-top: 6px;
 }
+/* A dialog's frame (DialogFrame.tsx, ADR-100 point 4): a header (the title, one muted sentence,
+   the close button at the top right), a body whose groups are divided by a line, never boxed,
+   and a footer bar on the quieter surface under a line, the secondary path at the left and
+   Cancel then the action at the right. The dialog's width stays its own class's. */
+.modal.dialog-frame {
+  position: relative;
+  padding: 0;
+  gap: 0;
+  max-height: calc(100vh - var(--space-3xl));
+}
+.dialog-header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-xl) var(--space-2xl) var(--space-md);
+}
+.dialog-header.has-close {
+  padding-inline-end: calc(var(--space-2xl) + var(--control-sm));
+}
+.modal .dialog-header h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  line-height: var(--leading-lg);
+  font-weight: 600;
+}
+.modal .dialog-description {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.dialog-close {
+  position: absolute;
+  top: var(--space-lg);
+  right: var(--space-lg);
+  display: grid;
+  place-items: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  padding: 0;
+  color: var(--muted);
+}
+.dialog-close:hover { color: var(--fg); }
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-md) var(--space-2xl) var(--space-xl);
+}
+/* Groups of fields: spacing inside, a 1px line between them. A fieldset keeps its meaning and
+   draws no box; its legend is the group's label. */
+.dialog-group {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.dialog-group + .dialog-group {
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-lg);
+}
+.dialog-group > legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.dialog-footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-lg) var(--space-2xl);
+  border-top: 1px solid var(--line);
+  border-end-start-radius: var(--radius-lg);
+  border-end-end-radius: var(--radius-lg);
+  background: var(--editor-bg);
+}
+.dialog-footer-secondary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  min-width: 0;
+}
+.dialog-footer > .modal-actions {
+  flex-wrap: wrap;
+  margin: 0 0 0 auto;
+}
+
+/* A choice among a few exclusive options (Segmented.tsx): the result tabs' segmented control
+   (ADR-099) as a radio group, the chosen option on --panel raised by --shadow-segment. */
+.segment-control {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-2xs);
+  padding: var(--space-2xs);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+.segment-control .segment {
+  min-height: var(--control-sm);
+  padding: 0 var(--space-lg);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.segment-control .segment:hover { color: var(--fg); }
+.segment-control .segment.active {
+  background: var(--panel);
+  box-shadow: var(--shadow-segment);
+  color: var(--fg);
+}
+.segment-control .segment:focus-visible { outline-offset: -2px; }
 .modal.release-notes-dialog {
   width: min(560px, 90vw);
   max-height: 85vh;
@@ -5259,26 +5378,22 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .mcp-session-filter { margin: 0 0 8px; }
 
 /* Export dialog (ExportDialog.tsx, ADR-034). */
+/* A short form on the dialog frame (ADR-100): 560px, its groups divided by lines. */
 .modal.export-dialog {
-  width: min(520px, 92vw);
-  display: grid;
-  gap: 8px;
+  width: min(560px, 92vw);
 }
-.export-dialog h2 {
-  margin-bottom: 4px;
+.export-dialog .dialog-body {
+  gap: var(--space-lg);
 }
-.export-dialog fieldset {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  margin: 0;
-  padding: 6px 10px 8px;
-  display: grid;
-  gap: 6px;
+/* The format: the common ones as a segmented control, the others in a select beside it. */
+.export-format {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-md);
 }
-.export-dialog legend {
-  font-size: var(--text-sm);
-  color: var(--muted);
-  padding: 0 4px;
+.export-format select {
+  min-width: 0;
 }
 .export-dialog .field {
   display: grid;

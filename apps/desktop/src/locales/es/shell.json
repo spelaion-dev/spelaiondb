@@ -289,6 +289,7 @@
   "password": "Contraseña",
   "rememberPassword": "Recordar en el llavero del sistema",
   "cancel": "Cancelar",
+  "dialogClose": "Cerrar el diálogo",
   "deleting": "Borrando…",
   "connect": "Conectar",
   "trustRepository": "¿Confiar en este repositorio?",

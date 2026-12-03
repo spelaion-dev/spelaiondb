@@ -19,6 +19,8 @@ import { startJob } from "../jobs";
 import { useJobPhase } from "../useDialogState";
 import { useSaveTask } from "./SaveTaskDialog";
 import type { TaskRequestItem } from "../bindings";
+import { DialogFooter, DialogFrame, DialogGroup } from "./DialogFrame";
+import { Segmented } from "./Segmented";
 
 /** What the dialog exports. */
 export type ExportRequest =
@@ -57,6 +59,16 @@ const FORMATS: { format: TextFormat; extension: string }[] = [
   { format: "parquet", extension: "parquet" },
   { format: "arrowIpc", extension: "arrow" },
 ];
+
+/** The formats offered as segments of the format's control (ADR-100: a choice among a few
+ *  exclusive options); the others are one more segment, "Other", with a select of them. */
+const COMMON_FORMATS = ["csv", "xlsx", "json", "sqlInsert"] as const satisfies readonly TextFormat[];
+type CommonFormat = (typeof COMMON_FORMATS)[number];
+type FormatChoice = CommonFormat | "other";
+const OTHER_FORMATS = FORMATS.map((f) => f.format).filter((f) => !isCommon(f));
+function isCommon(format: TextFormat): format is CommonFormat {
+  return (COMMON_FORMATS as readonly TextFormat[]).includes(format);
+}
 
 const DELIMITERS = [",", ";", "\t", "|"];
 /** Most rows an INSERT may hold: the core's `MAX_ROWS_PER_INSERT`, which checks it again. */
@@ -99,6 +111,12 @@ function ExportForm({ request }: { request: ExportRequest }) {
   );
   const [shownOnly, setShownOnly] = useState(true);
   const [format, setFormat] = useState<TextFormat>("csv");
+  // The last of the other formats chosen: what "Other" picks again.
+  const [otherFormat, setOtherFormat] = useState<TextFormat>(OTHER_FORMATS[0] ?? "tsv");
+  const chooseFormat = (next: TextFormat) => {
+    setFormat(next);
+    if (!isCommon(next)) setOtherFormat(next);
+  };
   const [delimiter, setDelimiter] = useState(",");
   const [otherDelimiter, setOtherDelimiter] = useState("");
   const [header, setHeader] = useState(true);
@@ -123,7 +141,7 @@ function ExportForm({ request }: { request: ExportRequest }) {
     void call(commands.exportDefaults())
       .then((d) => {
         if (!current) return;
-        setFormat(d.format);
+        chooseFormat(d.format);
         if (DELIMITERS.includes(d.delimiter)) setDelimiter(d.delimiter);
         else {
           setDelimiter("other");
@@ -395,234 +413,278 @@ function ExportForm({ request }: { request: ExportRequest }) {
 
   const tableName = phase.kind === "running" && phase.progress.table !== null && request.kind === "tables" ? request.tables[phase.progress.table]?.name : null;
 
-  return (
-    <div className="modal-backdrop">
-      <div className="modal export-dialog" role="dialog" aria-modal="true" aria-label={title}>
-        <h2>{title}</h2>
-        {phase.kind === "idle" && ready && (
-          <>
-            {request.kind === "result" && (
-              <fieldset className="export-scope">
-                <legend>{t("export.rows")}</legend>
-                <label className="check">
-                  <input type="radio" name="export-scope" checked={scope === "loaded"} disabled={!ended(request.result)} onChange={() => setScope("loaded")} />
-                  {t("export.loaded", { count: request.result.rows, formattedCount: numbers.format(request.result.rows) })}
-                </label>
-                {partial && (
-                  <p className="warning small" role="note">
-                    {t("results.partialExport", { partial })}
-                  </p>
-                )}
-                <label className="check">
-                  <input type="radio" name="export-scope" checked={scope === "all"} disabled={allRefused} onChange={() => setScope("all")} />
-                  {request.table ? t("export.allTable") : t("export.allQuery")}
-                </label>
-                {!canStream && <p className="muted small">{t("export.noQuery")}</p>}
-                {check?.refused && (
-                  <p className="muted small" role="note">
-                    {t("export.refused", { reason: check.refused })}
-                  </p>
-                )}
-                {scope === "all" && (
-                  <p className="muted small" role="note">
-                    {t("export.newSession")}
-                  </p>
-                )}
-                {scope === "all" && check?.openTransaction && (
-                  <p className="warning small" role="alert">
-                    {t("export.openTransaction")}
-                  </p>
-                )}
-              </fieldset>
-            )}
-            {request.kind === "selection" && (
-              <p className="muted">
-                {t("export.selection", {
-                  count: request.range.rows,
-                  formattedCount: numbers.format(request.range.rows),
-                  columns: numbers.format(request.range.columns.length),
-                })}
-              </p>
-            )}
-            {request.kind === "tables" && request.tables.length > 1 && <p className="muted small">{t(workbook ? "export.tablesWorkbookHint" : "export.tablesHint")}</p>}
-            {hidden.length > 0 && (
-              <label className="check">
-                <input type="checkbox" checked={shownOnly} onChange={(e) => setShownOnly(e.target.checked)} />
-                {t("export.shownOnly", { count: hidden.length, formattedCount: numbers.format(hidden.length) })}
-              </label>
-            )}
-            <label className="field">
-              {t("export.format")}
-              <select value={format} onChange={(e) => setFormat(e.target.value as TextFormat)}>
-                {FORMATS.map((f) => (
-                  <option key={f.format} value={f.format}>
-                    {t(`results.export.${f.format}`)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {text && (
-              <fieldset className="export-csv">
-                <legend>{t("export.csvOptions")}</legend>
-                {format === "csv" && (
-                  <label className="field">
-                    {t("export.delimiter")}
-                    <select value={delimiter} onChange={(e) => setDelimiter(e.target.value)}>
-                      {DELIMITERS.map((d) => (
-                        <option key={d} value={d}>
-                          {t(`export.delimiters.${d === "\t" ? "tab" : d === "," ? "comma" : d === ";" ? "semicolon" : "pipe"}`)}
+  const description =
+    request.kind === "tables"
+      ? t(request.tables.length === 1 ? "export.description.table" : "export.description.tables")
+      : request.kind === "selection"
+        ? t("export.description.selection")
+        : t("export.description.result");
+  const badDelimiter = format === "csv" && chosenDelimiter.length !== 1;
+  const formatChoice: FormatChoice = isCommon(format) ? format : "other";
+  const formatOptions: { value: FormatChoice; label: string; title: string }[] = [
+    ...COMMON_FORMATS.map((f) => ({ value: f, label: t(`export.formats.${f}`), title: t(`results.export.${f}`) })),
+    { value: "other", label: t("export.formats.other"), title: t("export.otherFormat") },
+  ];
+
+  /** The body and the footer of each phase. */
+  function content(): { body: React.ReactNode; footer: React.ReactNode } {
+    switch (phase.kind) {
+      case "idle":
+        // The options are shown once the last export's choices are in.
+        if (!ready) return { body: null, footer: null };
+        return {
+          body: (
+            <>
+              {(request.kind !== "tables" || request.tables.length > 1 || hidden.length > 0) && (
+                <DialogGroup className="export-rows">
+                  {request.kind === "result" && (
+                    <fieldset className="dialog-group export-scope">
+                      <legend>{t("export.rows")}</legend>
+                      <label className="check">
+                        <input type="radio" name="export-scope" checked={scope === "loaded"} disabled={!ended(request.result)} onChange={() => setScope("loaded")} />
+                        {t("export.loaded", { count: request.result.rows, formattedCount: numbers.format(request.result.rows) })}
+                      </label>
+                      {partial && (
+                        <p className="warning small" role="note">
+                          {t("results.partialExport", { partial })}
+                        </p>
+                      )}
+                      <label className="check">
+                        <input type="radio" name="export-scope" checked={scope === "all"} disabled={allRefused} onChange={() => setScope("all")} />
+                        {request.table ? t("export.allTable") : t("export.allQuery")}
+                      </label>
+                      {!canStream && <p className="muted small">{t("export.noQuery")}</p>}
+                      {check?.refused && (
+                        <p className="muted small" role="note">
+                          {t("export.refused", { reason: check.refused })}
+                        </p>
+                      )}
+                      {scope === "all" && (
+                        <p className="muted small" role="note">
+                          {t("export.newSession")}
+                        </p>
+                      )}
+                      {scope === "all" && check?.openTransaction && (
+                        <p className="warning small" role="alert">
+                          {t("export.openTransaction")}
+                        </p>
+                      )}
+                    </fieldset>
+                  )}
+                  {request.kind === "selection" && (
+                    <p className="muted">
+                      {t("export.selection", {
+                        count: request.range.rows,
+                        formattedCount: numbers.format(request.range.rows),
+                        columns: numbers.format(request.range.columns.length),
+                      })}
+                    </p>
+                  )}
+                  {request.kind === "tables" && request.tables.length > 1 && <p className="muted small">{t(workbook ? "export.tablesWorkbookHint" : "export.tablesHint")}</p>}
+                  {hidden.length > 0 && (
+                    <label className="check">
+                      <input type="checkbox" checked={shownOnly} onChange={(e) => setShownOnly(e.target.checked)} />
+                      {t("export.shownOnly", { count: hidden.length, formattedCount: numbers.format(hidden.length) })}
+                    </label>
+                  )}
+                </DialogGroup>
+              )}
+              <DialogGroup legend={t("export.format")} className="export-format-group">
+                <div className="export-format">
+                  <Segmented<FormatChoice>
+                    label={t("export.format")}
+                    value={formatChoice}
+                    options={formatOptions}
+                    onChange={(choice) => chooseFormat(choice === "other" ? otherFormat : choice)}
+                  />
+                  {formatChoice === "other" && (
+                    <select aria-label={t("export.otherFormat")} value={format} onChange={(e) => chooseFormat(e.target.value as TextFormat)}>
+                      {OTHER_FORMATS.map((f) => (
+                        <option key={f} value={f}>
+                          {t(`results.export.${f}`)}
                         </option>
                       ))}
-                      <option value="other">{t("export.delimiters.other")}</option>
                     </select>
-                    {delimiter === "other" && (
-                      <input aria-label={t("export.otherDelimiter")} value={otherDelimiter} maxLength={1} onChange={(e) => setOtherDelimiter(e.target.value)} />
-                    )}
+                  )}
+                </div>
+              </DialogGroup>
+              {text && (
+                <DialogGroup legend={t("export.csvOptions")} className="export-csv">
+                  {format === "csv" && (
+                    <label className="field">
+                      {t("export.delimiter")}
+                      <select value={delimiter} onChange={(e) => setDelimiter(e.target.value)}>
+                        {DELIMITERS.map((d) => (
+                          <option key={d} value={d}>
+                            {t(`export.delimiters.${d === "\t" ? "tab" : d === "," ? "comma" : d === ";" ? "semicolon" : "pipe"}`)}
+                          </option>
+                        ))}
+                        <option value="other">{t("export.delimiters.other")}</option>
+                      </select>
+                      {delimiter === "other" && (
+                        <input aria-label={t("export.otherDelimiter")} value={otherDelimiter} maxLength={1} onChange={(e) => setOtherDelimiter(e.target.value)} />
+                      )}
+                    </label>
+                  )}
+                  <label className="check">
+                    <input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} />
+                    {t("export.header")}
                   </label>
-                )}
-                <label className="check">
-                  <input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} />
-                  {t("export.header")}
-                </label>
-                <label className="field">
-                  {t("export.nullText")}
-                  <input value={nullText} placeholder={t("export.nullEmpty")} onChange={(e) => setNullText(e.target.value)} />
-                </label>
-                <label className="field">
-                  {t("export.encoding")}
-                  <select value={encoding} onChange={(e) => setEncoding(e.target.value as Encoding)}>
-                    {ENCODINGS.map((value) => (
-                      <option key={value} value={value}>
-                        {t(`export.encodings.${value}`)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="check" title={t("export.escapeHint")}>
-                  <input type="checkbox" checked={escapeFormulas} onChange={(e) => setEscapeFormulas(e.target.checked)} />
-                  {t("export.escapeFormulas")}
-                </label>
-              </fieldset>
-            )}
-            {format === "sqlInsert" && (
-              <fieldset className="export-csv">
-                <legend>{t("export.sqlOptions")}</legend>
-                <label className="field">
-                  {t("export.rowsPerInsert")}
-                  <input
-                    type="number"
-                    min={1}
-                    max={MAX_ROWS_PER_INSERT}
-                    value={sql.rowsPerInsert}
-                    onChange={(e) => setSql({ ...sql, rowsPerInsert: Math.max(1, Math.min(MAX_ROWS_PER_INSERT, Math.trunc(Number(e.target.value) || 1))) })}
-                  />
-                </label>
-                <label className="field">
-                  {t("export.keywordCase")}
-                  <select value={sql.keywordCase} onChange={(e) => setSql({ ...sql, keywordCase: e.target.value })}>
-                    <option value="upper">{t("export.keywordCases.upper")}</option>
-                    <option value="lower">{t("export.keywordCases.lower")}</option>
-                  </select>
-                </label>
-                <label className="field">
-                  {t("export.nameCase")}
-                  <select value={sql.nameCase} onChange={(e) => setSql({ ...sql, nameCase: e.target.value })}>
-                    <option value="asIs">{t("export.nameCases.asIs")}</option>
-                    <option value="lower">{t("export.nameCases.lower")}</option>
-                    <option value="upper">{t("export.nameCases.upper")}</option>
-                  </select>
-                </label>
-                <label className="check">
-                  <input type="checkbox" checked={sql.omitSchema} onChange={(e) => setSql({ ...sql, omitSchema: e.target.checked })} />
-                  {t("export.omitSchema")}
-                </label>
-                <label className="check" title={t("export.upsertHint")}>
-                  <input type="checkbox" checked={sql.upsert && upsertPossible} disabled={!upsertPossible} onChange={(e) => setSql({ ...sql, upsert: e.target.checked })} />
-                  {t("export.upsert")}
-                </label>
-                <p className="muted small">{t(upsertPossible ? "export.upsertHint" : "export.upsertTableOnly")}</p>
-              </fieldset>
-            )}
-            {(format === "json" || format === "ndjson") && (
-              <fieldset className="export-csv">
-                <legend>{t("export.jsonOptions")}</legend>
-                <label className="check">
-                  <input type="checkbox" checked={json.isoDates} onChange={(e) => setJson({ ...json, isoDates: e.target.checked })} />
-                  {t("export.isoDates")}
-                </label>
-                <label className="check">
-                  <input type="checkbox" checked={json.jsonAsJson} onChange={(e) => setJson({ ...json, jsonAsJson: e.target.checked })} />
-                  {t("export.jsonAsJson")}
-                </label>
-              </fieldset>
-            )}
-            <details className="export-file">
-              <summary>{t("export.fileOptions")}</summary>
-              <label className="field">
-                {t("export.namePattern")}
-                <input name="export-name-pattern" value={names.pattern} spellCheck={false} onChange={(e) => setNames({ ...names, pattern: e.target.value })} />
-              </label>
-              <p className="muted small">{t("export.namePatternHint")}</p>
-              <label className="field">
-                {t("export.timestampFormat")}
-                <input name="export-timestamp-format" value={names.timestampFormat} spellCheck={false} onChange={(e) => setNames({ ...names, timestampFormat: e.target.value })} />
-              </label>
-              <label className="check">
-                <input type="checkbox" checked={useGzip} disabled={workbook} onChange={(e) => setGzip(e.target.checked)} />
-                {t("export.gzip")}
-              </label>
-              {gzip && format === "parquet" && <p className="muted small">{t("export.gzipParquet")}</p>}
-              {workbook && <p className="muted small">{t("export.gzipWorkbook")}</p>}
-            </details>
-            <div className="modal-actions">
-              <button onClick={close}>{t("export.close")}</button>
-              <button
-                disabled={taskRequest("") === null || (format === "csv" && chosenDelimiter.length !== 1)}
-                title={taskRequest("") === null ? ts("tasks.saveExportOnlyAll") : undefined}
-                onClick={saveAsTask}
-              >
-                {ts("tasks.saveAs")}
-              </button>
-              <button className="primary" disabled={format === "csv" && chosenDelimiter.length !== 1} onClick={() => void start()}>
+                  <label className="field">
+                    {t("export.nullText")}
+                    <input value={nullText} placeholder={t("export.nullEmpty")} onChange={(e) => setNullText(e.target.value)} />
+                  </label>
+                  <label className="field">
+                    {t("export.encoding")}
+                    <select value={encoding} onChange={(e) => setEncoding(e.target.value as Encoding)}>
+                      {ENCODINGS.map((value) => (
+                        <option key={value} value={value}>
+                          {t(`export.encodings.${value}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="check" title={t("export.escapeHint")}>
+                    <input type="checkbox" checked={escapeFormulas} onChange={(e) => setEscapeFormulas(e.target.checked)} />
+                    {t("export.escapeFormulas")}
+                  </label>
+                </DialogGroup>
+              )}
+              {format === "sqlInsert" && (
+                <DialogGroup legend={t("export.sqlOptions")} className="export-csv">
+                  <label className="field">
+                    {t("export.rowsPerInsert")}
+                    <input
+                      type="number"
+                      min={1}
+                      max={MAX_ROWS_PER_INSERT}
+                      value={sql.rowsPerInsert}
+                      onChange={(e) => setSql({ ...sql, rowsPerInsert: Math.max(1, Math.min(MAX_ROWS_PER_INSERT, Math.trunc(Number(e.target.value) || 1))) })}
+                    />
+                  </label>
+                  <label className="field">
+                    {t("export.keywordCase")}
+                    <select value={sql.keywordCase} onChange={(e) => setSql({ ...sql, keywordCase: e.target.value })}>
+                      <option value="upper">{t("export.keywordCases.upper")}</option>
+                      <option value="lower">{t("export.keywordCases.lower")}</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    {t("export.nameCase")}
+                    <select value={sql.nameCase} onChange={(e) => setSql({ ...sql, nameCase: e.target.value })}>
+                      <option value="asIs">{t("export.nameCases.asIs")}</option>
+                      <option value="lower">{t("export.nameCases.lower")}</option>
+                      <option value="upper">{t("export.nameCases.upper")}</option>
+                    </select>
+                  </label>
+                  <label className="check">
+                    <input type="checkbox" checked={sql.omitSchema} onChange={(e) => setSql({ ...sql, omitSchema: e.target.checked })} />
+                    {t("export.omitSchema")}
+                  </label>
+                  <label className="check" title={t("export.upsertHint")}>
+                    <input type="checkbox" checked={sql.upsert && upsertPossible} disabled={!upsertPossible} onChange={(e) => setSql({ ...sql, upsert: e.target.checked })} />
+                    {t("export.upsert")}
+                  </label>
+                  <p className="muted small">{t(upsertPossible ? "export.upsertHint" : "export.upsertTableOnly")}</p>
+                </DialogGroup>
+              )}
+              {(format === "json" || format === "ndjson") && (
+                <DialogGroup legend={t("export.jsonOptions")} className="export-csv">
+                  <label className="check">
+                    <input type="checkbox" checked={json.isoDates} onChange={(e) => setJson({ ...json, isoDates: e.target.checked })} />
+                    {t("export.isoDates")}
+                  </label>
+                  <label className="check">
+                    <input type="checkbox" checked={json.jsonAsJson} onChange={(e) => setJson({ ...json, jsonAsJson: e.target.checked })} />
+                    {t("export.jsonAsJson")}
+                  </label>
+                </DialogGroup>
+              )}
+              <DialogGroup className="export-file-group">
+                <details className="export-file">
+                  <summary>{t("export.fileOptions")}</summary>
+                  <label className="field">
+                    {t("export.namePattern")}
+                    <input name="export-name-pattern" value={names.pattern} spellCheck={false} onChange={(e) => setNames({ ...names, pattern: e.target.value })} />
+                  </label>
+                  <p className="muted small">{t("export.namePatternHint")}</p>
+                  <label className="field">
+                    {t("export.timestampFormat")}
+                    <input name="export-timestamp-format" value={names.timestampFormat} spellCheck={false} onChange={(e) => setNames({ ...names, timestampFormat: e.target.value })} />
+                  </label>
+                  <label className="check">
+                    <input type="checkbox" checked={useGzip} disabled={workbook} onChange={(e) => setGzip(e.target.checked)} />
+                    {t("export.gzip")}
+                  </label>
+                  {gzip && format === "parquet" && <p className="muted small">{t("export.gzipParquet")}</p>}
+                  {workbook && <p className="muted small">{t("export.gzipWorkbook")}</p>}
+                </details>
+              </DialogGroup>
+            </>
+          ),
+          footer: (
+            <DialogFooter
+              secondary={
+                <button
+                  className="ghost"
+                  disabled={taskRequest("") === null || badDelimiter}
+                  title={taskRequest("") === null ? ts("tasks.saveExportOnlyAll") : undefined}
+                  onClick={saveAsTask}
+                >
+                  {ts("tasks.saveAs")}
+                </button>
+              }
+            >
+              <button onClick={close}>{ts("cancel")}</button>
+              <button className="primary" disabled={badDelimiter} onClick={() => void start()}>
                 {t("export.start")}
               </button>
-            </div>
-          </>
-        )}
-        {phase.kind === "running" && (
-          <>
+            </DialogFooter>
+          ),
+        };
+      case "running":
+        return {
+          body: (
             <p role="status" className="export-progress">
               {tableName != null && request.kind === "tables"
                 ? `${t("export.tableProgress", { index: numbers.format((phase.progress.table ?? 0) + 1), total: numbers.format(request.tables.length), table: tableName })} · `
                 : ""}
               {t("export.progress", { count: phase.progress.rows, formattedCount: numbers.format(phase.progress.rows), size: bytes(phase.progress.bytes) })}
             </p>
-            <div className="modal-actions">
+          ),
+          footer: (
+            <DialogFooter>
               {/* Stopping work is secondary: danger only confirms what loses data. */}
               <button disabled={exportId === null} onClick={() => exportId?.cancel()}>
                 {t("export.cancel")}
               </button>
-            </div>
-          </>
-        )}
-        {phase.kind === "done" && (
-          <>
+            </DialogFooter>
+          ),
+        };
+      case "done":
+        return {
+          body: (
             <p role="status" className="export-result">
               {phase.text}
             </p>
-            <div className="modal-actions">
+          ),
+          footer: (
+            <DialogFooter>
               <button className="primary" onClick={close}>
                 {t("export.close")}
               </button>
-            </div>
-          </>
-        )}
-        {phase.kind === "failed" && (
-          <>
+            </DialogFooter>
+          ),
+        };
+      case "failed":
+        return {
+          body: (
             <p role="alert" className="error export-result">
               {phase.text}
             </p>
-            <div className="modal-actions">
+          ),
+          footer: (
+            <DialogFooter>
               <button onClick={job.reset}>{t("export.back")}</button>
               {phase.fallback && lastPath && (
                 <button
@@ -636,10 +698,22 @@ function ExportForm({ request }: { request: ExportRequest }) {
                 </button>
               )}
               <button onClick={close}>{t("export.close")}</button>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
+            </DialogFooter>
+          ),
+        };
+      default: {
+        const unexpected: never = phase;
+        return unexpected;
+      }
+    }
+  }
+  const { body, footer } = content();
+
+  return (
+    // No close button until the options are in: the first control the dialog focuses stays
+    // what it was (modalFocus.ts); Escape closes it meanwhile, as before.
+    <DialogFrame title={title} description={description} className="export-dialog" onClose={phase.kind === "idle" && !ready ? undefined : close} closeDisabled={running} footer={footer}>
+      {body}
+    </DialogFrame>
   );
 }
