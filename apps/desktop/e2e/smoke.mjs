@@ -829,7 +829,8 @@ try {
   assert.equal(await page.locator(".connection-row").count(), 1);
   await connectionFilter.fill("");
   await page.keyboard.press("Escape");
-  await connectionFilter.waitFor({ state: "detached" });
+  // The field stays in the header (ADR-099): Escape on an empty filter closes it.
+  await page.locator(".explorer-filter.open").waitFor({ state: "detached" });
 
   step("several folders open: a group per folder with its own trust, the same id in both, closing one (SDB-502)");
   {
@@ -915,13 +916,13 @@ try {
       }
     }
   }
-  const dockerTitle = () => page.locator('.group-segment[data-drop-folder="docker"][data-drop-personal="false"]');
+  const dockerTitle = () => page.locator('.connection-folder-row[data-drop-folder="docker"][data-drop-personal="false"]');
   await dragConnection("Shop (SQLite)", dockerTitle);
   await shot("sdb-13-dragging");
   await page.mouse.up();
   await page.waitForFunction(() =>
-    [...document.querySelectorAll(".group-title")].some(
-      (title) => title.textContent === "docker" && title.parentElement?.textContent?.includes("Shop (SQLite)"),
+    [...document.querySelectorAll(".connection-folder-row")].some(
+      (row) => row.querySelector(".label")?.textContent === "docker" && row.parentElement?.textContent?.includes("Shop (SQLite)"),
     ),
   );
   assert.ok(existsSync(movedShop) && !existsSync(shopFile), "the file moved into docker/");
@@ -955,7 +956,7 @@ try {
   await shot("sdb-13-move-dialog");
   await moveDialog.getByRole("button", { name: "Move", exact: true }).click();
   await moveDialog.waitFor({ state: "detached" });
-  await page.locator('.group-segment[data-drop-folder="docker/eu"]').waitFor();
+  await page.locator('.connection-folder-row[data-drop-folder="docker/eu"]').waitFor();
   assert.ok(existsSync(nestedShop) && !existsSync(movedShop));
   // It stays mounted while its parent is hidden, so inspect it even when it is not accessible.
   const euFolder = page.locator('button[aria-label="Expand or collapse eu"]');
@@ -991,7 +992,7 @@ try {
   // Back to no folder by dragging it onto "No folder"; the empty folders go.
   await dragConnection("Shop (SQLite)", () => page.locator('.drop-zone[data-drop-folder=""]'));
   await page.mouse.up();
-  await page.locator('.group-segment[data-drop-folder="docker/eu"]').waitFor({ state: "detached" });
+  await page.locator('.connection-folder-row[data-drop-folder="docker/eu"]').waitFor({ state: "detached" });
   assert.ok(existsSync(shopFile) && !existsSync(join(demo, ".spelaion", "connections", "docker", "eu")));
   assert.equal(readFileSync(shopFile, "utf8"), shopBefore);
 
@@ -5105,7 +5106,7 @@ try {
   assert.equal(await quickFilter.inputValue(), "");
   await page.locator('.connection-row:has-text("MariaDB (Docker)")').waitFor();
   await page.keyboard.press("Escape");
-  await quickFilter.waitFor({ state: "detached" });
+  await page.locator(".explorer-filter.open").waitFor({ state: "detached" });
   assert.equal(await tablesFolder.locator(".muted").innerText(), "3");
   // Filters as in DBeaver: right-click a folder, Configure filter…; the folder says it is filtered.
   const customerNode = page.getByRole("button", { name: "Expand or collapse customer", exact: true });
@@ -9368,7 +9369,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.locator(".connection-row", { hasText: "Shop copy" }).waitFor();
   assert.equal(
     await page.locator(".connection-row", { hasText: "Shop copy" }).locator(".label").getAttribute("title"),
-    `${shopCopyDescription}\n\n~/shop-copy\nTags: demo, Testing`,
+    `${shopCopyDescription}\n\n~/shop-copy\nNot connected\nTags: demo, Testing`,
   );
   const shopCopyFile = readFileSync(join(userDir, "connections", "shop-copy.toml"), "utf8");
   assert.match(shopCopyFile, /Copy of the demo shop\.\nFor trying things out\./);
@@ -9392,7 +9393,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.equal(await page.locator(".connection-row").count(), allConnections);
   await tagFilter.getByRole("button", { name: "#Testing" }).click();
   assert.deepEqual(await page.locator(".connection-row .label").allTextContents(), ["Shop copy"]);
-  await page.getByRole("button", { name: "Filter the explorer", exact: true }).click();
+  // Escape on the empty filter closes it.
+  await page.getByRole("searchbox", { name: "Filter the explorer" }).focus();
+  await page.keyboard.press("Escape");
   await tagFilter.waitFor({ state: "detached" });
   assert.equal(await page.locator(".connection-row").count(), allConnections);
   panel = await newQuery("Shop copy", "select count(*) as n from product;");
@@ -11286,9 +11289,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   const carefulBadge = page.locator(".connection-row", { hasText: "Shop copy" }).locator('.type-badge[data-connection-type="careful"]');
   assert.equal(await carefulBadge.innerText(), "Careful");
   assert.ok(await carefulBadge.evaluate((el) => el.classList.contains("tone-amber")));
-  assert.equal(await carefulBadge.evaluate((el) => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
-  assert.equal(await carefulBadge.evaluate((el) => getComputedStyle(el, "::before").width), "6px");
-  const lightDot = await carefulBadge.evaluate((el) => getComputedStyle(el, "::before").backgroundColor);
+  // A soft badge in its tone, as everywhere (ADR-099): not the quiet label it was.
+  const lightDot = await carefulBadge.evaluate((el) => getComputedStyle(el).backgroundColor);
+  assert.notEqual(lightDot, "rgba(0, 0, 0, 0)");
   assert.match(await page.locator(".connection-row", { hasText: "Shop copy" }).locator(".label").getAttribute("title"), /Type: Careful/);
   // Marks never squeeze a name and are never cut: a badge, SSH or tag mark is shown whole, and only
   // next to a name shown whole; the others are out of view (`.mark-out`). The type's dot always
@@ -11321,8 +11324,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   const lightBackground = await badgeBackground();
   await setTheme("dark", "dark");
   assert.notEqual(await badgeBackground(), lightBackground);
-  assert.equal(await carefulBadge.evaluate((el) => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
-  assert.notEqual(await carefulBadge.evaluate((el) => getComputedStyle(el, "::before").backgroundColor), lightDot);
+  assert.notEqual(await carefulBadge.evaluate((el) => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
+  assert.notEqual(await carefulBadge.evaluate((el) => getComputedStyle(el).backgroundColor), lightDot);
   await setTheme("light", "light");
   // No stripes: the type is only the badge.
   assert.equal(await page.locator(".tabbar .tab.active").evaluate((el) => getComputedStyle(el).boxShadow.includes("inset")), false);
