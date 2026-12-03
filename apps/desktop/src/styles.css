@@ -563,6 +563,7 @@ select {
   text-transform: uppercase;
   white-space: nowrap;
 }
+/* Add connection is the explorer's one primary action (ADR-099): a filled split button. */
 .sidebar-header .add-connection {
   flex: none;
   width: var(--control-md);
@@ -570,11 +571,6 @@ select {
   padding: 0;
   display: grid;
   place-items: center;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.sidebar-header .add-connection:hover {
-  border-color: var(--accent);
 }
 .sidebar-header .add-connection:focus-visible {
   outline: 2px solid var(--accent);
@@ -593,11 +589,6 @@ select {
   padding: 0;
   display: grid;
   place-items: center;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.sidebar-header .split-button-arrow:hover {
-  border-color: var(--accent);
 }
 .sidebar-header .icon-button {
   flex: none;
@@ -612,13 +603,51 @@ select {
   color: var(--accent);
   background: var(--accent-soft);
 }
-.explorer-filter {
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--line);
-}
-.explorer-filter input {
-  width: 100%;
+/* The quick filter, in the explorer's header under its tools (ADR-099): one field drawn as an
+   input, with a search icon at the start and the command's shortcut at the end while it is
+   empty. */
+.explorer-filter-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  height: var(--control-md);
   box-sizing: border-box;
+  padding: 0 var(--space-sm) 0 var(--space-md);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+}
+.explorer-filter-field:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.explorer-filter-field input[type="search"] {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.explorer-filter-field input[type="search"]:focus-visible {
+  outline: none;
+}
+.explorer-filter-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+.explorer-filter-key {
+  flex: none;
+  padding: 0 var(--space-xs);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  line-height: 16px;
+  white-space: nowrap;
 }
 .explorer-filter-dialog fieldset {
   border: 1px solid var(--line);
@@ -665,6 +694,17 @@ select {
   padding: 6px 0 16px;
   flex: 1;
 }
+/* The line at the bottom of the explorer that counts its connections (ADR-099). */
+.explorer-count {
+  flex: none;
+  padding: var(--space-sm) 14px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .group-title {
   padding: 10px 14px var(--space-xs);
   font-size: var(--text-xs);
@@ -672,10 +712,14 @@ select {
   letter-spacing: 0.04em;
   color: var(--muted);
 }
+/* A connection folder is a folder of the tree (ADR-099): a `.row.folder-row` as a schema's
+   folders are, whose button fills it; the whole row is where a dragged connection drops. */
 .connection-folder-toggle {
-  display: inline-flex;
+  display: flex;
+  flex: 1;
+  min-width: 0;
   align-items: center;
-  gap: var(--space-xs);
+  gap: var(--space-sm);
   padding: 0;
   border: 0;
   background: none;
@@ -684,24 +728,38 @@ select {
   letter-spacing: inherit;
   text-transform: inherit;
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
-.connection-folder > .group-title {
-  padding: 0 14px;
+.connection-folder-toggle .label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.connection-folder > .group-title .connection-folder-toggle {
-  min-height: var(--control-sm);
-  width: 100%;
+.connection-folder-row {
+  cursor: pointer;
 }
-.connection-folder-icon { flex: none; color: var(--muted); }
+.connection-folder-row:hover .label { color: var(--fg); }
 .connections-header .sidebar-tools { gap: var(--space-2xs); }
 .connection-folder-toggle > .icon { flex: none; color: var(--muted); }
 .connection-folder-toggle:hover { color: var(--fg); }
 .connection-folder-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.connection-folder-children { padding-left: 10px; }
-/* An open folder's group (ADR-075, several folders open): its name and its Close button. */
-.folder-group > .folder-group-title { display: flex; align-items: center; gap: var(--space-2xs); padding-right: var(--space-xs); }
-.folder-group > .folder-group-title .connection-folder-toggle { flex: 1; min-width: 0; }
+/* Indented as a node's children are. */
+.connection-folder-children { padding-left: var(--space-xl); }
+/* An open folder's group (ADR-075, several folders open): its name and its Close button, a
+   row's height in sentence case, above the tree it holds. */
+.folder-group > .folder-group-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-height: var(--row-h);
+  padding: var(--space-xs) var(--space-xs) 0 var(--space-md);
+  font-size: var(--text-md);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.folder-group > .folder-group-title .connection-folder-toggle { flex: 1; min-width: 0; gap: var(--space-xs); }
 .folder-group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-weight: 600; }
 .folder-group-close { flex: none; width: var(--control-sm); height: var(--control-sm); padding: 0; display: grid; place-items: center; }
 .folder-group > .connection-folder-children { padding-left: 0; }
@@ -721,6 +779,7 @@ select {
   user-select: none;
 }
 .tree.drag-active .group-segment,
+.tree.drag-active .connection-folder-row,
 .tree.drag-active .drop-zone {
   outline: 1px dashed var(--line-strong);
   outline-offset: -1px;
@@ -730,6 +789,7 @@ select {
   border-radius: var(--radius-md);
 }
 .group-segment.drop-target,
+.connection-folder-row.drop-target,
 .drop-zone.drop-target {
   background: var(--accent-soft);
   color: var(--fg);
@@ -771,6 +831,40 @@ select {
 .row[role="button"] {
   cursor: pointer;
 }
+/* A connection's logo with its status dot on the corner (ADR-099): filled green when it is
+   connected, a muted ring when it is not, so the state is not told by color alone; the row's
+   tooltip and the logo's name say it too. The dot sits in a ring of the panel's surface that
+   parts it from the logo. */
+.connection-logo {
+  position: relative;
+  flex: none;
+  display: block;
+}
+.status-dot {
+  --status-dot-color: var(--muted);
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  display: grid;
+  place-items: center;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border-radius: var(--radius-round);
+  background: var(--sidebar);
+}
+.status-dot::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--status-dot-color);
+  border-radius: var(--radius-round);
+}
+.status-dot-connected {
+  --status-dot-color: var(--success);
+}
+.status-dot-connected::after { background: var(--status-dot-color); }
 .engine-icon {
   display: block;
   width: 18px;
@@ -1684,31 +1778,29 @@ select {
 }
 /* Room for the type's dot, whatever the name's length. */
 .connection-marks:has(.type-badge) {
-  min-width: 6px;
+  min-width: 8px;
 }
 .connection-marks > * {
   flex: none;
   white-space: nowrap;
 }
-/* A quiet label with a colored dot keeps the environment visible without filling the tree
-   with badges. The editor's more prominent production badge stays as it was. */
+/* The type's badge as everywhere (ADR-029, ADR-099): soft in its tone, Production's solid. When
+   its name does not fit it collapses to a dot of its tone (connectionMarks.ts keeps the badge
+   and drops its name), which always stays. */
 .connection-marks .type-badge {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-xs);
-  padding: 0;
-  background: transparent;
-  color: var(--connection-type-label);
-  font-weight: 400;
-  letter-spacing: 0;
+  box-sizing: border-box;
 }
-.connection-marks .type-badge::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  flex: none;
+.connection-marks .type-badge:has(> .type-badge-text.mark-out) {
+  width: 8px;
+  height: 8px;
+  padding: 0;
   border-radius: var(--radius-round);
   background: var(--badge-dot);
+}
+.connection-marks .type-badge.badge-prod:has(> .type-badge-text.mark-out) {
+  background: var(--tone);
 }
 .connection-marks .tone-neutral { --badge-dot: var(--tone-neutral-fg); }
 .connection-marks .tone-green { --badge-dot: var(--tone-green-fg); }
