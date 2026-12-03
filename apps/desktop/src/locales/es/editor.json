@@ -304,7 +304,7 @@
     "searchLabel": "Buscar en el historial de consultas",
     "privacyHelp": "El SQL se guarda localmente. Desactiva el guardado de una conexión en su formulario (clic derecho → Editar… → Opciones) antes de ejecutar SQL con secretos. Se conservan las entradas anteriores.",
     "noMatches": "No hay consultas que coincidan.",
-    "empty": "Todavía no hay consultas guardadas.",
+    "empty": "Todavía no has ejecutado consultas. Cada consulta que ejecutes se guarda aquí.",
     "error": "Error",
     "ok": "Correcta",
     "duration": "{{duration}} ms",

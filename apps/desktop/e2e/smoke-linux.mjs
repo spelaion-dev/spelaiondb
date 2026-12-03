@@ -243,6 +243,15 @@ try {
   await step("startup: the demo repository is listed and not trusted yet", async () => {
     await visibleText(".connection-row", "Shop (SQLite)");
     await visibleText("body", "is not trusted");
+    // The welcome screen (ADR-100): New query is the primary action, with its shortcut inside.
+    await wd.element(
+      () => {
+        const primary = document.querySelectorAll(".welcome-panel .welcome-actions button.primary");
+        return primary.length === 1 && primary[0].dataset.command === "tab.new" && primary[0].querySelector(".welcome-button-keys")?.textContent === "Ctrl+T" ? primary[0] : null;
+      },
+      [],
+      { what: "the welcome screen with New query (Ctrl+T) as its primary action" },
+    );
     await shot("01-start");
   });
 

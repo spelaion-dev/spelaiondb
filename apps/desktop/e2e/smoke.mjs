@@ -613,6 +613,19 @@ try {
   await setLanguage("en");
   await page.getByText("Shop (SQLite)").waitFor();
   await page.getByText("is not trusted").waitFor();
+  // The welcome screen (ADR-100): a panel with New query as its one primary action, its shortcut
+  // from the registry inside the button, then the other welcome commands.
+  {
+    const welcome = page.locator(".welcome-panel");
+    await welcome.getByRole("heading", { name: "SpelaionDB" }).waitFor();
+    const primary = welcome.locator(".welcome-actions button.primary");
+    assert.equal(await primary.count(), 1);
+    assert.equal(await primary.getAttribute("data-command"), "tab.new");
+    assert.equal(await primary.getAttribute("aria-label"), "New query");
+    assert.equal(await primary.locator(".welcome-button-keys").innerText(), "Ctrl+T");
+    assert.deepEqual(await welcome.locator(".welcome-actions button").evaluateAll((buttons) => buttons.map((b) => b.dataset.command)), ["tab.new", "connection.add", "file.open"]);
+    await welcome.locator(".welcome-keys", { hasText: "Ctrl+Shift+P all commands" }).waitFor();
+  }
   await shot("01-start");
 
   step("open object without a connection keeps focus and closes with Escape");
@@ -12924,6 +12937,21 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 0 || document.querySelector('[role="dialog"] .modal-actions .danger'));
     if (await tabs.count() > 0) await page.locator('[role="dialog"] .modal-actions .danger').click();
     await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 0);
+    // With no tab open, the welcome screen (ADR-100): New query primary, and the recent files
+    // (opened in the SQL files step) as one list; a row opens its file.
+    {
+      const welcome = page.locator(".welcome-panel");
+      assert.equal(await welcome.locator(".welcome-actions button.primary").getAttribute("data-command"), "tab.new");
+      const recentList = welcome.getByRole("list", { name: "Recent files" });
+      await recentList.locator(".welcome-recent-name", { hasText: /^console\.sql$/ }).waitFor();
+      const recentNames = await recentList.locator(".welcome-recent-name").allInnerTexts();
+      for (const name of ["console.sql", "copy.sql", "report.sql"]) assert.ok(recentNames.includes(name), `${name} in ${recentNames}`);
+      await shot("12-welcome");
+      await recentList.getByRole("button", { name: /^copy\.sql/ }).click();
+      await page.locator(".tabbar .tab.active .tab-label", { hasText: "copy.sql" }).waitFor();
+      await page.keyboard.press("Control+w");
+      await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 0);
+    }
     // A transaction open, a query running, a pinned tab, and the tab whose others close.
     const txPanel = await newQuery("Shop (SQLite)", "create temp table close_tx (x);");
     await run(txPanel);

@@ -249,7 +249,20 @@ animate data, the grid, layout changes or anything while the user types. Under
   submenu and its first item takes the focus, Left or Escape closes it. A context menu offers
   what a right click is expected to: the region's main action and the clipboard.
 - **Empty states.** Centered in their region: an optional 24px icon in `--muted`, a one-line
-  title, one sentence and at most one primary action. No illustrations.
+  title, one sentence and at most one primary action. No illustrations. In a side panel the
+  empty state sits in the bare region (`.empty`, see "Errors, empty and disabled states").
+- **The welcome screen** (ADR-100, `WelcomeScreen`) is what the workspace shows with no tab
+  open: a `--line` panel without shadow, with `--radius-panel` and `--space-sm` (6px) around
+  it as the query tab's panels, holding a centered column about 520px wide. In order: the title
+  in `--text-2xl`; one sentence; the welcome commands of the registry at `--control-lg`, New
+  query first as the primary button with its shortcut inside it, then Add connection and Open
+  file…; the recent files (the core's list, as the file menu and the palette show it, only
+  those still on disk) as one bordered list (`--line`, `--radius-md`), rows divided by `--line`,
+  each a file icon, the name and the path in `--muted`, opening the file on a click; then one
+  muted line of shortcuts, the registry's keys for the command palette and Open object by
+  name. Every key it shows comes from the registry, so a changed shortcut shows there too.
+  With no recent files the list is not drawn. The column fits 1280×800; at smaller heights the
+  list scrolls first, then the panel.
 - **Scrollbars.** Thin and themed in every scrolling region, the grid included: a transparent
   track and a thumb from a token that widens on hover. Check them on WebKitGTK. One global rule
   in `styles.css` draws them from the `--scrollbar-*` tokens; a region never sets its own
