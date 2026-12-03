@@ -110,6 +110,25 @@ async function freePort() {
   return port;
 }
 
+/** The export dialog's format (ADR-100): CSV, Excel, JSON and SQL are segments of its
+ *  segmented control (a radio group); the other formats are under "Other", in a select. */
+const EXPORT_SEGMENTS = { csv: "CSV", xlsx: "Excel", json: "JSON", sqlInsert: "SQL" };
+async function chooseExportFormat(dialog, format) {
+  const segments = dialog.getByRole("radiogroup", { name: "Format" });
+  const segment = EXPORT_SEGMENTS[format];
+  if (segment) {
+    await segments.getByRole("radio", { name: segment, exact: true }).click();
+    return;
+  }
+  await segments.getByRole("radio", { name: "Other", exact: true }).click();
+  await dialog.getByRole("combobox", { name: "Other format" }).selectOption(format);
+}
+/** The export dialog's chosen format, as `chooseExportFormat` names it. */
+async function exportFormat(dialog) {
+  const chosen = await dialog.getByRole("radiogroup", { name: "Format" }).locator('[role="radio"][aria-checked="true"]').getAttribute("data-value");
+  return chosen === "other" ? dialog.getByRole("combobox", { name: "Other format" }).inputValue() : chosen;
+}
+
 function startApp(extraEnv = {}, extraArgs = []) {
   return spawn(exe, [demo, ...extraArgs], {
     env: {
@@ -1368,19 +1387,60 @@ try {
     await open();
     const dialog = page.getByRole("dialog", { name: title });
     await dialog.waitFor();
-    await dialog.getByRole("combobox", { name: /^Format/ }).selectOption(format);
+    await chooseExportFormat(dialog, format);
     if (setup) await setup(dialog);
     await dialog.getByRole("button", { name: "Export…" }).click();
     const message = dialog.locator(".export-result");
     await message.waitFor();
     const text = await message.innerText();
     await shot(`03c-export-${format}`);
-    await dialog.getByRole("button", { name: "Close" }).last().click();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
     await page.evaluate(() => delete window.__spelaionSavePath);
     return text;
   };
   const openResultExport = () => panel.locator(".export-button").getByRole("button", { name: "Export…" }).click();
+  // The dialog archetype (ADR-100): a header with the title and one sentence, the format as a
+  // segmented control whose arrows move the choice, and a footer with Save as task… at the left
+  // and Cancel then Export… at the right.
+  {
+    await openResultExport();
+    const dialog = page.getByRole("dialog", { name: "Export result" });
+    const footer = dialog.locator(".dialog-footer");
+    await footer.waitFor();
+    assert.equal(await dialog.locator(".dialog-header h2").innerText(), "Export result");
+    assert.equal(await dialog.locator(".dialog-header .dialog-description").innerText(), "Write the rows of this result to a file.");
+    assert.ok(await dialog.getByRole("button", { name: "Close dialog" }).isVisible());
+    const segments = dialog.getByRole("radiogroup", { name: "Format" });
+    assert.deepEqual(await segments.getByRole("radio").allInnerTexts(), ["CSV", "Excel", "JSON", "SQL", "Other"]);
+    assert.equal(await exportFormat(dialog), "csv");
+    await segments.getByRole("radio", { name: "CSV", exact: true }).focus();
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await exportFormat(dialog), "xlsx");
+    assert.equal(await segments.getByRole("radio", { name: "Excel", exact: true }).evaluate((radio) => radio === document.activeElement), true);
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await exportFormat(dialog), "csv");
+    assert.deepEqual(await footer.locator(".dialog-footer-secondary button").allInnerTexts(), ["Save as task…"]);
+    assert.deepEqual(await footer.locator(".modal-actions button").allInnerTexts(), ["Cancel", "Export…"]);
+    const secondary = await footer.locator(".dialog-footer-secondary").boundingBox();
+    const actions = await footer.locator(".modal-actions").boundingBox();
+    const footerBox = await footer.boundingBox();
+    assert.ok(secondary.x - footerBox.x < footerBox.width / 4, "Save as task… sits at the left");
+    assert.ok(secondary.x + secondary.width < actions.x, "the actions sit right of it");
+    assert.ok(footerBox.x + footerBox.width - (actions.x + actions.width) < footerBox.width / 8, "Cancel and Export… sit at the right");
+    assert.ok((await dialog.boundingBox()).width <= 561, "a short form is 560px wide");
+    await shot("sdb-583-export-dialog-light");
+    const themeBefore = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; window.dispatchEvent(new Event("spelaion-themechange")); });
+    await shot("sdb-583-export-dialog-dark");
+    await page.evaluate((value) => {
+      if (value === null) document.documentElement.removeAttribute("data-theme");
+      else document.documentElement.dataset.theme = value;
+      window.dispatchEvent(new Event("spelaion-themechange"));
+    }, themeBefore);
+    await footer.getByRole("button", { name: "Cancel", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+  }
   assert.match(
     await exportWith(openResultExport, "Export result", "csv", exportPath("result.csv"), async (dialog) => {
       // A new user's defaults (SDB-66): a comma, UTF-8 with a BOM and formula escaping on.
@@ -1446,7 +1506,7 @@ try {
     await openResultExport();
     const dialog = page.getByRole("dialog", { name: "Export result" });
     await dialog.waitFor();
-    await dialog.getByRole("combobox", { name: /^Format/ }).selectOption("csv");
+    await chooseExportFormat(dialog, "csv");
     // Only an export that runs again can be saved: the loaded rows are this result only.
     await dialog.getByRole("radio", { name: /^The rows loaded/ }).check();
     assert.ok(await dialog.getByRole("button", { name: "Save as task…" }).isDisabled());
@@ -1463,7 +1523,7 @@ try {
     await shot("03d-task-saved");
     await save.getByRole("button", { name: "Done" }).click();
     await save.waitFor({ state: "detached" });
-    await dialog.getByRole("button", { name: "Close" }).last().click();
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
     await page.evaluate(() => delete window.__spelaionOpenFolder);
 
@@ -4680,13 +4740,13 @@ try {
     await page.getByRole("menuitem", { name: "Export 2 tables…" }).click();
     const dialog = page.getByRole("dialog", { name: "Export 2 tables" });
     // The last export was a TSV, with a semicolon for CSV and plain UTF-8 (SDB-66).
-    await dialog.getByRole("combobox", { name: /^Format/ }).selectOption("csv");
+    await chooseExportFormat(dialog, "csv");
     await dialog.getByRole("combobox", { name: /^Delimiter/ }).selectOption(",");
     await dialog.getByRole("combobox", { name: /^Encoding/ }).selectOption("utf8Bom");
     await dialog.getByRole("button", { name: "Export…" }).click();
     await dialog.locator(".export-result", { hasText: "2 files" }).waitFor();
     await shot("05e-export-tables");
-    await dialog.getByRole("button", { name: "Close" }).click();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await page.evaluate(() => delete window.__spelaionOpenFolder);
     assert.equal(readFileSync(join(folder, "orders.csv"), "utf8"), "keep");
     const orders = readFileSync(join(folder, "orders (2).csv"), "utf8").trimEnd().split("\r\n");
@@ -4707,7 +4767,7 @@ try {
     await ordersNode.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Export 2 tables\u2026" }).click();
     const dialog = page.getByRole("dialog", { name: "Export 2 tables" });
-    await dialog.getByRole("combobox", { name: /^Format/ }).selectOption("parquet");
+    await chooseExportFormat(dialog, "parquet");
     await dialog.locator(".export-file summary").click();
     await dialog.locator('input[name="export-name-pattern"]').fill("{schema}_{table}_{date}");
     await shot("05e2-export-parquet-light");
@@ -4722,7 +4782,7 @@ try {
     }, themeBefore);
     await dialog.getByRole("button", { name: "Export\u2026" }).click();
     await dialog.locator(".export-result", { hasText: "2 files" }).waitFor();
-    await dialog.getByRole("button", { name: "Close" }).click();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await page.evaluate(() => delete window.__spelaionOpenFolder);
     const written = readdirSync(folder).sort();
     const dates = [...new Set([before, today()])];
@@ -4749,7 +4809,7 @@ try {
     await ordersNode.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Export 2 tables\u2026" }).click();
     const dialog = page.getByRole("dialog", { name: "Export 2 tables" });
-    await dialog.getByRole("combobox", { name: /^Format/ }).selectOption("xlsx");
+    await chooseExportFormat(dialog, "xlsx");
     await dialog.getByText("One workbook in the folder you choose", { exact: false }).waitFor();
     await dialog.locator(".export-file summary").click();
     await dialog.locator('input[name="export-name-pattern"]').fill("workbook_{date}");
@@ -4766,7 +4826,7 @@ try {
     }, themeBefore);
     await dialog.getByRole("button", { name: "Export\u2026" }).click();
     await dialog.locator(".export-result", { hasText: "a sheet each" }).waitFor();
-    await dialog.getByRole("button", { name: "Close" }).click();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await page.evaluate(() => delete window.__spelaionOpenFolder);
     const written = readdirSync(folder);
     const dates = [...new Set([before, today()])];
@@ -4785,10 +4845,10 @@ try {
     await customerRow.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Export…", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Export customer" });
-    await dialog.getByRole("combobox", { name: /^Format/ }).selectOption("json");
+    await chooseExportFormat(dialog, "json");
     await dialog.getByRole("button", { name: "Export…" }).click();
     await dialog.locator(".export-result", { hasText: "Exported" }).waitFor();
-    await dialog.getByRole("button", { name: "Close" }).click();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await page.evaluate(() => delete window.__spelaionSavePath);
     const customers = JSON.parse(readFileSync(path, "utf8"));
     assert.ok(customers.length > 0);
@@ -5299,10 +5359,10 @@ try {
     const dialog = page.getByRole("dialog", { name: "Export result" });
     assert.ok(await dialog.getByRole("radio", { name: /^Every row the filter keeps/ }).isChecked());
     // The last export was JSON (SDB-66).
-    await dialog.getByRole("combobox", { name: /^Format/ }).selectOption("csv");
+    await chooseExportFormat(dialog, "csv");
     await dialog.getByRole("button", { name: "Export…" }).click();
     await dialog.locator(".export-result", { hasText: "Exported 1,000 rows" }).waitFor();
-    await dialog.getByRole("button", { name: "Close" }).click();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await page.evaluate(() => delete window.__spelaionSavePath);
     const lines = readFileSync(path, "utf8").trimEnd().split("\r\n");
     assert.equal(lines.length, 1_001);
@@ -5315,20 +5375,20 @@ try {
     await page.evaluate((target) => (window.__spelaionSavePath = target), path);
     await panel.locator(".export-button").getByRole("button", { name: "Export…" }).click();
     const dialog = page.getByRole("dialog", { name: "Export result" });
-    await dialog.getByRole("combobox", { name: /^Format/ }).selectOption("csv");
+    await chooseExportFormat(dialog, "csv");
     await dialog.getByRole("combobox", { name: /^Delimiter/ }).selectOption("|");
     await dialog.getByRole("checkbox", { name: "Column names as the first row" }).uncheck();
     await dialog.getByLabel("NULL as", { exact: true }).fill("(null)");
     await dialog.getByRole("combobox", { name: /^Encoding/ }).selectOption("windows1252");
     await dialog.getByRole("checkbox", { name: /^Escape formulas/ }).uncheck();
-    await dialog.getByRole("combobox", { name: /^Format/ }).selectOption("sqlInsert");
+    await chooseExportFormat(dialog, "sqlInsert");
     await dialog.getByLabel("Rows per INSERT").fill("100");
     await dialog.getByRole("combobox", { name: /^Keywords/ }).selectOption("lower");
     await dialog.locator(".export-file summary").click();
     await dialog.getByRole("checkbox", { name: "Compress with gzip" }).check();
     await dialog.getByRole("button", { name: "Export…" }).click();
     await dialog.locator(".export-result", { hasText: "Exported 1,000 rows" }).waitFor();
-    await dialog.getByRole("button", { name: "Close" }).click();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await page.evaluate(() => delete window.__spelaionSavePath);
     const bytes = readFileSync(path);
     assert.deepEqual([bytes[0], bytes[1]], [0x1f, 0x8b], "a gzip file");
@@ -12592,22 +12652,21 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   {
     await panel.locator(".export-button").getByRole("button", { name: "Export…" }).click();
     const dialog = page.getByRole("dialog", { name: "Export result" });
-    const format = dialog.getByRole("combobox", { name: /^Format/ });
-    await format.waitFor();
-    assert.equal(await format.inputValue(), "sqlInsert");
+    await dialog.getByRole("radiogroup", { name: "Format" }).waitFor();
+    assert.equal(await exportFormat(dialog), "sqlInsert");
     assert.equal(await dialog.getByLabel("Rows per INSERT").inputValue(), "100");
     assert.equal(await dialog.getByRole("combobox", { name: /^Keywords/ }).inputValue(), "lower");
     await dialog.locator(".export-file summary").click();
     assert.ok(await dialog.getByRole("checkbox", { name: "Compress with gzip" }).isChecked());
     assert.equal(await dialog.locator('input[name="export-name-pattern"]').inputValue(), "workbook_{date}");
-    await format.selectOption("csv");
+    await chooseExportFormat(dialog, "csv");
     assert.equal(await dialog.getByRole("combobox", { name: /^Delimiter/ }).inputValue(), "|");
     assert.equal(await dialog.getByRole("checkbox", { name: "Column names as the first row" }).isChecked(), false);
     assert.equal(await dialog.getByLabel("NULL as", { exact: true }).inputValue(), "(null)");
     assert.equal(await dialog.getByRole("combobox", { name: /^Encoding/ }).inputValue(), "windows1252");
     assert.equal(await dialog.getByRole("checkbox", { name: /^Escape formulas/ }).isChecked(), false);
     await shot("sdb-66-export-defaults-restored");
-    await dialog.getByRole("button", { name: "Close" }).last().click();
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
   }
   await page.getByRole("button", { name: "Query history", exact: true }).click();

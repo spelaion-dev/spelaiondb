@@ -135,7 +135,8 @@ Each role is defined for both themes:
   menus, popovers, tooltips and autocompletion, and `--shadow-dialog` for dialogs, with
   `--backdrop` behind modal ones; the history laid over the editor in a narrow window has
   `--shadow-panel-overlay`. Inside a bar, the one other shadow is `--shadow-segment`, which
-  lifts the active segment of a segmented control (the result tabs) off its track. Cards and
+  lifts the active segment of a segmented control (the result tabs, a dialog's `Segmented`) off
+  its track. Cards and
   buttons have no shadow, and no selection is an accent edge.
 - Selection is a soft fill (ADR-099): a selected row or item (the explorer's rows, the activity
   bar's open panel, the processes' connections, the Settings sections, the Tasks list, the cell
@@ -238,9 +239,21 @@ animate data, the grid, layout changes or anything while the user types. Under
   what was typed. A compact technical control without a visible label has an accessible name.
   Group fields with a heading and space rather than boxes: a `<fieldset>` keeps its meaning for
   assistive technology but draws no border.
-- **Dialogs.** 400, 560 or 760px wide, 20–24px of padding, a `--text-lg` title and at most one
-  sentence of context before the content; the actions at the bottom right, Cancel before the
-  primary action. Lists inside a dialog are rows divided by hairlines, not a card per item.
+- **Dialogs.** 400, 560 (a short form) or 760px wide; the connection form and other
+  wizard-sized modals keep their size. A dialog has a header, a body and a footer (ADR-100,
+  `DialogFrame` in `components/DialogFrame.tsx`): the header holds the title in `--text-lg`, at
+  most one muted sentence of context under it (`description`) and the close button at the top
+  right, which does what the dialog's Escape does and comes last in the DOM, so the control a
+  dialog focuses first is never it; the body (`.dialog-body`, 24px at the sides) groups its
+  fields by spacing, with a 1px `--line` between groups (`DialogGroup`: a fieldset with its
+  legend when the group has a label, drawn without a box), never boxes; the footer
+  (`DialogFooter`) is a bar on the quieter surface (`--editor-bg`) under a `--line`, with an
+  optional secondary path at the left as a ghost text button ("Save as task…", ADR-089) and the
+  actions at the right in `.modal-actions`, Cancel before the primary or danger action. A choice
+  among a few exclusive options is the result tabs' segmented control (`Segmented`,
+  `.segment-control`): a radio group whose arrows, Home and End move the choice, the chosen
+  option on `--panel` with `--shadow-segment`. Lists inside a dialog are rows divided by
+  hairlines, not a card per item.
 - **Menus.** `--radius-lg`, `--shadow-popover`, 4px of padding, 26px items with a
   `--radius-md` hover, shortcuts right-aligned in `--muted`, 1px separators; destructive items
   come last, in red. Items come in groups by task, separated by a line, the most used first; the
@@ -458,6 +471,12 @@ A confirmation reads:
 - Dialogs opened over a form (trust, password, fingerprint) take Escape first; only the topmost
   closes, and focus returns to what opened it (`modalFocus.ts`). Never decide a safeguard in
   React: dialogs show what the core decided (`check_script`, ADR-008, ADR-029).
+- **The frame** (ADR-100) draws a dialog and changes none of the rules above: Escape, the focus
+  and what each button does stay the dialog's, and its close button is the dialog's Escape (the
+  safe choice; disabled while it runs). Export…, `ConfirmDelete` and the questions in
+  `Dialogs.tsx` (password, trust, repository changes, variables, parameters, statements, risks,
+  a paused script, a choice, open transactions, SSH questions) are on it; a dialog still drawn
+  with its own `.modal` markup moves onto it when it is next changed, with the same content.
 
 ## Errors, empty and disabled states
 

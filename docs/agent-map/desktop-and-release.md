@@ -404,3 +404,14 @@
   `.result-tab-count`; the active segment is `.result-tab-item.active` (the name and its close
   button) or `.messages-tab.active`. The grid outlines the active cell after its lines are drawn,
   so no separator covers the accent.
+- Dialogs are drawn by `DialogFrame.tsx` (ADR-100, point 4): `DialogFrame` (title,
+  `description`, `onClose`, `closeDisabled`, `footer`, `onKeyDown`, the body as children),
+  `DialogFooter` (`secondary` at the left, the actions in `.modal-actions` at the right) and
+  `DialogGroup`. The frame only draws: a dialog keeps its own Escape, focus and phases, and
+  `onClose` is what its Escape does. The close button ("Close dialog") is the last element of the
+  dialog, so `modalFocus.ts` still focuses what it did, and a smoke selector for a footer button
+  named "Close" needs `exact: true`. A few exclusive options are `Segmented.tsx` (a radio group,
+  `.segment-control`), drawn like the result tabs. The export dialog's format is that control for
+  CSV, Excel, JSON and SQL plus "Other" with a select of the rest (`COMMON_FORMATS`); the smoke
+  test picks it with `chooseExportFormat` and reads it with `exportFormat`. Dialogs still on
+  their own `.modal` markup move onto the frame when next changed.

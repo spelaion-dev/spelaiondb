@@ -761,6 +761,20 @@
     "shownOnly_one": "Solo las columnas visibles ({{formattedCount}} oculta)",
     "shownOnly_other": "Solo las columnas visibles ({{formattedCount}} ocultas)",
     "format": "Formato",
+    "formats": {
+      "csv": "CSV",
+      "xlsx": "Excel",
+      "json": "JSON",
+      "sqlInsert": "SQL",
+      "other": "Otro"
+    },
+    "otherFormat": "Otro formato",
+    "description": {
+      "result": "Escribe las filas de este resultado en un archivo.",
+      "selection": "Escribe las celdas seleccionadas en un archivo.",
+      "table": "Escribe las filas de esta tabla en un archivo.",
+      "tables": "Escribe las filas de estas tablas en la carpeta que elijas."
+    },
     "csvOptions": "Opciones de CSV",
     "delimiter": "Separador",
     "otherDelimiter": "Otro separador",

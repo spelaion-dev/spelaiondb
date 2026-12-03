@@ -6,6 +6,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 /** Where the dialog is: asking, deleting, or asking again after a failure. */
 type Phase = { kind: "asking" } | { kind: "deleting" } | { kind: "failed"; message: string };
@@ -56,37 +57,40 @@ export function ConfirmDelete(props: {
   }
   const error = failure();
 
+  const onCancel = () => {
+    if (!deleting) props.onCancel();
+  };
+
   return (
-    <div className="modal-backdrop">
-      <div
-        className="modal confirm-delete"
-        role="dialog"
-        aria-modal="true"
-        aria-label={props.title}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            e.stopPropagation();
-            if (!deleting) props.onCancel();
-          }
-        }}
-      >
-        <h2>{props.title}</h2>
-        {props.children}
-        {error && (
-          <p className="error small" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="modal-actions">
+    <DialogFrame
+      title={props.title}
+      className="confirm-delete"
+      onClose={onCancel}
+      closeDisabled={deleting}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          onCancel();
+        }
+      }}
+      footer={
+        <DialogFooter>
           <button ref={cancel} type="button" onClick={props.onCancel} disabled={deleting}>
             {t("cancel")}
           </button>
           <button type="button" className="danger" onClick={() => void confirm()} disabled={deleting || props.blocked}>
             {deleting ? t("deleting") : props.action}
           </button>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      }
+    >
+      {props.children}
+      {error && (
+        <p className="error small" role="alert">
+          {error}
+        </p>
+      )}
+    </DialogFrame>
   );
 }

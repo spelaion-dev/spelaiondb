@@ -761,6 +761,20 @@
     "shownOnly_one": "Only the shown columns ({{formattedCount}} hidden)",
     "shownOnly_other": "Only the shown columns ({{formattedCount}} hidden)",
     "format": "Format",
+    "formats": {
+      "csv": "CSV",
+      "xlsx": "Excel",
+      "json": "JSON",
+      "sqlInsert": "SQL",
+      "other": "Other"
+    },
+    "otherFormat": "Other format",
+    "description": {
+      "result": "Write the rows of this result to a file.",
+      "selection": "Write the selected cells to a file.",
+      "table": "Write the rows of this table to a file.",
+      "tables": "Write the rows of these tables into the folder you choose."
+    },
     "csvOptions": "CSV options",
     "delimiter": "Delimiter",
     "otherDelimiter": "Other delimiter",
