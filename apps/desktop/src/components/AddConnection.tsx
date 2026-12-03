@@ -565,7 +565,7 @@ function ConnectionForm(props: {
   const [kubeProfile, setKubeProfile] = useState("");
   const initialProfileSeen = useRef(false);
   const [password, setPassword] = useState(prefill?.password ?? props.initialPassword ?? "");
-  /** The user typed a name: the pattern stops filling it (until the field is emptied). */
+  /** The user typed a name: the pattern stops filling it (for a new connection, until the field is emptied). */
   const [nameTyped, setNameTyped] = useState(Boolean(editing));
   const [engineError, setEngineError] = useState<string | null>(null);
   // The step-by-step test (ADR-032); `testError` is a failure before any step could run.
@@ -788,7 +788,8 @@ function ConnectionForm(props: {
   // A new connection is named by the personal pattern (ADR-030) until the user types a name.
   const suggestKey = JSON.stringify([request.engine, request.host, request.port, request.database, request.user, request.env]);
   useEffect(() => {
-    if (nameTyped) return;
+    // An existing connection keeps its name: emptying the field while renaming must not refill it.
+    if (nameTyped || editing) return;
     let current = true;
     call(commands.suggestConnectionName(request))
       .then((name) => {
@@ -798,7 +799,7 @@ function ConnectionForm(props: {
     return () => {
       current = false;
     };
-  }, [suggestKey, nameTyped]);
+  }, [suggestKey, nameTyped, editing]);
 
   async function trustForKubernetes(): Promise<boolean> {
     if (useApp.getState().workspace?.trusted) return true;
