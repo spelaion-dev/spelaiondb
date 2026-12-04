@@ -2605,8 +2605,9 @@ try {
   await waitForHistoryCount(historyCount);
   await page.getByRole("button", { name: "Close query history" }).click();
 
-  // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
-  step("history disabled: successful and failed SQL leave no entries", { needs: ["error with its position underlined"] });
+  // Needs (e2e/steps.mjs): on the Shop query tab of the error step, as the history step leaves it
+  // (reopened and disconnected, so its toolbar has no Auto-commit checkbox).
+  step("history disabled: successful and failed SQL leave no entries", { needs: ["error with its position underlined", "history: successes, errors, search"] });
   await setHistorySaving("Shop (SQLite)", false, "sdb-102-history-option");
   assert.equal(await panel.getByRole("checkbox").count(), 0, "the editor toolbar no longer has the history checkbox");
   await replaceQuery(panel, "select 'private_history_marker' as secret;");
@@ -12801,7 +12802,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.evaluate(() => delete window.__spelaionImportDirs);
   }
 
-  step("open tabs survive a restart (ADR-036): a file and two consoles come back with their text, disconnected, and nothing runs");
+  // Needs (e2e/steps.mjs): the analytics connection its second console opens.
+  step("open tabs survive a restart (ADR-036): a file and two consoles come back with their text, disconnected, and nothing runs", { needs: ["DuckDB: a new database file"] });
   const restartFile = join(userDir, "sql files", "restart.sql");
   mkdirSync(dirname(restartFile), { recursive: true }); // made by the SQL files step, unless run alone
   writeFileSync(restartFile, "select 'restart_file_marker';\n");
@@ -13384,7 +13386,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await invoke("close_folder", { root: secondRoot });
   }
 
-  step("tabs: close all, then close others asks once for a transaction and a running query, keeps pinned tabs, and reopen brings tabs back disconnected");
+  // Needs (e2e/steps.mjs): console.sql and the other recent files the welcome panel lists.
+  step("tabs: close all, then close others asks once for a transaction and a running query, keeps pinned tabs, and reopen brings tabs back disconnected", { needs: ["SQL files: Ctrl+O opens one"] });
   {
     const tabs = page.locator(".tabbar .tab");
     const activeTab = page.locator(".tabbar .tab.active");

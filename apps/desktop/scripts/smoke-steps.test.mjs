@@ -77,7 +77,7 @@ test("--skip and --from leave out the steps they name", () => {
   assert.ok(!indexes(skipped.run).includes(h2));
   const from = selectSteps(steps.units, { from: "five million rows", only: [], skip: [] });
   assert.ok(indexes(from.run).includes(named("DuckDB: a new database file")));
-  assert.ok(!indexes(from.run).includes(named("SQL files: Ctrl+O")));
+  assert.ok(!indexes(from.run).includes(named("split view: two tabs side by side")));
 });
 
 test("each selection's copy is valid JavaScript, line for line", () => {
