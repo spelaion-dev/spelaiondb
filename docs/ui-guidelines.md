@@ -266,7 +266,8 @@ animate data, the grid, layout changes or anything while the user types. Under
   dialog focuses first is never it; the body (`.dialog-body`, 24px at the sides) groups its
   fields by spacing, with a 1px `--line` between groups (`DialogGroup`: a fieldset with its
   legend when the group has a label, drawn without a box), never boxes; the footer
-  (`DialogFooter`) is a bar on the quieter surface (`--editor-bg`) under a `--line`, with an
+  (`DialogFooter`) is a bar on the quieter surface (`--editor-bg`) under a `--line`, which
+  alone sets it apart while that surface equals `--panel` (ADR-102, no token of its own), with an
   optional secondary path at the left as a ghost text button ("Save as task…", ADR-089) and the
   actions at the right in `.modal-actions`, Cancel before the primary or danger action. A choice
   among a few exclusive options is the result tabs' segmented control (`Segmented`,
@@ -324,7 +325,7 @@ animate data, the grid, layout changes or anything while the user types. Under
 
   Settings has the same section list at the left with the soft fill, and its section's title in
   `--text-xl` with 24px and 32px of padding, but stays the wizard-sized modal "A modal dialog"
-  describes: it opens over the workspace and closes with Escape or Ctrl+W.
+  describes: it opens over the workspace and closes with Escape or Ctrl+W (ADR-102).
 - **Scrollbars.** Thin and themed in every scrolling region, the grid included: a transparent
   track and a thumb from a token that widens on hover. Check them on WebKitGTK. One global rule
   in `styles.css` draws them from the `--scrollbar-*` tokens; a region never sets its own
