@@ -3839,9 +3839,11 @@ select {
   font-weight: 600;
   min-width: 28px;
 }
+/* Its text on the soft fill is --fg, as every toggle with text (SDB-610): --accent on it is
+   under 4.5:1. */
 .grid-find-case.active {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--fg);
 }
 .grid-find-status {
   min-width: 76px;
@@ -4716,6 +4718,9 @@ span.pick-key {
   background: var(--editor-bg);
 }
 .object-edit-row:empty { display: none; }
+/* While the next page or a refresh loads, the grid (and its bar) is gone: the row keeps the
+   bar's height, set by the tab, so the grid does not move (SDB-613). */
+.object-edit-row.holding:empty { display: block; }
 .object-edit-row > .result-editing {
   border-top: none;
   background: transparent;
@@ -4747,8 +4752,9 @@ span.pick-key {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-/* The status line: the pages at the left; how the rows can be edited, the rows and the time at
-   the right. */
+/* The status line, one line (SDB-614): the pages at the left; at the right, kept together, how
+   the rows can be edited (a short label, the reason in its tooltip), the rows and the time. In
+   a window too narrow for both, the right part goes under the pages, still at the right. */
 .object-status {
   display: flex;
   flex: none;
@@ -4761,7 +4767,15 @@ span.pick-key {
   color: var(--muted);
   font-size: var(--text-sm);
 }
-.object-status > .statusline {
+.object-status-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-lg);
+  min-width: 0;
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+.object-status .statusline {
   padding: 0;
   border-top: none;
   font-variant-numeric: tabular-nums;

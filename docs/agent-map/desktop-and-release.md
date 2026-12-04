@@ -425,13 +425,19 @@
   `.table-bar` (`TableDataBar`: WHERE, ORDER BY, Apply), `.object-edit-row` and the
   `.results-pane`. `Results` takes `objectLayout`: it draws no result tabs, portals its
   `.result-tools` into `.object-tools`, and ends with `.object-status` (`TablePager` at the left;
-  `editabilityStatus`' words, then the `.statusline` with the rows and the time, at the right).
+  `.object-status-end` at the right: `TableEditability`, the short label of `editabilityStatus`
+  with its full text as tooltip and `aria-describedby`, then the `.statusline` with the rows and
+  the time). The smoke test checks that line is one bar high at its window size (SDB-614).
   `ResultGrid` portals the row edit bar into `.object-edit-row` (`editBarTarget`) only when the
-  core says the rows can be edited, so the row is empty and hidden otherwise; the query result's
-  bar keeps its own place and order. The smoke test reads that order and the panel's border and
+  core says the rows can be edited, so the row is empty and hidden otherwise; while a page or a
+  refresh loads (the grid unmounts), `EditorTab` keeps the row at the bar's last measured height
+  (`.holding`, SDB-613), which decides nothing about editability; the smoke test samples the
+  grid's top every frame across Next page. The query result's bar keeps its own place and order. The smoke test reads that order and the panel's border and
   shadow, and the result's id from `.result-view[data-result]` (there is no result tab). Header
   key marks come from the core: the primary key from `describe_table` (`primaryKey` prop), the
-  foreign keys from `table_keys` (`keyColumns`), drawn with `PATHS.key` and `PATHS.link`.
+  foreign keys from `table_keys` (`keyColumns`), drawn with `PATHS.key` and `PATHS.link`; the
+  active cell's accessible text adds `results.accessiblePrimaryKey` from the same `keyMarks`
+  and the foreign key's `references.accessibleKey` (SDB-612).
 - The other object tabs reuse those classes (SDB-611). `ObjectSource` (`ObjectBar.tsx`) draws
   the left of every `.object-bar` (logo, connection, type badge, `.object-name` with
   `title="schema.object"`); table data, `TableDetailsView` and `ResultsWindow` all use it.

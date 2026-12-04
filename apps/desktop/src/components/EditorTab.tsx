@@ -1,7 +1,7 @@
 // An editor tab: its own session in the core (ADR-004), editor, execution and results.
 
 import { useConnectionName } from "../folders";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type ConnectionKey, connectionOfTag, connectionTag, keyOf, listedConnection, stillOnConnection, tabConnection, tabConnectionOf, tabOnConnection } from "../connectionKey";
 import { Channel } from "@tauri-apps/api/core";
@@ -369,6 +369,23 @@ export function EditorTab({ tab }: { tab: Tab }) {
   /** A page load is between its start and the start of its run. */
   const pageLoad = useFlag();
   const pageLoading = pageLoad.on;
+  /** The row edit bar's height while the grid draws it (SDB-613). The grid unmounts while the
+   *  next page or a refresh loads, and its bar with it: the row keeps this height until the
+   *  grid is back, so the grid does not move. Whether the bar is drawn again stays the grid's
+   *  call, from the core's answer (SDB-580); this only holds the place. */
+  const [editRowHeight, setEditRowHeight] = useState(0);
+  const holdEditRow = editRowHeight > 0 && (running || pageLoading || refreshRestoring);
+  useLayoutEffect(() => {
+    if (!editSlot) return;
+    const measure = () => {
+      if (editSlot.childElementCount > 0) setEditRowHeight(editSlot.offsetHeight);
+      else if (!editSlot.classList.contains("holding")) setEditRowHeight(0);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(editSlot);
+    return () => observer.disconnect();
+  }, [editSlot]);
   const queryPageBusy = useRef(false);
   const [queryPageSize, setQueryPageSize] = useState(DEFAULT_PAGE_SIZE);
   useEffect(() => {
@@ -2191,7 +2208,11 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
               columns={tableColumns}
               loaded={!!tab.run && !running && !tab.run.error && tab.run.results.length > 0}
             />
-            <div className="object-edit-row" ref={setEditSlot} />
+            <div
+              className={`object-edit-row${holdEditRow ? " holding" : ""}`}
+              style={holdEditRow ? { minHeight: editRowHeight } : undefined}
+              ref={setEditSlot}
+            />
             {resultsArea}
           </div>
         )}
@@ -2371,7 +2392,7 @@ export function Results({
     tabs?: HTMLElement | null;
     editBar: HTMLElement | null;
     pager: ReactNode;
-    editability: { text: string; readOnly: boolean } | null;
+    editability: { label: string; text: string; readOnly: boolean } | null;
     primaryKey?: string[];
   };
   /** The button that hides the SQL editor (SQL tabs only). */
@@ -2678,14 +2699,26 @@ export function Results({
         // rows can be edited, then the rows and the time.
         <div className="object-status">
           {objectLayout.pager}
-          <div className="spacer" />
-          {objectLayout.editability && (
-            <span className={`table-editability${objectLayout.editability.readOnly ? " result-read-only" : ""}`} role="status" title={objectLayout.editability.text}>{objectLayout.editability.text}</span>
-          )}
-          {statusLine}
+          <div className="object-status-end">
+            {objectLayout.editability && <TableEditability {...objectLayout.editability} />}
+            {statusLine}
+          </div>
         </div>
       ) : statusLine}
     </div>
+  );
+}
+
+/** How a table data tab's rows can be edited, at the right of its status line: a short label
+ *  that keeps the line on one row (SDB-614), the core's whole answer ("Read-only: why") in its
+ *  tooltip and as its accessible description. */
+function TableEditability({ label, text, readOnly }: { label: string; text: string; readOnly: boolean }) {
+  const detail = useId();
+  return (
+    <>
+      <span className={`table-editability${readOnly ? " result-read-only" : ""}`} role="status" title={text} aria-describedby={detail}>{label}</span>
+      <span id={detail} hidden>{text}</span>
+    </>
   );
 }
 

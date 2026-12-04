@@ -156,8 +156,13 @@ Each role is defined for both themes:
   each change is in its tooltip; "No pending changes" in `--muted` when there is none), Discard
   and Save changes (primary). The grid. The status line: the pages at the left (first, previous,
   the page's number, "rows 1–500 of 12,480", next, last, then rows per page, Count and Load every
-  row…), and at the right how the rows can be edited ("Editable: changes are saved by the
-  primary key", or "Read-only:" and the core's reason), the rows and the time.
+  row…), and at the right how the rows can be edited, the rows and the time, on one line at
+  1280×800 (SDB-614): the editability is a short label ("Editable", "Read-only", "Checking…")
+  whose tooltip and accessible description are the core's whole answer ("Editable: changes are
+  saved by the primary key", or "Read-only:" and the core's reason). Only in a window too
+  narrow for both does the right part go under the pages, still at the right. While the next
+  page or a refresh loads, the row edit bar's row keeps its height, so the grid does not move
+  (SDB-613); whether the bar comes back is still the core's answer.
 - A result in its own window (ADR-083) is the same raised panel filling the window: its object bar
   holds the connection's logo, name and type badge, then where the results come from ("Results of
   Query 1") at 600, the result picker (the result tabs' segmented control) only when the run holds
@@ -186,7 +191,11 @@ Each role is defined for both themes:
   bar's open panel, the processes' connections, the Settings sections, the Tasks list, the cell
   panel's picked column, the result side actions, menus and pickers) is `--accent-soft` with
   `--radius-md`, inset 2–6px from its region's edges so the fill never touches them, and its
-  text is `--fg`. Hover is `--hover`, never the selection's fill. Keyboard focus stays the
+  text is `--fg`. A toggle that is on uses the same fill: one with text ("Aa", Match case in
+  the grid's find) draws it in `--fg`, since `--accent` on the fill is under 4.5:1; an icon-only
+  one (the explorer's header toggles, Run options, chart, transpose) may keep `--accent`, at
+  3:1 or more (SDB-610, checked by `contrast.test.mjs`). Hover is `--hover`, never the
+  selection's fill. Keyboard focus stays the
   accent outline (see Accessibility): it is not selection. The one accent edge left is the
   focused pane of a split (SDB-30), which marks where the keyboard goes, not a selection.
 - Heights: `--control-sm` 24px (icon buttons in toolbars, inline controls), `--control-md`
@@ -406,8 +415,10 @@ animate data, the grid, layout changes or anything while the user types. Under
   A column of the table's primary key shows a key before its name in the header, and a column
   of one of its foreign keys a link (ADR-100), both in `--muted`; the link is also drawn at the
   right of each of its cells, where a click opens the referenced row. The marks come from the
-  core (the table's description and its keys), never from the column names. A cell with a
-  pending edit is filled with `--grid-edited`.
+  core (the table's description and its keys), never from the column names, and the active
+  cell's announcement says them in words: "Primary key." and the foreign key's "Foreign key:
+  Ctrl+Enter opens the referenced row." (SDB-612). A cell with a pending edit is filled with
+  `--grid-edited`.
 - The result grid remains backed by the core and rendered as a canvas (ADR-010). Keyboard
   support alone does not make its contents accessible to screen readers: provide an accessible
   way to reach headers, values and selection when working on that area, without moving result
