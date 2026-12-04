@@ -2616,7 +2616,13 @@ export function Results({
         )}
         {maximizeButton}
       </div>}
-      {running && <ResultRunProgress key={run.startedAt} startedAt={run.startedAt} status={runStatus} cancelRequested={cancelRequested} onCancel={onCancelRun} />}
+      {running && (objectLayout ? (
+        // A table data tab's page loads and refreshes lay the progress over the top of the grid,
+        // so the grid does not move for a load of a frame or two (SDB-613).
+        <div className="result-run-overlay">
+          <ResultRunProgress key={run.startedAt} startedAt={run.startedAt} status={runStatus} cancelRequested={cancelRequested} onCancel={onCancelRun} />
+        </div>
+      ) : <ResultRunProgress key={run.startedAt} startedAt={run.startedAt} status={runStatus} cancelRequested={cancelRequested} onCancel={onCancelRun} />)}
       {active && filterError?.result === active.id && <div id={`result-filter-error-${active.id}`} className="result-filter-error" role="alert">{filterError.message}</div>}
       <div className="result-body">
         {active && chartShown[active.id] && (

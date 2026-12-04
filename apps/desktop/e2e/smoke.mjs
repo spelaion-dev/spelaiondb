@@ -5576,12 +5576,15 @@ try {
   await panel.getByRole("button", { name: "Count", exact: true }).click();
   await page.waitForFunction(() => window.__sdb141.pending.length === 1);
   const firstPageResult = await panel.locator(".grid-scroller").elementHandle();
-  // The row edit bar's row keeps its height while the next page loads, so the grid does not
-  // move (SDB-613): its height and the grid's top, every frame until the new page is drawn.
-  const before = await panel.locator(".object-panel").evaluate((el) => {
+  // The row edit bar's row keeps its height and the run's progress lies over the grid while the
+  // next page or a refresh loads, so the grid does not move (SDB-613): the row's height, the
+  // pane's top and the grid's own top (when it is drawn), every frame until the new page is.
+  const sampleStill = () => panel.locator(".object-panel").evaluate((el) => {
+    const top = (selector) => el.querySelector(selector)?.getBoundingClientRect().top ?? null;
     const look = () => ({
       row: el.querySelector(".object-edit-row")?.getBoundingClientRect().height ?? -1,
-      grid: el.querySelector(".results-pane")?.getBoundingClientRect().top ?? -1,
+      pane: top(".results-pane") ?? -1,
+      grid: top(".grid-scroller"),
     });
     const seen = [];
     window.__sdb613 = seen;
@@ -5593,21 +5596,37 @@ try {
     requestAnimationFrame(sample);
     return look();
   });
-  await panel.getByRole("button", { name: "Next page" }).click();
-  await range.filter({ hasText: "rows 501–1,000" }).waitFor();
-  await page.waitForFunction((button) => !button.isConnected, firstPageResult);
-  await panel.locator(".statusline", { hasText: "500 rows" }).waitFor();
-  {
+  const assertStill = async (before, what) => {
     const seen = await page.evaluate(() => {
       const frames = window.__sdb613;
       delete window.__sdb613;
       return frames;
     });
-    const moved = seen.filter((frame) => Math.abs(frame.row - before.row) > 0.5 || Math.abs(frame.grid - before.grid) > 0.5);
-    assert.deepEqual(moved, [], `the grid stays where it was while the page loads: ${JSON.stringify(before)}`);
+    assert.notEqual(before.grid, null, "the grid is drawn before the page loads");
+    assert.ok(seen.some((frame) => frame.grid !== null), `frames with the grid were sampled across ${what}`);
+    const moved = seen.filter((frame) => Math.abs(frame.row - before.row) > 0.5 ||
+      Math.abs(frame.pane - before.pane) > 0.5 || (frame.grid !== null && Math.abs(frame.grid - before.grid) > 0.5));
+    assert.deepEqual(moved, [], `the grid stays where it was across ${what}: ${JSON.stringify(before)}`);
+  };
+  {
+    const before = await sampleStill();
+    await panel.getByRole("button", { name: "Next page" }).click();
+    await range.filter({ hasText: "rows 501–1,000" }).waitFor();
+    await page.waitForFunction((button) => !button.isConnected, firstPageResult);
+    await panel.locator(".statusline", { hasText: "500 rows" }).waitFor();
+    await assertStill(before, "Next page");
   }
   await page.evaluate(() => window.__sdb141.pending.shift()());
   await range.filter({ hasText: "rows 501–1,000 of 50,000" }).waitFor();
+  {
+    const shown = await panel.locator(".result-view").getAttribute("data-result");
+    const before = await sampleStill();
+    await panel.locator(".result-tools").getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.waitForFunction(([old]) => document.querySelector('.tab-panel:not([hidden]) .result-view')?.getAttribute("data-result") !== old, [shown]);
+    await range.filter({ hasText: "rows 501–1,000" }).waitFor();
+    await panel.locator(".statusline", { hasText: "500 rows" }).waitFor();
+    await assertStill(before, "Refresh");
+  }
   await panel.getByRole("button", { name: "Count", exact: true }).click();
   await page.waitForFunction(() => window.__sdb141.pending.length === 1);
   await panel.getByRole("textbox", { name: "WHERE" }).fill("id > 49998");

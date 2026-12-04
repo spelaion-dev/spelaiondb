@@ -431,8 +431,10 @@
   `ResultGrid` portals the row edit bar into `.object-edit-row` (`editBarTarget`) only when the
   core says the rows can be edited, so the row is empty and hidden otherwise; while a page or a
   refresh loads (the grid unmounts), `EditorTab` keeps the row at the bar's last measured height
-  (`.holding`, SDB-613), which decides nothing about editability; the smoke test samples the
-  grid's top every frame across Next page. The query result's bar keeps its own place and order. The smoke test reads that order and the panel's border and
+  (`.holding`, SDB-613), which decides nothing about editability, and `Results` draws the run's
+  `ResultRunProgress` inside `.result-run-overlay` (no height; the row laid over the grid's top)
+  instead of above the grid; the smoke test samples the edit row's height, the pane's top and
+  `.grid-scroller`'s top every frame across Next page and Refresh. The query result's bar keeps its own place and order. The smoke test reads that order and the panel's border and
   shadow, and the result's id from `.result-view[data-result]` (there is no result tab). Header
   key marks come from the core: the primary key from `describe_table` (`primaryKey` prop), the
   foreign keys from `table_keys` (`keyColumns`), drawn with `PATHS.key` and `PATHS.link`; the

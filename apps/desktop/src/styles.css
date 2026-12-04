@@ -2331,6 +2331,19 @@ select {
   border-bottom: 1px solid var(--line);
   font-size: var(--text-sm);
 }
+/* A table data tab's progress takes no room: a row laid over the top of the grid, so paging and
+   Refresh do not move it (SDB-613). */
+.result-run-overlay {
+  position: relative;
+  flex: none;
+  height: 0;
+  z-index: var(--z-grid-overlay);
+}
+.result-run-overlay > .result-run-progress {
+  position: absolute;
+  inset: 0 0 auto;
+  background: var(--panel);
+}
 .result-run-elapsed {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

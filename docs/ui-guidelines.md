@@ -619,7 +619,9 @@ lookups follow the same rules:
 - **Progress:** what is really known, never an invented percentage: each statement's message,
   rows written and size, table 2 of 5, each step of a connection test with its time. Editor
   and table data queries show elapsed time and Cancel query in a row below the results toolbar,
-  beside the running state. Screen readers announce status changes without announcing each tick.
+  beside the running state; on a table data tab that row lies over the top of the grid instead
+  of taking room, so paging and Refresh never move the grid. Screen readers announce status
+  changes without announcing each tick.
 - **Cancel:** what reaches a server or writes a file can be cancelled from where it started:
   Run becomes Cancel in the same place, an export dialog has Cancel export. The button is
   secondary, named "Cancel" plus the object where it stands alone, and asks the core
