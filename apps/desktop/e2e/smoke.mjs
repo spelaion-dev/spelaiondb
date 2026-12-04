@@ -10270,19 +10270,36 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // The row the grid announces for its selected cell, once its value is read.
     const cell = grid.getByRole("gridcell");
     const selectedRow = async () => {
-      await page.waitForFunction((el) => /^Row [\d,]+, id \(.+\): \d+$/.test(el?.textContent ?? ""), await cell.elementHandle());
       const [, row, value] = (await cell.textContent()).match(/^Row ([\d,]+), id \(.+\): (\d+)$/);
       const number = Number(row.replace(/,/g, ""));
       assert.equal(Number(value), number - 1, "the row shows its own value");
       return number;
     };
-    // A click on the first and the last row the grid shows.
-    const clickTop = async () => { await page.mouse.click(box.x + rowNum + 20, box.y + 34 + 12); return selectedRow(); };
-    const clickBottom = async () => { await page.mouse.click(box.x + rowNum + 20, box.y + viewH - 12); return selectedRow(); };
+    // A click on the first and the last row the grid shows, then the row it selected. The grid
+    // announces a cell only when the core has answered its value, and until then the cell keeps
+    // the previous one's text, which is a row too: read right after the click it is the row
+    // selected before. Each announcement is a cell with an id of its own, written whole before
+    // the grid points at it, so the new row is there once the grid points at another id. A click
+    // on the cell already selected announces nothing new, so each click here is on another row.
+    const gridHandle = await grid.elementHandle();
+    const clickRow = async (y) => {
+      const before = await grid.getAttribute("aria-activedescendant");
+      await page.mouse.click(box.x + rowNum + 20, y);
+      await page.waitForFunction(([el, before]) => {
+        const id = el.getAttribute("aria-activedescendant");
+        return id !== null && id !== before && /^Row [\d,]+, id \(.+\): \d+$/.test(document.getElementById(id)?.textContent ?? "");
+      }, [gridHandle, before]);
+      return selectedRow();
+    };
+    const clickTop = () => clickRow(box.y + 34 + 12);
+    const clickBottom = () => clickRow(box.y + viewH - 12);
     assert.equal(await clickTop(), 1);
-    // Ctrl+End selects the last row and scrolls it into view, where a click finds it.
+    // Ctrl+End selects the last row and scrolls it into view, where a click finds it (from the
+    // row above it, so that the click selects another row).
     await page.keyboard.press("Control+End");
     await cell.getByText(/^Row 5,000,000, id \(.+\): 4999999$/).waitFor();
+    await page.keyboard.press("ArrowUp");
+    await cell.getByText(/^Row 4,999,999, id \(.+\): 4999998$/).waitFor();
     assert.equal(await clickBottom(), 5_000_000);
     await setTheme("dark", "dark");
     await shot("12a6-grid-past-height-cap-dark");
@@ -10295,23 +10312,26 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
       el.addEventListener("wheel", (e) => { window.__gridWheel.y += e.deltaY; window.__gridWheel.modes.push(e.deltaMode); });
     });
     await page.mouse.move(box.x + rowNum + 20, box.y + 200);
+    // The wheel event reaches the page after `mouse.wheel` returns; the grid's own listener
+    // scrolls in the same dispatch, before this one counts it.
     await page.mouse.wheel(0, -240);
-    await page.waitForTimeout(300);
+    await page.waitForFunction(() => window.__gridWheel.modes.length > 0);
     const wheel = await page.evaluate(() => window.__gridWheel);
     assert.ok(wheel.y < 0 && wheel.modes.every((mode) => mode === 0), `wheel ${JSON.stringify(wheel)}`);
     // The last row ended at the bottom; the row now at the bottom is that many pixels higher.
     assert.equal(await clickBottom(), Math.floor((5_000_000 * 24 - 12 + wheel.y) / 24) + 1);
-    // The scroll bar: its middle shows the middle rows, its end the last row.
+    // The scroll bar: its middle shows the middle rows, its end the last row. A click reads the
+    // container's position when it lands (`contentTop`), not the scroll event that follows.
     await grid.evaluate((el) => (el.scrollTop = (el.scrollHeight - el.clientHeight) / 2));
-    await page.waitForTimeout(300);
     const middle = await clickTop();
     assert.ok(Math.abs(middle - 2_500_000) < 1_000, `the middle of the scroll shows row ${middle}`);
     await grid.evaluate((el) => (el.scrollTop = el.scrollHeight));
-    await page.waitForTimeout(300);
     assert.equal(await clickBottom(), 5_000_000);
-    // Ctrl+Home goes back to the first row.
+    // Ctrl+Home goes back to the first row (then one down, so that the click selects another row).
     await page.keyboard.press("Control+Home");
     await cell.getByText(/^Row 1, id \(.+\): 0$/).waitFor();
+    await page.keyboard.press("ArrowDown");
+    await cell.getByText(/^Row 2, id \(.+\): 1$/).waitFor();
     assert.equal(await clickTop(), 1);
     await page.keyboard.press("Control+w");
   }
