@@ -15,19 +15,31 @@ These notes are for Claude Code sessions only; AGENTS.md still rules everything 
   procedure itself lives in the repository (`CONTRIBUTING.md` and its scripts), not in the
   prompt. The manual Windows smoke is one command, `scripts/full-smoke.ps1` (pass the steps to
   skip as `--skip "…"`); it cleans up after itself, so the prompt needs no cleanup steps for it.
+- Run `scripts/full-smoke.ps1` in the background (`run_in_background`), never in the
+  foreground: a full run with builds takes about 13 minutes, longer than a foreground command
+  may run, and a run that is killed skips its cleanup. Read its summary block, not the whole
+  log.
 - No subagent only waits: `gh pr merge --auto` queues a pull request once its checks pass.
 
 ## Batches of pull requests
-- Before testing a batch, order its pull requests and stack them: rebase each on the one
-  before and resolve conflicts in the docs at once. One full smoke on the top of the stack
-  tests them together; then queue them in that order.
+- Every pull request stays on its own branch from an up-to-date `dev` (AGENTS.md). Never stack
+  one on another: the merge queue rebases each one on `dev`, so a pull request stacked on
+  another carries its commits and lands them even if the other fails or is dropped.
+- To test a batch together, merge its branches into a throwaway local branch and run one full
+  smoke there, then delete it:
+  `git switch -c tmp/batch origin/dev`, `git merge --no-edit <branch>…`, the smoke, then
+  `git switch dev` and `git branch -D tmp/batch`. Never push it. Then queue the pull requests;
+  rebase one on `dev` only when it conflicts.
 - Changes to `docs/ui-guidelines.md` and `docs/agent-map/` go in commits apart from the code,
   so a conflict there is resolved without touching the code or testing again.
 - A conflict in the docs only, resolved without changing code, needs no new smoke run.
 
 ## Flaky smoke steps
 - When a step known to be flaky fails and the pull request does not change what it tests,
-  re-run that step alone if the smoke allows it, not the whole smoke; at most one full re-run.
+  re-run only that step: `scripts/full-smoke.ps1 -NoBuild -KeepContainers --only "<step>"`
+  (then `-RemoveKeptContainers` when done). At most one full re-run.
+- A step that passes in a full run but fails when run alone is not flaky: it is missing a
+  `needs` (see "The smoke test" in `CONTRIBUTING.md`). Add the `needs`.
 - A step that fails twice without a cause in the change becomes a Backlog item.
 
 ## Sessions
