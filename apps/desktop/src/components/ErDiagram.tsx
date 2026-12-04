@@ -38,6 +38,7 @@ import { CONNECTING, DISCONNECTED, connectedWith, lostSession, statusName } from
 import { ConfirmDelete } from "./ConfirmDelete";
 import { Icon } from "./Icons";
 import { ObjectMenu } from "./ObjectMenu";
+import { Segmented } from "./Segmented";
 
 /** Ids the core keeps each tab's model under. */
 let nextDiagram = 1;
@@ -1061,20 +1062,12 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
   return (
     <div className="er-view">
       <div className="er-toolbar" role="toolbar" aria-label={t("diagram.toolbar")}>
-        <div className="segmented" role="radiogroup" aria-label={t("diagram.columns")}>
-          {(["all", "keys", "none"] as const).map((columns) => (
-            <button
-              key={columns}
-              type="button"
-              role="radio"
-              aria-checked={options.columns === columns}
-              className={options.columns === columns ? "active" : ""}
-              onClick={() => { setOptions((o) => ({ ...o, columns })); if (savedDiagram) markModified(); }}
-            >
-              {t(`diagram.show.${columns}`)}
-            </button>
-          ))}
-        </div>
+        <Segmented<DiagramColumnsItem>
+          label={t("diagram.columns")}
+          value={options.columns}
+          options={(["all", "keys", "none"] as const).map((columns) => ({ value: columns, label: t(`diagram.show.${columns}`) }))}
+          onChange={(columns) => { setOptions((o) => ({ ...o, columns })); if (savedDiagram) markModified(); }}
+        />
         <label className="check">
           <input type="checkbox" checked={options.types} disabled={options.columns === "none"} onChange={(e) => { setOptions((o) => ({ ...o, types: e.target.checked })); if (savedDiagram) markModified(); }} />
           {t("diagram.types")}

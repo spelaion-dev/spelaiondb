@@ -19,6 +19,7 @@ import { chooseSavePath } from "../dialogs";
 import type { ResultMeta } from "../store";
 import { CHART_SERIES, numericColumns, type ChartSettings } from "../chartDefaults";
 import { ended, partialText } from "../resultEnd";
+import { Segmented } from "./Segmented";
 
 export { CHART_SERIES, defaultChart, numericColumns, type ChartSettings } from "../chartDefaults";
 
@@ -133,20 +134,12 @@ export function ResultChart({
   return (
     <div className="result-chart">
       <div className="chart-controls">
-        <div className="segmented" role="radiogroup" aria-label={t("chart.kind")}>
-          {KINDS.map((kind) => (
-            <button
-              key={kind}
-              type="button"
-              role="radio"
-              aria-checked={settings.kind === kind}
-              className={settings.kind === kind ? "active" : ""}
-              onClick={() => onSettings(fitKind(settings, kind))}
-            >
-              {t(`chart.kinds.${kind}`)}
-            </button>
-          ))}
-        </div>
+        <Segmented<ChartKindItem>
+          label={t("chart.kind")}
+          value={settings.kind}
+          options={KINDS.map((kind) => ({ value: kind, label: t(`chart.kinds.${kind}`) }))}
+          onChange={(kind) => onSettings(fitKind(settings, kind))}
+        />
         <label className="chart-field">
           <span>{t(settings.kind === "pie" ? "chart.slices" : "chart.x")}</span>
           <select value={settings.x} onChange={(e) => onSettings({ ...settings, x: Number(e.target.value) })}>

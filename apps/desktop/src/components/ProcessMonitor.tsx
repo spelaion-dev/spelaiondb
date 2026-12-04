@@ -13,6 +13,7 @@ import { Icon } from "./Icons";
 import { LockView, SettingsView, type ProcessActions } from "./ServerObservation";
 import { ServerDashboard } from "./ServerDashboard";
 import { HideSidePanelButton } from "./SidePanelButtons";
+import { Segmented } from "./Segmented";
 
 /** The monitor's views: its processes, their locks, the server's activity over time and its settings. */
 type MonitorView = "processes" | "locks" | "dashboard" | "settings";
@@ -243,9 +244,12 @@ export function ProcessMonitor({ connection, onOpenEditor }: { connection: Conne
     <header className="process-heading">
       <div><div className="process-eyebrow">{t("processMonitor.title")}</div><h1><EngineIcon engine={connection.engineMark} fallback={connection.engine} />{connection.name}</h1></div>
       <div className="process-heading-actions">
-        <div className="segmented" role="radiogroup" aria-label={t("processMonitor.view")}>
-          {VIEWS.map((name) => <button key={name} type="button" role="radio" aria-checked={view === name} className={view === name ? "active" : ""} onClick={() => setView(name)}>{t(`processMonitor.views.${name}`)}</button>)}
-        </div>
+        <Segmented<MonitorView>
+          label={t("processMonitor.view")}
+          value={view}
+          options={VIEWS.map((name) => ({ value: name, label: t(`processMonitor.views.${name}`) }))}
+          onChange={setView}
+        />
         {view !== "dashboard" && <><label className="process-refresh-label">{t("processMonitor.autoRefresh")}
           <select aria-label={t("processMonitor.autoRefresh")} value={intervalSeconds} onChange={(e) => setIntervalSeconds(Number(e.target.value))}>
             <option value={0}>{t("processMonitor.off")}</option><option value={5}>5 s</option><option value={10}>10 s</option><option value={30}>30 s</option>

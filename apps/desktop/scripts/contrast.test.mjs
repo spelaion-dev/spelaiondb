@@ -253,8 +253,9 @@ function declarations(selector) {
   return found;
 }
 
-// A segmented control (the full pages' sections, the MCP activity's views, a dialog's choice;
-// SDB-594): the chosen option's text is --fg on --panel, the others --muted on the --bg track,
+// A segmented control (the full pages' sections, the MCP activity's views, a dialog's choice,
+// the chart's kind, the process monitor's views, the ER diagram's columns, the search's mode;
+// SDB-594, SDB-605): the chosen option's text is --fg on --panel, the others --muted on the --bg track,
 // and both pairs reach 4.5:1. The MCP page's sections once drew --accent on --accent-soft,
 // about 3.6:1 in the light theme.
 test("a segmented control's options keep their text at 4.5:1 in both themes", () => {
@@ -271,6 +272,16 @@ test("a segmented control's options keep their text at 4.5:1 in both themes", ()
       assert.ok(ratio >= 4.5, `${foreground} on ${surface} is ${ratio.toFixed(2)}:1`);
     }
   }
+});
+
+// One segmented control (SDB-605): the old bordered `.segmented`, its chosen option --fg on
+// --accent-soft and no arrow keys, does not come back beside `.segment-control`.
+test("the only segmented control is .segment-control", () => {
+  const old = [];
+  postcss.parse(css).walkRules((rule) => {
+    if (/\.segmented/.test(rule.selector)) old.push(rule.selector);
+  });
+  assert.deepEqual(old, []);
 });
 
 test("no rule of the full pages draws --accent text on the soft fill", () => {

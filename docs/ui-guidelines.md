@@ -298,8 +298,10 @@ animate data, the grid, layout changes or anything while the user types. Under
   actions at the right in `.modal-actions`, Cancel before the primary or danger action. A choice
   among a few exclusive options is the result tabs' segmented control (`Segmented`,
   `.segment-control`): a radio group whose arrows, Home and End move the choice, the chosen
-  option on `--panel` with `--shadow-segment`. Lists inside a dialog are rows divided by
-  hairlines, not a card per item.
+  option on `--panel` with `--shadow-segment`. It is the app's one segmented control (SDB-605):
+  the chart's kind, the process monitor's views, the ER diagram's columns and the search's mode
+  use it too, never a bordered button row of their own; in a toolbar row it sits on the row's
+  middle line. Lists inside a dialog are rows divided by hairlines, not a card per item.
 - **Menus.** `--radius-lg`, `--shadow-popover`, 4px of padding, 26px items with a
   `--radius-md` hover, shortcuts right-aligned in `--muted`, 1px separators; destructive items
   come last, in red. Items come in groups by task, separated by a line, the most used first; the

@@ -455,7 +455,11 @@
   `onClose` is what its Escape does. The close button ("Close dialog") is the last element of the
   dialog, so `modalFocus.ts` still focuses what it did, and a smoke selector for a footer button
   named "Close" needs `exact: true`. A few exclusive options are `Segmented.tsx` (a radio group,
-  `.segment-control`), drawn like the result tabs. The export dialog's format is that control for
+  `.segment-control`), drawn like the result tabs; it is the only segmented control (SDB-605
+  moved the chart's kind, the process monitor's views, the ER diagram's columns and the search's
+  mode onto it and removed the old bordered `.segmented`). The smoke test reaches each with
+  `getByRole("radio", { name })` inside its `radiogroup`, and checks the arrows and Home on the
+  ER diagram's columns and the monitor's views. The export dialog's format is that control for
   CSV, Excel, JSON and SQL plus "Other" with a select of the rest (`COMMON_FORMATS`); the smoke
   test picks it with `chooseExportFormat` and reads it with `exportFormat`. Dialogs still on
   their own `.modal` markup move onto the frame when next changed.
