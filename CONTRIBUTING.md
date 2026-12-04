@@ -133,7 +133,7 @@ CouchDB and SurrealDB steps also need their servers, which are started by name
 PowerShell,
 
 ```powershell
-powershell -NoProfile -File scriptsull-smoke.ps1 -SkipH2WithoutJava17
+powershell -NoProfile -File scripts\full-smoke.ps1 -SkipH2WithoutJava17
 ```
 
 builds the frontend and the release e2e build (`CARGO_BUILD_JOBS=4` unless `-BuildJobs` or
@@ -144,17 +144,30 @@ then cleans up after itself, also after a failure or Ctrl+C. It removes only wha
 created: the containers that did not exist before it started (by service name, with
 `docker compose … rm -s -f -v`; never `down`, and it refuses when a named service has a
 container it did not create), the project networks it created, and the
-`%TEMP%\spelaion-e2e-*` folders that appeared during the run. Containers that were there but
-stopped are stopped again. It ends with a summary: build times, steps passed, the failing step
-with its error and line, the logs (`target/full-smoke/`) and what it removed.
+`%TEMP%\spelaion-e2e-*` folders that appeared during the run, the screenshots it wrote in
+`e2e/screenshots` (`failure.png` stays when the smoke did not pass) and all but the last 10
+build and smoke logs. Containers that were there but stopped are stopped again. It ends with a
+summary, also written to `target/full-smoke/last-summary.txt`: build times, steps passed, the
+failing step with its error and line, the logs (`target/full-smoke/`) and what it removed.
+- One run at a time: it holds a lock (the mutex `Global\spelaion-full-smoke`) until its
+  cleanup ends, and a second run stops at once.
+- A killed run (closed window, `Stop-Process`, an agent's time limit) never reaches its
+  cleanup. What existed before it is in `target/full-smoke/run.json`, so the next run (or
+  `-RemoveKeptContainers`) first finishes that cleanup, by the same rules, and says so.
 - Arguments it does not know go to `smoke.mjs` as they are: `--from`, `--only`, `--skip`,
-  `--list` (below), e.g. `scriptsull-smoke.ps1 -NoBuild --from "direct PostgreSQL"`.
-- `-NoBuild` reuses `target/release`. `-SkipH2WithoutJava17` adds
-  `--skip "H2 through the JDBC bridge"` when `java -version` is missing or older than 17, and
-  says so.
+  `--list` (below), e.g. `scripts\full-smoke.ps1 -NoBuild --from "direct PostgreSQL"`. They
+  are checked with `smoke.mjs --list` before the build.
+- `-ManualHalf` adds `--from "direct PostgreSQL"`: only the steps the pull request's Windows
+  CI smoke does not run, once that job is green. It refuses `--from` and `--only`.
+- `-NoBuild` reuses `target/release`. Each build records the commit and the working tree it
+  built in `target/full-smoke/build.json`; `-NoBuild` refuses a build of another commit or
+  tree unless `-AllowStaleBuild` (the summary then warns), and warns without that record.
+- `-SkipH2WithoutJava17` adds `--skip "H2 through the JDBC bridge"` when `java -version` is
+  missing or older than 17, and says so.
 - `-KeepContainers` leaves the containers it created up for the next run (recorded in
   `target/full-smoke/kept.json`); the next run without it removes them too, and
-  `-RemoveKeptContainers` removes them and does nothing else.
+  `-RemoveKeptContainers` removes them and does nothing else. `-KeepArtifacts` keeps the
+  run's screenshots and every log.
 - `-DryRun` prints the plan (builds, services, removal rules, the smoke's command line and, through
   `smoke.mjs --list`, the steps it would run) and changes nothing.
 
