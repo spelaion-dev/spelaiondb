@@ -46,3 +46,11 @@ export function summaryShort(summary: ScriptSummaryItem | undefined): Translatio
     values: { ok: summary.succeeded, failed: summary.failed, notRun: summary.notRun },
   };
 }
+
+/** Whether the messages say more than the status line: anything but a statement's own line of
+ *  its rows and time ("Statement 1: 3 rows in 12 ms"), which every statement that ends adds. A
+ *  run of one statement and one result has only that line, so a picker would offer nothing new;
+ *  a script adds its summary, and notices, echoes and errors are their own lines. */
+export function messagesSayMore(messages: Message[]): boolean {
+  return messages.some((message) => message.translation?.key !== "messages.statementOk" && message.translation?.key !== "messages.statementRows");
+}
