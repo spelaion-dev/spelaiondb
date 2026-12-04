@@ -5670,7 +5670,9 @@ try {
     await rowJump.getByRole("textbox", { name: "Go to row" }).fill("1234");
     await page.keyboard.press("Enter");
     await range.filter({ hasText: "rows 1,001–1,500" }).waitFor();
-    await panel.getByRole("grid").getByRole("gridcell", { name: /^Row 1,234, id \(INTEGER\): 1234$/ }).waitFor();
+    // `id` is the table's primary key: the active cell's text says so after its value, as it
+    // says a foreign key's (SDB-612).
+    await panel.getByRole("grid").getByRole("gridcell", { name: /^Row 1,234, id \(INTEGER\): 1234 Primary key\.$/ }).waitFor();
     // Transpose rows: the selected row as a column, one row per column of the table.
     await panel.getByRole("button", { name: "Transpose rows" }).click();
     const transposed = panel.locator(".transposed-view");
