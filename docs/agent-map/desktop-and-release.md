@@ -91,7 +91,13 @@
   what that run created (containers by service name, never `down`; its `spelaion-e2e-*`
   folders). Windows PowerShell 5.1 reads it, so it stays pure ASCII; it derives the profile
   services from the host ports `smoke.mjs` names, so a step for a new profile service needs
-  its port written in `smoke.mjs`, and `-DryRun` shows the list.
+  its port written in `smoke.mjs`, and `-DryRun` shows the list. SDB-622 made it safe to
+  kill and to start twice: a named mutex (`Global\spelaion-full-smoke`) allows one run at a
+  time; `target/full-smoke/run.json` holds the run's before-snapshot until its cleanup ends,
+  and the next run finishes a killed run's cleanup from it (by the same rules, so anything
+  new it must remove belongs in that record too); `build.json` records the commit and tree
+  hash of the last build, which `-NoBuild` checks (`-AllowStaleBuild` overrides).
+  `-ManualHalf` is `--from "direct PostgreSQL"`: if the CI cut moves, move that name with it.
   Step selection (SDB-618, `e2e/steps.mjs`, flags in `CONTRIBUTING.md`): `--list`, `--from`,
   `--only` and `--skip` parse `smoke.mjs` with TypeScript and run a copy without the steps left
   out. Without them nothing changes, and CI uses none (it keeps `SPELAION_E2E_UNTIL`). A step is
