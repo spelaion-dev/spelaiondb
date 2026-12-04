@@ -3232,7 +3232,7 @@ select {
   width: 100%;
 }
 .modal-field { display: flex; flex-direction: column; gap: 4px; }
-.modal-field > span { color: var(--muted); font-size: var(--text-sm); }
+.modal-field > span, .modal-field > label { color: var(--muted); font-size: var(--text-sm); }
 .modal-actions {
   display: flex;
   justify-content: flex-end;
