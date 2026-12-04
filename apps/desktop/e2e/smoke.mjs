@@ -8217,11 +8217,20 @@ try {
     // SDB-505: the tab's database picker. Choosing another is a disconnect and a connect, never
     // a switch: back to the connection's own database, then to spelaion_gis again.
     const picker = gisPanel.locator('select[name="tab-database"]');
+    // A choice is a round trip to the core (is a transaction open?) before the tab starts
+    // connecting, and the picker keeps showing the tab's database until the new session is there:
+    // right after `selectOption` the tab is still connected to the old one. So the change has ended
+    // only when the picker shows the new database and is enabled again (the tab is no longer busy
+    // with it), never when a status that was already there is found.
+    const pickerShows = (name) => page.waitForFunction(({ name }) => {
+      const select = document.querySelector('.tab-panel:not([hidden]) select[name="tab-database"]');
+      return select !== null && !select.disabled && select.value === name;
+    }, { name });
     assert.equal(await picker.inputValue(), "spelaion_gis");
     await shot("sdb-505-database-picker");
     await picker.selectOption("spelaion");
+    await pickerShows("spelaion");
     await gisPanel.locator(".status-connected").waitFor();
-    assert.equal(await picker.inputValue(), "spelaion");
     await replaceQuery(gisPanel, "select current_database() from generate_series(1, 2) where current_database() = 'spelaion';");
     await run(gisPanel);
     await ran(2);
@@ -8240,8 +8249,8 @@ try {
     await changeOpen.getByRole("button", { name: "Disconnect and roll back", exact: true }).click();
     await changeOpen.waitFor({ state: "detached" });
     await gisPanel.locator(".tx-badge").waitFor({ state: "detached" });
+    await pickerShows("spelaion_gis");
     await gisPanel.locator(".status-connected").waitFor();
-    assert.equal(await picker.inputValue(), "spelaion_gis");
     // A tab whose session ended connects again to its database, as a restored tab does when it
     // runs: never quietly to the connection's own.
     await replaceQuery(gisPanel, "select pg_terminate_backend(pg_backend_pid());");
