@@ -182,10 +182,10 @@ function distance(a, b) {
 const wordsOf = (text) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2);
 
 /** The step names nearest to a pattern that matched none, for its error: those with the most of
- *  its words, each found as it is or with a typo (one edit per four letters). */
+ *  its words, each found as it is or with a typo (one edit per four letters, none in shorter words). */
 function closeNames(units, pattern) {
   const words = wordsOf(pattern);
-  const near = (word, nameWords) => nameWords.some((other) => other.includes(word) || distance(word, other) <= Math.max(1, Math.floor(word.length / 4)));
+  const near = (word, nameWords) => nameWords.some((other) => other.includes(word) || distance(word, other) <= Math.floor(word.length / 4));
   const names = units.flatMap((unit) => unit.steps.map((step) => ({ unit, name: step.name })));
   const scored = names
     .map((entry) => {
