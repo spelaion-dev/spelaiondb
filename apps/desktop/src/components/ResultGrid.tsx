@@ -386,22 +386,23 @@ function readOnlyStatus(state: GridEditingState, t: TFunction<"editor">): string
   }
 }
 
-/** How a table data tab's rows can be edited, for the right of its status line (ADR-100): the
- *  core's answer in words and whether it is a read-only one, or null when the tab has no
- *  session to ask. */
-export function editabilityStatus(state: GridEditingState, t: TFunction<"editor">): { text: string; readOnly: boolean } | null {
+/** How a table data tab's rows can be edited, for the right of its status line (ADR-100): a
+ *  short label the line keeps on one row at 1280×800 (SDB-614), the core's answer in full for
+ *  its tooltip and accessible description, and whether it is a read-only one; or null when the
+ *  tab has no session to ask. */
+export function editabilityStatus(state: GridEditingState, t: TFunction<"editor">): { label: string; text: string; readOnly: boolean } | null {
   switch (state.kind) {
     case "checking":
-      return { text: t("edit.checking"), readOnly: false };
+      return { label: t("edit.checkingLabel"), text: t("edit.checking"), readOnly: false };
     case "available":
-      return { text: t("edit.editable"), readOnly: false };
+      return { label: t("edit.editableLabel"), text: t("edit.editable"), readOnly: false };
     case "disconnected":
       return null;
     case "readOnly":
     case "unchecked":
     case "detached": {
       const text = readOnlyStatus(state, t);
-      return text === null ? null : { text, readOnly: true };
+      return text === null ? null : { label: t("edit.readOnlyLabel"), text, readOnly: true };
     }
     default: {
       const never: never = state;
@@ -941,6 +942,7 @@ export function ResultGrid({
   const activeColumn = selection?.focus.col;
   const activeEdits = editing?.cells;
   const activeDeleted = editing?.deleted;
+  const primaryColumn = activeColumn !== undefined && keyMarks.get(activeColumn) === "primary";
   const announced = useRef({ serial: 0, said: "" });
   useEffect(() => {
     const target = accessibleCell.current;
@@ -973,7 +975,9 @@ export function ResultGrid({
     };
     const describe = (value: string | null) => {
       const text = value === null ? "NULL" : value.length > 500 ? t("results.accessibleTruncated", { value: value.slice(0, 500) }) : value;
+      // The header's key marks, in words (SDB-612): the primary key's, then a foreign key's.
       expose(t("results.accessibleCell", { row, column: column.name, type: column.nativeType, value: text }) +
+        (primaryColumn ? ` ${t("results.accessiblePrimaryKey")}` : "") +
         (value !== null && keyColumns.has(activeColumn) ? ` ${t("references.accessibleKey", { shortcut: shortcutText(FOLLOW_SHORTCUT) })}` : ""));
     };
     const key = `${activeRow}:${activeColumn}`;
@@ -982,7 +986,7 @@ export function ResultGrid({
       expose(t("results.accessibleCellError", { row, column: column.name }));
     });
     return () => { current = false; };
-  }, [activeRow, activeColumn, activeEdits, activeDeleted, result.id, result.rows, result.columns, visibleCols, view, t, numbers, keyColumns, rowOffset, accessibleCellId]);
+  }, [activeRow, activeColumn, activeEdits, activeDeleted, result.id, result.rows, result.columns, visibleCols, view, t, numbers, keyColumns, primaryColumn, rowOffset, accessibleCellId]);
 
   // What `draw` needs, always up to date (draw is called outside the React cycle).
   const live = useRef({ result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, sorting, editing, gridLook, frozenCol, findCache, findCurrent, keyColumns, keyMarks, rowOffset });

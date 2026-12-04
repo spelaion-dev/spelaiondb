@@ -5430,6 +5430,32 @@ try {
     const editability = panel.locator(".object-status .table-editability").filter({ hasText: /^(Editable|Read-only)/ });
     await editability.waitFor();
     const editable = (await editability.innerText()).startsWith("Editable");
+    // A short label on the line, the core's whole answer in its tooltip and accessible
+    // description (SDB-614).
+    const said = await editability.evaluate((el) => ({
+      label: el.textContent,
+      title: el.getAttribute("title") ?? "",
+      description: document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent ?? "",
+    }));
+    assert.ok(["Editable", "Read-only"].includes(said.label), JSON.stringify(said));
+    assert.ok(said.title.startsWith(said.label) && said.title.length > said.label.length && said.description === said.title, JSON.stringify(said));
+    // The status line is one line at the smoke's window size: the pages, and the editability,
+    // rows and time at the right of the same row (SDB-614).
+    const statusLine = await panel.locator(".object-status").evaluate((el) => {
+      const middle = (found) => {
+        const box = found?.getBoundingClientRect();
+        return box ? box.top + box.height / 2 : null;
+      };
+      return {
+        height: el.getBoundingClientRect().height,
+        bar: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--bar-h")),
+        pager: middle(el.querySelector(".table-pager")),
+        end: middle(el.querySelector(".object-status-end")),
+        window: `${innerWidth}×${innerHeight}`,
+      };
+    });
+    assert.ok(statusLine.pager !== null && statusLine.end !== null && Math.abs(statusLine.pager - statusLine.end) < 4, `one line: ${JSON.stringify(statusLine)}`);
+    assert.ok(statusLine.height <= statusLine.bar + 2, `one bar high: ${JSON.stringify(statusLine)}`);
     if (editable) await panel.getByRole("button", { name: "Add row" }).and(panel.locator(":enabled")).waitFor();
     const look = await panel.locator(".object-panel").evaluate((el) => {
       const style = getComputedStyle(el);
@@ -5550,10 +5576,36 @@ try {
   await panel.getByRole("button", { name: "Count", exact: true }).click();
   await page.waitForFunction(() => window.__sdb141.pending.length === 1);
   const firstPageResult = await panel.locator(".grid-scroller").elementHandle();
+  // The row edit bar's row keeps its height while the next page loads, so the grid does not
+  // move (SDB-613): its height and the grid's top, every frame until the new page is drawn.
+  const before = await panel.locator(".object-panel").evaluate((el) => {
+    const look = () => ({
+      row: el.querySelector(".object-edit-row")?.getBoundingClientRect().height ?? -1,
+      grid: el.querySelector(".results-pane")?.getBoundingClientRect().top ?? -1,
+    });
+    const seen = [];
+    window.__sdb613 = seen;
+    const sample = () => {
+      if (window.__sdb613 !== seen) return;
+      seen.push(look());
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+    return look();
+  });
   await panel.getByRole("button", { name: "Next page" }).click();
   await range.filter({ hasText: "rows 501–1,000" }).waitFor();
   await page.waitForFunction((button) => !button.isConnected, firstPageResult);
   await panel.locator(".statusline", { hasText: "500 rows" }).waitFor();
+  {
+    const seen = await page.evaluate(() => {
+      const frames = window.__sdb613;
+      delete window.__sdb613;
+      return frames;
+    });
+    const moved = seen.filter((frame) => Math.abs(frame.row - before.row) > 0.5 || Math.abs(frame.grid - before.grid) > 0.5);
+    assert.deepEqual(moved, [], `the grid stays where it was while the page loads: ${JSON.stringify(before)}`);
+  }
   await page.evaluate(() => window.__sdb141.pending.shift()());
   await range.filter({ hasText: "rows 501–1,000 of 50,000" }).waitFor();
   await panel.getByRole("button", { name: "Count", exact: true }).click();

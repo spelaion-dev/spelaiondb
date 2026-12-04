@@ -158,6 +158,49 @@ for (const [name, theme] of [["light", light], ["dark", dark]]) {
   });
 }
 
+// Every toggle that draws a color on the soft accent fill when it is on (SDB-610: `.active`,
+// `[aria-pressed="true"]`, `-on`): one with text needs 4.5:1 on every surface the fill sits on,
+// an icon-only one 3:1. The icon-only toggles are named here; any other is read as text, so a
+// new text toggle in --accent fails until it uses --fg.
+const iconOnlySoftRules = new Set([
+  ".sidebar-header .icon-button.active",
+  ".editor-actions .editor-action-on",
+  ".result-chart-toggle.active",
+  ".result-transpose-toggle.active",
+]);
+const softRules = [];
+postcss.parse(css).walkRules((rule) => {
+  if (rule.parent?.type === "atrule") return;
+  const decls = rule.nodes.filter((node) => node.type === "decl");
+  const background = decls.find((decl) => decl.prop === "background")?.value;
+  const color = decls.find((decl) => decl.prop === "color")?.value;
+  if (background !== "var(--accent-soft)" || color === undefined) return;
+  const token = /^var\((--[\w-]+)\)$/.exec(color)?.[1];
+  for (const selector of rule.selectors) {
+    if (/\.active\b|\[aria-pressed="true"\]|-on\b/.test(selector)) softRules.push({ selector, token: token ?? color });
+  }
+});
+test("the soft accent fill's toggles are found", () => {
+  const selectors = softRules.map((rule) => rule.selector);
+  for (const selector of [".grid-find-case.active", ...iconOnlySoftRules]) assert.ok(selectors.includes(selector), selector);
+});
+for (const [name, theme] of [["light", light], ["dark", dark]]) {
+  test(`toggles on the soft accent fill keep their text at 4.5:1 and their icons at 3:1 in the ${name} theme`, () => {
+    const failures = [];
+    for (const { selector, token } of softRules) {
+      assert.match(token, /^--[\w-]+$/, `${selector} draws a token, not ${token}`);
+      const minimum = iconOnlySoftRules.has(selector) ? 3 : 4.5;
+      const fg = tokenColor(theme, token);
+      for (const surface of selectionSurfaces) {
+        const bg = blended(theme, "--accent-soft", surface);
+        const ratio = contrast(fg, bg);
+        if (ratio < minimum) failures.push(`${selector}: ${token} ${fg} on --accent-soft over ${surface} (${bg}) is ${ratio.toFixed(2)}:1, under ${minimum}:1`);
+      }
+    }
+    assert.deepEqual(failures, []);
+  });
+}
+
 // One-color engine marks (ADR-099), drawn in each theme on the explorer (`--sidebar`, its hovered
 // row and its selected row's `--accent-soft`), the "add connection" picker's cards (`--panel`
 // and their hovered `--accent-soft`), the import preview and the process monitor (`--panel`,
