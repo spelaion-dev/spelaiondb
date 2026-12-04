@@ -28,7 +28,7 @@ import { defaultChart, ResultChart, type ChartSettings } from "./ResultChart";
 import { editabilityStatus, ResultGrid, type GridEditing, type GridEditingState } from "./ResultGrid";
 import { TransposedView } from "./TransposedView";
 import { RunOptionsButton, runOptionsOf } from "./RunOptions";
-import { showsSummary, summaryMessages, summaryShort } from "../scriptRun";
+import { messagesSayMore, showsSummary, summaryMessages, summaryShort } from "../scriptRun";
 import { runStatus } from "../runState";
 import { NOT_WAITING, notRunKey, press, runBlock, settle, waitingKey, type RunBlock, type SessionNow, type WaitingRun } from "../runWait";
 import { CONNECTING, DISCONNECTED, cancelling, connectFailed, connectFailure, connectedWith, isRunning, isConnecting, lostSession, runStateOf, serverVersion, sessionReadOnly, statusName } from "../tabState";
@@ -2551,7 +2551,7 @@ export function Results({
         if (!target?.closest('[role="dialog"]') && active && filteringResult !== active.id && editing && !editing.busy) editing.onApply();
       }
     }}>
-      {objectLayout?.tabs && (run.results.length > 1 || (run.results.length === 1 && run.messages.length > 0)) && createPortal(
+      {objectLayout?.tabs && (run.results.length > 1 || (run.results.length === 1 && (showMessages || messagesSayMore(run.messages)))) && createPortal(
         <ResultTabList
           results={run.results}
           activeResult={run.activeResult}

@@ -161,7 +161,9 @@ Each role is defined for both themes:
 - A result in its own window (ADR-083) is the same raised panel filling the window: its object bar
   holds the connection's logo, name and type badge, then where the results come from ("Results of
   Query 1") at 600, the result picker (the result tabs' segmented control) only when the run holds
-  several results or messages beside one, the result's tools, and Re-attach results at the right
+  several results or messages beside one (a notice, an echo, an error or a script's summary; not
+  the "Statement 1: 3 rows" line every statement adds, which the status line already says), the
+  result's tools, and Re-attach results at the right
   end. Its row edit row is never drawn: its grid is read-only, and its status line says so
   ("Read-only here: edit the rows in the tab") before the rows and the time. A paged query's pages stay
   under its grid.

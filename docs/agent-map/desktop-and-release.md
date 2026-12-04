@@ -438,7 +438,9 @@
   `ResultsWindow` is a raised `.object-panel` whose children are `.object-bar`,
   `.object-edit-row` (always empty: `editingState` is `detached`, ADR-083) and `.results-pane`;
   it passes `objectLayout` with `tabs` (`.object-result-tabs`, where `Results` portals
-  `ResultTabList` only when the run holds several results, or messages beside one), `tools`,
+  `ResultTabList` only when the run holds several results, or one result beside messages that
+  say more than its statement's own line, `messagesSayMore` in `scriptRun.ts`, or while the
+  messages are the active view), `tools`,
   `editBar`, no pager and `editabilityStatus(detached)`. `TableDetailsView` is
   `.object-panel.object-panel-plain` (`--line`, no shadow): `.object-bar` with `.object-section`
   and its tools in `.object-tools`, then `.object-row`s (statistics and notes, the tab's state,
