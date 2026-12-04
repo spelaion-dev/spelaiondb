@@ -982,7 +982,8 @@
     "failed": "No se pudo abrir la ventana de resultados: {{reason}}",
     "heading": "Resultados de {{name}}",
     "waiting": "Esperando a la pestaña del editor…",
-    "reattachHint": "Los vuelve a mostrar en la pestaña del editor y cierra esta ventana."
+    "reattachHint": "Los vuelve a mostrar en la pestaña del editor y cierra esta ventana.",
+    "tools": "Herramientas del resultado"
   },
   "files": {
     "sqlFiles": "Archivos SQL",

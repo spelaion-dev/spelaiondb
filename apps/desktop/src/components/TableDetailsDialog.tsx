@@ -8,6 +8,7 @@ import { CONNECTING, DISCONNECTED, connectFailure, connectedWith, lostSession, s
 import { ObjectChangeDialog } from "./ObjectChangeDialog";
 import { NewTableElementDialog } from "./NewTableElementDialog";
 import { StructureDialog } from "./StructureDialog";
+import { ObjectSource } from "./ObjectBar";
 import { formatBytes } from "./ServerObservation";
 import type { DroppedConstraintItem, TableStatsItem_Serialize as TableStatsItem } from "../bindings";
 
@@ -173,70 +174,85 @@ export function TableDetailsView({ tab }: { tab: Tab }) {
   // catalog says of a table (SDB-393) is not created here.
   const creates = kind !== "references" && kind !== "properties" && kind !== "partitions" && kind !== "dependencies";
   const canCreate = actions !== null && creates && (kind === "constraints" || kind === "foreignKeys" ? actions.addConstraints : kind === "triggers" ? actions.addTriggers : true);
+  const statsShown = stats && "value" in stats && stats.value ? stats.value : null;
+  const hints = [
+    actions && creates && !canCreate && <span key="unsupported">{t("newTableElement.unsupported")}</span>,
+    kind === "references" && <span key="references">{t("tableDetails.referencesHint", { table })}</span>,
+    kind === "partitions" && details && !loading && (partitioning
+      ? <span key="partitions">{t("tableDetails.partitionedBy", { method: partitioning.method, key: partitioning.key })}</span>
+      : <span key="partitions" role="status">{t("tableDetails.notPartitioned")}</span>),
+    kind === "dependencies" && details && !loading && !dependencies && <span key="unknown" role="status">{t("tableDetails.dependenciesUnknown")}</span>,
+    kind === "dependencies" && dependencies && dependencies.untracked.length > 0 && <span key="untracked">{t("tableDetails.untracked", {
+      kinds: dependencies.untracked.map((k) => t(`dependencyKinds.${k}`).toLowerCase()).join(", "),
+    })}</span>,
+  ].filter((hint) => hint);
+  const failed = error ?? disconnectedWhy;
+  const busy = status === "connecting" || loading;
   return (
-    <section className="table-details-view" aria-label={t("tableDetails.title", { section: title, table })}>
-      <div className="table-details-heading">
-        <div><p className="table-details-path">{schema} / {table}</p><h2>{title}</h2>
-          {stats && "value" in stats && stats.value && <dl className="table-stats" aria-label={t("tableStats.title")}>
-            {stats.value.totalBytes !== null && <div><dt>{t("tableStats.total")}</dt><dd>{formatBytes(stats.value.totalBytes, i18n.language)}</dd></div>}
-            {stats.value.tableBytes !== null && <div><dt>{t("tableStats.table")}</dt><dd>{formatBytes(stats.value.tableBytes, i18n.language)}</dd></div>}
-            {stats.value.indexBytes !== null && <div><dt>{t("tableStats.indexes")}</dt><dd>{formatBytes(stats.value.indexBytes, i18n.language)}</dd></div>}
-            {stats.value.rowEstimate !== null && <div><dt>{t("tableStats.rows")}</dt><dd title={t("tableStats.estimateHint")}>{t("tableStats.rowsValue", { rows: new Intl.NumberFormat(i18n.language).format(stats.value.rowEstimate) })}</dd></div>}
-          </dl>}
-          {stats && "error" in stats && <p className="muted small">{t("tableStats.failed", { detail: stats.error })}</p>}
+    // One plain panel (ADR-100, point 2): the object bar (the connection, schema.object, the
+    // section and its tools at the right), then rows divided by a line: what the catalog says of
+    // the table and the section's notes, the tab's state, and the list.
+    <section className="table-details-view object-panels" aria-label={t("tableDetails.title", { section: title, table })}>
+      <div className="object-panel object-panel-plain">
+        <div className="object-bar">
+          <ObjectSource connection={tabConnection(tab)} schema={schema} name={table} />
+          <h2 className="object-section">{title}</h2>
+          <div className="object-tools table-details-actions" role="toolbar" aria-label={t("tableDetails.tools", { section: title })}>
+            <span className="table-details-count">{t("tableDetails.count", { count: rows.length })}</span>
+            {creates && <button type="button" className="primary" disabled={status !== "connected" || loading || !details || !canCreate}
+              title={!canCreate ? t("newTableElement.unsupported") : undefined} onClick={() => setCreating(true)}>{t("newTableElement.add")}</button>}
+            {kind === "columns" && <button type="button" disabled={status !== "connected" || loading || !details}
+              onClick={() => setEditing({ columns: selected.length > 0 ? selected : undefined })}>{t(selected.length > 0 ? "structure.editSelected" : "structure.editColumns", { count: selected.length })}</button>}
+            {kind === "properties" && <button type="button" disabled={status !== "connected" || loading || !details}
+              onClick={() => setEditing({})}>{t("structure.editComment")}</button>}
+            <button type="button" disabled={status !== "connected" || loading} onClick={refresh}>{t("refresh")}</button>
+          </div>
         </div>
-        <div className="table-details-actions">
-          <span className="table-details-count">{t("tableDetails.count", { count: rows.length })}</span>
-          {creates && <button type="button" className="primary" disabled={status !== "connected" || loading || !details || !canCreate}
-            title={!canCreate ? t("newTableElement.unsupported") : undefined} onClick={() => setCreating(true)}>{t("newTableElement.add")}</button>}
-          {kind === "columns" && <button type="button" disabled={status !== "connected" || loading || !details}
-            onClick={() => setEditing({ columns: selected.length > 0 ? selected : undefined })}>{t(selected.length > 0 ? "structure.editSelected" : "structure.editColumns", { count: selected.length })}</button>}
-          {kind === "properties" && <button type="button" disabled={status !== "connected" || loading || !details}
-            onClick={() => setEditing({})}>{t("structure.editComment")}</button>}
-          <button type="button" disabled={status !== "connected" || loading} onClick={refresh}>{t("refresh")}</button>
-        </div>
+        {(statsShown || (stats && "error" in stats) || hints.length > 0) && (
+          <div className="object-row table-details-info">
+            {statsShown && <dl className="table-stats" aria-label={t("tableStats.title")}>
+              {statsShown.totalBytes !== null && <div><dt>{t("tableStats.total")}</dt><dd>{formatBytes(statsShown.totalBytes, i18n.language)}</dd></div>}
+              {statsShown.tableBytes !== null && <div><dt>{t("tableStats.table")}</dt><dd>{formatBytes(statsShown.tableBytes, i18n.language)}</dd></div>}
+              {statsShown.indexBytes !== null && <div><dt>{t("tableStats.indexes")}</dt><dd>{formatBytes(statsShown.indexBytes, i18n.language)}</dd></div>}
+              {statsShown.rowEstimate !== null && <div><dt>{t("tableStats.rows")}</dt><dd title={t("tableStats.estimateHint")}>{t("tableStats.rowsValue", { rows: new Intl.NumberFormat(i18n.language).format(statsShown.rowEstimate) })}</dd></div>}
+            </dl>}
+            {stats && "error" in stats && <span>{t("tableStats.failed", { detail: stats.error })}</span>}
+            {hints}
+          </div>
+        )}
+        {(failed || status === "disconnected" || (status === "connected" && needsRefresh) || busy) && (
+          <div className="object-row table-details-state">
+            {failed && <span className="error" role="alert">{failed}</span>}
+            {status === "disconnected" && <button type="button" onClick={() => void reconnect()} disabled={!tab.connectionId}>{t("tableDetails.reconnect")}</button>}
+            {status === "connected" && needsRefresh && <span>{t("tableDetails.refreshAfterReconnect")}</span>}
+            {busy && <span role="status">{t("tableDetails.loading")}</span>}
+          </div>
+        )}
+        {status === "connected" && details && kind === "columns" && selected.length > 0 && actions && (
+          <div className="object-row table-details-actions">
+            {actions.newIndex.filter((indexKind) => indexKind !== "primaryKey" || details.primaryKey.length === 0).map((indexKind) =>
+              <button key={indexKind} type="button" onClick={() => void newIndex(indexKind)}>{t(`newIndex.${indexKind}`, { columns: selected.join(", ") })}</button>)}
+          </div>
+        )}
+        {status === "connected" && details && ((kind === "partitions" && !partitioning) || (kind === "dependencies" && !dependencies) ? null : rows.length === 0 ? <div className="table-details-empty">{t("tableDetails.empty")}</div> : (
+          <div className="table-details-scroll" tabIndex={0}>
+            <table>
+              <thead><tr>{kind === "columns" && <th scope="col">{t("tableDetails.select")}</th>}{headers.map((header) => <th scope="col" key={header}>{header}</th>)}<th scope="col">{t("tableDetails.actions")}</th></tr></thead>
+              <tbody>{rows.map((row, index) => <tr key={index}>
+                {kind === "columns" && <td><input type="checkbox" aria-label={t("tableDetails.selectColumn", { name: row.column })} checked={selected.includes(row.column!)} onChange={() => setSelected((items) => items.includes(row.column!) ? items.filter((item) => item !== row.column) : [...items, row.column!])} /></td>}
+                {row.cells.map((cell, column) => <td key={column} title={cell}>{cell}</td>)}
+                <td><div className="table-details-actions table-row-actions">
+                  {(row.definition || row.trigger) && <button type="button" className="ghost" onClick={() => void openDefinition(row)}>{t("openDefinition")}</button>}
+                  {row.data && tab.connectionId && <button type="button" className="ghost" onClick={() => { const connection = tabConnection(tab); if (connection && row.data) openTableData(connection, tab.id, row.data.schema, row.data.table); }}>{t("tableDetails.openData")}</button>}
+                  {row.column && row.target && <button type="button" className="ghost" onClick={() => setChange({ target: row.target!, name: row.column!, rename: true })}>{t("objectChange.renameMenu")}</button>}
+                  {row.target && <button type="button" className="ghost table-action-drop" onClick={() => setChange({ target: row.target!, name: row.cells[0] ?? "", rename: false })}>{t("objectChange.dropMenu")}</button>}
+                  {!row.target && row.rebuildDrop && <button type="button" className="ghost table-action-drop" onClick={() => setEditing({ drop: { constraint: row.rebuildDrop!, label: row.cells[0] ?? "" } })}>{t("objectChange.dropMenu")}</button>}
+                </div></td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+        ))}
       </div>
-      {actions && creates && !canCreate && <p className="muted">{t("newTableElement.unsupported")}</p>}
-      {kind === "references" && <p className="muted">{t("tableDetails.referencesHint", { table })}</p>}
-      {kind === "partitions" && details && !loading && (partitioning
-        ? <p className="muted">{t("tableDetails.partitionedBy", { method: partitioning.method, key: partitioning.key })}</p>
-        : <p className="muted" role="status">{t("tableDetails.notPartitioned")}</p>)}
-      {kind === "dependencies" && details && !loading && !dependencies && <p className="muted" role="status">{t("tableDetails.dependenciesUnknown")}</p>}
-      {kind === "dependencies" && dependencies && dependencies.untracked.length > 0 && <p className="muted small">{t("tableDetails.untracked", {
-        kinds: dependencies.untracked.map((k) => t(`dependencyKinds.${k}`).toLowerCase()).join(", "),
-      })}</p>}
-      {(error || disconnectedWhy) && <p className="error" role="alert">{error ?? disconnectedWhy}</p>}
-      {status === "disconnected" && <button type="button" onClick={() => void reconnect()} disabled={!tab.connectionId}>{t("tableDetails.reconnect")}</button>}
-      {status === "connected" && needsRefresh && <p className="muted">{t("tableDetails.refreshAfterReconnect")}</p>}
-      {status === "connecting" || loading ? <p className="muted">{t("tableDetails.loading")}</p> : null}
-      {status === "connected" && details && (
-        <>
-          {kind === "columns" && selected.length > 0 && actions && (
-            <div className="table-details-actions">
-              {actions.newIndex.filter((indexKind) => indexKind !== "primaryKey" || details.primaryKey.length === 0).map((indexKind) =>
-                <button key={indexKind} type="button" onClick={() => void newIndex(indexKind)}>{t(`newIndex.${indexKind}`, { columns: selected.join(", ") })}</button>)}
-            </div>
-          )}
-          {(kind === "partitions" && !partitioning) || (kind === "dependencies" && !dependencies) ? null : rows.length === 0 ? <div className="table-details-empty">{t("tableDetails.empty")}</div> : (
-            <div className="table-details-scroll" tabIndex={0}>
-              <table>
-                <thead><tr>{kind === "columns" && <th scope="col">{t("tableDetails.select")}</th>}{headers.map((header) => <th scope="col" key={header}>{header}</th>)}<th scope="col">{t("tableDetails.actions")}</th></tr></thead>
-                <tbody>{rows.map((row, index) => <tr key={index}>
-                  {kind === "columns" && <td><input type="checkbox" aria-label={t("tableDetails.selectColumn", { name: row.column })} checked={selected.includes(row.column!)} onChange={() => setSelected((items) => items.includes(row.column!) ? items.filter((item) => item !== row.column) : [...items, row.column!])} /></td>}
-                  {row.cells.map((cell, column) => <td key={column} title={cell}>{cell}</td>)}
-                  <td><div className="table-details-actions table-row-actions">
-                    {(row.definition || row.trigger) && <button type="button" className="ghost" onClick={() => void openDefinition(row)}>{t("openDefinition")}</button>}
-                    {row.data && tab.connectionId && <button type="button" className="ghost" onClick={() => { const connection = tabConnection(tab); if (connection && row.data) openTableData(connection, tab.id, row.data.schema, row.data.table); }}>{t("tableDetails.openData")}</button>}
-                    {row.column && row.target && <button type="button" className="ghost" onClick={() => setChange({ target: row.target!, name: row.column!, rename: true })}>{t("objectChange.renameMenu")}</button>}
-                    {row.target && <button type="button" className="ghost table-action-drop" onClick={() => setChange({ target: row.target!, name: row.cells[0] ?? "", rename: false })}>{t("objectChange.dropMenu")}</button>}
-                    {!row.target && row.rebuildDrop && <button type="button" className="ghost table-action-drop" onClick={() => setEditing({ drop: { constraint: row.rebuildDrop!, label: row.cells[0] ?? "" } })}>{t("objectChange.dropMenu")}</button>}
-                  </div></td>
-                </tr>)}</tbody>
-              </table>
-            </div>
-          )}
-        </>
-      )}
       {change && tab.connectionId && <ObjectChangeDialog
         session={tab.id} identity={tabConnectionOf(tab.connectionId, tab.connectionFolder)} schema={schema}
         title={change.rename ? t("objectChange.renameColumnTitle", { name: change.name, table }) : t("objectChange.dropTitle", { name: change.name })}
