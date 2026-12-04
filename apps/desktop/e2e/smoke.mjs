@@ -9038,7 +9038,13 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await panel.locator(".grid-scroller").focus();
     await page.keyboard.press("Alt+Insert");
     await page.getByRole("dialog", { name: "New row" }).getByRole("button", { name: "Add", exact: true }).click();
-    await panel.getByRole("button", { name: "Discard new row 2" }).click();
+    // New rows are listed above the grid, and one leaves that list only when the core has dropped
+    // it: until then the grid stays a list line (26px) lower. A cell's place read in between is
+    // a row too low once the line goes, so the click below meant for row 2 would land on row 3
+    // (row 3 then got the NULL and was deleted, leaving 4 pending changes). Wait for the line to go.
+    const discardSecond = panel.getByRole("button", { name: "Discard new row 2" });
+    await discardSecond.click();
+    await discardSecond.waitFor({ state: "detached" });
     // qty of row 2 → NULL (shortcut).
     await page.mouse.click(...(await cellAt(1, 270)));
     await page.keyboard.press("Control+Alt+n");
