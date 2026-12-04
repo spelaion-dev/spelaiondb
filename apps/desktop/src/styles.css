@@ -2454,10 +2454,12 @@ select {
 .message-notice {
   color: var(--muted);
 }
+/* An error's own text (a query's, a script's, a notebook cell's) on the status pair, as the
+   danger banner: opaque, so it reads at 4.5:1 on every surface (SDB-617). */
 .error-box {
   white-space: pre-wrap;
-  color: var(--danger);
-  background: var(--accent-soft);
+  color: var(--danger-fg);
+  background: var(--danger-soft);
   border-radius: var(--radius-md);
   padding: var(--space-md) var(--space-lg);
   margin: 0 0 var(--space-md);
