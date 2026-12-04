@@ -20,7 +20,7 @@ import { crc32, deflateSync, gunzipSync } from "node:zlib";
 import { createCipheriv } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { commandLines, requestClose } from "./processes.mjs";
 import { webviewPage } from "./cdpPage.mjs";
@@ -2563,11 +2563,19 @@ try {
   await setLanguage("en");
   await shot("05-error");
 
-  // Needs (e2e/steps.mjs): the history the queries before left (its counts can still differ when run alone).
-  step("history: successes, errors, search and reopening without execution", { needs: ["error with its position underlined"] });
+  // Needs (e2e/steps.mjs): the aggregation and the error in the history.
+  step("history: successes, errors, search and reopening without execution", { needs: ["SQLite: aggregation", "error with its position underlined"] });
   await page.getByRole("button", { name: "Query history", exact: true }).click();
   let history = page.getByRole("complementary", { name: "Query history", exact: true });
-  await waitForHistoryCount(4);
+  // The four queries the steps before recorded. A step selection (e2e/steps.mjs) runs only some of
+  // them: there it is what the history holds once the aggregation and the error are in it.
+  let historyCount = 4;
+  if (process.env.SPELAION_E2E_SELECTED) {
+    await history.locator(".history-sql", { hasText: "from ordrs" }).first().waitFor();
+    await history.locator(".history-sql", { hasText: "group by c.country" }).first().waitFor();
+    historyCount = await history.locator(".history-entry").count();
+  }
+  await waitForHistoryCount(historyCount);
   const errorEntry = history.locator(".history-entry").filter({ has: page.locator(".history-sql", { hasText: "from ordrs" }) });
   await errorEntry.getByText("Error details", { exact: true }).click();
   await errorEntry.locator(".history-error", { hasText: "ordrs" }).waitFor();
@@ -2594,7 +2602,7 @@ try {
   await panel.getByText("Write a query and press Ctrl+Enter.", { exact: true }).waitFor();
   assert.equal(await panel.locator(".grid-host").count(), 0);
   await page.getByRole("button", { name: "Query history", exact: true }).click();
-  await waitForHistoryCount(4);
+  await waitForHistoryCount(historyCount);
   await page.getByRole("button", { name: "Close query history" }).click();
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
@@ -5913,8 +5921,8 @@ try {
   await page.keyboard.press("Control+w");
   await activeTabNamed("orders").waitFor({ state: "detached" });
 
-  // Needs (e2e/steps.mjs): opens orders from Shop's Tables folder, which the windows step left expanded.
-  step("table data: the filter box remembers the filters used and completes column names (SDB-381)", { needs: ["windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)"] });
+  // Needs (e2e/steps.mjs): orders from Shop's Tables folder, which the windows step left expanded; Shop's history off, as the history-disabled step left it, so the filters before were not remembered.
+  step("table data: the filter box remembers the filters used and completes column names (SDB-381)", { needs: ["windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)", "history disabled: successful and failed SQL leave no entries"] });
   {
     const openOrders = async () => {
       await ordersNode.locator(".label").dblclick();
@@ -6701,9 +6709,12 @@ try {
   // Where the saved ER diagram's table, note and group were drawn when it was saved (SDB-219),
   // checked again after the restart below.
   let savedDiagramMarks = null;
-  // Needs (e2e/steps.mjs): from orders in Shop's Tables folder, and back to a Shop query tab.
-  step("ER diagram: read from the explorer's catalog, laid out once by the core, panned and zoomed, exported", { needs: ["SQLite: aggregation", "windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)"] });
+  // Needs (e2e/steps.mjs): from orders in Shop's Tables folder, which the windows step left expanded.
+  step("ER diagram: read from the explorer's catalog, laid out once by the core, panned and zoomed, exported", { needs: ["windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)"] });
   {
+    // Run alone (e2e/steps.mjs), a table data tab can be in front: the diagram's SQL below needs a
+    // query tab, as the full run has here.
+    if ((await panel.locator(".cm-content").count()) === 0) await newQuery("Shop (SQLite)", "");
     const queryTitle = (await page.locator(".tabbar .tab.active").innerText()).trim();
     const queryTab = page.locator(".tabbar .tab").filter({ hasText: new RegExp(`^${queryTitle}$`) });
     // Around one table: orders and the customer it points to, in crow's foot notation.
@@ -9187,8 +9198,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.keyboard.press("Control+w");
   await page.waitForFunction((tab) => !tab.isConnected, editedTableHandle);
 
-  // Needs (e2e/steps.mjs): from the explorer's MySQL session and its tables, which MySQL query pages made.
-  step("editing a simple query result, while joins stay read-only", { needs: ["MySQL query pages: block fetching while there are unsaved edits"] });
+  // Needs (e2e/steps.mjs): smoke_edit with the rows editing table data left (its fourth among them), in the explorer's MySQL session.
+  step("editing a simple query result, while joins stay read-only", { needs: ["editing table data: cells, NULL, delete and insert applied in one transaction"] });
   // The real double-click gesture was checked above. Trigger it directly here: the first
   // click can collapse a long tree and move the row before the second mouse event arrives.
   await mysqlSchema.dispatchEvent("dblclick");
@@ -12792,6 +12803,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
 
   step("open tabs survive a restart (ADR-036): a file and two consoles come back with their text, disconnected, and nothing runs");
   const restartFile = join(userDir, "sql files", "restart.sql");
+  mkdirSync(dirname(restartFile), { recursive: true }); // made by the SQL files step, unless run alone
   writeFileSync(restartFile, "select 'restart_file_marker';\n");
   {
     // Only these three tabs: the others are closed first (pinned ones unpinned).
@@ -12864,8 +12876,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // crash would) unless it closes cleanly below.
     await page.waitForTimeout(2_000);
   }
-  // Needs (e2e/steps.mjs): compares with the system theme the settings step read.
-  step("history, theme and per-connection preference survive an app restart", { needs: ["settings: a dialog over the tabs"] });
+  // Needs (e2e/steps.mjs): the system theme the settings step read, Shop's history off, Docker PG (edited) and the restored tabs.
+  step("history, theme and per-connection preference survive an app restart", { needs: ["settings: a dialog over the tabs", "history disabled: successful and failed SQL leave no entries", "edit a connection: same file, comments of the form kept", "open tabs survive a restart"] });
   if (process.env.SPELAION_TEST_K8S && process.platform === "win32") {
     // Closing the tabs above closed the Kubernetes session, and its kubectl with it. The
     // connection is opened again in the explorer (no tab, so the three tabs stay the only
@@ -12942,7 +12954,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.locator(".connection-row", { hasText: "Docker PG (edited)" }).waitFor();
   assert.equal(await page.locator(".connection-row", { hasText: "Shop copy" }).count(), 0);
   assert.equal(await historySaving("Shop (SQLite)"), false);
-  step("a repository connection changed since it was trusted is shown before it is used");
+  // Needs (e2e/steps.mjs): after the restart, with the export choices table data made before it.
+  step("a repository connection changed since it was trusted is shown before it is used", { needs: ["history, theme and per-connection preference survive an app restart", "table data: pages, WHERE and ORDER BY"] });
   // A new query on a connection connects as it opens: the change is shown then, before
   // anything of the connection is used. Until it is accepted the tab is not connected and
   // nothing has run in it.
@@ -13693,8 +13706,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog", { name: "Quit with an open transaction?" }).getByRole("button", { name: "Quit and roll back" }).click();
   await Promise.race([exitedOnQuit, new Promise((_, reject) => setTimeout(() => reject(new Error("the app did not quit")), 15_000))]);
 
-  // Needs (e2e/steps.mjs): starts the app, which the step before quit.
-  step("reconnect at startup (Settings › Editor): the restored tab connects, and nothing runs", { needs: ["quitting with a transaction open asks first: Cancel keeps the app, the dialog quits"] });
+  // Needs (e2e/steps.mjs): the reconnect setting the close-all step ticks, and the tab restored after the step before quit.
+  step("reconnect at startup (Settings › Editor): the restored tab connects, and nothing runs", { needs: ["tabs: close all, then close others", "quitting with a transaction open asks first"] });
   await browser.close().catch(() => {});
   app = startApp();
   browser = await connect();
@@ -13793,11 +13806,20 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   restoreDemoConnections();
   await browser?.close().catch(() => {});
   await stopApp();
-  // WebView2 lets go of its profile (inside userDir) a moment after the app exits.
+  // WebView2 lets go of its profile (inside userDir) a moment after the app exits. Its processes
+  // can outlive the retries: then wait up to 30 s for those of this profile to end, and try again.
+  const removeUserDir = () => rmSync(userDir, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 });
   try {
-    rmSync(userDir, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 });
-  } catch (e) {
-    console.warn(`could not remove ${userDir}: ${e.message}`);
+    removeUserDir();
+  } catch {
+    try {
+      const profile = basename(userDir).toLowerCase();
+      const webviewsLeft = () => commandLines("msedgewebview2").some((line) => line.toLowerCase().includes(profile));
+      for (let i = 0; i < 60 && webviewsLeft(); i++) await new Promise((done) => setTimeout(done, 500));
+      removeUserDir();
+    } catch (e) {
+      console.warn(`could not remove ${userDir}: ${e.message}`);
+    }
   }
   process.exit(failed ? 1 : 0);
 }

@@ -408,7 +408,11 @@ export async function runSelectedSteps(file, selection) {
   writeFileSync(copy, selectedSource(steps, chosen.run));
   // Ctrl+C reaches the child too; this process waits for it to end, then removes the copy.
   process.on("SIGINT", () => {});
-  const child = spawn(process.execPath, [copy, ...(selection.screenshots === undefined ? [] : [selection.screenshots])], { stdio: "inherit" });
+  const child = spawn(process.execPath, [copy, ...(selection.screenshots === undefined ? [] : [selection.screenshots])], {
+    stdio: "inherit",
+    // Lets a step that counts what earlier steps left (the history) count from where it starts.
+    env: { ...process.env, SPELAION_E2E_SELECTED: "1" },
+  });
   const code = await new Promise((done) => child.on("exit", (exit, signal) => done(exit ?? (signal ? 1 : 0))));
   rmSync(copy, { force: true });
   console.log("");

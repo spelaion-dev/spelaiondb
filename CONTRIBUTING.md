@@ -172,6 +172,14 @@ CouchDB and SurrealDB steps also need their servers, which are started by name
   `node e2e/smoke.mjs --only "five million rows"` (runs the DuckDB step it needs first), or
   `node e2e/smoke.mjs --from "direct PostgreSQL" --skip "H2 through the JDBC bridge"` (the steps
   CI does not run).
+
+  A step run alone is best effort, and the full run is the reference. `needs` cover what the code
+  shows a step starts from: tabs, explorer nodes, connections, sessions and settings. Some state
+  is still missed, such as a setting an earlier step switches off, rows it inserts or deletes, or
+  a count it builds up. When a step fails only when run alone, run it with `--from` an earlier
+  step, or run it in a full run, before you treat it as a regression. Then add the missing `needs`.
+  A selected run sets `SPELAION_E2E_SELECTED=1` for the test. One step uses it: the history step
+  counts the history from what it finds.
 - **Linux**: `node e2e/smoke-linux.mjs` (from `apps/desktop`). WebKitGTK has no debugging port,
   so this pass speaks WebDriver to `tauri-driver` (which it starts itself), in front of
   WebKitWebDriver. It is shorter: start, repository trust, a query on SQLite, DuckDB, PostgreSQL,
