@@ -5797,13 +5797,11 @@ try {
     // Shift+click adds a second column: the core writes both into the ORDER BY, and two more
     // Shift+clicks turn it descending and take it out again.
     {
-      const orderBy = async (text) => {
-        for (let i = 0; i < 40; i++) {
-          if ((await panel.getByRole("textbox", { name: "ORDER BY" }).inputValue()) === text) return;
-          await page.waitForTimeout(100);
-        }
-        assert.equal(await panel.getByRole("textbox", { name: "ORDER BY" }).inputValue(), text);
-      };
+      // The ORDER BY the core wrote for the click: it is written into the view together with the
+      // page load starting, after the core answers, however long that takes (not polled for a
+      // fixed time).
+      const orderByBox = await panel.getByRole("textbox", { name: "ORDER BY" }).elementHandle();
+      const orderBy = (text) => page.waitForFunction(([box, text]) => box.value === text, [orderByBox, text]);
       const shiftClick = async () => {
         // The sort shows at once, but the page the last click asked for is read after it and
         // mounts a new grid: a click before it is there would be lost. "Count" is disabled
@@ -5827,22 +5825,17 @@ try {
       await panel.locator('.grid-scroller[aria-label$="sorted by id, descending"]').waitFor();
       await orderBy("id DESC");
     }
-    // The sort shows at once; the page it asked for may still be on its way.
-    let firstId = "";
-    for (let i = 0; i < 20 && firstId !== "50000"; i++) {
-      if (i > 0) await page.waitForTimeout(250);
-      const grid = await panel.locator(".grid-scroller").boundingBox();
-      if (!grid) continue;
-      const before = await page.evaluate(() => window.__copied.length);
-      await page.mouse.click(grid.x + 52 + 20, grid.y + 34 + 12);
-      await page.keyboard.press("Control+c");
-      // While that page is on its way there may be no cell to copy yet: try again, not wait.
-      const copiedNow = await page
-        .waitForFunction((n) => window.__copied.length > n, before, { timeout: 3000 })
-        .then(() => true, () => false);
-      if (copiedNow) firstId = (await page.evaluate(() => window.__copied[window.__copied.length - 1])).trimEnd();
-    }
-    assert.equal(firstId, "50000");
+    // The sort shows at once; the page it asked for is on its way (its ORDER BY above says the
+    // load started) and mounts a new grid. "Count" is enabled again once that page's run has
+    // ended, and the grid on screen then is the one that stays: click and copy there.
+    await page.waitForFunction((button) => !button.disabled, await panel.getByRole("button", { name: "Count", exact: true }).elementHandle());
+    await range.filter({ hasText: "rows 1–500" }).waitFor();
+    const sortedGrid = await panel.locator(".grid-scroller").boundingBox();
+    const copiedBefore = await page.evaluate(() => window.__copied.length);
+    await page.mouse.click(sortedGrid.x + 52 + 20, sortedGrid.y + 34 + 12);
+    await panel.getByRole("grid").getByRole("gridcell", { name: /^Row 1, id \(/ }).waitFor();
+    await page.keyboard.press("Control+c");
+    assert.equal((await copied(copiedBefore + 1)).trimEnd(), "50000");
   }
   // "Filter by this value" goes to the table's WHERE, written by the core.
   {

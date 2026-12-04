@@ -177,7 +177,14 @@ export function PageControls(props: {
   const { t, i18n } = useTranslation("editor");
   const numbers = useMemo(() => new Intl.NumberFormat(i18n.language), [i18n.language]);
   const [text, setText] = useState(String(page + 1));
-  useEffect(() => setText(String(page + 1)), [page]);
+  // Another page puts its number in the box in the same render as the range, not in an effect
+  // after it: for a moment the range said the new page and the box the old one, and a reader
+  // between the two (the smoke's SDB-386 step after Last page) saw them disagree.
+  const [textPage, setTextPage] = useState(page);
+  if (textPage !== page) {
+    setTextPage(page);
+    setText(String(page + 1));
+  }
   const jump = () => {
     const typed = Number.parseInt(text.trim(), 10);
     if (!Number.isFinite(typed) || typed < 1) {
