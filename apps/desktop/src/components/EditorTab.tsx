@@ -42,7 +42,7 @@ import { commandShortcut, commandTitle } from "../shortcuts";
 import { TableDataBar, TablePager } from "./TableDataBar";
 import { TransactionControls } from "./TransactionControls";
 import { TypeBadge } from "./TypeBadge";
-import { EngineIcon } from "./EngineIcon";
+import { ObjectSource } from "./ObjectBar";
 import { toggleResultsMaximized } from "../tabActions";
 import { Icon } from "./Icons";
 import { MissingPlugin } from "./MissingPlugin";
@@ -2174,15 +2174,7 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
           // status line, as rows divided by a line.
           <div className="object-panel">
             <div className="object-bar">
-              <span className="object-source" title={connection ? connectionTooltip(connection) : undefined}>
-                <EngineIcon engine={connection?.engine ?? null} />
-                <span className="object-connection">{connection ? shownName(connection) : t("table.object.noConnection")}</span>
-              </span>
-              {kind && <TypeBadge type={kind} />}
-              <span className="object-name" title={`${tab.table.schema}.${tab.table.name}`}>
-                {tab.table.schema && <span className="object-schema">{tab.table.schema}</span>}
-                <span className="object-table">{tab.table.name}</span>
-              </span>
+              <ObjectSource connection={ownConnection} schema={tab.table.schema} name={tab.table.name} />
               {statusNode}
               {sessionChip}
               {waitingNode}
@@ -2367,11 +2359,16 @@ export function Results({
   onDetach,
   objectLayout,
 }: {
-  /** A table data tab (ADR-100): no result tabs; the result's toolbar goes into the object
-   *  bar (`tools`), the row edit bar into its row of the panel (`editBar`), and the status line
-   *  holds the pages and how the rows can be edited. The targets are `null` until mounted. */
+  /** An object tab over a result grid (ADR-100): a table data tab or a result in its own window.
+   *  No result tabs row; the result's toolbar goes into the object bar (`tools`), the row edit
+   *  bar into its row of the panel (`editBar`), and the status line holds the pages and how the
+   *  rows can be edited. The targets are `null` until mounted. */
   objectLayout?: {
     tools: HTMLElement | null;
+    /** Where the result picker goes in the object bar (a result in its own window, whose run
+     *  may hold several results and messages); drawn only when there is one to pick. Absent on
+     *  table data, which shows one page. */
+    tabs?: HTMLElement | null;
     editBar: HTMLElement | null;
     pager: ReactNode;
     editability: { text: string; readOnly: boolean } | null;
@@ -2554,6 +2551,18 @@ export function Results({
         if (!target?.closest('[role="dialog"]') && active && filteringResult !== active.id && editing && !editing.busy) editing.onApply();
       }
     }}>
+      {objectLayout?.tabs && (run.results.length > 1 || (run.results.length === 1 && run.messages.length > 0)) && createPortal(
+        <ResultTabList
+          results={run.results}
+          activeResult={run.activeResult}
+          session={session}
+          messages={t("results.messages")}
+          messageCount={run.messages.length}
+          messagesError={run.messages.some((m) => m.kind === "error")}
+          onSelect={onSelect}
+        />,
+        objectLayout.tabs,
+      )}
       {objectLayout ? objectLayout.tools && resultTools && createPortal(resultTools, objectLayout.tools) : <div className="result-tabs">
         <ResultTabList
           results={run.results}

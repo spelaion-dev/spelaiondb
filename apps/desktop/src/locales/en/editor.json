@@ -982,7 +982,8 @@
     "failed": "Could not open the results window: {{reason}}",
     "heading": "Results of {{name}}",
     "waiting": "Waiting for the editor tab…",
-    "reattachHint": "Shows them in the editor tab again and closes this window."
+    "reattachHint": "Shows them in the editor tab again and closes this window.",
+    "tools": "Result tools"
   },
   "files": {
     "sqlFiles": "SQL files",

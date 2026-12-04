@@ -3595,13 +3595,53 @@ try {
     // Ctrl+click on the table's name opens its details in a tab of its own.
     await ctrlClick(1, 7);
     await details.waitFor();
-    await details.locator(".table-details-path", { hasText: "main / orders" }).waitFor();
+    await details.locator('.object-bar .object-name[title="main.orders"]').waitFor();
     await details.getByText("customer_id").first().waitFor();
     await shot("05f-editor-ctrl-click-details");
+    // A table's structure is one plain object panel (ADR-100, point 2): a --line border and no
+    // shadow, the object bar first (logo, connection, schema.object, the section, its tools at
+    // the right), then its rows divided by a line and the list; no boxed heading.
+    {
+      const look = await details.locator(".object-panel").evaluate((el) => {
+        const style = getComputedStyle(el);
+        const probe = document.createElement("span");
+        probe.style.borderColor = getComputedStyle(document.documentElement).getPropertyValue("--line").trim();
+        document.body.append(probe);
+        const line = getComputedStyle(probe).borderTopColor;
+        probe.remove();
+        const bar = el.querySelector(":scope > .object-bar");
+        return {
+          first: el.firstElementChild?.classList[0] ?? null,
+          last: el.lastElementChild?.classList[0] ?? null,
+          shadow: style.boxShadow,
+          radius: style.borderTopLeftRadius,
+          border: style.borderTopColor,
+          line,
+          logo: !!bar?.querySelector(".object-source .engine-icon"),
+          connection: bar?.querySelector(".object-connection")?.textContent ?? "",
+          section: bar?.querySelector(".object-section")?.textContent ?? "",
+          refresh: [...(bar?.querySelectorAll(".object-tools button") ?? [])].map((b) => b.textContent),
+          boxes: el.querySelectorAll(".table-details-heading, .table-details-path").length,
+        };
+      });
+      assert.equal(look.first, "object-bar", JSON.stringify(look));
+      assert.equal(look.last, "table-details-scroll", JSON.stringify(look));
+      assert.equal(look.shadow, "none", "a structure panel is plain");
+      assert.equal(look.radius, "8px", "--radius-panel");
+      assert.equal(look.border, look.line, "the plain panel's border is --line");
+      assert.ok(look.logo && look.connection.startsWith("Shop") && look.section === "Columns", JSON.stringify(look));
+      assert.ok(look.refresh.includes("Refresh") && look.refresh.includes("Edit columns…"), JSON.stringify(look));
+      assert.equal(look.boxes, 0, JSON.stringify(look));
+      await shot("sdb-611-structure-light");
+      // Through Settings, as a user switches it (SDB-607).
+      await setTheme("dark", "dark");
+      await shot("sdb-611-structure-dark");
+      await setTheme("light", "light");
+    }
     await backToQuery();
     // Through the alias too: `o` in `o.total`.
     await ctrlClick(0, 13);
-    await details.locator(".table-details-path", { hasText: "main / orders" }).waitFor();
+    await details.locator('.object-bar .object-name[title="main.orders"]').waitFor();
     await backToQuery();
     // On something that is not a table, Ctrl+click still adds a cursor.
     await namesPanel.locator(".cm-content").click();
@@ -3648,7 +3688,7 @@ try {
     await namesPanel.getByText("The name at the cursor is not a table or a column the explorer has read").waitFor();
     for (let i = 0; i < 18; i++) await page.keyboard.press("ArrowRight");
     await page.keyboard.press("F12");
-    await details.locator(".table-details-path", { hasText: "main / customer" }).waitFor();
+    await details.locator('.object-bar .object-name[title="main.customer"]').waitFor();
     await backToQuery();
     // Reveal in explorer: the table's row in the tree. The cursor is still on `customer`
     // (the focus goes back to the editor without a click, which would move it).
@@ -4393,10 +4433,50 @@ try {
     await resultsPage.locator(".results-window .grid-scroller").waitFor();
     await panel.locator(".results-detached").waitFor();
     assert.equal(await panel.locator(".results-pane").count(), 0);
-    assert.match(await resultsPage.locator(".results-window-title").innerText(), /^Results of /);
+    assert.match(await resultsPage.locator(".results-window .object-bar .object-table").innerText(), /^Results of /);
     await captureCopies(resultsPage);
     assert.equal(await copyAll(resultsPage, resultsPage.locator(".results-window")), inTab, "the same rows, read from the core, not run again");
     await resultsPage.screenshot({ path: join(shots, "sdb-30-results-window.png") });
+    // One raised object panel, as table data (ADR-100, point 2): the object bar (the connection,
+    // where the results come from, the result's tools and Re-attach results), the row edit row
+    // (empty: the rows are edited in the tab, ADR-083), the grid and the status line, which says
+    // so; no result tabs row for a run of one result.
+    {
+      await resultsPage.locator(".results-window .object-status .table-editability", { hasText: "Read-only here" }).waitFor();
+      const look = await resultsPage.locator(".results-window .object-panel").evaluate((el) => {
+        const style = getComputedStyle(el);
+        const probe = document.createElement("span");
+        probe.style.borderColor = getComputedStyle(document.documentElement).getPropertyValue("--line-strong").trim();
+        document.body.append(probe);
+        const lineStrong = getComputedStyle(probe).borderTopColor;
+        probe.remove();
+        const edit = el.querySelector(".object-edit-row");
+        return {
+          rows: [...el.children].map((child) => child.classList[0]),
+          shadow: style.boxShadow,
+          border: style.borderTopColor,
+          lineStrong,
+          logo: !!el.querySelector(".object-bar .engine-icon"),
+          tools: !!el.querySelector(".object-bar .object-tools .result-tools .export-button"),
+          reattach: [...el.querySelectorAll(".object-bar > button")].map((b) => b.textContent),
+          editShown: !!edit && edit.getClientRects().length > 0,
+          resultTabs: el.querySelectorAll(".result-tabs, .result-tab-list").length,
+        };
+      });
+      assert.deepEqual(look.rows, ["object-bar", "object-edit-row", "results-pane"], JSON.stringify(look));
+      assert.notEqual(look.shadow, "none", "the results window's panel is raised");
+      assert.equal(look.border, look.lineStrong, "the raised panel's border is --line-strong");
+      assert.ok(look.logo && look.tools && look.reattach.includes("Re-attach results"), JSON.stringify(look));
+      assert.equal(look.editShown, false, "no row edit bar: the window's grid is read-only");
+      assert.equal(look.resultTabs, 0, "one result: nothing to pick");
+      await resultsPage.screenshot({ path: join(shots, "sdb-611-result-window-light.png") });
+      // Through Settings in the main window; the results window follows it (SDB-535).
+      await setTheme("dark", "dark");
+      await resultsPage.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+      await resultsPage.screenshot({ path: join(shots, "sdb-611-result-window-dark.png") });
+      await setTheme("light", "light");
+      await resultsPage.waitForFunction(() => document.documentElement.dataset.theme === "light");
+    }
     await shot("sdb-30-results-detached-tab");
     // Re-attach: the window closes and the tab shows the same result again, still not run again.
     await Promise.all([

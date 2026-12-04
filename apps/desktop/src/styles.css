@@ -1560,39 +1560,12 @@ select {
   line-height: var(--leading-sm);
 }
 .results-detached .results-detached-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The results window itself: its bar, then the same results panel as in the tab. */
+/* The results window itself: one raised object panel (ADR-100), as table data, filling it. */
 .results-window {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background: var(--bg);
   color: var(--fg);
-}
-.results-window-bar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-md);
-  height: var(--bar-h);
-  padding: 0 var(--space-lg);
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
-}
-.results-window-title {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  font-size: var(--text-md);
-  font-weight: 600;
-  line-height: var(--leading-md);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.results-window-body {
-  display: flex;
-  flex: 1;
-  min-height: 0;
 }
 /* The welcome screen (ADR-100, point 3): a `--line` panel without shadow, 6px around it as the
    query tab's panels, holding a centered column about 520px wide. At small heights the recent
@@ -4630,6 +4603,49 @@ span.pick-key {
   margin-inline-start: auto;
 }
 .object-tools > .result-tools { margin-inline-start: 0; }
+/* An object tab whose content is not a result grid (a table's details) is the plain panel:
+   `--line` and no shadow (ADR-100, point 2). */
+.object-panel.object-panel-plain {
+  border-color: var(--line);
+  box-shadow: none;
+}
+/* Its tools are text buttons: in a narrow tab they wrap under the object rather than be cut. */
+.object-panel-plain > .object-bar { flex-wrap: wrap; }
+.object-tools { gap: var(--space-sm); }
+/* The section a table's details tab shows (Columns, Properties, Dependencies…), after the object. */
+.object-section {
+  flex: none;
+  margin: 0;
+  padding-inline-start: var(--space-md);
+  border-inline-start: 1px solid var(--line);
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: var(--leading-md);
+  white-space: nowrap;
+}
+/* A result in its own window: the result picker (a segmented control), only when its run holds
+   several results or messages beside one. */
+.object-result-tabs {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.object-result-tabs:empty { display: none; }
+/* A row of an object panel that is not a bar of its own (a table's statistics and notes, the
+   tab's state, the selection's actions): divided by a line, never a box. */
+.object-row {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-lg);
+  min-height: var(--bar-h);
+  padding: var(--space-2xs) var(--space-md) var(--space-2xs) var(--space-lg);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
 /* The filter bar: WHERE and ORDER BY as fields with their labels inside, then Apply. */
 .table-bar {
   display: flex;
@@ -5383,17 +5399,19 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .tree-icon { width: 16px; height: 16px; flex: none; display: block; color: var(--muted); opacity: .88; }
 
 /* Explorer metadata overview */
-.table-details-view { flex: 1; min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; gap: 14px; padding: 20px; overflow: auto; }
-.table-details-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* A table's details (its structure, Properties, Dependencies…) are one plain object panel
+   (ADR-100, point 2: `--line`, no shadow): the object bar, then rows divided by a line. */
+.table-details-view { flex: 1; min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; }
+.table-details-actions { display: flex; align-items: center; gap: var(--space-sm); flex-wrap: wrap; }
 .table-row-actions { gap: 2px; }
 .table-row-actions button { padding: 4px 8px; }
 .table-row-actions .table-action-drop:hover,
 .table-row-actions .table-action-drop:focus-visible { color: var(--danger); }
-.table-details-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
-.table-details-heading h2 { margin: 0; font-size: var(--text-xl); }
-.table-details-view .table-details-path { color: var(--muted); font-size: var(--text-xs); margin: 0 0 var(--space-xs); overflow-wrap: anywhere; }
+.object-bar > .table-details-actions { flex-wrap: nowrap; }
 .table-details-count { color: var(--muted); font-size: var(--text-sm); white-space: nowrap; }
-.table-details-scroll { overflow: auto; min-height: 100px; flex: 1; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.table-details-info .table-stats { margin: 0; }
+.table-details-state .error { margin: 0; }
+.table-details-scroll { overflow: auto; min-height: 100px; flex: 1; }
 .table-details-scroll table { border-collapse: collapse; width: 100%; text-align: left; font-size: var(--text-sm); }
 .table-details-scroll th, .table-details-scroll td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; max-width: 400px; overflow-wrap: anywhere; }
 .table-details-scroll th { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--panel); color: var(--muted); font-weight: 600; white-space: nowrap; }

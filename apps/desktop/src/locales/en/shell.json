@@ -211,6 +211,7 @@
   },
   "tableDetails": {
     "title": "{{section}} of {{table}}",
+    "tools": "{{section}} tools",
     "openHint": "Double-click or {{shortcut}} to open the overview",
     "name": "Name",
     "type": "Type",

@@ -432,6 +432,20 @@
   shadow, and the result's id from `.result-view[data-result]` (there is no result tab). Header
   key marks come from the core: the primary key from `describe_table` (`primaryKey` prop), the
   foreign keys from `table_keys` (`keyColumns`), drawn with `PATHS.key` and `PATHS.link`.
+- The other object tabs reuse those classes (SDB-611). `ObjectSource` (`ObjectBar.tsx`) draws
+  the left of every `.object-bar` (logo, connection, type badge, `.object-name` with
+  `title="schema.object"`); table data, `TableDetailsView` and `ResultsWindow` all use it.
+  `ResultsWindow` is a raised `.object-panel` whose children are `.object-bar`,
+  `.object-edit-row` (always empty: `editingState` is `detached`, ADR-083) and `.results-pane`;
+  it passes `objectLayout` with `tabs` (`.object-result-tabs`, where `Results` portals
+  `ResultTabList` only when the run holds several results, or messages beside one), `tools`,
+  `editBar`, no pager and `editabilityStatus(detached)`. `TableDetailsView` is
+  `.object-panel.object-panel-plain` (`--line`, no shadow): `.object-bar` with `.object-section`
+  and its tools in `.object-tools`, then `.object-row`s (statistics and notes, the tab's state,
+  the selection's index actions) and `.table-details-scroll` last. The smoke test reads both
+  panels' order, border and shadow (`sdb-611-*` screenshots) and finds a details tab's object by
+  `.object-name[title="main.orders"]`. The ER diagram, notebooks and the process monitor are
+  not object panels yet.
 - Dialogs are drawn by `DialogFrame.tsx` (ADR-100, point 4): `DialogFrame` (title,
   `description`, `onClose`, `closeDisabled`, `footer`, `onKeyDown`, the body as children),
   `DialogFooter` (`secondary` at the left, the actions in `.modal-actions` at the right) and
