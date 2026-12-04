@@ -597,6 +597,9 @@ try {
     Write-Phase 'Cleaning up (do not press Ctrl+C)'
     $env:CARGO_BUILD_JOBS = $oldJobs
     if ($null -eq $smokeResult) { Stop-LeftoverApp }
+    # Ctrl+C leaves Invoke-Program without a result: say so, or the summary reads like a stop for
+    # another reason.
+    if ($null -eq $smokeResult -and $smokeStart) { $notes.Add('interrupted during the smoke (Ctrl+C): no verdict') }
     if ($started) {
         try { Remove-RunContainers } catch { $notes.Add("container cleanup failed: $($_.Exception.Message)") }
     }
