@@ -170,7 +170,8 @@ Each role is defined for both themes:
   the "Statement 1: 3 rows" line every statement adds, which the status line already says), the
   result's tools, and Re-attach results at the right
   end. Its row edit row is never drawn: its grid is read-only, and its status line says so
-  ("Read-only here: edit the rows in the tab") before the rows and the time. A paged query's pages stay
+  before the rows and the time, with the short "Read-only" label whose tooltip and accessible
+  description are the whole sentence ("Read-only here: edit the rows in the tab"). A paged query's pages stay
   under its grid.
 - A table's details tab is the plain panel. Its object bar holds the connection's logo, name and
   type badge, `schema.object`, then the section's name (Columns, Properties…) at 600 after a
@@ -405,7 +406,8 @@ animate data, the grid, layout changes or anything while the user types. Under
   connection is read-only", "this tab's session is read-only", "a query result that is not a
   plain SELECT of one table", "the table has no primary key, so its rows cannot be told
   apart"…). Until the core answers, the bar is drawn disabled with "Checking editability…";
-  results in a window of their own say "Read-only here: edit the rows in the tab". The cell
+  results in a window of their own say "Read-only" in their status line, with "Read-only here:
+  edit the rows in the tab" in its tooltip and accessible description. The cell
   menu's edit actions keep their places and are disabled on a read-only result. On a query
   result the bar and its read-only line are under the grid; a table data tab draws the bar as a
   row of its panel above the grid and says how its rows can be edited, "Checking editability…"

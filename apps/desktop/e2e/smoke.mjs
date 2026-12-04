@@ -4442,7 +4442,18 @@ try {
     // (empty: the rows are edited in the tab, ADR-083), the grid and the status line, which says
     // so; no result tabs row for a run of one result.
     {
-      await resultsPage.locator(".results-window .object-status .table-editability", { hasText: "Read-only here" }).waitFor();
+      // A short label on the line, the whole sentence in its tooltip and accessible description
+      // (SDB-614).
+      const editability = resultsPage.locator(".results-window .object-status .table-editability", { hasText: "Read-only" });
+      await editability.waitFor();
+      const said = await editability.evaluate((el) => ({
+        label: el.textContent,
+        title: el.getAttribute("title") ?? "",
+        description: document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent ?? "",
+      }));
+      assert.equal(said.label, "Read-only", JSON.stringify(said));
+      assert.equal(said.title, "Read-only here: edit the rows in the tab", JSON.stringify(said));
+      assert.equal(said.description, said.title, JSON.stringify(said));
       const look = await resultsPage.locator(".results-window .object-panel").evaluate((el) => {
         const style = getComputedStyle(el);
         const probe = document.createElement("span");
