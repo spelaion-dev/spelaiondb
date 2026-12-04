@@ -1,41 +1,60 @@
 <#
 .SYNOPSIS
 Runs the whole manual Windows smoke test (apps/desktop/e2e/smoke.mjs) for the checked-out
-branch, and leaves the machine as it found it (SDB-620).
+branch, and leaves the machine as it found it (SDB-620, SDB-622).
 
 .DESCRIPTION
-  scripts\full-smoke.ps1 [-NoBuild] [-KeepContainers] [-SkipH2WithoutJava17] [-BuildJobs N]
-                         [-DryRun] [-RemoveKeptContainers] [smoke.mjs arguments...]
+  scripts\full-smoke.ps1 [-NoBuild [-AllowStaleBuild]] [-ManualHalf] [-KeepContainers]
+                         [-KeepArtifacts] [-SkipH2WithoutJava17] [-BuildJobs N] [-DryRun]
+                         [-RemoveKeptContainers] [smoke.mjs arguments...]
 
 In order:
- 1. Builds the frontend (npm run build), then the release e2e build of the app, the CLI and
-    the plugin fetcher in one command (CONTRIBUTING.md), with CARGO_BUILD_JOBS=4 unless
-    -BuildJobs or CARGO_BUILD_JOBS says otherwise, then fetches the pinned plugins into
-    target/release. -NoBuild reuses what target/release has.
- 2. Records every container, then starts testing/docker's default services and the profile
+ 0. Takes the run lock (a named mutex, Global\spelaion-full-smoke): a second run while one is
+    going stops at once, because both would start the same ports and remove each other's
+    containers. If target/full-smoke/run.json is there and the run that wrote it is gone (it
+    was killed, so it never cleaned up), finishes that run's cleanup first, by the same rules
+    as below, and says so.
+ 1. Checks the smoke's step names (smoke.mjs --list), then builds the frontend (npm run build),
+    the release e2e build of the app, the CLI and the plugin fetcher in one command
+    (CONTRIBUTING.md), with CARGO_BUILD_JOBS=4 unless -BuildJobs or CARGO_BUILD_JOBS says
+    otherwise, then fetches the pinned plugins into target/release. It records the commit and
+    the state of the working tree it built in target/full-smoke/build.json.
+    -NoBuild reuses what target/release has, and refuses when build.json says it was built from
+    another commit or another working tree, unless -AllowStaleBuild (then the summary warns).
+ 2. Records every container, network and %TEMP%\spelaion-e2e-* folder in
+    target/full-smoke/run.json, then starts testing/docker's default services and the profile
     services the smoke reaches (found from the host ports smoke.mjs names).
  3. Runs node e2e/smoke.mjs from apps/desktop with every argument this script does not know
     (--from, --only, --skip, --list, a screenshots folder), logging to target/full-smoke.
  4. Always, also after a failure or Ctrl+C: removes only the containers this run created, by
     service name, and the networks it created; stops again the containers it started that
-    were stopped; removes only the %TEMP%\spelaion-e2e-* folders that appeared during the run.
-    It never runs `docker compose down`.
- 5. Prints a summary: build times, steps passed, the failing step and its error, the log, and
-    what was removed.
+    were stopped; removes only the %TEMP%\spelaion-e2e-* folders that appeared during the run,
+    the screenshots the run wrote in apps\desktop\e2e\screenshots (failure.png stays when the
+    smoke did not pass) and all but the last 10 build and smoke logs. It never runs
+    `docker compose down`. Then it deletes run.json.
+ 5. Prints a summary, also written to target/full-smoke/last-summary.txt: build times, steps
+    passed, the failing step and its error, the logs, and what was removed.
+
+-ManualHalf adds --from "direct PostgreSQL": the steps the pull request's Windows CI smoke
+does not run, for when that job is green. It cannot be combined with --from or --only.
 
 -KeepContainers leaves the containers this run created up and records them in
 target/full-smoke/kept.json, so several runs in a row start nothing again. The next run
 without -KeepContainers removes them too; -RemoveKeptContainers removes them and does nothing
-else.
+else (besides finishing an interrupted run's cleanup).
+
+-KeepArtifacts keeps the screenshots the run wrote and every log.
 
 -SkipH2WithoutJava17 adds --skip "H2 through the JDBC bridge" when `java -version` is missing
 or older than 17 (the JDBC bridge needs Java 17).
 
 -DryRun prints the plan (builds, services, removal rules, the smoke's command line and, through
-smoke.mjs --list, the steps it would run) and changes nothing.
+smoke.mjs --list, the steps it would run) and changes nothing. It takes no lock.
 
 .EXAMPLE
 powershell -NoProfile -File scripts\full-smoke.ps1
+.EXAMPLE
+powershell -NoProfile -File scripts\full-smoke.ps1 -ManualHalf -SkipH2WithoutJava17
 .EXAMPLE
 powershell -NoProfile -File scripts\full-smoke.ps1 -NoBuild -KeepContainers --from "direct PostgreSQL"
 .EXAMPLE
@@ -47,7 +66,10 @@ powershell -NoProfile -File scripts\full-smoke.ps1 -SkipH2WithoutJava17 -DryRun
 [CmdletBinding()]
 param(
     [switch]$NoBuild,
+    [switch]$AllowStaleBuild,
+    [switch]$ManualHalf,
     [switch]$KeepContainers,
+    [switch]$KeepArtifacts,
     [switch]$SkipH2WithoutJava17,
     [switch]$DryRun,
     [switch]$RemoveKeptContainers,
@@ -65,11 +87,24 @@ $desktop = Join-Path $root 'apps\desktop'
 $composeFile = Join-Path $root 'testing\docker\compose.yaml'
 $smokeFile = Join-Path $desktop 'e2e\smoke.mjs'
 $selectedCopy = Join-Path $desktop 'e2e\smoke.selected.mjs'
+# smoke.mjs's default screenshots folder. One given as an argument is the tester's: left alone.
+$screenshotsDir = Join-Path $desktop 'e2e\screenshots'
 $release = Join-Path $root 'target\release'
 $stateDir = Join-Path $root 'target\full-smoke'
 $keptFile = Join-Path $stateDir 'kept.json'
+$runFile = Join-Path $stateDir 'run.json'
+$buildFile = Join-Path $stateDir 'build.json'
+$summaryFile = Join-Path $stateDir 'last-summary.txt'
+$logsKept = 10                     # of each kind (build-*.log, smoke-*.log)
+$lockName = 'spelaion-full-smoke'
 $h2Step = 'H2 through the JDBC bridge'
+$manualHalfStep = 'direct PostgreSQL' # the first step CI's Windows smoke does not run
 $stepMark = [string][char]0x00B7   # smoke.mjs prints each step as "<middle dot> <name>"
+
+# What the run removed and what the summary should say. Defined before anything that may add
+# to them (Invoke-Program does on Ctrl+C).
+$removed = New-Object System.Collections.Generic.List[string]
+$notes = New-Object System.Collections.Generic.List[string]
 
 # Runs a program with its output to the console and a log, or captured. Done in C# because
 # PowerShell 5.1 turns a native program's stderr into error records (and, with 2>&1, stops a
@@ -288,135 +323,88 @@ function Get-E2eTempFolders {
     @(Get-ChildItem -LiteralPath $tempRoot -Directory -Filter 'spelaion-e2e-*' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
 }
 
-# --- the plan ---------------------------------------------------------------------------------
+# --- what target/release was built from -------------------------------------------------------
 
-$services = Get-ComposeServices
-$project = Get-ComposeProject
-$defaultServices = @($services | Where-Object { $_.Profiles.Count -eq 0 } | ForEach-Object { $_.Name })
-$profileServices = @(Get-SmokeProfileServices $services)
-$composeBase = @('compose', '-f', $composeFile)
-
-$smokeArguments = @($SmokeArgs | Where-Object { $null -ne $_ })
-$h2Note = $null
-if ($SkipH2WithoutJava17) {
-    $java = Get-Command java -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    $major = 0
-    if ($java) {
-        $v = Invoke-Program -File $java.Source -Arguments @('-version') -Quiet
-        # `java version "1.8.0_402"` is Java 8; `openjdk version "21.0.2"` is 21.
-        if ($v.Output -match 'version "(\d+)(?:\.(\d+))?') { $major = if ($Matches[1] -eq '1' -and $Matches[2]) { [int]$Matches[2] } else { [int]$Matches[1] } }
-    }
-    if ($major -lt 17) {
-        $smokeArguments += @('--skip', $h2Step)
-        $h2Note = if ($java) { "Java $major found (H2 needs 17 or later): skipping `"$h2Step`"" } else { "no java on the PATH: skipping `"$h2Step`"" }
-    } else {
-        $h2Note = "Java $major found: H2 runs"
-    }
-}
-$listOnly = $smokeArguments -contains '--list'
-
-$runStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$buildLog = Join-Path $stateDir "build-$runStamp.log"
-$smokeLog = Join-Path $stateDir "smoke-$runStamp.log"
-
-# smoke.mjs prints UTF-8 (step marks, arrows); the console shows it only in this code page.
-$oldEncoding = [Console]::OutputEncoding
-[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-
-if ($DryRun) {
-    $branch = (Invoke-Program -File 'git' -Arguments @('-C', $root, 'rev-parse', '--abbrev-ref', 'HEAD') -Quiet).Output.Trim()
-    $commit = (Invoke-Program -File 'git' -Arguments @('-C', $root, 'rev-parse', '--short', 'HEAD') -Quiet).Output.Trim()
-    Write-Host "Dry run: nothing is built, started, run or removed."
-    Write-Host "Repository: $root ($branch at $commit)"
-    Write-Phase 'Builds'
-    if ($listOnly) {
-        Write-Host "  none: --list only prints the steps"
-    } elseif ($NoBuild) {
-        Write-Host "  -NoBuild: reuse $release (spelaion-desktop.exe, spelaiondb.exe and the plugins already there)"
-    } else {
-        Write-Host "  in apps\desktop: npm run build"
-        Write-Host "  in apps\desktop, CARGO_BUILD_JOBS=$($BuildJobs): npx tauri build --no-bundle -- -p spelaion-desktop -p spelaion-cli -p spelaion-plugin-fetch --features spelaion-desktop/e2e"
-        Write-Host "  in the repository: target\release\spelaion-fetch-plugins.exe --into target/release"
-        Write-Host "  log: $buildLog"
-    }
-    if (-not $listOnly) {
-        Write-Phase "Services (compose project '$project')"
-        Write-Host "  docker compose -f testing/docker/compose.yaml up -d --wait"
-        Write-Host "    default services ($($defaultServices.Count)): $($defaultServices -join ' ')"
-        Write-Host "  docker compose -f testing/docker/compose.yaml up -d --wait $(($profileServices | ForEach-Object { $_.Name }) -join ' ')"
-        foreach ($s in $profileServices) { Write-Host "    $($s.Name) (profile $($s.Profiles -join ', ')): smoke.mjs names its port $($s.Port)" }
-        Write-Phase 'Cleanup rules (always, also after a failure or Ctrl+C)'
-        if ($KeepContainers) {
-            Write-Host "  -KeepContainers: containers and networks this run creates stay, recorded in $keptFile"
-        } else {
-            Write-Host "  containers: every container is recorded before the start (docker ps -a). Afterwards only"
-            Write-Host "    project '$project' containers that did not exist then (or that $keptFile lists"
-            Write-Host "    with the same id) are removed, by service name: docker compose ... rm -s -f -v <names>."
-            Write-Host "    A service that had a container before is never named. Nothing is removed when the list is"
-            Write-Host "    empty, and the removal is refused if a named service has any container not created by"
-            Write-Host "    this script. Never 'docker compose down'."
-            Write-Host "  containers that existed stopped and that the run started are stopped again (docker stop <id>)."
-            Write-Host "  networks: project networks that did not exist before are removed (docker refuses one in use)."
-        }
-        Write-Host "  temporary folders: only $tempRoot\spelaion-e2e-* folders that appear during the run are removed."
-        $ours = @((Read-Kept).Containers)
-        if ($ours.Count) { Write-Host "  kept by an earlier -KeepContainers run: $(($ours | ForEach-Object { $_.Service }) -join ' ')" }
-        $dockerUp = (Get-Command docker -ErrorAction SilentlyContinue) -and ((Invoke-Program -File 'docker' -Arguments @('info', '--format', '{{.ServerVersion}}') -Quiet).Code -eq 0)
-        if ($dockerUp) {
-            $now = @(Get-Containers)
-            $mine = @($now | Where-Object { $_.Project -eq $project })
-            Write-Host "  now: $($now.Count) containers on this machine, $($mine.Count) of them in '$project' (these would be kept)."
-        } else {
-            Write-Host "  Docker is not reachable now: a real run stops before starting anything."
-        }
-        Write-Host "  now: $(@(Get-E2eTempFolders).Count) spelaion-e2e-* folders in $tempRoot (these would be kept)."
-    }
-    Write-Phase 'Smoke'
-    if ($h2Note) { Write-Host "  $h2Note" }
-    Write-Host "  in apps\desktop: $([FullSmokeProcess]::CommandLine('node', @('e2e/smoke.mjs') + $smokeArguments))"
-    Write-Host "  log: $smokeLog"
-    # smoke.mjs --list starts nothing: it checks the step names and prints what would run.
-    $selection = @($smokeArguments | Where-Object { $_ -ne '--list' })
-    $list = Invoke-Program -File 'node' -Arguments (@('e2e/smoke.mjs', '--list') + $selection) -WorkDir $desktop -Quiet
-    if ($list.Code -ne 0) {
-        Write-Host "  smoke.mjs --list failed (exit code $($list.Code)):" -ForegroundColor Red
-        Write-Host $list.Output
-        [Console]::OutputEncoding = $oldEncoding
-        exit 2
-    }
-    if ($selection.Count) {
-        Write-Host '  smoke.mjs --list with these arguments:'
-        foreach ($line in ($list.Output.TrimEnd() -split "`r?`n")) { Write-Host "    $line" }
-    } else {
-        $count = @($list.Output -split "`r?`n" | Where-Object { $_ -match '^\s*\d+\s{2}' }).Count
-        Write-Host "  all $count steps (node e2e/smoke.mjs --list prints them)"
-    }
-    [Console]::OutputEncoding = $oldEncoding
-    exit 0
+# The commit and the working tree: every file that differs from HEAD or is untracked (and not
+# ignored), with a hash of its content, so an edit after the build shows even when the list of
+# changed files stays the same.
+function Get-TreeState {
+    $head = (Invoke-Checked -What 'git rev-parse' -File 'git' -Arguments @('-C', $root, 'rev-parse', 'HEAD') -Quiet).Output.Trim()
+    $changed = (Invoke-Checked -What 'git diff' -File 'git' -Arguments @('-C', $root, 'diff', 'HEAD', '--name-only', '-z') -Quiet).Output
+    $untracked = (Invoke-Checked -What 'git ls-files' -File 'git' -Arguments @('-C', $root, 'ls-files', '--others', '--exclude-standard', '-z') -Quiet).Output
+    $files = @(("$changed`0$untracked") -split "`0" | ForEach-Object { $_.Trim("`r", "`n") } | Where-Object { $_ } | Sort-Object -Unique)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $lines = @(foreach ($f in $files) {
+            $path = Join-Path $root $f
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                "$f $([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($path))))"
+            } else {
+                "$f absent"
+            }
+        })
+        $digest = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($lines -join "`n")))) -replace '-', ''
+    } finally { $sha.Dispose() }
+    return [pscustomobject]@{ Head = $head; Dirty = ($files.Count -gt 0); DirtyFiles = $files; DirtyHash = $digest }
 }
 
-# --- the run ----------------------------------------------------------------------------------
+function Format-TreeState($state) {
+    $short = if ("$($state.Head)".Length -ge 10) { "$($state.Head)".Substring(0, 10) } else { "$($state.Head)" }
+    if ($state.Dirty) { return "$short with $(@($state.DirtyFiles).Count) changed or untracked files" }
+    return "$short, clean"
+}
 
-New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
-$times = [ordered]@{}
-$removed = New-Object System.Collections.Generic.List[string]
-$notes = New-Object System.Collections.Generic.List[string]
-$smokeResult = $null
-$exitCode = 1
-$started = $false            # whether this run may have created or started containers
-$before = @()
-$beforeNetworks = @()
-$tempBefore = @(Get-E2eTempFolders)
-$selectedCopyExisted = Test-Path -LiteralPath $selectedCopy
-$smokeStart = $null
-$oldJobs = $env:CARGO_BUILD_JOBS
+function Get-AppWriteTime {
+    $exe = Join-Path $release 'spelaion-desktop.exe'
+    if (Test-Path -LiteralPath $exe) { return (Get-Item -LiteralPath $exe).LastWriteTimeUtc.ToString('o') }
+    return $null
+}
 
+# Whether target/release is the build of what is checked out now. Returns @{ State; Message }
+# with State one of: same, stale, unknown.
+function Test-BuildRecord {
+    if (-not (Test-Path -LiteralPath $buildFile)) {
+        return @{ State = 'unknown'; Message = "no record of what target\release was built from ($buildFile is missing: built by hand or before SDB-622)" }
+    }
+    $built = Get-Content -LiteralPath $buildFile -Raw | ConvertFrom-Json
+    $now = Get-TreeState
+    if ($built.Head -ne $now.Head -or $built.DirtyHash -ne $now.DirtyHash) {
+        return @{ State = 'stale'; Message = "target\release was built from $(Format-TreeState $built), but the tree is now $(Format-TreeState $now)" }
+    }
+    if ("$($built.AppWriteTime)" -ne "$(Get-AppWriteTime)") {
+        return @{ State = 'unknown'; Message = "spelaion-desktop.exe changed since this script built it (built again by hand?): build.json no longer says what it is" }
+    }
+    return @{ State = 'same'; Message = "target\release was built from $(Format-TreeState $now), as checked out now" }
+}
+
+# --- the run's own record (run.json) ----------------------------------------------------------
+
+function Read-RunFile {
+    if (-not (Test-Path -LiteralPath $runFile)) { return $null }
+    try { return Get-Content -LiteralPath $runFile -Raw | ConvertFrom-Json }
+    catch { throw "cannot read $runFile ($($_.Exception.Message)); look at it, clean up by hand what that run left, and delete it" }
+}
+
+# Whether the run that wrote run.json still runs: its pid is a powershell started no later than
+# the run (a pid Windows gave to a later process is not that run).
+function Test-RunAlive($run) {
+    $p = Get-Process -Id ([int]$run.Pid) -ErrorAction SilentlyContinue
+    if (-not $p) { return $false }
+    if (@('powershell', 'pwsh') -notcontains $p.ProcessName.ToLowerInvariant()) { return $false }
+    try { return $p.StartTime -le ([datetime]$run.Start).AddSeconds(1) } catch { return $true }
+}
+
+# --- cleanup ----------------------------------------------------------------------------------
+
+# Removes the containers and networks a run created. -Before and -BeforeNetworks are what
+# existed before its compose up; -Keep records them in kept.json instead.
 function Remove-RunContainers {
+    param([object[]]$Before = @(), [object[]]$BeforeNetworks = @(), [bool]$Keep, [string]$Log)
     $kept = Read-Kept
     $keptIds = @($kept.Containers | ForEach-Object { $_.Id })
     $after = @(Get-Containers | Where-Object { $_.Project -eq $project })
-    $existedIds = @($before | Where-Object { $keptIds -notcontains $_.Id } | ForEach-Object { $_.Id })
-    $existedServices = @($before | Where-Object { $_.Project -eq $project -and $keptIds -notcontains $_.Id } | ForEach-Object { $_.Service })
+    $existedIds = @($Before | Where-Object { $keptIds -notcontains $_.Id } | ForEach-Object { $_.Id })
+    $existedServices = @($Before | Where-Object { $_.Project -eq $project -and $keptIds -notcontains $_.Id } | ForEach-Object { $_.Service })
     $ours = @($after | Where-Object { $existedIds -notcontains $_.Id })
     # compose up may recreate a container that existed (a changed configuration): the service
     # was the tester's before this run, so it stays.
@@ -426,8 +414,8 @@ function Remove-RunContainers {
     $ours = @($ours | Where-Object { $existedServices -notcontains $_.Service })
     $names = @($ours | ForEach-Object { $_.Service } | Where-Object { $_ } | Sort-Object -Unique)
 
-    if ($KeepContainers) {
-        $networks = @(Get-ProjectNetworks $project | Where-Object { @($beforeNetworks | ForEach-Object { $_.Id }) -notcontains $_.Id })
+    if ($Keep) {
+        $networks = @(Get-ProjectNetworks $project | Where-Object { @($BeforeNetworks | ForEach-Object { $_.Id }) -notcontains $_.Id })
         $state = [pscustomobject]@{
             Containers = @($ours | ForEach-Object { [pscustomobject]@{ Id = $_.Id; Service = $_.Service } })
             Networks = @(@($kept.Networks) + @($networks | ForEach-Object { [pscustomobject]@{ Id = $_.Id; Name = $_.Name } }) | Sort-Object Id -Unique)
@@ -448,11 +436,11 @@ function Remove-RunContainers {
             $profiles = @($services | Where-Object { $names -contains $_.Name } | ForEach-Object { $_.Profiles } | Sort-Object -Unique)
             $profileArgs = @($profiles | ForEach-Object { '--profile', $_ })
             # -v removes the anonymous volumes of these containers only, which they created.
-            $r = Invoke-Program -File 'docker' -Arguments ($composeBase + $profileArgs + @('rm', '-s', '-f', '-v') + $names) -Log $smokeLog
+            $r = Invoke-Program -File 'docker' -Arguments ($composeBase + $profileArgs + @('rm', '-s', '-f', '-v') + $names) -Log $Log
             if ($r.Code -eq 0) { $removed.Add("containers: $($names -join ' ')") } else { $notes.Add("docker compose rm failed (exit code $($r.Code)) for: $($names -join ' ')") }
             if (Test-Path -LiteralPath $keptFile) { Remove-Item -LiteralPath $keptFile }
         }
-        $beforeNetIds = @($beforeNetworks | ForEach-Object { $_.Id })
+        $beforeNetIds = @($BeforeNetworks | ForEach-Object { $_.Id })
         $keptNetIds = @($kept.Networks | ForEach-Object { $_.Id })
         foreach ($n in @(Get-ProjectNetworks $project | Where-Object { $beforeNetIds -notcontains $_.Id -or $keptNetIds -contains $_.Id })) {
             $r = Invoke-Program -File 'docker' -Arguments @('network', 'rm', $n.Id) -Quiet
@@ -461,7 +449,7 @@ function Remove-RunContainers {
     }
 
     # Containers that were there but stopped, and that `up` started: stopped again, by id.
-    $wereStopped = @($before | Where-Object { $_.Project -eq $project -and $_.State -ne 'running' -and $keptIds -notcontains $_.Id } | ForEach-Object { $_.Id })
+    $wereStopped = @($Before | Where-Object { $_.Project -eq $project -and $_.State -ne 'running' -and $keptIds -notcontains $_.Id } | ForEach-Object { $_.Id })
     $nowRunning = @($after | Where-Object { $wereStopped -contains $_.Id -and $_.State -eq 'running' })
     if ($nowRunning.Count) {
         $r = Invoke-Program -File 'docker' -Arguments (@('stop') + @($nowRunning | ForEach-Object { $_.Id })) -Quiet
@@ -469,8 +457,11 @@ function Remove-RunContainers {
     }
 }
 
+# Removes the spelaion-e2e-* folders that are not in -TempBefore, and smoke.mjs's selection
+# copy if the run made it.
 function Remove-RunTempFolders {
-    $new = @(Get-E2eTempFolders | Where-Object { $tempBefore -notcontains $_ })
+    param([string[]]$TempBefore = @(), [bool]$SelectedCopyExisted)
+    $new = @(Get-E2eTempFolders | Where-Object { $TempBefore -notcontains $_ })
     foreach ($dir in $new) {
         # WebView2 lets go of its profile a moment after the app exits.
         for ($i = 0; $i -lt 20 -and (Test-Path -LiteralPath $dir); $i++) {
@@ -478,23 +469,99 @@ function Remove-RunTempFolders {
         }
         if (Test-Path -LiteralPath $dir) { $notes.Add("could not remove $dir (still in use)") } else { $removed.Add("folder: $dir") }
     }
-    if (-not $selectedCopyExisted -and (Test-Path -LiteralPath $selectedCopy)) {
+    if (-not $SelectedCopyExisted -and (Test-Path -LiteralPath $selectedCopy)) {
         Remove-Item -LiteralPath $selectedCopy -Force
         $removed.Add("file: $selectedCopy")
     }
 }
 
-# After Ctrl+C node exits without smoke.mjs's own cleanup, so the app it started may still run
-# and hold its temporary folder. Only this build's app started after the smoke began is stopped.
-function Stop-LeftoverApp {
-    if ($null -eq $smokeStart) { return }
+# Removes the files in e2e\screenshots written since -Since; failure.png stays with -KeepFailure.
+function Remove-RunScreenshots {
+    param([datetime]$Since, [bool]$KeepFailure)
+    if (-not (Test-Path -LiteralPath $screenshotsDir)) { return }
+    $failure = Join-Path $screenshotsDir 'failure.png'
+    $files = @(Get-ChildItem -LiteralPath $screenshotsDir -File -Recurse -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -ge $Since -and -not ($KeepFailure -and $_.FullName -eq $failure) })
+    $gone = 0
+    foreach ($f in $files) {
+        try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; $gone++ } catch { $notes.Add("could not remove $($f.FullName)") }
+    }
+    if ($gone) { $removed.Add("screenshots: $gone files the run wrote in $screenshotsDir$(if ($KeepFailure -and (Test-Path -LiteralPath $failure)) { ' (failure.png kept)' })") }
+}
+
+# Keeps the newest $logsKept logs of each kind.
+function Remove-OldLogs {
+    foreach ($kind in 'build', 'smoke') {
+        $old = @(Get-ChildItem -LiteralPath $stateDir -File -Filter "$kind-*.log" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -Skip $logsKept)
+        foreach ($f in $old) { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue }
+        if ($old.Count) { $removed.Add("logs: the $($old.Count) oldest $kind-*.log (the last $logsKept stay)") }
+    }
+}
+
+# This build's app, started since -Since, still running: after Ctrl+C node exits without
+# smoke.mjs's own cleanup, and the app may still hold its temporary folder.
+function Stop-LeftoverApp([datetime]$Since) {
     $exe = (Join-Path $release 'spelaion-desktop.exe').ToLowerInvariant()
     foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name = 'spelaion-desktop.exe'")) {
-        if ("$($p.ExecutablePath)".ToLowerInvariant() -eq $exe -and $p.CreationDate -ge $smokeStart) {
+        if ("$($p.ExecutablePath)".ToLowerInvariant() -eq $exe -and $p.CreationDate -ge $Since) {
             Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
             $notes.Add("stopped the app the interrupted smoke left (pid $($p.ProcessId))")
         }
     }
+}
+
+# A killed run's children keep going (node and the app, a build, a compose up): each process
+# whose parent was that run and that started after it, with what it started. Skipped when the
+# pid now belongs to another process, whose children are not the run's.
+function Stop-OrphanedProcesses([int]$ParentId, [datetime]$Since) {
+    if (-not (Get-Process -Id $ParentId -ErrorAction SilentlyContinue)) {
+        foreach ($p in @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $ParentId")) {
+            if ($p.CreationDate -ge $Since) {
+                & taskkill.exe /T /F /PID $p.ProcessId 2>&1 | Out-Null
+                $notes.Add("stopped $($p.Name) (pid $($p.ProcessId)) and what it started: the interrupted run left it running")
+            }
+        }
+    }
+    Stop-LeftoverApp $Since
+}
+
+# Finishes the cleanup of a run that was killed before its own (run.json is still there).
+function Complete-InterruptedRun {
+    $run = Read-RunFile
+    if ($null -eq $run) { return }
+    if (Test-RunAlive $run) {
+        throw "$runFile belongs to a run that is still going (powershell pid $($run.Pid)) without the run lock. If no such run is going, delete that file."
+    }
+    $since = [datetime]$run.Start
+    Write-Phase "Finishing the cleanup of an interrupted run (started $($since.ToString('yyyy-MM-dd HH:mm:ss')), pid $($run.Pid))"
+    $notes.Add("an earlier run (started $($since.ToString('yyyy-MM-dd HH:mm:ss')), pid $($run.Pid)) was killed before its cleanup: its cleanup was finished first")
+    Stop-OrphanedProcesses ([int]$run.Pid) $since
+    if ($run.Started) {
+        Remove-RunContainers -Before @($run.Containers | Where-Object { $_ }) -BeforeNetworks @($run.Networks | Where-Object { $_ }) -Keep ([bool]$run.KeepContainers) -Log $smokeLog
+    }
+    Remove-RunTempFolders -TempBefore @($run.TempFolders | Where-Object { $_ }) -SelectedCopyExisted ([bool]$run.SelectedCopyExisted)
+    # Its verdict is unknown: a failure.png it wrote stays.
+    if (-not $KeepArtifacts) { Remove-RunScreenshots -Since $since -KeepFailure $true }
+    Remove-Item -LiteralPath $runFile -Force
+}
+
+# The run lock: a named mutex, held until the end of the cleanup. Windows releases it when the
+# process ends, also when it is killed. Global\ covers every session of this machine; Local\
+# is the fallback where Global\ is refused.
+function Enter-RunLock {
+    foreach ($name in "Global\$lockName", "Local\$lockName") {
+        try { $m = New-Object System.Threading.Mutex($false, $name) } catch [System.UnauthorizedAccessException] { continue }
+        try {
+            if ($m.WaitOne(0)) { return $m }
+        } catch [System.Threading.AbandonedMutexException] {
+            # Ours now; its last owner ended without releasing it (killed).
+            $notes.Add('the run lock was abandoned: an earlier run ended without its cleanup')
+            return $m
+        }
+        $m.Dispose()
+        return $null
+    }
+    throw "could not create the run lock ($lockName)"
 }
 
 function Get-SmokeSummary([string]$output) {
@@ -520,14 +587,206 @@ function Get-SmokeSummary([string]$output) {
     }
 }
 
+# --- the plan ---------------------------------------------------------------------------------
+
+$services = Get-ComposeServices
+$project = Get-ComposeProject
+$defaultServices = @($services | Where-Object { $_.Profiles.Count -eq 0 } | ForEach-Object { $_.Name })
+$profileServices = @(Get-SmokeProfileServices $services)
+$composeBase = @('compose', '-f', $composeFile)
+
+$smokeArguments = @($SmokeArgs | Where-Object { $null -ne $_ })
+if ($ManualHalf) {
+    $clash = @($smokeArguments | Where-Object { $_ -eq '--from' -or $_ -eq '--only' })
+    if ($clash.Count) {
+        Write-Host "ERROR: -ManualHalf already selects --from `"$manualHalfStep`": it cannot be combined with $($clash[0])." -ForegroundColor Red
+        exit 2
+    }
+    $smokeArguments += @('--from', $manualHalfStep)
+}
+$h2Note = $null
+if ($SkipH2WithoutJava17) {
+    $java = Get-Command java -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $major = 0
+    if ($java) {
+        $v = Invoke-Program -File $java.Source -Arguments @('-version') -Quiet
+        # `java version "1.8.0_402"` is Java 8; `openjdk version "21.0.2"` is 21.
+        if ($v.Output -match 'version "(\d+)(?:\.(\d+))?') { $major = if ($Matches[1] -eq '1' -and $Matches[2]) { [int]$Matches[2] } else { [int]$Matches[1] } }
+    }
+    if ($major -lt 17) {
+        $smokeArguments += @('--skip', $h2Step)
+        $h2Note = if ($java) { "Java $major found (H2 needs 17 or later): skipping `"$h2Step`"" } else { "no java on the PATH: skipping `"$h2Step`"" }
+    } else {
+        $h2Note = "Java $major found: H2 runs"
+    }
+}
+$listOnly = $smokeArguments -contains '--list'
+
+$runStart = Get-Date
+$runStamp = $runStart.ToString('yyyyMMdd-HHmmss')
+$buildLog = Join-Path $stateDir "build-$runStamp.log"
+$smokeLog = Join-Path $stateDir "smoke-$runStamp.log"
+
+# smoke.mjs prints UTF-8 (step marks, arrows); the console shows it only in this code page.
+$oldEncoding = [Console]::OutputEncoding
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+
+if ($DryRun) {
+    $branch = (Invoke-Program -File 'git' -Arguments @('-C', $root, 'rev-parse', '--abbrev-ref', 'HEAD') -Quiet).Output.Trim()
+    $commit = (Invoke-Program -File 'git' -Arguments @('-C', $root, 'rev-parse', '--short', 'HEAD') -Quiet).Output.Trim()
+    Write-Host "Dry run: nothing is built, started, run or removed, and no run lock is taken."
+    Write-Host "Repository: $root ($branch at $commit)"
+    Write-Phase 'Before anything'
+    Write-Host "  takes the run lock (mutex Global\$lockName): if another run holds it, stops at once."
+    $earlier = Read-RunFile
+    if ($null -eq $earlier) {
+        Write-Host "  no $runFile`: no interrupted run to clean up."
+    } elseif (Test-RunAlive $earlier) {
+        Write-Host "  $runFile belongs to a run still going (pid $($earlier.Pid)): a real run now would stop."
+    } else {
+        Write-Host "  $runFile is from a run that was killed (pid $($earlier.Pid), started $($earlier.Start)):"
+        Write-Host "    its cleanup is finished first: its leftover processes, the containers and networks it created"
+        Write-Host "    (by the rules below, from its own record), its spelaion-e2e-* folders and screenshots."
+    }
+    Write-Phase 'Builds'
+    if ($listOnly) {
+        Write-Host "  none: --list only prints the steps"
+    } elseif ($NoBuild) {
+        Write-Host "  -NoBuild: reuse $release (spelaion-desktop.exe, spelaiondb.exe and the plugins already there)"
+        $b = Test-BuildRecord
+        switch ($b.State) {
+            'same' { Write-Host "  $($b.Message)" }
+            'stale' {
+                if ($AllowStaleBuild) { Write-Host "  STALE: $($b.Message); -AllowStaleBuild: runs anyway and the summary warns" -ForegroundColor Yellow }
+                else { Write-Host "  STALE: $($b.Message); a real run refuses (build again, or -AllowStaleBuild)" -ForegroundColor Red }
+            }
+            'unknown' { Write-Host "  WARNING: $($b.Message); a real run goes on and the summary warns" -ForegroundColor Yellow }
+        }
+    } else {
+        Write-Host "  in apps\desktop: npm run build"
+        Write-Host "  in apps\desktop, CARGO_BUILD_JOBS=$($BuildJobs): npx tauri build --no-bundle -- -p spelaion-desktop -p spelaion-cli -p spelaion-plugin-fetch --features spelaion-desktop/e2e"
+        Write-Host "  in the repository: target\release\spelaion-fetch-plugins.exe --into target/release"
+        Write-Host "  records the commit and the working tree it built in $buildFile (now: $(Format-TreeState (Get-TreeState)))"
+        Write-Host "  log: $buildLog"
+    }
+    if (-not $listOnly) {
+        Write-Phase "Services (compose project '$project')"
+        Write-Host "  records what exists now in $runFile, so a killed run can be cleaned up by the next one"
+        Write-Host "  docker compose -f testing/docker/compose.yaml up -d --wait"
+        Write-Host "    default services ($($defaultServices.Count)): $($defaultServices -join ' ')"
+        Write-Host "  docker compose -f testing/docker/compose.yaml up -d --wait $(($profileServices | ForEach-Object { $_.Name }) -join ' ')"
+        foreach ($s in $profileServices) { Write-Host "    $($s.Name) (profile $($s.Profiles -join ', ')): smoke.mjs names its port $($s.Port)" }
+        Write-Phase 'Cleanup rules (always, also after a failure or Ctrl+C)'
+        if ($KeepContainers) {
+            Write-Host "  -KeepContainers: containers and networks this run creates stay, recorded in $keptFile"
+        } else {
+            Write-Host "  containers: every container is recorded before the start (docker ps -a). Afterwards only"
+            Write-Host "    project '$project' containers that did not exist then (or that $keptFile lists"
+            Write-Host "    with the same id) are removed, by service name: docker compose ... rm -s -f -v <names>."
+            Write-Host "    A service that had a container before is never named. Nothing is removed when the list is"
+            Write-Host "    empty, and the removal is refused if a named service has any container not created by"
+            Write-Host "    this script. Never 'docker compose down'."
+            Write-Host "  containers that existed stopped and that the run started are stopped again (docker stop <id>)."
+            Write-Host "  networks: project networks that did not exist before are removed (docker refuses one in use)."
+        }
+        Write-Host "  temporary folders: only $tempRoot\spelaion-e2e-* folders that appear during the run are removed."
+        if ($KeepArtifacts) {
+            Write-Host "  -KeepArtifacts: screenshots and logs stay."
+        } else {
+            Write-Host "  screenshots: files in $screenshotsDir written during the run are removed (failure.png stays if the smoke does not pass)."
+            Write-Host "  logs: only the last $logsKept build-*.log and smoke-*.log in $stateDir stay."
+        }
+        $ours = @((Read-Kept).Containers)
+        if ($ours.Count) { Write-Host "  kept by an earlier -KeepContainers run: $(($ours | ForEach-Object { $_.Service }) -join ' ')" }
+        $dockerUp = (Get-Command docker -ErrorAction SilentlyContinue) -and ((Invoke-Program -File 'docker' -Arguments @('info', '--format', '{{.ServerVersion}}') -Quiet).Code -eq 0)
+        if ($dockerUp) {
+            $now = @(Get-Containers)
+            $mine = @($now | Where-Object { $_.Project -eq $project })
+            Write-Host "  now: $($now.Count) containers on this machine, $($mine.Count) of them in '$project' (these would be kept)."
+        } else {
+            Write-Host "  Docker is not reachable now: a real run stops before starting anything."
+        }
+        Write-Host "  now: $(@(Get-E2eTempFolders).Count) spelaion-e2e-* folders in $tempRoot (these would be kept)."
+    }
+    Write-Phase 'Smoke'
+    if ($ManualHalf) { Write-Host "  -ManualHalf: --from `"$manualHalfStep`" (the steps CI's Windows smoke does not run)" }
+    if ($h2Note) { Write-Host "  $h2Note" }
+    Write-Host "  in apps\desktop: $([FullSmokeProcess]::CommandLine('node', @('e2e/smoke.mjs') + $smokeArguments))"
+    Write-Host "  log: $smokeLog; summary: $summaryFile"
+    # smoke.mjs --list starts nothing: it checks the step names and prints what would run.
+    $selection = @($smokeArguments | Where-Object { $_ -ne '--list' })
+    $list = Invoke-Program -File 'node' -Arguments (@('e2e/smoke.mjs', '--list') + $selection) -WorkDir $desktop -Quiet
+    if ($list.Code -ne 0) {
+        Write-Host "  smoke.mjs --list failed (exit code $($list.Code)):" -ForegroundColor Red
+        Write-Host $list.Output
+        [Console]::OutputEncoding = $oldEncoding
+        exit 2
+    }
+    if ($selection.Count) {
+        Write-Host '  smoke.mjs --list with these arguments:'
+        foreach ($line in ($list.Output.TrimEnd() -split "`r?`n")) { Write-Host "    $line" }
+    } else {
+        $count = @($list.Output -split "`r?`n" | Where-Object { $_ -match '^\s*\d+\s{2}' }).Count
+        Write-Host "  all $count steps (node e2e/smoke.mjs --list prints them)"
+    }
+    [Console]::OutputEncoding = $oldEncoding
+    exit 0
+}
+
+# --- the run ----------------------------------------------------------------------------------
+
+New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
+$lock = Enter-RunLock
+if ($null -eq $lock) {
+    Write-Host "ERROR: another full-smoke run is going on this machine (it holds the lock Global\$lockName)." -ForegroundColor Red
+    Write-Host "Two runs would start the same ports and remove each other's containers. Wait for it to end, then run again." -ForegroundColor Red
+    [Console]::OutputEncoding = $oldEncoding
+    exit 3
+}
+
+$times = [ordered]@{}
+$summary = New-Object System.Collections.Generic.List[string]
+$smokeResult = $null
+$exitCode = 1
+$started = $false            # whether this run may have created or started containers
+$recordWritten = $false      # whether run.json is this run's
+$before = @()
+$beforeNetworks = @()
+$tempBefore = @(Get-E2eTempFolders)
+$selectedCopyExisted = Test-Path -LiteralPath $selectedCopy
+$smokeStart = $null
+$oldJobs = $env:CARGO_BUILD_JOBS
+
+# run.json: what existed before this run, so that the next run can finish this one's cleanup
+# if this one is killed (a killed process never reaches `finally`).
+function Save-RunFile {
+    $state = [pscustomobject]@{
+        Pid = $PID
+        Start = $runStart.ToString('o')
+        KeepContainers = [bool]$KeepContainers
+        Started = $started
+        Containers = @($before)
+        Networks = @($beforeNetworks)
+        TempFolders = @($tempBefore)
+        SelectedCopyExisted = $selectedCopyExisted
+    }
+    ConvertTo-Json $state -Depth 4 | Set-Content -LiteralPath $runFile -Encoding UTF8
+    $script:recordWritten = $true
+}
+
+function Write-Summary([string]$text, [string]$color = 'Gray') {
+    $summary.Add($text)
+    Write-Host $text -ForegroundColor $color
+}
+
 try {
+    # A killed run's leftovers first, or this run would count its containers as existing.
+    Complete-InterruptedRun
+
     if ($RemoveKeptContainers) {
         # Everything there now counts as existing before, except what kept.json lists.
-        $before = @(Get-Containers)
-        $beforeNetworks = @(Get-ProjectNetworks $project)
-        $KeepContainers = $false
         Write-Phase 'Removing the containers earlier -KeepContainers runs left'
-        Remove-RunContainers
+        Remove-RunContainers -Before @(Get-Containers) -BeforeNetworks @(Get-ProjectNetworks $project) -Keep $false -Log $smokeLog
         $exitCode = 0
         return
     }
@@ -536,13 +795,38 @@ try {
     $missing = @('node', 'docker', 'python' | Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) })
     if (-not $NoBuild) { $missing += @('npm', 'cargo' | Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) }) }
     if ($missing.Count) { throw "not on the PATH: $($missing -join ', ')" }
+
+    # Step names are checked before the build: a typo should not cost one. --list starts nothing.
+    if (-not $listOnly -and $smokeArguments.Count) {
+        $check = Invoke-Program -File 'node' -Arguments (@('e2e/smoke.mjs', '--list') + $smokeArguments) -WorkDir $desktop -Quiet
+        if ($check.Code -ne 0) {
+            Write-Host $check.Output
+            $exitCode = $check.Code
+            throw "smoke.mjs --list rejected the arguments (exit code $($check.Code))"
+        }
+    }
+
     if ($NoBuild -and -not $listOnly) {
         foreach ($f in 'spelaion-desktop.exe', 'spelaiondb.exe') {
             if (-not (Test-Path -LiteralPath (Join-Path $release $f))) { throw "-NoBuild, but $release has no $f" }
         }
+        $b = Test-BuildRecord
+        switch ($b.State) {
+            'same' { Add-Content -LiteralPath $smokeLog -Encoding UTF8 -Value $b.Message }
+            'stale' {
+                if (-not $AllowStaleBuild) { throw "-NoBuild, but $($b.Message). Build again (without -NoBuild), or add -AllowStaleBuild to test that build anyway" }
+                $notes.Add("WARNING, STALE BUILD (-AllowStaleBuild): $($b.Message)")
+            }
+            'unknown' { $notes.Add("WARNING: $($b.Message)") }
+        }
     }
 
+    if (-not $listOnly) { Save-RunFile }
+
     if (-not $NoBuild -and -not $listOnly) {
+        # A build that fails or is stopped leaves target/release in between: no record.
+        if (Test-Path -LiteralPath $buildFile) { Remove-Item -LiteralPath $buildFile -Force }
+        $treeBefore = Get-TreeState
         Write-Phase 'Frontend: npm run build'
         $times['frontend (npm run build)'] = (Invoke-Checked -What 'npm run build' -File (Get-Command npm.cmd).Source -Arguments @('run', 'build') -WorkDir $desktop -Log $buildLog).Seconds
         Write-Phase "Release e2e build (CARGO_BUILD_JOBS=$BuildJobs)"
@@ -553,16 +837,19 @@ try {
             'tauri', 'build', '--no-bundle', '--', '-p', 'spelaion-desktop', '-p', 'spelaion-cli', '-p', 'spelaion-plugin-fetch', '--features', 'spelaion-desktop/e2e')).Seconds
         Write-Phase 'Plugins: spelaion-fetch-plugins --into target/release'
         $times['plugins (fetch)'] = (Invoke-Checked -What 'spelaion-fetch-plugins' -File (Join-Path $release 'spelaion-fetch-plugins.exe') -Arguments @('--into', 'target/release') -Log $buildLog).Seconds
-    }
-
-    # Step names are checked before anything starts: --list starts nothing.
-    if (-not $listOnly -and $smokeArguments.Count) {
-        $check = Invoke-Program -File 'node' -Arguments (@('e2e/smoke.mjs', '--list') + $smokeArguments) -WorkDir $desktop -Quiet
-        if ($check.Code -ne 0) {
-            Write-Host $check.Output
-            $exitCode = $check.Code
-            throw "smoke.mjs --list rejected the arguments (exit code $($check.Code))"
+        $treeAfter = Get-TreeState
+        if ($treeAfter.Head -ne $treeBefore.Head -or $treeAfter.DirtyHash -ne $treeBefore.DirtyHash) {
+            $notes.Add("WARNING: the working tree changed during the build (from $(Format-TreeState $treeBefore) to $(Format-TreeState $treeAfter)); build.json records the second")
         }
+        $record = [pscustomobject]@{
+            Head = $treeAfter.Head
+            Dirty = $treeAfter.Dirty
+            DirtyFiles = @($treeAfter.DirtyFiles)
+            DirtyHash = $treeAfter.DirtyHash
+            AppWriteTime = Get-AppWriteTime
+            Built = (Get-Date).ToString('o')
+        }
+        ConvertTo-Json $record -Depth 3 | Set-Content -LiteralPath $buildFile -Encoding UTF8
     }
 
     if (-not $listOnly) {
@@ -572,6 +859,8 @@ try {
         $beforeNetworks = @(Get-ProjectNetworks $project)
         Add-Content -LiteralPath $smokeLog -Encoding UTF8 -Value (@('Containers before the run:') + @($before | ForEach-Object { "  $($_.Id.Substring(0, 12)) $($_.Name) $($_.State) $($_.Project)/$($_.Service)" }))
         $started = $true
+        # Recorded before `up`, so that a run killed during it is cleaned up by the next one.
+        Save-RunFile
         $watch = [Diagnostics.Stopwatch]::StartNew()
         Invoke-Checked -What 'docker compose up' -File 'docker' -Arguments ($composeBase + @('up', '-d', '--wait')) -Log $smokeLog | Out-Null
         if ($profileServices.Count) {
@@ -596,36 +885,61 @@ try {
     # Also reached on Ctrl+C. A second Ctrl+C here would stop the cleanup itself.
     Write-Phase 'Cleaning up (do not press Ctrl+C)'
     $env:CARGO_BUILD_JOBS = $oldJobs
-    if ($null -eq $smokeResult) { Stop-LeftoverApp }
+    if ($null -eq $smokeResult -and $smokeStart) { Stop-LeftoverApp $smokeStart }
     # Ctrl+C leaves Invoke-Program without a result: say so, or the summary reads like a stop for
     # another reason.
     if ($null -eq $smokeResult -and $smokeStart) { $notes.Add('interrupted during the smoke (Ctrl+C): no verdict') }
+    $containersClean = $true
     if ($started) {
-        try { Remove-RunContainers } catch { $notes.Add("container cleanup failed: $($_.Exception.Message)") }
+        try { Remove-RunContainers -Before $before -BeforeNetworks $beforeNetworks -Keep ([bool]$KeepContainers) -Log $smokeLog }
+        catch { $containersClean = $false; $notes.Add("container cleanup failed: $($_.Exception.Message)") }
     }
-    if (-not $RemoveKeptContainers) { Remove-RunTempFolders }
-
-    Write-Phase 'Summary'
-    foreach ($k in $times.Keys) { Write-Host ('  {0,-36} {1}' -f $k, (Format-Duration $times[$k])) }
+    if (-not $RemoveKeptContainers) { Remove-RunTempFolders -TempBefore $tempBefore -SelectedCopyExisted $selectedCopyExisted }
+    $passed = $false
+    $s = $null
     if ($smokeResult) {
         $s = Get-SmokeSummary $smokeResult.Output
+        $passed = [bool]($s.Ok -and $smokeResult.Code -eq 0 -and -not $s.FailedAt)
+    }
+    if (-not $KeepArtifacts -and -not $RemoveKeptContainers) {
+        Remove-RunScreenshots -Since $runStart -KeepFailure (-not $passed)
+        Remove-OldLogs
+    }
+    # The record goes only once the containers are dealt with: if their cleanup failed, the next
+    # run tries again from it.
+    if ($recordWritten) {
+        if ($containersClean) { Remove-Item -LiteralPath $runFile -Force -ErrorAction SilentlyContinue }
+        else { $notes.Add("kept $runFile`: the next run finishes this cleanup (start Docker first)") }
+    }
+
+    Write-Phase 'Summary'
+    foreach ($k in $times.Keys) { Write-Summary ('  {0,-36} {1}' -f $k, (Format-Duration $times[$k])) }
+    if ($s) {
         if ($s.FailedAt) {
-            Write-Host "  FAILED: $($s.Passed) step lines passed, then `"$($s.FailedAt)`" failed" -ForegroundColor Red
-            if ($s.Error) { Write-Host "    $($s.Error)" }
-            if ($s.Where) { Write-Host "    $($s.Where)" }
-            Write-Host "    screenshot: $(Join-Path $desktop 'e2e\screenshots\failure.png')"
-        } elseif ($s.Ok -and $smokeResult.Code -eq 0) {
+            Write-Summary "  FAILED: $($s.Passed) step lines passed, then `"$($s.FailedAt)`" failed" 'Red'
+            if ($s.Error) { Write-Summary "    $($s.Error)" }
+            if ($s.Where) { Write-Summary "    $($s.Where)" }
+            Write-Summary "    screenshot: $(Join-Path $screenshotsDir 'failure.png')"
+        } elseif ($passed) {
             # Counted from the step lines printed: nested steps print a line of their own, so this can
             # differ from smoke.mjs --list.
-            Write-Host "  PASSED: $($s.Passed) step lines" -ForegroundColor Green
+            Write-Summary "  PASSED: $($s.Passed) step lines" 'Green'
         } else {
-            Write-Host "  smoke.mjs ended with exit code $($smokeResult.Code) after $($s.Started) steps" -ForegroundColor $(if ($smokeResult.Code) { 'Red' } else { 'Gray' })
+            Write-Summary "  smoke.mjs ended with exit code $($smokeResult.Code) after $($s.Started) steps" $(if ($smokeResult.Code) { 'Red' } else { 'Gray' })
         }
     }
-    if (Test-Path -LiteralPath $buildLog) { Write-Host "  build log: $buildLog" }
-    if (Test-Path -LiteralPath $smokeLog) { Write-Host "  smoke log: $smokeLog" }
-    if ($removed.Count) { Write-Host '  removed:'; foreach ($r in $removed) { Write-Host "    $r" } } else { Write-Host '  removed: nothing' }
-    foreach ($n in $notes) { Write-Host "  $n" }
+    if (Test-Path -LiteralPath $buildLog) { Write-Summary "  build log: $buildLog" }
+    if (Test-Path -LiteralPath $smokeLog) { Write-Summary "  smoke log: $smokeLog" }
+    if ($removed.Count) { Write-Summary '  removed:'; foreach ($r in $removed) { Write-Summary "    $r" } } else { Write-Summary '  removed: nothing' }
+    foreach ($n in $notes) { Write-Summary "  $n" $(if ($n -like 'WARNING*' -or $n -like 'REFUSED*') { 'Yellow' } else { 'Gray' }) }
+    try {
+        $head = @("full-smoke.ps1 run of $($runStart.ToString('yyyy-MM-dd HH:mm:ss')), exit code $exitCode",
+            "arguments: $(@($PSBoundParameters.Keys | Where-Object { $_ -ne 'SmokeArgs' } | ForEach-Object { "-$_" }) -join ' ') $([FullSmokeProcess]::CommandLine('smoke.mjs', $smokeArguments))", '')
+        [IO.File]::WriteAllLines($summaryFile, [string[]]($head + $summary), (New-Object System.Text.UTF8Encoding($false)))
+        Write-Host "  (this summary is also in $summaryFile)"
+    } catch { Write-Host "  could not write $summaryFile`: $($_.Exception.Message)" }
     [Console]::OutputEncoding = $oldEncoding
+    $lock.ReleaseMutex()
+    $lock.Dispose()
 }
 exit $exitCode
