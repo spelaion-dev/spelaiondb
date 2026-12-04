@@ -5,6 +5,7 @@
 // - no argument (or only the screenshots folder) leaves the run as it was;
 // - the steps that must run alone bring what they need, and the copy written for each selection
 //   is valid JavaScript with every line where smoke.mjs has it;
+// - every step run alone reads no variable that only a left-out step sets;
 // - CI's SPELAION_E2E_UNTIL still names the start of a step.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -53,6 +54,20 @@ test("the steps that must run alone bring what they need", () => {
     assert.deepEqual(indexes(run), [...setup, ...needs.map(named), named(step)].sort((a, b) => a - b), step);
     assert.deepEqual(unmetReads(steps, run), [], step);
   }
+});
+
+test("every step run alone reads no variable a left-out step sets", () => {
+  for (const unit of steps.units) {
+    const exact = "/^" + unit.name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&") + "$/";
+    const { run } = selectSteps(steps.units, { from: undefined, only: [exact], skip: [] });
+    assert.ok(run.has(unit), unit.name);
+    assert.deepEqual(unmetReads(steps, run).map(({ unit: reader, name, from }) => `#${reader.index} reads ${name} from #${from.index}`), [], unit.name);
+  }
+});
+
+test("a table data tab is found by its exact name, never by a part of it (orders and big_orders)", () => {
+  const text = readFileSync(smoke, "utf8");
+  assert.doesNotMatch(text, /\.tabbar \.tab\.active", \{ hasText: "(orders|customer)" \}/);
 });
 
 test("--skip and --from leave out the steps they name", () => {
