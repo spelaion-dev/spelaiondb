@@ -146,6 +146,32 @@ CouchDB and SurrealDB steps also need their servers, which are started by name
   `e2e/screenshots/failure.png`. `SPELAION_E2E_UNTIL=<the start of a step's text>` ends the run
   as a pass after that step. CI's Windows job uses it to stop before the steps that need
   `testing/docker` (`.github/workflows/smoke-windows.yml`), so run the rest yourself.
+
+  To check one step again without the whole run (40–50 minutes), select steps
+  (`e2e/steps.mjs`, SDB-618). Without these flags the run is the same as before:
+  - `node e2e/smoke.mjs --list` prints every step with its number and exits, without starting
+    the app. With the flags below as well, it prints what would run and exits.
+  - `--from "<step>"` starts at that step and runs every step after it.
+  - `--only "<step>"` runs only that step. Repeat it for more steps.
+  - `--skip "<step>"` leaves a step out, for example one this machine cannot run:
+    `--skip "H2 through the JDBC bridge"` without Java 17. Repeat it for more steps.
+
+  `<step>` is a case-insensitive part of a step's name, or a `/regular expression/` (from
+  PowerShell or cmd: Git Bash turns a leading `/` into a path, so there put
+  `MSYS_NO_PATHCONV=1` first). A name that matches no step stops the run at once and lists the
+  closest names. `--from` must match exactly one step. With `--from` and `--only` together, both
+  sets run. The code before the first step (starting the app, the fixtures) always runs, and so
+  do the setup steps (`step("…", { setup: true })`: the start and the trust), which `--skip`
+  refuses. A step that reads what an earlier one leaves declares it
+  (`step("…", { needs: ["<part of its name>"] })`), and the steps it needs run with it. The run
+  prints which steps were selected, added for a need or skipped, at the start and again at the
+  end. It also warns about a selected step that reads a variable a left-out step sets, which
+  may need a `needs`. The run executes `e2e/smoke.selected.mjs`, a copy of `smoke.mjs` without
+  the left-out steps, with every line where it was, so stack traces keep `smoke.mjs`'s line
+  numbers. `SPELAION_E2E_UNTIL` still works with a selection. For example:
+  `node e2e/smoke.mjs --only "five million rows"` (runs the DuckDB step it needs first), or
+  `node e2e/smoke.mjs --from "direct PostgreSQL" --skip "H2 through the JDBC bridge"` (the steps
+  CI does not run).
 - **Linux**: `node e2e/smoke-linux.mjs` (from `apps/desktop`). WebKitGTK has no debugging port,
   so this pass speaks WebDriver to `tauri-driver` (which it starts itself), in front of
   WebKitWebDriver. It is shorter: start, repository trust, a query on SQLite, DuckDB, PostgreSQL,
