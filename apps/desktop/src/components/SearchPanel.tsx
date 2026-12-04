@@ -29,6 +29,7 @@ import { explorerSessionOpen } from "../tabState";
 import { connectionOfTag, connectionTag, databaseOf, keyOf, listedConnection, tabConnection, type ConnectionKey } from "../connectionKey";
 import { openFound } from "./OpenObjectDialog";
 import { HideSidePanelButton } from "./SidePanelButtons";
+import { Segmented } from "./Segmented";
 
 /** Fired on `window` by the "Search" command: the panel focuses its box. */
 export const FOCUS_SEARCH_EVENT = "spelaion-focus-search";
@@ -81,13 +82,12 @@ export function SearchPanel({ hidden }: { hidden: boolean }) {
             (mode === "names" ? openFirst : startData).current?.();
           }}
         />
-        <div className="segmented" role="radiogroup" aria-label={t("search.mode")}>
-          {(["names", "data"] as const).map((m) => (
-            <button key={m} type="button" role="radio" aria-checked={mode === m} className={mode === m ? "active" : ""} onClick={() => setMode(m)}>
-              {t(`search.modes.${m}`)}
-            </button>
-          ))}
-        </div>
+        <Segmented<Mode>
+          label={t("search.mode")}
+          value={mode}
+          options={(["names", "data"] as const).map((m) => ({ value: m, label: t(`search.modes.${m}`) }))}
+          onChange={setMode}
+        />
       </div>
       <NameSearch query={text} hidden={mode !== "names"} openFirst={openFirst} />
       <DataSearch value={text} hidden={mode !== "data"} start={startData} />

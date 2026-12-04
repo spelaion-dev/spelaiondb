@@ -1079,7 +1079,6 @@ select {
   border-bottom: 1px solid var(--line);
 }
 .search-box input { width: 100%; box-sizing: border-box; }
-.search-box .segmented { align-self: flex-start; }
 .search-body {
   display: flex;
   flex-direction: column;
@@ -1240,7 +1239,6 @@ select {
 @media (max-width: 850px) { .process-details { flex-basis: 220px; } .process-heading { flex-wrap: wrap; } }
 /* Server observation (SDB-24): the monitor's lock and settings views, and table statistics. */
 .process-status { align-self: center; font-variant-numeric: tabular-nums; }
-.process-heading-actions .segmented { align-self: center; }
 .lock-section-title { padding: var(--space-md) var(--space-lg) var(--space-xs); color: var(--muted); font-size: var(--text-xs); line-height: var(--leading-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 .lock-chains { border-bottom: 1px solid var(--line); padding-bottom: var(--space-md); }
 .lock-chains-empty { padding: var(--space-xs) var(--space-lg); font-size: var(--text-sm); line-height: var(--leading-sm); }
@@ -3363,6 +3361,11 @@ select {
   color: var(--fg);
 }
 .segment-control .segment:focus-visible { outline-offset: -2px; }
+/* In a toolbar row (the chart's controls, the ER diagram's toolbar, the process monitor's
+   heading) it sits on the row's middle line, like the controls beside it. */
+.chart-controls .segment-control,
+.er-toolbar .segment-control,
+.process-heading-actions .segment-control { align-self: center; }
 .modal.release-notes-dialog {
   width: min(560px, 90vw);
   max-height: 85vh;
@@ -6446,23 +6449,6 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   color: var(--muted);
 }
 .chart-field select { max-width: 200px; }
-.segmented {
-  display: inline-flex;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-}
-.segmented button {
-  border: none;
-  border-radius: initial;
-  background: none;
-  height: var(--control-md);
-  padding: 0 var(--space-lg);
-}
-.segmented button + button { border-left: 1px solid var(--line-strong); }
-.segmented button:hover { background: var(--hover); }
-.segmented button.active { background: var(--accent-soft); color: var(--fg); font-weight: 600; }
-.segmented button:focus-visible { outline-offset: -2px; }
 .chart-values { position: relative; }
 .chart-values-button {
   max-width: 260px;

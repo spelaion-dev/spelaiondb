@@ -6577,7 +6577,15 @@ try {
     await view.getByRole("radio", { name: "Names only" }).click();
     await page.waitForFunction(() => document.querySelector(".tab-panel:not([hidden]) .er-canvas")?.getAttribute("data-layouts") === "3");
     assert.equal(await canvas.locator(".er-name").count(), 0);
-    await view.getByRole("radio", { name: "All columns" }).click();
+    // The columns choice is the shared segmented control (SDB-605): a track with the chosen
+    // option raised, and Home moves the choice (and the focus) back to the first option.
+    const diagramColumns = view.getByRole("radiogroup", { name: "Columns shown" });
+    assert.equal(await diagramColumns.getAttribute("class"), "segment-control");
+    await diagramColumns.getByRole("radio", { name: "Names only" }).focus();
+    await page.keyboard.press("Home");
+    const allColumns = diagramColumns.getByRole("radio", { name: "All columns" });
+    assert.equal(await allColumns.getAttribute("aria-checked"), "true");
+    assert.equal(await allColumns.evaluate((radio) => radio === document.activeElement), true);
     await page.waitForFunction(() => document.querySelector(".tab-panel:not([hidden]) .er-canvas")?.getAttribute("data-layouts") === "4");
     // A table's menu opened at the window's bottom-right corner stays inside the window, every
     // item where a click reaches it (SDB-255). The menu opens where the event says the pointer
@@ -8452,7 +8460,17 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await dashboard.getByRole("heading", { name: "Sessions", exact: true }).waitFor({ timeout: 2_000 });
     assert.equal(await dashboard.getByText("Taking the first sample…").count(), 0, "the samples were kept while hidden");
     await monitor.getByText("Sampling every 5 s while this view is shown").waitFor();
-    await monitor.getByRole("radio", { name: "Processes", exact: true }).click();
+    // The views are the shared segmented control (SDB-605): from Dashboard, the left arrow
+    // goes to Locks and Home to Processes, the focus following the choice.
+    const monitorViews = monitor.getByRole("radiogroup", { name: "View", exact: true });
+    assert.equal(await monitorViews.getAttribute("class"), "segment-control");
+    await monitorViews.getByRole("radio", { name: "Dashboard", exact: true }).focus();
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await monitorViews.getByRole("radio", { name: "Locks", exact: true }).getAttribute("aria-checked"), "true");
+    await page.keyboard.press("Home");
+    const processesView = monitorViews.getByRole("radio", { name: "Processes", exact: true });
+    assert.equal(await processesView.getAttribute("aria-checked"), "true");
+    assert.equal(await processesView.evaluate((radio) => radio === document.activeElement), true);
     await monitor.locator(".process-table tbody tr:has(.process-own)").waitFor();
   } finally {
     lockHolder.kill();
