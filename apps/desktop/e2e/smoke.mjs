@@ -5821,7 +5821,8 @@ try {
     await page.mouse.click(createdX, box.y + 34 + 12, { button: "right" });
     await openSubmenu(panel.locator(".result-grid-menu").getByRole("menuitem", { name: "Filter ▸" }));
     await panel.getByRole("menuitem", { name: /^created contains '/ }).click();
-    await page.waitForFunction(() => document.querySelector('input[aria-label="WHERE"]')?.value.includes(" AND "));
+    // The active tab's own box: another table tab may be open (big_orders when run alone).
+    await page.waitForFunction((input) => input.value.includes(" AND "), await panel.locator('input[aria-label="WHERE"]').elementHandle());
     assert.match(await panel.getByRole("textbox", { name: "WHERE" }).inputValue(), /^id = 50000 AND created LIKE '%\d{4}-\d{2}-\d{2}%' ESCAPE '!'$/);
     await range.filter({ hasText: "rows 1–1" }).waitFor();
     await shot("05i2-table-filter-by-value");
@@ -6259,7 +6260,7 @@ try {
     const count = Number((await first.locator(".column-stats-count").innerText()).replace(/\D/g, ""));
     await first.click();
     await stats.waitFor({ state: "detached" });
-    await page.waitForFunction((v) => document.querySelector('input[aria-label="WHERE"]')?.value === `country = '${v}'`, value);
+    await page.waitForFunction(([input, v]) => input.value === `country = '${v}'`, [await panel.locator('input[aria-label="WHERE"]').elementHandle(), value]);
     await range.filter({ hasText: `rows 1–${count}` }).waitFor();
     await page.keyboard.press("Control+w");
     await page.locator(".tabbar .tab.active", { hasText: "customer" }).waitFor({ state: "detached" });
