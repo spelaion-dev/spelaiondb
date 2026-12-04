@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { listedConnection, type ConnectionKey } from "../connectionKey";
 import { call, commands, type ObjectActionsItem, type TableDetails } from "../api";
 import type { NewTableElementItem } from "../bindings";
 import { useApp, type TableDetailKind } from "../store";
-import { Icon } from "./Icons";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 /** Common native types; custom types and other sizes can still be entered explicitly. */
 const COLUMN_TYPES: Record<string, string[]> = {
@@ -23,6 +23,8 @@ export function NewTableElementDialog({ session, identity, schema, table, kind, 
   actions: ObjectActionsItem; onClose(): void; onSql(sql: string): void;
 }) {
   const { t } = useTranslation("shell");
+  // The footer's submit button submits the form from outside it.
+  const formId = useId();
   const engine = useApp((s) => listedConnection(s.connections, identity)?.engine);
   const previousFocus = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null);
   useEffect(() => () => { if (previousFocus.current?.isConnected) previousFocus.current.focus(); }, []);
@@ -70,17 +72,18 @@ export function NewTableElementDialog({ session, identity, schema, table, kind, 
     finally { setBusy(false); }
   }
 
-  return <div className="modal-backdrop">
-    <form className="modal new-table-element" role="dialog" aria-modal="true" aria-label={t("newTableElement.title", { section: t(`folders.${kind}`), table })}
-      onSubmit={(e) => void submit(e)} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!busy) onClose(); } }}>
-      <header className="new-table-element-header">
-        <div>
-          <p className="new-table-element-path"><span>{schema}</span><span aria-hidden="true">/</span><span>{table}</span></p>
-          <h2>{t("newTableElement.title", { section: t(`folders.${kind}`), table })}</h2>
-          <p className="muted small">{t("newTableElement.editorHint")}</p>
-        </div>
-        <button type="button" className="ghost new-table-element-close" aria-label={t("newTableElement.cancel")} title={`${t("newTableElement.cancel")} (Esc)`} disabled={busy} onClick={onClose}><Icon name="x" /></button>
-      </header>
+  const title = t("newTableElement.title", { section: t(`folders.${kind}`), table });
+  return <DialogFrame
+    title={title}
+    description={t("newTableElement.editorHint")}
+    className="new-table-element"
+    onClose={onClose}
+    closeDisabled={busy}
+    onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!busy) onClose(); } }}
+    footer={<DialogFooter><button type="button" disabled={busy} onClick={onClose}>{t("newTableElement.cancel")}</button><button type="submit" form={formId} className="primary" disabled={busy || (needsColumns && columns.length === 0)}>{t("newTableElement.review")}</button></DialogFooter>}
+  >
+    <form id={formId} className="dialog-form" onSubmit={(e) => void submit(e)}>
+      <p className="new-table-element-path"><span>{schema}</span><span aria-hidden="true">/</span><span>{table}</span></p>
       <div className="new-table-element-fields">
         <label className={`field${kind === "columns" ? "" : " new-table-element-wide"}`}><span>{t("newTableElement.name")}</span><input type="text" className="mono" autoFocus required value={name} onChange={(e) => setName(e.target.value)} /></label>
         {kind === "columns" && <>
@@ -123,7 +126,6 @@ export function NewTableElementDialog({ session, identity, schema, table, kind, 
         </>}
       </div>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="modal-actions"><button type="button" disabled={busy} onClick={onClose}>{t("newTableElement.cancel")}</button><button type="submit" className="primary" disabled={busy || (needsColumns && columns.length === 0)}>{t("newTableElement.review")}</button></div>
     </form>
-  </div>;
+  </DialogFrame>;
 }

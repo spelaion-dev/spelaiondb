@@ -22,6 +22,7 @@ import { ActivityTab } from "./ActivityTab";
 import { TypeBadge } from "./TypeBadge";
 import { PageBanner, PageHeader, PagePanel } from "./FullPage";
 import { Segmented } from "./Segmented";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 type McpTab = "configuration" | "activity" | "security";
 const TABS: McpTab[] = ["configuration", "activity", "security"];
@@ -227,27 +228,31 @@ function InstallDialog({ plan, name, onClose, onDone }: { plan: McpInstallPlanIt
   }
 
   return (
-    <div className="modal-backdrop">
-      <div className="modal mcp-install-dialog" role="dialog" aria-modal="true" aria-labelledby="mcp-install-title">
-        <h2 id="mcp-install-title">{t("install.title", { client: name })}</h2>
-        <p>{t(plan.creates ? "install.creates" : "install.changes")} <code>{plan.path}</code></p>
-        {!plan.creates && <p className="muted">{t("install.backup")}</p>}
-        <pre className="mcp-diff" aria-label={t("install.diff")}>
-          {plan.diff.map((line, i) => (
-            <span key={i} className={`diff-${line.kind}`}>
-              {line.kind === "gap" ? t("install.gap", { count: line.skipped }) : `${line.kind === "added" ? "+" : line.kind === "removed" ? "-" : " "} ${line.text}`}
-              {"\n"}
-            </span>
-          ))}
-        </pre>
-        <p className="muted">{t("install.restart", { client: name })}</p>
-        {error && <p className="error" role="alert">{error}</p>}
-        <div className="modal-actions">
+    <DialogFrame
+      title={t("install.title", { client: name })}
+      className="mcp-install-dialog"
+      onClose={onClose}
+      closeDisabled={busy}
+      footer={
+        <DialogFooter>
           <button onClick={onClose} disabled={busy}>{t("install.cancel")}</button>
           <button className="primary" onClick={() => void apply()} disabled={busy}>{t("install.write")}</button>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      }
+    >
+      <p>{t(plan.creates ? "install.creates" : "install.changes")} <code>{plan.path}</code></p>
+      {!plan.creates && <p className="muted">{t("install.backup")}</p>}
+      <pre className="mcp-diff" aria-label={t("install.diff")}>
+        {plan.diff.map((line, i) => (
+          <span key={i} className={`diff-${line.kind}`}>
+            {line.kind === "gap" ? t("install.gap", { count: line.skipped }) : `${line.kind === "added" ? "+" : line.kind === "removed" ? "-" : " "} ${line.text}`}
+            {"\n"}
+          </span>
+        ))}
+      </pre>
+      <p className="muted">{t("install.restart", { client: name })}</p>
+      {error && <p className="error" role="alert">{error}</p>}
+    </DialogFrame>
   );
 }
 

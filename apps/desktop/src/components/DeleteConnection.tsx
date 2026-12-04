@@ -10,6 +10,7 @@ import { useApp } from "../store";
 import { DISCONNECTED, connectionBusy } from "../tabState";
 import { confirmOpenTransactions } from "../connect";
 import { refreshConnections } from "./Sidebar";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 export function DeleteConnection({ connection }: { connection: ConnectionItem }) {
   const { t } = useTranslation("connections");
@@ -46,26 +47,30 @@ export function DeleteConnection({ connection }: { connection: ConnectionItem })
   }
 
   return (
-    <div className="modal-backdrop">
-      <div className="modal" role="dialog" aria-modal="true" aria-label={t("deleteTitle")} onKeyDown={(e) => {
+    <DialogFrame
+      title={t("deleteTitle")}
+      onClose={close}
+      closeDisabled={deleting}
+      onKeyDown={(e) => {
         if (e.key === "Escape") { e.stopPropagation(); if (!deleting) close(); }
-      }}>
-        <h2>{t("deleteTitle")}</h2>
-        <p>
-          <Trans t={t} i18nKey="deleteExplanation" values={{ name: connection.name, file }} components={{ strong: <strong />, code: <code /> }} />
-        </p>
-        <p className="muted small">{connection.personal ? t("deletePersonalHint") : t("deleteProjectHint")}</p>
-        {busyTabs && <p className="error small">{t("deleteBusy")}</p>}
-        {error && <p className="error small" role="alert">{error}</p>}
-        <div className="modal-actions">
+      }}
+      footer={
+        <DialogFooter>
           <button onClick={close} disabled={deleting}>
             {t("cancel")}
           </button>
           <button className="danger" onClick={() => void remove()} disabled={deleting || busyTabs}>
             {deleting ? t("deleting") : t("deleteConfirm")}
           </button>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      }
+    >
+      <p>
+        <Trans t={t} i18nKey="deleteExplanation" values={{ name: connection.name, file }} components={{ strong: <strong />, code: <code /> }} />
+      </p>
+      <p className="muted small">{connection.personal ? t("deletePersonalHint") : t("deleteProjectHint")}</p>
+      {busyTabs && <p className="error small">{t("deleteBusy")}</p>}
+      {error && <p className="error small" role="alert">{error}</p>}
+    </DialogFrame>
   );
 }

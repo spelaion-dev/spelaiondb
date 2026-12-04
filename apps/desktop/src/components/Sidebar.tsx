@@ -54,6 +54,7 @@ import { connectedConnections, explorerSessionOpen, isConnected, isRunning, stat
 import { backupFamily, familyRestores, useBackup } from "./BackupDialog";
 import { useRunFile } from "./RunFileDialog";
 import { ConnectionMenu } from "./ConnectionMenu";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { copyConnection, duplicateConnection, pasteConnection, pasteFromClipboard } from "../connectionCopies";
 import { isTextField, useFocusedPaste } from "../focusedPaste";
 import { topDialog } from "../modalFocus";
@@ -436,19 +437,22 @@ function GeneratedSqlDialog({ initialSql, onClose }: { initialSql: string; onClo
     }
   }
   return (
-    <div className="modal-backdrop">
-      <section className="modal generated-sql-dialog" role="dialog" aria-modal="true" aria-label={t("generatedSql.title")}
-        onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
-        <h2>{t("generatedSql.title")}</h2>
-        <textarea autoFocus spellCheck={false} aria-label={t("generatedSql.editor")} value={sql}
-          onChange={(e) => { setSql(e.target.value); setCopied(false); }} />
-        {error && <p className="error small" role="alert">{error}</p>}
-        <div className="modal-actions">
+    <DialogFrame
+      title={t("generatedSql.title")}
+      className="generated-sql-dialog"
+      onClose={onClose}
+      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}
+      footer={
+        <DialogFooter>
           <button type="button" onClick={() => void copy()}>{t(copied ? "generatedSql.copied" : "generatedSql.copy")}</button>
           <button type="button" onClick={onClose}>{t("generatedSql.close")}</button>
-        </div>
-      </section>
-    </div>
+        </DialogFooter>
+      }
+    >
+      <textarea autoFocus spellCheck={false} aria-label={t("generatedSql.editor")} value={sql}
+        onChange={(e) => { setSql(e.target.value); setCopied(false); }} />
+      {error && <p className="error small" role="alert">{error}</p>}
+    </DialogFrame>
   );
 }
 

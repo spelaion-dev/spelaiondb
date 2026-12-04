@@ -649,13 +649,8 @@ select {
   line-height: 16px;
   white-space: nowrap;
 }
-.explorer-filter-dialog fieldset {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  margin: 0 0 10px;
-  padding: 6px 10px 8px;
-  display: grid;
-  gap: 6px;
+.modal.explorer-filter-dialog {
+  width: min(560px, 92vw);
 }
 .explorer-filter-dialog .field {
   display: grid;
@@ -2352,14 +2347,14 @@ select {
 .display-format-row .field > span { color: var(--muted); font-size: var(--text-sm); }
 .display-format-row select, .display-format-row input { width: 100%; min-width: 0; }
 /* "Copy special…" (SDB-388): two columns of options, the checkboxes under them. */
-.modal.copy-special { width: 400px; max-width: calc(100vw - var(--space-2xl)); }
+.modal.copy-special { width: min(560px, 92vw); }
 .copy-special-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-md) var(--space-lg); }
 .copy-special-fields .field { display: flex; flex-direction: column; gap: var(--space-xs); min-width: 0; }
 .copy-special-fields .field > span { color: var(--muted); font-size: var(--text-sm); }
 .copy-special-fields select, .copy-special-fields input[type="text"] { width: 100%; min-width: 0; }
 .copy-special-checks { grid-column: 1 / -1; display: flex; flex-direction: column; gap: var(--space-xs); }
 /* The variables dialog (SDB-383): rows of a name, its value and a remove button. */
-.modal.variables-dialog { width: 560px; max-width: calc(100vw - var(--space-2xl)); max-height: calc(100vh - var(--space-2xl)); overflow: auto; }
+.modal.variables-dialog { width: min(560px, 92vw); }
 .variables-heading { margin: var(--space-xl) 0 var(--space-xs); font-size: var(--text-md); font-weight: 600; }
 .variables-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .variables-list li {
@@ -3334,6 +3329,19 @@ select {
 .dialog-footer > .modal-actions {
   flex-wrap: wrap;
   margin: 0 0 0 auto;
+}
+/* A dialog whose fields are a form: the form lays out as the body does, and the footer's
+   buttons submit it through their `form` attribute. */
+.dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+}
+/* A short form (ADR-100): 560px. */
+.modal.dialog-short {
+  width: min(560px, 92vw);
 }
 
 /* A choice among a few exclusive options (Segmented.tsx): the result tabs' segmented control
@@ -5424,12 +5432,9 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .table-details-scroll tbody tr:last-child td { border-bottom: 0; }
 .table-details-scroll tbody tr:hover { background: var(--accent-soft); }
 .table-details-empty { flex: 1; display: grid; place-items: center; padding: 32px; color: var(--muted); }
-.modal.new-table-element { width: min(620px, 94vw); max-height: min(720px, 90vh); padding: 0; gap: 0; }
-.new-table-element-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 18px 20px 15px; border-bottom: 1px solid var(--line); }
-.new-table-element-header h2 { margin: 0 0 5px; }
-.modal .new-table-element-path { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-bottom: var(--space-md); color: var(--muted); font-family: var(--font-code); font-size: var(--text-xs); overflow-wrap: anywhere; }
-.new-table-element-header .new-table-element-close { flex: none; padding: 1px var(--space-sm); color: var(--muted); font-size: var(--text-xl); line-height: 1; }
-.new-table-element-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 14px; padding: 18px 20px; overflow: auto; min-height: 0; }
+.modal.new-table-element { width: min(620px, 94vw); }
+.modal .new-table-element-path { display: flex; flex-wrap: wrap; gap: var(--space-sm); color: var(--muted); font-family: var(--font-code); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.new-table-element-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 14px; min-height: 0; }
 .new-table-element-fields .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .new-table-element-fields .field > span, .new-table-element-fields legend { color: var(--muted); font-size: var(--text-sm); }
 .new-table-element-fields input[type="text"], .new-table-element-fields select, .new-table-element-fields textarea { width: 100%; min-width: 0; min-height: 32px; }
@@ -5445,8 +5450,6 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .new-table-element-column input, .new-table-element-toggle input { margin: 0; accent-color: var(--accent); }
 .new-table-element-order { display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 var(--space-2xs); border-radius: var(--radius-sm); color: var(--accent); background: var(--panel); font-size: var(--text-xs); font-weight: 600; }
 .new-table-element-toggle { min-height: 32px; }
-.new-table-element > .error { margin: 0 20px 10px; }
-.new-table-element > .modal-actions { margin: 0; padding: 12px 20px; border-top: 1px solid var(--line); }
 @media (max-width: 540px) { .new-table-element-fields { grid-template-columns: minmax(0, 1fr); } .new-table-element-wide { grid-column: auto; } }
 
 /* Duplicate, copy and paste of connections; engine changes; name pattern (ADR-030). */
@@ -5720,16 +5723,14 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 /* Backup and restore dialog (BackupDialog.tsx, ADR-049). */
 .modal.backup-dialog {
   width: min(760px, 94vw);
-  max-height: 90vh;
-  padding: var(--space-2xl);
+}
+.backup-dialog .dialog-body {
   gap: var(--space-lg);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-dialog);
-  overflow: auto;
 }
 .modal.backup-confirm {
   width: min(560px, 94vw);
-  padding: var(--space-2xl);
+}
+.backup-confirm .dialog-body {
   gap: var(--space-md);
 }
 .modal.backup-confirm p {
@@ -5872,12 +5873,9 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 /* Import dialog (ImportDialog.tsx, ADR-038). */
 .modal.import-dialog {
   width: min(760px, 94vw);
-  max-height: 90vh;
-  padding: var(--space-2xl);
+}
+.import-dialog .dialog-body {
   gap: var(--space-md);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-dialog);
-  overflow: auto;
 }
 .import-steps {
   display: flex;
@@ -6965,4 +6963,4 @@ textarea.tasks-sql { width: 100%; max-height: none; resize: vertical; background
 .tasks-path-field { display: flex; gap: var(--space-md); }
 .tasks-path-field input { flex: 1; min-width: 0; font-family: var(--font-code); }
 .tasks-confirm, .tasks-edit { width: 560px; max-width: calc(100vw - var(--space-3xl)); }
-.save-task-dialog { width: 400px; max-width: calc(100vw - var(--space-3xl)); }
+.modal.save-task-dialog { width: min(560px, 92vw); }

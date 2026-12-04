@@ -1,10 +1,11 @@
 // A connection's explorer filter (ADR-025): include and exclude patterns for its schemas,
 // objects and columns, kept in the personal settings. The core matches them.
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { keyOf } from "../connectionKey";
 import { useTranslation } from "react-i18next";
 import { call, commands, type ConnectionItem, type ExplorerFilter, type NameFilter } from "../api";
+import { DialogFooter, DialogFrame, DialogGroup } from "./DialogFrame";
 
 export type FilterKind = "schemas" | "objects" | "columns";
 type Kind = FilterKind;
@@ -52,6 +53,8 @@ export function ExplorerFilterDialog({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The footer's Apply submits the form from outside it.
+  const formId = useId();
 
   const build = (from: Record<string, string>): ExplorerFilter => {
     const one = (k: Kind): NameFilter => ({
@@ -75,25 +78,51 @@ export function ExplorerFilterDialog({
   }
 
   return (
-    <div className="modal-backdrop">
+    <DialogFrame
+      title={title}
+      description={t("filterHint")}
+      className="explorer-filter-dialog"
+      onClose={onClose}
+      closeDisabled={saving}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") { e.stopPropagation(); if (!saving) onClose(); }
+      }}
+      footer={
+        <DialogFooter
+          secondary={
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => {
+                const cleared = { ...filter };
+                for (const k of kinds) cleared[k] = { include: [], exclude: [] };
+                void save(cleared);
+              }}
+              disabled={saving || isFilterEmpty(filter, kind)}
+            >
+              {t("filterClear")}
+            </button>
+          }
+        >
+          <button type="button" onClick={onClose} disabled={saving}>
+            {t("cancel")}
+          </button>
+          <button type="submit" form={formId} className="primary" disabled={saving}>
+            {t("filterApply")}
+          </button>
+        </DialogFooter>
+      }
+    >
       <form
-        className="modal explorer-filter-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
+        id={formId}
+        className="dialog-form"
         onSubmit={(e) => {
           e.preventDefault();
           void save(build(text));
         }}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") { e.stopPropagation(); if (!saving) onClose(); }
-        }}
       >
-        <h2>{title}</h2>
-        <p className="muted small">{t("filterHint")}</p>
         {kinds.map((k) => (
-          <fieldset key={k}>
-            <legend>{t(`filterKinds.${k}`)}</legend>
+          <DialogGroup key={k} legend={t(`filterKinds.${k}`)}>
             {(["include", "exclude"] as const).map((side) => (
               <label key={side} className="field">
                 <span>{t(`filter.${side}`)}</span>
@@ -106,7 +135,7 @@ export function ExplorerFilterDialog({
                 />
               </label>
             ))}
-          </fieldset>
+          </DialogGroup>
         ))}
         <p className="muted small">{t("filterPersonal")}</p>
         {error && (
@@ -114,27 +143,7 @@ export function ExplorerFilterDialog({
             {error}
           </p>
         )}
-        <div className="modal-actions">
-          <button
-            type="button"
-            onClick={() => {
-              const cleared = { ...filter };
-              for (const k of kinds) cleared[k] = { include: [], exclude: [] };
-              void save(cleared);
-            }}
-            disabled={saving || isFilterEmpty(filter, kind)}
-          >
-            {t("filterClear")}
-          </button>
-          <span className="spacer" />
-          <button type="button" onClick={onClose} disabled={saving}>
-            {t("cancel")}
-          </button>
-          <button type="submit" className="primary" disabled={saving}>
-            {t("filterApply")}
-          </button>
-        </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }

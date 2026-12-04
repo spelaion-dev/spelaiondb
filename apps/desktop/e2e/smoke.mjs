@@ -4546,7 +4546,7 @@ try {
   await generatedDialog.getByRole("button", { name: "Copy", exact: true }).click();
   assert.equal(await copied(copiedBeforeSql + 1), "SELECT 42;");
   await shot("05f-generated-update");
-  await generatedDialog.getByRole("button", { name: "Close" }).click();
+  await generatedDialog.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Expand or collapse big_orders", exact: true }).click({ button: "right" });
   assert.equal(await page.getByRole("menuitem", { name: "Generate DELETE", exact: true }).count(), 0);
   await page.getByRole("menuitem", { name: "Open as SQL" }).click();
@@ -4765,14 +4765,14 @@ try {
   const ordersDdl = (await generatedEditor.inputValue()).trimEnd();
   assert.match(ordersDdl, /^CREATE TABLE orders \(/);
   assert.ok(ordersDdl.endsWith("CREATE INDEX orders_customer on orders (customer_id);"), ordersDdl);
-  await generatedDialog.getByRole("button", { name: "Close" }).click();
+  await generatedDialog.getByRole("button", { name: "Close", exact: true }).click();
   // Rows by a list of keys.
   await ordersNode.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Generate SQL" }).click();
   await page.getByRole("menuitem", { name: "Generate SELECT … WHERE key IN" }).click();
   await generatedEditor.waitFor();
   assert.ok((await generatedEditor.inputValue()).trimEnd().endsWith("FROM orders\nWHERE id IN (:id_1, :id_2, :id_3);"));
-  await generatedDialog.getByRole("button", { name: "Close" }).click();
+  await generatedDialog.getByRole("button", { name: "Close", exact: true }).click();
   // The engine decides what else: SQLite has an upsert, and no MERGE.
   await ordersNode.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Generate SQL" }).click();
@@ -4781,7 +4781,7 @@ try {
   await page.getByRole("menuitem", { name: "Generate upsert (INSERT or UPDATE)" }).click();
   await generatedEditor.waitFor();
   assert.ok((await generatedEditor.inputValue()).includes("ON CONFLICT (id) DO UPDATE SET"));
-  await generatedDialog.getByRole("button", { name: "Close" }).click();
+  await generatedDialog.getByRole("button", { name: "Close", exact: true }).click();
   // UPDATE … FROM a source of values; SQLite has no DELETE … USING.
   await ordersNode.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Generate SQL" }).click();
@@ -4791,7 +4791,7 @@ try {
   await generatedEditor.waitFor();
   assert.match(await generatedEditor.inputValue(), /^UPDATE orders AS target\nSET\n/);
   assert.ok((await generatedEditor.inputValue()).includes("WHERE target.id = source.id"));
-  await generatedDialog.getByRole("button", { name: "Close" }).click();
+  await generatedDialog.getByRole("button", { name: "Close", exact: true }).click();
   // Ctrl+click chooses tables; their menu joins them on the foreign keys between them.
   const customerRow = page.getByRole("button", { name: "Expand or collapse customer", exact: true });
   await ordersNode.click({ modifiers: ["Control"] });
@@ -4803,7 +4803,7 @@ try {
   await page.getByRole("menuitem", { name: "Generate INNER JOIN of the 2 chosen tables" }).click();
   await generatedEditor.waitFor();
   assert.equal((await generatedEditor.inputValue()).trimEnd(), "SELECT *\nFROM orders o\nINNER JOIN customer c ON c.id = o.customer_id;");
-  await generatedDialog.getByRole("button", { name: "Close" }).click();
+  await generatedDialog.getByRole("button", { name: "Close", exact: true }).click();
   // Copy takes every chosen table, one name per line.
   const copiedBeforeNames = await page.evaluate(() => window.__copied.length);
   await ordersNode.click({ button: "right" });
@@ -5157,7 +5157,7 @@ try {
     const ddl = page.getByRole("dialog", { name: "Generated SQL" });
     await page.waitForFunction(() => /CREATE TABLE/i.test(document.querySelector('[role="dialog"][aria-label="Generated SQL"] textarea')?.value ?? ""));
     await palette.waitFor({ state: "detached" });
-    await ddl.getByRole("button", { name: "Close" }).click();
+    await ddl.getByRole("button", { name: "Close", exact: true }).click();
     await ddl.waitFor({ state: "detached" });
   }
   {

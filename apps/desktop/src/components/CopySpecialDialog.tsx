@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { CopySpecialItem, RowDelimiterItem } from "../bindings";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 /** The delimiters offered by name; anything else is typed as "Other". */
 const DELIMITERS: { value: string; key: string }[] = [
@@ -32,6 +33,8 @@ export function CopySpecialDialog(props: {
   const [other, setOther] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The footer's Copy submits the form from outside it.
+  const formId = useId();
   const { load } = props;
   useEffect(() => {
     let live = true;
@@ -62,19 +65,25 @@ export function CopySpecialDialog(props: {
   }
 
   return (
-    <div className="modal-backdrop">
-      <form
-        className="modal copy-special"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("results.copySpecialTitle")}
-        onSubmit={(e) => { e.preventDefault(); void submit(); }}
-        onKeyDown={(e) => {
-          if (e.key === "Escape" && !busy) { e.stopPropagation(); props.onClose(); }
-        }}
-      >
-        <h2>{t("results.copySpecialTitle")}</h2>
-        <p className="muted small">{t("results.copySpecialHint")}</p>
+    <DialogFrame
+      title={t("results.copySpecialTitle")}
+      description={t("results.copySpecialHint")}
+      className="copy-special"
+      onClose={props.onClose}
+      closeDisabled={busy}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !busy) { e.stopPropagation(); props.onClose(); }
+      }}
+      footer={
+        <DialogFooter>
+          <button type="button" disabled={busy} onClick={props.onClose}>{t("results.cancel")}</button>
+          <button type="submit" form={formId} className="primary" disabled={!options || busy}>
+            {t(busy ? "results.copying" : "results.copySubmit")}
+          </button>
+        </DialogFooter>
+      }
+    >
+      <form id={formId} className="dialog-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         {options && (
           <div className="copy-special-fields">
             <label className="field">
@@ -144,13 +153,7 @@ export function CopySpecialDialog(props: {
           </div>
         )}
         {error && <p className="error" role="alert">{t("results.copyFailed", { reason: error })}</p>}
-        <div className="modal-actions">
-          <button type="button" disabled={busy} onClick={props.onClose}>{t("results.cancel")}</button>
-          <button type="submit" className="primary" disabled={!options || busy}>
-            {t(busy ? "results.copying" : "results.copySubmit")}
-          </button>
-        </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }

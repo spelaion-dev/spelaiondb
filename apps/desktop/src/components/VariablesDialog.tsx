@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { call, commands } from "../api";
 import { useApp } from "../store";
 import { Icon } from "./Icons";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 type Scope = "tab" | "connection";
 
@@ -117,24 +118,29 @@ export function VariablesDialog({ tabId, connection, connectionName, onClose }: 
   const tabList = Object.entries(tabVariables).sort(([a], [b]) => a.localeCompare(b)).map(([n, v]) => ({ name: n, value: v }));
   const paramList = Object.entries(params).sort(([a], [b]) => a.localeCompare(b));
   return (
-    <div className="modal-backdrop">
+    <DialogFrame
+      title={t("variables.title")}
+      description={t("variables.explanation")}
+      className="variables-dialog"
+      onClose={onClose}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") { e.stopPropagation(); onClose(); }
+      }}
+      footer={
+        <DialogFooter>
+          <button type="button" onClick={onClose}>{t("variables.close")}</button>
+        </DialogFooter>
+      }
+    >
       <form
-        className="modal variables-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("variables.title")}
+        className="dialog-form"
         onSubmit={(e) => {
           e.preventDefault();
           const variable = name.trim();
           if (!variable) return;
           void set(scope, variable, value).then((ok) => { if (ok) { setName(""); setValue(""); } });
         }}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") { e.stopPropagation(); onClose(); }
-        }}
       >
-        <h2>{t("variables.title")}</h2>
-        <p className="muted small">{t("variables.explanation")}</p>
 
         <h3 className="variables-heading">{t("variables.tab")}</h3>
         {tabList.length > 0 ? rows("tab", tabList) : <p className="muted small">{t("variables.noneTab")}</p>}
@@ -185,11 +191,7 @@ export function VariablesDialog({ tabId, connection, connectionName, onClose }: 
             </ul>
           </>
         ) : <p className="muted small">{t("variables.noneParams")}</p>}
-
-        <div className="modal-actions">
-          <button type="button" onClick={onClose}>{t("variables.close")}</button>
-        </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }

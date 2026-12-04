@@ -23,6 +23,7 @@ import { errorText as message, scriptText } from "../dialogState";
 import { useApp } from "../store";
 import { confirmShown, usePreviewThenApply } from "../useDialogState";
 import { Icon } from "./Icons";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 /** PostgreSQL's default privileges of objects created later. */
 function isDefault(scope: PrivilegeScopeItem | null): boolean {
@@ -58,6 +59,8 @@ export function PrivilegesDialog({ session, identity, target, databases = null, 
   onClose(): void;
 }) {
   const { t } = useTranslation("shell");
+  // The footer's submit button submits the form from outside it.
+  const formId = useId();
   const connection = useApp((s) => listedConnection(s.connections, identity));
   const ids = useId();
   /** The database whose grants are shown (null: the connection's own), and its session. */
@@ -178,11 +181,26 @@ export function PrivilegesDialog({ session, identity, target, databases = null, 
 
   const title = t("privileges.title", { name: target.name });
   return (
-    <div className="modal-backdrop">
-      <form className="modal structure-dialog privileges-dialog" role="dialog" aria-modal="true" aria-label={title}
+    <DialogFrame
+      title={title}
+      className="structure-dialog privileges-dialog"
+      onClose={onClose}
+      closeDisabled={busy}
+      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!busy) onClose(); } }}
+      footer={
+        <DialogFooter>
+          <button type="button" onClick={onClose} disabled={busy}>{t("privileges.close")}</button>
+          <button type="submit" form={formId} className="primary" disabled={!ready || readOnly || busy}>
+            {busy ? t("objectChange.running") : revoke ? t("privileges.revoke") : t("privileges.grant")}
+          </button>
+        </DialogFooter>
+      }
+    >
+      <form
+        id={formId}
+        className="dialog-form"
         onSubmit={(e) => { e.preventDefault(); if (ready && !readOnly && !busy) void apply(); }}
-        onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!busy) onClose(); } }}>
-        <h2>{title}</h2>
+      >
         {choosable.length > 1 && (
           <label className="privileges-database">
             {t("privileges.database")}
@@ -306,14 +324,7 @@ export function PrivilegesDialog({ session, identity, target, databases = null, 
         {readOnly && <p className="warn small">{t("accounts.readOnly")}</p>}
         {done && <p className="muted small" role="status">{done}</p>}
         {error && <p className="error small" role="alert">{error}</p>}
-        <div className="modal-actions">
-          <span className="spacer" />
-          <button type="button" onClick={onClose} disabled={busy}>{t("privileges.close")}</button>
-          <button type="submit" className="primary" disabled={!ready || readOnly || busy}>
-            {busy ? t("objectChange.running") : revoke ? t("privileges.revoke") : t("privileges.grant")}
-          </button>
-        </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }

@@ -11,6 +11,7 @@ import type { TableView } from "../store";
 import { TableFilterBox } from "./TableFilterBox";
 import { keyText } from "../shortcuts";
 import { Icon } from "./Icons";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 export const PAGE_SIZES = [100, 500, 1000, 5000];
 
@@ -237,45 +238,49 @@ export function InsertRowDialog(props: { columns: ColumnItem[]; initial?: CellEd
         .map(([column, v]) => ({ column: Number(column), value: v.isNull ? null : v.text })),
     );
   return (
-    <div className="modal-backdrop">
-      <div className="modal insert-row" role="dialog" aria-modal="true" aria-label={t("edit.addRowTitle")} onKeyDown={(e) => {
+    <DialogFrame
+      title={t("edit.addRowTitle")}
+      description={t("edit.addRowHint")}
+      className="insert-row"
+      onClose={props.onCancel}
+      onKeyDown={(e) => {
         if (e.key === "Escape") { e.stopPropagation(); props.onCancel(); }
-      }}>
-        <h2>{t("edit.addRowTitle")}</h2>
-        <p className="muted small">{t("edit.addRowHint")}</p>
-        <div className="insert-row-fields">
-          {props.columns.map((c, i) => {
-            const v = values[i] ?? { text: "", isNull: false };
-            return (
-              <label key={i} className="field">
-                <span>
-                  {c.name} <span className="muted small">{c.nativeType}</span>
-                </span>
-                <input
-                  autoFocus={i === 0}
-                  aria-label={c.name}
-                  value={v.text}
-                  disabled={v.isNull}
-                  placeholder={t("edit.defaultValue")}
-                  onChange={(e) => setValues({ ...values, [i]: { ...v, text: e.target.value } })}
-                  spellCheck={false}
-                />
-                <label className="small">
-                  <input type="checkbox" checked={v.isNull} onChange={(e) => setValues({ ...values, [i]: { ...v, isNull: e.target.checked } })} /> NULL
-                </label>
-              </label>
-            );
-          })}
-        </div>
-        <div className="modal-actions">
+      }}
+      footer={
+        <DialogFooter>
           <button type="button" onClick={props.onCancel}>
             {t("results.cancel")}
           </button>
           <button type="button" className="primary" onClick={add}>
             {t("edit.addRowConfirm")}
           </button>
-        </div>
+        </DialogFooter>
+      }
+    >
+      <div className="insert-row-fields">
+        {props.columns.map((c, i) => {
+          const v = values[i] ?? { text: "", isNull: false };
+          return (
+            <label key={i} className="field">
+              <span>
+                {c.name} <span className="muted small">{c.nativeType}</span>
+              </span>
+              <input
+                autoFocus={i === 0}
+                aria-label={c.name}
+                value={v.text}
+                disabled={v.isNull}
+                placeholder={t("edit.defaultValue")}
+                onChange={(e) => setValues({ ...values, [i]: { ...v, text: e.target.value } })}
+                spellCheck={false}
+              />
+              <label className="small">
+                <input type="checkbox" checked={v.isNull} onChange={(e) => setValues({ ...values, [i]: { ...v, isNull: e.target.checked } })} /> NULL
+              </label>
+            </label>
+          );
+        })}
       </div>
-    </div>
+    </DialogFrame>
   );
 }
