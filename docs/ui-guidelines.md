@@ -577,6 +577,9 @@ Loading, empty, populated, disabled, success and error are all states to design.
   the status line for a query; under the row (`row-note`) in the explorer; in the tab bar
   (`notice`) for an action of the tab; in a banner with Retry when a region could not load. A
   lost connection shows "Connection lost" in the tab with Reconnect.
+- An error's own text (a query's in the Messages, a script's in its error dialog, a failed
+  notebook cell's) is an error box (`.error-box`): `--danger-fg` on `--danger-soft`, the pair of
+  the danger banner, never `--danger` on the accent's soft fill.
 - Never only in a tooltip, a color or the console. An error goes away when the user changes what
   caused it or retries.
 - **A result cut short** (a cancel, an error, a timeout or a lost connection after some rows,

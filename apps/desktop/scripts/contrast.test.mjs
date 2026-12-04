@@ -295,3 +295,16 @@ test("no rule of the full pages draws --accent text on the soft fill", () => {
   });
   assert.deepEqual(offenders, []);
 });
+
+// The error box (a query's error, a script's error dialog, a failed notebook cell) is the status
+// pair, as the danger banner: --danger-fg on the opaque --danger-soft, so it reads at 4.5:1 on
+// every surface it sits on. It once drew --danger on --accent-soft, as low as 3.62:1 (SDB-617).
+test("the error box draws its text on the danger pair at 4.5:1 in both themes", () => {
+  const box = declarations(".error-box");
+  assert.equal(box.color, "var(--danger-fg)");
+  assert.equal(box.background, "var(--danger-soft)");
+  for (const theme of [light, dark]) {
+    const ratio = contrast(tokenColor(theme, "--danger-fg"), tokenColor(theme, "--danger-soft"));
+    assert.ok(ratio >= 4.5, `--danger-fg on --danger-soft is ${ratio.toFixed(2)}:1`);
+  }
+});
