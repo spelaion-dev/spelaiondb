@@ -129,6 +129,35 @@ every run, since the run changes that database) and the Docker services up
 CouchDB and SurrealDB steps also need their servers, which are started by name
 (`… up -d --wait firestore couchdb surrealdb`).
 
+**The manual Windows smoke in one command** (SDB-620): from the repository's root, in Windows
+PowerShell,
+
+```powershell
+powershell -NoProfile -File scriptsull-smoke.ps1 -SkipH2WithoutJava17
+```
+
+builds the frontend and the release e2e build (`CARGO_BUILD_JOBS=4` unless `-BuildJobs` or
+`CARGO_BUILD_JOBS` says otherwise), fetches the plugins, starts `testing/docker`'s default
+services and the profile services the smoke reaches (OrientDB, Couchbase, Harper, Firestore,
+CouchDB, SurrealDB: found from the ports `smoke.mjs` names), runs `node e2e/smoke.mjs`, and
+then cleans up after itself, also after a failure or Ctrl+C. It removes only what the run
+created: the containers that did not exist before it started (by service name, with
+`docker compose … rm -s -f -v`; never `down`, and it refuses when a named service has a
+container it did not create), the project networks it created, and the
+`%TEMP%\spelaion-e2e-*` folders that appeared during the run. Containers that were there but
+stopped are stopped again. It ends with a summary: build times, steps passed, the failing step
+with its error and line, the logs (`target/full-smoke/`) and what it removed.
+- Arguments it does not know go to `smoke.mjs` as they are: `--from`, `--only`, `--skip`,
+  `--list` (below), e.g. `scriptsull-smoke.ps1 -NoBuild --from "direct PostgreSQL"`.
+- `-NoBuild` reuses `target/release`. `-SkipH2WithoutJava17` adds
+  `--skip "H2 through the JDBC bridge"` when `java -version` is missing or older than 17, and
+  says so.
+- `-KeepContainers` leaves the containers it created up for the next run (recorded in
+  `target/full-smoke/kept.json`); the next run without it removes them too, and
+  `-RemoveKeptContainers` removes them and does nothing else.
+- `-DryRun` prints the plan (builds, services, removal rules, the smoke's command line and, through
+  `smoke.mjs --list`, the steps it would run) and changes nothing.
+
 - **Windows**: `node e2e/smoke.mjs` (from `apps/desktop`). The whole test: Playwright over
   WebView2's debugging port. It stays out of your way, so you can keep using the computer: the
   app's window never takes the foreground and is moved left of every monitor as it opens, at its usual size

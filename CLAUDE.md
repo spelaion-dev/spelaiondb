@@ -13,7 +13,8 @@ These notes are for Claude Code sessions only; AGENTS.md still rules everything 
   starts cold and loads about 60k tokens of context before doing anything.
 - A tester's prompt says which pull requests to test and which smoke steps to skip; the
   procedure itself lives in the repository (`CONTRIBUTING.md` and its scripts), not in the
-  prompt.
+  prompt. The manual Windows smoke is one command, `scripts/full-smoke.ps1` (pass the steps to
+  skip as `--skip "…"`); it cleans up after itself, so the prompt needs no cleanup steps for it.
 - No subagent only waits: `gh pr merge --auto` queues a pull request once its checks pass.
 
 ## Batches of pull requests
