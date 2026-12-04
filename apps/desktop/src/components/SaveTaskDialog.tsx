@@ -93,6 +93,7 @@ function SaveTaskForm({ request }: { request: SaveTaskRequest }) {
   return (
     <DialogFrame
       title={t("tasks.saveTitle")}
+      description={phase.kind === "saved" ? undefined : t("tasks.saveIntro")}
       className="save-task-dialog"
       backdropClassName="save-task-backdrop"
       onClose={close}
@@ -134,21 +135,20 @@ function SaveTaskForm({ request }: { request: SaveTaskRequest }) {
         <p role="status">{t("tasks.savedNotice", { name: phase.name })}</p>
       ) : (
         <>
-          <p className="muted">{t("tasks.saveIntro")}</p>
-          <label className="field">
-            {t("tasks.name")}
+          <label className="modal-field">
+            <span>{t("tasks.name")}</span>
             <input ref={first} name="task-name" value={name} disabled={busy} onChange={(e) => {
                 setName(e.target.value);
                 // Replacing names the task that had the name asked about, not a new one.
                 if (phase.kind === "taken") setPhase({ kind: "editing" });
               }} onKeyDown={(e) => e.key === "Enter" && ready && void save(null)} />
           </label>
-          <label className="field">
-            {t("tasks.folder")}
+          <label className="modal-field">
+            <span>{t("tasks.folder")}</span>
             <input name="task-folder" value={folder} placeholder={t("tasks.folderPlaceholder")} disabled={busy} onChange={(e) => setFolder(e.target.value)} />
           </label>
           {request.needsFolder && (
-            <div className="field">
+            <div className="modal-field">
               <label htmlFor="task-output">{t("tasks.outputFolder")}</label>
               <div className="tasks-path-field">
                 <input id="task-output" name="task-output" value={output} spellCheck={false} disabled={busy} onChange={(e) => setOutput(e.target.value)} />
