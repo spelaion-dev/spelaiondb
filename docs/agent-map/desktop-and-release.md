@@ -86,7 +86,19 @@
   fail. In that case, move the step after the cut, or move the cut. Never skip the step. The
   job sets the runner's screen to 1920×1080 first: at its own 1024×768, Windows shrinks the
   app's 1400×900 window, and steps that measure room (the cell viewer's width) fail. The
-  steps after the cut are still run by hand (AGENTS.md). macOS has neither (no
+  steps after the cut are still run by hand (AGENTS.md).
+  Step selection (SDB-618, `e2e/steps.mjs`, flags in `CONTRIBUTING.md`): `--list`, `--from`,
+  `--only` and `--skip` parse `smoke.mjs` with TypeScript and run a copy without the steps left
+  out. Without them nothing changes, and CI uses none (it keeps `SPELAION_E2E_UNTIL`). A step is
+  a top-level `step("…")` and the code up to the next one. When a step reads what an earlier
+  one leaves (a tab, a connection, a table, or a variable whose value comes from the page),
+  declare it: `step("…", { needs: ["<part of that step's name>"] })`. The start and the trust
+  are `{ setup: true }`. A statement labelled `shared:` at a step's top level runs even when
+  that step is left out (the clipboard capture). A top-level `class` in a step is refused.
+  `scripts/smoke-steps.test.mjs` (in `npm run build`) checks that every `needs` names one
+  earlier step. It checks that five steps run alone with no unmet variable: SDB-504's
+  databases, editing table data, SDB-109, SDB-386 and SDB-30's windows. It also checks that each
+  selection's copy parses. After renaming a step, fix the `needs` that name it. macOS has neither (no
   WebDriver for WKWebView). `e2e/processes.mjs` closes windows and lists processes for both.
   Automatic updates (ADR-021): `src-tauri/src/update.rs` (Tauri's updater plugin, reading
   `latest.json` from the latest GitHub release, so releases are never pre-releases;

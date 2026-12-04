@@ -7,7 +7,8 @@
 // (CONTRIBUTING.md): npx tauri build --no-bundle -- -p spelaion-desktop -p spelaion-cli
 // -p spelaion-plugin-fetch --features spelaion-desktop/e2e; Python, to make examples/demo/data/shop.db again at the start of every run
 // (examples/demo/make-shop-db.py), and, for the PostgreSQL steps, testing/docker up.
-//   node e2e/smoke.mjs [screenshots-dir]
+//   node e2e/smoke.mjs [screenshots-dir] [--list] [--from <step>] [--only <step>]... [--skip <step>]...
+// (step selection: e2e/steps.mjs and CONTRIBUTING.md).
 // On Linux (WebKitGTK has no CDP port) run the Linux pass instead: node e2e/smoke-linux.mjs.
 
 import { execFileSync, spawn } from "node:child_process";
@@ -23,6 +24,7 @@ import { dirname, join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { commandLines, requestClose } from "./processes.mjs";
 import { webviewPage } from "./cdpPage.mjs";
+import { parseStepArguments, runSelectedSteps } from "./steps.mjs";
 
 if (process.platform === "linux") {
   console.error("smoke.mjs drives WebView2 over CDP; on Linux run node e2e/smoke-linux.mjs (AGENTS.md)");
@@ -35,6 +37,11 @@ if (process.env.SPELAION_E2E_UNTIL && !readFileSync(import.meta.filename, "utf8"
   console.error(`SPELAION_E2E_UNTIL="${process.env.SPELAION_E2E_UNTIL}" is not the start of any step's text in smoke.mjs`);
   process.exit(2);
 }
+
+// Step selection (SDB-618, e2e/steps.mjs): --list prints the steps; --from, --only and --skip run
+// a copy of this file without the steps left out. Without them nothing here changes the run.
+const stepArguments = parseStepArguments(process.argv.slice(2));
+if (stepArguments.list || stepArguments.active) process.exit(await runSelectedSteps(import.meta.filename, stepArguments));
 
 const root = resolve(import.meta.dirname, "../../..");
 const exe = process.env.SPELAION_E2E_EXE ?? join(root, "target/release/spelaion-desktop" + (process.platform === "win32" ? ".exe" : ""));
@@ -75,7 +82,7 @@ function tilePng() {
   ]);
 }
 
-const shots = resolve(process.argv[2] ?? join(import.meta.dirname, "screenshots"));
+const shots = resolve(stepArguments.screenshots ?? join(import.meta.dirname, "screenshots"));
 const userDir = mkdtempSync(join(tmpdir(), "spelaion-e2e-"));
 const port = await freePort();
 // The MCP page's AI clients: their files under this folder, and a stand-in for the CLI.
@@ -431,7 +438,8 @@ try {
   // SPELAION_E2E_UNTIL=<the start of a step's text>: the run stops as a pass when the step
   // after that one begins, to repeat one step without the whole run.
   let untilReached = false;
-  const step = (text) => {
+  // `options` is read by e2e/steps.mjs only: `setup: true` (always run) and `needs` (SDB-618).
+  const step = (text, options) => {
     checkContentSecurityPolicy();
     if (untilReached) throw untilComplete;
     currentStep = text;
@@ -584,7 +592,7 @@ try {
     return value;
   }
 
-  step("startup and untrusted repository");
+  step("startup and untrusted repository", { setup: true });
   await page.locator(".activity-bar .settings-button").waitFor();
   {
     // The policy is in force (SDB-127): an inline script added to the page does not run. Its
@@ -837,8 +845,10 @@ try {
   });
   await setTheme("light", "light");
 
-  let panel;
-  step("trust the repository");
+  // The active tab's panel, as newQuery returns it: set here too, so a step run alone without
+  // the one before it (e2e/steps.mjs) still has it.
+  let panel = page.locator(".tab-panel:not([hidden])");
+  step("trust the repository", { setup: true });
   await page.getByRole("button", { name: "Review and trust" }).click();
   await page.getByRole("dialog").getByText("Trust this repository?").waitFor();
   await shot("02-trust");
@@ -1170,8 +1180,9 @@ try {
   await shot("03-sqlite");
 
   step("copy: selection as TSV, with headers and as JSON (formatted by the core)");
-  // Capture what goes to the clipboard instead of touching the system one.
-  await page.evaluate(() => {
+  // Capture what goes to the clipboard instead of touching the system one. `shared:` keeps it
+  // when this step is left out of a step selection (e2e/steps.mjs): later copies read it.
+  shared: await page.evaluate(() => {
     window.__copied = [];
     navigator.clipboard.writeText = (text) => {
       window.__copied.push(text);
@@ -1316,7 +1327,8 @@ try {
     assert.match(await copied(7), /^\('[^']+', '[^']+', '[^']+'\)$/);
   }
 
-  step("copy special: a custom delimiter, quote, row delimiter and row numbers, kept as the copy defaults (SDB-388)");
+  // Needs (e2e/steps.mjs): reads the copy step's grid box.
+  step("copy special: a custom delimiter, quote, row delimiter and row numbers, kept as the copy defaults (SDB-388)", { needs: ["copy: selection as TSV"] });
   {
     const openCopySpecial = async () => {
       await page.mouse.click(gridBox.x + 80, gridBox.y + 34 + 12);
@@ -1875,7 +1887,8 @@ try {
   await page.waitForTimeout(500);
   await shot("04-grid-scroll");
 
-  step("sort: header clicks sort the 50,000 rows in the core and undo it");
+  // Needs (e2e/steps.mjs): on the 50,000-row tab the step before opened.
+  step("sort: header clicks sort the 50,000 rows in the core and undo it", { needs: ["SQLite: an explicit LIMIT"] });
   const sortGrid = panel.locator(".grid-scroller");
   await sortGrid.evaluate((el) => {
     el.scrollTop = 0;
@@ -1918,7 +1931,8 @@ try {
   await sortedAs("");
   assert.deepEqual(await copyFirstRows(0, 2), ["1", "2"]);
 
-  step("sort: Shift+click adds a second column to the sort, a plain click starts over");
+  // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
+  step("sort: Shift+click adds a second column to the sort, a plain click starts over", { needs: ["sort: header clicks sort the 50,000 rows"] });
   {
     const customerX = ROW_GUTTER_50K + initialWidths[0] + 20;
     const shiftClickHeader = async (x) => {
@@ -1991,7 +2005,8 @@ try {
     assert.deepEqual(await copyFirstRows(0, 2), ["1", "2"]);
   }
 
-  step("grouping panel: rows counted by a column, duplicates only, a header dragged in, and a click filters the grid to a group");
+  // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
+  step("grouping panel: rows counted by a column, duplicates only, a header dragged in, and a click filters the grid to a group", { needs: ["sort: header clicks sort the 50,000 rows"] });
   {
     await panel.getByRole("button", { name: "Group rows", exact: true }).click();
     const groups = panel.getByRole("complementary", { name: "Group rows" });
@@ -2072,7 +2087,8 @@ try {
     await groups.waitFor({ state: "detached" });
   }
 
-  step("columns: drag a header edge to resize, double-click it to fit the content");
+  // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
+  step("columns: drag a header edge to resize, double-click it to fit the content", { needs: ["sort: header clicks sort the 50,000 rows"] });
   const widthsNow = async () => (await sortGrid.getAttribute("data-column-widths")).split(",").map(Number);
   const [idWidth, customerWidth, createdWidth] = await widthsNow();
   const createdEdge = sortBox.x + ROW_GUTTER_50K + idWidth + customerWidth + createdWidth;
@@ -2089,7 +2105,8 @@ try {
   assert.ok(fitted < createdWidth && fitted > 60, `fitted width ${fitted}`);
   await sortedAs("");
 
-  step("jump to column: Ctrl+Shift+J, type, Enter");
+  // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
+  step("jump to column: Ctrl+Shift+J, type, Enter", { needs: ["sort: header clicks sort the 50,000 rows"] });
   await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12);
   await page.keyboard.press("Control+Shift+J");
   const jump = panel.getByRole("dialog", { name: "Jump to column" });
@@ -2103,7 +2120,8 @@ try {
     assert.equal((await copied(before + 1)).split("\n")[0], "total");
   }
 
-  step("grid: spreadsheet keys select cells, rows and columns, and the footer counts them");
+  // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
+  step("grid: spreadsheet keys select cells, rows and columns, and the footer counts them", { needs: ["sort: header clicks sort the 50,000 rows"] });
   const selectionText = panel.locator(".grid-selection");
   const topLeftCell = () => page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12);
   await sortGrid.evaluate((el) => {
@@ -2156,7 +2174,8 @@ try {
   await sortedAs("");
   await shot("04b2-grid-column-selected");
 
-  step("grid: hide a column from its header, the footer shows it, the chooser brings it back");
+  // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
+  step("grid: hide a column from its header, the footer shows it, the chooser brings it back", { needs: ["sort: header clicks sort the 50,000 rows"] });
   const CUSTOMER_X = ROW_GUTTER_50K + (await widthsNow())[0] + 20;
   await page.mouse.click(sortBox.x + CUSTOMER_X, sortBox.y + 18, { button: "right" });
   const headerMenu = panel.locator(".result-grid-menu");
@@ -2193,7 +2212,8 @@ try {
   await page.keyboard.press("Escape");
   await chooser.waitFor({ state: "detached" });
 
-  step("grid: freeze the first column, it stays while the others scroll");
+  // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
+  step("grid: freeze the first column, it stays while the others scroll", { needs: ["sort: header clicks sort the 50,000 rows"] });
   // "total" made wide enough for the grid to scroll sideways.
   const totalEdge = sortBox.x + ROW_GUTTER_50K + (await widthsNow()).reduce((a, b) => a + b, 0);
   await page.mouse.move(totalEdge - 1, sortBox.y + 18);
@@ -2242,7 +2262,8 @@ try {
   assert.equal(await pixel(panel, createdRight, rowY(3)), await pixel(panel, createdRight, rowY(4)), "no tint without zebra rows");
   await setGridLook({ zebra: true });
 
-  step("interface size: the largest draws every screen bigger with no text cut off, and the editor zooms in and back");
+  // Needs (e2e/steps.mjs): reads the zebra step's row positions.
+  step("interface size: the largest draws every screen bigger with no text cut off, and the editor zooms in and back", { needs: ["grid look: zebra rows"] });
   {
     // Text in `selector` that a box which does not scroll cuts off (SDB-389): a text node's
     // box partly outside an ancestor that hides its overflow. Cut short with an ellipsis is
@@ -2412,7 +2433,8 @@ try {
     assert.equal(await editorFont(), base.fontSize, "back to the size chosen in Settings");
   }
 
-  step("find: Ctrl+F searches the 50,000 rows in the core, Enter and F3 step through the matches");
+  // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
+  step("find: Ctrl+F searches the 50,000 rows in the core, Enter and F3 step through the matches", { needs: ["sort: header clicks sort the 50,000 rows"] });
   await sortGrid.evaluate((el) => {
     el.scrollTop = 0;
     el.scrollLeft = 0;
@@ -2453,7 +2475,8 @@ try {
   await page.keyboard.press("Escape");
   await findBar.waitFor({ state: "detached" });
 
-  step("copy: an HTML table, column names quoted, and every value of a column as an IN list");
+  // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
+  step("copy: an HTML table, column names quoted, and every value of a column as an IN list", { needs: ["sort: header clicks sort the 50,000 rows", "grid: hide a column from its header"] });
   // The search scrolled to its last match: back to the first rows.
   await sortGrid.evaluate((el) => {
     el.scrollTop = 0;
@@ -2491,7 +2514,8 @@ try {
     assert.ok(values.length > 100 && values.length <= 500, `${values.length} customers`);
   }
 
-  step("filter by this value: contains, from the cell menu, on the loaded rows");
+  // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
+  step("filter by this value: contains, from the cell menu, on the loaded rows", { needs: ["sort: header clicks sort the 50,000 rows"] });
   await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12, { button: "right" });
   await openSubmenu(cellMenu.getByRole("menuitem", { name: "Filter ▸" }));
   await panel.getByRole("menuitem", { name: "id contains '1'" }).click();
@@ -4391,7 +4415,9 @@ try {
     assert.deepEqual(await storedGrid(), before);
   }
 
-  step("windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)");
+  // After its window block, the explorer part opens Shop's tables, under the schema main that
+  // "explorer: view rows and generate SQL" expanded.
+  step("windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)", { needs: ["explorer: view rows and generate SQL"] });
   {
     const context = page.context();
     // What each window copies, captured instead of the system clipboard (one list per page;
@@ -5417,7 +5443,8 @@ try {
     await search.waitFor({ state: "hidden" });
   }
 
-  step("table data: pages, WHERE and ORDER BY written and checked by the core");
+  // The orders table from the explorer, whose Tables folder the windows step left open.
+  step("table data: pages, WHERE and ORDER BY written and checked by the core", { needs: ["windows: a tab's results in their own window"] });
   await ordersNode.locator(".label").dblclick();
   assert.equal(await ordersNode.getAttribute("aria-expanded"), "false");
   await page.locator(".tabbar .tab.active", { hasText: "orders" }).waitFor();
@@ -5655,7 +5682,8 @@ try {
   await panel.getByRole("button", { name: "Apply", exact: true }).click();
   await range.filter({ hasText: "rows 1–500" }).waitFor();
 
-  step("table data: a page by its number, the last page, a row number and a row transposed (SDB-386)");
+  // On the orders table data tab the step before opened.
+  step("table data: a page by its number, the last page, a row number and a row transposed (SDB-386)", { needs: ["table data: pages, WHERE and ORDER BY"] });
   {
     const pages = panel.locator(".object-status").getByRole("group", { name: "Pages" });
     const pageNumber = pages.getByRole("textbox", { name: "Page number" });
@@ -8448,7 +8476,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await monitor.getByLabel("State", { exact: true }).selectOption("idle");
   await monitor.locator(".process-table tbody tr").first().waitFor();
   assert.equal(await page.getByRole("dialog").count(), 0, "PostgreSQL credentials are reused");
-  step("process monitor: locks, who blocks whom, and the server's settings");
+  // Needs (e2e/steps.mjs): in the monitor the step before opened.
+  step("process monitor: locks, who blocks whom, and the server's settings", { needs: ["process monitor: independent connection"] });
   await monitor.getByLabel("State", { exact: true }).selectOption("all");
   // Two psql sessions in the PostgreSQL container: one holds a row lock, the other waits for it.
   const psql = (sql) => ["compose", "-f", join(root, "testing/docker/compose.yaml"), "exec", "-T", "postgres", "psql", "-U", "spelaion", "-d", "spelaion", "-X", "-q", "-c", sql];
@@ -8563,6 +8592,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   }
   await activities.getByRole("button", { name: "Connections", exact: true }).click();
   assert.equal(await panel.locator(".cm-content").innerText(), currentSqlBeforeMonitor);
+  step("MySQL's SHOW FULL PROCESSLIST: column filters on its result");
   // SQLyog-style column filters on SHOW FULL PROCESSLIST (no WHERE possible there).
   panel = await newQuery("MySQL (Docker)", "show full processlist;");
   await run(panel);
@@ -8615,7 +8645,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await panel.locator(".filter-chip").first().waitFor({ state: "detached" });
   await panel.locator(".statusline", { hasText: `${processlistTotal} row` }).waitFor();
 
-  step("MySQL query pages: block fetching while there are unsaved edits");
+  // On the MySQL tab the processlist step connected.
+  step("MySQL query pages: block fetching while there are unsaved edits", { needs: ["SHOW FULL PROCESSLIST"] });
   const pageValues = Array.from({ length: 230 }, (_, i) => `(${i + 1})`).join(", ");
   await replaceQuery(panel, `create table if not exists smoke_pages (id int primary key); delete from smoke_pages where id > 0; insert into smoke_pages values ${pageValues};`);
   await run(panel);
@@ -8741,7 +8772,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     assert.equal(readFileSync(mysqlFile, "utf8"), mysqlText);
   }
 
-  step("explorer: open a connected query for the selected database without asking again");
+  // Uses the explorer's MySQL session (and its password) that MySQL query pages opened.
+  step("explorer: open a connected query for the selected database without asking again", { needs: ["MySQL query pages"] });
   await page.locator('.connection-row:has-text("MySQL (Docker)") .label').dblclick();
   await panel.locator(".status-connected").waitFor();
   assert.equal(await page.getByRole("dialog").count(), 0);
@@ -8796,7 +8828,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await shot("sdb-21-edit-source");
   await mysqlProcedures.click();
 
-  step("editing table data: cells, NULL, delete and insert applied in one transaction");
+  // smoke_edit and smoke_pages come from MySQL query pages; the form's SQL goes to the MySQL tab
+  // the step before opened.
+  step("editing table data: cells, NULL, delete and insert applied in one transaction", { needs: ["explorer: open a connected query for the selected database"] });
   if ((await mysqlSchema.getAttribute("aria-expanded")) !== "true") await mysqlSchema.click();
   const mysqlTables = mysqlSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
   if ((await mysqlTables.getAttribute("aria-expanded")) !== "true") await mysqlTables.click();
@@ -10129,7 +10163,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.keyboard.press("Control+w");
   }
 
-  step("five million rows, past the browser's height cap: Ctrl+End, the scroll bar and the wheel reach every row (SDB-109)");
+  // On the personal DuckDB connection "analytics" (and its sales table) the DuckDB step made.
+  step("five million rows, past the browser's height cap: Ctrl+End, the scroll bar and the wheel reach every row (SDB-109)", { needs: ["DuckDB: a new database file"] });
   {
     const huge = await newQuery("analytics", "select range as id from range(5000000) limit 5000000;");
     await run(huge);
@@ -10194,7 +10229,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await run(second);
   await second.locator(".statusline", { hasText: "1 row" }).waitFor();
 
-  step("plugin processes: Settings › Plugins shows DuckDB's process, Restart loses its sessions, and a tab reconnects by hand");
+  // On the second DuckDB tab the step before left open.
+  step("plugin processes: Settings › Plugins shows DuckDB's process, Restart loses its sessions, and a tab reconnects by hand", { needs: ["five million rows"] });
   {
     // SDB-399. The numbers are the core's, read for that one process.
     let pid = null;
@@ -12752,7 +12788,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // crash would) unless it closes cleanly below.
     await page.waitForTimeout(2_000);
   }
-  step("history, theme and per-connection preference survive an app restart");
+  // Needs (e2e/steps.mjs): compares with the system theme the settings step read.
+  step("history, theme and per-connection preference survive an app restart", { needs: ["settings: a dialog over the tabs"] });
   if (process.env.SPELAION_TEST_K8S && process.platform === "win32") {
     // Closing the tabs above closed the Kubernetes session, and its kubectl with it. The
     // connection is opened again in the explorer (no tab, so the three tabs stay the only
