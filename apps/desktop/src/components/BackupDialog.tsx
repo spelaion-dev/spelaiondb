@@ -34,6 +34,7 @@ import type { ConnectionKey } from "../connectionKey";
 import { formatBytes } from "./ServerObservation";
 import { useSaveTask } from "./SaveTaskDialog";
 import type { TaskRequestItem } from "../bindings";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 export type BackupFamily = "postgres" | "mysql" | "sqlite" | "duckdb";
 
@@ -511,11 +512,11 @@ function BackupForm({ request }: { request: BackupRequest }) {
   }
 
   return (
-    <div className="modal-backdrop">
-      <div className="modal backup-dialog" role="dialog" aria-modal="true" aria-label={title}>
-        <h2>{title}</h2>
-        <p className="muted small">
-          {restoring
+    <>
+      <DialogFrame
+        title={title}
+        description={
+          restoring
             ? request.family === "duckdb"
               ? t("restoreDb.introDuckdb")
               : t("restoreDb.intro")
@@ -523,9 +524,40 @@ function BackupForm({ request }: { request: BackupRequest }) {
               ? t("backup.introSqlite")
               : request.family === "duckdb"
                 ? t("backup.introDuckdb")
-                : t("backup.intro")}
-        </p>
-
+                : t("backup.intro")
+        }
+        className="backup-dialog"
+        onClose={close}
+        closeDisabled={running}
+        footer={
+          running ? (
+            <DialogFooter>
+              <button disabled={runningId === null} onClick={() => runningId?.cancel()}>
+                {restoring ? t("restoreDb.cancel") : t("backup.cancel")}
+              </button>
+            </DialogFooter>
+          ) : (
+            <DialogFooter
+              secondary={
+                <button className="ghost" disabled={restoring ? !canRestore : !canBackup} onClick={saveAsTask}>
+                  {ts("tasks.saveAs")}
+                </button>
+              }
+            >
+              <button onClick={close}>{t("backup.close")}</button>
+              {restoring ? (
+                <button className="primary" disabled={!canRestore} onClick={() => void askRestore()}>
+                  {t("restoreDb.start")}
+                </button>
+              ) : (
+                <button className="primary" disabled={!canBackup} onClick={() => void startBackup()}>
+                  {phase.kind === "done" ? t("backup.again") : t("backup.start")}
+                </button>
+              )}
+            </DialogFooter>
+          )
+        }
+      >
         {!embedded && (
           <fieldset disabled={running}>
             <legend>{t("backup.tools")}</legend>
@@ -866,66 +898,45 @@ function BackupForm({ request }: { request: BackupRequest }) {
             {phase.text}
           </p>
         )}
-
-        <div className="modal-actions">
-          {running ? (
-            <button disabled={runningId === null} onClick={() => runningId?.cancel()}>
-              {restoring ? t("restoreDb.cancel") : t("backup.cancel")}
-            </button>
-          ) : (
-            <>
-              <button onClick={close}>{t("backup.close")}</button>
-              <button disabled={restoring ? !canRestore : !canBackup} onClick={saveAsTask}>
-                {ts("tasks.saveAs")}
-              </button>
-              {restoring ? (
-                <button className="primary" disabled={!canRestore} onClick={() => void askRestore()}>
-                  {t("restoreDb.start")}
-                </button>
-              ) : (
-                <button className="primary" disabled={!canBackup} onClick={() => void startBackup()}>
-                  {phase.kind === "done" ? t("backup.again") : t("backup.start")}
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      </div>
+      </DialogFrame>
 
       {confirm && (
-        <div className="modal-backdrop">
-          <div className="modal backup-confirm" role="dialog" aria-modal="true" aria-label={t("restoreDb.confirmTitle", { database: database || request.connectionName })}>
-            <h2>{t("restoreDb.confirmTitle", { database: database || request.connectionName })}</h2>
-            <p>
-              {t("restoreDb.confirmBody", {
-                file: input,
-                connection: request.connectionName,
-                tool: confirm.version || confirm.tool,
-                format: request.family === "duckdb" ? t("restoreDb.duckdbExport") : t(`restoreDb.formats.${confirm.format}`),
-              })}
-            </p>
-            {request.family === "postgres" && pgRestore.clean && <p>{t("restoreDb.confirmClean")}</p>}
-            {confirm.notes.map((note, i) => (
-              <p key={i} className="banner">
-                {note}
-              </p>
-            ))}
-            {confirm.readOnly && (
-              <p className="error small" role="alert">
-                {t("restoreDb.readOnly")}
-              </p>
-            )}
-            <div className="modal-actions">
+        <DialogFrame
+          title={t("restoreDb.confirmTitle", { database: database || request.connectionName })}
+          className="backup-confirm"
+          onClose={() => setConfirmation({ kind: "idle" })}
+          footer={
+            <DialogFooter>
               <button ref={confirmRef} autoFocus onClick={() => setConfirmation({ kind: "idle" })}>
                 {t("restoreDb.keep")}
               </button>
               <button className="danger" disabled={confirm.readOnly} onClick={() => void startRestore()}>
                 {t("restoreDb.confirm")}
               </button>
-            </div>
-          </div>
-        </div>
+            </DialogFooter>
+          }
+        >
+          <p>
+            {t("restoreDb.confirmBody", {
+              file: input,
+              connection: request.connectionName,
+              tool: confirm.version || confirm.tool,
+              format: request.family === "duckdb" ? t("restoreDb.duckdbExport") : t(`restoreDb.formats.${confirm.format}`),
+            })}
+          </p>
+          {request.family === "postgres" && pgRestore.clean && <p>{t("restoreDb.confirmClean")}</p>}
+          {confirm.notes.map((note, i) => (
+            <p key={i} className="banner">
+              {note}
+            </p>
+          ))}
+          {confirm.readOnly && (
+            <p className="error small" role="alert">
+              {t("restoreDb.readOnly")}
+            </p>
+          )}
+        </DialogFrame>
       )}
-    </div>
+    </>
   );
 }

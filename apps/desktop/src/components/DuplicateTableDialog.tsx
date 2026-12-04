@@ -5,13 +5,14 @@
 // guard and the connection type's confirmation ask what they ask of any run, and a read-only
 // connection refuses them. The rows are copied by the server, never through the app.
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { type ConnectionKey } from "../connectionKey";
 import { useTranslation } from "react-i18next";
 import { call, commands } from "../api";
 import type { DuplicatePlanItem, TablePartItem } from "../bindings";
 import { connectTabFromExplorer, explorerDatabase } from "../connect";
 import { useApp } from "../store";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 export function DuplicateTableDialog({
   session,
@@ -65,22 +66,41 @@ export function DuplicateTableDialog({
 
   const parts = (list: TablePartItem[]) => list.map((part) => t(`duplicate.parts.${part}`)).join(", ");
   const title = t("duplicate.title", { name });
+  // The footer's Run submits the form from outside it.
+  const formId = useId();
   return (
-    <div className="modal-backdrop">
+    <DialogFrame
+      title={title}
+      className="object-change-dialog duplicate-dialog"
+      onClose={onClose}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") { e.stopPropagation(); onClose(); }
+      }}
+      footer={
+        <DialogFooter
+          secondary={
+            <button type="button" className="ghost" onClick={() => openTab(false)} disabled={!plan}>
+              {t("objectChange.openInEditor")}
+            </button>
+          }
+        >
+          <button type="button" onClick={onClose}>
+            {t("cancel")}
+          </button>
+          <button type="submit" form={formId} className="primary" disabled={!plan}>
+            {t("duplicate.run")}
+          </button>
+        </DialogFooter>
+      }
+    >
       <form
-        className="modal object-change-dialog duplicate-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
+        id={formId}
+        className="dialog-form"
         onSubmit={(e) => {
           e.preventDefault();
           openTab(true);
         }}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") { e.stopPropagation(); onClose(); }
-        }}
       >
-        <h2>{title}</h2>
         <div className="form-pair">
           <label className="field grow">
             <span>{t("duplicate.newName")}</span>
@@ -117,19 +137,7 @@ export function DuplicateTableDialog({
             {t("duplicate.failed", { detail: error })}
           </p>
         )}
-        <div className="modal-actions">
-          <button type="button" onClick={() => openTab(false)} disabled={!plan}>
-            {t("objectChange.openInEditor")}
-          </button>
-          <span className="spacer" />
-          <button type="button" onClick={onClose}>
-            {t("cancel")}
-          </button>
-          <button type="submit" className="primary" disabled={!plan}>
-            {t("duplicate.run")}
-          </button>
-        </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }

@@ -34,6 +34,7 @@ import { CopySpecialDialog } from "./CopySpecialDialog";
 import { RevealPopover } from "./RevealPopover";
 import { FindBar } from "./GridFind";
 import { InsertRowDialog, PAGE_SIZES, PageControls } from "./TableDataBar";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { placeMenu } from "../menuPlacement";
 import { Submenu } from "./Submenu";
 import { ended, partialText } from "../resultEnd";
@@ -3811,96 +3812,100 @@ function CustomFilterDialog(props: {
       });
   }
   return (
-    <div className="modal-backdrop">
-      <div className="modal custom-filter" role="dialog" aria-modal="true" aria-label={t("results.customFilterTitle")} onKeyDown={(e) => {
+    <DialogFrame
+      title={t("results.customFilterTitle")}
+      className="custom-filter dialog-short"
+      onClose={props.onCancel}
+      onKeyDown={(e) => {
         if (e.key === "Escape") { e.stopPropagation(); props.onCancel(); }
-      }}>
-        <h2>{t("results.customFilterTitle")}</h2>
-        <div
-          className="custom-filter-row"
-          onKeyDown={(e) => {
-            if (e.key === "Enter") apply();
-          }}
-        >
-          <select
-            aria-label={t("results.filterColumn")}
-            value={filter.column}
-            onChange={(e) => { stop(); setTop(null); setFilter({ ...filter, column: Number(e.target.value) }); }}
-          >
-            {props.columns.map((c, i) => (
-              <option key={i} value={i}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label={t("results.filterOperator")}
-            value={filter.op}
-            onChange={(e) => setFilter({ ...filter, op: e.target.value as FilterOpItem })}
-          >
-            {OPS.map((o) => (
-              <option key={o.op} value={o.op}>
-                {o.sql}
-              </option>
-            ))}
-          </select>
-          <input
-            autoFocus
-            aria-label={t("results.filterValue")}
-            value={needsValue ? filter.value : ""}
-            disabled={!needsValue}
-            onChange={(e) => setFilter({ ...filter, value: e.target.value })}
-            spellCheck={false}
-          />
-        </div>
-        <p className="muted small">{t("results.customFilterHint")}</p>
-        {props.topValues && (
-          <div className="filter-top-values">
-            {masked || shownTop?.kind === "masked" ? (
-              <p className="muted small">{t("results.topValuesMasked")}</p>
-            ) : shownTop === null ? (
-              <button type="button" className="small" onClick={loadTop}>{t("results.topValuesShow")}</button>
-            ) : shownTop.kind === "loading" ? (
-              <p className="muted small" role="status">
-                {t("results.topValuesLoading")}{" "}
-                <button type="button" className="ghost small" onClick={() => { stop(); setTop(null); }}>{t("results.cancel")}</button>
-              </p>
-            ) : shownTop.kind === "failed" ? (
-              <p className="small" role="alert">{t("results.topValuesFailed", { reason: shownTop.message })}</p>
-            ) : (
-              <>
-                <p className="muted small">
-                  {shownTop.values.length === 0 ? t("results.topValuesNone") : t("results.topValuesPick")}
-                  {shownTop.sampled ? ` ${t("results.topValuesSampled", { rows: numbers.format(shownTop.sampleRows ?? 0) })}` : ""}
-                </p>
-                <ul className="filter-top-list" aria-label={t("results.topValues")}>
-                  {shownTop.values.map((item, index) => (
-                    <li key={index}>
-                      <button
-                        type="button"
-                        className="ghost"
-                        onClick={() =>
-                          setFilter(item.value === null
-                            ? { ...filter, op: "isNull", value: "" }
-                            : { ...filter, op: takesValue(filter.op) ? filter.op : "eq", value: item.value })}
-                      >
-                        <code>{item.value === null ? "NULL" : item.value}</code>
-                        <span className="muted small">{numbers.format(item.count ?? 0)}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </div>
-        )}
-        <div className="modal-actions">
+      }}
+      footer={
+        <DialogFooter>
           <button onClick={props.onCancel}>{t("results.cancel")}</button>
           <button className="primary" onClick={apply}>
             {t("results.applyFilter")}
           </button>
-        </div>
+        </DialogFooter>
+      }
+    >
+      <div
+        className="custom-filter-row"
+        onKeyDown={(e) => {
+          if (e.key === "Enter") apply();
+        }}
+      >
+        <select
+          aria-label={t("results.filterColumn")}
+          value={filter.column}
+          onChange={(e) => { stop(); setTop(null); setFilter({ ...filter, column: Number(e.target.value) }); }}
+        >
+          {props.columns.map((c, i) => (
+            <option key={i} value={i}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label={t("results.filterOperator")}
+          value={filter.op}
+          onChange={(e) => setFilter({ ...filter, op: e.target.value as FilterOpItem })}
+        >
+          {OPS.map((o) => (
+            <option key={o.op} value={o.op}>
+              {o.sql}
+            </option>
+          ))}
+        </select>
+        <input
+          autoFocus
+          aria-label={t("results.filterValue")}
+          value={needsValue ? filter.value : ""}
+          disabled={!needsValue}
+          onChange={(e) => setFilter({ ...filter, value: e.target.value })}
+          spellCheck={false}
+        />
       </div>
-    </div>
+      <p className="muted small">{t("results.customFilterHint")}</p>
+      {props.topValues && (
+        <div className="filter-top-values">
+          {masked || shownTop?.kind === "masked" ? (
+            <p className="muted small">{t("results.topValuesMasked")}</p>
+          ) : shownTop === null ? (
+            <button type="button" className="small" onClick={loadTop}>{t("results.topValuesShow")}</button>
+          ) : shownTop.kind === "loading" ? (
+            <p className="muted small" role="status">
+              {t("results.topValuesLoading")}{" "}
+              <button type="button" className="ghost small" onClick={() => { stop(); setTop(null); }}>{t("results.cancel")}</button>
+            </p>
+          ) : shownTop.kind === "failed" ? (
+            <p className="small" role="alert">{t("results.topValuesFailed", { reason: shownTop.message })}</p>
+          ) : (
+            <>
+              <p className="muted small">
+                {shownTop.values.length === 0 ? t("results.topValuesNone") : t("results.topValuesPick")}
+                {shownTop.sampled ? ` ${t("results.topValuesSampled", { rows: numbers.format(shownTop.sampleRows ?? 0) })}` : ""}
+              </p>
+              <ul className="filter-top-list" aria-label={t("results.topValues")}>
+                {shownTop.values.map((item, index) => (
+                  <li key={index}>
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() =>
+                        setFilter(item.value === null
+                          ? { ...filter, op: "isNull", value: "" }
+                          : { ...filter, op: takesValue(filter.op) ? filter.op : "eq", value: item.value })}
+                    >
+                      <code>{item.value === null ? "NULL" : item.value}</code>
+                      <span className="muted small">{numbers.format(item.count ?? 0)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
+    </DialogFrame>
   );
 }

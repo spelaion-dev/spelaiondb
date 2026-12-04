@@ -301,7 +301,11 @@ animate data, the grid, layout changes or anything while the user types. Under
   option on `--panel` with `--shadow-segment`. It is the app's one segmented control (SDB-605):
   the chart's kind, the process monitor's views, the ER diagram's columns and the search's mode
   use it too, never a bordered button row of their own; in a toolbar row it sits on the row's
-  middle line. Lists inside a dialog are rows divided by hairlines, not a card per item.
+  middle line. Lists inside a dialog are rows divided by hairlines, not a card per item. A dialog
+  whose fields are a form keeps the form in the body (`.dialog-form`) and its footer's submit
+  button names it with `form`, so Enter still submits; a short form without a class of its own
+  takes `.dialog-short` (560px). A confirmation asked over a dialog is a second `DialogFrame`
+  drawn after it, not inside it.
 - **Menus.** `--radius-lg`, `--shadow-popover`, 4px of padding, 26px items with a
   `--radius-md` hover, shortcuts right-aligned in `--muted`, 1px separators; destructive items
   come last, in red. Items come in groups by task, separated by a line, the most used first; the

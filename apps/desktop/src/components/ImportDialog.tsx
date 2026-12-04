@@ -31,6 +31,7 @@ import { startJob } from "../jobs";
 import { shortcutText, withShortcut } from "../shortcuts";
 import { useApp, useDialogs } from "../store";
 import { confirmShown, useJobPhase } from "../useDialogState";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 /** What the dialog imports into. */
 export interface ImportRequest {
@@ -372,409 +373,430 @@ function ImportForm({ request }: { request: ImportRequest }) {
   const targetReady = !!schema && (mode === "existing" ? !!table : newTable.trim() !== "") && mapped;
   const sourceName = !source ? null : source.kind === "file" ? source.path : t("import.pasted", { count: source.text.split("\n").length, formattedCount: numbers.format(source.text.split("\n").length) });
 
+  // The footer of each step: its way back or out at the right before its action.
+  let footer: React.ReactNode;
+  switch (step) {
+    case "source":
+      footer = (
+        <DialogFooter>
+          <button onClick={close}>{t("import.close")}</button>
+          <button className="primary" disabled={!preview || reading || chosen.length === 0} onClick={() => setStep("target")}>
+            {t("import.next")}
+          </button>
+        </DialogFooter>
+      );
+      break;
+    case "target":
+      footer = preview && (
+        <DialogFooter>
+          <button onClick={() => setStep("source")}>{t("import.back")}</button>
+          <button className="primary" disabled={!targetReady} onClick={() => void review()}>
+            {t("import.reviewSql")}
+          </button>
+        </DialogFooter>
+      );
+      break;
+    case "review":
+      footer =
+        phase.kind === "running" ? (
+          <DialogFooter>
+            <button disabled={importId === null} onClick={() => importId?.cancel()}>
+              {t("import.cancel")}
+            </button>
+          </DialogFooter>
+        ) : phase.kind === "done" ? (
+          <DialogFooter>
+            <button onClick={close}>{t("import.close")}</button>
+            <button className="primary" onClick={() => openTable(phase)}>
+              {t("import.openTable")}
+            </button>
+          </DialogFooter>
+        ) : (
+          <DialogFooter
+            secondary={
+              // Only a file is read again when the task runs: pasted text is this import's.
+              <button
+                className="ghost"
+                disabled={!plan || source?.kind !== "file"}
+                title={source?.kind !== "file" ? ts("tasks.saveImportOnlyFile") : undefined}
+                onClick={() => {
+                  const built = importRequest();
+                  if (!built) return;
+                  useSaveTask.getState().open({
+                    session: request.session,
+                    name: ts("tasks.defaultImportName", { table: built.target.table }),
+                    needsFolder: false,
+                    request: () => ({ kind: "import", request: built }),
+                  });
+                }}
+              >
+                {ts("tasks.saveAs")}
+              </button>
+            }
+          >
+            <button
+              onClick={() => {
+                job.reset();
+                setStep("target");
+              }}
+            >
+              {t("import.back")}
+            </button>
+            <button className="primary" disabled={!plan} onClick={() => void start(false)}>
+              {phase.kind === "failed" ? t("import.again") : t("import.start")}
+            </button>
+          </DialogFooter>
+        );
+      break;
+    default: {
+      const unexpected: never = step;
+      return unexpected;
+    }
+  }
+
   return (
-    <div className="modal-backdrop">
-      <div className="modal import-dialog" role="dialog" aria-modal="true" aria-label={title}>
-        <h2>{title}</h2>
-        <ol className="import-steps" aria-label={t("import.steps")}>
-          {(["source", "target", "review"] as const).map((s) => (
-            <li key={s} aria-current={step === s ? "step" : undefined}>
-              {t(`import.step.${s}`)}
-            </li>
-          ))}
-        </ol>
+    <DialogFrame title={title} className="import-dialog" onClose={close} closeDisabled={running} footer={footer}>
+      <ol className="import-steps" aria-label={t("import.steps")}>
+        {(["source", "target", "review"] as const).map((s) => (
+          <li key={s} aria-current={step === s ? "step" : undefined}>
+            {t(`import.step.${s}`)}
+          </li>
+        ))}
+      </ol>
 
-        {step === "source" && (
-          <>
-            <div className="import-source">
-              <button onClick={() => void chooseFile()}>{t("import.chooseFile")}</button>
-              <button title={withShortcut(t("import.paste"), shortcutText(PASTE_SHORTCUT))} onClick={() => void paste()}>
-                {t("import.paste")}
-              </button>
-              {sourceName && (
-                <span className="import-source-name" title={sourceName}>
-                  {sourceName}
-                </span>
-              )}
-            </div>
-            {!source && <p className="muted">{t("import.noSource")}</p>}
-            {options && (
-              <details className="import-options">
-                <summary>{t("import.options")}</summary>
-                <div className="import-options-grid">
-                  <label className="field">
-                    {t("import.format")}
-                    <select value={options.format} onChange={(e) => setOption("format", e.target.value as ImportOptionsItem["format"])}>
-                      {FORMATS.map((f) => (
-                        <option key={f} value={f}>
-                          {t(`import.formats.${f}`)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  {preview && preview.sheets.length > 0 && (
-                    <label className="field">
-                      {t("import.sheet")}
-                      <select name="import-sheet" value={options.sheet || preview.sheets[0]} onChange={(e) => setOption("sheet", e.target.value)}>
-                        {preview.sheets.map((name) => (
-                          <option key={name} value={name}>
-                            {name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                  {source?.kind === "file" && options.format !== "xlsx" && (
-                    <label className="field">
-                      {t("import.encoding")}
-                      <select value={options.encoding} onChange={(e) => setOption("encoding", e.target.value as ImportOptionsItem["encoding"])}>
-                        {ENCODINGS.map((value) => (
-                          <option key={value} value={value}>
-                            {value === "auto" && preview ? t("import.encodingAuto", { found: t(`import.encodings.${preview.encoding}`) }) : t(`import.encodings.${value}`)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                  {options.format === "csv" && (
-                    <label className="field">
-                      {t("import.delimiter")}
-                      <select value={DELIMITERS.includes(options.delimiter) ? options.delimiter : ","} onChange={(e) => setOption("delimiter", e.target.value)}>
-                        {DELIMITERS.map((d) => (
-                          <option key={d} value={d}>
-                            {t(`export.delimiters.${d === "\t" ? "tab" : d === "," ? "comma" : d === ";" ? "semicolon" : "pipe"}`)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                  {(options.format === "csv" || options.format === "tsv") && (
-                    <>
-                      <label className="field">
-                        {t("import.quote")}
-                        <input className="char-input" value={options.quote} maxLength={1} onChange={(e) => setOption("quote", e.target.value)} />
-                      </label>
-                      <label className="field">
-                        {t("import.escape")}
-                        <input className="char-input" value={options.escape} maxLength={1} placeholder={t("import.escapeDoubled")} onChange={(e) => setOption("escape", e.target.value)} />
-                      </label>
-                    </>
-                  )}
-                  <label className="field">
-                    {t("import.nullText")}
-                    <input value={options.nullText} placeholder={t("import.nullNone")} onChange={(e) => setOption("nullText", e.target.value)} />
-                  </label>
-                  <label className="field">
-                    {t("import.dateFormat")}
-                    <input value={options.dateFormat} placeholder="%Y-%m-%d" onChange={(e) => setOption("dateFormat", e.target.value)} />
-                  </label>
-                  <label className="field">
-                    {t("import.timestampFormat")}
-                    <input value={options.timestampFormat} placeholder="%Y-%m-%d %H:%M:%S" onChange={(e) => setOption("timestampFormat", e.target.value)} />
-                  </label>
-                  <label className="field">
-                    {t("import.timeZone")}
-                    <input value={options.timeZone} placeholder={t("import.timeZoneNone")} onChange={(e) => setOption("timeZone", e.target.value)} />
-                  </label>
-                </div>
-                <div className="import-checks">
-                  {options.format !== "markdown" && (
-                    <label className="check">
-                      <input type="checkbox" checked={options.header} onChange={(e) => setOption("header", e.target.checked)} />
-                      {t("import.header")}
-                    </label>
-                  )}
-                  <label className="check">
-                    <input type="checkbox" checked={options.emptyAsNull} onChange={(e) => setOption("emptyAsNull", e.target.checked)} />
-                    {t("import.emptyAsNull")}
-                  </label>
-                  <label className="check">
-                    <input type="checkbox" checked={options.trim} onChange={(e) => setOption("trim", e.target.checked)} />
-                    {t("import.trim")}
-                  </label>
-                </div>
-              </details>
+      {step === "source" && (
+        <>
+          <div className="import-source">
+            <button onClick={() => void chooseFile()}>{t("import.chooseFile")}</button>
+            <button title={withShortcut(t("import.paste"), shortcutText(PASTE_SHORTCUT))} onClick={() => void paste()}>
+              {t("import.paste")}
+            </button>
+            {sourceName && (
+              <span className="import-source-name" title={sourceName}>
+                {sourceName}
+              </span>
             )}
-            {reading && <p className="muted" role="status">{t("import.reading")}</p>}
-            {sourceError && (
-              <p className="error" role="alert">
-                {t("import.couldNotRead", { reason: sourceError })}
-              </p>
-            )}
-            {preview && (
-              <>
-                <p className="muted small">
-                  {preview.more
-                    ? t("import.sampledMore", { count: preview.sampled, formattedCount: numbers.format(preview.sampled) })
-                    : t("import.sampled", { count: preview.sampled, formattedCount: numbers.format(preview.sampled) })}
-                </p>
-                <div className="import-preview" role="region" aria-label={t("import.preview")}>
-                  <table>
-                    <thead>
-                      <tr>
-                        {preview.columns.map((c, i) => (
-                          <th key={i} className={included[i] ? undefined : "removed"}>
-                            <div className="import-column-head">
-                              <span className="import-column-name">{c.name}</span>
-                              <button
-                                className="ghost icon-button"
-                                aria-label={included[i] ? t("import.removeColumn", { name: c.name }) : t("import.restoreColumn", { name: c.name })}
-                                title={included[i] ? t("import.removeColumn", { name: c.name }) : t("import.restoreColumn", { name: c.name })}
-                                onClick={() => setIncluded((now) => now.map((v, j) => (j === i ? !v : v)))}
-                              >
-                                <Icon name={included[i] ? "x" : "plus"} />
-                              </button>
-                            </div>
-                            <span className="import-kind">{t(`import.kinds.${c.kind}`)}</span>
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {preview.rows.slice(0, SHOWN_ROWS).map((row, r) => (
-                        <tr key={r}>
-                          {row.map((value, i) => (
-                            <td key={i} className={included[i] ? undefined : "removed"}>
-                              {value === null ? <span className="null">NULL</span> : value}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
-            <div className="modal-actions">
-              <button onClick={close}>{t("import.close")}</button>
-              <button className="primary" disabled={!preview || reading || chosen.length === 0} onClick={() => setStep("target")}>
-                {t("import.next")}
-              </button>
-            </div>
-          </>
-        )}
-
-        {step === "target" && preview && (
-          <>
-            <fieldset className="import-target">
-              <legend>{t("import.target")}</legend>
-              <label className="field">
-                {t("import.schema")}
-                <select value={schema} onChange={(e) => setSchema(e.target.value)}>
-                  {schemas.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="check">
-                <input type="radio" name="import-mode" checked={mode === "existing"} onChange={() => setMode("existing")} />
-                {t("import.existingTable")}
-              </label>
-              {mode === "existing" && (
+          </div>
+          {!source && <p className="muted">{t("import.noSource")}</p>}
+          {options && (
+            <details className="import-options">
+              <summary>{t("import.options")}</summary>
+              <div className="import-options-grid">
                 <label className="field">
-                  {t("import.table")}
-                  <select value={table} onChange={(e) => setTable(e.target.value)}>
-                    <option value="">{t("import.chooseTable")}</option>
-                    {tables.map((name) => (
-                      <option key={name} value={name}>
-                        {name}
+                  {t("import.format")}
+                  <select value={options.format} onChange={(e) => setOption("format", e.target.value as ImportOptionsItem["format"])}>
+                    {FORMATS.map((f) => (
+                      <option key={f} value={f}>
+                        {t(`import.formats.${f}`)}
                       </option>
                     ))}
                   </select>
                 </label>
-              )}
-              <label className="check">
-                <input type="radio" name="import-mode" checked={mode === "new"} onChange={() => setMode("new")} />
-                {t("import.newTable")}
-              </label>
-              {mode === "new" && (
-                <>
+                {preview && preview.sheets.length > 0 && (
                   <label className="field">
-                    {t("import.tableName")}
-                    <input type="text" name="import-table" value={newTable} onChange={(e) => setNewTable(e.target.value)} />
-                  </label>
-                  <label className="field">
-                    {t("import.ifExists")}
-                    <select value={ifExists} onChange={(e) => setIfExists(e.target.value as IfExistsItem)}>
-                      <option value="fail">{t("import.ifExistsFail")}</option>
-                      <option value="append">{t("import.ifExistsAppend")}</option>
-                      <option value="replace">{t("import.ifExistsReplace")}</option>
+                    {t("import.sheet")}
+                    <select name="import-sheet" value={options.sheet || preview.sheets[0]} onChange={(e) => setOption("sheet", e.target.value)}>
+                      {preview.sheets.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
                     </select>
                   </label>
-                </>
-              )}
-            </fieldset>
-            <div className="import-mapping" role="region" aria-label={t("import.mapping")}>
-              <table>
-                <thead>
-                  <tr>
-                    <th>{t("import.sourceColumn")}</th>
-                    <th>{t("import.targetColumn")}</th>
-                    <th>{t("import.type")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {preview.columns.map((c, i) => {
-                    if (!included[i]) return null;
-                    const m = mappings[i];
-                    if (!m) return null;
-                    const update = (patch: Partial<Mapping>) => setMappings((now) => now.map((v, j) => (j === i ? { ...v, ...patch } : v)));
-                    return (
-                      <tr key={i}>
-                        <td className="import-column-name">{c.name}</td>
-                        <td>
-                          {mode === "new" ? (
-                            <input type="text" aria-label={t("import.columnName", { name: c.name })} value={m.name} onChange={(e) => update({ name: e.target.value })} />
-                          ) : (
-                            <div className="import-target-cell">
-                              <select aria-label={t("import.targetFor", { name: c.name })} value={m.target} onChange={(e) => update({ target: e.target.value })}>
-                                <option value={SKIP}>{t("import.skip")}</option>
-                                {columns.map((col) => (
-                                  <option key={col.name} value={col.name}>
-                                    {col.name}
-                                  </option>
-                                ))}
-                                <option value={NEW}>{t("import.newColumn")}</option>
-                              </select>
-                              {m.target === NEW && (
-                                <input type="text" aria-label={t("import.columnName", { name: c.name })} value={m.name} onChange={(e) => update({ name: e.target.value })} />
-                              )}
-                            </div>
-                          )}
-                        </td>
-                        <td>
-                          {m.target === NEW ? (
-                            <input type="text" className="code" aria-label={t("import.typeFor", { name: c.name })} value={m.sqlType} onChange={(e) => update({ sqlType: e.target.value })} />
-                          ) : m.target === SKIP ? (
-                            <span className="muted">{t("import.skipped")}</span>
-                          ) : (
-                            <span className="muted code">{columns.find((col) => col.name === m.target)?.nativeType ?? ""}</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            {preview?.keptWhole ? (
-              // The core loads the rows aside and puts them in place in one step (ADR-066).
-              <p className="muted small">{t("import.keptWhole")}</p>
-            ) : (
-              <>
-                <label className="field">
-                  {t("import.commitEvery")}
-                  <input type="text" inputMode="numeric" value={commitEvery} onChange={(e) => setCommitEvery(e.target.value.replace(/[^0-9]/g, ""))} />
-                </label>
-                <p className="muted small">{t("import.commitHint")}</p>
-              </>
-            )}
-            <div className="modal-actions">
-              <button onClick={() => setStep("source")}>{t("import.back")}</button>
-              <button className="primary" disabled={!targetReady} onClick={() => void review()}>
-                {t("import.reviewSql")}
-              </button>
-            </div>
-          </>
-        )}
-
-        {step === "review" && (
-          <>
-            {(planned.kind === "idle" || planned.kind === "loading") && <p className="muted" role="status">{t("import.planning")}</p>}
-            {planned.kind === "failed" && (
-              <p className="error" role="alert">
-                {t("import.couldNotPlan", { reason: planned.message })}
-              </p>
-            )}
-            {plan && (
-              <>
-                <p className="muted">
-                  {plan.statements.length > 0 ? t("import.reviewIntro", { count: plan.statements.length }) : t("import.reviewIntroRows")}
-                </p>
-                <pre className="import-sql">{[...plan.statements, plan.insert].join(";\n\n")}</pre>
-                {plan.finish.length > 0 && (
+                )}
+                {source?.kind === "file" && options.format !== "xlsx" && (
+                  <label className="field">
+                    {t("import.encoding")}
+                    <select value={options.encoding} onChange={(e) => setOption("encoding", e.target.value as ImportOptionsItem["encoding"])}>
+                      {ENCODINGS.map((value) => (
+                        <option key={value} value={value}>
+                          {value === "auto" && preview ? t("import.encodingAuto", { found: t(`import.encodings.${preview.encoding}`) }) : t(`import.encodings.${value}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {options.format === "csv" && (
+                  <label className="field">
+                    {t("import.delimiter")}
+                    <select value={DELIMITERS.includes(options.delimiter) ? options.delimiter : ","} onChange={(e) => setOption("delimiter", e.target.value)}>
+                      {DELIMITERS.map((d) => (
+                        <option key={d} value={d}>
+                          {t(`export.delimiters.${d === "\t" ? "tab" : d === "," ? "comma" : d === ";" ? "semicolon" : "pipe"}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {(options.format === "csv" || options.format === "tsv") && (
                   <>
-                    <p className="muted">{t("import.reviewFinish")}</p>
-                    <pre className="import-sql">{plan.finish.join(";\n\n")}</pre>
+                    <label className="field">
+                      {t("import.quote")}
+                      <input className="char-input" value={options.quote} maxLength={1} onChange={(e) => setOption("quote", e.target.value)} />
+                    </label>
+                    <label className="field">
+                      {t("import.escape")}
+                      <input className="char-input" value={options.escape} maxLength={1} placeholder={t("import.escapeDoubled")} onChange={(e) => setOption("escape", e.target.value)} />
+                    </label>
                   </>
                 )}
-                <p className="muted small">{t("import.bound")}</p>
-                {plan.leftovers.length > 0 && (
-                  <p className="banner" role="note">
-                    {t("import.leftovers", { names: plan.leftovers.join(", ") })}
-                  </p>
+                <label className="field">
+                  {t("import.nullText")}
+                  <input value={options.nullText} placeholder={t("import.nullNone")} onChange={(e) => setOption("nullText", e.target.value)} />
+                </label>
+                <label className="field">
+                  {t("import.dateFormat")}
+                  <input value={options.dateFormat} placeholder="%Y-%m-%d" onChange={(e) => setOption("dateFormat", e.target.value)} />
+                </label>
+                <label className="field">
+                  {t("import.timestampFormat")}
+                  <input value={options.timestampFormat} placeholder="%Y-%m-%d %H:%M:%S" onChange={(e) => setOption("timestampFormat", e.target.value)} />
+                </label>
+                <label className="field">
+                  {t("import.timeZone")}
+                  <input value={options.timeZone} placeholder={t("import.timeZoneNone")} onChange={(e) => setOption("timeZone", e.target.value)} />
+                </label>
+              </div>
+              <div className="import-checks">
+                {options.format !== "markdown" && (
+                  <label className="check">
+                    <input type="checkbox" checked={options.header} onChange={(e) => setOption("header", e.target.checked)} />
+                    {t("import.header")}
+                  </label>
                 )}
+                <label className="check">
+                  <input type="checkbox" checked={options.emptyAsNull} onChange={(e) => setOption("emptyAsNull", e.target.checked)} />
+                  {t("import.emptyAsNull")}
+                </label>
+                <label className="check">
+                  <input type="checkbox" checked={options.trim} onChange={(e) => setOption("trim", e.target.checked)} />
+                  {t("import.trim")}
+                </label>
+              </div>
+            </details>
+          )}
+          {reading && <p className="muted" role="status">{t("import.reading")}</p>}
+          {sourceError && (
+            <p className="error" role="alert">
+              {t("import.couldNotRead", { reason: sourceError })}
+            </p>
+          )}
+          {preview && (
+            <>
+              <p className="muted small">
+                {preview.more
+                  ? t("import.sampledMore", { count: preview.sampled, formattedCount: numbers.format(preview.sampled) })
+                  : t("import.sampled", { count: preview.sampled, formattedCount: numbers.format(preview.sampled) })}
+              </p>
+              <div className="import-preview" role="region" aria-label={t("import.preview")}>
+                <table>
+                  <thead>
+                    <tr>
+                      {preview.columns.map((c, i) => (
+                        <th key={i} className={included[i] ? undefined : "removed"}>
+                          <div className="import-column-head">
+                            <span className="import-column-name">{c.name}</span>
+                            <button
+                              className="ghost icon-button"
+                              aria-label={included[i] ? t("import.removeColumn", { name: c.name }) : t("import.restoreColumn", { name: c.name })}
+                              title={included[i] ? t("import.removeColumn", { name: c.name }) : t("import.restoreColumn", { name: c.name })}
+                              onClick={() => setIncluded((now) => now.map((v, j) => (j === i ? !v : v)))}
+                            >
+                              <Icon name={included[i] ? "x" : "plus"} />
+                            </button>
+                          </div>
+                          <span className="import-kind">{t(`import.kinds.${c.kind}`)}</span>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {preview.rows.slice(0, SHOWN_ROWS).map((row, r) => (
+                      <tr key={r}>
+                        {row.map((value, i) => (
+                          <td key={i} className={included[i] ? undefined : "removed"}>
+                            {value === null ? <span className="null">NULL</span> : value}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </>
+      )}
+
+      {step === "target" && preview && (
+        <>
+          <fieldset className="import-target">
+            <legend>{t("import.target")}</legend>
+            <label className="field">
+              {t("import.schema")}
+              <select value={schema} onChange={(e) => setSchema(e.target.value)}>
+                {schemas.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="check">
+              <input type="radio" name="import-mode" checked={mode === "existing"} onChange={() => setMode("existing")} />
+              {t("import.existingTable")}
+            </label>
+            {mode === "existing" && (
+              <label className="field">
+                {t("import.table")}
+                <select value={table} onChange={(e) => setTable(e.target.value)}>
+                  <option value="">{t("import.chooseTable")}</option>
+                  {tables.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label className="check">
+              <input type="radio" name="import-mode" checked={mode === "new"} onChange={() => setMode("new")} />
+              {t("import.newTable")}
+            </label>
+            {mode === "new" && (
+              <>
+                <label className="field">
+                  {t("import.tableName")}
+                  <input type="text" name="import-table" value={newTable} onChange={(e) => setNewTable(e.target.value)} />
+                </label>
+                <label className="field">
+                  {t("import.ifExists")}
+                  <select value={ifExists} onChange={(e) => setIfExists(e.target.value as IfExistsItem)}>
+                    <option value="fail">{t("import.ifExistsFail")}</option>
+                    <option value="append">{t("import.ifExistsAppend")}</option>
+                    <option value="replace">{t("import.ifExistsReplace")}</option>
+                  </select>
+                </label>
               </>
             )}
-            {phase.kind === "running" && (
-              <p role="status" className="import-progress">
-                {t("import.progress", {
-                  count: phase.progress.read,
-                  formattedCount: numbers.format(phase.progress.read),
-                  committed: numbers.format(phase.progress.committed),
+          </fieldset>
+          <div className="import-mapping" role="region" aria-label={t("import.mapping")}>
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("import.sourceColumn")}</th>
+                  <th>{t("import.targetColumn")}</th>
+                  <th>{t("import.type")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {preview.columns.map((c, i) => {
+                  if (!included[i]) return null;
+                  const m = mappings[i];
+                  if (!m) return null;
+                  const update = (patch: Partial<Mapping>) => setMappings((now) => now.map((v, j) => (j === i ? { ...v, ...patch } : v)));
+                  return (
+                    <tr key={i}>
+                      <td className="import-column-name">{c.name}</td>
+                      <td>
+                        {mode === "new" ? (
+                          <input type="text" aria-label={t("import.columnName", { name: c.name })} value={m.name} onChange={(e) => update({ name: e.target.value })} />
+                        ) : (
+                          <div className="import-target-cell">
+                            <select aria-label={t("import.targetFor", { name: c.name })} value={m.target} onChange={(e) => update({ target: e.target.value })}>
+                              <option value={SKIP}>{t("import.skip")}</option>
+                              {columns.map((col) => (
+                                <option key={col.name} value={col.name}>
+                                  {col.name}
+                                </option>
+                              ))}
+                              <option value={NEW}>{t("import.newColumn")}</option>
+                            </select>
+                            {m.target === NEW && (
+                              <input type="text" aria-label={t("import.columnName", { name: c.name })} value={m.name} onChange={(e) => update({ name: e.target.value })} />
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        {m.target === NEW ? (
+                          <input type="text" className="code" aria-label={t("import.typeFor", { name: c.name })} value={m.sqlType} onChange={(e) => update({ sqlType: e.target.value })} />
+                        ) : m.target === SKIP ? (
+                          <span className="muted">{t("import.skipped")}</span>
+                        ) : (
+                          <span className="muted code">{columns.find((col) => col.name === m.target)?.nativeType ?? ""}</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
                 })}
+              </tbody>
+            </table>
+          </div>
+          {preview?.keptWhole ? (
+            // The core loads the rows aside and puts them in place in one step (ADR-066).
+            <p className="muted small">{t("import.keptWhole")}</p>
+          ) : (
+            <>
+              <label className="field">
+                {t("import.commitEvery")}
+                <input type="text" inputMode="numeric" value={commitEvery} onChange={(e) => setCommitEvery(e.target.value.replace(/[^0-9]/g, ""))} />
+              </label>
+              <p className="muted small">{t("import.commitHint")}</p>
+            </>
+          )}
+        </>
+      )}
+
+      {step === "review" && (
+        <>
+          {(planned.kind === "idle" || planned.kind === "loading") && <p className="muted" role="status">{t("import.planning")}</p>}
+          {planned.kind === "failed" && (
+            <p className="error" role="alert">
+              {t("import.couldNotPlan", { reason: planned.message })}
+            </p>
+          )}
+          {plan && (
+            <>
+              <p className="muted">
+                {plan.statements.length > 0 ? t("import.reviewIntro", { count: plan.statements.length }) : t("import.reviewIntroRows")}
               </p>
-            )}
-            {phase.kind === "done" && (
-              <p role="status" className="import-result">
-                {phase.text}
-              </p>
-            )}
-            {phase.kind === "failed" && (
-              <p role="alert" className="error import-result">
-                {phase.text}
-              </p>
-            )}
-            <div className="modal-actions">
-              {phase.kind === "running" ? (
-                <button disabled={importId === null} onClick={() => importId?.cancel()}>
-                  {t("import.cancel")}
-                </button>
-              ) : phase.kind === "done" ? (
+              <pre className="import-sql">{[...plan.statements, plan.insert].join(";\n\n")}</pre>
+              {plan.finish.length > 0 && (
                 <>
-                  <button onClick={close}>{t("import.close")}</button>
-                  <button className="primary" onClick={() => openTable(phase)}>
-                    {t("import.openTable")}
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    onClick={() => {
-                      job.reset();
-                      setStep("target");
-                    }}
-                  >
-                    {t("import.back")}
-                  </button>
-                  {/* Only a file is read again when the task runs: pasted text is this import's. */}
-                  <button
-                    disabled={!plan || source?.kind !== "file"}
-                    title={source?.kind !== "file" ? ts("tasks.saveImportOnlyFile") : undefined}
-                    onClick={() => {
-                      const built = importRequest();
-                      if (!built) return;
-                      useSaveTask.getState().open({
-                        session: request.session,
-                        name: ts("tasks.defaultImportName", { table: built.target.table }),
-                        needsFolder: false,
-                        request: () => ({ kind: "import", request: built }),
-                      });
-                    }}
-                  >
-                    {ts("tasks.saveAs")}
-                  </button>
-                  <button className="primary" disabled={!plan} onClick={() => void start(false)}>
-                    {phase.kind === "failed" ? t("import.again") : t("import.start")}
-                  </button>
+                  <p className="muted">{t("import.reviewFinish")}</p>
+                  <pre className="import-sql">{plan.finish.join(";\n\n")}</pre>
                 </>
               )}
-            </div>
-          </>
-        )}
-      </div>
-    </div>
+              <p className="muted small">{t("import.bound")}</p>
+              {plan.leftovers.length > 0 && (
+                <p className="banner" role="note">
+                  {t("import.leftovers", { names: plan.leftovers.join(", ") })}
+                </p>
+              )}
+            </>
+          )}
+          {phase.kind === "running" && (
+            <p role="status" className="import-progress">
+              {t("import.progress", {
+                count: phase.progress.read,
+                formattedCount: numbers.format(phase.progress.read),
+                committed: numbers.format(phase.progress.committed),
+              })}
+            </p>
+          )}
+          {phase.kind === "done" && (
+            <p role="status" className="import-result">
+              {phase.text}
+            </p>
+          )}
+          {phase.kind === "failed" && (
+            <p role="alert" className="error import-result">
+              {phase.text}
+            </p>
+          )}
+        </>
+      )}
+    </DialogFrame>
   );
 }
