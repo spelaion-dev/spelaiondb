@@ -515,7 +515,8 @@ function Get-SmokeSummary([string]$output) {
         FailedAt = $failedAt
         Error = $(if ($errorLine) { $errorLine[0].Trim() })
         Where = $(if ($where) { $where[0].Trim() })
-        Ok = [bool]($lines | Where-Object { $_ -match '^OK\.' })
+        # A full run ends with "OK."; one with a step selection prints its plan again instead.
+        Ok = [bool]($lines | Where-Object { $_ -match '^OK\.' -or $_ -match '^Passed with a step selection' })
     }
 }
 
@@ -543,15 +544,25 @@ try {
 
     if (-not $NoBuild -and -not $listOnly) {
         Write-Phase 'Frontend: npm run build'
-        $times['frontend (npm run build)'] = (Invoke-Checked -What 'npm run build' -File 'npm.cmd' -Arguments @('run', 'build') -WorkDir $desktop -Log $buildLog).Seconds
+        $times['frontend (npm run build)'] = (Invoke-Checked -What 'npm run build' -File (Get-Command npm.cmd).Source -Arguments @('run', 'build') -WorkDir $desktop -Log $buildLog).Seconds
         Write-Phase "Release e2e build (CARGO_BUILD_JOBS=$BuildJobs)"
         # The jobs cap keeps Windows' paging file from running out while other sessions build
         # (SDB-168). tauri runs npm run build again first; the separate run above fails fast.
         $env:CARGO_BUILD_JOBS = "$BuildJobs"
-        $times['app, CLI and fetcher (tauri build)'] = (Invoke-Checked -What 'tauri build' -File 'npx.cmd' -WorkDir $desktop -Log $buildLog -Arguments @(
+        $times['app, CLI and fetcher (tauri build)'] = (Invoke-Checked -What 'tauri build' -File (Get-Command npx.cmd).Source -WorkDir $desktop -Log $buildLog -Arguments @(
             'tauri', 'build', '--no-bundle', '--', '-p', 'spelaion-desktop', '-p', 'spelaion-cli', '-p', 'spelaion-plugin-fetch', '--features', 'spelaion-desktop/e2e')).Seconds
         Write-Phase 'Plugins: spelaion-fetch-plugins --into target/release'
         $times['plugins (fetch)'] = (Invoke-Checked -What 'spelaion-fetch-plugins' -File (Join-Path $release 'spelaion-fetch-plugins.exe') -Arguments @('--into', 'target/release') -Log $buildLog).Seconds
+    }
+
+    # Step names are checked before anything starts: --list starts nothing.
+    if (-not $listOnly -and $smokeArguments.Count) {
+        $check = Invoke-Program -File 'node' -Arguments (@('e2e/smoke.mjs', '--list') + $smokeArguments) -WorkDir $desktop -Quiet
+        if ($check.Code -ne 0) {
+            Write-Host $check.Output
+            $exitCode = $check.Code
+            throw "smoke.mjs --list rejected the arguments (exit code $($check.Code))"
+        }
     }
 
     if (-not $listOnly) {
@@ -570,7 +581,8 @@ try {
         $times['services (compose up)'] = $watch.Elapsed.TotalSeconds
     }
 
-    Write-Phase "Smoke: node e2e/smoke.mjs $($smokeArguments -join ' ')"
+    $shown = @($smokeArguments | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
+    Write-Phase "Smoke: node e2e/smoke.mjs $shown"
     if ($h2Note) { Write-Host $h2Note; Add-Content -LiteralPath $smokeLog -Encoding UTF8 -Value $h2Note }
     $smokeStart = Get-Date
     $smokeResult = Invoke-Program -File 'node' -Arguments (@('e2e/smoke.mjs') + $smokeArguments) -WorkDir $desktop -Log $smokeLog
@@ -595,12 +607,14 @@ try {
     if ($smokeResult) {
         $s = Get-SmokeSummary $smokeResult.Output
         if ($s.FailedAt) {
-            Write-Host "  FAILED: $($s.Passed) steps passed, then `"$($s.FailedAt)`" failed" -ForegroundColor Red
+            Write-Host "  FAILED: $($s.Passed) step lines passed, then `"$($s.FailedAt)`" failed" -ForegroundColor Red
             if ($s.Error) { Write-Host "    $($s.Error)" }
             if ($s.Where) { Write-Host "    $($s.Where)" }
             Write-Host "    screenshot: $(Join-Path $desktop 'e2e\screenshots\failure.png')"
         } elseif ($s.Ok -and $smokeResult.Code -eq 0) {
-            Write-Host "  PASSED: $($s.Passed) steps" -ForegroundColor Green
+            # Counted from the step lines printed: nested steps print a line of their own, so this can
+            # differ from smoke.mjs --list.
+            Write-Host "  PASSED: $($s.Passed) step lines" -ForegroundColor Green
         } else {
             Write-Host "  smoke.mjs ended with exit code $($smokeResult.Code) after $($s.Started) steps" -ForegroundColor $(if ($smokeResult.Code) { 'Red' } else { 'Gray' })
         }
