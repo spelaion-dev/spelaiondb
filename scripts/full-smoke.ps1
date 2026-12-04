@@ -330,9 +330,11 @@ function Get-E2eTempFolders {
 # changed files stays the same.
 function Get-TreeState {
     $head = (Invoke-Checked -What 'git rev-parse' -File 'git' -Arguments @('-C', $root, 'rev-parse', 'HEAD') -Quiet).Output.Trim()
-    $changed = (Invoke-Checked -What 'git diff' -File 'git' -Arguments @('-C', $root, 'diff', 'HEAD', '--name-only', '-z') -Quiet).Output
+    $changed = (Invoke-Checked -What 'git diff' -File 'git' -Arguments @('-C', $root, '-c', 'core.safecrlf=false', 'diff', 'HEAD', '--name-only', '-z') -Quiet).Output
     $untracked = (Invoke-Checked -What 'git ls-files' -File 'git' -Arguments @('-C', $root, 'ls-files', '--others', '--exclude-standard', '-z') -Quiet).Output
-    $files = @(("$changed`0$untracked") -split "`0" | ForEach-Object { $_.Trim("`r", "`n") } | Where-Object { $_ } | Sort-Object -Unique)
+    # The captured output holds stderr too: git's warnings (CRLF, safecrlf) are not file names.
+    $files = @(("$changed`0$untracked") -split "`0" | ForEach-Object { $_ -split "`r?`n" } |
+        Where-Object { $_ -and $_ -notmatch '^(warning|hint|error|fatal): ' } | Sort-Object -Unique)
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
         $lines = @(foreach ($f in $files) {
@@ -424,7 +426,7 @@ function Remove-RunContainers {
         $notes.Add("kept $($names.Count) containers for the next run (-KeepContainers): $($names -join ' ')")
     } elseif ($names.Count -eq 0) {
         # `rm` with no service names would remove every service of the project.
-        $notes.Add('no containers to remove: every one existed before the run')
+        $notes.Add('no containers of this run left to remove')
         if (Test-Path -LiteralPath $keptFile) { Remove-Item -LiteralPath $keptFile }
     } else {
         $ourIds = @($ours | ForEach-Object { $_.Id })
@@ -487,6 +489,10 @@ function Remove-RunScreenshots {
         try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; $gone++ } catch { $notes.Add("could not remove $($f.FullName)") }
     }
     if ($gone) { $removed.Add("screenshots: $gone files the run wrote in $screenshotsDir$(if ($KeepFailure -and (Test-Path -LiteralPath $failure)) { ' (failure.png kept)' })") }
+    # An empty folder is all that would be left: smoke.mjs makes it again when it runs.
+    if (-not @(Get-ChildItem -LiteralPath $screenshotsDir -Force -ErrorAction SilentlyContinue).Count) {
+        Remove-Item -LiteralPath $screenshotsDir -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # Keeps the newest $logsKept logs of each kind.

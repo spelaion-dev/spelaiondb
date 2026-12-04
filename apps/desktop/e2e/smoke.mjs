@@ -2619,7 +2619,7 @@ try {
   await panel.locator(".messages", { hasText: "no_history_private_table" }).waitFor();
   await panel.locator(".editor-action-run[data-run-target]").waitFor();
   await page.getByRole("button", { name: "Query history", exact: true }).click();
-  await waitForHistoryCount(4);
+  await waitForHistoryCount(historyCount);
   await history.getByRole("textbox", { name: "Search query history" }).fill("private");
   await history.getByText("No matching queries.", { exact: true }).waitFor();
   await shot("05b-history-disabled");
