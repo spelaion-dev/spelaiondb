@@ -98,7 +98,7 @@
   `scripts/smoke-steps.test.mjs` (in `npm run build`) checks that every `needs` names one
   earlier step. It checks that five steps run alone with no unmet variable: SDB-504's
   databases, editing table data, SDB-109, SDB-386 and SDB-30's windows. It also checks that each
-  selection's copy parses. After renaming a step, fix the `needs` that name it. macOS has neither (no
+  selection's copy parses. After renaming a step, fix the `needs` that name it. A step run alone meets tabs and tree nodes that a full run would have closed. Find a tab by its exact name (`activeTabNamed`), never by a part of it (`orders` also matches a `big_orders` tab). The test also checks that every step run alone reads no variable that only a left-out step sets. macOS has neither (no
   WebDriver for WKWebView). `e2e/processes.mjs` closes windows and lists processes for both.
   Automatic updates (ADR-021): `src-tauri/src/update.rs` (Tauri's updater plugin, reading
   `latest.json` from the latest GitHub release, so releases are never pre-releases;
