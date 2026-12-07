@@ -357,6 +357,11 @@ export const commands = {
 	recentFiles: () => typedError<RecentFileItem[], string>(__TAURI_INVOKE("recent_files")),
 	forgetRecentFile: (path: string) => typedError<null, string>(__TAURI_INVOKE("forget_recent_file", { path })),
 	/**
+	 *  The connections the user used recently (SDB-603), newest first: the welcome screen's list.
+	 *  One kept under a folder that is not open is still given; the page shows only those it lists.
+	 */
+	recentConnections: () => typedError<RecentConnectionItem_Serialize[], string>(__TAURI_INVOKE("recent_connections")),
+	/**
 	 *  The kept tabs of the window and of every open folder (ADR-075), checked by the core: every
 	 *  one comes back disconnected, in the window's order, with its text and a note when its
 	 *  connection or file is gone. A connection is looked up in the folder the tab was kept under
@@ -6968,6 +6973,38 @@ export type RawWindow_Serialize = {
 
 /**  Why a result's rows cannot be edited: `spelaion_core::ReadOnlyReason`. */
 export type ReadOnlyReasonItem = "connectionReadOnly" | "sessionReadOnly" | "standardReading" | "queryOnEngine" | "notOneTable" | "tableNotCertain" | "notATable" | "noPrimaryKey" | "keyNotInResult" | "notTableColumns" | "otherSource" | "tableChanged";
+
+/**
+ *  A connection the user used recently (SDB-603), as the core keeps it: its identity and when
+ *  the app last opened a session on it. Nothing else: the page shows the connection as the
+ *  explorer lists it now, and leaves out one it no longer lists (deleted, or its folder closed
+ *  or not trusted).
+ */
+export type RecentConnectionItem = RecentConnectionItem_Serialize | RecentConnectionItem_Deserialize;
+
+/**
+ *  A connection the user used recently (SDB-603), as the core keeps it: its identity and when
+ *  the app last opened a session on it. Nothing else: the page shows the connection as the
+ *  explorer lists it now, and leaves out one it no longer lists (deleted, or its folder closed
+ *  or not trusted).
+ */
+export type RecentConnectionItem_Deserialize = {
+	connection: ConnectionKeyItem_Deserialize,
+	/**  Milliseconds since the Unix epoch. */
+	usedMs: number,
+};
+
+/**
+ *  A connection the user used recently (SDB-603), as the core keeps it: its identity and when
+ *  the app last opened a session on it. Nothing else: the page shows the connection as the
+ *  explorer lists it now, and leaves out one it no longer lists (deleted, or its folder closed
+ *  or not trusted).
+ */
+export type RecentConnectionItem_Serialize = {
+	connection: ConnectionKeyItem_Serialize,
+	/**  Milliseconds since the Unix epoch. */
+	usedMs: number,
+};
 
 export type RecentFileItem = {
 	path: string,

@@ -432,3 +432,51 @@ async fn a_statement_with_variables_is_recorded_as_it_ran() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn recent_connections_keep_only_keys_and_follow_a_moved_connection() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let (history, path) = history("recent-connections");
+    history
+        .use_recent_connection("/repo".into(), "shop".into())
+        .await
+        .unwrap();
+    history
+        .use_recent_connection(String::new(), "~/local".into())
+        .await
+        .unwrap();
+    history
+        .use_recent_connection("/repo".into(), "shop".into())
+        .await
+        .unwrap();
+    let keys = |recent: Vec<spelaion_core::RecentConnection>| {
+        recent
+            .into_iter()
+            .map(|r| (r.workspace, r.connection))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        keys(history.recent_connections().await.unwrap()),
+        [
+            ("/repo".to_string(), "shop".to_string()),
+            (String::new(), "~/local".to_string())
+        ]
+    );
+    history
+        .move_connection(Some("/repo".into()), "shop".into(), "team/shop".into())
+        .await
+        .unwrap();
+    assert!(
+        history
+            .forget_recent_connection(String::new(), "~/local".into())
+            .await
+            .unwrap()
+    );
+    drop(history);
+    // Kept on disk: it is there after a restart.
+    let reopened = QueryHistory::open(path).unwrap();
+    assert_eq!(
+        keys(reopened.recent_connections().await.unwrap()),
+        [("/repo".to_string(), "team/shop".to_string())]
+    );
+}

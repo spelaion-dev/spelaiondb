@@ -1278,6 +1278,26 @@ async fn list_connections(state: State<'_, AppState>) -> CmdResult<Vec<Connectio
     Ok(items)
 }
 
+/// The connections the user used recently (SDB-603), newest first: the welcome screen's list.
+/// One kept under a folder that is not open is still given; the page shows only those it lists.
+#[command]
+async fn recent_connections(state: State<'_, AppState>) -> CmdResult<Vec<RecentConnectionItem>> {
+    let recent = state
+        .history
+        .recent_connections()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(recent
+        .into_iter()
+        .filter_map(|r| {
+            Some(RecentConnectionItem {
+                connection: ConnectionKeyItem::stored(&r.workspace, &r.connection)?,
+                used_ms: r.used_ms,
+            })
+        })
+        .collect())
+}
+
 #[command]
 async fn list_history(
     search: String,
@@ -2034,11 +2054,17 @@ async fn delete_connection(
     connection: ConnectionKeyItem,
     state: State<'_, AppState>,
 ) -> CmdResult<()> {
-    {
+    let (scope, id) = {
         let (config, id) = state.connection_config(&connection).await?;
         spelaion_config::delete_connection(&config, &id, &SystemBackend)
             .map_err(|e| e.to_string())?;
-    }
+        (
+            spelaion_config::ConnectionKey::of(&config, &id).store_scope(),
+            id.to_string(),
+        )
+    };
+    // It is no longer a recent connection; a new one with its id starts without its past.
+    let _ = state.history.forget_recent_connection(scope, id).await;
     state.reload().await;
     Ok(())
 }
@@ -2512,7 +2538,7 @@ async fn connect(
             window: window.label().to_owned(),
             open,
             password,
-            history_workspace,
+            history_workspace: history_workspace.clone(),
             folder: connection_folder,
             definition,
             other_database: false,
@@ -2523,6 +2549,12 @@ async fn connect(
     if let Some(old) = old.and_then(|o| Arc::try_unwrap(o.open).ok()) {
         old.close().await;
     }
+    // The user opened a session on it: it goes first in the recent connections (SDB-603). A
+    // list that cannot be written now does not undo a connection that worked.
+    let _ = state
+        .history
+        .use_recent_connection(history_workspace, id.to_string())
+        .await;
     state.log(LogLevel::Info, &format!("connected to {id}"));
     Ok(ConnectOutcome::Connected {
         server_version,
@@ -2655,6 +2687,7 @@ async fn connect_from_session(
         return Err("the source connection or folder changed while connecting".into());
     }
     let open = Arc::new(open);
+    let used = open.resolved.id.to_string();
     watch_session(&app, session.clone(), &open);
     sessions.insert(
         session,
@@ -2662,13 +2695,19 @@ async fn connect_from_session(
             window: window.label().to_owned(),
             open,
             password,
-            history_workspace,
+            history_workspace: history_workspace.clone(),
             folder: connection_folder,
             definition,
             other_database,
             explorer_parent: None,
         },
     );
+    drop(sessions);
+    // A tab opened from the explorer's session uses the connection too (SDB-603).
+    let _ = state
+        .history
+        .use_recent_connection(history_workspace, used)
+        .await;
     Ok(FromSessionOutcome::Connected { server_version })
 }
 
@@ -7181,6 +7220,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             files::save_sql_file,
             files::recent_files,
             files::forget_recent_file,
+            recent_connections,
             files::restore_tabs_for_workspace,
             files::save_tabs,
             files::flush_tabs,

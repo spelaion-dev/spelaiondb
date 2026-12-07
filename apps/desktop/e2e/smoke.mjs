@@ -13378,6 +13378,58 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await invoke("close_folder", { root: secondRoot });
   }
 
+  // Needs (e2e/steps.mjs): Shop (SQLite) connected from the explorer, so the core keeps it as a
+  // recent connection.
+  step("welcome screen: recent connections with their logo, badge and when, a row opens a query as the explorer does (SDB-603)", { needs: ["SQLite: aggregation"] });
+  {
+    const invoke = (command, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [command, args]);
+    // The core keeps only each connection's identity and when it was used: nothing to leak.
+    const recent = await invoke("recent_connections");
+    const shop = (await invoke("list_connections")).find((item) => item.name === "Shop (SQLite)");
+    assert.ok(shop, "Shop (SQLite) is listed");
+    assert.ok(recent.some((item) => item.connection.id === shop.id && (item.connection.folder ?? null) === (shop.folder ?? null)), JSON.stringify(recent));
+    for (const item of recent) {
+      assert.deepEqual(Object.keys(item).sort(), ["connection", "usedMs"]);
+      assert.deepEqual(Object.keys(item.connection).sort(), ["folder", "id"]);
+    }
+    // Close every tab (one left with a transaction or a running query asks) for the welcome screen.
+    await page.keyboard.press("Control+Shift+W");
+    await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 0 || document.querySelector('[role="dialog"] .modal-actions .danger'));
+    if (await page.locator(".tabbar .tab").count() > 0) await page.locator('[role="dialog"] .modal-actions .danger').click();
+    await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 0);
+    const welcome = page.locator(".welcome-panel");
+    const connections = welcome.getByRole("list", { name: "Recent connections" });
+    const row = connections.locator(`button[data-recent-connection="${shop.id}"]`).first();
+    await row.waitFor();
+    // The first list, above the recent files.
+    assert.match(await welcome.locator(".welcome-recent").first().getAttribute("class"), /welcome-recent-connections/);
+    assert.ok(await connections.locator("li").count() <= 5, "at most five recent connections");
+    // Its logo, name, detail (the id of a file database: never a path, a user or a password),
+    // the type's badge as the explorer shows it, and when.
+    assert.equal(await row.locator(".engine-icon").count(), 1);
+    assert.equal(await row.locator(".welcome-recent-name").innerText(), "Shop (SQLite)");
+    assert.equal(await row.locator(".welcome-recent-detail").innerText(), shop.host ?? shop.id);
+    assert.equal(await row.locator(".type-badge").count(), shop.kind ? 1 : 0);
+    assert.match(await row.locator(".welcome-recent-when").innerText(), /^(now|\d+ (minute|hour)s? ago)$/);
+    assert.doesNotMatch(await row.innerText(), /password|:\/\//i);
+    await shot("12a-welcome-recent-connections");
+    // A row opens a query on its connection, connected as the explorer's New query does.
+    await row.click();
+    await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 1);
+    const opened = page.locator(".tab-panel:not([hidden])");
+    await opened.locator(".status-connected").waitFor();
+    assert.match(
+      await opened.getByRole("combobox", { name: "Connection", exact: true }).evaluate((el) => el.selectedOptions[0].text),
+      /^Shop \(SQLite\)/,
+    );
+    assert.equal((await opened.locator(".cm-content").innerText()).trim(), "", "nothing is written or run");
+    await page.keyboard.press("Control+w");
+    await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 0);
+    // Used again, it is first.
+    const first = await invoke("recent_connections");
+    assert.equal(first[0].connection.id, shop.id, JSON.stringify(first));
+  }
+
   // Needs (e2e/steps.mjs): console.sql and the other recent files the welcome panel lists.
   step("tabs: close all, then close others asks once for a transaction and a running query, keeps pinned tabs, and reopen brings tabs back disconnected", { needs: ["SQL files: Ctrl+O opens one"] });
   {

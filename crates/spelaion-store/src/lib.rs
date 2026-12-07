@@ -1,7 +1,7 @@
 //! SpelaionDB local storage (ADR-011): a SQLite database in the personal directory.
 //!
 //! Query history, saved queries (snippets), the MCP audit log, and the editor's open tabs and
-//! recent files (ADR-036). The schema cache will come here with its own migration.
+//! recent files (ADR-036), and the recently used connections (SDB-603). The schema cache will come here with its own migration.
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -16,6 +16,7 @@ mod export;
 mod library;
 mod map;
 mod portable;
+mod recent_connections;
 mod shortcuts;
 mod side_panel;
 mod table_filters;
@@ -45,6 +46,7 @@ pub use portable::{
     PORTABLE_KEY_MAX, PORTABLE_VALUE_MAX, PortableReplace, is_portable_setting,
     is_this_computer_setting,
 };
+pub use recent_connections::{MAX_RECENT_CONNECTIONS, RecentConnection};
 pub use shortcuts::{SHORTCUT_COMMAND_MAX, ShortcutOverride, is_command_id};
 pub use side_panel::{
     SIDE_PANEL_DEFAULT_WIDTH, SIDE_PANEL_MAX_WIDTH, SIDE_PANEL_MIN_WIDTH, SidePanelPreferences,
@@ -329,6 +331,8 @@ const MIGRATIONS: &[&str] = &["create table audit (
     // from the connection: the session's current database on engines that switch it, the
     // connection's own on PostgreSQL. Rows written before have none.
     "alter table audit add column database text check (length(database) > 0);",
+    // The connections the user used recently, for the welcome screen (SDB-603).
+    recent_connections::MIGRATION,
 ];
 
 /// The longest name of an editor variable (SDB-383), in bytes.
@@ -1542,8 +1546,9 @@ impl Store {
         Ok(())
     }
 
-    /// A connection moved to another folder: its explorer filter, bookmarks, history setting
-    /// and the saved open tabs that use it follow its new identifier. Earlier history, saved
+    /// A connection moved to another folder: its explorer filter, bookmarks, history setting,
+    /// place among the recent connections and the saved open tabs that use it follow its new
+    /// identifier. Earlier history, saved
     /// queries and the audit keep the identifier they were recorded with. `workspace` is the
     /// repository's for a repository connection, `None` for a personal one (every workspace
     /// shares it). What an older connection left under the new identifier is replaced, so a
@@ -1563,6 +1568,7 @@ impl Store {
             "table_filter_history",
             "table_filter_defaults",
             "er_diagrams",
+            "recent_connections",
         ] {
             transaction.execute(
                 &format!(

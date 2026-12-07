@@ -1686,6 +1686,18 @@ select {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* When a recent connection was used, after its type's badge. */
+.welcome-recent-when {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* The recent files under the recent connections: one section, closer. */
+.welcome-recent + .welcome-recent {
+  margin-top: var(--space-xl);
+}
 .welcome .welcome-keys {
   margin: var(--space-xl) 0 0;
   font-size: var(--text-sm);
