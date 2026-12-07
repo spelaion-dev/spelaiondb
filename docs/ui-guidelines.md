@@ -605,9 +605,9 @@ A confirmation reads:
   and what each button does stay the dialog's, and its close button is the dialog's Escape (the
   safe choice; disabled while it runs). Export…, `ConfirmDelete` and the questions in
   `Dialogs.tsx` (password, trust, repository changes, variables, parameters, statements, risks,
-  a paused script, a choice, open transactions, SSH questions) and every other dialog but the
-  ER diagram's (moving next) are on it; only the wizards (the connection form, the tunnel
-  editor, Settings) and the command palette draw their own frame.
+  a paused script, a choice, open transactions, SSH questions) and every other dialog are on it;
+  only the wizards (the connection form, the tunnel editor, Settings) and the command palette
+  draw their own frame.
 
 ## Errors, empty and disabled states
 
