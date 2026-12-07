@@ -36,6 +36,7 @@ import { useApp, useDialogs, type Tab } from "../store";
 import { tabConnection, tabConnectionOf, tabOnConnection } from "../connectionKey";
 import { CONNECTING, DISCONNECTED, connectedWith, lostSession, statusName } from "../tabState";
 import { ConfirmDelete } from "./ConfirmDelete";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { Icon } from "./Icons";
 import { ObjectSource } from "./ObjectBar";
 import { ObjectMenu } from "./ObjectMenu";
@@ -413,71 +414,68 @@ function DiagramEditorDialog({ editor, onCancel, onDone }: { editor: Editor; onC
   };
   const title = editor.kind === "note" ? t("diagram.noteTitle") : t("diagram.groupTitle");
   return (
-    <div className="modal-backdrop">
-      <div
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            e.stopPropagation();
-            onCancel();
-          }
-        }}
-      >
-        <h2>{title}</h2>
-        <label className="field">
-          <span>{editor.kind === "note" ? t("diagram.noteText") : t("diagram.groupName")}</span>
-          {editor.kind === "note" ? (
-            <textarea
-              ref={field}
-              className="er-note-text"
-              value={value}
-              maxLength={MAX_NOTE_CHARS}
-              onChange={(e) => setValue(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) done();
-              }}
-            />
-          ) : (
-            <input
-              ref={field}
-              value={value}
-              maxLength={MAX_NAME_CHARS}
-              onChange={(e) => setValue(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") done();
-              }}
-            />
-          )}
-        </label>
-        <div className="field">
-          <span id="er-color-label">{t("diagram.color")}</span>
-          <div className="er-swatches" role="radiogroup" aria-labelledby="er-color-label">
-            {COLORS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                role="radio"
-                aria-checked={color === c}
-                className={`er-swatch er-color-${c}`}
-                onClick={() => setColor(c)}
-              >
-                {t(`diagram.colors.${c}`)}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="modal-actions">
+    <DialogFrame
+      title={title}
+      onClose={onCancel}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          onCancel();
+        }
+      }}
+      footer={
+        <DialogFooter>
           <button type="button" onClick={onCancel}>{t("diagram.cancel")}</button>
           <button type="button" className="primary" disabled={!value.trim()} onClick={done}>
             {editor.kind === "note" ? t("diagram.noteConfirm") : t("diagram.groupConfirm")}
           </button>
+        </DialogFooter>
+      }
+    >
+      <label className="field">
+        <span>{editor.kind === "note" ? t("diagram.noteText") : t("diagram.groupName")}</span>
+        {editor.kind === "note" ? (
+          <textarea
+            ref={field}
+            className="er-note-text"
+            value={value}
+            maxLength={MAX_NOTE_CHARS}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) done();
+            }}
+          />
+        ) : (
+          <input
+            ref={field}
+            value={value}
+            maxLength={MAX_NAME_CHARS}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") done();
+            }}
+          />
+        )}
+      </label>
+      <div className="field">
+        <span id="er-color-label">{t("diagram.color")}</span>
+        <div className="er-swatches" role="radiogroup" aria-labelledby="er-color-label">
+          {COLORS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              role="radio"
+              aria-checked={color === c}
+              className={`er-swatch er-color-${c}`}
+              onClick={() => setColor(c)}
+            >
+              {t(`diagram.colors.${c}`)}
+            </button>
+          ))}
         </div>
       </div>
-    </div>
+    </DialogFrame>
   );
 }
 
