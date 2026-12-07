@@ -477,8 +477,26 @@
   and its tools in `.object-tools`, then `.object-row`s (statistics and notes, the tab's state,
   the selection's index actions) and `.table-details-scroll` last. The smoke test reads both
   panels' order, border and shadow (`sdb-611-*` screenshots) and finds a details tab's object by
-  `.object-name[title="main.orders"]`. The ER diagram, notebooks and the process monitor are
-  not object panels yet.
+  `.object-name[title="main.orders"]`.
+- `ErDiagramView`, `NotebookTab` and `ProcessMonitor` are plain object panels too (SDB-615), each
+  inside its `.object-panels` root (`.er-view`, `.notebook-tab`, `.process-monitor`, whose
+  classes the smoke test and the code still use). `ObjectSource` takes `picker` (a notebook's
+  connection `<select>`, drawn in place of `.object-connection`) and leaves out `name` when the
+  connection is the object (the monitor: `.object-source-only`, its name at 600); its logo is
+  the connection's `engineMark` with `engine` as the fallback, as the explorer draws it. The ER
+  diagram's children: `.object-bar` (`.object-tools.er-toolbar`, the toolbar "Diagram"),
+  `.er-options` (the toolbar "Diagram options"), `.er-status` (hidden while empty), the problem
+  and Reconnect `.object-row`s, `.er-canvas` last. A notebook's: `.object-bar`
+  (`.object-tools.notebook-actions`, "Notebook tools"), `.object-row`s for the notice, the
+  restore notes, the file's problem and `.notebook-summary`, `.notebook-cells` last. The
+  monitor's: `.object-bar` (the `Segmented` views, `.object-tools.process-tools`, "Process
+  monitor tools", only off the dashboard), the view's `.process-toolbar`, the problem and
+  limited-visibility `.object-row`s, then what the view draws (`LockView` and `SettingsView` in
+  `ServerObservation.tsx` return their filter bar, `.process-content` and `.process-footer`;
+  `ServerDashboard` is `.dashboard`, its status and failure `.object-row`s). Notices in these
+  panels are rows, never `.banner`s. The smoke test's `assertPlainObjectPanel` checks each one's
+  border, radius, shadow, first and last child and the absence of banners, and finds the
+  monitor's connection by `.object-bar .object-connection`.
 - Dialogs are drawn by `DialogFrame.tsx` (ADR-100, point 4): `DialogFrame` (title,
   `description`, `onClose`, `closeDisabled`, `footer`, `onKeyDown`, the body as children),
   `DialogFooter` (`secondary` at the left, the actions in `.modal-actions` at the right) and
