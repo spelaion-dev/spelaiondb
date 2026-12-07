@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { commandLines, requestClose } from "./processes.mjs";
-import { webviewPage } from "./cdpPage.mjs";
+import { ROWS, RUN_TIME, webviewPage } from "./cdpPage.mjs";
 import { parseStepArguments, runSelectedSteps } from "./steps.mjs";
 
 if (process.platform === "linux") {
@@ -1116,7 +1116,7 @@ try {
   await editorDivider.dblclick();
   assert.equal(await editorDivider.getAttribute("aria-valuenow"), "42");
   await run(panel);
-  await panel.locator(".statusline", { hasText: "6 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "6 rows" }).waitFor();
   step("results: elapsed time, cancellation and toolbar Refresh (SDB-430)");
   // Its runs stay out of the history, which the history step counts.
   await setHistorySaving("Shop (SQLite)", false);
@@ -1166,7 +1166,7 @@ try {
 
     await replaceQuery(busy, "select id, name from customer order by id limit 1;");
     await run(busy);
-    await busy.locator(".statusline", { hasText: /^1 row · \d+ ms$/ }).waitFor();
+    await busy.locator(ROWS, { hasText: /^1 row$/ }).waitFor();
     assert.equal(await progress.count(), 0);
     const refresh = busy.locator(".result-tools").getByRole("button", { name: "Refresh", exact: true });
     assert.equal(await busy.getByRole("button", { name: "Refresh", exact: true }).count(), 1);
@@ -1186,7 +1186,7 @@ try {
       const active = document.querySelector(".tab-panel:not([hidden]) .result-tab-item.active");
       return active !== null && active.getAttribute("data-result") !== old;
     }, before);
-    await busy.locator(".statusline", { hasText: /^1 row · \d+ ms$/ }).waitFor();
+    await busy.locator(ROWS, { hasText: /^1 row$/ }).waitFor();
     await page.keyboard.press("Control+w");
   }
   await setHistorySaving("Shop (SQLite)", true);
@@ -1223,7 +1223,7 @@ try {
   assert.equal(await searchInput.getAttribute("aria-label"), "Buscar");
   await panel.locator('.cm-search button[name="next"]', { hasText: "siguiente" }).waitFor();
   await panel.getByRole("textbox", { name: "Editor SQL" }).waitFor();
-  await panel.locator(".statusline", { hasText: "6 filas" }).waitFor();
+  await panel.locator(ROWS, { hasText: "6 filas" }).waitFor();
   // The tab's label in Spanish; its number depends on the tabs earlier steps opened (the
   // SDB-502 step opens one to read its connection picker).
   await page.getByRole("tab", { name: /Consulta \d+/ }).waitFor();
@@ -1637,7 +1637,7 @@ try {
     "select json_object('a', json_array(1, 2)) as doc, x'48656c6c6f00ff' as raw, 'line 1' || char(10) || 'line 2' as txt;",
   );
   await run(panel);
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   const viewerToggle = panel.getByRole("button", { name: "Cell value panel" });
   const closedToggleBox = await viewerToggle.boundingBox();
   const closedGridBox = await panel.locator(".grid-scroller").boundingBox();
@@ -1723,7 +1723,7 @@ try {
   await setHistorySaving("Shop (SQLite)", false);
   panel = await newQuery("Shop (SQLite)", "select id as a, id as b, id as c, id as d, id as e, id as f, id as g, id as h, id as i, id as j, id as k, id as l from orders limit 100;");
   await run(panel);
-  await panel.locator(".statusline", { hasText: "100 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "100 rows" }).waitFor();
   const edgeGrid = panel.locator(".grid-scroller");
   const edgeBox = await edgeGrid.boundingBox();
   await page.waitForTimeout(300);
@@ -1776,7 +1776,7 @@ try {
   await setHistorySaving("Shop (SQLite)", false);
   panel = await newQuery("Shop (SQLite)", "select * from orders order by id;");
   await run(panel);
-  await panel.locator(".statusline", { hasText: "500 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "500 rows" }).waitFor();
   const queryPages = panel.getByRole("group", { name: "Query result pages" });
   await queryPages.getByText("rows 1–500").waitFor();
   await panel.getByRole("button", { name: "Select all cells", exact: true }).click();
@@ -1815,9 +1815,9 @@ try {
   const previousPageResult = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
   await queryPages.getByLabel("Rows per page").selectOption("100");
   await page.waitForFunction((el) => !el.isConnected, previousPageResult);
-  await panel.locator(".statusline", { hasText: "100 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "100 rows" }).waitFor();
   await panel.locator(".grid-scroller").evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await panel.locator(".statusline", { hasText: "200 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "200 rows" }).waitFor();
   await queryPages.getByRole("button", { name: "Next page" }).click();
   await queryPages.getByText("rows 101–200").waitFor();
   await page.waitForFunction((el) => !el.disabled, await queryPages.getByRole("button", { name: "Previous page" }).elementHandle());
@@ -1831,7 +1831,7 @@ try {
     const queryPageNumber = queryPages.getByRole("textbox", { name: "Page number" });
     await queryPageNumber.fill("9");
     await queryPageNumber.press("Enter");
-    await panel.locator(".statusline", { hasText: "900 rows" }).waitFor();
+    await panel.locator(ROWS, { hasText: "900 rows" }).waitFor();
     await queryPages.getByText("rows 801–900").waitFor();
     // Row 1,050 (Ctrl+G): loaded up to it, then selected. What go to row guarantees is that row
     // loaded and selected: shown at the grid's end, it can make the grid fetch its next page as
@@ -1841,7 +1841,7 @@ try {
     await panel.getByRole("dialog", { name: "Go to row" }).getByRole("textbox", { name: "Go to row" }).fill("1050");
     await page.keyboard.press("Enter");
     await panel.getByRole("grid").getByRole("gridcell", { name: /^Row 1,050, id \(INTEGER\): 1050$/ }).waitFor();
-    await panel.locator(".statusline", { hasText: /^(1,050|1,150) rows/ }).waitFor();
+    await panel.locator(ROWS, { hasText: /^(1,050|1,150) rows/ }).waitFor();
     await queryPages.getByRole("button", { name: "First page" }).click();
     await queryPages.getByText("rows 1–100").waitFor();
   }
@@ -1891,14 +1891,14 @@ try {
     // customer_id repeats: the server orders every row by it, then by the key.
     await clickPaged(1, false);
     await panel.locator('.grid-scroller[aria-label$="sorted by customer_id, ascending"]').waitFor();
-    await panel.locator(".statusline", { hasText: "100 rows" }).waitFor();
+    await panel.locator(ROWS, { hasText: "100 rows" }).waitFor();
     // Shift+click id twice: the second key, descending.
     await clickPaged(0, true);
     await panel.locator('.grid-scroller[aria-label$="sorted by customer_id, ascending, then by id, ascending"]').waitFor();
-    await panel.locator(".statusline", { hasText: "100 rows" }).waitFor();
+    await panel.locator(ROWS, { hasText: "100 rows" }).waitFor();
     await clickPaged(0, true);
     await panel.locator('.grid-scroller[aria-label$="sorted by customer_id, ascending, then by id, descending"]').waitFor();
-    await panel.locator(".statusline", { hasText: "100 rows" }).waitFor();
+    await panel.locator(ROWS, { hasText: "100 rows" }).waitFor();
     assert.equal(await pagedGrid().getAttribute("data-sort"), "1:asc,0:desc");
     const firstPage = await firstRows(100);
     assert.equal(firstPage.length, 100);
@@ -1908,7 +1908,7 @@ try {
     assert.ok(firstPage[0][0] > 200, `the first row is order ${firstPage[0][0]}`);
     // The sort is the pages' own order: scrolling still fetches the next page, in order.
     await pagedGrid().evaluate((el) => { el.scrollTop = el.scrollHeight; });
-    await panel.locator(".statusline", { hasText: "200 rows" }).waitFor();
+    await panel.locator(ROWS, { hasText: "200 rows" }).waitFor();
     const twoPages = await firstRows(200);
     assert.equal(twoPages.length, 200);
     inOrder(twoPages);
@@ -1924,7 +1924,7 @@ try {
     await clickPaged(3, false);
     await clickPaged(3, false);
     await panel.locator('.grid-scroller[data-sort=""]').waitFor();
-    await panel.locator(".statusline", { hasText: "100 rows" }).waitFor();
+    await panel.locator(ROWS, { hasText: "100 rows" }).waitFor();
     assert.deepEqual((await firstRows(2)).map((row) => row[0]), [1, 2]);
   }
   await page.keyboard.press("Control+w");
@@ -1933,7 +1933,7 @@ try {
   step("SQLite: an explicit LIMIT keeps the original 50,000-row result");
   panel = await newQuery("Shop (SQLite)", "select * from orders limit 50000;");
   await run(panel);
-  await panel.locator(".statusline", { hasText: "50,000 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "50,000 rows" }).waitFor();
   assert.equal(await panel.getByText("Loaded rows only", { exact: true }).count(), 0);
   await panel.locator(".grid-scroller").evaluate((el) => (el.scrollTop = 24 * 25_000));
   await page.waitForTimeout(500);
@@ -2563,15 +2563,15 @@ try {
   await openSubmenu(cellMenu.getByRole("menuitem", { name: "Filter ▸" }));
   await panel.getByRole("menuitem", { name: "id contains '1'" }).click();
   await panel.locator(".filter-chip", { hasText: "id contains '1'" }).waitFor();
-  await panel.locator(".statusline", { hasText: /^[\d,]+ of 50,000 rows/ }).waitFor();
+  await panel.locator(ROWS, { hasText: /^[\d,]+ of 50,000 rows/ }).waitFor();
   await panel.getByRole("button", { name: "Reset filters" }).click();
-  await panel.locator(".statusline", { hasText: /^50,000 rows/ }).waitFor();
+  await panel.locator(ROWS, { hasText: /^50,000 rows/ }).waitFor();
 
   // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
   step("filter: the core keeps the rows with the text, sorting and copy follow", { needs: ["sort: header clicks sort the 50,000 rows in the core and undo it"] });
   const filterBox = panel.getByRole("searchbox", { name: "Filter rows" });
   await filterBox.fill("4999");
-  await panel.locator(".statusline", { hasText: "15 of 50,000 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "15 of 50,000 rows" }).waitFor();
   assert.deepEqual(await copyFirstRows(0, 3), ["4999", "14999", "24999"]);
   // Two quick clicks: the second cycles from the first even before the core answers.
   await clickHeader(ID_X);
@@ -2580,7 +2580,7 @@ try {
   assert.deepEqual(await copyFirstRows(0, 2), ["49999", "49998"]);
   await shot("04c-grid-filtered");
   await filterBox.press("Escape");
-  await panel.locator(".statusline", { hasText: "50,000 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "50,000 rows" }).waitFor();
   await clickHeader(ID_X);
   await sortedAs("");
 
@@ -2644,7 +2644,7 @@ try {
   assert.equal(await panel.getByRole("checkbox").count(), 0, "the editor toolbar no longer has the history checkbox");
   await replaceQuery(panel, "select 'private_history_marker' as secret;");
   await run(panel);
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   await panel.locator(".editor-action-run[data-run-target]").waitFor();
   await replaceQuery(panel, "select private_error_marker from no_history_private_table;");
   await run(panel);
@@ -2667,12 +2667,12 @@ try {
   // away reach no grid, and the copy never comes (SDB-417). So wait until the run is over and
   // its own result, with another id than `before`, is the one shown with all of its row.
   const newResultShown = async (before) => {
-    await page.waitForFunction((old) => {
+    await page.waitForFunction(([old, rows]) => {
       const tab = document.querySelector(".tab-panel:not([hidden])");
       const active = tab?.querySelector(".result-tab-item.active")?.getAttribute("data-result") ?? null;
-      const status = tab?.querySelector(".statusline")?.textContent ?? "";
-      return active !== null && active !== old && /^1 row(?! \(loading\))/.test(status) && tab?.querySelector(".editor-action-cancel") === null;
-    }, before);
+      const count = tab?.querySelector(rows)?.textContent ?? "";
+      return active !== null && active !== old && /^1 row(?! \(loading\))/.test(count) && tab?.querySelector(".editor-action-cancel") === null;
+    }, [before, ROWS]);
   };
   // The first cell of the grid shown, copied with Ctrl+C. A grid replaced by a new result
   // between the click and the key copies nothing: the loops that wait for a value pass a short
@@ -2731,7 +2731,7 @@ try {
   let previousResult = await panel.getByRole("button", { name: /^the third(?! \w)/ }).elementHandle();
   await actions.locator(".editor-action-run[data-run-target]").click();
   await page.waitForFunction((button) => !button.isConnected, previousResult);
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   let selected = "";
   for (let i = 0; i < 20 && selected !== "second;"; i++) {
     selected = await firstCell(3_000);
@@ -2745,7 +2745,7 @@ try {
   previousResult = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
   await actions.locator(".editor-action-run[data-run-target]").click();
   await page.waitForFunction((button) => !button.isConnected, previousResult);
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   selected = "";
   for (let i = 0; i < 20 && selected !== "first"; i++) {
     selected = await firstCell(3_000);
@@ -2969,7 +2969,7 @@ try {
     assert.deepEqual(await asksParams.locator(".params-list .field span").allInnerTexts(), [":smoke_p"]);
     await asksParams.locator(".params-list input").fill("remembered");
     await asksParams.getByRole("button", { name: "Run", exact: true }).click();
-    await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
     await ended();
     await cellIs("142");
     // Run it again: the variable asked before is kept for the tab, and the parameter's last
@@ -3058,7 +3058,7 @@ try {
   await page.keyboard.press("2");
   await picker.waitFor({ state: "detached" });
   await resultTabs.nth(1).waitFor({ state: "detached" });
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   await firstCellIs("second;");
   assert.equal(await resultTabs.count(), 1);
   // The first and the third, ticked: the second one, between them, does not run.
@@ -3111,7 +3111,7 @@ try {
   assert.equal(await fromCursor.locator(".menu-shortcut").innerText(), "Ctrl+Alt+Enter");
   await fromCursor.click();
   await resultTabs.nth(1).waitFor({ state: "detached" });
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   await firstCellIs("third");
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
@@ -4183,7 +4183,7 @@ try {
     const partialStrip = shown.locator(".statusline .status-partial");
     await partialStrip.waitFor();
     assert.match(await partialStrip.innerText(), /^Partial: cancelled after [\d,]+ rows?$/);
-    assert.equal(await shown.locator(".statusline", { hasText: "(loading)" }).count(), 0, "a cut-short result is not loading any more");
+    assert.equal(await shown.locator(".result-tab.active .result-tab-count", { hasText: "(loading)" }).count(), 0, "a cut-short result is not loading any more");
     await shown.getByRole("grid").focus();
     await shown.getByRole("grid").getByRole("gridcell", { name: /^Row 1, i \(.*\): 1$/ }).waitFor();
     await shot("sdb-367-partial-cancelled");
@@ -4358,11 +4358,11 @@ try {
     assert.match(await duplicatePanel.locator(".cm-content").innerText(), /^CREATE TABLE customer_copy \(/);
     await page.waitForTimeout(500);
     await page.waitForFunction(() => !document.querySelector(".tab-panel:not([hidden]) .editor-action-cancel"));
-    await duplicatePanel.locator(".statusline", { hasText: /\d ms$/ }).waitFor();
+    await duplicatePanel.locator(RUN_TIME, { hasText: /\d ms/ }).waitFor();
     assert.equal(await duplicatePanel.locator(".message-error").count(), 0, "the copy ran without an error");
     await replaceQuery(duplicatePanel, "select (select count(*) from main.customer_copy) = (select count(*) from main.customer) as same;");
     await run(duplicatePanel);
-    await duplicatePanel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await duplicatePanel.locator(ROWS, { hasText: "1 row" }).waitFor();
     await duplicatePanel.getByRole("grid").focus();
     await duplicatePanel.getByRole("grid").getByRole("gridcell", { name: /^Row 1, same \(.*\): 1$/ }).waitFor();
     await replaceQuery(duplicatePanel, "drop table main.customer_copy;");
@@ -4505,7 +4505,7 @@ try {
     // random(): a second run could never copy the same numbers.
     const panel = await newQuery("Shop (SQLite)", "select abs(random()) as r union all select abs(random()) union all select abs(random())");
     await run(panel);
-    await panel.locator(".statusline", { hasText: "3 rows" }).waitFor();
+    await panel.locator(ROWS, { hasText: "3 rows" }).waitFor();
     await captureCopies(page);
     const inTab = await copyAll(page, panel);
     assert.match(inTab, /^\d+\n\d+\n\d+$/);
@@ -4596,7 +4596,7 @@ try {
     await connectionPage.keyboard.insertText("select 41 + 1 as answer");
     await ownPanel.locator(".cm-content").click();
     await connectionPage.keyboard.press("Control+Shift+Enter");
-    await ownPanel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await ownPanel.locator(ROWS, { hasText: "1 row" }).waitFor();
     await captureCopies(connectionPage);
     assert.equal(await copyAll(connectionPage, ownPanel), "42");
     await connectionPage.screenshot({ path: join(shots, "sdb-30-connection-window.png") });
@@ -4618,7 +4618,7 @@ try {
     await page.keyboard.press("Control+a");
     await page.keyboard.insertText("select 'still connected' as s");
     await run(panel);
-    await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
     assert.equal(await copyAll(page, panel), "still connected");
     await page.keyboard.press("Control+w");
   }
@@ -5028,7 +5028,7 @@ try {
   await replaceQuery(panel, "drop table refresh_probe;\nselect 1 as dropped union all select 2;");
   await run(panel);
   await page.getByRole("button", { name: "Run anyway" }).click();
-  await panel.locator(".statusline", { hasText: "2 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "2 rows" }).waitFor();
   await mainSchema.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Refresh all schemas" }).click();
   await probeNode.waitFor({ state: "detached" });
@@ -5037,7 +5037,7 @@ try {
   // Rename (ADR-026): the dialog shows the core's SQL, and it runs only from there.
   await replaceQuery(panel, "create table rename_probe (id integer, a integer);\nselect 1 as created union all select 2 union all select 3;");
   await run(panel);
-  await panel.locator(".statusline", { hasText: "3 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "3 rows" }).waitFor();
   await mainSchema.focus();
   await page.keyboard.press("F5");
   const renameProbe = page.getByRole("button", { name: "Expand or collapse rename_probe", exact: true });
@@ -5635,7 +5635,7 @@ try {
   await panel.getByRole("textbox", { name: "WHERE" }).fill("");
   await panel.getByRole("button", { name: "Apply", exact: true }).click();
   await range.filter({ hasText: "rows 1–500" }).waitFor();
-  await panel.locator(".statusline", { hasText: "500 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "500 rows" }).waitFor();
   // Hold count responses after the real command completes, so page and filter changes race
   // with an outstanding count deterministically, without slowing the database.
   await page.evaluate(() => {
@@ -5688,7 +5688,7 @@ try {
     await panel.getByRole("button", { name: "Next page" }).click();
     await range.filter({ hasText: "rows 501–1,000" }).waitFor();
     await page.waitForFunction((button) => !button.isConnected, firstPageResult);
-    await panel.locator(".statusline", { hasText: "500 rows" }).waitFor();
+    await panel.locator(ROWS, { hasText: "500 rows" }).waitFor();
     await assertStill(before, "Next page");
   }
   await page.evaluate(() => window.__sdb141.pending.shift()());
@@ -5699,7 +5699,7 @@ try {
     await panel.locator(".result-tools").getByRole("button", { name: "Refresh", exact: true }).click();
     await page.waitForFunction(([old]) => document.querySelector('.tab-panel:not([hidden]) .result-view')?.getAttribute("data-result") !== old, [shown]);
     await range.filter({ hasText: "rows 501–1,000" }).waitFor();
-    await panel.locator(".statusline", { hasText: "500 rows" }).waitFor();
+    await panel.locator(ROWS, { hasText: "500 rows" }).waitFor();
     await assertStill(before, "Refresh");
   }
   await panel.getByRole("button", { name: "Count", exact: true }).click();
@@ -5727,7 +5727,7 @@ try {
     await pageNumber.fill("7");
     await pageNumber.press("Enter");
     await range.filter({ hasText: "rows 3,001–3,500" }).waitFor();
-    await panel.locator(".statusline", { hasText: "500 rows" }).waitFor();
+    await panel.locator(ROWS, { hasText: "500 rows" }).waitFor();
     // The last page is counted first, then read: exact for the rows as they were counted.
     await pages.getByRole("button", { name: "Last page" }).click();
     await range.filter({ hasText: "rows 49,501–50,000 of 50,000" }).waitFor();
@@ -6054,7 +6054,7 @@ try {
   {
     const names = await newQuery("Shop (SQLite)", "select 'Ada' as name union all select 'ada' union all select 'Bob';");
     await run(names);
-    await names.locator(".statusline", { hasText: "3 rows" }).waitFor();
+    await names.locator(ROWS, { hasText: "3 rows" }).waitFor();
     const addFilter = async (value) => {
       const box = await settledBox(names.locator(".grid-scroller"));
       await page.mouse.click(box.x + 80, box.y + 34 + 12, { button: "right" });
@@ -6070,18 +6070,18 @@ try {
     const bar = names.getByRole("toolbar", { name: "Column filters" });
     const matchMode = bar.getByRole("group", { name: "How the conditions combine" });
     await addFilter("ada");
-    await names.locator(".statusline", { hasText: "2 of 3 rows" }).waitFor();
+    await names.locator(ROWS, { hasText: "2 of 3 rows" }).waitFor();
     // One condition: nothing to combine yet, but its text can tell upper case from lower.
     assert.equal(await matchMode.count(), 0);
     // The box is ticked once the core has filtered: a click, then the rows.
     await bar.getByLabel("Match case").click();
-    await names.locator(".statusline", { hasText: "1 of 3 rows" }).waitFor();
+    await names.locator(ROWS, { hasText: "1 of 3 rows" }).waitFor();
     assert.ok(await bar.getByLabel("Match case").isChecked());
     await addFilter("Bob");
-    await names.locator(".statusline", { hasText: "0 of 3 rows" }).waitFor();
+    await names.locator(ROWS, { hasText: "0 of 3 rows" }).waitFor();
     assert.equal(await matchMode.getByRole("button", { name: "Match all", exact: true }).getAttribute("aria-pressed"), "true");
     await matchMode.getByRole("button", { name: "Match any", exact: true }).click();
-    await names.locator(".statusline", { hasText: "2 of 3 rows" }).waitFor();
+    await names.locator(ROWS, { hasText: "2 of 3 rows" }).waitFor();
     assert.equal(await matchMode.getByRole("button", { name: "Match any", exact: true }).getAttribute("aria-pressed"), "true");
     await shot("sdb-381-match-any");
     // Refresh reads the query again and filters the new rows as they were filtered: with
@@ -6095,18 +6095,18 @@ try {
         const active = document.querySelector(".tab-panel:not([hidden]) .result-tab-item.active");
         return active !== null && active.getAttribute("data-result") !== old;
       }, [shown]);
-      await names.locator(".statusline", { hasText: "2 of 3 rows" }).waitFor();
+      await names.locator(ROWS, { hasText: "2 of 3 rows" }).waitFor();
       await page.waitForFunction(() => {
         const button = document.querySelector('.tab-panel:not([hidden]) .result-tools button[aria-label="Refresh"]');
         return button !== null && !button.disabled;
       });
       assert.equal(await matchMode.getByRole("button", { name: "Match any", exact: true }).getAttribute("aria-pressed"), "true");
       assert.ok(await bar.getByLabel("Match case").isChecked());
-      await names.locator(".statusline", { hasText: "2 of 3 rows" }).waitFor();
+      await names.locator(ROWS, { hasText: "2 of 3 rows" }).waitFor();
     }
     await bar.getByRole("button", { name: "Reset filters" }).click();
     await bar.waitFor({ state: "detached" });
-    await names.locator(".statusline", { hasText: "3 rows" }).waitFor();
+    await names.locator(ROWS, { hasText: "3 rows" }).waitFor();
     await page.keyboard.press("Control+w");
   }
 
@@ -6148,7 +6148,7 @@ try {
     await activeTabNamed("customer").waitFor();
     await range.filter({ hasText: "rows 1–1" }).waitFor();
     assert.equal(await panel.getByRole("textbox", { name: "WHERE" }).inputValue(), `id = ${customerId}`);
-    await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
     await shot("sdb-11-referenced-row");
 
     // Back the other way: the customer's orders in the references panel.
@@ -6170,7 +6170,7 @@ try {
     await ordersKey.getByRole("button", { name: "Open rows" }).click();
     await activeTabNamed("orders").waitFor();
     assert.equal(await panel.getByRole("textbox", { name: "WHERE" }).inputValue(), `customer_id = ${customerId}`);
-    await panel.locator(".statusline", { hasText: /\d+ rows?/ }).waitFor();
+    await panel.locator(ROWS, { hasText: /\d+ rows?/ }).waitFor();
     // And forward again from there, with the keyboard: Ctrl+Enter on customer_id.
     box = await gridBox();
     widths = (await panel.locator(".grid-scroller").getAttribute("data-column-widths")).split(",").map(Number);
@@ -6179,7 +6179,7 @@ try {
     await activeTabNamed("customer").waitFor();
     assert.equal(await panel.getByRole("textbox", { name: "WHERE" }).inputValue(), `id = ${customerId}`);
     // Its page loaded (closing a tab that is still running asks first).
-    await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
     // The four tabs opened here, closed one at a time (closing is asynchronous).
     for (let i = 0; i < 4; i++) {
       const open = await page.locator(".tabbar .tab").count();
@@ -6191,7 +6191,7 @@ try {
     // A query of one table follows the same keys (SDB-93): the core matched its rows to orders.
     panel = await newQuery("Shop (SQLite)", "select * from orders where id = 1;");
     await run(panel);
-    await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
     await panel.getByRole("button", { name: "References panel" }).waitFor();
     box = await gridBox();
     widths = (await panel.locator(".grid-scroller").getAttribute("data-column-widths")).split(",").map(Number);
@@ -6199,7 +6199,7 @@ try {
     await page.keyboard.press("Control+Enter");
     await activeTabNamed("customer").waitFor();
     assert.match(await panel.getByRole("textbox", { name: "WHERE" }).inputValue(), /^id = \d+$/);
-    await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
     // The customer's tab, then the query's.
     for (let i = 0; i < 2; i++) {
       const open = await page.locator(".tabbar .tab").count();
@@ -6300,7 +6300,7 @@ try {
   {
     await replaceQuery(panel, "select c.country, count(*) as orders, round(sum(o.total), 2) as revenue from orders o join customer c on c.id = o.customer_id group by c.country order by revenue desc;");
     await run(panel);
-    await panel.locator(".statusline", { hasText: "6 rows" }).waitFor();
+    await panel.locator(ROWS, { hasText: "6 rows" }).waitFor();
     await panel.getByRole("button", { name: "Show as chart" }).click();
     const chart = panel.locator(".result-chart");
     const note = chart.locator(".chart-note");
@@ -6390,7 +6390,7 @@ try {
     // A line over 50,000 orders: grouped by day in the core, 280 points at most.
     await replaceQuery(panel, "select date(created) as day, round(total, 2) as total from orders order by day;");
     await run(panel);
-    await panel.locator(".statusline", { hasText: "50,000 rows" }).waitFor();
+    await panel.locator(ROWS, { hasText: "50,000 rows" }).waitFor();
     await panel.getByRole("button", { name: "Show as chart" }).click();
     await chart.getByRole("radio", { name: "Line" }).click();
     await note.filter({ hasText: /^50,000 rows combined into \d+ values of day \(sum of each\)\.$/ }).waitFor();
@@ -6407,7 +6407,7 @@ try {
     // A paged query: only its loaded rows, said under the chart.
     await replaceQuery(panel, "select id, total from orders;");
     await run(panel);
-    await panel.locator(".statusline", { hasText: "500 rows" }).waitFor();
+    await panel.locator(ROWS, { hasText: "500 rows" }).waitFor();
     await panel.getByRole("button", { name: "Show as chart" }).click();
     await note.filter({ hasText: "Only the loaded rows: load every row to chart the whole result." }).waitFor();
     await panel.getByRole("button", { name: "Show as grid" }).click();
@@ -6442,7 +6442,7 @@ try {
     page.on("request", onRequest);
     await replaceQuery(panel, `select column1 as place, column2 as geom from (values ${values});`);
     await run(panel);
-    await panel.locator(".statusline", { hasText: "5 rows" }).waitFor();
+    await panel.locator(ROWS, { hasText: "5 rows" }).waitFor();
     const viewerToggle = panel.getByRole("button", { name: "Cell value panel" });
     if ((await viewerToggle.getAttribute("aria-pressed")) !== "true") await viewerToggle.click();
     const viewer = panel.getByRole("complementary", { name: "Cell value" });
@@ -7144,7 +7144,7 @@ try {
   await shot("05g-query-parameters");
   await page.keyboard.press("Enter");
   await paramsDialog.waitFor({ state: "detached" });
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   {
     const box = await panel.locator(".grid-scroller").boundingBox();
     const before = await page.evaluate(() => window.__copied.length);
@@ -7471,7 +7471,7 @@ try {
   await shot("06-wrong-password");
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await panel.locator(".statusline", { hasText: "1,000 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1,000 rows" }).waitFor();
   await shot("07-postgres");
 
   // Needs (e2e/steps.mjs): on the PostgreSQL tab the step before opened.
@@ -7505,11 +7505,11 @@ try {
   assert.match(await lost.innerText(), /Connection lost/);
   // The session is marked lost (its own event) as soon as the statement fails, before the run's
   // last events arrive, and Run does nothing while a run is still going (SDB-82): the run's
-  // duration shows once it has ended (the statement's error follows it with no space between).
-  await panel.locator(".statusline", { hasText: /\d ms/ }).waitFor();
+  // time shows in the results' header once it has ended (SDB-591).
+  await panel.locator(RUN_TIME, { hasText: /\d ms/ }).waitFor();
   // Its result had started (its column arrived) before the statement failed: once the run has
   // ended it is not "(loading)" any more (SDB-275).
-  assert.doesNotMatch(await panel.locator(".statusline").innerText(), /loading/);
+  assert.doesNotMatch(await panel.locator(".result-tabs").innerText(), /loading/);
   // Running again does not reconnect on its own: it says why.
   await replaceQuery(panel, "select 'after reconnect' as marker;");
   await run(panel);
@@ -7525,7 +7525,7 @@ try {
   await panel.locator(".status-connected").waitFor();
   await panel.getByText("Reconnected. Nothing was run again.", { exact: true }).waitFor();
   await run(panel);
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
 
   // Needs (e2e/steps.mjs): on the PostgreSQL tab the direct PostgreSQL step opened.
   step("transactions: auto-commit off, the TX badge, Rollback and Commit, and closing asks first", { needs: ["direct PostgreSQL: password asked in a dialog"] });
@@ -7563,7 +7563,7 @@ try {
   await panel.locator(".tx-badge", { hasText: "TX open · 1" }).waitFor();
   // The badge comes with the statement's transaction state, before the run is marked finished:
   // the run's duration shows once it is (SDB-253). The dialog lists the tab once either way.
-  await panel.locator(".statusline", { hasText: /\d ms$/ }).waitFor();
+  await panel.locator(RUN_TIME, { hasText: /\d ms/ }).waitFor();
   await page.locator(".tabbar .tab.active .close").click();
   const closeOpen = page.getByRole("dialog", { name: "Close with an open transaction?" });
   await closeOpen.getByText("the server rolls back what was not committed", { exact: false }).waitFor();
@@ -8025,7 +8025,7 @@ try {
     await page.getByRole("dialog").getByText("Password for PG session setup").waitFor();
     await page.getByLabel("Password", { exact: true }).fill("spelaion");
     await page.getByRole("button", { name: "Connect", exact: true }).click();
-    await setupPanel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await setupPanel.locator(ROWS, { hasText: "1 row" }).waitFor();
     const schemaPicker = setupPanel.getByRole("combobox", { name: "Schema", exact: true });
     await page.waitForFunction(() => document.querySelector('.tab-panel:not([hidden]) select[name="schema"]')?.value === "smoke_setup");
     assert.ok((await schemaPicker.locator("option").allTextContents()).includes("public"));
@@ -8037,7 +8037,7 @@ try {
     await page.waitForFunction(() => document.querySelector('.tab-panel:not([hidden]) select[name="schema"]')?.value === "public");
     await replaceQuery(setupPanel, "select current_schema() as in_schema;");
     await run(setupPanel);
-    await setupPanel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await setupPanel.locator(ROWS, { hasText: "1 row" }).waitFor();
     await schemaPicker.selectOption("smoke_setup");
     await page.waitForFunction(() => document.querySelector('.tab-panel:not([hidden]) select[name="schema"]')?.value === "smoke_setup");
 
@@ -8091,7 +8091,7 @@ try {
     // Nothing ran: the row is still there, and reads still run.
     await replaceQuery(readOnlyPanel, "select id from only_here;");
     await run(readOnlyPanel);
-    await readOnlyPanel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await readOnlyPanel.locator(ROWS, { hasText: "1 row" }).waitFor();
     // Its result has no row edit bar, and says why (ADR-099, point 8).
     await readOnlyPanel.locator(".result-read-only", { hasText: "Read-only: the connection is read-only" }).waitFor();
     assert.equal(await readOnlyPanel.getByRole("button", { name: "Add row" }).count(), 0);
@@ -8185,7 +8185,7 @@ try {
     // (1, 2, 3 rows): its count shows that run ended its result, and the spinner going away that
     // the core ended the run, before the next action.
     const ran = async (rows) => {
-      await gisPanel.locator(".statusline", { hasText: new RegExp(`(^|[^0-9])${rows} rows?\\b`) }).waitFor();
+      await gisPanel.locator(ROWS, { hasText: new RegExp(`(^|[^0-9])${rows} rows?\\b`) }).waitFor();
       await page.locator(".tabbar .tab.active .tab-running").waitFor({ state: "detached" });
     };
     await gisPanel.locator(".status-connected").waitFor();
@@ -8325,14 +8325,14 @@ try {
     await dialog.getByRole("button", { name: "Open table" }).click();
     await dialog.waitFor({ state: "detached" });
     await page.locator(".tabbar .tab.active", { hasText: "smoke_import" }).waitFor();
-    await page.locator(".tab-panel:not([hidden]) .statusline", { hasText: "3 rows" }).waitFor();
+    await page.locator(`.tab-panel:not([hidden]) ${ROWS}`, { hasText: "3 rows" }).waitFor();
     await page.keyboard.press("Control+w");
     await page.locator(".tabbar .tab.active", { hasText: "smoke_import" }).waitFor({ state: "detached" });
 
     // The tricky value arrived as text; then the table goes again.
     const check = await newQuery("Shop (SQLite)", `select id from smoke_import where name = '${tricky.replaceAll("'", "''")}' and amount = 3;`);
     await run(check);
-    await check.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await check.locator(ROWS, { hasText: "1 row" }).waitFor();
     await replaceQuery(check, "drop table smoke_import;");
     await run(check);
     const dropImported = page.getByRole("dialog", { name: "Run these statements?" });
@@ -8386,7 +8386,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await database.locator('option[value="information_schema"]').waitFor({ state: "attached" });
     await page.waitForFunction((el) => !el.disabled && el.value === "spelaion", await database.elementHandle());
     await run(panel);
-    await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
     assert.match(await panel.locator(".status-connected").innerText(), version);
     if (connection.startsWith("MySQL")) await shot("07b-mysql");
     await page.waitForFunction((el) => !el.disabled && el.value === "spelaion", await database.elementHandle());
@@ -8396,13 +8396,13 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     let previousResult = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
     await run(panel);
     await page.waitForFunction((el) => !el.isConnected, previousResult);
-    await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
     await page.waitForFunction((el) => !el.disabled, await database.elementHandle());
     await replaceQuery(panel, "use spelaion; select 1 where database() = 'spelaion';");
     previousResult = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
     await run(panel);
     await page.waitForFunction((el) => !el.isConnected, previousResult);
-    await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
     await page.waitForFunction((el) => !el.disabled && el.value === "spelaion", await database.elementHandle());
   }
   // Needs (e2e/steps.mjs): starts from the tab the MySQL and MariaDB step left.
@@ -8458,7 +8458,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // Two rows only if row 1 still has MariaDB's name (the grid on screen has one row).
     await replaceQuery(shown, "select n from (select 1 as n union all select 2) v where exists (select 1 from spelaion.sdb137 where id = 1 and name = 'mariadb');");
     await run(shown);
-    await shown.locator(".statusline", { hasText: "2 rows" }).waitFor();
+    await shown.locator(ROWS, { hasText: "2 rows" }).waitFor();
     await activeTab.locator(".close").click();
     await page.locator(".tabbar .tab", { hasText: readTab }).waitFor({ state: "detached" });
     await page.locator(".tabbar .tab .tab-label", { hasText: keptTab }).first().click();
@@ -8466,7 +8466,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     const mysqlCheck = await newQuery("MySQL (Docker)", "select n from (select 1 as n union all select 2) v where exists (select 1 from spelaion.sdb137 where id = 1 and name = 'mysql');");
     await run(mysqlCheck);
     await logIn("MySQL (Docker)");
-    await mysqlCheck.locator(".statusline", { hasText: "2 rows" }).waitFor();
+    await mysqlCheck.locator(ROWS, { hasText: "2 rows" }).waitFor();
     await activeTab.locator(".close").click();
     await page.locator(".tabbar .tab .tab-label", { hasText: keptTab }).first().click();
     await page.locator(".tabbar .tab.active", { hasText: keptTab }).waitFor();
@@ -8658,8 +8658,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for MySQL (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await panel.locator(".statusline", { hasText: /\d+ rows? ·/ }).waitFor();
-  const processlistTotal = Number((await panel.locator(".statusline").innerText()).match(/(\d+) rows?/)[1]);
+  await panel.locator(ROWS, { hasText: /\d+ rows?$/ }).waitFor();
+  const processlistTotal = Number((await panel.locator(ROWS).innerText()).match(/(\d+) rows?/)[1]);
   // The filter bar moves the grid down: its box is read before every right-click.
   const rightClickFirstCell = async () => {
     const box = await panel.locator(".grid-scroller").boundingBox();
@@ -8677,13 +8677,13 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await dialog.waitFor({ state: "detached" });
   };
   const shownOf = async () => {
-    const text = await panel.locator(".statusline").innerText();
+    const text = await panel.locator(ROWS).innerText();
     const m = text.match(/(\d+) of (\d+) rows?/);
     return m ? [Number(m[1]), Number(m[2])] : null;
   };
   await filterBy("<>", "Sleep");
   await panel.locator(".filter-chip", { hasText: "Command <> 'Sleep'" }).waitFor();
-  await panel.locator(".statusline", { hasText: " of " }).waitFor();
+  await panel.locator(ROWS, { hasText: " of " }).waitFor();
   const [busy, total] = await shownOf();
   assert.equal(total, processlistTotal);
   assert.ok(busy >= 1, "this query is running");
@@ -8692,7 +8692,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await panel.locator(".filter-chip").waitFor({ state: "detached" });
   await filterBy("=", "sleep");
   await panel.locator(".filter-chip", { hasText: "Command = 'sleep'" }).waitFor();
-  await panel.locator(".statusline", { hasText: " of " }).waitFor();
+  await panel.locator(ROWS, { hasText: " of " }).waitFor();
   const [sleeping] = await shownOf();
   assert.equal(sleeping + busy, processlistTotal);
   // From the cell's own menu: the filter for its value, then reset.
@@ -8702,7 +8702,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await panel.locator(".filter-chip").nth(1).waitFor();
   await panel.getByRole("button", { name: "Reset filters" }).click();
   await panel.locator(".filter-chip").first().waitFor({ state: "detached" });
-  await panel.locator(".statusline", { hasText: `${processlistTotal} row` }).waitFor();
+  await panel.locator(ROWS, { hasText: `${processlistTotal} row` }).waitFor();
 
   // On the MySQL tab the processlist step connected.
   step("MySQL query pages: block fetching while there are unsaved edits", { needs: ["SHOW FULL PROCESSLIST"] });
@@ -8712,12 +8712,12 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await panel.getByText("Statement 3: 230 rows", { exact: false }).waitFor();
   await replaceQuery(panel, "select * from smoke_pages order by id;");
   await run(panel);
-  await panel.locator(".statusline", { hasText: "230 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "230 rows" }).waitFor();
   let mysqlPages = panel.getByRole("group", { name: "Query result pages" });
   const firstMysqlResult = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
   await mysqlPages.getByLabel("Rows per page").selectOption("100");
   await page.waitForFunction((el) => !el.isConnected, firstMysqlResult);
-  await panel.locator(".statusline", { hasText: "100 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "100 rows" }).waitFor();
   await panel.getByRole("button", { name: "Add row" }).and(panel.locator(":enabled")).waitFor();
   const mysqlGrid = panel.locator(".grid-scroller");
   const mysqlBox = await mysqlGrid.boundingBox();
@@ -8727,11 +8727,11 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.ok(await mysqlPages.getByLabel("Rows per page").isDisabled());
   await mysqlGrid.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await page.waitForTimeout(300);
-  await panel.locator(".statusline", { hasText: "100 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "100 rows" }).waitFor();
   await panel.getByRole("button", { name: "Discard" }).click();
   await mysqlGrid.evaluate((el) => { el.scrollTop = 0; });
   await mysqlGrid.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await panel.locator(".statusline", { hasText: "200 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "200 rows" }).waitFor();
   await mysqlPages.getByRole("button", { name: "Count", exact: true }).click();
   await mysqlPages.getByText(/of 230/).waitFor();
 
@@ -8846,7 +8846,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await panel.locator(".cm-content").click();
   await page.keyboard.insertText("select 1 where database() = 'spelaion';");
   await run(panel);
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   // "Set as the editor's schema" switches the active tab's database back.
   await selectedDatabase.selectOption("information_schema");
   await page.waitForFunction((el) => !el.disabled && el.value === "information_schema", await selectedDatabase.elementHandle());
@@ -8856,7 +8856,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // "Generate CALL" on a procedure: its IN parameter as a placeholder, its OUT one collected.
   await replaceQuery(panel, "create procedure if not exists smoke_call(in a int, out b int) set b = a + 1;\nselect 2 as done union all select 3;");
   await run(panel);
-  await panel.locator(".statusline", { hasText: "2 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "2 rows" }).waitFor();
   if ((await mysqlSchema.getAttribute("aria-expanded")) !== "true") await mysqlSchema.click();
   await mysqlSchema.focus();
   await page.keyboard.press("F5");
@@ -8873,7 +8873,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await callParams.getByLabel(":a").fill("41");
   await shot("sdb-21-run-routine");
   await callParams.getByRole("button", { name: "Run", exact: true }).click();
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   const callGrid = panel.locator(".grid-scroller");
   const callBox = await callGrid.boundingBox();
   const copiedBeforeCall = await page.evaluate(() => window.__copied.length);
@@ -8974,7 +8974,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await panel.getByRole("textbox", { name: "ORDER BY" }).fill("id");
   await pageReloadedBy(() => panel.getByRole("button", { name: "Apply", exact: true }).click());
   await panel.locator(".table-range", { hasText: "rows 1–3" }).waitFor();
-  await panel.locator(".statusline", { hasText: "3 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "3 rows" }).waitFor();
   await panel.getByRole("button", { name: "Add row" }).and(panel.locator(":enabled")).waitFor();
   {
     let box = null;
@@ -9335,7 +9335,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   const previousEditResult = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
   await run(panel);
   await page.waitForFunction((el) => !el.isConnected, previousEditResult);
-  await panel.locator(".statusline", { hasText: "4 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "4 rows" }).waitFor();
   // A read-only query result draws no row edit bar; its line says why, in the core's words
   // (ADR-099, point 8).
   await panel.locator(".grid-footer").getByText("Read-only: a query result that is not a plain SELECT of one table", { exact: true }).waitFor();
@@ -9369,7 +9369,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // A single plain SELECT of one table with its key: an editable result.
     await replaceQuery(panel, "select id, img from smoke_blob order by id;");
     await run(panel);
-    await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
     await panel.getByRole("button", { name: "Add row" }).and(panel.locator(":enabled")).waitFor();
     const openImage = async () => {
       const box = await panel.locator(".grid-scroller").boundingBox();
@@ -9423,7 +9423,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     const beforeXml = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
     await run(panel);
     await page.waitForFunction((el) => !el.isConnected, beforeXml);
-    await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
     {
       const box = await panel.locator(".grid-scroller").boundingBox();
       await page.mouse.click(box.x + 52 + 20, box.y + 34 + 12);
@@ -9455,7 +9455,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // The setup script left no result: the status line tells when the query has run.
     await replaceQuery(panel, "select id, due, mood, status, ref_id from smoke_pick order by id;");
     await run(panel);
-    await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
     await panel.getByRole("button", { name: "Add row" }).and(panel.locator(":enabled")).waitFor();
     {
       const box = await panel.locator(".grid-scroller").boundingBox();
@@ -9559,7 +9559,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     if (hop === 1) await shot("08-ssh-fingerprint");
     await page.getByRole("button", { name: "Trust and remember" }).click();
   }
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   await panel.locator(".toolbar .type-badge.badge-prod", { hasText: "PRODUCTION" }).waitFor();
   await shot("09-bastions");
   // Production has smart commit (ADR-031): reads stay in auto-commit, the first change opens a
@@ -9833,7 +9833,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   );
   assert.equal(await panel.locator("select").first().getAttribute("title"), `${shopCopyDescription}\n\n~/shop-copy`);
   await run(panel);
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
 
   // A new SQLite database: the core creates the file and never overwrites it.
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
@@ -9885,7 +9885,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     "create table sales as select range as id, [range, range * 2] as pair, {'city': 'Madrid'} as place from range(3);\nselect * from sales order by id;",
   );
   await run(panel);
-  await panel.locator(".statusline", { hasText: "3 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "3 rows" }).waitFor();
   await shot("12a3-duckdb");
   {
     // One-color marks follow the theme (ADR-099): each is painted in marks.json's color for
@@ -9990,7 +9990,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
       "create table parts (id int primary key, name varchar(40), price decimal(8, 2));\ninsert into parts values (1, 'Bolt; M6', 0.25), (2, 'Nut', 0.10);\nselect * from parts order by id;",
     );
     await run(h2Panel);
-    await h2Panel.locator(".statusline", { hasText: "2 rows" }).waitFor({ timeout: 60_000 });
+    await h2Panel.locator(ROWS, { hasText: "2 rows" }).waitFor({ timeout: 60_000 });
     // The `;` inside the string stayed in it: the core split the script with H2's rules. The
     // grid draws its cells; the active one is read through its accessible name.
     const h2Grid = h2Panel.getByRole("grid");
@@ -10010,7 +10010,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   {
     const looks = await newQuery("analytics", "select true as yes, false as no, cast(null as varchar) as nothing;");
     await run(looks);
-    await looks.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await looks.locator(ROWS, { hasText: "1 row" }).waitFor();
     const [yesW, noW] = (await looks.locator(".grid-scroller").getAttribute("data-column-widths")).split(",").map(Number);
     const ROW_NUM = 52;
     const middle = 34 + 12;
@@ -10034,7 +10034,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   {
     const shownPanel = await newQuery("analytics", "select timestamptz '2026-11-16 20:07:16+00' as at, date '2026-11-16' as day, 1234567.89::decimal(12,2) as amount;");
     await run(shownPanel);
-    await shownPanel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await shownPanel.locator(ROWS, { hasText: "1 row" }).waitFor();
     const shownGrid = shownPanel.locator(".grid-scroller");
     const ROW_NUM = 52;
     const middle = 34 + 12;
@@ -10144,7 +10144,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     const timings = {};
     let measured = await longestFrameGap(async () => {
       await run(big);
-      await big.locator(".statusline", { hasText: "1,000,000 rows" }).waitFor({ timeout: 120_000 });
+      await big.locator(ROWS, { hasText: "1,000,000 rows" }).waitFor({ timeout: 120_000 });
     });
     timings.load = measured;
     const grid = big.locator(".grid-scroller");
@@ -10200,10 +10200,10 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
       await page.mouse.click(box.x + rowNum + idW + 20, box.y + 34 + 12, { button: "right" });
       await openSubmenu(big.locator(".result-grid-menu").getByRole("menuitem", { name: "Filter ▸" }));
       await big.getByRole("menuitem", { name: "name contains 'item 12345'" }).click();
-      await big.locator(".statusline", { hasText: "11 of 1,000,000 rows" }).waitFor({ timeout: 60_000 });
+      await big.locator(ROWS, { hasText: "11 of 1,000,000 rows" }).waitFor({ timeout: 60_000 });
     });
     await big.getByRole("button", { name: "Reset filters" }).click();
-    await big.locator(".statusline", { hasText: /^1,000,000 rows/ }).waitFor({ timeout: 60_000 });
+    await big.locator(ROWS, { hasText: /^1,000,000 rows/ }).waitFor({ timeout: 60_000 });
     // Every value of a column as an IN list: two for "lucky", too many for "id".
     const luckyX = box.x + rowNum + (await widths()).slice(0, 3).reduce((a, b) => a + b, 0) + 20;
     timings.inList = await longestFrameGap(async () => {
@@ -10231,7 +10231,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   {
     const huge = await newQuery("analytics", "select range as id from range(5000000) limit 5000000;");
     await run(huge);
-    await huge.locator(".statusline", { hasText: "5,000,000 rows" }).waitFor({ timeout: 180_000 });
+    await huge.locator(ROWS, { hasText: "5,000,000 rows" }).waitFor({ timeout: 180_000 });
     const grid = huge.locator(".grid-scroller");
     const box = await grid.boundingBox();
     const viewH = await grid.evaluate((el) => el.clientHeight);
@@ -10310,7 +10310,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // A second tab on the same file (DuckDB opens a file once per process: they share it).
   const second = await newQuery("analytics", "select count(*) as n from sales;");
   await run(second);
-  await second.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await second.locator(ROWS, { hasText: "1 row" }).waitFor();
 
   // On the second DuckDB tab the step before left open.
   step("plugin processes: Settings › Plugins shows DuckDB's process, Restart loses its sessions, and a tab reconnects by hand", { needs: ["five million rows"] });
@@ -10340,7 +10340,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await second.getByText("Reconnected. Nothing was run again.", { exact: true }).waitFor();
     await replaceQuery(second, "select * from range(3);");
     await run(second);
-    await second.locator(".statusline", { hasText: "3 rows" }).waitFor();
+    await second.locator(ROWS, { hasText: "3 rows" }).waitFor();
     // A new process serves it.
     await withSettings("plugins", async (settings) => {
       const usage = settings.locator('.plugin-row[data-plugin="spelaiondb-plugin-duckdb"] .plugin-process');
@@ -10421,7 +10421,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // Nothing was written in either database: two rows only if both still hold their names.
   await replaceQuery(panel, "select n from (values (1), (2)) v(n) where (select name from spelaion.dbo.sdb137 where id = 1) = 'spelaion' and (select name from tempdb.dbo.sdb137 where id = 1) = 'tempdb'");
   await run(panel);
-  await panel.locator(".statusline", { hasText: "2 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "2 rows" }).waitFor();
   await sqlServerDatabase.selectOption("tempdb");
   await page.waitForFunction((el) => !el.disabled && el.value === "tempdb", await sqlServerDatabase.elementHandle());
   // PRINT and low-severity RAISERROR reach the Messages tab (ADR-035).
@@ -10450,7 +10450,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await fresh.locator(".cm-content").click();
     await page.keyboard.insertText("select 'pressed while connecting' as w");
     await page.keyboard.press("Control+Enter");
-    await fresh.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await fresh.locator(ROWS, { hasText: "1 row" }).waitFor();
     // Nothing waits any more.
     assert.equal(await fresh.getByText(/^Waiting to run:/).count(), 0);
     const waited = await page.evaluate(() => { window.__runWaitObserver.disconnect(); return window.__runWaited; });
@@ -10544,7 +10544,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.getByRole("menu", { name: "Database smoke_mssql_sales" }).getByRole("menuitem", { name: "New query", exact: true }).click();
     const salesPanel = page.locator(".tab-panel:not([hidden])");
     const ran = async (rows) => {
-      await salesPanel.locator(".statusline", { hasText: new RegExp(`(^|[^0-9])${rows} rows?\\b`) }).waitFor();
+      await salesPanel.locator(ROWS, { hasText: new RegExp(`(^|[^0-9])${rows} rows?\\b`) }).waitFor();
       await page.locator(".tabbar .tab.active .tab-running").waitFor({ state: "detached" });
     };
     await salesPanel.locator(".status-connected").waitFor();
@@ -10631,7 +10631,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for MongoDB (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   await panel.locator(".grid-scroller").waitFor();
   // What the core cannot read is refused where it is, and nothing is sent.
   await replaceQuery(panel, "db.smoke.find({$where: function () { return true }})");
@@ -10661,7 +10661,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeCollection);
   const collectionPanel = page.locator(".tab-panel:not([hidden])");
   await collectionPanel.locator(".cm-content", { hasText: 'db.getSiblingDB("spelaion_smoke").getCollection("smoke").find({}).limit(200)' }).waitFor();
-  await collectionPanel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await collectionPanel.locator(ROWS, { hasText: "1 row" }).waitFor();
   await shot("12a5-mongodb");
 
   step("Oracle: the safety note says what the DBA sets, and the connection test checks the read barrier (ADR-092, SDB-477)");
@@ -10718,7 +10718,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for Redis (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   assert.equal(await panel.getByText(/^Could not load completion metadata/).count(), 0);
   // The tab's database is chosen above the editor, never with SELECT.
   await replaceQuery(panel, "SELECT 1");
@@ -10745,7 +10745,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeKey);
   const keyPanel = page.locator(".tab-panel:not([hidden])");
   await keyPanel.locator(".cm-content", { hasText: "GET spelaion:smoke" }).waitFor();
-  await keyPanel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await keyPanel.locator(ROWS, { hasText: "1 row" }).waitFor();
   await shot("12a6-redis");
 
   step("a connection with no dialect of ours says its SQL is read as standard SQL; one with its own does not (ADR-079)");
@@ -10789,7 +10789,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     "SELECT name FROM spelaion_cql_smoke.people WHERE id = 1;",
   ].join("\n"));
   await run(panel);
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   assert.equal(await panel.getByText(/^Could not load completion metadata/).count(), 0);
   // The keyspace is chosen above the editor, never with USE.
   await replaceQuery(panel, "USE system;");
@@ -10813,7 +10813,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeTable);
   const tablePanel = page.locator(".tab-panel:not([hidden])");
   await tablePanel.locator(".cm-content", { hasText: "SELECT * FROM spelaion_cql_smoke.people LIMIT 200" }).waitFor();
-  await tablePanel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await tablePanel.locator(ROWS, { hasText: "1 row" }).waitFor();
   await shot("12a7-cassandra");
   // The query ends in a word, which may open the completion list as it is typed: the next
   // dialog must not find it on top (the editor closes it when it loses focus).
@@ -10853,7 +10853,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for Firebird (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await panel.locator(".statusline", { hasText: "2 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "2 rows" }).waitFor();
   // Its one schema is `default`; the table opens on a page the core writes with OFFSET … FETCH.
   // The explorer opens a session of its own, which asks for the password again: it is not saved.
   await page.locator('.connection-row:has-text("Firebird (Docker)") .twisty').click();
@@ -10912,7 +10912,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for OrientDB (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   // Each statement is a request of its own: a transaction on its own is refused, never sent.
   await replaceQuery(panel, "BEGIN");
   await run(panel);
@@ -10938,7 +10938,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeClass);
   const classPanel = page.locator(".tab-panel:not([hidden])");
   await classPanel.locator(".cm-content", { hasText: "SELECT FROM `SmokeNode` LIMIT 200" }).waitFor();
-  await classPanel.locator(".statusline", { hasText: /\d+ rows?/ }).waitFor();
+  await classPanel.locator(ROWS, { hasText: /\d+ rows?/ }).waitFor();
   await shot("12a9-orientdb");
 
   step("Couchbase: a new connection, SQL++ split by the core, BEGIN WORK refused, a guarded update, a collection opened from the explorer (SDB-332)");
@@ -10973,7 +10973,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for Couchbase (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   // Each statement is a request of its own: a transaction is refused, never sent.
   await replaceQuery(panel, "BEGIN WORK");
   await run(panel);
@@ -11000,7 +11000,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeCollectionOpen);
   const collectionOpened = page.locator(".tab-panel:not([hidden])");
   await collectionOpened.locator(".cm-content", { hasText: "SELECT META(d).id AS `META().id`, d.* FROM `spelaion`.`_default`.`_default` AS d LIMIT 200" }).waitFor();
-  await collectionOpened.locator(".statusline", { hasText: /\d+ rows?/ }).waitFor();
+  await collectionOpened.locator(ROWS, { hasText: /\d+ rows?/ }).waitFor();
   await shot("12aa-couchbase");
 
   // testing/docker's `surrealdb` is in the `documents` profile: start it for this step
@@ -11044,7 +11044,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for SurrealDB (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   // `USE` would last one request: refused, never sent; the tab's picker moves the session.
   await replaceQuery(panel, "USE DB smoke_other");
   await run(panel);
@@ -11055,7 +11055,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.waitForFunction((el) => !el.disabled && el.value === "main/smoke_other", await surrealdbDatabase.elementHandle());
   await replaceQuery(panel, "RETURN $session.db");
   await run(panel);
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   const surrealdbGrid = panel.getByRole("grid");
   await surrealdbGrid.focus();
   await surrealdbGrid.getByRole("gridcell", { name: /^Row 1, value \(.*\): smoke_other$/ }).waitFor();
@@ -11082,7 +11082,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeSurrealTable);
   const surrealTablePanel = page.locator(".tab-panel:not([hidden])");
   await surrealTablePanel.locator(".cm-content", { hasText: "SELECT * FROM `smoke_node` LIMIT 200" }).waitFor();
-  await surrealTablePanel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await surrealTablePanel.locator(ROWS, { hasText: "1 row" }).waitFor();
   await shot("12a10-surrealdb");
 
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
@@ -11200,7 +11200,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // The core reads each statement and sends the query it made of it.
   panel = await newQuery("Firestore emulator (Docker)", 'collection("smoke")\n  .where("age", ">=", 18)\n  .orderBy("age", "desc")\n  .limit(10)');
   await run(panel);
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   // The grid draws its cells; the active one is read through its accessible name. The emulator
   // gives a document's fields in the order they were written: `_id`, then `name`, then `age`.
   const firestoreGrid = panel.getByRole("grid");
@@ -11225,7 +11225,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeFirestore);
   const firestorePanel = page.locator(".tab-panel:not([hidden])");
   await firestorePanel.locator(".cm-content", { hasText: 'collection("smoke").limit(200)' }).waitFor();
-  await firestorePanel.locator(".statusline", { hasText: "2 rows" }).waitFor();
+  await firestorePanel.locator(ROWS, { hasText: "2 rows" }).waitFor();
   await shot("12a7-firestore");
 
   step("Harper: a new connection, its SQL split by the core, a line break after the first word refused, a guarded delete, a table opened from the explorer (SDB-335)");
@@ -11274,7 +11274,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for Harper (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   // Harper would misread a line break after the first word: refused with its place, never sent.
   await replaceQuery(panel, "SELECT\n* FROM smoke.items");
   await run(panel);
@@ -11302,7 +11302,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeHarperTable);
   const harperOpened = page.locator(".tab-panel:not([hidden])");
   await harperOpened.locator(".cm-content", { hasText: "SELECT * FROM `smoke`.`items` LIMIT 200" }).waitFor();
-  await harperOpened.locator(".statusline", { hasText: /\d+ rows?/ }).waitFor();
+  await harperOpened.locator(ROWS, { hasText: /\d+ rows?/ }).waitFor();
   await shot("12ab-harper");
   await harperOp({ operation: "drop_database", database: "smoke" });
   // Collapsed, so the next steps' explorer is not crowded by Harper's tree.
@@ -11363,7 +11363,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for CouchDB (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   const couchdbGrid = panel.getByRole("grid");
   await couchdbGrid.focus();
   await couchdbGrid.getByRole("gridcell", { name: /^Row 1, _id \(.*\): alice$/ }).waitFor();
@@ -11397,13 +11397,13 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   const allDocsPanel = page.locator(".tab-panel:not([hidden])");
   await allDocsPanel.locator(".cm-content", { hasText: "POST /smoke/_find" }).waitFor();
   // Mango leaves the design document out.
-  await allDocsPanel.locator(".statusline", { hasText: "2 rows" }).waitFor();
+  await allDocsPanel.locator(ROWS, { hasText: "2 rows" }).waitFor();
   const tabsBeforeView = await page.getByRole("tab").count();
   await couchdbSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^_design\/reports\/_view\/by_age/ }).dblclick();
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeView);
   const viewPanel = page.locator(".tab-panel:not([hidden])");
   await viewPanel.locator(".cm-content", { hasText: "GET /smoke/_design/reports/_view/by_age?limit=200" }).waitFor();
-  await viewPanel.locator(".statusline", { hasText: "2 rows" }).waitFor();
+  await viewPanel.locator(ROWS, { hasText: "2 rows" }).waitFor();
   await shot("12a7-couchdb");
 
   // Needs (e2e/steps.mjs): edits Docker PG (wizard), added at the end of the SurrealDB step.
@@ -11500,7 +11500,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for MySQL (Docker) (copy)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   assert.match(await panel.locator(".status-connected").innerText(), /8\.4\./);
   await (await connectionMenu("MySQL (Docker) (copy)")).getByRole("menuitem", { name: "Edit…" }).click();
   wizard = page.locator(".modal.wizard");
@@ -11530,7 +11530,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for MariaDB (copy)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   assert.match(await panel.locator(".status-connected").innerText(), /MariaDB/);
   // Its own write: the repository copy was pinned, no review is asked.
   assert.equal(await page.getByRole("dialog", { name: "This changed since you trusted the repository" }).count(), 0);
@@ -11607,7 +11607,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for MariaDB (copy) (copy)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   assert.match(await panel.locator(".status-connected").innerText(), /MariaDB/);
   for (const name of ["MariaDB (copy) (copy)", "MariaDB (copy)"]) {
     await (await connectionMenu(name)).getByRole("menuitem", { name: "Delete…" }).click();
@@ -11636,7 +11636,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await wizard.waitFor({ state: "detached" });
   panel = await newQuery("Masked shop", "select email, name from customer order by id limit 3;");
   await run(panel);
-  await panel.locator(".statusline", { hasText: "3 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "3 rows" }).waitFor();
   const maskedBox = await panel.locator(".grid-scroller").boundingBox();
   const maskedCell = { x: maskedBox.x + 80, y: maskedBox.y + 34 + 12 };
   await page.mouse.click(maskedCell.x, maskedCell.y);
@@ -11786,10 +11786,10 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await shot("13c-connection-type-confirm");
   await askFirst.getByRole("button", { name: "Cancel" }).click();
   await askFirst.waitFor({ state: "detached" });
-  assert.equal(await panel.locator(".statusline", { hasText: "1 row" }).count(), 0);
+  assert.equal(await panel.locator(ROWS, { hasText: "1 row" }).count(), 0);
   await run(panel);
   await page.getByRole("dialog", { name: "Run these statements?" }).getByRole("button", { name: "Run", exact: true }).click();
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
 
   // Needs (e2e/steps.mjs): on Shop copy with the type the step before gave it.
   step("connection types: a paged query runs only after confirmation, and later pages need no new question", { needs: ["connection types: made in Settings, picked in the form, a tinted badge in the sidebar and the editor, asking before any run"] });
@@ -11801,11 +11801,11 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.equal(await panel.locator(".grid-scroller").count(), 0, "cancelling runs no query");
   await run(panel);
   await confirmPaged.getByRole("button", { name: "Run", exact: true }).click();
-  await panel.locator(".statusline", { hasText: "500 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "500 rows" }).waitFor();
   const confirmedPages = panel.getByRole("group", { name: "Query result pages" });
   await confirmedPages.getByText("rows 1–500").waitFor();
   await panel.locator(".grid-scroller").evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await panel.locator(".statusline", { hasText: "1,000 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1,000 rows" }).waitFor();
   await confirmedPages.getByRole("button", { name: "Next page" }).click();
   await confirmedPages.getByText("rows 501–1,000").waitFor();
   assert.equal(await confirmPaged.count(), 0, "later pages do not ask again");
@@ -12042,7 +12042,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await answerProxyPassword();
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
 
   step("an encrypted SSH key's passphrase remembered in the system keychain, then forgotten (SDB-534)");
   await withSettings("network", async (settings) => {
@@ -12206,7 +12206,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.match(remoteFile, /tunnel = "file-server"/);
   panel = await newQuery("Shop on a server", "select id, name, price from product order by id;");
   await run(panel);
-  await panel.locator(".statusline", { hasText: "3 rows" }).waitFor();
+  await panel.locator(ROWS, { hasText: "3 rows" }).waitFor();
   await shot("14c-sqlite-on-a-server");
 
   // Only with the test cluster (testing/k8s): SPELAION_TEST_K8S is its kubeconfig.
@@ -12274,7 +12274,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.getByRole("dialog").getByText("Password for PG in Kubernetes").waitFor();
     await page.getByLabel("Password", { exact: true }).fill("spelaion");
     await page.getByRole("button", { name: "Connect", exact: true }).click();
-    await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
 
     step("Kubernetes network profile: a cluster's settings shared, the resource chosen per connection");
     await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
@@ -12351,7 +12351,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.getByRole("dialog").getByText("Password for PG via cluster profile").waitFor();
     await page.getByLabel("Password", { exact: true }).fill("spelaion");
     await page.getByRole("button", { name: "Connect", exact: true }).click();
-    await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   }
 
   // Needs (e2e/steps.mjs): deletes Shop copy, which the add connection step saved.
@@ -12461,7 +12461,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     assert.ok(existsSync(join(userDir, "tunnels", "tester-127-0-0-1.toml")));
     panel = await newQuery("Shop via DBeaver", "select count(*) as products from product;");
     await run(panel);
-    await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
     await page.evaluate(() => delete window.__spelaionImportDirs);
   }
 
@@ -12998,7 +12998,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await panel.locator(".cm-content").click();
   await page.keyboard.insertText("select 'history_resumed_marker' as resumed;");
   await run(panel);
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   // The export dialog opens with the choices of the last export before the restart (SDB-66).
   {
     await panel.locator(".export-button").getByRole("button", { name: "Export…" }).click();
@@ -13030,7 +13030,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("button", { name: "Close query history" }).click();
   await setHistorySaving("Shop (SQLite)", true);
   await run(panel);
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   await page.getByRole("button", { name: "Query history", exact: true }).click();
   await history.getByRole("textbox", { name: "Search query history" }).fill("history_resumed_marker");
   await waitForHistoryCount(1);
@@ -13101,7 +13101,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await varsPanel.locator(".cm-content").click();
   await page.keyboard.insertText("select count(*) as n from product;");
   await run(varsPanel);
-  await varsPanel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await varsPanel.locator(ROWS, { hasText: "1 row" }).waitFor();
   assert.match(readFileSync(join(userDir, "user.toml"), "utf8"), /demo_db = ".*shop\.db"/);
 
   step("MCP server page: a client is set up only after its change is shown, with a backup");
@@ -13497,7 +13497,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     const shown = page.locator(".tab-panel:not([hidden])");
     await newQuery("Shop (SQLite)", "select id, name from customer order by id limit 12;");
     await run(shown);
-    await shown.locator(".statusline", { hasText: /^12 rows/ }).waitFor();
+    await shown.locator(ROWS, { hasText: /^12 rows/ }).waitFor();
     await shown.getByRole("button", { name: "Add row" }).and(shown.locator(":enabled")).waitFor();
     // The grid's place is read for each click: the filter bar moves it down.
     const at = async (row, x) => {
@@ -13508,7 +13508,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.mouse.click(...(await at(0, 0)), { button: "right" });
     await openSubmenu(shown.locator(".result-grid-menu").getByRole("menuitem", { name: "Filter ▸" }));
     await shown.getByRole("menuitem", { name: "id contains '1'" }).click();
-    await shown.locator(".statusline", { hasText: /^4 of 12 rows/ }).waitFor();
+    await shown.locator(ROWS, { hasText: /^4 of 12 rows/ }).waitFor();
     // The name of id 10, the second row shown, changed and not applied.
     await page.mouse.dblclick(...(await at(1, 110)));
     const cell = shown.locator("input.cell-editor").and(shown.getByRole("textbox", { name: "New value for name" }));
@@ -13527,14 +13527,14 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     assert.equal(await shown.locator(".result-grid-menu").getByRole("menuitem", { name: "Filter ▸" }).count(), 0);
     await page.keyboard.press("Escape");
     await shown.locator(".result-grid-menu").waitFor({ state: "detached" });
-    await shown.locator(".statusline", { hasText: /^4 of 12 rows/ }).waitFor();
+    await shown.locator(ROWS, { hasText: /^4 of 12 rows/ }).waitFor();
     await shot("12b2-filters-locked-by-pending-edit-light");
     await darkShot("12b2-filters-locked-by-pending-edit-dark");
     // Discarded, the filters can change again.
     await shown.getByRole("button", { name: "Discard", exact: true }).click();
     await shown.getByText("Updated: 1", { exact: false }).waitFor({ state: "detached" });
     await reset.click();
-    await shown.locator(".statusline", { hasText: /^12 rows/ }).waitFor();
+    await shown.locator(ROWS, { hasText: /^12 rows/ }).waitFor();
     await page.keyboard.press("Control+w");
     await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 0);
   }
@@ -13550,7 +13550,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // A row edit typed in a query's results and not applied.
     await newQuery("Shop (SQLite)", "select id, name from customer order by id limit 5;");
     await run(shown);
-    await shown.locator(".statusline", { hasText: "5 rows" }).waitFor();
+    await shown.locator(ROWS, { hasText: "5 rows" }).waitFor();
     await shown.getByRole("button", { name: "Add row" }).and(shown.locator(":enabled")).waitFor();
     const box = await shown.locator(".grid-scroller").boundingBox();
     await page.mouse.dblclick(box.x + 52 + 110 + 20, box.y + 34 + 12);
@@ -13642,7 +13642,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await chip.click();
     await chip.waitFor({ state: "detached" });
     await run(controlPanel);
-    await controlPanel.locator(".statusline", { hasText: /\d ms$/ }).waitFor();
+    await controlPanel.locator(RUN_TIME, { hasText: /\d ms/ }).waitFor();
     // The refusal shows twice (the error box and the Messages tab) until the new run replaces
     // both: wait for every copy to go, not for one locator that may still match two.
     await page.waitForFunction(() => ![...document.querySelectorAll(".tab-panel:not([hidden]) .error-box, .tab-panel:not([hidden]) .message")]
@@ -13653,7 +13653,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await replaceQuery(controlPanel, "insert into control_tx values (2);");
     await run(controlPanel);
     await controlPanel.locator(".tx-badge", { hasText: "TX open · 1" }).waitFor();
-    await controlPanel.locator(".statusline", { hasText: /\d ms$/ }).waitFor();
+    await controlPanel.locator(RUN_TIME, { hasText: /\d ms/ }).waitFor();
     await fromPalette("Disconnect all", "connections.disconnectAll");
     const asked = page.getByRole("dialog", { name: "Disconnect with an open transaction?" });
     await asked.getByText("the server rolls back what was not committed", { exact: false }).waitFor();

@@ -12,7 +12,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
-import { webviewPage } from "./cdpPage.mjs";
+import { ROWS, webviewPage } from "./cdpPage.mjs";
 import { requestClose } from "./processes.mjs";
 
 if (process.platform !== "win32") {
@@ -104,7 +104,7 @@ try {
       await panel.locator(".cm-content").click();
       await page.keyboard.insertText(request);
       await page.keyboard.press("Control+Shift+Enter");
-      await panel.locator(".statusline", {hasText:/[1-9]\d* rows?/}).waitFor();
+      await panel.locator(ROWS, {hasText:/[1-9]\d* rows?/}).waitFor();
       await panel.locator(".cm-content .sql-keyword").first().waitFor();
       if (engine === "elasticsearch") {
         await page.keyboard.press("Shift+Alt+F");

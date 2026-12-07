@@ -1,7 +1,7 @@
 // An editor tab: its own session in the core (ADR-004), editor, execution and results.
 
 import { useConnectionName } from "../folders";
-import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type ConnectionKey, connectionOfTag, connectionTag, keyOf, listedConnection, stillOnConnection, tabConnection, tabConnectionOf, tabOnConnection } from "../connectionKey";
 import { Channel } from "@tauri-apps/api/core";
@@ -49,7 +49,7 @@ import { MissingPlugin } from "./MissingPlugin";
 import { useCompletionCatalog } from "../useCompletionCatalog";
 import { mayChangeCompletionCatalog } from "../sqlCompletion";
 import { useEngineInfo } from "../engines";
-import { ended, partialText } from "../resultEnd";
+import { ended, partialText, rowCountText } from "../resultEnd";
 
 /** Engines whose sessions can change database with `USE` (a selector per tab). */
 /** No header sort: one list, so the grid sees the same value between renders. */
@@ -2529,35 +2529,31 @@ export function Results({
       <Icon name="transpose" />
     </button>
   </div>;
+  // The result tabs: in the results' header, or in a result window's object bar when there is a
+  // result to pick (ADR-100). A table's data draws none.
+  const tabsShown = objectLayout
+    ? !!objectLayout.tabs && (run.results.length > 1 || (run.results.length === 1 && (showMessages || messagesSayMore(run.messages))))
+    : true;
+  // Each fact once (SDB-591): the result tab says the rows and the results' header the time, so
+  // the status line says them only where those are not drawn (an object tab, ADR-100).
+  const statusParts: ReactNode[] = [];
+  if (!running) {
+    if (active) {
+      const filtered = !!(active.filter || active.columnFilters?.length);
+      // A result cut short says so, and why, in words (SDB-367); its words count the rows.
+      const partial = partialText(active.end, active.total ?? active.rows, t, numbers);
+      if (!tabsShown && !(partial && !filtered)) statusParts.push(rowCountText(active, t, numbers));
+      if (partial) statusParts.push(<span key="partial" className="status-partial" title={t("results.partial.hint")}>{partial}</span>);
+    }
+    const short = summaryShort(run.summary);
+    if (short) statusParts.push(translated(short, t, numbers));
+    if (objectLayout && run.elapsedMs != null) statusParts.push(t("results.duration", { duration: numbers.format(Math.round(run.elapsedMs)) }));
+  }
   const statusLine = (
     <div className="statusline">
       {!running && (
         <span>
-          {(() => {
-            if (!active) return "";
-            const filtered = !!(active.filter || active.columnFilters?.length);
-            // A result cut short says so, and why, in words (SDB-367).
-            const partial = partialText(active.end, active.total ?? active.rows, t, numbers);
-            const rows = filtered
-              ? t("results.rowsFiltered", { count: active.rows, formattedCount: numbers.format(active.rows), total: numbers.format(active.total ?? active.rows) })
-              : t("results.rows", { count: active.rows, formattedCount: numbers.format(active.rows) });
-            return (
-              <>
-                {partial && !filtered ? "" : `${rows}${ended(active) ? "" : t("results.loading")} · `}
-                {partial && (
-                  <>
-                    <span className="status-partial" title={t("results.partial.hint")}>{partial}</span>
-                    {" · "}
-                  </>
-                )}
-              </>
-            );
-          })()}
-          {(() => {
-            const short = summaryShort(run.summary);
-            return short ? `${translated(short, t, numbers)} · ` : "";
-          })()}
-          {run.elapsedMs != null ? t("results.duration", { duration: numbers.format(Math.round(run.elapsedMs)) }) : ""}
+          {statusParts.map((part, index) => <Fragment key={index}>{index > 0 && " · "}{part}</Fragment>)}
         </span>
       )}
       {error && !showMessages && <span className="status-error">{t("results.error", { message: error.split("\n")[0] })}</span>}
@@ -2572,7 +2568,7 @@ export function Results({
         if (!target?.closest('[role="dialog"]') && active && filteringResult !== active.id && editing && !editing.busy) editing.onApply();
       }
     }}>
-      {objectLayout?.tabs && (run.results.length > 1 || (run.results.length === 1 && (showMessages || messagesSayMore(run.messages)))) && createPortal(
+      {objectLayout?.tabs && tabsShown && createPortal(
         <ResultTabList
           results={run.results}
           activeResult={run.activeResult}
