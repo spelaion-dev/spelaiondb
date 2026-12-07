@@ -518,6 +518,5 @@
   body's gap through `.x .dialog-body`): padding, gap or overflow on `.modal.x` would undo the
   frame's. `onBackdropClick` closes on a press outside the dialog (OpenObjectDialog), and
   `describedBy` names a live part of the body as the description (ShortcutSettings' state,
-  TheirPlugins' add warning). Only ErDiagram's dialog is still on its own `.modal` markup
-  (SDB-616 moves it next); the wizards (AddConnection, TunnelEditor, Settings) and the command
-  palette keep their own layout.
+  TheirPlugins' add warning). Only the wizards (AddConnection, TunnelEditor, Settings) and the
+  command palette keep their own layout.
