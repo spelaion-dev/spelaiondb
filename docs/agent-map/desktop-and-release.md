@@ -21,9 +21,14 @@
   (`CommandPalette.tsx`, Ctrl+Shift+P) all read it, and `scripts/commands.test.mjs` checks the
   menus against it. The welcome screen (`components/WelcomeScreen.tsx`, ADR-100) writes its
   actions only as `<WelcomeButton command="…">` (the test reads them there) and its keys with
-  `commandShortcut`; its recent list is the core's recent files (`recentFiles` in `sqlFiles.ts`),
-  and the smoke tests find it by `.welcome-panel`, `.welcome-actions button.primary` and the
-  "Recent files" list. The user can change a command's keys (SDB-447, ADR-064): read a command's
+  `commandShortcut`; its recent lists are the core's recent connections (SDB-603:
+  `recent_connections`, joined with the explorer's list by `recentConnections.ts`, tested by
+  `scripts/recent-connections.test.mjs`; a row calls `newQueryOnConnection`, the explorer's path,
+  never a connect of its own) and the core's recent files (`recentFiles` in `sqlFiles.ts`), and
+  the smoke tests find it by `.welcome-panel`, `.welcome-actions button.primary` and the
+  "Recent connections" and "Recent files" lists. A connection is "used" when `connect` or
+  `connect_from_session` opens a session on it; agents, the CLI and connection tests do not
+  count. The user can change a command's keys (SDB-447, ADR-064): read a command's
   keys with `commandKeys` (the user's or the default), never its `shortcut` alone, and bind the
   SQL editor's keys through `editorKeyBindings` (`editorActions.ts`). The user's changes come
   from the core (`shortcutPreferences.ts`), which checks the keys; the registry judges clashes

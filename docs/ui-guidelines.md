@@ -357,13 +357,18 @@ animate data, the grid, layout changes or anything while the user types. Under
   it as the query tab's panels, holding a centered column about 520px wide. In order: the title
   in `--text-2xl`; one sentence; the welcome commands of the registry at `--control-lg`, New
   query first as the primary button with its shortcut inside it, then Add connection and Open
-  file…; the recent files (the core's list, as the file menu and the palette show it, only
-  those still on disk) as one bordered list (`--line`, `--radius-md`), rows divided by `--line`,
-  each a file icon, the name and the path in `--muted`, opening the file on a click; then one
-  muted line of shortcuts, the registry's keys for the command palette and Open object by
-  name. Every key it shows comes from the registry, so a changed shortcut shows there too.
-  With no recent files the list is not drawn. The column fits 1280×800; at smaller heights the
-  list scrolls first, then the panel.
+  file…; the recent connections (SDB-603: the core's list of the connections the user opened a
+  session on, the newest five the explorer lists now) as one bordered list (`--line`,
+  `--radius-md`), rows divided by `--line`, each the engine's logo, the name, the host (the id
+  for a file database, never a connection string or a user) in `--muted`, the type's badge as
+  ADR-029 draws it and when in `--muted` ("5 minutes ago", the date in its tooltip), opening a
+  query on the connection on a click as the explorer's New query does; then the recent files
+  (the core's list, as the file menu and the palette show it, only those still on disk) as a
+  second list of the same shape, `--space-xl` below it, each a file icon, the name and the path
+  in `--muted`, opening the file on a click; then one muted line of shortcuts, the registry's
+  keys for the command palette and Open object by name. Every key it shows comes from the
+  registry, so a changed shortcut shows there too. A list with nothing in it is not drawn. The
+  column fits 1280×800; at smaller heights the lists scroll first, then the panel.
 - **Full pages** (ADR-100, point 5; `components/FullPage.tsx`) are what the activity bar opens in
   place of the workspace: the MCP page and Tasks. A page fills the space beside the activity bar,
   without the explorer, on `--panel` with 24px of padding at the top and 32px at the sides
