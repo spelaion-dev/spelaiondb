@@ -403,6 +403,25 @@ try {
     await settled();
     await page.screenshot({ path: join(shots, `${name}.png`) });
   };
+  // The other theme for a screenshot, where Settings cannot open (over a dialog or a question):
+  // what preferences.ts applyTheme does (the attribute, then the event the result grid, a
+  // canvas, repaints on), then two frames so the shot has the new colors. Returns the function
+  // that puts the theme back.
+  const lookOf = async (theme) => {
+    const before = await page.evaluate(async (value) => {
+      const previous = document.documentElement.dataset.theme;
+      document.documentElement.dataset.theme = value;
+      window.dispatchEvent(new Event("spelaion-themechange"));
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      return previous;
+    }, theme);
+    return () => lookOf(before);
+  };
+  const darkShot = async (name) => {
+    const back = await lookOf("dark");
+    await shot(name);
+    await back();
+  };
   // An engine mark drew its file: an <img> that loaded, or a one-color mark's mask, painted
   // (ADR-099: `.engine-mark`, its file in `--mark`).
   const markDrawn = (locator) => locator.evaluate(async (mark) => {
@@ -1395,15 +1414,7 @@ try {
     await dialog.getByRole("textbox", { name: "NULL as", exact: true }).fill("NULL");
     await dialog.getByRole("checkbox", { name: "Row numbers", exact: true }).check();
     await shot("03b2-copy-special-light");
-    // The settings dialog cannot open over this one: the screenshot switches the theme directly.
-    const themeBefore = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
-    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; window.dispatchEvent(new Event("spelaion-themechange")); });
-    await shot("03b2-copy-special-dark");
-    await page.evaluate((value) => {
-      if (value === null) document.documentElement.removeAttribute("data-theme");
-      else document.documentElement.dataset.theme = value;
-      window.dispatchEvent(new Event("spelaion-themechange"));
-    }, themeBefore);
+    await darkShot("03b2-copy-special-dark");
     await dialog.getByRole("button", { name: "Copy", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
     const lines = (await copied(8)).split("\r\n");
@@ -1487,14 +1498,7 @@ try {
     assert.ok(footerBox.x + footerBox.width - (actions.x + actions.width) < footerBox.width / 8, "Cancel and Export… sit at the right");
     assert.ok((await dialog.boundingBox()).width <= 561, "a short form is 560px wide");
     await shot("sdb-583-export-dialog-light");
-    const themeBefore = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
-    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; window.dispatchEvent(new Event("spelaion-themechange")); });
-    await shot("sdb-583-export-dialog-dark");
-    await page.evaluate((value) => {
-      if (value === null) document.documentElement.removeAttribute("data-theme");
-      else document.documentElement.dataset.theme = value;
-      window.dispatchEvent(new Event("spelaion-themechange"));
-    }, themeBefore);
+    await darkShot("sdb-583-export-dialog-dark");
     await footer.getByRole("button", { name: "Cancel", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
   }
@@ -2027,11 +2031,6 @@ try {
     // put back: the headers' arrows and key numbers are drawn from the theme's colors.
     {
       const themeNow = await page.locator("html").getAttribute("data-theme");
-      const lookOf = (theme) =>
-        page.evaluate((value) => {
-          document.documentElement.dataset.theme = value;
-          window.dispatchEvent(new Event("spelaion-themechange"));
-        }, theme);
       for (const theme of ["light", "dark"]) {
         await lookOf(theme);
         await page.waitForTimeout(200);
@@ -2074,11 +2073,6 @@ try {
     assert.match(byCustomer[0][2], /^\d+(\.\d)?%$/);
     {
       const themeNow = await page.locator("html").getAttribute("data-theme");
-      const lookOf = (theme) =>
-        page.evaluate((value) => {
-          document.documentElement.dataset.theme = value;
-          window.dispatchEvent(new Event("spelaion-themechange"));
-        }, theme);
       for (const theme of ["light", "dark"]) {
         await lookOf(theme);
         await page.waitForTimeout(200);
@@ -3059,9 +3053,7 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Run all 3");
   assert.ok(await picker.getByRole("button", { name: "Run 0 statements", exact: true }).isDisabled());
   await shot("sdb-379-statement-picker-light");
-  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-  await shot("sdb-379-statement-picker-dark");
-  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+  await darkShot("sdb-379-statement-picker-dark");
   // 2 runs the second statement alone.
   await page.keyboard.press("2");
   await picker.waitFor({ state: "detached" });
@@ -3294,11 +3286,6 @@ try {
     // Settings cannot open over a question: the dark look is put on the page for the
     // screenshot alone, as the theme setting does (preferences.ts applyTheme: the attribute,
     // then the event the grid repaints on), and taken off again.
-    const lookOf = (theme) =>
-      page.evaluate((value) => {
-        document.documentElement.dataset.theme = value;
-        window.dispatchEvent(new Event("spelaion-themechange"));
-      }, theme);
     await lookOf("dark");
     await shot("sdb-139-two-paused-runs-second-dark");
     await lookOf("light");
@@ -3763,11 +3750,6 @@ try {
     // Both looks, put on the page for the screenshots alone and put back.
     {
       const themeNow = await page.locator("html").getAttribute("data-theme");
-      const lookOf = (theme) =>
-        page.evaluate((value) => {
-          document.documentElement.dataset.theme = value;
-          window.dispatchEvent(new Event("spelaion-themechange"));
-        }, theme);
       for (const theme of ["light", "dark"]) {
         await lookOf(theme);
         await hoverUntil(1, 7, "main.orders");
@@ -3846,9 +3828,7 @@ try {
       await settings.locator('textarea[name="scriptTemplate"]').blur();
       await settings.getByRole("button", { name: "Remove template" }).waitFor();
       await shot("05g-snippets-settings-light");
-      await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; window.dispatchEvent(new Event("spelaion-themechange")); });
-      await shot("05g-snippets-settings-dark");
-      await page.evaluate(() => { document.documentElement.dataset.theme = "light"; window.dispatchEvent(new Event("spelaion-themechange")); });
+      await darkShot("05g-snippets-settings-dark");
     });
     // The name and Tab expand the snippet; Tab then visits its fields in order.
     await replaceQuery(panel, "top");
@@ -4758,9 +4738,7 @@ try {
       await addColumn.getByRole("combobox", { name: "Data type", exact: true }).selectOption("__custom__");
       await addColumn.getByLabel("Custom data type").fill("INTEGER");
       await shot("05f-add-column-form");
-      const previousTheme = await page.evaluate(() => { const theme = document.documentElement.dataset.theme; document.documentElement.dataset.theme = "dark"; return theme; });
-      await shot("05f-add-column-form-dark");
-      await page.evaluate((theme) => { if (theme === undefined) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme; }, previousTheme);
+      await darkShot("05f-add-column-form-dark");
       await addColumn.getByRole("button", { name: "Open SQL" }).click();
       await panel.locator(".cm-content", { hasText: "ALTER TABLE product ADD COLUMN smoke_added INTEGER;" }).waitFor();
       await run(panel);
@@ -4787,9 +4765,7 @@ try {
       await editColumns.getByLabel("SQL that will run").filter({ hasText: "stock integer DEFAULT 5" }).waitFor();
       assert.equal(await editColumns.getByText("Changed", { exact: true }).count(), 2);
       await shot("sdb-21-edit-columns");
-      const themeBeforeEdit = await page.evaluate(() => { const theme = document.documentElement.dataset.theme; document.documentElement.dataset.theme = "dark"; return theme; });
-      await shot("sdb-21-edit-columns-dark");
-      await page.evaluate((theme) => { if (theme === undefined) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme; }, themeBeforeEdit);
+      await darkShot("sdb-21-edit-columns-dark");
       await editColumns.getByRole("button", { name: "Apply changes" }).click();
       const rebuildRisk = page.getByRole("dialog", { name: "Run these statements?" });
       await rebuildRisk.getByText(/DROP TABLE product/).first().waitFor();
@@ -4968,15 +4944,7 @@ try {
     await dialog.locator(".export-file summary").click();
     await dialog.locator('input[name="export-name-pattern"]').fill("{schema}_{table}_{date}");
     await shot("05e2-export-parquet-light");
-    // The settings dialog cannot open over this one: the screenshot switches the theme directly.
-    const themeBefore = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
-    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; window.dispatchEvent(new Event("spelaion-themechange")); });
-    await shot("05e2-export-parquet-dark");
-    await page.evaluate((value) => {
-      if (value === null) document.documentElement.removeAttribute("data-theme");
-      else document.documentElement.dataset.theme = value;
-      window.dispatchEvent(new Event("spelaion-themechange"));
-    }, themeBefore);
+    await darkShot("05e2-export-parquet-dark");
     await dialog.getByRole("button", { name: "Export\u2026" }).click();
     await dialog.locator(".export-result", { hasText: "2 files" }).waitFor();
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
@@ -5013,14 +4981,7 @@ try {
     // A workbook is a zip already: no gzip.
     assert.equal(await dialog.getByRole("checkbox", { name: "Compress with gzip" }).isDisabled(), true);
     await shot("sdb-390-export-xlsx-light");
-    const themeBefore = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
-    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; window.dispatchEvent(new Event("spelaion-themechange")); });
-    await shot("sdb-390-export-xlsx-dark");
-    await page.evaluate((value) => {
-      if (value === null) document.documentElement.removeAttribute("data-theme");
-      else document.documentElement.dataset.theme = value;
-      window.dispatchEvent(new Event("spelaion-themechange"));
-    }, themeBefore);
+    await darkShot("sdb-390-export-xlsx-dark");
     await dialog.getByRole("button", { name: "Export\u2026" }).click();
     await dialog.locator(".export-result", { hasText: "a sheet each" }).waitFor();
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
@@ -5178,9 +5139,7 @@ try {
   await newTableSql.filter({ hasText: "CREATE INDEX smoke_form_table_name_idx ON smoke_form_table (name);" }).waitFor();
   await newTableSql.filter({ hasText: "CONSTRAINT smoke_form_table_id_fkey FOREIGN KEY (id) REFERENCES customer (id)" }).waitFor();
   await shot("sdb-21-create-table");
-  const themeBeforeCreate = await page.evaluate(() => { const theme = document.documentElement.dataset.theme; document.documentElement.dataset.theme = "dark"; return theme; });
-  await shot("sdb-21-create-table-dark");
-  await page.evaluate((theme) => { if (theme === undefined) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme; }, themeBeforeCreate);
+  await darkShot("sdb-21-create-table-dark");
   await newTable.getByRole("button", { name: "Create table" }).click();
   await newTable.waitFor({ state: "detached" });
   const formTable = page.getByRole("button", { name: "Expand or collapse smoke_form_table", exact: true });
@@ -5243,9 +5202,7 @@ try {
   assert.deepEqual((await paletteLabels()).slice(0, 2), ["orders", "big_orders"]);
   assert.equal(await paletteResults.getByRole("option").first().locator(".palette-detail").innerText(), "Table · main · Shop (SQLite)");
   await shot("sdb-18-palette");
-  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-  await shot("sdb-18-palette-dark");
-  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+  await darkShot("sdb-18-palette-dark");
   // Enter lists the object's actions; Escape goes back to the search as it was.
   await page.keyboard.press("Enter");
   // The table's explorer menu, through the same functions (SDB-92), and the palette's own.
@@ -5495,9 +5452,7 @@ try {
     assert.equal(await dataHit.locator(".search-hit-column").innerText(), "email");
     assert.equal(await dataHit.locator(".search-hit-match code").innerText(), "customer42@example.com");
     await shot("sdb-26-data");
-    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-    await shot("sdb-26-data-dark");
-    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    await darkShot("sdb-26-data-dark");
     // Match case finds nothing with the value in capitals.
     await search.getByText("Options", { exact: true }).click();
     await search.getByLabel("Match case").check();
@@ -6027,9 +5982,7 @@ try {
     const dropDefault = panel.getByRole("button", { name: "Drop the table's default filter (total > 1990)" });
     assert.equal(await dropDefault.getAttribute("aria-pressed"), "true");
     await shot("sdb-381-default-filter-light");
-    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-    await shot("sdb-381-default-filter-dark");
-    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    await darkShot("sdb-381-default-filter-dark");
     // Closed and opened again: the tab opens with the default, checked again by the core, and
     // says it is the default.
     await closeOrders();
@@ -6062,9 +6015,7 @@ try {
       await first.click();
       assert.equal(await dialog.getByRole("textbox", { name: "Value" }).inputValue(), picked);
       await shot("sdb-381-top-values-light");
-      await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-      await shot("sdb-381-top-values-dark");
-      await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+      await darkShot("sdb-381-top-values-dark");
       await dialog.getByRole("button", { name: "Filter", exact: true }).click();
       await dialog.waitFor({ state: "detached" });
       await page.waitForFunction(
@@ -6809,10 +6760,9 @@ try {
       });
       return inside && reachable;
     });
-    const setThemeHere = (theme) => page.evaluate((value) => { document.documentElement.dataset.theme = value; window.dispatchEvent(new Event("spelaion-themechange")); }, theme);
-    await setThemeHere("dark");
+    await lookOf("dark");
     await shot("sdb-255-er-menu-edge-dark");
-    await setThemeHere("light");
+    await lookOf("light");
     await shot("sdb-255-er-menu-edge-light");
     await page.keyboard.press("Escape");
     await edgeMenu.waitFor({ state: "detached" });
@@ -7144,9 +7094,7 @@ try {
     const properties = compare.locator(".schema-compare-properties");
     await properties.locator("tr", { hasText: "Column price" }).filter({ hasText: "Type" }).filter({ hasText: "REAL" }).filter({ hasText: "INTEGER" }).waitFor();
     await shot("sdb-34-compare-report");
-    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-    await shot("sdb-34-compare-report-dark");
-    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    await darkShot("sdb-34-compare-report-dark");
     // The changed view: its text, line by line.
     await objects.getByRole("option", { name: /^v_items/ }).click();
     const diff = compare.locator(".schema-compare-diff");
@@ -7671,9 +7619,7 @@ try {
     // A script that sets a password cannot be opened in the editor.
     assert.equal(await newRole.getByRole("button", { name: "Open in editor" }).count(), 0);
     await shot("sdb-25-new-role");
-    const themeBeforeRole = await page.evaluate(() => { const theme = document.documentElement.dataset.theme; document.documentElement.dataset.theme = "dark"; return theme; });
-    await shot("sdb-25-new-role-dark");
-    await page.evaluate((theme) => { if (theme === undefined) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme; }, themeBeforeRole);
+    await darkShot("sdb-25-new-role-dark");
     await newRole.getByRole("button", { name: "Create", exact: true }).click();
     await newRole.waitFor({ state: "detached" });
     if ((await rolesFolder.getAttribute("aria-expanded")) !== "true") await rolesFolder.click();
@@ -7689,9 +7635,7 @@ try {
         `the account menu is inside the window: ${JSON.stringify({ accountMenu, view })}`,
       );
       await shot("sdb-246-account-menu");
-      const themeBeforeMenu = await page.evaluate(() => { const theme = document.documentElement.dataset.theme; document.documentElement.dataset.theme = "dark"; return theme; });
-      await shot("sdb-246-account-menu-dark");
-      await page.evaluate((theme) => { if (theme === undefined) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme; }, themeBeforeMenu);
+      await darkShot("sdb-246-account-menu-dark");
     }
     await page.getByRole("menuitem", { name: "Lock or unlock…" }).click();
     const lockRole = page.getByRole("dialog", { name: "Lock or unlock smoke_account" });
@@ -7707,9 +7651,7 @@ try {
     await passwordRole.getByLabel("Repeat the password", { exact: true }).fill("Smoke-new-2");
     await passwordRole.getByLabel("SQL that will run").filter({ hasText: "ALTER ROLE smoke_account WITH PASSWORD '***';" }).waitFor();
     await shot("sdb-25-password");
-    const themeBeforePassword = await page.evaluate(() => { const theme = document.documentElement.dataset.theme; document.documentElement.dataset.theme = "dark"; return theme; });
-    await shot("sdb-25-password-dark");
-    await page.evaluate((theme) => { if (theme === undefined) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme; }, themeBeforePassword);
+    await darkShot("sdb-25-password-dark");
     await passwordRole.getByRole("button", { name: "Change password", exact: true }).click();
     await passwordRole.waitFor({ state: "detached" });
     // Privileges: what it has, read by the core; a grant written by the core from the form, and a
@@ -7727,9 +7669,7 @@ try {
     const revokeConnect = privileges.getByRole("button", { name: "Revoke CONNECT on spelaion…" });
     await revokeConnect.waitFor();
     await shot("sdb-25-privileges");
-    const themeBeforePrivileges = await page.evaluate(() => { const theme = document.documentElement.dataset.theme; document.documentElement.dataset.theme = "dark"; return theme; });
-    await shot("sdb-25-privileges-dark");
-    await page.evaluate((theme) => { if (theme === undefined) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme; }, themeBeforePrivileges);
+    await darkShot("sdb-25-privileges-dark");
     await revokeConnect.click();
     await privileges.getByLabel("SQL that will run").filter({ hasText: "REVOKE CONNECT ON DATABASE spelaion FROM smoke_account;" }).waitFor();
     await privileges.getByRole("button", { name: "Revoke", exact: true }).click();
@@ -7746,9 +7686,7 @@ try {
     const revokeDefault = privileges.getByRole("button", { name: "Revoke SELECT on schema public, created by spelaion…" });
     await revokeDefault.waitFor();
     await shot("sdb-229-default-privileges");
-    const themeBeforeDefaults = await page.evaluate(() => { const theme = document.documentElement.dataset.theme; document.documentElement.dataset.theme = "dark"; return theme; });
-    await shot("sdb-229-default-privileges-dark");
-    await page.evaluate((theme) => { if (theme === undefined) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme; }, themeBeforeDefaults);
+    await darkShot("sdb-229-default-privileges-dark");
     await revokeDefault.click();
     await privileges.getByLabel("SQL that will run").filter({ hasText: "ALTER DEFAULT PRIVILEGES FOR ROLE spelaion IN SCHEMA public REVOKE SELECT ON TABLES FROM smoke_account;" }).waitFor();
     await privileges.getByRole("button", { name: "Revoke", exact: true }).click();
@@ -7763,9 +7701,7 @@ try {
     await privileges.getByRole("group", { name: "Privileges" }).getByLabel("UPDATE", { exact: true }).check();
     await privileges.getByLabel("SQL that will run").filter({ hasText: "GRANT SELECT (id, \"Total\"), UPDATE (id, \"Total\") ON TABLE public.orders TO smoke_account;" }).waitFor();
     await shot("sdb-229-column-privileges");
-    const themeBeforeColumns = await page.evaluate(() => { const theme = document.documentElement.dataset.theme; document.documentElement.dataset.theme = "dark"; return theme; });
-    await shot("sdb-229-column-privileges-dark");
-    await page.evaluate((theme) => { if (theme === undefined) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme; }, themeBeforeColumns);
+    await darkShot("sdb-229-column-privileges-dark");
     await privileges.getByRole("button", { name: "Close", exact: true }).click();
     await privileges.waitFor({ state: "detached" });
     // Delete on the row asks to drop it; Cancel has the focus.
@@ -7883,8 +7819,6 @@ try {
     mkdirSync(backups, { recursive: true });
     // Real client tools only when the machine has them (SPELAION_SMOKE_DB_TOOLS: their folder).
     const realTools = process.env.SPELAION_SMOKE_DB_TOOLS ?? null;
-    // The settings dialog cannot open over this one: the screenshots switch the theme directly.
-    const setThemeKeepingDialog = (theme) => page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
 
     await (await connectionMenu("Postgres (Docker)")).getByRole("menuitem", { name: "Back up…" }).click();
     const backupDialog = page.getByRole("dialog", { name: "Back up Postgres (Docker)" });
@@ -7901,9 +7835,9 @@ try {
     assert.ok(await backupDialog.getByRole("combobox", { name: /^Compression/ }).isDisabled());
     await format.selectOption("custom");
     await shot("sdb-20-backup-missing-tools-light");
-    await setThemeKeepingDialog("dark");
+    await lookOf("dark");
     await shot("sdb-20-backup-missing-tools-dark");
-    await setThemeKeepingDialog("light");
+    await lookOf("light");
     if (realTools) {
       await backupDialog.getByLabel("Folder of the client tools", { exact: true }).fill(realTools);
       await backupDialog.locator(".backup-path").waitFor();
@@ -7913,9 +7847,9 @@ try {
       assert.ok(log.includes("--dbname="), "the command line is shown");
       assert.ok(!log.includes("spelaion@") && !/password=spelaion/i.test(log), "no password in the log");
       await shot("sdb-20-backup-log-light");
-      await setThemeKeepingDialog("dark");
+      await lookOf("dark");
       await shot("sdb-20-backup-log-dark");
-      await setThemeKeepingDialog("light");
+      await lookOf("light");
     }
     await backupDialog.getByRole("button", { name: "Close", exact: true }).click();
     await backupDialog.waitFor({ state: "detached" });
@@ -7934,9 +7868,9 @@ try {
     await restoreDialog.getByText(/Could not prepare the restore: psql was not found/).waitFor();
     await restoreDialog.getByRole("list", { name: "Client tools" }).getByText(/psql was not found/).waitFor();
     await shot("sdb-20-restore-missing-tools-light");
-    await setThemeKeepingDialog("dark");
+    await lookOf("dark");
     await shot("sdb-20-restore-missing-tools-dark");
-    await setThemeKeepingDialog("light");
+    await lookOf("light");
     if (realTools) {
       await restoreDialog.getByLabel("Folder of the client tools", { exact: true }).fill(realTools);
       await restoreDialog.getByText("psql (PostgreSQL)", { exact: false }).waitFor();
@@ -7947,9 +7881,9 @@ try {
       await confirm.getByText("psql runs the file's backslash commands", { exact: false }).waitFor();
       await page.waitForFunction(() => document.activeElement?.textContent === "Cancel");
       await shot("sdb-20-restore-confirm-light");
-      await setThemeKeepingDialog("dark");
+      await lookOf("dark");
       await shot("sdb-20-restore-confirm-dark");
-      await setThemeKeepingDialog("light");
+      await lookOf("light");
       await confirm.getByRole("button", { name: "Restore", exact: true }).click();
       await restoreDialog.getByText(/^Restored in /).waitFor({ timeout: 120_000 });
       await shot("sdb-20-restore-log");
@@ -7960,7 +7894,6 @@ try {
 
   step("SQLite copy with VACUUM INTO, and an .sql file run with its confirmation and progress (ADR-049)");
   {
-    const setThemeKeepingDialog = (theme) => page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
     const copies = join(userDir, "sqlite-copies");
     mkdirSync(copies, { recursive: true });
     await (await connectionMenu("Shop (SQLite)")).getByRole("menuitem", { name: "Back up…" }).click();
@@ -7999,15 +7932,15 @@ try {
     await confirmRun.getByRole("list", { name: "Statements the editor would ask about" }).getByText("DROP", { exact: false }).waitFor();
     await page.waitForFunction(() => document.activeElement?.textContent === "Cancel");
     await shot("sdb-20-run-file-confirm-light");
-    await setThemeKeepingDialog("dark");
+    await lookOf("dark");
     await shot("sdb-20-run-file-confirm-dark");
-    await setThemeKeepingDialog("light");
+    await lookOf("light");
     await confirmRun.getByRole("button", { name: "Run file", exact: true }).click();
     await runDialog.getByText(/^Ran 202 statements in /).waitFor({ timeout: 60_000 });
     await shot("sdb-20-run-file-done-light");
-    await setThemeKeepingDialog("dark");
+    await lookOf("dark");
     await shot("sdb-20-run-file-done-dark");
-    await setThemeKeepingDialog("light");
+    await lookOf("light");
     await runDialog.getByRole("button", { name: "Close", exact: true }).click();
     await runDialog.waitFor({ state: "detached" });
   }
@@ -8520,9 +8453,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.waitForTimeout(300);
     assert.equal(await shown.locator("input.cell-editor").count(), 0, "a cell of the old rows cannot be edited");
     await shot("12a3-connection-changed-read-only-light");
-    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-    await shot("12a3-connection-changed-read-only-dark");
-    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    await darkShot("12a3-connection-changed-read-only-dark");
     // Nothing was written on either server.
     // Two rows only if row 1 still has MariaDB's name (the grid on screen has one row).
     await replaceQuery(shown, "select n from (select 1 as n union all select 2) v where exists (select 1 from spelaion.sdb137 where id = 1 and name = 'mariadb');");
@@ -9024,9 +8955,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.equal(await panel.locator(".result-read-only").count(), 0, "an editable table data tab says nothing read-only");
   await shot("sdb-580-table-data-editable-light");
   {
-    const themeBefore = await page.evaluate(() => { const theme = document.documentElement.dataset.theme; document.documentElement.dataset.theme = "dark"; return theme; });
-    await shot("sdb-580-table-data-editable-dark");
-    await page.evaluate((theme) => { if (theme === undefined) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme; }, themeBefore);
+    await darkShot("sdb-580-table-data-editable-dark");
   }
   // What loads a table's page again (Apply, saving the edits) replaces its grid: the one
   // shown goes away and another is mounted when the new page arrives. A click or a key sent
@@ -9415,9 +9344,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.equal(await panel.getByRole("button", { name: "Save changes" }).count(), 0);
   await shot("sdb-580-query-read-only-light");
   {
-    const themeBefore = await page.evaluate(() => { const theme = document.documentElement.dataset.theme; document.documentElement.dataset.theme = "dark"; return theme; });
-    await shot("sdb-580-query-read-only-dark");
-    await page.evaluate((theme) => { if (theme === undefined) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme; }, themeBefore);
+    await darkShot("sdb-580-query-read-only-dark");
   }
   // A join is not paged (ADR-054: its pages could not be fetched exactly): it ran as written,
   // every row at once, with no page controls.
@@ -9738,13 +9665,11 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await shot("12a-add-connection-catalog");
   {
     // The analytical engines, where most new marks are, in both themes.
-    const themeBefore = await page.evaluate(() => document.documentElement.dataset.theme);
     await wizard.getByRole("heading", { name: "Analytical" }).evaluate((heading) => heading.scrollIntoView({ block: "start" }));
-    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-    await shot("sdb-363-engine-marks-dark");
-    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    await darkShot("sdb-363-engine-marks-dark");
+    const back = await lookOf("light");
     await shot("sdb-363-engine-marks-light");
-    await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, themeBefore);
+    await back();
   }
   // A named kind keeps the picker mark after saving, and a folder keeps its folder icon.
   {
@@ -9972,17 +9897,11 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     assert.ok(await markDrawn(page.locator('.connection-row:has-text("Postgres (Docker)") img.engine-icon')));
     const themeBefore = await page.evaluate(() => document.documentElement.dataset.theme);
     for (const theme of ["dark", "light"]) {
-      await page.evaluate((value) => {
-        document.documentElement.dataset.theme = value;
-        window.dispatchEvent(new Event("spelaion-themechange"));
-      }, theme);
+      await lookOf(theme);
       assert.equal(await duckRow.locator(".engine-mark").evaluate((mark) => getComputedStyle(mark).backgroundColor), rgb(tints.duckdb[theme]));
       await shot(`sdb-578-explorer-marks-${theme}`);
     }
-    await page.evaluate((theme) => {
-      document.documentElement.dataset.theme = theme;
-      window.dispatchEvent(new Event("spelaion-themechange"));
-    }, themeBefore);
+    await lookOf(themeBefore);
   }
   // Needs (e2e/steps.mjs): into the DuckDB connection analytics.
   step("copy to another connection: Shop's orders into the DuckDB file, columns mapped, the statements shown, the rows copied (ADR-069)", { needs: ["DuckDB: a new database file, nested types as DuckDB writes them, two tabs on one file"] });
@@ -10497,9 +10416,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     assert.equal(await panel.locator("input.cell-editor").count(), 0, "typing cannot edit a read-only result");
   }
   await shot("12a4-database-changed-read-only-light");
-  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-  await shot("12a4-database-changed-read-only-dark");
-  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+  await darkShot("12a4-database-changed-read-only-dark");
   // Nothing was written in either database: two rows only if both still hold their names.
   await replaceQuery(panel, "select n from (values (1), (2)) v(n) where (select name from spelaion.dbo.sdb137 where id = 1) = 'spelaion' and (select name from tempdb.dbo.sdb137 where id = 1) = 'tempdb'");
   await run(panel);
@@ -11738,9 +11655,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   }
   await page.mouse.click(maskedCell.x, maskedCell.y);
   await shot("sdb-27-masked-grid-light");
-  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; window.dispatchEvent(new Event("spelaion-themechange")); });
-  await shot("sdb-27-masked-grid-dark");
-  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; window.dispatchEvent(new Event("spelaion-themechange")); });
+  await darkShot("sdb-27-masked-grid-dark");
   // The header cannot sort a masked column.
   await page.mouse.click(maskedCell.x, maskedBox.y + 12, { button: "right" });
   assert.ok(await panel.getByRole("menuitem", { name: "Sort ascending" }).isDisabled());
@@ -11752,9 +11667,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await revealed.waitFor();
   assert.equal(await revealed.getByTestId("revealed-value").innerText(), "customer1@example.com");
   await shot("sdb-27-reveal-light");
-  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; window.dispatchEvent(new Event("spelaion-themechange")); });
-  await shot("sdb-27-reveal-dark");
-  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; window.dispatchEvent(new Event("spelaion-themechange")); });
+  await darkShot("sdb-27-reveal-dark");
   await page.keyboard.press("Escape");
   await revealed.waitFor({ state: "detached" });
   // Revealing changed nothing else: a new copy is still the mask.
@@ -12212,10 +12125,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await aws.getByLabel("AWS profile").fill("prod");
     await shot("15c-ssm-profile");
     {
-      const theme = await page.evaluate(() => document.documentElement.dataset.theme);
-      await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-      await shot("15c-ssm-profile-dark");
-      await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+      await darkShot("15c-ssm-profile-dark");
     }
     await aws.getByRole("button", { name: "Save", exact: true }).click();
     await aws.waitFor({ state: "detached" });
@@ -12396,10 +12306,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await shot("14d-kubernetes-profile");
     {
       // The same form in the dark theme, without closing it.
-      const theme = await page.evaluate(() => document.documentElement.dataset.theme);
-      await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-      await shot("14d-kubernetes-profile-dark");
-      await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+      await darkShot("14d-kubernetes-profile-dark");
     }
     await profileEditor.getByRole("button", { name: "Save", exact: true }).click();
     await profileEditor.waitFor({ state: "detached" });
@@ -12414,10 +12321,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await shot("14e-kubernetes-tab-with-profile");
     {
       // The same form in the dark theme, without closing it.
-      const theme = await page.evaluate(() => document.documentElement.dataset.theme);
-      await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-      await shot("14e-kubernetes-tab-with-profile-dark");
-      await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+      await darkShot("14e-kubernetes-tab-with-profile-dark");
     }
     // Only SSH profiles are offered in the SSH tab.
     await wizard.getByRole("tab", { name: "SSH" }).click();
@@ -13624,9 +13528,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await shown.locator(".result-grid-menu").waitFor({ state: "detached" });
     await shown.locator(".statusline", { hasText: /^4 of 12 rows/ }).waitFor();
     await shot("12b2-filters-locked-by-pending-edit-light");
-    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-    await shot("12b2-filters-locked-by-pending-edit-dark");
-    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    await darkShot("12b2-filters-locked-by-pending-edit-dark");
     // Discarded, the filters can change again.
     await shown.getByRole("button", { name: "Discard", exact: true }).click();
     await shown.getByText("Updated: 1", { exact: false }).waitFor({ state: "detached" });
@@ -13640,12 +13542,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   {
     const shown = page.locator(".tab-panel:not([hidden])");
     const activeTab = page.locator(".tabbar .tab.active");
-    const setThemeKeepingDialog = (theme) => page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
     const shotBoth = async (name) => {
       await shot(`${name}-light`);
-      await setThemeKeepingDialog("dark");
-      await shot(`${name}-dark`);
-      await setThemeKeepingDialog("light");
+      await darkShot(`${name}-dark`);
     };
     // A row edit typed in a query's results and not applied.
     await newQuery("Shop (SQLite)", "select id, name from customer order by id limit 5;");
