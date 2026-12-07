@@ -8,7 +8,6 @@
     "singlestore": "singlestore.svg",
     "greptimedb": "greptimedb.svg",
     "sqlserver": "microsoftsqlserver.svg",
-    "oracle": "oracle.svg",
     "firebird": "firebird-original.svg",
     "libsql": "turso.svg",
     "cockroachdb": "cockroachlabs.svg",
@@ -48,7 +47,6 @@
     "tidb": { "brand": "#dc150b", "light": "#dc150b", "dark": "#e55048" },
     "singlestore": { "brand": "#aa00ff", "light": "#aa00ff", "dark": "#c44dff" },
     "greptimedb": { "brand": "#8322ff", "light": "#8322ff", "dark": "#a864ff" },
-    "oracle": { "brand": "#ea1b22", "light": "#ea1b22", "dark": "#ee494e" },
     "libsql": { "brand": "#4ff8d2", "light": "#2b8874", "dark": "#4ff8d2" },
     "cockroachdb": { "brand": "#6933ff", "light": "#6933ff", "dark": "#9670ff" },
     "yugabytedb": { "brand": "#ff5f3b", "light": "#cc4c2f", "dark": "#ff5f3b" },
@@ -95,6 +93,7 @@
     "hsqldb": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" },
     "firestore": { "shows": "database", "why": "no Firestore mark in Simple Icons 16.36.0 or Devicon 2.18.0; Firebase's is another product's" },
     "orientdb": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" },
-    "harper": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" }
+    "harper": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" },
+    "oracle": { "shows": "database", "why": "Devicon 2.18.0's mark is a wordmark about 2px tall at 18px, and Simple Icons 16.36.0 has none (ADR-105)" }
   }
 }

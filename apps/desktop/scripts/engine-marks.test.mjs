@@ -4,7 +4,7 @@
 // `Engine::as_str`, so an engine added there fails here until `assets/engines/marks.json`
 // gives it a mark (a licensed file, listed in that folder's README) or says why it has none.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 
@@ -48,9 +48,19 @@ test("an engine has a mark or a reason, never both, and the list without one sta
     assert.ok(["base", "folder", "database"].includes(entry.shows), `${id}: ${entry.shows}`);
     assert.ok(entry.why.length > 10, `${id} says why it has no mark`);
   }
-  // 16 with Firestore (SDB-336), OrientDB (SDB-346) and Harper (SDB-335): neither package has
-  // their marks, and Firebase's is another product's.
-  assert.ok(Object.keys(table.without).length <= 16, "most engines have a mark: look for one before adding to the list");
+  // 17 with Firestore (SDB-336), OrientDB (SDB-346) and Harper (SDB-335): neither package has
+  // their marks, and Firebase's is another product's; and Oracle (ADR-105), whose only mark
+  // cannot be read at the explorer's size.
+  assert.ok(Object.keys(table.without).length <= 17, "most engines have a mark: look for one before adding to the list");
+});
+
+test("Oracle shows the database icon, as an engine without a mark does (ADR-105)", () => {
+  assert.ok(!("oracle" in table.marks), "Oracle's wordmark is about 2px tall at 18px");
+  assert.ok(!("oracle" in table.tints));
+  assert.ok(!table.colored.includes("oracle"));
+  assert.equal(table.without.oracle?.shows, "database");
+  // MySQL keeps its dolphin: thin at 18px, but recognisable.
+  assert.equal(table.marks.mysql, "mysql-original.svg");
 });
 
 test("a mark is multicolored or one color with its tints, never both (ADR-099)", () => {
@@ -83,4 +93,13 @@ test("every mark is a file of the folder, credited in its README, with nothing t
     // Shown as <img> or a CSS mask, where scripts never run; still, a mark holds only shapes.
     assert.doesNotMatch(svg, /<script|\bon[a-z]+\s*=|javascript:|<foreignObject|xlink:href\s*=\s*"(?!#)|href\s*=\s*"(?!#)/i, file);
   }
+});
+
+test("every file of the folder is a mark some engine shows, and only those are credited", () => {
+  // A file no engine shows would still ship in the bundle and need its credit: it leaves.
+  const shown = new Set(Object.values(table.marks));
+  const unused = readdirSync(assets).filter((file) => file.endsWith(".svg") && !shown.has(file));
+  assert.deepEqual(unused, []);
+  const credited = [...readme.matchAll(/^\| `([^`]+\.svg)` \|/gm)].map((m) => m[1]).filter((file) => !shown.has(file));
+  assert.deepEqual(credited, [], "a README row for a file no engine shows");
 });
