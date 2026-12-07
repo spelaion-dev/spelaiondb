@@ -189,12 +189,12 @@ export function ServerDashboard({ session, engine }: { session: string | null; e
   const waitingHint = ["postgres", "mysql", "mariadb", "sqlserver"].includes(engine) ? t(`serverDashboard.waitingHint.${engine}`) : undefined;
 
   return <div className="dashboard" aria-busy={!latest}>
-    <div className="process-toolbar dashboard-toolbar">
-      <span className="muted small" role="status">{status}</span>
-      <span className="muted small">{t("serverDashboard.memoryOnly")}</span>
+    <div className="object-row dashboard-toolbar">
+      <span role="status">{status}</span>
+      <span>{t("serverDashboard.memoryOnly")}</span>
     </div>
-    {failure && <div className="banner banner-warn" role="alert">
-      {t("serverDashboard.failed", { detail: failure })}
+    {failure && <div className="object-row">
+      <span className="error" role="alert">{t("serverDashboard.failed", { detail: failure })}</span>
       <button onClick={() => { setState(null); setAttempt((n) => n + 1); }}>{t("serverDashboard.tryAgain")}</button>
     </div>}
     {!latest && !failure && <div className="empty">{t("serverDashboard.firstSample")}</div>}

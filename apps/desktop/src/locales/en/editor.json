@@ -1783,6 +1783,7 @@
   },
   "notebook": {
     "label": "SQL notebook",
+    "tools": "Notebook tools",
     "files": "SQL notebooks",
     "defaultName": "notebook",
     "openFailed": "Could not open {{name}} as a notebook",

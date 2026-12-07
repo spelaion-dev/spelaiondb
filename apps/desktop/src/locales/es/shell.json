@@ -43,6 +43,7 @@
   "connections": "Conexiones",
   "processMonitor": {
     "title": "Procesos",
+    "tools": "Herramientas del monitor de procesos",
     "choose": "Selecciona una conexión para ver la actividad de su servidor.",
     "noConnections": "Añade una conexión para consultar sus procesos.",
     "unsupported": "El monitor de procesos está disponible para MySQL, MariaDB, PostgreSQL y SQL Server.",
@@ -888,6 +889,7 @@
     "menuTables_one": "Diagrama ER de {{formattedCount}} tabla",
     "menuTables_other": "Diagrama ER de {{formattedCount}} tablas",
     "toolbar": "Diagrama",
+    "options": "Opciones del diagrama",
     "columns": "Columnas que se muestran",
     "show": {
       "all": "Todas las columnas",

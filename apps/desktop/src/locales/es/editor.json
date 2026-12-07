@@ -1783,6 +1783,7 @@
   },
   "notebook": {
     "label": "Cuaderno SQL",
+    "tools": "Herramientas del cuaderno",
     "files": "Cuadernos SQL",
     "defaultName": "cuaderno",
     "openFailed": "No se pudo abrir {{name}} como cuaderno",

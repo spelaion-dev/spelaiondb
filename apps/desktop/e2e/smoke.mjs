@@ -587,6 +587,41 @@ try {
       }, [value, expected]);
     });
   }
+  // A plain object panel (ADR-100, point 2: the ER diagram, a notebook, the process monitor):
+  // a --line border at --radius-panel and no shadow, the object bar first (the connection's logo
+  // and name), its children rows divided by a line, never boxes or banners; `last` is the class
+  // of the part that fills the rest.
+  async function assertPlainObjectPanel(scope, { connection, last }) {
+    const look = await scope.locator(".object-panel").first().evaluate((el) => {
+      const style = getComputedStyle(el);
+      const probe = document.createElement("span");
+      probe.style.borderColor = getComputedStyle(document.documentElement).getPropertyValue("--line").trim();
+      document.body.append(probe);
+      const line = getComputedStyle(probe).borderTopColor;
+      probe.remove();
+      const bar = el.querySelector(":scope > .object-bar");
+      return {
+        plain: el.classList.contains("object-panel-plain"),
+        first: el.firstElementChild?.classList[0] ?? null,
+        children: [...el.children].map((child) => child.classList[0] ?? child.tagName.toLowerCase()),
+        shadow: style.boxShadow,
+        radius: style.borderTopLeftRadius,
+        border: style.borderTopColor,
+        line,
+        logo: !!bar?.querySelector(".object-source .engine-icon"),
+        connection: bar?.querySelector(".object-connection")?.textContent ?? bar?.querySelector(".object-source select option:checked")?.textContent ?? "",
+        banners: el.querySelectorAll(":scope > .banner").length,
+      };
+    });
+    assert.ok(look.plain, JSON.stringify(look));
+    assert.equal(look.first, "object-bar", JSON.stringify(look));
+    assert.equal(look.children.at(-1), last, JSON.stringify(look));
+    assert.equal(look.shadow, "none", "a plain object panel casts no shadow");
+    assert.equal(look.radius, "8px", "--radius-panel");
+    assert.equal(look.border, look.line, "the plain panel's border is --line");
+    assert.ok(look.logo && look.connection.includes(connection), JSON.stringify(look));
+    assert.equal(look.banners, 0, JSON.stringify(look));
+  }
   async function savedLanguage() {
     let value = null;
     await withSettings("language", async (settings) => {
@@ -6725,6 +6760,12 @@ try {
     assert.deepEqual(await canvas.locator(".er-node.focus .er-name").allTextContents(), ["id", "customer_id", "created", "total"]);
     assert.deepEqual(await canvas.locator(".er-node.focus .er-key").allTextContents(), ["PK", "FK"]);
     assert.equal(await canvas.getAttribute("data-layouts"), "1");
+    // One plain object panel (ADR-100, point 2): the object bar with the diagram and its tools,
+    // the options row, the status row, then the canvas.
+    await assertPlainObjectPanel(view, { connection: "Shop", last: "er-canvas" });
+    await view.locator('.object-bar .object-name[title="orders · ER diagram"]').waitFor();
+    await view.getByRole("toolbar", { name: "Diagram", exact: true }).getByRole("button", { name: "Export", exact: true }).waitFor();
+    await view.getByRole("toolbar", { name: "Diagram options", exact: true }).getByRole("button", { name: "Zoom in" }).waitFor();
     await shot("sdb-23-focus");
     await setTheme("dark", "dark");
     await shot("sdb-23-focus-dark");
@@ -7347,6 +7388,11 @@ try {
     const notebook = page.locator(".tab-panel:not([hidden]) .notebook-tab");
     await notebook.waitFor();
     assert.equal(await notebook.locator(".status-connected").count(), 0, "a new notebook connects only when a cell runs");
+    // One plain object panel (ADR-100, point 2): the object bar (the connection's picker, the
+    // notebook, the session's state, its tools at the right), then the cells.
+    await assertPlainObjectPanel(notebook, { connection: "Shop (SQLite)", last: "notebook-cells" });
+    await notebook.locator(".object-bar .object-source select").waitFor();
+    await notebook.getByRole("toolbar", { name: "Notebook tools", exact: true }).getByRole("button", { name: "Run all", exact: true }).waitFor();
     const cell = (name) => notebook.locator(`section.notebook-cell[data-cell="${name}"]`);
     await cell("cell_1").locator(".cm-content").click();
     await page.keyboard.insertText("select id, total from orders where total > 100");
@@ -7375,6 +7421,11 @@ try {
     await cell("cell_1").getByRole("button", { name: "Show as a chart" }).click();
     await cell("cell_1").locator(".notebook-chart svg.chart-svg").waitFor();
     await shot("sdb-36-notebook");
+    // The summary is a row of the panel, not a banner.
+    assert.equal(await notebook.locator(".object-panel > .object-row.notebook-summary").count(), 1);
+    await setTheme("dark", "dark");
+    await shot("sdb-615-notebook-dark");
+    await setTheme("light", "light");
     // A cell that fails stops Run all, and the summary says where and why.
     await notebook.getByRole("button", { name: "Add a SQL cell at the end" }).click();
     await cell("cell_3").locator(".cm-content").click();
@@ -8532,13 +8583,17 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await monitor.getByLabel("Auto refresh").selectOption("0");
   await monitor.getByRole("button", { name: "Refresh", exact: true }).click();
   await monitor.locator(".process-table tbody tr").first().waitFor();
+  // One plain object panel (ADR-100, point 2): the object bar (the connection, the view, its
+  // tools at the right), the filter bar, the list with its details and the status line.
+  await assertPlainObjectPanel(monitor, { connection: "MySQL (Docker)", last: "process-footer" });
+  await monitor.getByRole("toolbar", { name: "Process monitor tools", exact: true }).getByRole("button", { name: "Refresh", exact: true }).waitFor();
   await shot("07b-process-monitor");
   await processSidebar.getByRole("button", { name: "MariaDB (Docker)", exact: true }).click();
-  await monitor.getByRole("heading", { name: "MariaDB (Docker)" }).waitFor();
+  await monitor.locator(".object-bar .object-connection", { hasText: "MariaDB (Docker)" }).waitFor();
   await monitor.locator(".process-table tbody tr:has(.process-own)").waitFor();
   assert.equal(await page.getByRole("dialog").count(), 0, "the monitor reuses the connected tab's credentials");
   await processSidebar.getByRole("button", { name: "Postgres (Docker)", exact: true }).click();
-  await monitor.getByRole("heading", { name: "Postgres (Docker)" }).waitFor();
+  await monitor.locator(".object-bar .object-connection", { hasText: "Postgres (Docker)" }).waitFor();
   await monitor.locator(".process-table tbody tr:has(.process-own)").click();
   await monitor.getByText("PostgreSQL may truncate the SQL it reports.").waitFor();
   assert.ok(await monitor.getByRole("button", { name: "End connection" }).isDisabled());
@@ -8622,6 +8677,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await transactionsChart.locator("svg circle.chart-dot, svg path.chart-line[d^='M']").first().waitFor({ state: "attached", timeout: 20_000 });
     assert.equal(await dashboard.locator(".dashboard-chart").count(), 4, "sessions, transactions, reads and log writes");
     await dashboard.getByText(/^Waiting: active sessions waiting on a lock/).waitFor();
+    await assertPlainObjectPanel(monitor, { connection: "Postgres (Docker)", last: "dashboard" });
     await shot("sdb-192-dashboard");
     await setTheme("dark", "dark");
     await dashboard.getByRole("heading", { name: "Log writes", exact: true }).waitFor();
