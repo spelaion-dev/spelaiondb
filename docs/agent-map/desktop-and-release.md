@@ -440,7 +440,14 @@
 - The result tabs (`ResultTabs.tsx`) are a segmented control (ADR-099): the name stays alone in
   `.result-tab-name` (the smoke test matches it exactly) and the count goes in
   `.result-tab-count`; the active segment is `.result-tab-item.active` (the name and its close
-  button) or `.messages-tab.active`. The grid outlines the active cell after its lines are drawn,
+  button) or `.messages-tab.active`. Each fact of a run is said once (SDB-591): the count is
+  `rowCountText` (`resultEnd.ts`: rows, "1 of 3 rows" when filtered, "(loading)"), and
+  `.result-run-meta` (time and connection) is drawn only once the run has ended; `Results` puts
+  the rows and the time in its `.statusline` only in `objectLayout` (the rows only when no result
+  picker is drawn), so a SQL tab's status line holds the partial words, the summary and the error.
+  The smoke tests wait for a run's end through `ROWS` and `RUN_TIME` in `e2e/cdpPage.mjs`
+  (`rowCount` in `smoke-linux.mjs`), never on `.statusline` text for rows or time; a change to
+  where those facts show changes those selectors. The grid outlines the active cell after its lines are drawn,
   so no separator covers the accent.
 - A table data tab is the object tab archetype (ADR-100, point 2): `EditorTab` draws it without
   the connection row, as one `.object-panel` whose children are, in order, `.object-bar` (logo,
