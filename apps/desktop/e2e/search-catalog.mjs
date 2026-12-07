@@ -73,7 +73,7 @@ try {
   for (const [width, height] of [[1280, 800], [900, 600]]) {
     await page.setViewportSize({ width, height });
     for (const theme of ["light", "dark"]) {
-      await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+      await page.evaluate((value) => { document.documentElement.dataset.theme = value; window.dispatchEvent(new Event("spelaion-themechange")); }, theme);
       for (const name of ["Elasticsearch", "OpenSearch", "Solr", "Meilisearch"]) {
         const card = category.locator(".engine-card", { hasText: name });
         assert.ok(!(await card.isDisabled()), `${name} has a verified official plugin pin`);
