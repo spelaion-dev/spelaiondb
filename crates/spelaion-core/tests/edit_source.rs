@@ -237,7 +237,7 @@ async fn refused(
     );
     // The page is told why (ADR-099, point 8).
     assert_eq!(
-        query_editability(session, result, QUERY)
+        query_editability(session, result, Some(QUERY))
             .await
             .map(|matched| matched.editability),
         Ok(Editability::ReadOnly(ReadOnlyReason::OtherSource)),

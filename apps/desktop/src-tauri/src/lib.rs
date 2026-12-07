@@ -5881,17 +5881,20 @@ async fn server_object_definition(
 /// The table whose foreign keys a query's result follows like a table data tab (SDB-93), or
 /// none: the core matches the rows to one table, on a read-only connection too. The same
 /// answer says whether the result can be edited and why not (ADR-099, point 8), so both
-/// share the catalog read.
+/// share the catalog read. `sql` is the statement that produced the result, or none when the
+/// page cannot name it alone (its run produced several results): the core still says why such
+/// a result is read-only, the session's reason first (SDB-600).
 #[command]
 async fn query_key_table(
     session: String,
     result: u32,
-    sql: String,
+    sql: Option<String>,
     state: State<'_, AppState>,
 ) -> CmdResult<QueryTableItem> {
     let open = state.session(&session).await?;
     let matched =
-        spelaion_core::query_editability(&open.session, ResultId(result.into()), &sql).await?;
+        spelaion_core::query_editability(&open.session, ResultId(result.into()), sql.as_deref())
+            .await?;
     Ok(QueryTableItem {
         table: matched.table.map(|table| KeyTableItem {
             schema: table.object.schema,

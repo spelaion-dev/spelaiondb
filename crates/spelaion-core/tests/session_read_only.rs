@@ -20,8 +20,9 @@ use spelaion_config::{
     ConnectionId, Resolver, Safeguards, Source, SystemBackend, TrustStore, load,
 };
 use spelaion_core::{
-    CoreEvent, Engines, OpenConnection, OpenOptions, ReadOnlyReason, ResultStore, RunRefused,
-    SessionReadOnlyError, TunnelPool, check_run, open_connection, set_session_read_only,
+    CoreEvent, Editability, Engines, OpenConnection, OpenOptions, ReadOnlyReason, ResultId,
+    ResultStore, RunRefused, SessionReadOnlyError, TunnelPool, check_run, open_connection,
+    query_editability, set_session_read_only,
 };
 use spelaion_driver_api::{ExecEvent, ExecOptions, Secret};
 use spelaion_ssh::{KnownHosts, NonInteractive};
@@ -116,6 +117,41 @@ async fn run(open: &OpenConnection, sql: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Runs `sql` and returns the results it produced, in order.
+async fn results_of(label: &str, open: &OpenConnection, sql: &str) -> Vec<ResultId> {
+    let mut events = open.session.run_script(sql);
+    let mut results = Vec::new();
+    while let Some(event) = events.next().await {
+        match event {
+            CoreEvent::ResultStarted { result, .. } => results.push(result),
+            CoreEvent::StatementFailed { error, .. } => panic!("{label}: {sql}: {}", error.message),
+            _ => {}
+        }
+    }
+    results
+}
+
+/// Every result of a run of two reads is read-only for `reason`, the session's own, whether
+/// the page names the result's statement, the whole run, or nothing (SDB-600): never "not a
+/// plain SELECT of one table".
+async fn several_results_say(label: &str, open: &OpenConnection, t: &str, reason: ReadOnlyReason) {
+    let script = format!("select id from {t};\nselect v from {t}");
+    let results = results_of(label, open, &script).await;
+    assert_eq!(results.len(), 2, "{label}: {script}");
+    let one = format!("select id from {t}");
+    for result in results {
+        for sql in [None, Some(script.as_str()), Some(one.as_str())] {
+            assert_eq!(
+                query_editability(&open.session, result, sql)
+                    .await
+                    .map(|matched| matched.editability),
+                Ok(Editability::ReadOnly(reason)),
+                "{label}: {sql:?}"
+            );
+        }
+    }
 }
 
 /// `sql` is refused before anything runs: by the app's check even confirmed, and by the
@@ -402,6 +438,7 @@ async fn a_session_made_read_only_refuses_writes_on_every_engine_and_can_be_turn
                 Some(ReadOnlyReason::SessionReadOnly),
                 "{label}"
             );
+            several_results_say(label, &open, &t, ReadOnlyReason::SessionReadOnly).await;
             // Reads still run.
             run(&open, &format!("select v from {t}"))
                 .await
@@ -557,6 +594,7 @@ async fn nothing_makes_a_read_only_connections_session_writable() {
                 Some(ReadOnlyReason::ConnectionReadOnly),
                 "{label}"
             );
+            several_results_say(label, &open, &t, ReadOnlyReason::ConnectionReadOnly).await;
             for sql in (target.writes)(&t) {
                 refused(label, &open, &sql).await;
             }

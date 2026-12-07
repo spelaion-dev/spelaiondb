@@ -125,6 +125,17 @@ pub(crate) async fn query_table(
 /// Engines whose query results [`query_table_schema`] can match to the table the engine read.
 const QUERY_TABLE_ENGINES: [&str; 5] = ["postgres", "mysql", "sqlserver", "sqlite", "duckdb"];
 
+/// Why a result whose statement is not named alone is not matched to a table: by
+/// [`query_result_table`]'s rule, whose first check is the engine and whose second finds no
+/// one statement.
+pub(crate) fn unnamed_statement(session: &Session) -> UpdateCopyError {
+    if QUERY_TABLE_ENGINES.contains(&session.dialect().name()) {
+        UpdateCopyError::NotOneTable
+    } else {
+        UpdateCopyError::QueryOnEngine
+    }
+}
+
 /// The table a query's `result` shows, with the target its statements are written through,
 /// or why its rows cannot be matched to that table's rows: the rule of
 /// [`editable_query_table`], with its reasons (SDB-388).
