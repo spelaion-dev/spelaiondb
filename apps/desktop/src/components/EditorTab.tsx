@@ -84,11 +84,6 @@ type EditabilityAnswer =
   | { kind: "answer"; editability: EditabilityItem }
   | { kind: "failed"; detail: string };
 
-/** A result whose statement the page cannot name alone: its run produced several results (or
- *  none it kept the text of), so the core is not asked. Its rule says the same of any script
- *  that is not one plain SELECT of one table (`editable_query_source`). */
-const SEVERAL_RESULTS: EditabilityAnswer = { kind: "answer", editability: { kind: "readOnly", reason: "notOneTable" } };
-
 /** How the grid offers row edits, from the core's answer. */
 function editingStateOf(answer: EditabilityAnswer | undefined, connected: boolean): GridEditingState {
   if (answer === undefined) return connected ? { kind: "checking" } : { kind: "disconnected" };
@@ -395,7 +390,11 @@ export function EditorTab({ tab }: { tab: Tab }) {
   const activeResult = tab.run?.results.find((result) => result.id === tab.run?.activeResult);
   const resultId = activeResult?.id;
   const resultRun = activeResult?.run === undefined ? undefined : runTexts.current.get(activeResult.run);
-  const queryText = ended(activeResult) && resultRun?.results === 1 ? resultRun.text : undefined;
+  const resultEnded = ended(activeResult);
+  /** The statement that produced the active result, when the page can name it alone: not when
+   *  its run produced several results or the page kept no text. The core is asked either way
+   *  (SDB-600): why a result is read-only is its answer, the session's reason first. */
+  const queryText = resultEnded && resultRun?.results === 1 ? resultRun.text : undefined;
   // Only asks the core again when these change: whether the result can be edited is its answer.
   const sessionMarkedReadOnly = sessionReadOnly(tab);
   const connectionReadOnly = !!connection?.readOnly;
@@ -403,15 +402,15 @@ export function EditorTab({ tab }: { tab: Tab }) {
   // Resolve the table once for both editing and foreign keys. View updates (sorting,
   // filtering, counting and appending rows) do not change the result's source.
   useEffect(() => {
-    if (tab.table || tabStatus !== "connected" || running || resultId === undefined || queryText === undefined) return;
+    if (tab.table || tabStatus !== "connected" || running || resultId === undefined || !resultEnded) return;
     let active = true;
     // A new session or read-only mark: the last answer no longer holds.
     setQueryTarget((target) => (target?.result === resultId ? null : target));
-    call(commands.queryKeyTable(tab.id, resultId, queryText))
+    call(commands.queryKeyTable(tab.id, resultId, queryText ?? null))
       .then((item) => { if (active) setQueryTarget({ result: resultId, table: item.table, answer: { kind: "answer", editability: item.editability } }); })
       .catch((e) => { if (active) setQueryTarget({ result: resultId, table: null, answer: { kind: "failed", detail: message(e) } }); });
     return () => { active = false; };
-  }, [tab.id, tab.table, tabStatus, running, database, sessionMarkedReadOnly, connectionReadOnly, resultId, queryText]);
+  }, [tab.id, tab.table, tabStatus, running, database, sessionMarkedReadOnly, connectionReadOnly, resultId, resultEnded, queryText]);
 
   useEffect(() => {
     if (tabStatus !== "connected") setQueryTarget(null);
@@ -435,8 +434,7 @@ export function EditorTab({ tab }: { tab: Tab }) {
   const editAnswer: EditabilityAnswer | undefined = tab.table
     // The page needs the primary key too before it can edit.
     ? (primaryKey === null ? undefined : tableAnswer ?? undefined)
-    : !ended(activeResult) || running ? undefined
-    : queryText === undefined ? SEVERAL_RESULTS
+    : !resultEnded || running ? undefined
     : queryAnswered?.answer;
   const editingState = editingStateOf(editAnswer, tabStatus === "connected");
   const editTarget = editingState.kind !== "available" ? null : tab.table

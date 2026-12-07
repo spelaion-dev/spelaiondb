@@ -1433,9 +1433,11 @@ export const commands = {
 	 *  The table whose foreign keys a query's result follows like a table data tab (SDB-93), or
 	 *  none: the core matches the rows to one table, on a read-only connection too. The same
 	 *  answer says whether the result can be edited and why not (ADR-099, point 8), so both
-	 *  share the catalog read.
+	 *  share the catalog read. `sql` is the statement that produced the result, or none when the
+	 *  page cannot name it alone (its run produced several results): the core still says why such
+	 *  a result is read-only, the session's reason first (SDB-600).
 	 */
-	queryKeyTable: (session: string, result: number, sql: string) => typedError<QueryTableItem_Serialize, string>(__TAURI_INVOKE("query_key_table", { session, result, sql })),
+	queryKeyTable: (session: string, result: number, sql: string | null) => typedError<QueryTableItem_Serialize, string>(__TAURI_INVOKE("query_key_table", { session, result, sql })),
 	/**
 	 *  Whether a table data tab of `schema.name` can be edited and why not (ADR-099, point 8),
 	 *  with the table described again from the catalog.

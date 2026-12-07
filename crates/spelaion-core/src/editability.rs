@@ -6,7 +6,7 @@
 
 use spelaion_driver_api::TableInfo;
 
-use crate::edit::{UpdateCopyError, query_result_table};
+use crate::edit::{UpdateCopyError, query_result_table, unnamed_statement};
 use crate::results::ResultId;
 use crate::session::Session;
 
@@ -57,15 +57,20 @@ pub struct QueryEditability {
 }
 
 /// Whether a query's `result` can be edited, by the rule that makes it editable (ADR-014),
-/// and the table its rows are matched to ([`crate::query_key_table`]). The session's own
-/// reasons (a read-only connection or session, a standard reading) come first. An error is a
-/// failure to read the catalog, not a reason.
+/// and the table its rows are matched to ([`crate::query_key_table`]). `sql` is the statement
+/// that produced it, or `None` when the page cannot name it alone (its run produced several
+/// results, or the page kept no text): such a result is not matched to a table (SDB-600). The
+/// session's own reasons (a read-only connection or session, a standard reading) come first. An
+/// error is a failure to read the catalog, not a reason.
 pub async fn query_editability(
     session: &Session,
     result: ResultId,
-    sql: &str,
+    sql: Option<&str>,
 ) -> Result<QueryEditability, String> {
-    let matched = query_result_table(session, result, sql).await;
+    let matched = match sql {
+        Some(sql) => query_result_table(session, result, sql).await,
+        None => Err(unnamed_statement(session)),
+    };
     let own = session.read_only_reason();
     let (table, reason) = match (matched, own) {
         (Ok((_, table)), own) => (Some(table), own),

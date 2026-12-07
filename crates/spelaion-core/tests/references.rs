@@ -612,7 +612,7 @@ async fn query_results_of_one_table_follow_its_keys_on_every_engine() {
         let (schema_name, order_name) = (table.object.schema.clone(), table.object.name.clone());
         // The same read says its rows can be edited (ADR-099, point 8), as a table data tab of
         // that table can be.
-        let editable = query_editability(&session, orders, &sql)
+        let editable = query_editability(&session, orders, Some(&sql))
             .await
             .unwrap_or_else(|e| panic!("{label}: {e}"));
         assert_eq!(editable.editability, Editability::Editable, "{label}");
@@ -690,12 +690,26 @@ async fn query_results_of_one_table_follow_its_keys_on_every_engine() {
             "{label}: a join"
         );
         assert_eq!(
-            query_editability(&session, joined, &sql)
+            query_editability(&session, joined, Some(&sql))
                 .await
                 .map(|matched| (matched.table.is_some(), matched.editability)),
             Ok((false, Editability::ReadOnly(ReadOnlyReason::NotOneTable))),
             "{label}: a join's reason"
         );
+        // A result whose statement the page cannot name alone (its run gave several results,
+        // or the page kept no text), or a run of several statements: the core says why too
+        // (SDB-600), even of a result it would match alone.
+        let plain = format!("SELECT * FROM {order} WHERE customer = 2");
+        let script = format!("{plain};\n{plain}");
+        for statement in [None, Some(script.as_str())] {
+            assert_eq!(
+                query_editability(&session, orders, statement)
+                    .await
+                    .map(|matched| (matched.table.is_some(), matched.editability)),
+                Ok((false, Editability::ReadOnly(ReadOnlyReason::NotOneTable))),
+                "{label}: {statement:?}"
+            );
+        }
         let (keyless, sql) = query(format!("SELECT customer FROM {order}")).await;
         assert_eq!(
             query_key_table(&session, keyless, &sql)
@@ -705,7 +719,7 @@ async fn query_results_of_one_table_follow_its_keys_on_every_engine() {
             "{label}: without the primary key"
         );
         assert_eq!(
-            query_editability(&session, keyless, &sql)
+            query_editability(&session, keyless, Some(&sql))
                 .await
                 .map(|matched| matched.editability),
             Ok(Editability::ReadOnly(ReadOnlyReason::KeyNotInResult)),

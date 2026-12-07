@@ -8123,6 +8123,52 @@ try {
     await page.locator(".connection-row", { hasText: "PG session setup" }).waitFor({ state: "detached" });
   }
 
+  step("a run of several reads on a read-only connection: every result says the connection is read-only, in the core's words (SDB-600)");
+  {
+    // A read-only connection of its own on the Docker PostgreSQL, made in the form.
+    await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+    const wizard = page.locator(".modal.wizard");
+    await wizard.locator(".engine-card", { hasText: "PostgreSQL" }).click();
+    await wizard.getByRole("heading", { name: "New PostgreSQL connection" }).waitFor();
+    await wizard.getByLabel("Name", { exact: true }).fill("PG read-only results");
+    await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+    await wizard.getByLabel("Port", { exact: true }).fill("15432");
+    await wizard.getByLabel("Database", { exact: true }).fill("spelaion");
+    await wizard.getByLabel("User", { exact: true }).fill("spelaion");
+    await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+    await wizard.getByRole("tab", { name: "Options" }).click();
+    await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+    await wizard.getByRole("checkbox", { name: "Read-only", exact: true }).check();
+    await wizard.getByRole("button", { name: "Save", exact: true }).click();
+    await wizard.waitFor({ state: "detached" });
+    await page.locator(".connection-row", { hasText: "PG read-only results" }).waitFor();
+
+    // Two reads in one run: the page cannot name either result's statement alone, and still
+    // asks the core, whose answer puts the connection's reason first (never "not a plain
+    // SELECT of one table", the page's own guess before SDB-600). The reason in the grid's
+    // footer is the signal waited for, not the status line's row count.
+    const severalPanel = await newQuery("PG read-only results", "select 1 as first_read;\nselect 2 as second_read;");
+    await run(severalPanel);
+    await page.getByRole("dialog").getByText("Password for PG read-only results").waitFor();
+    await page.getByLabel("Password", { exact: true }).fill("spelaion");
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    const reason = severalPanel.locator(".result-read-only", { hasText: "Read-only: the connection is read-only" });
+    for (const name of [/^Result 1(?!\d)/, /^Result 2(?!\d)/]) {
+      await severalPanel.locator(".result-tabs").getByRole("button", { name }).click();
+      await severalPanel.locator(".result-tab-item.active").filter({ has: page.getByRole("button", { name }) }).waitFor();
+      await reason.waitFor();
+      assert.equal(await severalPanel.locator(".result-read-only", { hasText: "not a plain SELECT of one table" }).count(), 0, `${name}: the connection's reason, not the page's`);
+      assert.equal(await severalPanel.getByRole("button", { name: "Add row" }).count(), 0, `${name}: no row edit bar`);
+    }
+    await shot("sdb-600-several-results-read-only");
+    await page.locator(".tabbar .tab.active .close").click();
+    await (await connectionMenu("PG read-only results")).getByRole("menuitem", { name: "Delete…" }).click();
+    const deleteReadOnly = page.getByRole("dialog", { name: "Delete connection?" });
+    await deleteReadOnly.getByRole("button", { name: "Delete connection", exact: true }).click();
+    await deleteReadOnly.waitFor({ state: "detached" });
+    await page.locator(".connection-row", { hasText: "PG read-only results" }).waitFor({ state: "detached" });
+  }
+
   step("explorer: a PostgreSQL connection's databases, each opened when first expanded (SDB-504)");
   {
     // A personal connection that opens every database of the server (ADR-074), made in the form.
