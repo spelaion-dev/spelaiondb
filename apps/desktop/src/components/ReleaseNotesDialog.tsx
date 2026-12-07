@@ -2,6 +2,7 @@ import { Fragment, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { isInstalling, manualUpdateKey, useUpdate } from "../update";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { UpdateInstallButton, UpdateProblem } from "./UpdateInstall";
 
 /** Render the small Markdown subset used in release notes as React text, never HTML.
@@ -59,33 +60,38 @@ export function ReleaseNotesDialog() {
   const manual = manualUpdateKey(status.method);
   const blocks = status.notes?.trim() ? notesBlocks(status.notes) : null;
   return createPortal(
-    <div className="modal-backdrop" onKeyDown={(event) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        if (!installing) hide();
-      }
-    }}>
-      <section className="modal release-notes-dialog" role="dialog" aria-modal="true" aria-labelledby="release-notes-title">
-        <h2 id="release-notes-title">{t("update.notesTitle", { version: status.version })}</h2>
-        <div className="release-notes-body" tabIndex={0}>
-          {blocks ? blocks.map((block, index) => {
-            if (block.kind === "heading") return <h3 key={index}>{inlineNotes(block.text)}</h3>;
-            if (block.kind === "paragraph") return <p key={index}>{inlineNotes(block.text)}</p>;
-            return <ul key={index}>{block.items.map((item, itemIndex) => <li key={itemIndex}>{inlineNotes(item)}</li>)}</ul>;
-          }) : <p className="muted">{t("update.notesUnavailable")}</p>}
-        </div>
-        {manual && <p className="muted">{t(`update.${manual}`)}</p>}
-        <UpdateProblem namespace="app" group="update" className="error" />
-        <div className="modal-actions">
+    <DialogFrame
+      title={t("update.notesTitle", { version: status.version })}
+      className="release-notes-dialog"
+      onClose={hide}
+      closeDisabled={installing}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          if (!installing) hide();
+        }
+      }}
+      footer={
+        <DialogFooter>
           <button disabled={installing} onClick={() => { dismiss(); hide(); }}>{t("update.later")}</button>
           {manual ? (
             <button className="primary" onClick={() => void openReleasesPage()}>{t("update.openReleases")}</button>
           ) : (
             <UpdateInstallButton namespace="app" group="update" />
           )}
-        </div>
-      </section>
-    </div>,
+        </DialogFooter>
+      }
+    >
+      <div className="release-notes-body" tabIndex={0}>
+        {blocks ? blocks.map((block, index) => {
+          if (block.kind === "heading") return <h3 key={index}>{inlineNotes(block.text)}</h3>;
+          if (block.kind === "paragraph") return <p key={index}>{inlineNotes(block.text)}</p>;
+          return <ul key={index}>{block.items.map((item, itemIndex) => <li key={itemIndex}>{inlineNotes(item)}</li>)}</ul>;
+        }) : <p className="muted">{t("update.notesUnavailable")}</p>}
+      </div>
+      {manual && <p className="muted">{t(`update.${manual}`)}</p>}
+      <UpdateProblem namespace="app" group="update" className="error" />
+    </DialogFrame>,
     document.body,
   );
 }

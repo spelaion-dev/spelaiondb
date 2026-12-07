@@ -16,18 +16,22 @@ import { Icon } from "./Icons";
 export function DialogFrame({
   title,
   description,
+  describedBy,
   onClose,
   closeDisabled = false,
   className,
   backdropClassName,
   footer,
   onKeyDown,
+  onBackdropClick,
   children,
 }: {
   /** The dialog's title, also its accessible name. */
   title: string;
   /** One muted sentence of context under the title. */
   description?: React.ReactNode;
+  /** The id of what describes the dialog instead of `description` (a live state in its body). */
+  describedBy?: string;
   /** What the close button does: the dialog's safe choice, as its Escape. No button without it. */
   onClose?: () => void;
   /** While the dialog runs, closing it does nothing (as its Escape). */
@@ -39,19 +43,24 @@ export function DialogFrame({
   /** The footer bar: a `DialogFooter`. */
   footer?: React.ReactNode;
   onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
+  /** What a press on the backdrop outside the dialog does; nothing without it. */
+  onBackdropClick?: () => void;
   /** The body. */
   children?: React.ReactNode;
 }) {
   const { t } = useTranslation("shell");
   const descriptionId = useId();
   return (
-    <div className={backdropClassName ? `modal-backdrop ${backdropClassName}` : "modal-backdrop"}>
+    <div
+      className={backdropClassName ? `modal-backdrop ${backdropClassName}` : "modal-backdrop"}
+      onMouseDown={onBackdropClick && ((e) => { if (e.target === e.currentTarget) onBackdropClick(); })}
+    >
       <div
         className={className ? `modal dialog-frame ${className}` : "modal dialog-frame"}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        aria-describedby={description ? descriptionId : undefined}
+        aria-describedby={describedBy ?? (description ? descriptionId : undefined)}
         onKeyDown={onKeyDown}
       >
         <header className={onClose ? "dialog-header has-close" : "dialog-header"}>

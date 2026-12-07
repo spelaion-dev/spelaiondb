@@ -8,6 +8,7 @@ import { chooseSavePath } from "../dialogs";
 import { folderLabels } from "../folderLabels";
 import { keyOf, listedConnection } from "../connectionIdentity";
 import { useApp } from "../store";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { PagePanel } from "./FullPage";
 import { Segmented } from "./Segmented";
 
@@ -273,16 +274,21 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
         <button onClick={() => void loadMore()}>{t("activity.loadMore")}</button>
       )}
       {confirmClear && (
-        <div className="modal-backdrop">
-          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mcp-clear-title">
-            <h2 id="mcp-clear-title">{t("activity.clearTitle")}</h2>
-            <p>{t("activity.clearBody")}</p>
-            <div className="modal-actions">
+        <DialogFrame
+          title={t("activity.clearTitle")}
+          onClose={() => setConfirmClear(false)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") { e.stopPropagation(); setConfirmClear(false); }
+          }}
+          footer={
+            <DialogFooter>
               <button onClick={() => setConfirmClear(false)}>{t("install.cancel")}</button>
               <button className="danger" onClick={() => void clear()}>{t("activity.clearConfirm")}</button>
-            </div>
-          </div>
-        </div>
+            </DialogFooter>
+          }
+        >
+          <p>{t("activity.clearBody")}</p>
+        </DialogFrame>
       )}
     </div>
   );
