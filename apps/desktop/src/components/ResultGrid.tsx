@@ -3194,13 +3194,15 @@ export function ResultGrid({
           {t("results.hiddenColumns", { count: hidden.size, formattedCount: numbers.format(hidden.size) })}
         </button>
       )}
+      {/* A read-only query result has no edit bar: why it cannot be edited is said here, so no
+          empty footer sits between the grid and a row of its own (SDB-601). */}
+      {!objectEditBar && readOnlyText !== null && <span className="result-read-only" role="status" title={readOnlyText}>{readOnlyText}</span>}
       <span className="grid-selection">{selectionText}</span>
     </div>
-    {(objectEditBar ? !!paging : (showRowActions || readOnlyText !== null || !!paging)) && (
+    {(objectEditBar ? !!paging : (showRowActions || !!paging)) && (
       <div className="result-editing">
         {!objectEditBar && pendingRows}
-        <div className="result-edit-toolbar" role="toolbar" aria-label={t(!objectEditBar && (showRowActions || readOnlyText !== null) ? "edit.toolbar" : "queryPaging.label")}>
-          {!objectEditBar && readOnlyText !== null && <span className="small muted result-read-only" role="status" title={readOnlyText}>{readOnlyText}</span>}
+        <div className="result-edit-toolbar" role="toolbar" aria-label={t(!objectEditBar && showRowActions ? "edit.toolbar" : "queryPaging.label")}>
           {!objectEditBar && showRowActions && <>
             {rowActions}
             {commitActions}
