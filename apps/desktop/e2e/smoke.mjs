@@ -9338,7 +9338,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await panel.locator(".statusline", { hasText: "4 rows" }).waitFor();
   // A read-only query result draws no row edit bar; its line says why, in the core's words
   // (ADR-099, point 8).
-  await panel.getByRole("toolbar", { name: "Row actions" }).getByText("Read-only: a query result that is not a plain SELECT of one table", { exact: true }).waitFor();
+  await panel.locator(".grid-footer").getByText("Read-only: a query result that is not a plain SELECT of one table", { exact: true }).waitFor();
+  assert.ok(await panel.locator(".grid-footer").evaluate((footer) => Math.abs(footer.getBoundingClientRect().top - footer.previousElementSibling.getBoundingClientRect().bottom) < 1 && !footer.nextElementSibling), "nothing sits between the grid and the read-only line, or under it (SDB-601)");
   assert.equal(await panel.locator(".result-row-actions").count(), 0, "a read-only query result has no row edit bar");
   assert.equal(await panel.getByRole("button", { name: "Add row" }).count(), 0);
   assert.equal(await panel.getByRole("button", { name: "Save changes" }).count(), 0);

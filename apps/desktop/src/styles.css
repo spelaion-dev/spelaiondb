@@ -5005,7 +5005,7 @@ span.pick-key {
 .result-edit-count {
   padding: 0 4px;
 }
-/* A read-only result's line in place of the row edit bar (ADR-099): "Read-only: why". */
+/* A read-only query result's line in the grid's footer (ADR-099): "Read-only: why". */
 .result-read-only {
   min-width: 0;
   padding: 0 4px;
