@@ -13295,6 +13295,46 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("button", { name: "Connections", exact: true }).click();
   await mcp.waitFor({ state: "detached" });
 
+  step("MCP server page: the header says what this computer proves, never that the server runs (SDB-609)", {
+    needs: ["MCP server page: a client is set up", "MCP server page, Activity"],
+  });
+  {
+    // ADR-104: the core reports how many AI clients' files have the server and the latest
+    // recorded call; the app does not run the server, so the chip never says it is running.
+    // The Activity step cleared the log, and the first step set up Cursor (and Claude Desktop
+    // on Windows).
+    await page.getByRole("button", { name: "MCP server", exact: true }).click();
+    const header = mcp.locator(".page-header");
+    const chip = header.locator(".page-state .status-chip.status-chip-dot.mcp-server-state");
+    const clientsSetUp = process.platform === "win32" ? 2 : 1;
+    await chip.filter({ hasText: new RegExp(`^Set up in ${clientsSetUp} AI clients?$`) }).waitFor();
+    assert.match(await chip.getAttribute("title"), /No call is recorded\. The app does not run the server/);
+    assert.equal(await header.getByText(/running/i).count(), 0, "the page never says the server is running");
+    // The dot is a filled circle of the chip's own color while the state holds.
+    const dot = await chip.evaluate((el) => {
+      const before = getComputedStyle(el, "::before");
+      return { content: before.content, fill: before.backgroundColor, color: getComputedStyle(el).color };
+    });
+    assert.equal(dot.content, '""');
+    assert.equal(dot.fill, dot.color);
+    await shot("sdb-609-mcp-state-set-up");
+    // A call from a real spelaiondb mcp: the chip names when, and its tooltip the client.
+    await agentSession([["run_query", { connection: "shop", sql: "select 1 as one" }]]);
+    await mcp.getByRole("radio", { name: "Activity", exact: true }).click();
+    await chip.filter({ hasText: /^Last call / }).waitFor();
+    assert.match(await chip.getAttribute("title"), /^smoke-agent last called spelaiondb mcp at /);
+    assert.equal(await header.getByText(/running/i).count(), 0, "a recorded call does not mean it runs");
+    await shot("sdb-609-mcp-state-called");
+    // Clearing the log leaves no call behind: back to what the clients' files say.
+    await mcp.getByRole("button", { name: "Clear log…", exact: true }).click();
+    await page.getByRole("dialog", { name: "Clear the MCP activity?" }).getByRole("button", { name: "Clear the log" }).click();
+    await mcp.getByText("events cleared.", { exact: false }).waitFor();
+    await mcp.getByRole("radio", { name: "Configuration", exact: true }).click();
+    await chip.filter({ hasText: new RegExp(`^Set up in ${clientsSetUp} AI clients?$`) }).waitFor();
+    await page.getByRole("button", { name: "Connections", exact: true }).click();
+    await mcp.waitFor({ state: "detached" });
+  }
+
   step("MCP server page with two folders open: each folder's connections and activity apart (SDB-503)");
   {
     // A second repository folder with a connection of the same id as the demo's `shop`, on a

@@ -7,6 +7,15 @@
     "activity": "Actividad",
     "security": "Seguridad"
   },
+  "state": {
+    "notSetUp": "Sin configurar",
+    "notSetUpHint": "Ningún cliente de IA de este equipo tiene spelaiondb mcp en su configuración, y no hay ninguna llamada registrada.",
+    "setUp_one": "Configurado en {{count}} cliente de IA",
+    "setUp_other": "Configurado en {{count}} clientes de IA",
+    "setUpHint": "No hay ninguna llamada registrada. La aplicación no ejecuta el servidor: cada cliente de IA arranca el suyo cuando lo necesita.",
+    "called": "Última llamada {{time}}",
+    "calledHint": "{{client}} llamó por última vez a spelaiondb mcp el {{time}}. La aplicación no ejecuta el servidor: cada cliente de IA arranca el suyo cuando lo necesita."
+  },
   "config": {
     "clients": "Clientes de IA",
     "noCli": "No se ha encontrado el comando spelaiondb junto a la aplicación ni en el PATH, así que no se puede configurar ningún cliente desde aquí. Instala SpelaionDB con su instalador, o la línea de comandos spelaiondb, y vuelve.",

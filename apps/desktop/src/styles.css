@@ -5618,6 +5618,20 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .status-chip-neutral { background: var(--bg); color: var(--muted); }
 .status-chip-success { background: var(--success-soft); color: var(--success-fg); }
 .status-chip-warning { background: var(--warning-soft); color: var(--warning-fg); }
+/* A page's state (ADR-100, point 5) is a chip with its dot: a ring of the chip's text color,
+   filled when the state holds (the MCP page's "Set up in 2 AI clients"), so color is not the
+   only cue. The sizes are the connection logo's dot's. */
+.status-chip-dot { gap: var(--space-xs); }
+.status-chip-dot::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  border: 2px solid currentColor;
+  border-radius: var(--radius-round);
+}
+.status-chip-dot-filled::before { background: currentColor; }
 
 /* ---------------------------------------------------------------- MCP server page (ADR-033) */
 .mcp-section { display: flex; flex-direction: column; gap: var(--space-xl); min-width: 0; }

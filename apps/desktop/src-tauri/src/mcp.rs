@@ -106,6 +106,21 @@ pub async fn mcp_clients() -> CmdResult<McpClientsItem> {
     .await
 }
 
+/// The page's state at the right of its header (ADR-104): how many clients have the server and
+/// when one last called it, decided by the core.
+#[command]
+pub async fn mcp_server_state(state: State<'_, AppState>) -> CmdResult<McpServerStateItem> {
+    let env = env()?;
+    let command = cli().map_or_else(
+        || ServerCommand::new(std::path::Path::new("spelaiondb")),
+        |(path, _)| ServerCommand::new(&path),
+    );
+    spelaion_core::mcp_server_state(env, command, &state.history)
+        .await
+        .map(McpServerStateItem::from)
+        .map_err(|e| e.to_string())
+}
+
 /// The change that installs our server in one client, to show before writing it.
 #[command]
 pub async fn mcp_plan_install(client_id: String) -> CmdResult<McpInstallPlanItem> {

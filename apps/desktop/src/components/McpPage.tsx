@@ -15,7 +15,7 @@ import {
   type McpSettingsItem,
   type ToolOutputItem,
 } from "../api";
-import type { McpInstallStateItem } from "../bindings";
+import type { McpInstallStateItem, McpServerStateItem } from "../bindings";
 import { useApp } from "../store";
 import { folderLabels } from "../folderLabels";
 import { ActivityTab } from "./ActivityTab";
@@ -34,11 +34,21 @@ function message(e: unknown): string {
 export function McpPage() {
   const { t } = useTranslation("mcp");
   const [tab, setTab] = useState<McpTab>("configuration");
+  // The page's state (ADR-104), as the core decides it: read when the page opens, when its
+  // section changes and after a client is set up.
+  const [serverState, setServerState] = useState<McpServerStateItem | null>(null);
+  const loadState = useCallback(() => {
+    call(commands.mcpServerState()).then(setServerState, () => setServerState(null));
+  }, []);
+  useEffect(loadState, [loadState, tab]);
   return (
     <section className="full-page mcp-page" aria-labelledby="mcp-title">
-      {/* ADR-100: the page has no state of its own to show at the right; the app does not run
-          the server, each AI client starts its own over stdio. */}
-      <PageHeader titleId="mcp-title" title={t("title")} description={t("intro")} />
+      <PageHeader
+        titleId="mcp-title"
+        title={t("title")}
+        description={t("intro")}
+        state={serverState && <ServerStateChip state={serverState} />}
+      />
       <Segmented<McpTab>
         className="page-sections"
         label={t("sections")}
@@ -47,11 +57,50 @@ export function McpPage() {
         onChange={setTab}
       />
       <div className="mcp-section" role="region" aria-label={t(`tabs.${tab}`)}>
-        {tab === "configuration" && <ConfigurationTab />}
+        {tab === "configuration" && <ConfigurationTab onInstalled={loadState} />}
         {tab === "activity" && <ActivityTab />}
         {tab === "security" && <SecurityTab />}
       </div>
     </section>
+  );
+}
+
+/** What this computer proves about the server (ADR-104): never that it runs, which the app
+ *  cannot know, since each AI client starts its own. A ring when nothing is set up, filled
+ *  otherwise, so the state is not told by color alone. */
+function ServerStateChip({ state }: { state: McpServerStateItem }) {
+  const { t, i18n } = useTranslation("mcp");
+  const dates = useMemo(() => new Intl.DateTimeFormat(i18n.language, { dateStyle: "short", timeStyle: "short" }), [i18n.language]);
+  let tone: string;
+  let text: string;
+  let hint: string;
+  switch (state.kind) {
+    case "notSetUp":
+      tone = "status-chip-neutral";
+      text = t("state.notSetUp");
+      hint = t("state.notSetUpHint");
+      break;
+    case "setUp":
+      tone = "status-chip-success status-chip-dot-filled";
+      text = t("state.setUp", { count: state.clients });
+      hint = t("state.setUpHint");
+      break;
+    case "called": {
+      const time = dates.format(new Date(state.atMs));
+      tone = "status-chip-success status-chip-dot-filled";
+      text = t("state.called", { time });
+      hint = t("state.calledHint", { client: state.client, time });
+      break;
+    }
+    default: {
+      const never: never = state;
+      return never;
+    }
+  }
+  return (
+    <span className={`status-chip status-chip-dot mcp-server-state ${tone}`} title={hint}>
+      {text}
+    </span>
   );
 }
 
@@ -67,7 +116,7 @@ const STATE_TONES: Record<McpInstallStateItem, string> = {
   unreadable: "status-chip-warning",
 };
 
-function ConfigurationTab() {
+function ConfigurationTab({ onInstalled }: { onInstalled(): void }) {
   const { t } = useTranslation("mcp");
   const [clients, setClients] = useState<McpClientsItem | null>(null);
   const [selected, setSelected] = useState("claude-desktop");
@@ -153,6 +202,7 @@ function ConfigurationTab() {
             setPlan(null);
             setNotice(text);
             load();
+            onInstalled();
           }}
         />
       )}

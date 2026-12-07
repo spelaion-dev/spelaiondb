@@ -79,6 +79,11 @@ export const commands = {
 	workspaceInfo: () => typedError<WorkspaceInfo_Serialize, string>(__TAURI_INVOKE("workspace_info")),
 	/**  Every AI client: its file, whether our server is there, and its manual configuration. */
 	mcpClients: () => typedError<McpClientsItem_Serialize, string>(__TAURI_INVOKE("mcp_clients")),
+	/**
+	 *  The page's state at the right of its header (ADR-104): how many clients have the server and
+	 *  when one last called it, decided by the core.
+	 */
+	mcpServerState: () => typedError<McpServerStateItem, string>(__TAURI_INVOKE("mcp_server_state")),
 	/**  The change that installs our server in one client, to show before writing it. */
 	mcpPlanInstall: (clientId: string) => typedError<McpInstallPlanItem, string>(__TAURI_INVOKE("mcp_plan_install", { clientId })),
 	/**  Writes the change the user was shown, and nothing else (the core checks the fingerprint). */
@@ -5378,6 +5383,12 @@ export type McpInstallStateItem = "noFile" | "notInstalled" | "installed" | "dif
 export type McpReadOnlyReasonItem = "allAgents" | "connectionOverride" | "connection" | "writesDenied" | "confirmUnsupported" | 
 /**  The engine cannot run agents' writes yet (`runs_agent_writes`). */
 "engineWithoutWrites";
+
+/**
+ *  The MCP page's state (ADR-104), as the core decides it: never "running", which nothing here
+ *  can prove.
+ */
+export type McpServerStateItem = { kind: "notSetUp" } | { kind: "setUp"; clients: number } | { kind: "called"; atMs: number; client: string; clients: number };
 
 export type McpSettingsItem = {
 	readOnly: boolean,

@@ -7,6 +7,15 @@
     "activity": "Activity",
     "security": "Security"
   },
+  "state": {
+    "notSetUp": "Not set up",
+    "notSetUpHint": "No AI client on this computer has spelaiondb mcp in its configuration, and no call is recorded.",
+    "setUp_one": "Set up in {{count}} AI client",
+    "setUp_other": "Set up in {{count}} AI clients",
+    "setUpHint": "No call is recorded. The app does not run the server: each AI client starts its own when it needs it.",
+    "called": "Last call {{time}}",
+    "calledHint": "{{client}} last called spelaiondb mcp at {{time}}. The app does not run the server: each AI client starts its own when it needs it."
+  },
   "config": {
     "clients": "AI clients",
     "noCli": "The spelaiondb command was not found next to the app or on the PATH, so no client can be set up from here. Install SpelaionDB with its installer, or the spelaiondb command line, and come back.",

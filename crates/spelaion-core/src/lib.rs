@@ -51,6 +51,7 @@ pub mod launch;
 mod load_rows;
 mod locks;
 pub mod masking;
+mod mcp_server_state;
 mod mongodb_srv;
 pub mod notebook;
 pub(crate) mod objects;
@@ -234,6 +235,7 @@ pub use load_rows::{
 };
 pub use locks::{BlockingNode, Lock, LockSnapshot, LockWait, blocking_tree, list_locks};
 pub use masking::{MASK, MaskPolicy};
+pub use mcp_server_state::{McpServerState, mcp_clients_set_up, mcp_server_state};
 pub use objects::{
     AlterationPlan, ColumnEdit, CreateKind, DroppedConstraint, EditableColumn, FoundObject,
     GrantedPrivilege, NewColumn, NewForeignKey, NewIndex, NewIndexKind, NewPrincipal, NewTable,

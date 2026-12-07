@@ -6723,6 +6723,46 @@ pub enum McpInstallStateItem {
     Unreadable,
 }
 
+/// The MCP page's state (ADR-104), as the core decides it: never "running", which nothing here
+/// can prove.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum McpServerStateItem {
+    NotSetUp,
+    SetUp {
+        clients: u32,
+    },
+    Called {
+        #[specta(type = specta_typescript::Number)]
+        at_ms: i64,
+        client: String,
+        clients: u32,
+    },
+}
+
+impl From<spelaion_core::McpServerState> for McpServerStateItem {
+    fn from(state: spelaion_core::McpServerState) -> Self {
+        use spelaion_core::McpServerState;
+        match state {
+            McpServerState::NotSetUp => Self::NotSetUp,
+            McpServerState::SetUp { clients } => Self::SetUp { clients },
+            McpServerState::Called {
+                at_ms,
+                client,
+                clients,
+            } => Self::Called {
+                at_ms,
+                client,
+                clients,
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum McpConfigLanguageItem {
