@@ -17,6 +17,7 @@ import { connectTabFromExplorer } from "../connect";
 import { scriptText } from "../dialogState";
 import { useApp } from "../store";
 import { confirmShown, usePreviewThenApply } from "../useDialogState";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 /** What the dialog does: create an account of a kind, or act on one the explorer lists. */
 export type AccountAction =
@@ -165,12 +166,28 @@ export function AccountDialog({ session, identity, request, logins, onClose, onD
     : t("objectChange.drop");
 
   return (
-    <div className="modal-backdrop">
-      <form className="modal object-change-dialog account-dialog" role="dialog" aria-modal="true" aria-label={title}
+    <DialogFrame
+      title={title}
+      className="object-change-dialog account-dialog"
+      onClose={onClose}
+      closeDisabled={busy}
+      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!busy) onClose(); } }}
+      footer={
+        <DialogFooter
+          secondary={!withPassword && (
+            <button type="button" className="ghost" onClick={openInEditor} disabled={!ready || busy}>{t("objectChange.openInEditor")}</button>
+          )}
+        >
+          <button type="button" onClick={onClose} disabled={busy} autoFocus={drop}>{t("cancel")}</button>
+          <button type="submit" form={`${ids}-form`} className={drop ? "danger" : "primary"} disabled={!ready || readOnly || busy}>
+            {busy ? t("objectChange.running") : actionLabel}
+          </button>
+        </DialogFooter>
+      }
+    >
+      <form id={`${ids}-form`} className="dialog-form"
         autoComplete="off"
-        onSubmit={(e) => { e.preventDefault(); if (ready && !readOnly && !busy) void apply(); }}
-        onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!busy) onClose(); } }}>
-        <h2>{title}</h2>
+        onSubmit={(e) => { e.preventDefault(); if (ready && !readOnly && !busy) void apply(); }}>
         {request.action === "create" && (
           <>
             <label className="field">
@@ -252,17 +269,7 @@ export function AccountDialog({ session, identity, request, logins, onClose, onD
         {production && <p className="warn small">{t("objectChange.production")}</p>}
         {readOnly && <p className="warn small">{t("accounts.readOnly")}</p>}
         {error && <p className="error small" role="alert">{error}</p>}
-        <div className="modal-actions">
-          {!withPassword && (
-            <button type="button" onClick={openInEditor} disabled={!ready || busy}>{t("objectChange.openInEditor")}</button>
-          )}
-          <span className="spacer" />
-          <button type="button" onClick={onClose} disabled={busy} autoFocus={drop}>{t("cancel")}</button>
-          <button type="submit" className={drop ? "danger" : "primary"} disabled={!ready || readOnly || busy}>
-            {busy ? t("objectChange.running") : actionLabel}
-          </button>
-        </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }

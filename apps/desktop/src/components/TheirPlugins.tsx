@@ -12,6 +12,7 @@ import { call, commands, type PendingPluginItem, type TheirPluginItem } from "..
 import { chooseOpenFile } from "../dialogs";
 import { startJob, type Job } from "../jobs";
 import { byteSize, usePlugins } from "../plugins";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -269,90 +270,89 @@ function AddDialog({ pending, onCancel, onAdd }: { pending: PendingPluginItem; o
   }
 
   return (
-    <div className="modal-backdrop">
-      <div
-        className="modal their-plugin-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="their-plugin-add-title"
-        aria-describedby="their-plugin-add-warning"
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            if (!busy) onCancel();
-          }
-        }}
-      >
-        <h2 id="their-plugin-add-title">{t("plugins.theirs.addTitle", { engine: pending.engineLabel })}</h2>
-        <p id="their-plugin-add-warning">{t("plugins.theirs.addWarning")}</p>
-        <dl className="their-plugin-facts">
-          <dt>{t("plugins.theirs.factPlugin")}</dt>
-          <dd className="mono">{`${pending.name} ${pending.version}`}</dd>
-          <dt>{t("plugins.theirs.factAuthor")}</dt>
-          <dd>{pending.author}</dd>
-          <dt>{t("plugins.theirs.factEngine")}</dt>
-          <dd>
-            {pending.engineLabel} <span className="mono muted">({pending.engine})</span>
-          </dd>
-          <dt>{t("plugins.theirs.factDialect")}</dt>
-          <dd>{pending.dialect ? t("plugins.theirs.dialectNamed", { dialect: pending.dialect }) : t("plugins.theirs.dialectNone")}</dd>
-          {pending.description && (
-            <>
-              <dt>{t("plugins.theirs.factDescription")}</dt>
-              <dd>{pending.description}</dd>
-            </>
-          )}
-          {origin.kind === "file" ? (
-            <>
-              <dt>{t("plugins.theirs.factFile")}</dt>
-              <dd className="mono">{origin.path}</dd>
-            </>
-          ) : (
-            <>
-              <dt>{t("plugins.theirs.factAddress")}</dt>
-              <dd className="mono">{origin.address}</dd>
-              <dt>{t("plugins.theirs.factHost")}</dt>
-              <dd className="mono">{origin.host}</dd>
-              {origin.archive && (
-                <>
-                  <dt>{t("plugins.theirs.factArchive")}</dt>
-                  <dd className="mono">{origin.archive}</dd>
-                  <dt>{t("plugins.theirs.factArchiveHost")}</dt>
-                  <dd className="mono">{origin.archiveHost}</dd>
-                </>
-              )}
-              {origin.arrivedFrom && (
-                <>
-                  <dt>{t("plugins.theirs.factArrivedFrom")}</dt>
-                  <dd className="mono">{origin.arrivedFrom}</dd>
-                </>
-              )}
-            </>
-          )}
-          <dt>{t("plugins.theirs.factSize")}</dt>
-          <dd>{byteSize(pending.archiveSize ?? 0, i18n.language)}</dd>
-          <dt>{t("plugins.theirs.factArchiveHash")}</dt>
-          <dd className="mono">{pending.archiveSha256}</dd>
-          <dt>{t("plugins.theirs.factProgramHash")}</dt>
-          <dd className="mono">{pending.programSha256}</dd>
-        </dl>
-        <p className="small">{t("plugins.theirs.addUnsupported")}</p>
-        {pending.replaces && <p className="small">{t("plugins.theirs.addReplaces", { version: pending.replaces })}</p>}
-        {error && (
-          <p className="error small" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="modal-actions">
+    <DialogFrame
+      title={t("plugins.theirs.addTitle", { engine: pending.engineLabel })}
+      className="their-plugin-dialog"
+      describedBy="their-plugin-add-warning"
+      onClose={onCancel}
+      closeDisabled={busy}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          if (!busy) onCancel();
+        }
+      }}
+      footer={
+        <DialogFooter>
           <button ref={cancel} onClick={onCancel} disabled={busy}>
             {t("plugins.cancel")}
           </button>
           <button className="primary" onClick={() => void confirm()} disabled={busy}>
             {busy ? t("plugins.theirs.adding") : t("plugins.theirs.addConfirm")}
           </button>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      }
+    >
+      <p id="their-plugin-add-warning">{t("plugins.theirs.addWarning")}</p>
+      <dl className="their-plugin-facts">
+        <dt>{t("plugins.theirs.factPlugin")}</dt>
+        <dd className="mono">{`${pending.name} ${pending.version}`}</dd>
+        <dt>{t("plugins.theirs.factAuthor")}</dt>
+        <dd>{pending.author}</dd>
+        <dt>{t("plugins.theirs.factEngine")}</dt>
+        <dd>
+          {pending.engineLabel} <span className="mono muted">({pending.engine})</span>
+        </dd>
+        <dt>{t("plugins.theirs.factDialect")}</dt>
+        <dd>{pending.dialect ? t("plugins.theirs.dialectNamed", { dialect: pending.dialect }) : t("plugins.theirs.dialectNone")}</dd>
+        {pending.description && (
+          <>
+            <dt>{t("plugins.theirs.factDescription")}</dt>
+            <dd>{pending.description}</dd>
+          </>
+        )}
+        {origin.kind === "file" ? (
+          <>
+            <dt>{t("plugins.theirs.factFile")}</dt>
+            <dd className="mono">{origin.path}</dd>
+          </>
+        ) : (
+          <>
+            <dt>{t("plugins.theirs.factAddress")}</dt>
+            <dd className="mono">{origin.address}</dd>
+            <dt>{t("plugins.theirs.factHost")}</dt>
+            <dd className="mono">{origin.host}</dd>
+            {origin.archive && (
+              <>
+                <dt>{t("plugins.theirs.factArchive")}</dt>
+                <dd className="mono">{origin.archive}</dd>
+                <dt>{t("plugins.theirs.factArchiveHost")}</dt>
+                <dd className="mono">{origin.archiveHost}</dd>
+              </>
+            )}
+            {origin.arrivedFrom && (
+              <>
+                <dt>{t("plugins.theirs.factArrivedFrom")}</dt>
+                <dd className="mono">{origin.arrivedFrom}</dd>
+              </>
+            )}
+          </>
+        )}
+        <dt>{t("plugins.theirs.factSize")}</dt>
+        <dd>{byteSize(pending.archiveSize ?? 0, i18n.language)}</dd>
+        <dt>{t("plugins.theirs.factArchiveHash")}</dt>
+        <dd className="mono">{pending.archiveSha256}</dd>
+        <dt>{t("plugins.theirs.factProgramHash")}</dt>
+        <dd className="mono">{pending.programSha256}</dd>
+      </dl>
+      <p className="small">{t("plugins.theirs.addUnsupported")}</p>
+      {pending.replaces && <p className="small">{t("plugins.theirs.addReplaces", { version: pending.replaces })}</p>}
+      {error && (
+        <p className="error small" role="alert">
+          {error}
+        </p>
+      )}
+    </DialogFrame>
   );
 }
 
@@ -387,43 +387,42 @@ function TrustAgainDialog({
   }
 
   return (
-    <div className="modal-backdrop">
-      <div
-        className="modal their-plugin-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="their-plugin-trust-title"
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            if (!busy) onCancel();
-          }
-        }}
-      >
-        <h2 id="their-plugin-trust-title">{t("plugins.theirs.trustTitle", { name: plugin.name })}</h2>
-        <p>{t("plugins.theirs.trustBody")}</p>
-        <dl className="their-plugin-facts">
-          <dt>{t("plugins.theirs.trustWas")}</dt>
-          <dd className="mono">{plugin.sha256}</dd>
-          <dt>{t("plugins.theirs.trustIs")}</dt>
-          <dd className="mono">{found}</dd>
-        </dl>
-        <p className="muted small">{t("plugins.theirs.trustHint")}</p>
-        {error && (
-          <p className="error small" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="modal-actions">
+    <DialogFrame
+      title={t("plugins.theirs.trustTitle", { name: plugin.name })}
+      className="their-plugin-dialog"
+      onClose={onCancel}
+      closeDisabled={busy}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          if (!busy) onCancel();
+        }
+      }}
+      footer={
+        <DialogFooter>
           <button ref={cancel} onClick={onCancel} disabled={busy}>
             {t("plugins.cancel")}
           </button>
           <button className="primary" onClick={() => void confirm()} disabled={busy}>
             {busy ? t("plugins.theirs.trusting") : t("plugins.theirs.trustConfirm")}
           </button>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      }
+    >
+      <p>{t("plugins.theirs.trustBody")}</p>
+      <dl className="their-plugin-facts">
+        <dt>{t("plugins.theirs.trustWas")}</dt>
+        <dd className="mono">{plugin.sha256}</dd>
+        <dt>{t("plugins.theirs.trustIs")}</dt>
+        <dd className="mono">{found}</dd>
+      </dl>
+      <p className="muted small">{t("plugins.theirs.trustHint")}</p>
+      {error && (
+        <p className="error small" role="alert">
+          {error}
+        </p>
+      )}
+    </DialogFrame>
   );
 }
 
@@ -457,36 +456,34 @@ function RemoveTheirsDialog({
   }
 
   return (
-    <div className="modal-backdrop">
-      <div
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="their-plugin-remove-title"
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            if (!busy) onCancel();
-          }
-        }}
-      >
-        <h2 id="their-plugin-remove-title">{t("plugins.theirs.removeTitle", { name: plugin.name })}</h2>
-        <p>{t("plugins.removeSessions", { count: openSessions, engines: plugin.engineLabel ?? plugin.name })}</p>
-        <p className="muted small">{t("plugins.theirs.removeHint")}</p>
-        {error && (
-          <p className="error small" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="modal-actions">
+    <DialogFrame
+      title={t("plugins.theirs.removeTitle", { name: plugin.name })}
+      onClose={onCancel}
+      closeDisabled={busy}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          if (!busy) onCancel();
+        }
+      }}
+      footer={
+        <DialogFooter>
           <button ref={cancel} onClick={onCancel} disabled={busy}>
             {t("plugins.cancel")}
           </button>
           <button className="danger" onClick={() => void confirm()} disabled={busy}>
             {busy ? t("plugins.removing") : t("plugins.removeConfirm")}
           </button>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      }
+    >
+      <p>{t("plugins.removeSessions", { count: openSessions, engines: plugin.engineLabel ?? plugin.name })}</p>
+      <p className="muted small">{t("plugins.theirs.removeHint")}</p>
+      {error && (
+        <p className="error small" role="alert">
+          {error}
+        </p>
+      )}
+    </DialogFrame>
   );
 }

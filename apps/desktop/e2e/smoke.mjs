@@ -698,12 +698,15 @@ try {
   await page.keyboard.press("Control+Shift+D");
   const emptyOpenObject = page.getByRole("dialog", { name: "Open object by name" });
   await emptyOpenObject.getByText("Connect a connection in the explorer first: the search reads its catalog.").waitFor();
-  const closeEmptyOpenObject = emptyOpenObject.getByRole("button", { name: "Close" });
+  const closeEmptyOpenObject = emptyOpenObject.getByRole("button", { name: "Close", exact: true });
+  const closeEmptyOpenObjectFrame = emptyOpenObject.getByRole("button", { name: "Close dialog" });
   await page.waitForFunction(() => document.activeElement?.textContent === "Close" && document.activeElement.closest('.open-object-dialog'));
+  await page.keyboard.press("Tab");
+  assert.equal(await closeEmptyOpenObjectFrame.evaluate((button) => document.activeElement === button), true);
   await page.keyboard.press("Tab");
   assert.equal(await closeEmptyOpenObject.evaluate((button) => document.activeElement === button), true);
   await page.keyboard.press("Shift+Tab");
-  assert.equal(await closeEmptyOpenObject.evaluate((button) => document.activeElement === button), true);
+  assert.equal(await closeEmptyOpenObjectFrame.evaluate((button) => document.activeElement === button), true);
   await page.keyboard.press("Escape");
   await emptyOpenObject.waitFor({ state: "detached" });
   await page.keyboard.press("Control+Shift+D");

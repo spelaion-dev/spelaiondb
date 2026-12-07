@@ -16,6 +16,7 @@ import { useApp } from "../store";
 import { connectionTag, listedConnection } from "../connectionKey";
 import { startJob, type Job } from "../jobs";
 import { ConfirmDelete } from "./ConfirmDelete";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { PageBanner, PageHeader, PagePanel } from "./FullPage";
 import { formatBytes } from "./ServerObservation";
 
@@ -449,43 +450,46 @@ function ConfirmRun({ task, plan, onCancel, onRun }: { task: TaskItem; plan: Tas
     return () => window.removeEventListener("keydown", onKey);
   }, [destructive, onCancel]);
   return (
-    <div className="modal-backdrop">
-      <div className="modal tasks-confirm" role="dialog" aria-modal="true" aria-labelledby="tasks-confirm-title">
-        <h2 id="tasks-confirm-title">{t("tasks.confirmTitle", { name: task.name })}</h2>
-        <p>{t("tasks.confirmBody", { connection: plan.connection })}</p>
-        <ul className="tasks-plan">
-          {plan.steps.map((step, i) => (
-            <li key={i}>
-              <code>{step}</code>
-            </li>
-          ))}
-        </ul>
-        {plan.risks.length > 0 && (
-          <>
-            <p className="tasks-plan-label">{t("tasks.confirmRisks")}</p>
-            <ul className="tasks-plan warning">
-              {plan.risks.map((risk, i) => (
-                <li key={i}>{risk}</li>
-              ))}
-            </ul>
-          </>
-        )}
-        {plan.notes.map((note, i) => (
-          <p key={i} className="muted small">
-            {note}
-          </p>
-        ))}
-        <p className="muted small">{t("tasks.confirmNothingYet")}</p>
-        <div className="modal-actions">
+    <DialogFrame
+      title={t("tasks.confirmTitle", { name: task.name })}
+      className="tasks-confirm"
+      onClose={onCancel}
+      footer={
+        <DialogFooter>
           <button ref={cancel} onClick={onCancel}>
             {t("tasks.cancel")}
           </button>
           <button ref={runButton} className={destructive ? "danger" : ""} onClick={onRun}>
             {t("tasks.runAnyway")}
           </button>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      }
+    >
+      <p>{t("tasks.confirmBody", { connection: plan.connection })}</p>
+      <ul className="tasks-plan">
+        {plan.steps.map((step, i) => (
+          <li key={i}>
+            <code>{step}</code>
+          </li>
+        ))}
+      </ul>
+      {plan.risks.length > 0 && (
+        <>
+          <p className="tasks-plan-label">{t("tasks.confirmRisks")}</p>
+          <ul className="tasks-plan warning">
+            {plan.risks.map((risk, i) => (
+              <li key={i}>{risk}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      {plan.notes.map((note, i) => (
+        <p key={i} className="muted small">
+          {note}
+        </p>
+      ))}
+      <p className="muted small">{t("tasks.confirmNothingYet")}</p>
+    </DialogFrame>
   );
 }
 
@@ -541,60 +545,64 @@ function EditTask({ task, onClose }: { task: TaskItem; onClose(saved: boolean): 
   }
 
   return (
-    <div className="modal-backdrop">
-      <div className="modal tasks-edit" role="dialog" aria-modal="true" aria-labelledby="tasks-edit-title">
-        <h2 id="tasks-edit-title">{t("tasks.editTitle")}</h2>
-        <label className="field">
-          {t("tasks.name")}
-          <input ref={first} name="task-name" value={name} disabled={saving} onChange={(e) => setName(e.target.value)} />
-        </label>
-        <label className="field">
-          {t("tasks.folder")}
-          <input name="task-folder" value={folder} placeholder={t("tasks.folderPlaceholder")} disabled={saving} onChange={(e) => setFolder(e.target.value)} />
-        </label>
-        <label className="field">
-          {t("tasks.connection")}
-          <select value={connection} disabled={saving} onChange={(e) => setConnection(e.target.value)}>
-            {!listedOriginal && task.connection && <option value={original}>{task.connection.id}</option>}
-            {choices.map((c) => (
-              <option key={c.tag} value={c.tag}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {task.path && (
-          <div className="field">
-            <label htmlFor="task-path">{t(reads ? "tasks.readsFrom" : "tasks.writesTo")}</label>
-            <div className="tasks-path-field">
-              <input id="task-path" value={path} spellCheck={false} disabled={saving} onChange={(e) => setPath(e.target.value)} />
-              <button disabled={saving} onClick={() => void choosePath()}>
-                {t("tasks.choose")}
-              </button>
-            </div>
-          </div>
-        )}
-        {task.sql !== null && task.sql !== undefined && (
-          <label className="field">
-            {t("tasks.query")}
-            <textarea className="tasks-sql" value={sql} rows={6} spellCheck={false} disabled={saving} onChange={(e) => setSql(e.target.value)} />
-          </label>
-        )}
-        <p className="muted small">{t("tasks.editHint")}</p>
-        {phase.kind === "failed" && (
-          <p className="error" role="alert">
-            {t("tasks.couldNotSave", { reason: phase.message })}
-          </p>
-        )}
-        <div className="modal-actions">
+    <DialogFrame
+      title={t("tasks.editTitle")}
+      className="tasks-edit"
+      onClose={() => onClose(false)}
+      closeDisabled={saving}
+      footer={
+        <DialogFooter>
           <button disabled={saving} onClick={() => onClose(false)}>
             {t("tasks.cancel")}
           </button>
           <button className="primary" disabled={saving || !name.trim()} onClick={() => void save()}>
             {saving ? t("tasks.saving") : t("tasks.saveChanges")}
           </button>
+        </DialogFooter>
+      }
+    >
+      <label className="field">
+        {t("tasks.name")}
+        <input ref={first} name="task-name" value={name} disabled={saving} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <label className="field">
+        {t("tasks.folder")}
+        <input name="task-folder" value={folder} placeholder={t("tasks.folderPlaceholder")} disabled={saving} onChange={(e) => setFolder(e.target.value)} />
+      </label>
+      <label className="field">
+        {t("tasks.connection")}
+        <select value={connection} disabled={saving} onChange={(e) => setConnection(e.target.value)}>
+          {!listedOriginal && task.connection && <option value={original}>{task.connection.id}</option>}
+          {choices.map((c) => (
+            <option key={c.tag} value={c.tag}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {task.path && (
+        <div className="field">
+          <label htmlFor="task-path">{t(reads ? "tasks.readsFrom" : "tasks.writesTo")}</label>
+          <div className="tasks-path-field">
+            <input id="task-path" value={path} spellCheck={false} disabled={saving} onChange={(e) => setPath(e.target.value)} />
+            <button disabled={saving} onClick={() => void choosePath()}>
+              {t("tasks.choose")}
+            </button>
+          </div>
         </div>
-      </div>
-    </div>
+      )}
+      {task.sql !== null && task.sql !== undefined && (
+        <label className="field">
+          {t("tasks.query")}
+          <textarea className="tasks-sql" value={sql} rows={6} spellCheck={false} disabled={saving} onChange={(e) => setSql(e.target.value)} />
+        </label>
+      )}
+      <p className="muted small">{t("tasks.editHint")}</p>
+      {phase.kind === "failed" && (
+        <p className="error" role="alert">
+          {t("tasks.couldNotSave", { reason: phase.message })}
+        </p>
+      )}
+    </DialogFrame>
   );
 }

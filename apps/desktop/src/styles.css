@@ -1881,20 +1881,9 @@ select {
 .tone-red { --tone: var(--prod); --tone-foreground: var(--tone-text); }
 .type-picker { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .type-picker select { flex: 1; min-width: 0; }
-.type-editor { width: min(560px, 92vw); max-height: 90vh; overflow-y: auto; }
+.modal.type-editor { width: min(560px, 92vw); }
 .type-editor .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .type-editor .field > span { color: var(--muted); font-size: var(--text-sm); }
-.type-editor fieldset {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  margin: 0;
-  padding: 10px 12px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-}
-.type-editor legend { padding: 0 4px; font-weight: 600; }
 /* Beats `.form-row > span`, which would grey the badge's text. */
 .form-row > .type-badge { color: var(--type-badge-color); font-size: var(--text-xs); }
 .form-row > .type-badge-small { font-size: var(--text-xs); }
@@ -2684,10 +2673,8 @@ select {
 .library-organize { max-width: 65%; }
 .library-organize[open] { display: flex; flex-direction: column; gap: var(--space-md); }
 .library-backdrop { background: var(--backdrop); z-index: var(--z-dialog); }
-.library-dialog { width: 400px; max-width: calc(100vw - var(--space-3xl)); padding: var(--space-2xl); gap: var(--space-lg); border-radius: var(--radius-lg); box-shadow: var(--shadow-dialog); }
-.library-dialog h2 { font-size: var(--text-lg); }
+.modal.library-dialog { width: min(400px, calc(100vw - var(--space-3xl))); }
 .library-dialog input { width: 100%; }
-.library-dialog .dialog-actions { display: flex; justify-content: flex-end; gap: var(--space-md); margin-top: var(--space-2xl); }
 .danger-text {
   color: var(--danger);
 }

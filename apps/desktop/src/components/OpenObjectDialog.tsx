@@ -12,6 +12,7 @@ import { usePreferences } from "../preferences";
 import { topDialog } from "../modalFocus";
 import { useApp } from "../store";
 import { keyText } from "../shortcuts";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -108,95 +109,92 @@ export function OpenObjectDialog({ initialConnection, onClose }: { initialConnec
 
   const kindLabel = (item: FoundObjectItem) => t(`kinds.${item.object.kind}`);
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div
-        className="modal open-object-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("openByName.title")}
-        onKeyDown={(e) => {
-          if (e.key === "Escape" && topDialog() === e.currentTarget) {
-            e.preventDefault();
-            e.stopPropagation();
-            onClose();
-          } else if (e.target instanceof HTMLInputElement && e.key === "ArrowDown") {
-            e.preventDefault();
-            setActive((i) => Math.min(i + 1, found.length - 1));
-          } else if (e.target instanceof HTMLInputElement && e.key === "ArrowUp") {
-            e.preventDefault();
-            setActive((i) => Math.max(i - 1, 0));
-          } else if (e.target instanceof HTMLInputElement && e.key === "Enter") {
-            e.preventDefault();
-            choose(found[active]);
-          }
-        }}
-      >
-        <h2>{t("openByName.title")}</h2>
-        {choices.length === 0 ? (
-          <>
-            <p className="muted small">{t("openByName.noneConnected")}</p>
-            <div className="modal-actions">
-              <button autoFocus onClick={onClose}>{t("app:tabs.close")}</button>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="open-object-search">
-              <input
-                type="search"
-                autoFocus
-                spellCheck={false}
-                value={text}
-                placeholder={t("openByName.placeholder")}
-                aria-label={t("openByName.name")}
-                aria-controls="open-object-results"
-                onChange={(e) => setText(e.target.value)}
-              />
-              {choices.length > 1 && (
-                <select
-                  aria-label={t("openByName.connection")}
-                  value={connection ? connectionTag(connection) : ""}
-                  onChange={(e) => setConnection(connectionOfTag(e.target.value))}
-                >
-                  {choices.map((c) => (
-                    <option key={connectionTag(keyOf(c))} value={connectionTag(keyOf(c))}>
-                      {shownName(c)}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-            {error && (
-              <p className="error small" role="alert">
-                {error}
-              </p>
+    <DialogFrame
+      title={t("openByName.title")}
+      className="open-object-dialog"
+      onClose={onClose}
+      onBackdropClick={onClose}
+      footer={choices.length === 0 && (
+        <DialogFooter>
+          <button autoFocus onClick={onClose}>{t("app:tabs.close")}</button>
+        </DialogFooter>
+      )}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && topDialog() === e.currentTarget) {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+        } else if (e.target instanceof HTMLInputElement && e.key === "ArrowDown") {
+          e.preventDefault();
+          setActive((i) => Math.min(i + 1, found.length - 1));
+        } else if (e.target instanceof HTMLInputElement && e.key === "ArrowUp") {
+          e.preventDefault();
+          setActive((i) => Math.max(i - 1, 0));
+        } else if (e.target instanceof HTMLInputElement && e.key === "Enter") {
+          e.preventDefault();
+          choose(found[active]);
+        }
+      }}
+    >
+      {choices.length === 0 ? (
+        <p className="muted small">{t("openByName.noneConnected")}</p>
+      ) : (
+        <>
+          <div className="open-object-search">
+            <input
+              type="search"
+              autoFocus
+              spellCheck={false}
+              value={text}
+              placeholder={t("openByName.placeholder")}
+              aria-label={t("openByName.name")}
+              aria-controls="open-object-results"
+              onChange={(e) => setText(e.target.value)}
+            />
+            {choices.length > 1 && (
+              <select
+                aria-label={t("openByName.connection")}
+                value={connection ? connectionTag(connection) : ""}
+                onChange={(e) => setConnection(connectionOfTag(e.target.value))}
+              >
+                {choices.map((c) => (
+                  <option key={connectionTag(keyOf(c))} value={connectionTag(keyOf(c))}>
+                    {shownName(c)}
+                  </option>
+                ))}
+              </select>
             )}
-            <ul id="open-object-results" className="open-object-results" role="listbox" ref={list} aria-label={t("openByName.results")}>
-              {found.map((item, i) => (
-                <li
-                  key={`${item.kind}:${item.object.schema}:${item.object.name}:${item.kind === "schemaObject" ? `${item.object.kind}:${item.object.detail ?? ""}` : ""}`}
-                  role="option"
-                  aria-selected={i === active}
-                  onMouseEnter={() => setActive(i)}
-                  onClick={() => choose(item)}
-                >
-                  <span className="label">{item.object.name}</span>
-                  <span className="muted small">
-                    {kindLabel(item)} · {item.object.schema}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            <p className="muted small" role="status">
-              {searching
-                ? t("openByName.searching")
-                : text.trim() !== "" && found.length === 0 && !error
-                  ? t("openByName.nothing")
-                  : t("openByName.hint", { enter: keyText("submit") })}
+          </div>
+          {error && (
+            <p className="error small" role="alert">
+              {error}
             </p>
-          </>
-        )}
-      </div>
-    </div>
+          )}
+          <ul id="open-object-results" className="open-object-results" role="listbox" ref={list} aria-label={t("openByName.results")}>
+            {found.map((item, i) => (
+              <li
+                key={`${item.kind}:${item.object.schema}:${item.object.name}:${item.kind === "schemaObject" ? `${item.object.kind}:${item.object.detail ?? ""}` : ""}`}
+                role="option"
+                aria-selected={i === active}
+                onMouseEnter={() => setActive(i)}
+                onClick={() => choose(item)}
+              >
+                <span className="label">{item.object.name}</span>
+                <span className="muted small">
+                  {kindLabel(item)} · {item.object.schema}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="muted small" role="status">
+            {searching
+              ? t("openByName.searching")
+              : text.trim() !== "" && found.length === 0 && !error
+                ? t("openByName.nothing")
+                : t("openByName.hint", { enter: keyText("submit") })}
+          </p>
+        </>
+      )}
+    </DialogFrame>
   );
 }
