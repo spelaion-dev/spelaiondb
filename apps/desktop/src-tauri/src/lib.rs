@@ -7131,6 +7131,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             plans::export_plan,
             workspace_info,
             mcp::mcp_clients,
+            mcp::mcp_server_state,
             mcp::mcp_plan_install,
             mcp::mcp_apply_install,
             mcp::mcp_settings,
