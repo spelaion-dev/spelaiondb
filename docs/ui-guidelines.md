@@ -169,7 +169,7 @@ Each role is defined for both themes:
   holds the connection's logo, name and type badge, then where the results come from ("Results of
   Query 1") at 600, the result picker (the result tabs' segmented control) only when the run holds
   several results or messages beside one (a notice, an echo, an error or a script's summary; not
-  the "Statement 1: 3 rows" line every statement adds, which the status line already says), the
+  the "Statement 1: 3 rows" line every statement adds, which the rows already say), the
   result's tools, and Re-attach results at the right
   end. Its row edit row is never drawn: its grid is read-only, and its status line says so
   before the rows and the time, with the short "Read-only" label whose tooltip and accessible
@@ -421,10 +421,16 @@ animate data, the grid, layout changes or anything while the user types. Under
 - The results panel's header (ADR-099) holds, in this order: the result tabs as a segmented
   control (a track on `--bg` with `--radius-md`; the active result, with its close button, or
   the messages on `--panel` with `--shadow-segment`; each tab with its count, "6 rows" for a
-  result and how many messages for Messages), then the run's time and connection in `--muted`
-  (the first thing to shorten when the bar is narrow), then the result toolbar, detach and
-  maximize at the end. A result tab keeps its menu, pin, rename (F2) and close button whatever
-  it looks like.
+  result, "1 of 3 rows" while a filter hides some, "500 rows (loading)" while more arrive, and
+  how many messages for Messages), then the run's time and connection in `--muted` once the run
+  has ended (the first thing to shorten when the bar is narrow), then the result toolbar, detach
+  and maximize at the end. A result tab keeps its menu, pin, rename (F2) and close button
+  whatever it looks like.
+- Each fact of a run shows once (SDB-591): the rows in the result tab, the time in the header.
+  The status line under a SQL tab's grid says only what neither says: a partial result's words
+  (SDB-367), a script's summary ("2 OK, 0 failed, 0 not run") and the error's first line. An
+  object tab, which has no results header (a table's data, a result window), says the rows and
+  the time in its status line; a result window whose picker is drawn leaves the rows to it.
 - The row edit bar (Add row, Duplicate, Delete, Revert, Undo, Redo, Save changes, Discard) is
   drawn only on a result the core says can be edited (ADR-099, point 8): the page reads the
   core's `EditabilityItem` and decides nothing itself. A read-only result draws no edit
@@ -662,7 +668,8 @@ lookups follow the same rules:
   text. On the busy tab, only what would conflict is disabled (Run script, Run options, the
   database picker, paging, edits); a tab that is running shows a spinner in the strip, and
   closing it asks first ("Close and cancel").
-- **End:** the result appears where it started (the status line's rows, summary and duration).
+- **End:** the result appears where it started (the result tab's rows, the header's time, the
+  status line's summary; an object tab's status line holds its rows and time).
   Nothing is re-run on its own after a reconnect.
 
 ## Layout, keyboard and language
