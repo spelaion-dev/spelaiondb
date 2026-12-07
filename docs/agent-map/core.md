@@ -243,7 +243,11 @@
   then the query rule's, mapped from `UpdateCopyError` with an exhaustive match). The app's
   `query_key_table` returns it with the matched table from one catalog read, and
   `table_editability` answers for a table data tab; the page draws the row edit bar only on
-  `Editable`. It decides nothing the edit itself does not check again. A new reason is a new
+  `Editable`. The page asks for every ended query result, also one whose statement it cannot
+  name alone (its run produced several results, or it kept no text): it sends no statement,
+  and the core answers with the session's reason first, then the engine's or "not one table"
+  (SDB-600); the page never words a reason itself. It decides nothing the edit itself does
+  not check again. A new reason is a new
   variant in both the core's enum and the app's `ReadOnlyReasonItem`, with its words in the
   grid; tests: `tests/references.rs`, `tests/edit_source.rs`, `tests/read_only_connection.rs`
   and `tests/session_read_only.rs`.
