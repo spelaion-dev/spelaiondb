@@ -1,6 +1,7 @@
 # ADR-099: The desktop workspace gets compact panels and a softer shape
 
-- **Status:** Accepted
+- **Status:** Accepted (point 6 amended by ADR-105: Oracle shows the interface's database icon,
+  since its only mark cannot be read at 18px)
 - **Date:** 2026-12-03 (Paco chose this direction after reviewing a mockup of the editor tab in
   both themes, over a warmer palette and over flat regions without panels)
 - **Amends:** the [Desktop UI guidelines](../ui-guidelines.md) where they make the workspace

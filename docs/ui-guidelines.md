@@ -257,7 +257,9 @@ Each role is defined for both themes:
   (light theme) or tint (dark theme) of it that reaches 3:1 against `--sidebar`, `--panel`,
   `--bg` and `--accent-soft` over them (ADR-099); the values live in
   `src/assets/engines/marks.json` and `contrast.test.mjs` checks them (the rule is in
-  `src/assets/engines/README.md`).
+  `src/assets/engines/README.md`). An engine whose only mark cannot be read at 18px (Oracle's
+  wordmark) shows the interface's database icon, as an engine without a mark does (ADR-105);
+  a mark is never cropped or redrawn to fit.
 - An icon without visible text has an accessible name and a tooltip with its name and
   shortcut.
 - Every icon goes through `Icon` (`components/Icons.tsx`), by a name that says what it means
