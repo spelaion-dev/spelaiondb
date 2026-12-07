@@ -20,7 +20,7 @@ import { call, commands, type ScriptEvent } from "../api";
 import type { Block, CellOutputItem, Inline } from "../bindings";
 import { connectionOfTag, connectionTag, keyOf, listedConnection, tabConnection, tabConnectionOf } from "../connectionKey";
 import { connectionTooltip } from "../connectionInfo";
-import { confirmOpenTransactions, openTabSession } from "../connect";
+import { confirmOpenTransactions, openTabSession, tabLabel } from "../connect";
 import { chooseSavePath } from "../dialogs";
 import { useConnectionName } from "../folders";
 import { cellId, newNotebookCellName, notebookCellsReferenced, notebookOf, readNotebookCells, setCells, syncNotebookText } from "../notebook";
@@ -34,7 +34,7 @@ import { ResultGrid } from "./ResultGrid";
 import { runOptionsOf } from "./RunOptions";
 import { sqlEditorColors, sqlEditorTheme } from "./SqlEditor";
 import { TransactionControls } from "./TransactionControls";
-import { TypeBadge } from "./TypeBadge";
+import { ObjectSource } from "./ObjectBar";
 import { Icon } from "./Icons";
 
 /** The SQL cell's own key: runs the cell (the region's own key, as the guidelines' map says). */
@@ -378,134 +378,145 @@ export function NotebookTab({ tab }: { tab: Tab }) {
     }
   }
 
-  const kind = connection?.kind ?? null;
   const totalSql = (cells ?? []).filter((cell) => cell.kind === "sql").length;
 
   return (
-    <div className="notebook-tab" aria-label={t("notebook.label")}>
-      <div className="toolbar">
-        <select
-          value={ownConnection ? connectionTag(ownConnection) : ""}
-          onChange={(e) => void changeConnection(e.target.value)}
-          aria-label={t("connection")}
-          title={connection ? connectionTooltip(connection) : t("connection")}
-          disabled={running || status === "connecting" || workspaceChanging}
-        >
-          <option value="">{t("noConnection")}</option>
-          {connections.map((c) => (
-            <option key={connectionTag(keyOf(c))} value={connectionTag(keyOf(c))} title={connectionTooltip(c)}>
-              {shownName(c)} ({c.engine}{c.kind ? `, ${c.kind.name}` : c.env ? `, ${c.env}` : ""})
-            </option>
-          ))}
-        </select>
-        {lost ? (
-          <span className="status status-lost" role="alert" title={lost.reason}>
-            {t("status.lost")}
-            <button className="ghost small" disabled={workspaceChanging} onClick={() => void reconnect()}>{t("reconnect")}</button>
-          </span>
-        ) : (
-          <span className={`status status-${status}`}>{t(`status.${status}`)}{version ? ` · ${version}` : ""}</span>
-        )}
-        {kind && <TypeBadge type={kind} />}
-        {status === "connected" && <TransactionControls tab={tab} running={running} onNotice={setNotice} />}
-        {notice && <span className={`small format-error ${notice.error ? "error" : "muted"}`} role={notice.error ? "alert" : "status"}>{notice.text}</span>}
-        <div className="spacer" />
-      </div>
-      <div className="toolbar notebook-actions">
-        {running ? (
-          <button onClick={() => void cancel()}>{t("notebook.cancelRun")}</button>
-        ) : (
-          <button className="primary" disabled={!cells || totalSql === 0 || workspaceChanging} onClick={() => void runAllCells()}>{t("notebook.runAll")}</button>
-        )}
-        <button className="ghost" disabled={!cells} onClick={() => void addCell("sql")} aria-label={t("notebook.addSql")} title={t("notebook.addSql")}><Icon name="plus" /> {t("notebook.sqlCell")}</button>
-        <button className="ghost" disabled={!cells} onClick={() => void addCell("markdown")} aria-label={t("notebook.addMarkdown")} title={t("notebook.addMarkdown")}><Icon name="plus" /> {t("notebook.markdownCell")}</button>
-        <button className="ghost" disabled={!cells || running} onClick={() => void exportHtml()}>{t("notebook.export")}</button>
-        <div className="spacer" />
-        <span className="small muted notebook-run-status" role="status">
-          {runAll.kind === "running" ? t("notebook.runningCell", { name: runAll.cell }) : ""}
-        </span>
-      </div>
-      {tab.restoreNotes && tab.restoreNotes.length > 0 && (
-        <div className="banner restore-notes" role="status">
-          <ul>
-            {tab.restoreNotes.map((note, i) => (
-              <li key={i}>
-                {note.kind === "connectionMissing"
-                  ? t("notebook.connectionMissing", { connection: note.connection })
-                  : note.kind === "databaseMissing"
-                    ? t("restore.databaseMissing", { database: note.database })
-                    : note.kind === "fileUnreadable"
-                      ? t("restore.fileUnreadable", { message: note.message })
-                      : t(`restore.${note.kind}`)}
-              </li>
-            ))}
-          </ul>
-          <button className="ghost small" onClick={() => updateTab(tab.id, { restoreNotes: undefined })}>{t("restore.dismiss")}</button>
-        </div>
-      )}
-      {notebook.problem && (
-        <div className="banner banner-error" role="alert">
-          <span>{cells ? t("notebook.writeProblem", { detail: notebook.problem }) : t("notebook.readProblem", { detail: notebook.problem })}</span>
-        </div>
-      )}
-      {runAll.kind === "ended" && (
-        <div className={`banner notebook-summary${runAll.stopped ? " banner-error" : ""}`} role="status" aria-label={t("notebook.summaryLabel")}>
-          <span>
-            {runAll.stopped
-              ? t("notebook.summaryStopped", { ran: runAll.ran, total: runAll.total, cell: runAll.stopped.cell, reason: outcomeText(runAll.stopped.reason, t), notRun: runAll.total - runAll.ran, seconds: (runAll.elapsedMs / 1000).toFixed(1) })
-              : t("notebook.summaryDone", { ran: runAll.ran, total: runAll.total, seconds: (runAll.elapsedMs / 1000).toFixed(1) })}
-          </span>
-          <button className="ghost small" onClick={() => setRunAll({ kind: "idle" })}>{t("restore.dismiss")}</button>
-        </div>
-      )}
-      <div className="notebook-cells">
-        {cells === null && !notebook.problem && <div className="empty">{t("notebook.reading")}</div>}
-        {cells === null && notebook.problem && <pre className="notebook-raw">{tab.sql}</pre>}
-        {cells?.length === 0 && <div className="empty">{t("notebook.empty")}</div>}
-        {cells?.map((cell, index) => (
-          <section
-            key={cell.id}
-            className={`notebook-cell notebook-cell-${cell.kind}`}
-            data-cell={cell.kind === "sql" ? cell.name : undefined}
-            aria-label={cell.kind === "sql" ? t("notebook.sqlCellLabel", { name: cell.name }) : t("notebook.markdownCellLabel", { number: index + 1 })}
-            onContextMenu={(e) => { e.preventDefault(); setMenu({ cell: cell.id, x: e.clientX, y: e.clientY }); }}
-            onKeyDown={(e) => {
-              if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
-                e.preventDefault();
-                const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                setMenu({ cell: cell.id, x: rect.left + 24, y: rect.top + 24 });
-              }
-            }}
-          >
-            {cell.kind === "sql" ? (
-              <SqlCell
-                tab={tab}
-                cell={cell}
-                index={index}
-                run={runs[cell.id]}
-                running={running}
-                expanded={expanded[cell.id]}
-                shownResult={shown[cell.id]}
-                onShowResult={(result) => setShown((s) => ({ ...s, [cell.id]: result }))}
-                onChange={(text) => updateCell(cell.id, { text })}
-                onRename={(name) => updateCell(cell.id, { name })}
-                onRun={() => void runCell(cell.id)}
-                onMenu={(x, y) => setMenu({ cell: cell.id, x, y })}
-                charts={charts}
-                chartShown={!!chartShown[cell.id]}
-                onChart={(result, settings) => setCharts((s) => ({ ...s, [result]: settings }))}
-                onChartShown={(on) => setChartShown((s) => ({ ...s, [cell.id]: on }))}
-                onResults={(update) => setRun(cell.id, (run) => (run ? { ...run, results: update(run.results) } : run!))}
-                viewerOpen={viewerOpen}
-                onViewerOpen={setViewerOpen}
-                viewerWidth={viewerWidth}
-                onViewerWidth={setViewerWidth}
-              />
+    // One plain object panel (ADR-100, point 2): the object bar (the connection's picker, the
+    // notebook, the session's state and the notebook's tools at the right), then rows divided by a
+    // line for its notices, and the cells filling the rest.
+    <div className="notebook-tab object-panels" aria-label={t("notebook.label")}>
+      <div className="object-panel object-panel-plain">
+        <div className="object-bar">
+          <ObjectSource
+            connection={ownConnection}
+            name={tabLabel(tab)}
+            picker={
+              <select
+                value={ownConnection ? connectionTag(ownConnection) : ""}
+                onChange={(e) => void changeConnection(e.target.value)}
+                aria-label={t("connection")}
+                title={connection ? connectionTooltip(connection) : t("connection")}
+                disabled={running || status === "connecting" || workspaceChanging}
+              >
+                <option value="">{t("noConnection")}</option>
+                {connections.map((c) => (
+                  <option key={connectionTag(keyOf(c))} value={connectionTag(keyOf(c))} title={connectionTooltip(c)}>
+                    {shownName(c)} ({c.engine}{c.kind ? `, ${c.kind.name}` : c.env ? `, ${c.env}` : ""})
+                  </option>
+                ))}
+              </select>
+            }
+          />
+          {lost ? (
+            <span className="status status-lost" role="alert" title={lost.reason}>
+              {t("status.lost")}
+              <button className="ghost small" disabled={workspaceChanging} onClick={() => void reconnect()}>{t("reconnect")}</button>
+            </span>
+          ) : (
+            <span className={`status status-${status}`}>{t(`status.${status}`)}{version ? ` · ${version}` : ""}</span>
+          )}
+          {status === "connected" && <TransactionControls tab={tab} running={running} onNotice={setNotice} />}
+          <div className="object-tools notebook-actions" role="toolbar" aria-label={t("notebook.tools")}>
+            <span className="notebook-run-status" role="status">
+              {runAll.kind === "running" ? t("notebook.runningCell", { name: runAll.cell }) : ""}
+            </span>
+            {running ? (
+              <button onClick={() => void cancel()}>{t("notebook.cancelRun")}</button>
             ) : (
-              <MarkdownCell cell={cell} onChange={(text) => updateCell(cell.id, { text })} onMenu={(x, y) => setMenu({ cell: cell.id, x, y })} />
+              <button className="primary" disabled={!cells || totalSql === 0 || workspaceChanging} onClick={() => void runAllCells()}>{t("notebook.runAll")}</button>
             )}
-          </section>
-        ))}
+            <button className="ghost" disabled={!cells} onClick={() => void addCell("sql")} aria-label={t("notebook.addSql")} title={t("notebook.addSql")}><Icon name="plus" /> {t("notebook.sqlCell")}</button>
+            <button className="ghost" disabled={!cells} onClick={() => void addCell("markdown")} aria-label={t("notebook.addMarkdown")} title={t("notebook.addMarkdown")}><Icon name="plus" /> {t("notebook.markdownCell")}</button>
+            <button className="ghost" disabled={!cells || running} onClick={() => void exportHtml()}>{t("notebook.export")}</button>
+          </div>
+        </div>
+        {notice && (
+          <div className="object-row">
+            <span className={notice.error ? "error" : undefined} role={notice.error ? "alert" : "status"}>{notice.text}</span>
+          </div>
+        )}
+        {tab.restoreNotes && tab.restoreNotes.length > 0 && (
+          <div className="object-row restore-notes" role="status">
+            <ul>
+              {tab.restoreNotes.map((note, i) => (
+                <li key={i}>
+                  {note.kind === "connectionMissing"
+                    ? t("notebook.connectionMissing", { connection: note.connection })
+                    : note.kind === "databaseMissing"
+                      ? t("restore.databaseMissing", { database: note.database })
+                      : note.kind === "fileUnreadable"
+                        ? t("restore.fileUnreadable", { message: note.message })
+                        : t(`restore.${note.kind}`)}
+                </li>
+              ))}
+            </ul>
+            <button className="ghost small" onClick={() => updateTab(tab.id, { restoreNotes: undefined })}>{t("restore.dismiss")}</button>
+          </div>
+        )}
+        {notebook.problem && (
+          <div className="object-row">
+            <span className="error" role="alert">{cells ? t("notebook.writeProblem", { detail: notebook.problem }) : t("notebook.readProblem", { detail: notebook.problem })}</span>
+          </div>
+        )}
+        {runAll.kind === "ended" && (
+          <div className="object-row notebook-summary" role="status" aria-label={t("notebook.summaryLabel")}>
+            <span className={runAll.stopped ? "error" : undefined}>
+              {runAll.stopped
+                ? t("notebook.summaryStopped", { ran: runAll.ran, total: runAll.total, cell: runAll.stopped.cell, reason: outcomeText(runAll.stopped.reason, t), notRun: runAll.total - runAll.ran, seconds: (runAll.elapsedMs / 1000).toFixed(1) })
+                : t("notebook.summaryDone", { ran: runAll.ran, total: runAll.total, seconds: (runAll.elapsedMs / 1000).toFixed(1) })}
+            </span>
+            <button className="ghost small" onClick={() => setRunAll({ kind: "idle" })}>{t("restore.dismiss")}</button>
+          </div>
+        )}
+        <div className="notebook-cells">
+          {cells === null && !notebook.problem && <div className="empty">{t("notebook.reading")}</div>}
+          {cells === null && notebook.problem && <pre className="notebook-raw">{tab.sql}</pre>}
+          {cells?.length === 0 && <div className="empty">{t("notebook.empty")}</div>}
+          {cells?.map((cell, index) => (
+            <section
+              key={cell.id}
+              className={`notebook-cell notebook-cell-${cell.kind}`}
+              data-cell={cell.kind === "sql" ? cell.name : undefined}
+              aria-label={cell.kind === "sql" ? t("notebook.sqlCellLabel", { name: cell.name }) : t("notebook.markdownCellLabel", { number: index + 1 })}
+              onContextMenu={(e) => { e.preventDefault(); setMenu({ cell: cell.id, x: e.clientX, y: e.clientY }); }}
+              onKeyDown={(e) => {
+                if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+                  e.preventDefault();
+                  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                  setMenu({ cell: cell.id, x: rect.left + 24, y: rect.top + 24 });
+                }
+              }}
+            >
+              {cell.kind === "sql" ? (
+                <SqlCell
+                  tab={tab}
+                  cell={cell}
+                  index={index}
+                  run={runs[cell.id]}
+                  running={running}
+                  expanded={expanded[cell.id]}
+                  shownResult={shown[cell.id]}
+                  onShowResult={(result) => setShown((s) => ({ ...s, [cell.id]: result }))}
+                  onChange={(text) => updateCell(cell.id, { text })}
+                  onRename={(name) => updateCell(cell.id, { name })}
+                  onRun={() => void runCell(cell.id)}
+                  onMenu={(x, y) => setMenu({ cell: cell.id, x, y })}
+                  charts={charts}
+                  chartShown={!!chartShown[cell.id]}
+                  onChart={(result, settings) => setCharts((s) => ({ ...s, [result]: settings }))}
+                  onChartShown={(on) => setChartShown((s) => ({ ...s, [cell.id]: on }))}
+                  onResults={(update) => setRun(cell.id, (run) => (run ? { ...run, results: update(run.results) } : run!))}
+                  viewerOpen={viewerOpen}
+                  onViewerOpen={setViewerOpen}
+                  viewerWidth={viewerWidth}
+                  onViewerWidth={setViewerWidth}
+                />
+              ) : (
+                <MarkdownCell cell={cell} onChange={(text) => updateCell(cell.id, { text })} onMenu={(x, y) => setMenu({ cell: cell.id, x, y })} />
+              )}
+            </section>
+          ))}
+        </div>
       </div>
       {menu && (
         <CellMenu
