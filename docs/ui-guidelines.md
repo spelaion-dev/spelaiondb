@@ -435,7 +435,8 @@ animate data, the grid, layout changes or anything while the user types. Under
   results in a window of their own say "Read-only" in their status line, with "Read-only here:
   edit the rows in the tab" in its tooltip and accessible description. The cell
   menu's edit actions keep their places and are disabled on a read-only result. On a query
-  result the bar and its read-only line are under the grid; a table data tab draws the bar as a
+  result the bar is under the grid, and the read-only line is in the grid's footer, left of the
+  selection's numbers, so nothing empty sits between the grid and it; a table data tab draws the bar as a
   row of its panel above the grid and says how its rows can be edited, "Checking editability…"
   included, in its status line (see "Shape, depth and size").
 - The grid draws its header and its row number column on `--grid-header`, 1px row and column
