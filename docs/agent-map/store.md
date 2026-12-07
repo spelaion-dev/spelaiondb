@@ -8,7 +8,9 @@
   the export dialog's last choices in `export.rs` (SDB-66: each value checked against its
   known values and bounds when saved and when read, an unusable one read as its default),
   the explorer's filters and bookmarks, the editor's open tabs per workspace and recent files in
-  `tabs.rs`, each table's filter history and default filter in `table_filters.rs`, saved ER
+  `tabs.rs`, the recently used connections in `recent_connections.rs` (SDB-603: only a
+  connection's store scope and id and when, the newest 20; `move_connection_settings` moves
+  them, a deleted connection is forgotten, and the app shows only those it lists now), each table's filter history and default filter in `table_filters.rs`, saved ER
   diagrams in `er_diagrams.rs` (ADR-084: a name and a document per workspace and connection,
   never interpreted here; `spelaion-core`'s `er/saved.rs` writes and checks the document; a
   moved connection keeps them), saved tasks and their runs in `tasks.rs` (ADR-089: a name unique
