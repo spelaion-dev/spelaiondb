@@ -8537,8 +8537,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.locator(".tabbar .tab .tab-label", { hasText: keptTab }).first().click();
     await page.locator(".tabbar .tab.active", { hasText: keptTab }).waitFor();
   }
-  // Needs (e2e/steps.mjs): reads the active tab's SQL.
-  step("process monitor: independent connection, filtering and SQL details", { needs: ["SQLite: aggregation"] });
+  // Needs (e2e/steps.mjs): reads the active tab's SQL; the MySQL and PostgreSQL passwords are typed in earlier steps.
+  step("process monitor: independent connection, filtering and SQL details", { needs: ["SQLite: aggregation", "direct PostgreSQL", "MySQL and MariaDB: password"] });
   const currentSqlBeforeMonitor = await panel.locator(".cm-content").innerText();
   await activities.getByRole("button", { name: "Processes", exact: true }).click();
   const processSidebar = page.locator("#processes-sidebar");
