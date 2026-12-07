@@ -10,9 +10,9 @@ use futures_util::stream::BoxStream;
 use spelaion_store::{
     AuditEntry, AuditFilter, AuditRecord, AuditSession, Bookmark, EditorPreferences,
     ExplorerFilter, ExplorerPreferences, FilteredTable, GridPreferences, HistoryEntry,
-    HistoryFilter, HistoryPage, MapPreferences, NewHistoryEntry, RecentFile, SavedTabs,
-    ScriptPreferences, SidePanelPreferences, Snippet, SnippetFilter, SnippetFolder, Store,
-    StoreError, ToolOutput,
+    HistoryFilter, HistoryPage, MapPreferences, NewHistoryEntry, RecentConnection, RecentFile,
+    SavedTabs, ScriptPreferences, SidePanelPreferences, Snippet, SnippetFilter, SnippetFolder,
+    Store, StoreError, ToolOutput,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -448,6 +448,19 @@ enum Request {
     },
     RemoveRecentFile {
         path: String,
+        reply: Reply<bool>,
+    },
+    UseRecentConnection {
+        workspace: String,
+        connection: String,
+        reply: Reply<()>,
+    },
+    RecentConnections {
+        reply: Reply<Vec<RecentConnection>>,
+    },
+    ForgetRecentConnection {
+        workspace: String,
+        connection: String,
         reply: Reply<bool>,
     },
     GetReconnectOnStart {
@@ -933,6 +946,25 @@ impl QueryHistory {
                         }
                         Request::RemoveRecentFile { path, reply } => {
                             let _ = reply.send(store.remove_recent_file(&path));
+                        }
+                        Request::UseRecentConnection {
+                            workspace,
+                            connection,
+                            reply,
+                        } => {
+                            let _ =
+                                reply.send(store.use_recent_connection(&workspace, &connection));
+                        }
+                        Request::RecentConnections { reply } => {
+                            let _ = reply.send(store.recent_connections());
+                        }
+                        Request::ForgetRecentConnection {
+                            workspace,
+                            connection,
+                            reply,
+                        } => {
+                            let _ =
+                                reply.send(store.forget_recent_connection(&workspace, &connection));
                         }
                         Request::GetReconnectOnStart { reply } => {
                             let _ = reply.send(store.reconnect_on_start());
@@ -1680,6 +1712,41 @@ impl QueryHistory {
     pub async fn remove_recent_file(&self, path: String) -> Result<bool, HistoryError> {
         self.request(|reply| Request::RemoveRecentFile { path, reply })
             .await
+    }
+
+    /// Puts a connection first in the recent connections (SDB-603): the user opened a session on
+    /// it in the app. `workspace` is its store scope, empty for a personal connection.
+    pub async fn use_recent_connection(
+        &self,
+        workspace: String,
+        connection: String,
+    ) -> Result<(), HistoryError> {
+        self.request(|reply| Request::UseRecentConnection {
+            workspace,
+            connection,
+            reply,
+        })
+        .await
+    }
+
+    /// The recent connections, newest first: only their store keys and when they were used.
+    pub async fn recent_connections(&self) -> Result<Vec<RecentConnection>, HistoryError> {
+        self.request(|reply| Request::RecentConnections { reply })
+            .await
+    }
+
+    /// Takes a connection out of the recent ones (it was deleted).
+    pub async fn forget_recent_connection(
+        &self,
+        workspace: String,
+        connection: String,
+    ) -> Result<bool, HistoryError> {
+        self.request(|reply| Request::ForgetRecentConnection {
+            workspace,
+            connection,
+            reply,
+        })
+        .await
     }
 
     /// Whether the app connects restored tabs at startup; off by default (ADR-036).

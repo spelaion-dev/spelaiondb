@@ -5,7 +5,10 @@
   "welcome": "Selecciona una conexión a la izquierda o abre una consulta nueva.",
   "welcomeScreen": {
     "paletteKeys": "{{shortcut}} todos los comandos",
-    "openObjectKeys": "{{shortcut}} abrir un objeto por nombre"
+    "openObjectKeys": "{{shortcut}} abrir un objeto por nombre",
+    "recentConnections": "Conexiones recientes",
+    "openRecentConnection": "Nueva consulta en {{name}}",
+    "usedAt": "Usada por última vez {{when}}"
   },
   "newQuery": "Nueva consulta",
   "resizeSidebar": "Ajustar la anchura del panel de conexiones",

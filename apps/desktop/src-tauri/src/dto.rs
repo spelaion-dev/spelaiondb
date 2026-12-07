@@ -7922,6 +7922,19 @@ pub struct RecentFileItem {
     pub exists: bool,
 }
 
+/// A connection the user used recently (SDB-603), as the core keeps it: its identity and when
+/// the app last opened a session on it. Nothing else: the page shows the connection as the
+/// explorer lists it now, and leaves out one it no longer lists (deleted, or its folder closed
+/// or not trusted).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentConnectionItem {
+    pub connection: ConnectionKeyItem,
+    /// Milliseconds since the Unix epoch.
+    #[specta(type = specta_typescript::Number)]
+    pub used_ms: i64,
+}
+
 /// The numbers about a grid selection (the calc panel), computed by the core over the stored
 /// result. Values are text as the grid shows them; counts are exact up to 2^53.
 #[derive(Debug, Clone, Serialize, Type)]
