@@ -65,3 +65,9 @@
   and override scope, then the personal ones; `set_mcp_connection_read_only` finds the
   connection's own folder by its key. The server itself never reads the open folders. Clearing (`clear_audit`) is
   the only delete and leaves a record.
+  The MCP page's header state is `spelaion_core::McpServerState` (`mcp_server_state.rs`,
+  ADR-104): not set up, set up in N AI clients' files (`mcp_clients::install_state`,
+  `Installed` or `Different`), or the latest recorded call (`audit_sessions(1)`, which a
+  clearing's record without a session never is). It never claims the server runs: the app
+  does not run it. Its tests are in the module; the smoke step is "the header says what this
+  computer proves".

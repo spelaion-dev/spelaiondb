@@ -1,6 +1,7 @@
 # ADR-100: The other views follow four archetypes of the compact workspace
 
-- **Status:** Accepted
+- **Status:** Accepted (point 5's example of the MCP page's state amended by ADR-104: the app
+  cannot know the server runs)
 - **Date:** 2026-12-03 (Paco approved mockups of the four archetypes, in both themes, after
   ADR-099's editor tab)
 - **Amends:** the [Desktop UI guidelines](../ui-guidelines.md) where they describe table data,
