@@ -516,9 +516,8 @@
   its footer per step with an exhaustive `switch`. A confirmation over a dialog (restore, run a
   file) is a sibling `DialogFrame` after it. A dialog's own class sets only its width (and its
   body's gap through `.x .dialog-body`): padding, gap or overflow on `.modal.x` would undo the
-  frame's. Still on their own `.modal` markup, to move when next changed (SDB-604's
-  follow-up): AccountDialog, ActivityTab's clear question, ConnectionTypesSettings' type
-  editor, ErDiagram's dialog, OpenObjectDialog, PluginsSettings' two questions,
-  ReleaseNotesDialog, ShortcutSettings' keys dialog, SnippetsPanel's library dialog, TasksPage's
-  confirmation and editor and TheirPlugins' three dialogs; the wizards (AddConnection,
-  TunnelEditor, Settings) and the command palette keep their own layout.
+  frame's. `onBackdropClick` closes on a press outside the dialog (OpenObjectDialog), and
+  `describedBy` names a live part of the body as the description (ShortcutSettings' state,
+  TheirPlugins' add warning). Only ErDiagram's dialog is still on its own `.modal` markup
+  (SDB-616 moves it next); the wizards (AddConnection, TunnelEditor, Settings) and the command
+  palette keep their own layout.
