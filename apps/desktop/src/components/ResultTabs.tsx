@@ -1,6 +1,7 @@
 // The result tabs of an editor tab (SDB-378): one per result the core keeps for it, with its
-// name, its count, its pin and its menu, drawn as a segmented control (ADR-099). Which results a run replaces, the names and the pins are the
-// core's: this draws them and asks through the registry's commands, like the tab strip.
+// name, its count (its rows, what a filter left of them, whether more arrive; SDB-591), its pin
+// and its menu, drawn as a segmented control (ADR-099). Which results a run replaces, the names
+// and the pins are the core's: this draws them and asks through the registry's commands, like the tab strip.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -10,7 +11,7 @@ import { runCommand } from "../commands";
 import type { ResultMeta } from "../store";
 import { CommandMenuItem } from "./CommandMenuItem";
 import { Icon } from "./Icons";
-import { ended } from "../resultEnd";
+import { ended, rowCountText } from "../resultEnd";
 
 /** The key that renames the focused result tab, as F2 renames a tab of the tab strip. */
 export const RESULT_RENAME_KEY = "F2";
@@ -77,7 +78,8 @@ export function ResultTabList({
             >
               {result.pinned && <Icon name="pin" />}
               <span className="result-tab-name">{name}</span>
-              <span className="result-tab-count">{t("results.rows", { count: result.rows, formattedCount: numbers.format(result.rows) })}</span>
+              {/* The result's rows, said only here where its tab is drawn (SDB-591). */}
+              <span className="result-tab-count">{rowCountText(result, t, numbers)}</span>
               {result.pinned && <span className="sr-only">{t("resultTabs.pinned")}</span>}
             </button>
             {session && active && ended(result) && (

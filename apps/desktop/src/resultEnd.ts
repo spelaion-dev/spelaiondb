@@ -52,3 +52,18 @@ export function partialText(end: ResultEndItem, rows: number, t: Translate, numb
   const reason = partialReason(end);
   return reason ? t(partialKey(reason), { count: rows, formattedCount: numbers.format(rows) }) : null;
 }
+
+/** A result's row count, said once (SDB-591): "6 rows", "1 of 3 rows" while a filter hides some,
+ *  with " (loading)" while rows still arrive. The result tab shows it; the status line only
+ *  where no result tab is drawn (a table's data, a result window with a single result). */
+export function rowCountText(
+  result: { rows: number; end: ResultEndItem; total?: number; filter?: string; columnFilters?: unknown[] },
+  t: Translate,
+  numbers: Intl.NumberFormat,
+): string {
+  const filtered = !!(result.filter || result.columnFilters?.length);
+  const rows = filtered
+    ? t("results.rowsFiltered", { count: result.rows, formattedCount: numbers.format(result.rows), total: numbers.format(result.total ?? result.rows) })
+    : t("results.rows", { count: result.rows, formattedCount: numbers.format(result.rows) });
+  return hasEnded(result.end) ? rows : `${rows}${t("results.loading", {})}`;
+}

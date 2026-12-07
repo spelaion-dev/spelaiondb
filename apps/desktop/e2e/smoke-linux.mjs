@@ -166,7 +166,22 @@ const dialog = (text) =>
     [text],
     { what: `a dialog with "${text}"` },
   );
-const statusline = (text) => visibleText(`${P} .statusline`, text);
+// A run that has ended says its rows (SDB-591): a SQL tab in the active result tab, once the
+// results' header shows the run's time (drawn only after the run ends, so the count is the new
+// run's); an object tab (a table's data) in its status line. Without `:has()`, which older
+// WebKitGTK lacks.
+const rowCount = (text) =>
+  wd.waitFor(
+    (scope, text) => [...document.querySelectorAll(`${scope} .result-tabs, ${scope} .object-status`)].some((place) => {
+      if (place.getClientRects().length === 0) return false;
+      const count = place.classList.contains("object-status")
+        ? place.querySelector(".statusline")
+        : place.querySelector(":scope > .result-run-meta") && place.querySelector(".result-tab.active .result-tab-count");
+      return !!count && count.textContent.includes(text);
+    }),
+    [P, text],
+    { what: `"${text}" as the result's rows` },
+  );
 
 async function newQuery(connection, sql, connect = async () => {}) {
   // Double-clicking a connection opens a new query on it.
@@ -271,7 +286,7 @@ try {
     );
     await wd.waitFor((p) => !!document.querySelector(`${p} .status-connected`), [P], { what: "the query tab to connect without opening the explorer" });
     await run();
-    await statusline("6 rows");
+    await rowCount("6 rows");
     await shot("03-sqlite");
   });
 
@@ -308,7 +323,7 @@ try {
     await newQuery("Shop (SQLite)", "select 1;");
     await wd.waitFor((p) => !!document.querySelector(`${p} .status-connected`), [P], { what: "the second query tab to connect" });
     await run();
-    await statusline("1 row");
+    await rowCount("1 row");
   });
 
   await step("SQL completion offers columns for a referenced table", async () => {
@@ -328,7 +343,7 @@ try {
   await step("typing replaces an editable result cell and Escape cancels it", async () => {
     await newQuery("Shop (SQLite)", "select id, name from customer order by id limit 3;");
     await run();
-    await statusline("3 rows");
+    await rowCount("3 rows");
     await button("Add row", P);
     const box = await wd.evaluate((p) => {
       const r = document.querySelector(`${p} .grid-canvas`).getBoundingClientRect();
@@ -359,23 +374,23 @@ try {
       const active = document.querySelector(`${p} .result-tab-item.active`);
       return active && active.dataset.result !== old;
     }, [P, oldResult], { what: "refresh to replace the result" });
-    await statusline("3 rows");
+    await rowCount("3 rows");
     const filter = await wd.element((p) => document.querySelector(`${p} input.result-filter`), [P]);
     await fill(filter, "Customer 1");
-    await statusline("1 of 3 rows");
+    await rowCount("1 of 3 rows");
     const filteredResult = await wd.evaluate((p) => document.querySelector(`${p} .result-tab-item.active`)?.dataset.result, P);
     await wd.click(await button("Refresh", `${P} .result-tools`));
     await wd.waitFor((p, old) => {
       const active = document.querySelector(`${p} .result-tab-item.active`);
       return active && active.dataset.result !== old && document.querySelector(`${p} input.result-filter`)?.value === "Customer 1";
     }, [P, filteredResult], { what: "refresh to restore the filter" });
-    await statusline("1 of 3 rows");
+    await rowCount("1 of 3 rows");
   });
 
   await step("copy two non-adjacent result rows", async () => {
     await newQuery("Shop (SQLite)", "select id, name from customer order by id limit 3;");
     await run();
-    await statusline("3 rows");
+    await rowCount("3 rows");
     const box = await wd.evaluate((p) => {
       const r = document.querySelector(`${p} .grid-canvas`).getBoundingClientRect();
       return { x: r.x, y: r.y };
@@ -409,7 +424,7 @@ try {
     const first = await dialog("Run these statements?");
     await wd.click(await button("Run", '[role="dialog"], .modal'));
     await wd.waitDetached(first, { what: "the first execution confirmation to close" });
-    await statusline("1 row");
+    await rowCount("1 row");
     await wd.click(await button("Refresh", `${P} .result-tools`));
     const againParams = await dialog("Query parameters");
     assert.equal(await wd.evaluate((d) => d.querySelector("input").value, againParams), "1", "refresh asks again and remembers the parameter");
@@ -418,7 +433,7 @@ try {
     const again = await dialog("Run these statements?");
     await wd.click(await button("Cancel", '[role="dialog"], .modal'));
     await wd.waitDetached(again, { what: "the refresh confirmation to close" });
-    await statusline("1 row");
+    await rowCount("1 row");
   });
 
   await step("DuckDB: a new database file made in the add-connection form, a query on it", async () => {
@@ -440,7 +455,7 @@ try {
     assert.match(readFileSync(join(userDir, "connections", "analytics.toml"), "utf8"), /engine = "duckdb"/);
     await newQuery("analytics", "create table sales as select range as id, [range, range * 2] as pair, {'city': 'Madrid'} as place from range(3);\nselect * from sales order by id;");
     await run();
-    await statusline("3 rows");
+    await rowCount("3 rows");
     assert.equal(await wd.evaluate((p) => document.querySelectorAll(`${p} button[aria-label="Refresh"]`).length, P), 0, "a multi-statement run has no Refresh");
     await shot("04-duckdb");
   });
@@ -474,7 +489,7 @@ try {
     await wd.press("Control+v");
     await visibleText(`${P} .cm-content`, "where city = 'A Coruña'");
     await run();
-    await statusline("1 row");
+    await rowCount("1 row");
     await shot("06-import-done");
   });
 
@@ -487,7 +502,7 @@ try {
     await wd.waitFor((p) => !!document.querySelector(`${p} .status-disconnected`) && !document.querySelector(`${p} [role="alert"]`), [P], { what: "the cancelled tab to stay disconnected without an error" });
     await run();
     await password("Postgres (Docker)", "spelaion");
-    await statusline("1 row");
+    await rowCount("1 row");
     await shot("07-postgres");
   });
 
@@ -499,7 +514,7 @@ try {
       // Only an encrypted session has a cipher: the row exists only if TLS is on.
       await newQuery(connection, `select 42 as answer, 'text ñ €' as txt, variable_value as cipher\nfrom ${cipher}\nwhere variable_name = 'Ssl_cipher' and variable_value <> '';`, () => password(connection, "spelaion"));
       await run();
-      await statusline("1 row");
+      await rowCount("1 row");
     });
   }
 
@@ -521,7 +536,7 @@ try {
       }
     });
     await run();
-    await statusline("1 row");
+    await rowCount("1 row");
     await shot("10-tunnel");
   });
 
@@ -530,14 +545,14 @@ try {
     await newQuery("ClickHouse through the tunnel", "select currentDatabase() as db, 'ñandú' as t, toDate('2024-02-29') as d;", () => password("ClickHouse through the tunnel", "spelaion"));
     await run();
 
-    await statusline("1 row");
+    await rowCount("1 row");
     await shot("10b-clickhouse-tunnel");
   });
 
   await step("Trino (a plugin only) behind the same two bastions, its pages followed there", async () => {
     await newQuery("Trino through the tunnel", "select count(*) as lines, 'ñandú' as t from lineitem;");
     await run();
-    await statusline("1 row");
+    await rowCount("1 row");
     await shot("10c-trino-tunnel");
   });
 
@@ -546,14 +561,14 @@ try {
     await newQuery("Oracle through the tunnel", "select user as who, 'ñandú' as t, date '2024-02-29' as d from dual;", () => password("Oracle through the tunnel", "spelaion"));
     await run();
 
-    await statusline("1 row");
+    await rowCount("1 row");
     await shot("10d-oracle-tunnel");
   });
 
   await step("libSQL (a plugin only) behind the same two bastions", async () => {
     await newQuery("libSQL through the tunnel", "select sqlite_version() as v, 'ñandú' as t, 1.5 as r;");
     await run();
-    await statusline("1 row");
+    await rowCount("1 row");
     await shot("10d-libsql-tunnel");
   });
 
@@ -561,7 +576,7 @@ try {
     await newQuery("Neo4j through the tunnel", "RETURN 'ñandú' AS t, 1.5 AS r, date('2024-02-29') AS d;", () => password("Neo4j through the tunnel", "spelaion-test"));
     await run();
 
-    await statusline("1 row");
+    await rowCount("1 row");
     await shot("10d-neo4j-tunnel");
   });
 
@@ -569,7 +584,7 @@ try {
     await newQuery("Databend through the tunnel", "select 'ñandú' as t, 1.5 as r, '2024-02-29'::date as d;", () => password("Databend through the tunnel", "spelaion-test"));
     await run();
 
-    await statusline("1 row");
+    await rowCount("1 row");
     await shot("10d-databend-tunnel");
   });
 
@@ -578,7 +593,7 @@ try {
     await run();
     await visibleText(P, "Statement 1: 1 row");
     await replaceQuery("select id, name from customer where id = 1;");
-    await run(); await statusline("1 row");
+    await run(); await rowCount("1 row");
     await button("Add row", P);
     const box = await wd.evaluate((p) => { const r = document.querySelector(`${p} .grid-canvas`).getBoundingClientRect(); return { x: r.x, y: r.y }; }, P);
     await wd.pointerAt(box.x + 52 + 110 + 20, box.y + 34 + 12);
@@ -602,7 +617,7 @@ try {
     assert.ok(formatted.includes("12345678901234567890") && formatted.includes("\n"), formatted);
     await wd.click(await button("Save changes", `${P} .result-editing`));
     await visibleText(P, "No pending changes");
-    await replaceQuery("select name from customer where id = 1;"); await run(); await statusline("1 row");
+    await replaceQuery("select name from customer where id = 1;"); await run(); await rowCount("1 row");
     const target = await wd.evaluate((p) => { const r = document.querySelector(`${p} .grid-canvas`).getBoundingClientRect(); return { x: r.x, y: r.y }; }, P);
     clipboard.set("not copied");
     await wd.pointerAt(target.x + 65, target.y + 46); await wd.press("Control+c");

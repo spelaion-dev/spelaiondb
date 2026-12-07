@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { afterRun, endResult, markRefreshable, sameResultColumns, withoutResults, withStartedResult } from "../src/runResults.ts";
-import { ended, hasEnded, partialKey, partialReason, partialText } from "../src/resultEnd.ts";
+import { ended, hasEnded, partialKey, partialReason, partialText, rowCountText } from "../src/resultEnd.ts";
 
 test("refresh does not reuse column positions when result columns change", () => {
   const col = { name: "name", logical: "text", nativeType: "text", masked: false };
@@ -75,6 +75,16 @@ test("the strip words a partial result by its reason and rows, and says nothing 
   assert.equal(hasEnded(LOADING), false);
   assert.equal(ended(undefined), false);
   assert.equal(ended({ end: WHOLE }), true);
+});
+
+test("a result's count says its rows, what a filter left of them, and whether more arrive", () => {
+  const numbers = new Intl.NumberFormat("en");
+  const t = (key, values) => (key === "results.loading" ? " (loading)" : `${key}:${values.formattedCount}${values.total ? `/${values.total}` : ""}`);
+  assert.equal(rowCountText({ rows: 6, end: WHOLE }, t, numbers), "results.rows:6");
+  assert.equal(rowCountText({ rows: 1, total: 3, filter: "a", end: WHOLE }, t, numbers), "results.rowsFiltered:1/3");
+  assert.equal(rowCountText({ rows: 2, total: 1000, columnFilters: [{}], end: WHOLE }, t, numbers), "results.rowsFiltered:2/1,000");
+  assert.equal(rowCountText({ rows: 500, columnFilters: [], end: LOADING }, t, numbers), "results.rows:500 (loading)");
+  assert.equal(rowCountText({ rows: 120000, end: partial("cancelled") }, t, numbers), "results.rows:120,000");
 });
 
 test("every reason has its words in English and Spanish", async () => {
