@@ -605,6 +605,15 @@
   connects or runs. `instance.rs` keeps one app per personal folder: a later launch hands its
   arguments to the running one over a local port, with a token from an owner-only file in the
   personal folder; any change there needs tests that try to hand over without it.
+  `approval.rs` is the second kind of message on that port (ADR-071): `ask_approval` (the
+  server's side) ends in exactly one `ApprovalOutcome` (approved with a `WriteApproval` made
+  for that statement's fingerprint, denied with a note, nobody to ask, no answer in time), and
+  dropping its future withdraws the request. `Approvals` (the app's side, given to
+  `InstanceServer::serve_with_approvals`; plain `serve` answers approvals `no`) holds pending
+  requests in memory, oldest first, at most `MAX_PENDING`; its `end` is the one transition of
+  `ApprovalState`. The answer never carries SQL, and anything that is not a well-formed answer
+  for this request and statement is never a yes. Changes need tests that forge an answer, a
+  token or a version, and the handover test while a request waits.
   `startup.rs` is what the desktop app says when it cannot start (SDB-283): no personal folder,
   a local store it cannot open (a newer version's is never started over: it says to update) or
   no window; the app shows it in a native dialog (`apps/desktop/src-tauri/src/startup.rs`, never
