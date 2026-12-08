@@ -8,6 +8,12 @@
   PostgreSQL rolls back only a failed one, ADR-086: never around transaction control, never in
   the history, `transaction::statement_savepoint` says which engines, `tests/script_runs.rs`)
   and `ResultStore` (results in the core, served in Arrow IPC windows).
+  A run's `ScriptSummary::failures` lists its failed statements (`FailedStatement`: index, byte
+  range and line in the text that ran, error; the first `LISTED_FAILURES`, SDB-570): every
+  place that counts a failure goes through `ScriptSummary::fail`, `end_on_panic` included. The
+  editor marks and lists them, and offers the rest only after a plain `ScriptStop::Failed`, so
+  a stop says whether the transaction was aborted or rolled back in every mode, Stop included
+  (ADR-035); `run_file.rs` returns the same list, its errors redacted.
   The `TunnelPool` shares one SSH chain between connections only when `tunnel_pool_key`
   (`open.rs`) is the same: the connection's layer, the folder whose profile it is, the teams'
   `known_hosts` it is checked against (ADR-075: two folders' profiles of the same name and
