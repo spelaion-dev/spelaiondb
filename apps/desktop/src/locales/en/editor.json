@@ -295,7 +295,12 @@
       "closed": "The session closed while statement {{index}}'s error waited for an answer.",
       "sessionLost": "The connection was lost while statement {{index}}'s error waited for an answer."
     },
-    "paused": "Statement {{index}} failed: waiting for your answer."
+    "paused": "Statement {{index}} failed: waiting for your answer.",
+    "failedList": "Failed statements:",
+    "failedAt": "Statement {{index}}, line {{line}}: {{reason}}",
+    "moreFailed": "…and {{count}} more.",
+    "runRest": "Run the rest, continuing past errors",
+    "whenFails": "When a statement fails…"
   },
   "history": {
     "title": "Query history",

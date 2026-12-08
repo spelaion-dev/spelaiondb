@@ -859,6 +859,8 @@ pub struct FileRunDoneItem {
     pub failed: f64,
     pub total: f64,
     pub millis: f64,
+    /// The statements that failed, where they are in the file and why (SDB-570).
+    pub failures: Vec<crate::dto::FailedStatementItem>,
 }
 
 /// How running an `.sql` file ended.
@@ -903,6 +905,7 @@ pub async fn run_sql_file(
                     failed: summary.failed as f64,
                     total: summary.total as f64,
                     millis: summary.elapsed.as_millis() as f64,
+                    failures: summary.failures.into_iter().map(Into::into).collect(),
                 },
                 |()| (),
             )

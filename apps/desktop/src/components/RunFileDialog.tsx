@@ -10,7 +10,7 @@ import { useSaveTask } from "./SaveTaskDialog";
 import { create } from "zustand";
 import { call, commands } from "../api";
 import { startJob, type Job } from "../jobs";
-import type { BackupEventItem, FilePlanItem, OnErrorItem } from "../bindings";
+import type { BackupEventItem, FailedStatementItem, FilePlanItem, OnErrorItem } from "../bindings";
 import { chooseOpenFile, openFilters } from "../dialogs";
 import { errorText as message, loadedValue, type Loaded } from "../dialogState";
 import { useJobPhase } from "../useDialogState";
@@ -53,7 +53,8 @@ function RunFileForm({ request }: { request: RunFileRequest }) {
   const [planned, setPlanned] = useState<Loaded<FilePlanItem>>({ kind: "idle" });
   const plan = loadedValue(planned);
   const [confirming, setConfirming] = useState(false);
-  const job = useJobPhase<Progress, { text: string }, { text: string }>();
+  // A run that went to the end lists the statements that failed, with their lines (SDB-570).
+  const job = useJobPhase<Progress, { text: string; failures: FailedStatementItem[]; failed: number }, { text: string }>();
   const { phase, running } = job;
   const [log, setLog] = useState<string[]>([]);
   const [now, setNow] = useState(Date.now());
@@ -148,6 +149,8 @@ function RunFileForm({ request }: { request: RunFileRequest }) {
                     seconds: seconds.format((ran.millis ?? 0) / 1000),
                   })
                 : t("runFile.done", { done: numbers.format(ran.done ?? 0), seconds: seconds.format((ran.millis ?? 0) / 1000) }),
+            failures: ran.failures,
+            failed: ran.failed ?? 0,
           });
           break;
         }
@@ -265,6 +268,21 @@ function RunFileForm({ request }: { request: RunFileRequest }) {
           <p role="status" className="backup-result">
             {phase.text}
           </p>
+        )}
+        {phase.kind === "done" && phase.failures.length > 0 && (
+          <div className="run-file-failures">
+            <p className="error small">{t("messages.failedList")}</p>
+            <ul aria-label={t("messages.failedList")}>
+              {phase.failures.map((failure) => (
+                <li key={failure.index} className="small">
+                  {t("messages.failedAt", { index: failure.index + 1, line: failure.line, reason: failure.message })}
+                </li>
+              ))}
+            </ul>
+            {phase.failed > phase.failures.length && (
+              <p className="muted small">{t("messages.moreFailed", { count: phase.failed - phase.failures.length })}</p>
+            )}
+          </div>
         )}
         {phase.kind === "failed" && (
           <p role="alert" className="error backup-result">

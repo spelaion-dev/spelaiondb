@@ -319,8 +319,8 @@ pub use selection_stats::{
 pub use server_family::ServerFamily;
 pub use server_settings::{ServerSetting, SettingKind, server_settings};
 pub use session::{
-    AnswerError, CoreEvent, ErrorAnswer, ErrorTicket, OnError, RunState, ScriptOptions, ScriptStop,
-    ScriptSummary, Session, StatementEnd, StatementError,
+    AnswerError, CoreEvent, ErrorAnswer, ErrorTicket, FailedStatement, LISTED_FAILURES, OnError,
+    RunState, ScriptOptions, ScriptStop, ScriptSummary, Session, StatementEnd, StatementError,
 };
 pub use session_read_only::{SessionReadOnlyError, set_session_read_only};
 pub use session_setup::{

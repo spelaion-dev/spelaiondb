@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use spelaion_driver_api::StatementSpan;
 use tokio::sync::oneshot;
 
 /// What a script run does when a statement fails.
@@ -121,8 +122,42 @@ impl std::fmt::Display for ScriptStop {
     }
 }
 
+/// The most failed statements a summary lists; [`ScriptSummary::failed`] still counts them all.
+pub const LISTED_FAILURES: usize = 1000;
+
+/// A statement of the script that failed (SDB-570): where it is in the text that ran and why,
+/// so the app lists it and marks it where it was written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedStatement {
+    /// Its position among the script's statements, from 0.
+    pub index: usize,
+    /// Where it is in the text that ran, in bytes, as the core's splitter read it.
+    pub start: usize,
+    pub end: usize,
+    /// The line it starts on in that text, from 1.
+    pub line: usize,
+    /// The error, as the statement's own failure says it.
+    pub message: String,
+}
+
+impl FailedStatement {
+    pub(crate) fn new(index: usize, span: StatementSpan, script: &str, message: &str) -> Self {
+        let start = span.start.min(script.len());
+        Self {
+            index,
+            start: span.start,
+            end: span.end,
+            line: 1 + script.as_bytes()[..start]
+                .iter()
+                .filter(|&&b| b == b'\n')
+                .count(),
+            message: message.to_string(),
+        }
+    }
+}
+
 /// What a script run did: "N statements: X ok, Y failed", and where its time went.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ScriptSummary {
     /// Statements in the script.
     pub statements: usize,
@@ -130,6 +165,8 @@ pub struct ScriptSummary {
     pub executed: usize,
     pub succeeded: usize,
     pub failed: usize,
+    /// The statements that failed, in the order they ran: the first [`LISTED_FAILURES`].
+    pub failures: Vec<FailedStatement>,
     /// How the run ended: `None` when it went through every statement its mode let it run
     /// (with [`crate::OnError::Continue`], or after Skip, some of them may have failed);
     /// otherwise why it stopped, at which statement, even the last.
@@ -144,6 +181,14 @@ impl ScriptSummary {
     /// Statements that were never sent.
     pub fn not_run(&self) -> usize {
         self.statements.saturating_sub(self.executed)
+    }
+
+    /// Counts a statement that failed, and lists it while the list has room.
+    pub(crate) fn fail(&mut self, failure: FailedStatement) {
+        self.failed += 1;
+        if self.failures.len() < LISTED_FAILURES {
+            self.failures.push(failure);
+        }
     }
 }
 

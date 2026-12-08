@@ -9,18 +9,18 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { call, commands, type CellEditItem, type ConnectionTypeItem, type CellInputItem, type ColumnFilterItem, type PendingEditItem, type PendingEdits, type ScriptEvent } from "../api";
 import { startJob, type Job } from "../jobs";
-import type { IncludedFileItem, ResolvedScriptItem, ScriptEchoItem, StatementOriginItem } from "../bindings";
+import type { IncludedFileItem, OnErrorItem, ResolvedScriptItem, ScriptEchoItem, ScriptSummaryItem, StatementOriginItem } from "../bindings";
 import type { EditabilityItem, ExplorerDatabaseItem_Serialize as ExplorerDatabaseItem, KeyTableItem, LoadEstimateItem_Serialize as LoadEstimateItem, LoadSourceItem, PlanSummary_Serialize as PlanSummary, PlanCapabilities_Serialize as PlanCapabilities, ResultPlacementItem, StatementEndItem } from "../bindings";
 import { byteSize } from "../plugins";
 import { PlanViewer } from "./PlanViewer";
-import { DEFAULT_PAGE_SIZE, EDITOR_COMMAND_EVENT, EDITS_COMMAND_EVENT, SAVE_QUERY_EVENT, useApp, type EditorCommand, useDialogs, type FilterMode, type ResultMeta, type ResultTabCommand, type RiskWaiver, type RunState, type SortState, type TableView, type Tab, type Translation } from "../store";
+import { DEFAULT_PAGE_SIZE, EDITOR_COMMAND_EVENT, EDITS_COMMAND_EVENT, SAVE_QUERY_EVENT, useApp, type EditorCommand, useDialogs, type FilterMode, type ResultMeta, type ResultTabCommand, type RiskWaiver, type FailureMark, type Message, type RunState, type SortState, type TableView, type Tab, type Translation } from "../store";
 import { confirmOpenTransactions, connectTabFromExplorer, explorerDatabase, openTabSession, schemasRefreshed, SET_ACTIVE_SCHEMA_EVENT, tabLabel } from "../connect";
 import { detachResults, reattachResults, sendMirror, serveRequests, type ResultsMirror, type ResultsRequest } from "../resultsWindow";
 import { connectionTooltip } from "../connectionInfo";
 import { afterRun, endResult, markRefreshable, sameResultColumns, withoutResults, withStartedResult } from "../runResults";
 import { ResultTabList } from "./ResultTabs";
 import { VariablesDialog } from "./VariablesDialog";
-import { byteToIndex } from "../text";
+import { byteIndexes, byteToIndex } from "../text";
 import { latestOnly } from "../latestRequest";
 import { ExportButton } from "./ExportButton";
 import { ResultFilter } from "./ResultFilter";
@@ -28,7 +28,7 @@ import { defaultChart, ResultChart, type ChartSettings } from "./ResultChart";
 import { editabilityStatus, ResultGrid, type GridEditing, type GridEditingState } from "./ResultGrid";
 import { TransposedView } from "./TransposedView";
 import { RunOptionsButton, runOptionsOf } from "./RunOptions";
-import { messagesSayMore, showsSummary, summaryMessages, summaryShort } from "../scriptRun";
+import { failureMessages, messagesSayMore, restAfter, showsSummary, summaryMessages, summaryShort, type ListedFailure } from "../scriptRun";
 import { runStatus } from "../runState";
 import { NOT_WAITING, notRunKey, press, runBlock, settle, waitingKey, type RunBlock, type SessionNow, type WaitingRun } from "../runWait";
 import { CONNECTING, DISCONNECTED, cancelling, connectFailed, connectFailure, connectedWith, isRunning, isConnecting, lostSession, runStateOf, serverVersion, sessionReadOnly, statusName } from "../tabState";
@@ -54,6 +54,8 @@ import { ended, partialText, rowCountText } from "../resultEnd";
 /** Engines whose sessions can change database with `USE` (a selector per tab). */
 /** No header sort: one list, so the grid sees the same value between renders. */
 const NO_TABLE_SORT: SortState[] = [];
+/** No failure marks: one array, so the editor keeps its marks between renders (SDB-570). */
+const NO_MARKS: FailureMark[] = [];
 
 function databaseSwitching(engine: string | undefined): boolean {
   // SurrealDB's picker moves a session to another namespace's database (SDB-334).
@@ -153,9 +155,32 @@ function translatedError(error: NonNullable<RunState["error"]>, t: TFunction<"ed
   return parts.join("\n");
 }
 
+/** A run as it was sent: `bound` when its text is not the editor's as it is (values written
+ *  in, a result's query), so nothing is underlined; `rest`, the editor's text it was read
+ *  from, when the statements after a failed one may run on their own (SDB-570). */
+type SentRun = RunRequest & { bound: boolean; rest: { text: string; from: number } | null };
+
+/** The line `index` (JS) is on in `text`, from 1. */
+function lineAt(text: string, index: number): number {
+  let line = 1;
+  for (let i = text.indexOf("\n"); i !== -1 && i < index; i = text.indexOf("\n", i + 1)) line++;
+  return line;
+}
+
+/** A run's marks and the lines that point at them, dropped once the editor's text changes:
+ *  they were for the text as it ran (SDB-570). */
+function withoutMarks(run: RunState): RunState {
+  return {
+    ...run,
+    marks: undefined,
+    error: run.error && run.error.offset != null ? { ...run.error, offset: null } : run.error,
+    messages: run.messages.map((m): Message => (m.goTo != null || m.offers ? { kind: m.kind, text: m.text, ...(m.translation ? { translation: m.translation } : {}) } : m)),
+  };
+}
+
 /** A run the user pressed, as it was then (SDB-525): its text and where its results go. */
 type PressedRun =
-  | { kind: "run"; request: RunRequest; placement: ResultPlacementItem }
+  | { kind: "run"; request: RunRequest; placement: ResultPlacementItem; onError?: OnErrorItem }
   | { kind: "explain"; request: RunRequest };
 
 
@@ -277,6 +302,11 @@ export function EditorTab({ tab }: { tab: Tab }) {
     return call(commands.bindParams(tab.id, text, values));
   }
   const editor = useRef<SqlEditorHandle>(null);
+  // The statements after the one the last run stopped at, and the editor's text they are read
+  // from (SDB-570): "Run the rest" runs them, until the text changes or another run ends.
+  const restRun = useRef<{ text: string; from: number; statements: number[] } | null>(null);
+  // Asks the toolbar's run options to open, from a stop's link to "When a statement fails".
+  const [runOptionsAsked, setRunOptionsAsked] = useState(0);
   const [plan, setPlan] = useState<PlanSummary | null>(null);
   const [planOpen, setPlanOpen] = useState(false);
   const [analyzePlan, setAnalyzePlan] = useState(false);
@@ -1445,7 +1475,7 @@ export function EditorTab({ tab }: { tab: Tab }) {
   function startPressed(pressed: PressedRun) {
     switch (pressed.kind) {
       case "run":
-        void run(pressed.request, false, queryPageSize, [], pressed.placement);
+        void run(pressed.request, false, queryPageSize, [], pressed.placement, pressed.request.text, pressed.onError);
         return;
       case "explain":
         void explainCurrent(pressed.request);
@@ -1534,8 +1564,9 @@ export function EditorTab({ tab }: { tab: Tab }) {
 
   /** `sort`: the grid's sort a paged query is read with (its header clicks); none for the
    *  query's own order, as every run from the editor. `placement`: where the core puts the
-   *  run's results (SDB-378). */
-  async function run(request: RunRequest, refreshingEdits = false, pageSize = queryPageSize, sort: SortState[] = [], placement: ResultPlacementItem = { kind: "replace" }, refreshSource = request.text) {
+   *  run's results (SDB-378). `onError`: what this run does when a statement fails, instead
+   *  of the tab's choice (the rest of a stopped run goes on past errors, SDB-570). */
+  async function run(request: RunRequest, refreshingEdits = false, pageSize = queryPageSize, sort: SortState[] = [], placement: ResultPlacementItem = { kind: "replace" }, refreshSource = request.text, onError?: OnErrorItem) {
     if (!refreshingEdits && (pendingCount > 0 || saving.now())) { setNotice({ text: t("edit.applyFirst"), error: true }); return; }
     if (queryPageBusy.current || startingRun.current || restoringView.current) return;
     if (!request.text.trim() || running || databaseBusyRef.current || useApp.getState().workspaceChanging ||
@@ -1567,7 +1598,11 @@ export function EditorTab({ tab }: { tab: Tab }) {
     // Positions in an error refer to the text that ran; with values written in, they no
     // longer match the editor, so nothing is underlined.
     // A re-run's text is a result's, not the editor's: nothing is underlined either.
-    const sent: RunRequest & { bound: boolean } = { text, from: request.from, bound: text !== request.text || placement.kind === "into" };
+    const bound = text !== request.text || placement.kind === "into";
+    // Its rest can run after a stop at a failed statement (SDB-570), picked from the editor's
+    // text as it ran: only when that is the text sent, so the statements the core counted are
+    // the editor's (no values written in, no client commands or included files).
+    const sent: SentRun = { text, from: request.from, bound, rest: bound ? null : { text, from: request.from } };
     // The core says which statements need a confirmation; without it, it refuses the run.
     const risky = await call(commands.scriptRisks(tab.id, sent.text)).catch(() => []);
     let confirmed = false;
@@ -1602,7 +1637,7 @@ export function EditorTab({ tab }: { tab: Tab }) {
     };
     // The script's `@echo` lines and included files' names, shown when the run reaches each,
     // and the files it included, which the core checks are still what it read (ADR-078).
-    const options = { ...runOptionsOf(tab), echoes, files };
+    const options = { ...runOptionsOf(tab), ...(onError ? { onError } : {}), echoes, files };
     try {
       if (tab.table) await call(commands.runScript(tab.id, sent.text, confirmed, options, placement, channel));
       else await call(commands.runQueryPage(tab.id, sent.text, pageSize, sort, confirmed, options, placement, channel));
@@ -1674,7 +1709,7 @@ export function EditorTab({ tab }: { tab: Tab }) {
       const started = startRun(text, text, false);
       const channel = new Channel<ScriptEvent>(), failures = new Map<number, string>();
       // PostgreSQL diagnostics refer to the generated EXPLAIN, so never underline source offsets.
-      channel.onmessage = event => handle(event, { ...request, text, bound: true }, started.startedAt, null, failures, started.run);
+      channel.onmessage = event => handle(event, { ...request, text, bound: true, rest: null }, started.startedAt, null, failures, started.run);
       const result = await call(commands.explainQuery(tab.id, text, options, channel));
       if (useApp.getState().tabs.some(item => item.id === tab.id)) setPlan(result);
       else await commands.releasePlan(result.id);
@@ -1691,7 +1726,56 @@ export function EditorTab({ tab }: { tab: Tab }) {
     return origin?.file ? t("messages.inFile", { file: origin.file, line: origin.line }) : null;
   }
 
-  function handle(event: ScriptEvent, request: RunRequest & { bound: boolean }, startedAt: number, page: { sql: string; pageSize: number; sort?: SortState[] } | null, failures: Map<number, string>, runId: number, origins: StatementOriginItem[] = []) {
+  /** The run's failed statements as its list shows them, and the editor's marks: where each
+   *  is in the editor, when the text that ran is its own, with its line there (SDB-570). */
+  function listFailures(summary: ScriptSummaryItem, request: SentRun, origins: StatementOriginItem[], doc: string): { entries: ListedFailure[]; marks: FailureMark[] } {
+    const failed = summary.failures;
+    if (failed.length === 0) return { entries: [], marks: [] };
+    const indexes = request.bound ? [] : byteIndexes(request.text, failed.flatMap((f) => [f.start, f.end]));
+    // Where each is in the editor: its start and end, JS indices.
+    const spans = failed.map((_, i) => ({ from: request.from + (indexes[2 * i] ?? 0), to: request.from + (indexes[2 * i + 1] ?? 0) }));
+    // Marked only where the editor still has each statement as it ran: picked statements run
+    // with the others blanked out, and the text may have been edited while it ran.
+    const marked = !request.bound && spans.every(({ from, to }) => doc.slice(from, to) === request.text.slice(from - request.from, to - request.from));
+    // The core counts lines in the text that ran; the editor's start where that text does.
+    const firstLine = request.bound ? 1 : lineAt(doc, request.from);
+    const entries = failed.map((f, i): ListedFailure => {
+      const place = placeOf(origins[f.index]);
+      return {
+        index: f.index,
+        line: place ? null : f.line + firstLine - 1,
+        reason: place ? `${place}: ${f.message}` : f.message,
+        goTo: marked ? spans[i]?.from ?? null : null,
+      };
+    });
+    const marks = marked ? failed.map((f, i) => ({ ...(spans[i] ?? { from: 0, to: 0 }), message: f.message })) : [];
+    return { entries, marks };
+  }
+
+  /** "Run the rest, continuing past errors" (SDB-570): the statements after the one the run
+   *  stopped at, picked by the core from the text as it ran, as a new run of the user's that
+   *  goes on past errors. It asks its questions again (the guard, the confirmations, ADR-037). */
+  async function runRest() {
+    const rest = restRun.current;
+    const engine = connection?.engine;
+    if (!rest || !engine) return;
+    try {
+      const picked = await call(commands.pickStatements(engine, rest.text, rest.statements));
+      if (restRun.current !== rest) return;
+      const request = { text: picked.text, from: rest.from + byteToIndex(rest.text, picked.span.start) };
+      pressRun({ kind: "run", request, placement: { kind: "replace" }, onError: "continue" });
+    } catch (e) {
+      setNotice({ text: message(e), error: true });
+    }
+  }
+
+  const messageActions = {
+    onGoTo: (index: number) => editor.current?.showAt(index),
+    onRunRest: () => void runRest(),
+    onRunOptions: () => setRunOptionsAsked((n) => n + 1),
+  };
+
+  function handle(event: ScriptEvent, request: SentRun, startedAt: number, page: { sql: string; pageSize: number; sort?: SortState[] } | null, failures: Map<number, string>, runId: number, origins: StatementOriginItem[] = []) {
     switch (event.kind) {
       case "runStarted":
         // What the core freed as the run started: every result that was not pinned, or none.
@@ -1777,6 +1861,11 @@ export function EditorTab({ tab }: { tab: Tab }) {
       case "scriptFinished": {
         const elapsedMs = performance.now() - startedAt;
         const summary = event.summary;
+        // Its failed statements, listed and marked where they were written (SDB-570), and the
+        // rest it may run after a stop at a failed one.
+        const listed = listFailures(summary, request, origins, tabNow()?.sql ?? "");
+        const after = request.rest ? restAfter(summary) : null;
+        restRun.current = request.rest && after ? { ...request.rest, statements: after } : null;
         // A run with no result of its own shows its messages.
         updateRun(tab.id, (r) => afterRun({
           ...r,
@@ -1786,7 +1875,10 @@ export function EditorTab({ tab }: { tab: Tab }) {
           running: false,
           elapsedMs,
           summary,
-          messages: showsSummary(summary) ? [...r.messages, ...summaryMessages(summary)] : r.messages,
+          messages: showsSummary(summary)
+            ? [...r.messages, ...summaryMessages(summary, after != null), ...failureMessages(listed.entries, summary.failed)]
+            : r.messages,
+          marks: listed.marks.length > 0 ? listed.marks : undefined,
         }, runId));
         useApp.getState().refreshHistory();
         if (mayChangeCompletionCatalog(request.text, connection?.engine ?? null)) {
@@ -2023,6 +2115,7 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
       {planOpen && plan ? <PlanViewer key={plan.id} summary={plan} tab={tab.id} controls={planControls} onBack={() => { setPlan(null); setPlanOpen(false); }} /> : <>{planOpen && planControls}<Results
         maximize={tab.table ? undefined : { maximized, onToggle: () => toggleResultsMaximized(tab.id) }}
         onDetach={tab.table ? undefined : () => void detach()}
+        messageActions={tab.table ? undefined : messageActions}
         run={tab.run}
         running={running}
         connectFailed={mirror.connectFailed}
@@ -2232,7 +2325,7 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
             <button className="editor-action editor-action-run" aria-label={t("runScript")} title={t("runScriptHint", { shortcut: commandShortcut("editor.runScript") })} disabled={running || historySaving || databaseBusy || tabStatus === "connecting" || workspaceChanging} onClick={() => editor.current?.runScript()}>
               <Icon name="runScript" />
             </button>
-            <RunOptionsButton tab={tab} disabled={running} />
+            <RunOptionsButton tab={tab} disabled={running} openAsked={runOptionsAsked} />
             <button className="editor-action" aria-label={t("plan.explain")} title={t("plan.explain")} disabled={running || historySaving || databaseBusy || tabStatus === "connecting" || workspaceChanging} onClick={() => void explainPressed()}><Icon name="plan" /></button>
             <EditorActionsButton runName={runName} />
             <span className="editor-actions-divider" aria-hidden="true" />
@@ -2261,6 +2354,12 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
             onChange={(sql) => {
               if (notice?.error) setNotice(null);
               updateTab(tab.id, { sql });
+              // A run's marks and its rest were for the text as it ran (SDB-570).
+              const ran = tabNow()?.run;
+              if (restRun.current || ran?.marks || ran?.error?.offset != null) {
+                restRun.current = null;
+                updateRun(tab.id, withoutMarks);
+              }
             }}
             engine={connection?.engine ?? null}
             catalog={completion.catalog}
@@ -2269,6 +2368,7 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
             onName={showName}
             onOutline={() => setOutlineOpen((open) => !open)}
             error={editorError}
+            marks={tab.run?.marks ?? NO_MARKS}
             cursorAtEnd={tab.fromTemplate}
             runName={runName}
           />
@@ -2377,7 +2477,12 @@ export function Results({
   maximize,
   onDetach,
   objectLayout,
+  messageActions,
 }: {
+  /** What the Messages tab's lines do in the SQL editor's tab (SDB-570): a failed statement
+   *  shows it in the editor, a stop at a failed one runs the rest or opens the run options.
+   *  Without them (a result in its own window) the lines are text. */
+  messageActions?: { onGoTo(index: number): void; onRunRest(): void; onRunOptions(): void };
   /** An object tab over a result grid (ADR-100): a table data tab or a result in its own window.
    *  No result tabs row; the result's toolbar goes into the object bar (`tools`), the row edit
    *  bar into its row of the panel (`editBar`), and the status line holds the pages and how the
@@ -2686,11 +2791,21 @@ export function Results({
           <div className="messages">
             {error && <pre className="error-box">{error}</pre>}
             {connectFailed && connectionEngine && <MissingPlugin engine={connectionEngine} />}
-            {run.messages.map((m, i) => (
-              <div key={i} className={`message message-${m.kind}`}>
-                {m.translation ? translated(m.translation, t, numbers) : m.text}
-              </div>
-            ))}
+            {run.messages.map((m, i) => {
+              const text = m.translation ? translated(m.translation, t, numbers) : m.text;
+              return (
+                <div key={i} className={`message message-${m.kind}`}>
+                  {/* A failed statement of the run's list shows it in the editor (SDB-570). */}
+                  {m.goTo != null && messageActions ? <button className="link" onClick={() => messageActions.onGoTo(m.goTo!)}>{text}</button> : text}
+                  {m.offers === "runRest" && messageActions && (
+                    <span className="message-actions">
+                      <button className="ghost small" disabled={running} onClick={messageActions.onRunRest}>{t("messages.runRest")}</button>
+                      <button className="link" onClick={messageActions.onRunOptions}>{t("messages.whenFails")}</button>
+                    </span>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

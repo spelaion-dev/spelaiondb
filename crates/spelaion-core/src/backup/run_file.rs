@@ -13,7 +13,7 @@ use super::process::BackupEvent;
 use super::{BackupError, io_error};
 use crate::guard::{Risk, script_risks};
 use crate::job::JobCancel;
-use crate::script::{OnError, ScriptOptions};
+use crate::script::{FailedStatement, OnError, ScriptOptions};
 use crate::{CoreEvent, Session};
 
 /// The largest file run: it is read and held whole, once.
@@ -38,6 +38,9 @@ pub struct FileRunSummary {
     pub failed: u64,
     pub total: u64,
     pub elapsed: Duration,
+    /// The statements that failed, where they are in the file and why, secrets taken out of
+    /// their errors (SDB-570): the first [`crate::LISTED_FAILURES`].
+    pub failures: Vec<FailedStatement>,
 }
 
 fn read(path: &Path) -> Result<(String, u64), BackupError> {
@@ -125,6 +128,7 @@ pub async fn run_sql_file(
         return Err(BackupError::Cancelled);
     };
     let (mut done, mut failed) = (0u64, 0u64);
+    let mut failures = Vec::new();
     let mut last = Instant::now();
     events(BackupEvent::Statements { done: 0, total });
     while let Some(event) = stream.next().await {
@@ -155,28 +159,44 @@ pub async fn run_sql_file(
             CoreEvent::Notice { notice, .. } => events(BackupEvent::Log {
                 line: crate::audit::redact_secrets(&notice.message),
             }),
+            CoreEvent::ScriptFinished { summary, .. } => {
+                failures = summary.failures;
+                for failure in &mut failures {
+                    failure.message = crate::audit::redact_secrets(&failure.message);
+                }
+            }
             CoreEvent::StatementStarted { .. }
             | CoreEvent::Rows { .. }
             | CoreEvent::ResultEnded { .. }
             | CoreEvent::ErrorPaused { .. }
-            | CoreEvent::ScriptFinished { .. }
             | CoreEvent::HistoryWarning { .. } => {}
         }
     }
     events(BackupEvent::Statements { done, total });
+    if cancel.is_cancelled() {
+        return Err(BackupError::Cancelled);
+    }
+    if failed > 0 && on_error == OnError::Stop {
+        // The statement it stopped at, with its line, so it is found in the file.
+        let at = match failures.last() {
+            Some(failure) => format!(
+                "statement {} (line {}), which failed: {}",
+                failure.index + 1,
+                failure.line,
+                failure.message
+            ),
+            None => "a failed statement".to_string(),
+        };
+        return Err(BackupError::Failed(format!(
+            "the run stopped at {at}, after {done} of {total}"
+        )));
+    }
     let summary = FileRunSummary {
         done,
         failed,
         total,
         elapsed: started.elapsed(),
+        failures,
     };
-    if cancel.is_cancelled() {
-        return Err(BackupError::Cancelled);
-    }
-    if failed > 0 && on_error == OnError::Stop {
-        return Err(BackupError::Failed(format!(
-            "the run stopped at a failed statement after {done} of {total}"
-        )));
-    }
     Ok(summary)
 }

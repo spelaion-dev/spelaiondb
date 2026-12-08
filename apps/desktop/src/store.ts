@@ -73,10 +73,23 @@ export interface Translation {
   values?: Record<string, string | number>;
 }
 
+/** A failed statement the editor marks (SDB-570): JS indices in its text, and the error. */
+export interface FailureMark {
+  from: number;
+  to: number;
+  message: string;
+}
+
 export interface Message {
   kind: "info" | "notice" | "error";
   text: string;
   translation?: Translation;
+  /** A failed statement's line in the run's list (SDB-570): where it is in the editor's text
+   *  (a JS index), shown there when the line is clicked. */
+  goTo?: number;
+  /** What the line offers (SDB-570): the stop at a failed statement offers to run the rest,
+   *  going on past errors, and links to the tab's "When a statement fails". */
+  offers?: "runRest";
 }
 
 export interface RunState {
@@ -101,6 +114,10 @@ export interface RunState {
   elapsedMs: number | null;
   /** What the core counted when the run ended (ADR-035). */
   summary?: ScriptSummaryItem;
+  /** The statements the run's failures mark in the editor (SDB-570), JS indices in its text:
+   *  until the text changes or the next run. None when the text that ran is not the editor's
+   *  as it is (values written in, an included file, a result's query). */
+  marks?: FailureMark[];
 }
 
 export type TableDetailKind = "columns" | "constraints" | "foreignKeys" | "references" | "indexes" | "triggers" | "properties" | "partitions" | "dependencies";

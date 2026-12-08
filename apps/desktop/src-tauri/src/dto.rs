@@ -2673,6 +2673,33 @@ pub struct ScriptSummaryItem {
     pub stop: Option<ScriptStopItem>,
     pub execution_ms: f64,
     pub fetch_ms: f64,
+    /// The statements that failed, in the order they ran (SDB-570): the first
+    /// [`spelaion_core::LISTED_FAILURES`]; `failed` counts them all.
+    pub failures: Vec<FailedStatementItem>,
+}
+
+/// A statement of a script that failed (SDB-570): where it is in the text that ran, in bytes,
+/// the line it starts on, from 1, and its error.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FailedStatementItem {
+    pub index: u32,
+    pub start: u32,
+    pub end: u32,
+    pub line: u32,
+    pub message: String,
+}
+
+impl From<spelaion_core::FailedStatement> for FailedStatementItem {
+    fn from(f: spelaion_core::FailedStatement) -> Self {
+        Self {
+            index: u32_of(f.index),
+            start: u32_of(f.start),
+            end: u32_of(f.end),
+            line: u32_of(f.line),
+            message: f.message,
+        }
+    }
 }
 
 impl From<spelaion_core::ScriptSummary> for ScriptSummaryItem {
@@ -2686,6 +2713,11 @@ impl From<spelaion_core::ScriptSummary> for ScriptSummaryItem {
             stop: s.stop.map(ScriptStopItem::from),
             execution_ms: millis(s.execution),
             fetch_ms: millis(s.fetch),
+            failures: s
+                .failures
+                .into_iter()
+                .map(FailedStatementItem::from)
+                .collect(),
         }
     }
 }

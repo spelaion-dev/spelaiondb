@@ -4010,6 +4010,18 @@ export type ExportedFileItem = {
 	summary: ExportSummaryItem,
 };
 
+/**
+ *  A statement of a script that failed (SDB-570): where it is in the text that ran, in bytes,
+ *  the line it starts on, from 1, and its error.
+ */
+export type FailedStatementItem = {
+	index: number,
+	start: number,
+	end: number,
+	line: number,
+	message: string,
+};
+
 export type FailureKindItem = "config" | "passwordRequired" | "keychainEmpty" | "cancelled" | "proxyAuth" | "sshAuth" | "hostUnreachable" | "hostKeyChanged" | "hostKeyRejected" | "dbAuth" | "dbNotFound" | "tls" | "timeout" | "kubernetes" | "ssm" | "oracleWritable" | "oracleNoReadOnlyUsers" | "oracleCommonUser" | "oracleMissingGrant" | "oracleLinks" | "oracleUserJava" | "oracleHostAces" | "oracleLibraries" | "oracleCheckFailed" | "other";
 
 /**
@@ -4075,6 +4087,8 @@ export type FileRunDoneItem = {
 	failed: number | null,
 	total: number | null,
 	millis: number | null,
+	/**  The statements that failed, where they are in the file and why (SDB-570). */
+	failures: FailedStatementItem[],
 };
 
 /**  What "Hide" and "Show only" in the explorer do with one name. */
@@ -7739,6 +7753,11 @@ export type ScriptSummaryItem_Deserialize = {
 	stop?: ScriptStopItem | null,
 	executionMs: number | null,
 	fetchMs: number | null,
+	/**
+	 *  The statements that failed, in the order they ran (SDB-570): the first
+	 *  [`spelaion_core::LISTED_FAILURES`]; `failed` counts them all.
+	 */
+	failures: FailedStatementItem[],
 };
 
 /**  "N statements: X ok, Y failed", and where the time went (ADR-035). */
@@ -7751,6 +7770,11 @@ export type ScriptSummaryItem_Serialize = {
 	stop: ScriptStopItem | null,
 	executionMs: number | null,
 	fetchMs: number | null,
+	/**
+	 *  The statements that failed, in the order they ran (SDB-570): the first
+	 *  [`spelaion_core::LISTED_FAILURES`]; `failed` counts them all.
+	 */
+	failures: FailedStatementItem[],
 };
 
 /**  The variables a script uses, in order, and the ones that have no value yet. */
