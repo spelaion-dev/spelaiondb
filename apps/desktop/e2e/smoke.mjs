@@ -3320,15 +3320,22 @@ try {
     ].join("\n");
     const markers = panel.locator(".cm-gutters .cm-lint-marker-error");
     const runRest = panel.getByRole("button", { name: "Run the rest, continuing past errors" });
+    // Cancel has the focus in the question, so Enter would cancel: "Run anyway" is clicked (by
+    // its exact name, so a pause before it set in Settings is waited out).
     const confirmRisk = async () => {
       const asked = page.getByRole("dialog", { name: "Run these statements?" });
       await asked.getByText("DELETE without WHERE: deletes every row").waitFor();
-      await page.keyboard.press("Enter");
+      await asked.getByRole("button", { name: "Run anyway", exact: true }).click();
       await asked.waitFor({ state: "detached" });
     };
     // Going on past errors: both failures listed after the summary, with their lines, and both
-    // marked in the editor; a click on one goes there.
-    await runOptions((options) => options.getByRole("radio", { name: "Continue", exact: true }).check());
+    // marked in the editor; a click on one goes there. No statement timeout of an earlier step
+    // stays on the tab: the connection's.
+    await runOptions(async (options) => {
+      await options.getByLabel("Statement timeout (seconds)").fill("");
+      await options.getByLabel("Statement timeout (seconds)").press("Enter");
+      await options.getByRole("radio", { name: "Continue", exact: true }).check();
+    });
     await replaceQuery(panel, tenStatements("listed_on"));
     await run(panel);
     await confirmRisk();
