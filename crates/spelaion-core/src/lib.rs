@@ -6,6 +6,7 @@
 mod agent_folders;
 pub mod agent_state;
 mod app_log;
+pub mod approval;
 pub mod audit;
 pub mod backup;
 mod catalog;

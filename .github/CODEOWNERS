@@ -16,6 +16,12 @@
 /crates/spelaion-core/src/import/source.rs             @petilolz @frglez
 /crates/spelaion-core/src/import/xlsx.rs               @petilolz @frglez
 
+# The local channel to the running app: a second launch's handover and the approval of an
+# agent's write by a person (SDB-397, ADR-071).
+/crates/spelaion-core/src/instance.rs           @petilolz @frglez
+/crates/spelaion-core/src/approval.rs           @petilolz @frglez
+/crates/spelaion-core/src/approval/             @petilolz @frglez
+
 # Which files a script's `@include` may read, and how much (ADR-078, point 7).
 /crates/spelaion-core/src/include.rs            @petilolz @frglez
 
