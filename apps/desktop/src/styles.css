@@ -2464,6 +2464,14 @@ select {
 .message-error {
   color: var(--danger);
 }
+/* A stop at a failed statement: run the rest, and the tab's "When a statement fails" (SDB-570). */
+.message-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-left: var(--space-sm);
+  color: var(--fg);
+}
 .message-notice {
   color: var(--muted);
 }
@@ -5925,6 +5933,14 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .backup-progress,
 .backup-result {
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+/* The statements of an .sql file that failed, with their lines (SDB-570). */
+.run-file-failures ul {
+  max-height: 160px;
+  overflow: auto;
+  margin: 0;
+  padding-left: var(--space-lg);
   overflow-wrap: anywhere;
 }
 

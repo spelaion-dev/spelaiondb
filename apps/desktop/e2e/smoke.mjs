@@ -3307,6 +3307,82 @@ try {
     });
   }
 
+  // Needs (e2e/steps.mjs): on the Shop query tab of the error step, with the run options of
+  // the script runs step (functions, kept when it is left out).
+  step("script runs: the failed statements listed and marked, and the rest run past errors (SDB-570)", { needs: ["error with its position underlined"] });
+  {
+    // Ten statements, one per line; the 3rd and the 7th repeat a key, the 9th asks first.
+    const tenStatements = (table) => [
+      `create temp table ${table} (id integer primary key);`,
+      ...[1, 1, 2, 3, 4, 2, 5].map((id) => `insert into ${table} values (${id});`),
+      `delete from ${table};`,
+      `select count(*) from ${table};`,
+    ].join("\n");
+    const markers = panel.locator(".cm-gutters .cm-lint-marker-error");
+    const runRest = panel.getByRole("button", { name: "Run the rest, continuing past errors" });
+    const confirmRisk = async () => {
+      const asked = page.getByRole("dialog", { name: "Run these statements?" });
+      await asked.getByText("DELETE without WHERE: deletes every row").waitFor();
+      await page.keyboard.press("Enter");
+      await asked.waitFor({ state: "detached" });
+    };
+    // Going on past errors: both failures listed after the summary, with their lines, and both
+    // marked in the editor; a click on one goes there.
+    await runOptions((options) => options.getByRole("radio", { name: "Continue", exact: true }).check());
+    await replaceQuery(panel, tenStatements("listed_on"));
+    await run(panel);
+    await confirmRisk();
+    await panel.locator(".statusline", { hasText: "8 OK, 2 failed, 0 not run" }).waitFor();
+    await showMessages();
+    await panel.getByText("10 statements: 8 OK, 2 failed, 0 not run", { exact: false }).waitFor();
+    await panel.getByText("Failed statements:").waitFor();
+    const third = panel.getByRole("button", { name: /^Statement 3, line 3: UNIQUE constraint failed/ });
+    const seventh = panel.getByRole("button", { name: /^Statement 7, line 7: UNIQUE constraint failed/ });
+    await third.waitFor();
+    await seventh.waitFor();
+    await page.waitForFunction(() => document.querySelectorAll(".tab-panel:not([hidden]) .cm-gutters .cm-lint-marker-error").length === 2);
+    assert.equal(await runRest.count(), 0, "a run that went on past errors has no rest to run");
+    await shot("sdb-570-failed-statements");
+    await seventh.click();
+    await page.waitForFunction(() => document.querySelector(".tab-panel:not([hidden]) .cm-activeLineGutter")?.textContent === "7");
+    await third.click();
+    await page.waitForFunction(() => document.querySelector(".tab-panel:not([hidden]) .cm-activeLineGutter")?.textContent === "3");
+    // The marks were for the text as it ran: an edit takes them away, and the list's links.
+    await page.keyboard.press("End");
+    await page.keyboard.insertText(" ");
+    await page.waitForFunction(() => document.querySelectorAll(".tab-panel:not([hidden]) .cm-gutters .cm-lint-marker-error").length === 0);
+    assert.equal(await third.count(), 0, "the list no longer points into the edited text");
+
+    // Stopping at the first failure: it alone is marked, and the stop offers the rest and the
+    // tab's choice of what a failure does.
+    await runOptions((options) => options.getByRole("button", { name: "Use the defaults" }).click());
+    await replaceQuery(panel, tenStatements("listed_stop"));
+    await run(panel);
+    await confirmRisk();
+    await panel.locator(".statusline", { hasText: "2 OK, 1 failed, 7 not run" }).waitFor();
+    await showMessages();
+    await panel.getByText("Stopped at statement 3, which failed.").waitFor();
+    assert.equal(await markers.count(), 1, "only the statement that ran and failed is marked");
+    await panel.getByRole("button", { name: "When a statement fails…" }).click();
+    const options = page.getByRole("dialog", { name: "Run options for this tab" });
+    await options.getByRole("group", { name: "When a statement fails" }).waitFor();
+    await page.keyboard.press("Escape");
+    await options.waitFor({ state: "detached" });
+    // The rest is a new run: the guard asks again, and it goes on past the 7th's failure.
+    await runRest.click();
+    await confirmRisk();
+    await panel.locator(".statusline", { hasText: "6 OK, 1 failed, 0 not run" }).waitFor();
+    await showMessages();
+    await panel.getByText("7 statements: 6 OK, 1 failed, 0 not run", { exact: false }).waitFor();
+    // Listed as the rest run's 4th statement, on the editor's line 7, and marked there alone.
+    const restFailure = panel.getByRole("button", { name: /^Statement 4, line 7: UNIQUE constraint failed/ });
+    await restFailure.waitFor();
+    await page.waitForFunction(() => document.querySelectorAll(".tab-panel:not([hidden]) .cm-gutters .cm-lint-marker-error").length === 1);
+    await restFailure.click();
+    await page.waitForFunction(() => document.querySelector(".tab-panel:not([hidden]) .cm-activeLineGutter")?.textContent === "7");
+    assert.equal(await runRest.count(), 0, "the rest went to the end: nothing more to run");
+  }
+
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
   step("SQL editor: VS Code line and multi-cursor shortcuts", { needs: ["error with its position underlined"] });
   await replaceQuery(panel, "first\nsecond");

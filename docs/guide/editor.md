@@ -30,6 +30,21 @@ highlighted is exactly what runs. **Run** in the editor's side toolbar does the 
 statement by statement, stopping at the first error. **Shift+Alt+F** or **Format** formats
 the selection or the whole script in the connection's dialect (one undo step).
 
+What a script does when a statement fails is the tab's **Run options › When a statement
+fails**: stop (the default, set in Settings › Scripts), continue with the next one, or ask.
+When the run ends, the Messages tab sums it up ("10 statements: 8 OK, 2 failed, 0 not run")
+and lists the statements that failed, each with its line and its error. Each is marked in the
+editor, underlined with a dot in the gutter and its error in the tooltip, until you change the
+text or run again; click one in the list to go there. Statements that never ran are not
+marked. A script whose text was changed on its way (values written in, client commands,
+included files) is listed but not marked, and offers no rest. A run that stopped at a failed statement offers **Run the rest,
+continuing past errors**, which runs the statements after it as a new run that goes on past
+errors; like any run, it asks again before risky statements. It is not offered when the
+failure aborted or rolled back the transaction (any error in a PostgreSQL transaction):
+roll back first, then run what is left. **When a statement fails…** beside it opens the run
+options. **Run SQL file…** lists the statements of the file that failed, with their lines,
+when it ends.
+
 `:name` placeholders (like those in generated SQL) ask for their values before running; the
 same name gets the same value everywhere, and the tab remembers them for the next run. The
 core writes them in as literals with the engine's quoting: numbers, `NULL`, `TRUE` and

@@ -295,7 +295,12 @@
       "closed": "La sesión se cerró mientras el error de la sentencia {{index}} esperaba respuesta.",
       "sessionLost": "Se perdió la conexión mientras el error de la sentencia {{index}} esperaba respuesta."
     },
-    "paused": "La sentencia {{index}} falló: esperando tu respuesta."
+    "paused": "La sentencia {{index}} falló: esperando tu respuesta.",
+    "failedList": "Sentencias que fallaron:",
+    "failedAt": "Sentencia {{index}}, línea {{line}}: {{reason}}",
+    "moreFailed": "…y {{count}} más.",
+    "runRest": "Ejecutar el resto, siguiendo tras los errores",
+    "whenFails": "Cuando una sentencia falla…"
   },
   "history": {
     "title": "Historial de consultas",

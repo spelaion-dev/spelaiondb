@@ -153,7 +153,7 @@ async fn ended(run: JoinHandle<Vec<CoreEvent>>) -> (Vec<CoreEvent>, ScriptSummar
         }) => {
             assert_eq!(*executed, summary.executed, "said once, by the summary");
             assert_eq!(*failed, summary.failed > 0, "said once, by the summary");
-            *summary
+            summary.clone()
         }
         other => panic!("the run finished: {other:?}"),
     };

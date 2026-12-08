@@ -20,12 +20,22 @@ export function runOptionsOf(tab: Tab): RunOptionsItem {
 
 const MODES: OnErrorItem[] = ["stop", "continue", "ask"];
 
-export function RunOptionsButton({ tab, disabled }: { tab: Tab; disabled: boolean }) {
+/** `openAsked`: each new value opens the panel, as a stop at a failed statement links to
+ *  "When a statement fails" (SDB-570). */
+export function RunOptionsButton({ tab, disabled, openAsked = 0 }: { tab: Tab; disabled: boolean; openAsked?: number }) {
   const { t } = useTranslation("editor");
   const updateTab = useApp((s) => s.updateTab);
   const defaultMode = usePreferences((s) => s.script.onError);
   const [open, setOpen] = useState<{ top: number; left: number } | null>(null);
   const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const rect = openAsked > 0 ? button.current?.getBoundingClientRect() : undefined;
+    if (!rect) return;
+    setOpen({ top: rect.top, left: rect.right + 4 });
+    // The first choice takes the focus, so the keyboard goes on from the link.
+    requestAnimationFrame(() => root.current?.querySelector<HTMLInputElement>(".run-options-panel input")?.focus());
+  }, [openAsked]);
   const own = tab.runOptions;
   const mode = own?.onError ?? defaultMode;
   const [timeout, setTimeoutText] = useState(own?.timeoutSeconds == null ? "" : String(own.timeoutSeconds));
@@ -64,6 +74,7 @@ export function RunOptionsButton({ tab, disabled }: { tab: Tab; disabled: boolea
   return (
     <div className="run-options" ref={root}>
       <button
+        ref={button}
         className={`editor-action${changed ? " editor-action-on" : ""}`}
         aria-label={t("runOptions.button")}
         aria-haspopup="dialog"
