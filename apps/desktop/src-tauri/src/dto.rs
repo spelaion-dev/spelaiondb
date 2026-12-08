@@ -1851,6 +1851,9 @@ pub struct ConnectionTypeDraft {
     /// This user is not asked before every run in the editor (ADR-098).
     #[serde(default)]
     pub waive_confirm_execution: bool,
+    /// This user's writes in the editor commit as they run: no smart commit (ADR-101).
+    #[serde(default)]
+    pub waive_smart_commit: bool,
 }
 
 impl From<&spelaion_config::ConnectionTypeConfig> for ConnectionTypeDraft {
@@ -1870,6 +1873,7 @@ impl From<&spelaion_config::ConnectionTypeConfig> for ConnectionTypeDraft {
             mask_columns: c.mask_columns.clone(),
             waive_confirm_data_changes: c.waive_confirm_data_changes,
             waive_confirm_execution: c.waive_confirm_execution,
+            waive_smart_commit: c.waive_smart_commit,
         }
     }
 }
@@ -1891,6 +1895,7 @@ impl From<ConnectionTypeDraft> for spelaion_config::ConnectionTypeConfig {
             mask_columns: d.mask_columns,
             waive_confirm_data_changes: d.waive_confirm_data_changes,
             waive_confirm_execution: d.waive_confirm_execution,
+            waive_smart_commit: d.waive_smart_commit,
         }
     }
 }
@@ -1921,26 +1926,30 @@ pub struct ConnectionTypeItem {
     /// What the editor asks before a run and before applying table edits: `safeguards` with
     /// this user's waivers taken off (ADR-098).
     pub editor: SafeguardsItem,
-    /// The editor's questions this user turned off for themselves (ADR-098).
+    /// The editor's questions (ADR-098) and smart commit (ADR-101) this user turned off for
+    /// themselves.
     pub waivers: WaiversItem,
-    /// This user may turn its questions off: no team defines it (ADR-098).
+    /// This user may turn its questions and smart commit off: no team defines it (ADR-098).
     pub waivable: bool,
 }
 
-/// The editor's questions a user turned off on a type (ADR-098).
+/// The editor's questions (ADR-098) and smart commit (ADR-101) a user turned off on a type.
 #[derive(Debug, Clone, Copy, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WaiversItem {
     pub data_changes: bool,
     pub execution: bool,
+    pub smart_commit: bool,
 }
 
-/// One of the editor's questions a user may turn off for themselves (ADR-098).
+/// One of the editor's questions (ADR-098), or smart commit (ADR-101), that a user may turn off
+/// for themselves.
 #[derive(Debug, Clone, Copy, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum WaivedQuestionItem {
     DataChanges,
     Execution,
+    SmartCommit,
 }
 
 impl From<WaivedQuestionItem> for spelaion_config::WaivedQuestion {
@@ -1948,6 +1957,7 @@ impl From<WaivedQuestionItem> for spelaion_config::WaivedQuestion {
         match q {
             WaivedQuestionItem::DataChanges => Self::DataChanges,
             WaivedQuestionItem::Execution => Self::Execution,
+            WaivedQuestionItem::SmartCommit => Self::SmartCommit,
         }
     }
 }
@@ -1971,6 +1981,7 @@ impl From<&spelaion_config::ConnectionType> for ConnectionTypeItem {
             waivers: WaiversItem {
                 data_changes: t.waivers.data_changes,
                 execution: t.waivers.execution,
+                smart_commit: t.waivers.smart_commit,
             },
             waivable: t.waivable(),
         }

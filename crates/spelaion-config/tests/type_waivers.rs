@@ -1,6 +1,7 @@
 //! A user's waivers of a type's questions (ADR-098): a personal `waive_confirm_data_changes` or
 //! `waive_confirm_execution` turns that question off in the editor, for this user only, on a
-//! built-in or personal type; a type a team defines stays as strict as the team set it, a team
+//! built-in or personal type, and `waive_smart_commit` turns its smart commit off the same way
+//! (ADR-101); a type a team defines stays as strict as the team set it, a team
 //! file can never waive, and nothing but the editor's safeguards changes. Temporary
 //! directories; no keychain, environment or command is touched.
 
@@ -187,7 +188,11 @@ fn a_type_the_team_defines_stays_as_strict_as_the_team_set_it() {
 fn a_team_file_can_never_waive() {
     let _turn = crate::serial::file_turn(module_path!());
     let fx = Fixture::new("team-file");
-    for key in ["waive_confirm_data_changes", "waive_confirm_execution"] {
+    for key in [
+        "waive_confirm_data_changes",
+        "waive_confirm_execution",
+        "waive_smart_commit",
+    ] {
         let path = fx.write(
             "repo/.spelaion/connection-types.toml",
             &format!("schema_version = 1\n[types.prod]\n{key} = true\n"),
@@ -272,4 +277,111 @@ fn check_notes_each_production_type_this_user_waived() {
         told[0]
     );
     assert!(told[0].contains("still ask"), "{}", told[0]);
+}
+
+/// ADR-101: a personal `waive_smart_commit` turns smart commit off in the editor's safeguards
+/// only, leaving the questions, `manual_commit` and idle rollback, and the type's own
+/// safeguards, as they were; Production's description stops saying that writes wait.
+#[test]
+fn a_smart_commit_waiver_turns_off_only_smart_commit_in_the_editor() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("smart-commit");
+    fx.write(
+        "user/connection-types.toml",
+        "schema_version = 1\n[types.prod]\nwaive_smart_commit = true\n\n[types.lab]\nname = \"Lab\"\nmanual_commit = true\nsmart_commit = true\nclose_idle_transaction_after = 600\nwaive_smart_commit = true\n",
+    );
+    fx.write("user/connections/live.toml", &sqlite("prod"));
+    fx.write("user/connections/bench.toml", &sqlite("lab"));
+    let trust = fx.untrusted();
+    let config = load(Some(&fx.repo()), &fx.user());
+
+    let live = fx.resolve(&trust, &personal("live"));
+    // The type itself keeps smart commit: whatever is not the editor reads this.
+    assert!(live.safeguards().smart_commit);
+    let editor = live.editor_safeguards(&config);
+    assert!(!editor.smart_commit);
+    // The question before data changes still asks: it is waived on its own, or not at all.
+    assert!(editor.confirm_data_changes);
+    let kind = live.kind.clone().unwrap();
+    assert!(kind.waivers.smart_commit);
+    assert!(!kind.waivers.data_changes && !kind.waivers.execution);
+    assert_eq!(
+        kind.description.as_deref(),
+        Some("Production database: every change is confirmed")
+    );
+
+    // A personal type keeps its manual commit and idle rollback.
+    let bench = fx.resolve(&trust, &personal("bench"));
+    let editor = bench.editor_safeguards(&config);
+    assert!(bench.safeguards().smart_commit && !editor.smart_commit);
+    assert!(editor.manual_commit);
+    assert_eq!(editor.close_idle_transaction_after, Some(600));
+
+    // Without the waiver, smart commit and the description are back.
+    fx.write("user/connection-types.toml", "schema_version = 1\n");
+    let config = load(Some(&fx.repo()), &fx.user());
+    assert!(live.editor_safeguards(&config).smart_commit);
+    let types = ConnectionTypes::load(&config, &trust);
+    assert_eq!(
+        types.get("prod").unwrap().description.as_deref(),
+        Some("Production database: every change is confirmed, and writes wait for Commit")
+    );
+}
+
+/// ADR-101: on a type a trusted folder defines, the smart commit waiver is ignored.
+#[test]
+fn a_type_the_team_defines_keeps_its_smart_commit() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("team-smart-commit");
+    fx.write(
+        "repo/.spelaion/connection-types.toml",
+        "schema_version = 1\n[types.prod]\nname = \"Prod EU\"\n",
+    );
+    fx.write("repo/.spelaion/connections/live.toml", &sqlite("prod"));
+    let trust = fx.trusted();
+    fx.write(
+        "user/connection-types.toml",
+        "schema_version = 1\n[types.prod]\nwaive_smart_commit = true\n",
+    );
+    let config = load(Some(&fx.repo()), &fx.user());
+    let live = fx.resolve(&trust, &ws("live"));
+    let kind = live.kind.clone().unwrap();
+    assert!(!kind.waivable());
+    assert!(!kind.waivers.smart_commit);
+    assert!(live.editor_safeguards(&config).smart_commit);
+    assert!(personal_waiver_notes(&config, &trust).is_empty());
+}
+
+/// ADR-101: Settings writes the smart commit waiver as one key, and `spelaiondb check` tells it.
+#[test]
+fn a_smart_commit_waiver_is_written_alone_and_noted_by_check() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("smart-commit-write");
+    fx.write("user/connections/live.toml", &sqlite("prod"));
+    let trust = fx.untrusted();
+    let live = fx.resolve(&trust, &personal("live"));
+    let editor = |fx: &Fixture| live.editor_safeguards(&load(Some(&fx.repo()), &fx.user()));
+    assert!(editor(&fx).smart_commit);
+
+    set_personal_waiver(&fx.user(), "prod", WaivedQuestion::SmartCommit, true).unwrap();
+    assert!(!editor(&fx).smart_commit);
+    assert!(editor(&fx).confirm_data_changes);
+    let text = std::fs::read_to_string(fx.user().join("connection-types.toml")).unwrap();
+    assert!(
+        text.contains("[types.prod]\nwaive_smart_commit = true"),
+        "{text}"
+    );
+    let notes = personal_waiver_notes(&load(Some(&fx.repo()), &fx.user()), &trust);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains("your writes on Production (prod) connections commit as they run"),
+        "{}",
+        notes[0]
+    );
+
+    set_personal_waiver(&fx.user(), "prod", WaivedQuestion::SmartCommit, false).unwrap();
+    assert!(editor(&fx).smart_commit);
+    let text = std::fs::read_to_string(fx.user().join("connection-types.toml")).unwrap();
+    assert!(!text.contains("waive_smart_commit"), "{text}");
+    assert!(personal_waiver_notes(&load(Some(&fx.repo()), &fx.user()), &trust).is_empty());
 }

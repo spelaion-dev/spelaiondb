@@ -9820,6 +9820,54 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   const askedAgain = page.getByRole("dialog", { name: "Run these statements?" });
   await askedAgain.getByRole("button", { name: "Cancel" }).click();
   await askedAgain.waitFor({ state: "detached" });
+  // ADR-101: smart commit turned off for this user, next to the questions in Settings ›
+  // Connection types. The list says so and Production's description stops saying that writes
+  // wait; a tab connected after it commits each write as it runs, and still asks first.
+  await withSettings("types", async (settings) => {
+    const production = settings.getByRole("listitem", { name: "Production" });
+    await production.getByText("writes wait for Commit", { exact: false }).waitFor();
+    await production.getByRole("button", { name: "Edit…" }).click();
+    const prodEditor = page.getByRole("dialog", { name: "Connection type Production" });
+    const dontHold = prodEditor.getByRole("checkbox", { name: "Don't make my writes wait for Commit" });
+    assert.ok(!(await dontHold.isChecked()));
+    await dontHold.check();
+    await shot("sdb-593-waive-smart-commit");
+    await prodEditor.getByRole("button", { name: "Save" }).click();
+    await prodEditor.waitFor({ state: "detached" });
+    await production.getByText(/your writes not waiting for Commit/).waitFor();
+    assert.equal(await production.getByText("writes wait for Commit", { exact: false }).count(), 0);
+  });
+  assert.match(readFileSync(join(userDir, "connection-types.toml"), "utf8"), /\[types\.prod\][^[]*waive_smart_commit = true/);
+  // A new tab: the tab already open keeps the smart commit it connected with.
+  const waivedTab = await newQuery("Postgres behind bastions", "create temp table smart_tx_waived (id int);\nselect 1 as done;");
+  await run(waivedTab);
+  await page.getByRole("dialog").getByText("Password for Postgres behind bastions").waitFor();
+  await page.getByRole("checkbox", { name: "Remember in the system keychain" }).uncheck();
+  await page.getByLabel("Password", { exact: true }).fill("spelaion");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const waivedRisk = page.getByRole("dialog", { name: "Run these statements?" });
+  await waivedRisk.getByRole("button", { name: "Run anyway", exact: true }).click();
+  await waivedRisk.waitFor({ state: "detached" });
+  // The script's last statement returns the one row; the spinner going away is the core ending
+  // the run.
+  await waivedTab.locator(ROWS, { hasText: "1 row" }).waitFor();
+  await page.locator(".tabbar .tab.active .tab-running").waitFor({ state: "detached" });
+  // The core reports the tab's transaction: auto-commit, no smart commit, nothing open.
+  assert.equal(await waivedTab.locator(".tx-badge").count(), 0, "no transaction left open");
+  assert.equal(await waivedTab.locator(".transaction-controls .smart").count(), 0);
+  assert.ok(await waivedTab.locator(".transaction-controls").getByRole("checkbox", { name: /Auto-commit/ }).isChecked());
+  // Back on, so the steps after this one find Production as it ships.
+  await withSettings("types", async (settings) => {
+    const production = settings.getByRole("listitem", { name: "Production" });
+    await production.getByRole("button", { name: "Edit…" }).click();
+    const prodEditor = page.getByRole("dialog", { name: "Connection type Production" });
+    await prodEditor.getByRole("checkbox", { name: "Don't make my writes wait for Commit" }).uncheck();
+    await prodEditor.getByRole("button", { name: "Save" }).click();
+    await prodEditor.waitFor({ state: "detached" });
+    await production.getByText(/your writes not waiting for Commit/).waitFor({ state: "detached" });
+  });
+  assert.doesNotMatch(readFileSync(join(userDir, "connection-types.toml"), "utf8"), /waive_smart_commit/);
+  await page.locator(".tabbar .tab.active .close").click();
 
   step("add connection: catalog by category, test and save (personal, nothing in the repo)");
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();

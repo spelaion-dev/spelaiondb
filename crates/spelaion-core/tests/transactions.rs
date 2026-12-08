@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use futures_util::StreamExt;
-use spelaion_config::Safeguards;
+use spelaion_config::{Safeguards, Waivers};
 use spelaion_core::{
     CoreEvent, EditError, ResultStore, Session, SessionHealth, TransactionError, TransactionState,
 };
@@ -514,6 +514,56 @@ async fn schema_metadata_keeps_user_transaction_counts_on_every_engine() {
                 "{name}: metadata does not send manual-mode BEGIN"
             );
             assert_eq!(engine.a.transaction_status().statements, 0, "{name}");
+        };
+        cleaning_up(body, |panicked| {
+            drop_tables(&engine, vec![table.clone()], panicked)
+        })
+        .await;
+    }
+}
+
+/// ADR-101: with this user's smart commit waiver, the editor's safeguards (what
+/// `Resolved::editor_safeguards` gives the tab) leave a write in auto-commit: it commits as it
+/// runs, no transaction is left open and the tab never switches. The question before data
+/// changes is not part of the waiver and still asks.
+#[tokio::test]
+async fn a_waived_smart_commit_commits_each_write_as_it_runs() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let waived = SMART.without(Waivers {
+        smart_commit: true,
+        ..Waivers::default()
+    });
+    assert!(waived.confirm_data_changes && !waived.smart_commit);
+    for engine in engines().await {
+        let name = engine.name;
+        let table = unique("tx_waived");
+        let body = async {
+            run(
+                &engine.a,
+                &format!("create table {table} (id int primary key, v varchar(20))"),
+            )
+            .await
+            .unwrap();
+            let status = engine.a.follow_transactions(&waived).await;
+            assert!(status.auto_commit && !status.smart_commit, "{name}");
+
+            run(&engine.a, &format!("insert into {table} values (1, 'new')"))
+                .await
+                .unwrap();
+            let status = engine.a.transaction_status();
+            assert!(status.auto_commit && !status.smart_switched, "{name}");
+            assert!(!status.is_open(), "{name}: no transaction left open");
+            assert_eq!(status.state, Some(TransactionState::Idle), "{name}");
+            // Committed: another session sees it without a Commit.
+            assert_eq!(
+                value(
+                    &engine.b,
+                    &format!("select v from {table}{}", engine.no_wait)
+                )
+                .await,
+                "new",
+                "{name}"
+            );
         };
         cleaning_up(body, |panicked| {
             drop_tables(&engine, vec![table.clone()], panicked)

@@ -1,6 +1,6 @@
 # ADR-101: A user may turn off a connection type's smart commit for themselves
 
-- **Status:** Accepted (not implemented)
+- **Status:** Accepted (implemented in SDB-593)
 - **Date:** 2026-12-03 (Pablo asked for it, comparing with DBeaver's connection type options)
 - **Supersedes:** ADR-031, point 6, "no layer can switch it off", for `smart_commit` in the
   personal layer only; ADR-029, point 5, "Safeguards only add up", for the same key; ADR-098,

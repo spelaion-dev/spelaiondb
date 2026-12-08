@@ -360,18 +360,22 @@ pub(crate) fn validate_types(
     Ok(file)
 }
 
-/// A team's `connection-types.toml` may not waive a question (ADR-098): only a user may, for
-/// themselves, in the personal file. A repository can never loosen anyone.
+/// A team's `connection-types.toml` may not waive a question (ADR-098) or smart commit
+/// (ADR-101): only a user may, for themselves, in the personal file. A repository can never
+/// loosen anyone.
 fn refuse_team_waivers(
     path: &Path,
     file: ConnectionTypesFile,
 ) -> Result<ConnectionTypesFile, ConfigError> {
     for (id, kind) in &file.types {
-        if kind.waive_confirm_data_changes || kind.waive_confirm_execution {
+        if kind.waive_confirm_data_changes
+            || kind.waive_confirm_execution
+            || kind.waive_smart_commit
+        {
             return Err(ConfigError::new(
                 path,
                 format!(
-                    "connection type {id:?}: waive_confirm_data_changes and waive_confirm_execution belong in a user's own connection-types.toml, never in a team's"
+                    "connection type {id:?}: waive_confirm_data_changes, waive_confirm_execution and waive_smart_commit belong in a user's own connection-types.toml, never in a team's"
                 ),
             ));
         }

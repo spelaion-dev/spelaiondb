@@ -37,6 +37,7 @@ const EMPTY: ConnectionTypeDraft = {
   maskColumns: [],
   waiveConfirmDataChanges: false,
   waiveConfirmExecution: false,
+  waiveSmartCommit: false,
 };
 
 function message(e: unknown): string {
@@ -157,6 +158,8 @@ function safeguardsText(type: ConnectionTypeItem, t: (key: string, options?: Rec
     // ADR-098: the questions this user turned off still show, so none is forgotten.
     type.waivers.dataChanges && s.confirmDataChanges ? t("types.waivedDataChanges") : null,
     type.waivers.execution && s.confirmExecution ? t("types.waivedExecution") : null,
+    // ADR-101: smart commit turned off for this user still shows, so it is not forgotten.
+    type.waivers.smartCommit && s.smartCommit ? t("types.waivedSmartCommit") : null,
   ].filter((p): p is string => p !== null);
   return parts.length > 0 ? parts.join(" · ") : t("types.noSafeguards");
 }
@@ -179,6 +182,7 @@ function TypeEditor({ editing, onCancel, onSaved }: { editing: Editing; onCancel
   // core says a team type is not waivable.
   const asksDataChanges = draft.confirmDataChanges || Boolean(inherited?.confirmDataChanges);
   const asksExecution = draft.confirmExecution || Boolean(inherited?.confirmExecution);
+  const holdsWrites = draft.smartCommit || Boolean(inherited?.smartCommit);
   const waivable = base?.waivable ?? true;
 
   async function save() {
@@ -329,8 +333,9 @@ function TypeEditor({ editing, onCancel, onSaved }: { editing: Editing; onCancel
           )}
         </DialogGroup>
         {/* ADR-098: the editor's questions this user turns off for themselves; the core
-            ignores them on a type the team defines, and the destructive risks always ask. */}
-        {(asksDataChanges || asksExecution) && (
+            ignores them on a type the team defines, and the destructive risks always ask.
+            ADR-101: smart commit, turned off the same way, next to them. */}
+        {(asksDataChanges || asksExecution || holdsWrites) && (
           <DialogGroup legend={t("types.yourQuestions")}>
             {asksDataChanges && (
               <label className="check">
@@ -356,6 +361,19 @@ function TypeEditor({ editing, onCancel, onSaved }: { editing: Editing; onCancel
                 {t("types.waiveExecution")}
               </label>
             )}
+            {holdsWrites && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  name="waiveSmartCommit"
+                  checked={waivable && draft.waiveSmartCommit}
+                  disabled={!waivable}
+                  onChange={(e) => update({ waiveSmartCommit: e.target.checked })}
+                />
+                {t("types.waiveSmartCommit")}
+              </label>
+            )}
+            {holdsWrites && <p className="muted small">{t("types.waiveSmartCommitHint")}</p>}
             <p className="muted small">{waivable ? t("types.waiveHint") : t("types.waiveTeam")}</p>
           </DialogGroup>
         )}

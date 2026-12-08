@@ -81,6 +81,7 @@ pub fn set_personal_type(
         "waive_confirm_execution",
         kind.waive_confirm_execution,
     );
+    flag(table, "waive_smart_commit", kind.waive_smart_commit);
     for (key, value) in [
         ("close_idle_after", kind.close_idle_after),
         (
@@ -138,18 +139,21 @@ fn tidy(kind: &ConnectionTypeConfig) -> ConnectionTypeConfig {
             .collect(),
         waive_confirm_data_changes: kind.waive_confirm_data_changes,
         waive_confirm_execution: kind.waive_confirm_execution,
+        waive_smart_commit: kind.waive_smart_commit,
     }
 }
 
-/// Which of the editor's questions [`set_personal_waiver`] sets (ADR-098).
+/// Which waiver [`set_personal_waiver`] sets: one of the editor's questions (ADR-098), or
+/// smart commit (ADR-101).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaivedQuestion {
     DataChanges,
     Execution,
+    SmartCommit,
 }
 
-/// Turns one of the editor's questions off (`waived`) or back on for this user on type `id`
-/// (ADR-098), in the personal file only, leaving the rest of the type and the file as they are.
+/// Turns one of the editor's questions (ADR-098) or smart commit (ADR-101) off (`waived`) or
+/// back on for this user on type `id`, in the personal file only, leaving the rest of the type and the file as they are.
 /// A built-in type gets a personal table with just this key. Whether the type may be waived (no
 /// team defines it) is the caller's to check; on a team type the key is ignored anyway.
 pub fn set_personal_waiver(
@@ -163,6 +167,7 @@ pub fn set_personal_waiver(
     let key = match question {
         WaivedQuestion::DataChanges => "waive_confirm_data_changes",
         WaivedQuestion::Execution => "waive_confirm_execution",
+        WaivedQuestion::SmartCommit => "waive_smart_commit",
     };
     let mut doc = if path.is_file() {
         read_doc(&path)?.1

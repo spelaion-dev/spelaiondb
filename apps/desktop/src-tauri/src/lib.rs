@@ -2516,12 +2516,12 @@ async fn connect(
         .cloned()
         .map(SkippedSetupItem::from)
         .collect();
-    // Editor tabs follow their transaction under their type's safeguards (ADR-031); the
+    // Editor tabs follow their transaction under their type's safeguards (ADR-031), with
+    // smart commit as this user's waiver leaves it (ADR-101): the editor's own safeguards. The
     // explorer's and table data tabs' sessions stay in auto-commit.
     if editor {
-        open.session
-            .follow_transactions(&open.resolved.safeguards())
-            .await;
+        let safeguards = open.resolved.editor_safeguards(&*state.config().await);
+        open.session.follow_transactions(&safeguards).await;
     }
     let mut sessions = state.sessions.lock().await;
     if !state.folder.still(folder) {
@@ -2671,9 +2671,9 @@ async fn connect_from_session(
         }
     };
     if editor {
-        open.session
-            .follow_transactions(&open.resolved.safeguards())
-            .await;
+        // The editor's safeguards, with this user's smart commit waiver (ADR-101).
+        let safeguards = open.resolved.editor_safeguards(&*state.config().await);
+        open.session.follow_transactions(&safeguards).await;
     }
     let mut sessions = state.sessions.lock().await;
     if !state.folder.still(folder)
