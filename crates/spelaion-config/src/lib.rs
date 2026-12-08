@@ -10,6 +10,7 @@
 //! anything is resolved ([`TrustStore`]).
 
 mod accounts;
+mod agent_functions;
 pub mod atomic_file;
 mod beekeeper;
 mod check;
@@ -52,6 +53,9 @@ mod vars;
 mod workbench;
 
 pub use accounts::{connection_account, key_passphrase_account, proxy_account, tunnel_account};
+pub use agent_functions::{
+    FunctionEntry, MAX_AGENT_FUNCTION, MAX_AGENT_FUNCTIONS, check_agent_functions,
+};
 pub use beekeeper::{BeekeeperError, beekeeper_dir, read_beekeeper};
 pub use check::{Finding, Severity, check_workspace, personal_waiver_notes};
 pub use conn_url::{UrlConnection, UrlError, parse_connection_url};

@@ -519,6 +519,10 @@ pub(crate) fn validate_connection(
     file: ConnectionFile,
 ) -> Result<ConnectionFile, ConfigError> {
     check_version(path, file.schema_version)?;
+    // ADR-072, point 3: a bare `*`, which would switch agents' function list off, and any
+    // entry that cannot be read are refused here, before anything uses the file.
+    crate::agent_functions::check_agent_functions(&file.mcp.functions)
+        .map_err(|e| ConfigError::new(path, e))?;
     if let Some(kind) = file.engine_kind.as_deref()
         && crate::engine_kind_base(kind) != Some(file.engine)
     {

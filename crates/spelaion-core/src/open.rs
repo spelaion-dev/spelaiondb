@@ -812,6 +812,8 @@ pub async fn open_connection(
     // Every result of the session is masked as its connection says (ADR-051).
     let mut session = Session::new(connection, dialect, results)
         .with_masking(crate::masking::MaskPolicy::new(&resolved.masking))
+        // What an agent sends may call only listed functions, and these (ADR-072).
+        .with_agent_functions(crate::AgentFunctions::new(&resolved.mcp.functions))
         // A read-only connection runs only reads, settings and transaction control (ADR-053).
         .with_read_only(resolved.params.read_only)
         .with_oracle_barrier(oracle_barrier.clone())

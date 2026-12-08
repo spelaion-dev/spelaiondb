@@ -4,6 +4,7 @@
 //! adapters over this crate. Everything that has to be the same for all of them lives here.
 
 mod agent_folders;
+mod agent_functions;
 pub mod agent_state;
 mod app_log;
 pub mod audit;
@@ -115,6 +116,7 @@ mod variables;
 mod write;
 
 pub use agent_folders::{AgentFolder, ConnectionAgents, FolderAgents, agents_by_folder};
+pub use agent_functions::{AgentFunctionRefusal, AgentFunctions, classify_agent_read};
 pub use agent_state::{
     AgentFailure, FailureCode, access_code, agents_ask_approval, all_agents_read_only,
 };
@@ -385,6 +387,6 @@ pub use variables::{
 };
 pub use write::{
     AgentAccess, AgentRules, AgentView, ReadOnlyBecause, WriteError, WriteLimits, WriteResult,
-    agent_access, agent_view, agent_workspace, approval_unavailable, check_write, has_read_barrier,
-    runs_agent_writes, type_asks_approval,
+    agent_access, agent_view, agent_workspace, approval_unavailable, check_agent_write,
+    check_write, has_read_barrier, runs_agent_writes, type_asks_approval,
 };

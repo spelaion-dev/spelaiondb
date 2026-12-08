@@ -30,7 +30,7 @@ mod format;
 /// can add it. A test checks it names every code the core has.
 macro_rules! failure_codes {
     () => {
-        " On a refusal or failure the result is an error whose structuredContent is {\"code\", \"retry\"}: code is one of session_lost, connection_unavailable, not_exposed, not_trusted, read_only, refused_by_guard, engine_without_barrier, plugin_missing, cancelled, timed_out, statement_failed, invalid_arguments, internal; retry says whether running the same call again, unchanged, may work. The server never retries."
+        " On a refusal or failure the result is an error whose structuredContent is {\"code\", \"retry\"}: code is one of session_lost, connection_unavailable, not_exposed, not_trusted, read_only, refused_by_guard, function_not_listed, engine_without_barrier, plugin_missing, cancelled, timed_out, statement_failed, invalid_arguments, internal; retry says whether running the same call again, unchanged, may work. The server never retries."
     };
 }
 
@@ -996,11 +996,11 @@ impl SpelaionMcp {
                     None => "Done, committed.".into(),
                 })
             }
-            Err(WriteError::Rejected(reason)) => {
+            Err(error @ (WriteError::Rejected(_) | WriteError::FunctionNotListed(_))) => {
                 // As `refuse` records it, with the database it was refused in.
                 let failure = Failure::new(
-                    AgentFailure::from_write(&WriteError::Rejected(reason.clone()), false),
-                    format!("Write rejected: {reason}."),
+                    AgentFailure::from_write(&error, false),
+                    format!("Write {error}."),
                 );
                 self.audit(client, connection, sql, Decision::Rejected, |e| {
                     e.code = Some(failure.failure.code());
@@ -1088,6 +1088,18 @@ impl SpelaionMcp {
                     e.database = database.clone();
                 });
                 text(format::result(&result, format))
+            }
+            // A function agents may not call (ADR-072): refused like any barrier, with its own
+            // code, and nothing about the read-only mode to add.
+            Err(error @ ReadError::FunctionNotListed(_)) => {
+                let failure = AgentFailure::from_read(&error, false);
+                let reason = error.to_string();
+                self.audit(client, connection, sql, Decision::Rejected, |e| {
+                    e.code = Some(failure.code());
+                    e.detail = Some(reason.clone());
+                    e.database = database.clone();
+                });
+                tool_error(failure, format!("Query {reason}."))
             }
             Err(ReadError::Rejected(reason)) => {
                 let failure = AgentFailure::from_read(&ReadError::Rejected(reason.clone()), false);
@@ -1303,11 +1315,16 @@ impl SpelaionMcp {
             }
             Err(error) => {
                 let failure = AgentFailure::from_plan(&error, lost.is_some());
+                // A function agents may not call was refused before anything was sent.
+                let decision = match error {
+                    plan::PlanError::FunctionNotListed(_) => Decision::Rejected,
+                    _ => Decision::Failed,
+                };
                 self.fail(
                     client,
                     &args.connection,
                     sql,
-                    Decision::Failed,
+                    decision,
                     &Failure::new(failure, error.to_string()),
                     |e| e.duration_ms = Some(started.elapsed().as_millis() as i64),
                 )
