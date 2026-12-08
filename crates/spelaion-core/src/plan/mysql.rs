@@ -208,6 +208,8 @@ fn document(
     let mut doc = PlanDocument {
         raw: raw.to_owned(),
         raw_utf16: None,
+        statement: None,
+        unquoted_literals: false,
         summary: PlanSummary {
             id: 0,
             engine: flavor.engine().into(),

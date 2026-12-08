@@ -374,7 +374,7 @@ impl Builder {
             .nodes
             .iter()
             .any(|node| node.metrics.buffers_read.is_some());
-        let mut doc = PlanDocument { raw: raw.to_owned(), raw_utf16: None, nodes: self.nodes,
+        let mut doc = PlanDocument { raw: raw.to_owned(), raw_utf16: None, statement: None, unquoted_literals: false, nodes: self.nodes,
             summary: PlanSummary { id: 0, engine: "sqlserver".into(), name: name.into(),
                 raw_format: PlanRawFormat::Xml, analyzed, buffers,
                 total_cost: self.statement_cost, planning_ms: self.planning_ms, execution_ms: self.execution_ms,

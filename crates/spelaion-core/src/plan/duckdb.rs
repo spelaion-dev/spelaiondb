@@ -142,7 +142,7 @@ pub(super) fn parse(raw: &str, json: &Value, name: &str) -> Result<PlanDocument,
             .zip(children)
             .and_then(|(own, children)| finite(own + children.iter().sum::<f64>()));
     }
-    Ok(document(
+    let mut doc = document(
         raw,
         name,
         "duckdb",
@@ -150,7 +150,19 @@ pub(super) fn parse(raw: &str, json: &Value, name: &str) -> Result<PlanDocument,
         nodes,
         execution_ms,
         NOTE,
-    ))
+    );
+    doc.unquoted_literals = roots.iter().any(text_details);
+    Ok(doc)
+}
+
+/// Whether an operator, or one below it, has its details as one text: DuckDB before 1.1 wrote
+/// them so, with its filters' values unquoted (`name=Ana`). The tree's depth was checked above.
+fn text_details(value: &Value) -> bool {
+    matches!(value.get("extra_info"), Some(Value::String(_)))
+        || value
+            .get("children")
+            .and_then(Value::as_array)
+            .is_some_and(|children| children.iter().any(text_details))
 }
 
 /// Below the wrappers DuckDB adds to an analyzed query (result collector, `EXPLAIN_ANALYZE`),

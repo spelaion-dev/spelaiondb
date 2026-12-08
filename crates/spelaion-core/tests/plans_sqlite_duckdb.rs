@@ -560,6 +560,77 @@ async fn duckdb_analyzed_writes_execute_only_once_confirmed() {
     assert!(session.results().is_empty());
 }
 
+/// A statement with a literal of each kind the engine reads, and a comment.
+const SECRET_QUERY: &str = "SELECT c.name, o.total /* secret_comment */ FROM customers c \
+     JOIN orders o ON o.customer_id = c.id \
+     WHERE c.email = 'ana@example.com' AND o.total > 123.25 AND c.name <> 'it''s secret'";
+
+/// The copy for an assistant of a plan run on a real engine: literals replaced in the statement
+/// and in the engine's own text, kept when asked.
+fn assistant_copies(engine: &str, doc: &PlanDocument) {
+    let replaced = doc.assistant_text(false);
+    for secret in ["ana@example.com", "secret", "123.25", "123"] {
+        assert!(
+            !replaced.text.contains(secret),
+            "{engine}: {secret} in\n{}",
+            replaced.text
+        );
+    }
+    assert!(
+        replaced
+            .text
+            .contains("WHERE c.email = ? AND o.total > ? AND c.name <> ?"),
+        "{engine}\n{}",
+        replaced.text
+    );
+    assert_eq!(replaced.steps as usize, doc.nodes().len(), "{engine}");
+    assert_eq!(replaced.steps_left_out, 0);
+    assert_eq!(replaced.bytes as usize, replaced.text.len());
+    let kept = doc.assistant_text(true);
+    assert!(kept.text.contains(SECRET_QUERY), "{engine}\n{}", kept.text);
+    assert_eq!(kept.conditions_left_out, 0);
+}
+
+#[tokio::test]
+async fn sqlite_and_duckdb_plans_copy_for_an_assistant_without_their_literals() {
+    let _turn = crate::serial::file_turn(module_path!());
+    for engine in [Engine::Sqlite, Engine::Duckdb] {
+        let file = TempFile::new("assistant", engine).await;
+        let open = open(engine, &file.0, false).await;
+        let session = &open.session;
+        run(session, SETUP).await;
+        let policy = ExplainPolicy::for_connection(&open);
+        let estimated = plan::explain(
+            session,
+            SECRET_QUERY,
+            Default::default(),
+            &policy,
+            None,
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assistant_copies(engine.as_str(), &estimated);
+        if engine == Engine::Duckdb {
+            // DuckDB writes the filters it pushes into a scan: with their literals, in quotes.
+            assert!(
+                estimated.nodes().iter().any(|n| n
+                    .filter
+                    .as_deref()
+                    .is_some_and(|f| f.contains("ana@example.com"))),
+                "{:?}",
+                estimated.nodes()
+            );
+            let measured = plan::explain(session, SECRET_QUERY, analyzed(), &policy, None, |_| {})
+                .await
+                .unwrap();
+            assert!(measured.summary().analyzed);
+            assistant_copies("duckdb analyzed", &measured);
+            assert!(measured.assistant_text(false).text.contains("actual rows"));
+        }
+    }
+}
+
 #[tokio::test]
 async fn duckdb_read_only_and_agent_plans_are_estimated_reads() {
     let _turn = crate::serial::file_turn(module_path!());
