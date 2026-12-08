@@ -93,7 +93,10 @@ are the ones `explain_query` names.
 Which clients show them (checked in December 2026):
 
 - **Claude Code** shows them as slash commands: `/mcp__spelaiondb__explain_plan` and so on
-  ([its documentation](https://code.claude.com/docs/en/slash-commands)).
+  ([its documentation](https://code.claude.com/docs/en/slash-commands)). It splits the
+  arguments at every space, and quoting does not help (tried with 2.1.178), so only the first
+  word of a statement arrives as `statement`. The prompt then tells the agent to use the whole
+  statement you typed, or to ask for it.
 - **Cursor** lists prompts as supported in its documentation; reports on its forum say it may
   not ask for their arguments, so a prompt then asks the agent to get them from you.
 - **Codex** does not show a server's prompts (openai/codex issues 5059 and 8342).
