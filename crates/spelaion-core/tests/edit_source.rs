@@ -689,6 +689,129 @@ async fn only_results_the_core_bound_to_a_table_are_edited() {
     }
 }
 
+/// A query whose columns are qualified by its table's alias is as editable as one with bare
+/// names (SDB-630, ADR-061 point 2): a cell changed and a row added are written to the table.
+/// A join of the table with itself, and a qualifier naming another alias, stay read-only.
+/// Every engine of `pairs`, on its first database.
+#[tokio::test]
+async fn results_of_columns_qualified_by_the_alias_are_edited() {
+    let _turn = crate::serial::file_turn(module_path!());
+    for pair in pairs("alias").await {
+        let label = pair.label;
+        let store = Arc::new(ResultStore::new());
+        let session = session(&pair, &pair.first, &store).await;
+        let schema = if pair.schema.is_empty() {
+            session
+                .connection()
+                .current_database()
+                .await
+                .unwrap()
+                .expect("a database")
+        } else {
+            pair.schema.to_string()
+        };
+        run(label, &session, "drop table if exists edit_alias").await;
+        run(
+            label,
+            &session,
+            "create table edit_alias (id int primary key, name varchar(40), country varchar(2))",
+        )
+        .await;
+        run(
+            label,
+            &session,
+            "insert into edit_alias values (1, 'one', 'ES'), (2, 'two', 'FR')",
+        )
+        .await;
+        let name_of = async |id: i64| {
+            let read = run(
+                label,
+                &session,
+                &format!("select name from edit_alias where id = {id}"),
+            )
+            .await
+            .expect("a result");
+            let stored = session.results().get(read).expect("kept");
+            let stored = stored.read().unwrap();
+            match stored.value_at(0, 0) {
+                Some(Value::Text(text)) => text,
+                other => panic!("{label}: name of {id} is {other:?}"),
+            }
+        };
+
+        for (sql, new_id) in [
+            (
+                "select c.id, c.name from edit_alias c where c.country = 'ES'",
+                3,
+            ),
+            ("select c.* from edit_alias c where c.country = 'ES'", 4),
+        ] {
+            let result = run(label, &session, sql).await.expect("a result");
+            assert_eq!(
+                query_editability(&session, result, Some(sql))
+                    .await
+                    .map(|matched| matched.editability),
+                Ok(Editability::Editable),
+                "{label}: {sql}"
+            );
+            {
+                let stored = session.results().get(result).unwrap();
+                let mut stored = stored.write().unwrap();
+                stored
+                    .edit_pending(PendingEdit::Type(CellEdit {
+                        row: 0,
+                        column: 1,
+                        value: Some(CellInput::Text(format!("changed {new_id}"))),
+                    }))
+                    .unwrap();
+                stored
+                    .edit_pending(PendingEdit::Insert(vec![
+                        (0, CellInput::Text(new_id.to_string())),
+                        (1, CellInput::Text(format!("added {new_id}"))),
+                    ]))
+                    .unwrap();
+            }
+            let (target, table) = result_edit_table(&session, result, &schema, "edit_alias")
+                .await
+                .unwrap_or_else(|e| panic!("{label}: {sql}: {e}"));
+            let statements = {
+                let stored = session.results().get(result).unwrap();
+                let stored = stored.read().unwrap();
+                edit_statements(&target, &table, &stored, &stored.pending().changes())
+                    .unwrap_or_else(|e| panic!("{label}: {sql}: {e}"))
+            };
+            assert_eq!(
+                apply_edits(&session, &statements).await,
+                Ok(2),
+                "{label}: {sql}"
+            );
+            assert_eq!(name_of(1).await, format!("changed {new_id}"), "{label}");
+            assert_eq!(name_of(new_id).await, format!("added {new_id}"), "{label}");
+        }
+
+        let join = "select c.id, o.id from edit_alias c join edit_alias o on o.id = c.id";
+        let joined = run(label, &session, join).await.expect("a result");
+        assert_eq!(
+            query_editability(&session, joined, Some(join))
+                .await
+                .map(|matched| matched.editability),
+            Ok(Editability::ReadOnly(ReadOnlyReason::NotOneTable)),
+            "{label}: a join"
+        );
+        // The engines refuse `x.id` when only `c` is in FROM; the core does as well, whatever
+        // result it is shown with.
+        let result = run(label, &session, "select c.id from edit_alias c")
+            .await
+            .expect("a result");
+        assert_eq!(
+            editable_query_table(&session, result, "select x.id from edit_alias c", false).await,
+            Ok(None),
+            "{label}: another alias"
+        );
+        run(label, &session, "drop table edit_alias").await;
+    }
+}
+
 #[tokio::test]
 async fn mysql_keeps_the_database_context_after_writes_with_backslashes() {
     let _turn = crate::serial::file_turn(module_path!());

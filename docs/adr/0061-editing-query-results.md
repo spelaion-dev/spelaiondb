@@ -1,6 +1,7 @@
 # ADR-061: Editing plain single-table query results
 
-- **Status:** Accepted (implemented)
+- **Status:** Accepted (implemented; point 2 amended by ADR-107: columns and a wildcard may be
+  qualified by the table's alias or name)
 - **Date:** 2026-11-20
 - **Supersedes:** the restriction to table data tabs in [ADR-014](0014-editing-table-data.md)
 - **Builds on:** [ADR-029](0029-connection-types.md), [ADR-031](0031-transactions.md),

@@ -427,6 +427,26 @@ async fn query_results_are_editable_only_as_the_table_they_came_from() {
         editable(&session, r#"select * from "order%_?*\data""#, false).await,
         Some(("main".to_string(), r"order%_?*\data".to_string()))
     );
+    // Columns qualified by the table's alias or name (SDB-630).
+    for sql in [
+        "select o.id, o.qty from orders o where o.qty > 0",
+        "select o.* from orders as o where o.item = 'pen'",
+        "select orders.id, item from orders",
+        "select orders.* from main.orders",
+        "select main.orders.id, qty from main.orders",
+    ] {
+        assert_eq!(editable(&session, sql, false).await, main, "{sql}");
+    }
+    for sql in [
+        // The key is not in the result, however its columns are named.
+        "select o.item, o.qty from orders o",
+        // A column twice, once qualified.
+        "select o.id, id from orders o",
+        // A join of the table with itself, qualified.
+        "select a.id, b.qty from orders a join orders b on a.id = b.id",
+    ] {
+        assert_eq!(editable(&session, sql, false).await, None, "{sql}");
+    }
     for sql in [
         // No primary key in the result, or no primary key at all.
         "select item, qty from orders",
