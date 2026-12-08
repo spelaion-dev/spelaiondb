@@ -164,6 +164,12 @@
   personal file as it is now (`set_personal_waiver` writes one key). `check.rs`'s
   `personal_waiver_notes` is what `spelaiondb check` prints after its findings, never failing
   it. Tests: `tests/type_waivers.rs`.
+  ADR-071's `confirm_agent_writes` safeguard asks for a person's approval of agents' writes: it
+  adds up like the others, no built-in type has it, and the trust snapshot of team types writes
+  it only when on. The decision is not made here: see `agent_access` in
+  `mcp-and-cli.md`. The user's own `mcp.approval` and `mcp.approval_wait` are in the store
+  (`spelaion-store`, with triggers that refuse other values); a settings import never turns
+  `mcp.approval` off.
   Several folders open (ADR-075, SDB-497): each folder is one `Config`, loaded alone with the
   personal layer; never build a `Config` or a resolver over two repositories. A folder's
   connection sees its own folder and the personal layer: its folder's types, its folder's
