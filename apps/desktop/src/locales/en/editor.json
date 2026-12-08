@@ -1553,7 +1553,7 @@
     "start": "Back up",
     "again": "Back up again",
     "introSqlite": "SQLite copies the whole database into a new file with VACUUM INTO, in a session of its own. Read-only connections can make one too.",
-    "introDuckdb": "DuckDB exports the database to a folder with EXPORT DATABASE: its schema, and every table as Parquet or CSV files. Import it with Restore….",
+    "introDuckdb": "DuckDB exports the database to a folder with EXPORT DATABASE: its schema, and every table as Parquet or CSV files. Restore… imports it.",
     "duckdbFormat": "Table files",
     "duckdbFormats": {
       "parquet": "Parquet",

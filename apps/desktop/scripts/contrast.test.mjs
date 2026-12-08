@@ -258,33 +258,29 @@ test("the connected status and the test's ok marks use --success, not a literal 
   }
 });
 
-// A connection's status dot on its logo (ADR-099): green when connected, a muted ring when not,
+// A connected connection's dot on its logo (ADR-106; none when it is not connected): green,
 // at 3:1 on every surface its row can have in the explorer: the panel, a hovered row and the
 // selected row's soft fill.
 for (const [name, theme] of [["light", light], ["dark", dark]]) {
-  test(`the explorer's status dots stay at 3:1 on its surfaces in the ${name} theme`, () => {
+  test(`the explorer's connected dot stays at 3:1 on its surfaces in the ${name} theme`, () => {
     const surfaces = [
       ["--sidebar", tokenColor(theme, "--sidebar")],
       ["--hover over --sidebar", blended(theme, "--hover", "--sidebar")],
       ["--accent-soft over --sidebar", blended(theme, "--accent-soft", "--sidebar")],
     ];
-    for (const dot of ["--success", "--muted"]) {
-      const fg = tokenColor(theme, dot);
-      for (const [surface, bg] of surfaces) {
-        const ratio = contrast(fg, bg);
-        assert.ok(ratio >= 3, `${dot} ${fg} on ${surface} (${bg}) is ${ratio.toFixed(2)}:1`);
-      }
+    const fg = tokenColor(theme, "--success");
+    for (const [surface, bg] of surfaces) {
+      const ratio = contrast(fg, bg);
+      assert.ok(ratio >= 3, `--success ${fg} on ${surface} (${bg}) is ${ratio.toFixed(2)}:1`);
     }
   });
 }
 
-test("the status dots are drawn from --success and --muted, not a literal color", () => {
-  for (const [selector, token] of [[".status-dot", "--muted"], [".status-dot-connected", "--success"]]) {
-    const start = css.indexOf(`\n${selector} {`);
-    assert.ok(start >= 0, selector);
-    const rule = css.slice(start, css.indexOf("}", start));
-    assert.ok(new RegExp(String.raw`--status-dot-color:\s*var\(${token}\)`).test(rule), `${selector}: ${rule.trim()}`);
-  }
+test("the connected dot is drawn from --success, not a literal color", () => {
+  const start = css.indexOf("\n.status-dot::after {");
+  assert.ok(start >= 0, ".status-dot::after");
+  const rule = css.slice(start, css.indexOf("}", start));
+  assert.match(rule, /background:\s*var\(--success\)/, rule.trim());
 });
 
 /** The declarations of the rule written exactly as `selector`, by property. */

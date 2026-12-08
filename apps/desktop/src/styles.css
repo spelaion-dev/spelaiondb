@@ -502,16 +502,6 @@ select {
   touch-action: none;
   background: transparent;
 }
-.sidebar-resizer::before {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 1px;
-  height: 45px;
-  content: "";
-  background: var(--line);
-  pointer-events: none;
-}
 .sidebar-resizer::after {
   position: absolute;
   inset: 0 2px;
@@ -574,11 +564,20 @@ select {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-/* A split button (SDB-446): the main action, and the arrow beside it opening the other ways. */
+/* A split button (SDB-446): the main action, and the arrow beside it opening the other ways,
+   joined into one control with a hairline between its two parts (ADR-106). */
 .split-button {
   display: inline-flex;
   flex: none;
-  gap: var(--space-xs);
+}
+.split-button > :first-child {
+  border-top-right-radius: initial;
+  border-bottom-right-radius: initial;
+}
+.sidebar-header .split-button-arrow {
+  border-top-left-radius: initial;
+  border-bottom-left-radius: initial;
+  border-left-color: color-mix(in srgb, var(--accent-text) 45%, transparent);
 }
 .sidebar-header .split-button-arrow {
   flex: none;
@@ -824,17 +823,15 @@ select {
 .row[role="button"] {
   cursor: pointer;
 }
-/* A connection's logo with its status dot on the corner (ADR-099): filled green when it is
-   connected, a muted ring when it is not, so the state is not told by color alone; the row's
-   tooltip and the logo's name say it too. The dot sits in a ring of the panel's surface that
-   parts it from the logo. */
+/* A connection's logo, with a green dot on its corner only while it is connected (ADR-106): the
+   state is told by the dot being there, and by the row's tooltip and the logo's name, not by
+   color alone. The dot sits in a ring of the panel's surface that parts it from the logo. */
 .connection-logo {
   position: relative;
   flex: none;
   display: block;
 }
 .status-dot {
-  --status-dot-color: var(--muted);
   position: absolute;
   right: -4px;
   bottom: -4px;
@@ -850,14 +847,9 @@ select {
   content: "";
   width: 8px;
   height: 8px;
-  box-sizing: border-box;
-  border: 2px solid var(--status-dot-color);
   border-radius: var(--radius-round);
+  background: var(--success);
 }
-.status-dot-connected {
-  --status-dot-color: var(--success);
-}
-.status-dot-connected::after { background: var(--status-dot-color); }
 .engine-icon {
   display: block;
   width: 18px;
@@ -1261,13 +1253,22 @@ select {
   min-height: 0;
   overflow: hidden;
 }
+/* The tab strip is a panel like the ones under it (ADR-106): the same border, corners and 6px
+   around it; the panel below brings its own gap. With no tab open it draws neither border nor
+   surface, keeping its size so nothing moves when the first tab opens. */
 .tab-strip {
   display: flex;
   align-items: center;
   min-width: 0;
   min-height: var(--bar-h);
+  margin: var(--space-sm) var(--space-sm) 0;
   background: var(--sidebar);
-  border-bottom: 1px solid var(--line);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+}
+.tab-strip.tab-strip-empty {
+  border-color: transparent;
+  background: transparent;
 }
 .tabbar {
   display: flex;
@@ -1559,9 +1560,9 @@ select {
   height: 100vh;
   color: var(--fg);
 }
-/* The welcome screen (ADR-100, point 3): a `--line` panel without shadow, 6px around it as the
-   query tab's panels, holding a centered column about 520px wide. At small heights the recent
-   list scrolls first, then the panel. */
+/* The welcome screen (ADR-100, point 3, amended by ADR-106): a centered column about 520px wide
+   straight on the window, with no panel around it. At small heights the recent list scrolls
+   first, then the screen. */
 .welcome-screen {
   display: flex;
   flex: 1;
@@ -1576,9 +1577,6 @@ select {
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--panel);
 }
 .welcome {
   display: flex;
@@ -1711,15 +1709,15 @@ select {
   min-height: 0;
   min-width: 0;
 }
+/* The tab's connection row sits on the window between the tab strip's panel and the editor's
+   (ADR-106): no surface or line of its own, and aligned with their edges. */
 .toolbar {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
   min-width: 0;
   gap: var(--space-md);
-  padding: var(--space-md) var(--space-lg);
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
+  padding: var(--space-sm) var(--space-sm) 0;
 }
 .toolbar select {
   max-width: 340px;
@@ -2558,14 +2556,18 @@ select {
 }
 
 /* ---------------------------------------------------------------- history */
+/* History and saved queries are a panel beside the workspace's (ADR-106). */
 .history-panel {
   display: flex;
   flex-direction: column;
   flex: 0 0 min(420px, 42%);
   min-width: 280px;
   min-height: 0;
+  margin: var(--space-sm) var(--space-sm) var(--space-sm) 0;
+  overflow: hidden;
   background: var(--panel);
-  border-left: 1px solid var(--line);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
 }
 .history-header {
   display: flex;
@@ -6933,7 +6935,7 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 /* ---------------------------------------------------------------- Tasks view (ADR-089) */
 /* A full page (ADR-100): the saved tasks in a panel at the left, the selected one's panel (Run
    in its header) and its runs' panel at the right. */
-.tasks-empty { margin-top: var(--space-xl); }
+.tasks-empty { margin: auto; text-align: center; }
 .tasks-body { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: var(--space-xl); align-items: start; }
 .tasks-folder + .tasks-folder { border-top: 1px solid var(--line); }
 .tasks-folder-name {

@@ -4092,7 +4092,7 @@ try {
     assert.deepEqual((await labels()).slice(0, 2), ["Orders report", "Orders report (copy)"]);
     assert.equal(await shown.locator(".cm-content").innerText(), "select 'unterminated");
     assert.equal(await shown.locator("select").first().evaluate((el) => el.selectedOptions[0].text), "Shop (SQLite) (sqlite)");
-    await activeTab.locator(".dot-disconnected").waitFor();
+    await page.locator('.tabbar .tab.active[data-status="disconnected"]').waitFor();
     // Drag the copy one place right, then onto the pinned tab: it stays after the pinned ones.
     // As a person would: press once the tab has stopped moving, see it dragged, and let go only
     // when the drop marker shows where it lands (`marker`), aiming again if it does not.
@@ -4226,8 +4226,7 @@ try {
     assert.equal(reordered.indexOf("Orders report (copy)"), copyAt + 1, reordered.join(" | "));
     assert.equal(await activeLabel(), moved);
     await runningCopy.locator(".tab-running").waitFor();
-    await tabNamed(moved).locator(".dot").waitFor();
-    assert.equal(await tabNamed(moved).locator(".tab-running").count(), 0);
+    await tabNamed(moved).locator(".tab-running").waitFor({ state: "detached" });
     await shot("sdb-110-tab-reorder-running");
     // The two new tabs closed, the copy's run cancelled: as the steps below expect.
     for (const name of [moved, firstNew]) {
@@ -12978,7 +12977,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     ]);
     assert.equal(await page.locator(".tabbar .tab.active .tab-label").innerText(), "restart.sql");
     await page.locator(".tabbar .tab.active .tab-unsaved").waitFor();
-    assert.equal(await page.locator(".tabbar .tab .dot-disconnected").count(), 3);
+    assert.equal(await page.locator('.tabbar .tab[data-status="disconnected"]').count(), 3);
     assert.equal(await page.locator(".tab-panel").first().locator("select").first().evaluate((el) => el.selectedOptions[0].text), "Shop (SQLite) (sqlite)");
     await page.waitForTimeout(500);
     assert.equal(await page.locator(".tab-panel .grid-host").count(), 0, "a restored tab runs nothing");
@@ -13604,7 +13603,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // without results or transaction, and nothing runs.
     await page.keyboard.press("Control+Shift+T");
     assert.equal(await activeTab.locator(".tab-label").innerText(), "Open transaction");
-    await activeTab.locator(".dot-disconnected").waitFor();
+    await page.locator('.tabbar .tab.active[data-status="disconnected"]').waitFor();
     assert.equal(await activeTab.locator(".tab-tx").count(), 0);
     assert.equal(await shown.locator(".cm-content").innerText(), "insert into close_tx values (1);");
     assert.equal(await shown.locator("select").first().evaluate((el) => el.selectedOptions[0].text), "Shop (SQLite) (sqlite)");
@@ -13614,7 +13613,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     assert.equal(await shown.locator(".cm-content").innerText(), longSql);
     await page.waitForTimeout(300);
     assert.equal(await activeTab.locator(".tab-running").count(), 0, "a reopened tab runs nothing");
-    await activeTab.locator(".dot-disconnected").waitFor();
+    await page.locator('.tabbar .tab.active[data-status="disconnected"]').waitFor();
     assert.deepEqual(await labels(), ["Pinned", "Open transaction", "Long query", "Kept"]);
     // Close all leaves the pinned tab; its own Ctrl+W still closes it.
     await page.keyboard.press("Control+Shift+W");

@@ -1553,7 +1553,7 @@
     "start": "Hacer copia",
     "again": "Hacer otra copia",
     "introSqlite": "SQLite copia toda la base de datos en un archivo nuevo con VACUUM INTO, en una sesión propia. También las conexiones de solo lectura pueden hacerla.",
-    "introDuckdb": "DuckDB exporta la base de datos a una carpeta con EXPORT DATABASE: su esquema y cada tabla en archivos Parquet o CSV. Se importa con Restaurar….",
+    "introDuckdb": "DuckDB exporta la base de datos a una carpeta con EXPORT DATABASE: su esquema y cada tabla en archivos Parquet o CSV. Restaurar… la importa.",
     "duckdbFormat": "Archivos de tablas",
     "duckdbFormats": {
       "parquet": "Parquet",

@@ -107,7 +107,7 @@ export function TabBar({ hidden }: { hidden: boolean }) {
   const strip: TabStrip = { tabIds, swallowClick, dragRef, updateDrag, dropIndex, focusTab, openMenuAt, setMenu };
 
   return (
-    <div className="tab-strip" hidden={hidden}>
+    <div className={`tab-strip${tabIds.length === 0 ? " tab-strip-empty" : ""}`} hidden={hidden}>
       <div className="tabbar" role="tablist" ref={bar}>
         {tabIds.map((id, index) => (
           <TabItem
@@ -189,6 +189,7 @@ function TabItem({ id, index, active, renaming, marks, strip }: {
       role="tab"
       aria-selected={active}
       data-pinned={view.pinned ? "true" : undefined}
+      data-status={view.status}
       className={classes}
       tabIndex={active ? 0 : -1}
       title={view.title}
@@ -266,9 +267,10 @@ function TabItem({ id, index, active, renaming, marks, strip }: {
       }}
     >
       <TabIcon kind={view.kind} />
+      {/* No mark while it is not connected (ADR-106). */}
       {view.running ? (
         <span className="tab-running" role="img" aria-label={t("tabs.running")} title={t("tabs.running")} />
-      ) : (
+      ) : view.status !== "disconnected" && (
         <span className={`dot dot-${view.status}`} role="img" aria-label={t(`editor:status.${view.status}`)} title={t(`editor:status.${view.status}`)} />
       )}
       {view.transaction && (
