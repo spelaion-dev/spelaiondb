@@ -640,7 +640,7 @@
       "tableNotCertain": "el nombre de la tabla podría referirse a otra: cualifícalo y vuelve a ejecutar la consulta",
       "notATable": "la consulta lee una vista u otro objeto, no una tabla",
       "noPrimaryKey": "la tabla no tiene clave primaria, así que sus filas no se distinguen",
-      "keyNotInResult": "el resultado no incluye toda la clave primaria de la tabla",
+      "keyNotInResult": "el resultado no incluye toda la clave primaria de la tabla: añade sus columnas de clave al SELECT",
       "notTableColumns": "el resultado tiene una columna dos veces o una que no es de la tabla",
       "otherSource": "las filas se leyeron en otra conexión o base de datos: vuelve a ejecutar la consulta",
       "tableChanged": "la tabla se eliminó o se reemplazó desde entonces: vuelve a ejecutar la consulta"

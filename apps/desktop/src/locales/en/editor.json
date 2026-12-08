@@ -640,7 +640,7 @@
       "tableNotCertain": "the table name may stand for another table: qualify it and run the query again",
       "notATable": "the query reads a view or another object, not a table",
       "noPrimaryKey": "the table has no primary key, so its rows cannot be told apart",
-      "keyNotInResult": "the result does not include the table's whole primary key",
+      "keyNotInResult": "the result does not include the table's whole primary key: add its key columns to the SELECT",
       "notTableColumns": "the result has a column twice, or one that is not the table's",
       "otherSource": "the rows were read on another connection or database: run the query again",
       "tableChanged": "the table was dropped or replaced since: run the query again"

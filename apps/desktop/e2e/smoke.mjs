@@ -9417,6 +9417,21 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // The viewer shows the cell of the result read again after the save (SDB-449).
     await page.waitForFunction(() => document.querySelector(".tab-panel:not([hidden]) .cell-viewer textarea")?.value === "viewer shortcut");
   }
+  // Columns named through the table's alias, with a filter, are as editable as bare names
+  // (SDB-630, ADR-107): the row edit bar offers Add row and no read-only line is drawn.
+  for (const aliased of [
+    "select s.id, s.name from smoke_edit s where s.id > 0 order by s.id;",
+    "select s.* from smoke_edit s where s.id > 0 order by s.id;",
+  ]) {
+    await panel.locator(".cm-content").click();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.insertText(aliased);
+    const before = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
+    await run(panel);
+    await page.waitForFunction((el) => !el.isConnected, before);
+    await panel.getByRole("toolbar", { name: "Row actions" }).getByRole("button", { name: "Add row" }).and(panel.locator(":enabled")).waitFor();
+    assert.equal(await panel.locator(".grid-footer").getByText(/^Read-only:/).count(), 0, `${aliased} is editable`);
+  }
   await panel.locator(".cm-content").click();
   await page.keyboard.press("Control+a");
   await page.keyboard.insertText("select * from smoke_edit a join smoke_edit b on a.id = b.id;");
