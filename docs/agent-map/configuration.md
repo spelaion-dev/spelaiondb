@@ -161,9 +161,14 @@
   (`ConnectionType::waivers`, `waivable`). The safeguards stay as they were:
   `Resolved::safeguards` is what session setup, tasks, imports, plans and agents read, and only
   the editor's run and table edits read `Resolved::editor_safeguards(config)`, which takes the
-  personal file as it is now (`set_personal_waiver` writes one key). `check.rs`'s
+  personal file as it is now (`set_personal_waiver` writes one key). ADR-101 adds
+  `waive_smart_commit` with the same rules: `Safeguards::without` clears `smart_commit`, and
+  the desktop's editor sessions take `editor_safeguards` when they start following their
+  transaction (`follow_transactions`, in `lib.rs` and `explorer_databases.rs`), so it applies
+  to tabs connected after it changes; a built-in description that says writes wait for Commit
+  (`description_without_smart_commit`) changes with it. `check.rs`'s
   `personal_waiver_notes` is what `spelaiondb check` prints after its findings, never failing
-  it. Tests: `tests/type_waivers.rs`.
+  it. Tests: `tests/type_waivers.rs`, and `tests/transactions.rs` in the core.
   ADR-071's `confirm_agent_writes` safeguard asks for a person's approval of agents' writes: it
   adds up like the others, no built-in type has it, and the trust snapshot of team types writes
   it only when on. The decision is not made here: see `agent_access` in
