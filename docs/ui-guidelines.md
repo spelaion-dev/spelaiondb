@@ -128,8 +128,13 @@ Each role is defined for both themes:
   between them is the separator: it stays a keyboard-resizable splitter and shows the accent on
   hover and focus. Results shown in their own window leave the bar that says so in the results'
   place, as a panel. A table data tab, a table's details, a result in its own window, the ER
-  diagram, a notebook and the process monitor are one panel each (below). Nothing else in the
-  workspace is a card yet: the explorer, lists, menus and dialogs keep the rules below.
+  diagram, a notebook and the process monitor are one panel each (below). The tab strip is a
+  panel too while a tab is open (ADR-106): a 1px `--line` border, `--radius-panel` and 6px around
+  it; with no tab open it draws no border or surface and keeps its size. Nothing else in the
+  workspace is a card yet: the explorer, lists, menus and dialogs keep the rules below. The side
+  panel and the workspace are separated by their surfaces, with no line between them. History and
+  saved queries, at the right of the workspace, are a panel too; a query tab's connection row has
+  no surface or line of its own and lines up with the panels.
 - The results are the raised panel (ADR-099): their border is `--line-strong` instead of
   `--line` and they cast `--shadow-panel`, the only shadow in the workspace below the overlays.
 - An object tab is one panel (ADR-100, point 2), drawn on table data (`.object-panel` in
@@ -285,11 +290,13 @@ animate data, the grid, layout changes or anything while the user types. Under
   connection) keeps its main action in the button and puts the other ways to do it in a menu
   on a narrow arrow beside it (`.split-button`, `aria-haspopup="menu"`, named for what the menu
   holds: "More ways to add connections"); Enter or Down on the arrow opens the menu on its first
-  item, Escape closes it back to the arrow.
+  item, Escape closes it back to the arrow. The two parts are one control: they touch, divided
+  by a hairline (ADR-106).
 - **Toolbars.** Ghost icon buttons grouped by task, groups separated by 12px or a single
   divider, never boxed. Text buttons only for the main action or where an icon would be
   ambiguous.
-- **Tabs.** The editor's tabs are chips (ADR-099): the active one is `--panel` inside a 1px
+- **Tabs.** A tab has a dot only while it is connected (green) or connecting (amber), none
+  otherwise (ADR-106). The editor's tabs are chips (ADR-099): the active one is `--panel` inside a 1px
   `--line` border with `--radius-md`, its label at 600 and its icon in the accent; the others
   have no surface (`--hover` on hover); the tab shown in the other pane of a split keeps the
   `--line` border with no surface. Every tab reserves its border, so none moves when it becomes
@@ -307,10 +314,9 @@ animate data, the grid, layout changes or anything while the user types. Under
   indentation (`.connection-folder-row`); the whole row is where a dragged connection drops. With
   several folders open (ADR-075), each open folder's group title (its name in sentence case, at
   600, and its Close) stands above its tree. A connection row is its chevron, its engine logo
-  with a status dot on the corner (`.connection-logo`: filled `--success` when it is connected
-  in the explorer or a tab, a `--muted` ring when it is not, in a ring of `--sidebar`; the logo's
-  accessible name and the row's tooltip say "Connected" or "Not connected", never the color
-  alone), its name, then its marks: the type's badge as everywhere (soft, Production's solid),
+  with a dot on the corner only while it is connected in the explorer or a tab
+  (`.connection-logo`: `--success` in a ring of `--sidebar`, none otherwise, ADR-106; the logo's
+  accessible name and the row's tooltip say "Connected" or "Not connected"), its name, then its marks: the type's badge as everywhere (soft, Production's solid),
   collapsing to a dot of its tone when its name does not fit. A line at the bottom of the panel
   counts the connections ("1 connected · 5 connections"), whatever the filter shows.
 - **Badges.** Soft: the tone's `-soft` background and `-fg` text, `--text-xs` at 600,
@@ -355,8 +361,8 @@ animate data, the grid, layout changes or anything while the user types. Under
   title, one sentence and at most one primary action. No illustrations. In a side panel the
   empty state sits in the bare region (`.empty`, see "Errors, empty and disabled states").
 - **The welcome screen** (ADR-100, `WelcomeScreen`) is what the workspace shows with no tab
-  open: a `--line` panel without shadow, with `--radius-panel` and `--space-sm` (6px) around
-  it as the query tab's panels, holding a centered column about 520px wide. In order: the title
+  open: a centered column about 520px wide straight on the window's `--bg`, with no panel or
+  border around it (ADR-106). In order: the title
   in `--text-2xl`; one sentence; the welcome commands of the registry at `--control-lg`, New
   query first as the primary button with its shortcut inside it, then Add connection and Open
   file…; the recent connections (SDB-603: the core's list of the connections the user opened a
@@ -370,7 +376,7 @@ animate data, the grid, layout changes or anything while the user types. Under
   in `--muted`, opening the file on a click; then one muted line of shortcuts, the registry's
   keys for the command palette and Open object by name. Every key it shows comes from the
   registry, so a changed shortcut shows there too. A list with nothing in it is not drawn. The
-  column fits 1280×800; at smaller heights the lists scroll first, then the panel.
+  column fits 1280×800; at smaller heights the lists scroll first, then the screen.
 - **Full pages** (ADR-100, point 5; `components/FullPage.tsx`) are what the activity bar opens in
   place of the workspace: the MCP page and Tasks. A page fills the space beside the activity bar,
   without the explorer, on `--panel` with 24px of padding at the top and 32px at the sides

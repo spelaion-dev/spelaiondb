@@ -182,7 +182,7 @@
   update then re-renders only that tab's panel: measure a change here by counting renders with
   several tabs open, as SDB-110's pull request did.
   The explorer is one tree (ADR-099, SDB-579): `Sidebar`'s `connected` (the explorer's session
-  open, or a connected tab's connection) is the one rule behind a row's status dot
+  open, or a connected tab's connection) is the one rule behind a row's status dot (drawn only while true, ADR-106)
   (`.connection-logo`, named "Connected" / "Not connected") and the count at the panel's bottom
   (`explorerCount`); connection folders are `.connection-folder-row` rows that carry the drop
   data (`data-drop-folder`, `data-drop-scope`). The quick filter is always in the header; it is
