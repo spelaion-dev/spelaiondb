@@ -72,6 +72,33 @@ What your agent reads through the tools goes wherever your agent sends it.
 The reasons, and what would reopen the decision, are in
 [ADR-073](../adr/0073-no-built-in-ai-assistant.md).
 
+## Prompts
+
+`spelaiondb mcp` also offers three prompts, which a client that supports them shows as commands
+of its own. Every argument is optional; a prompt without one tells the agent to ask you for it.
+
+| Prompt | Arguments | What it asks the agent to do |
+|---|---|---|
+| `explain_plan` | `connection`, `statement` | Call `explain_query` with `structured: true`, read the findings first, then explain the plan step by step. |
+| `find_slow_query` | `connection`, `statement` | The same, then `describe_table` on the plan's tables to look at their columns and indexes, and say what to check before changing anything. It changes nothing: no `execute_write`. |
+| `table_overview` | `connection`, `table` | Call `describe_table`, then give a short account of what the table holds and how it relates to other tables. |
+
+A prompt is text only: getting one reads no configuration, opens no connection, runs nothing
+and is not recorded in the activity log. It gives the agent nothing the tools would not, and the
+connection in its text is only what you typed: whether it exists or is exposed is answered by
+the tools the agent then calls, behind the same barriers. What you type goes into the text
+between fences that it cannot close, marked as data. The engines it names for structured plans
+are the ones `explain_query` names.
+
+Which clients show them (checked in December 2026):
+
+- **Claude Code** shows them as slash commands: `/mcp__spelaiondb__explain_plan` and so on
+  ([its documentation](https://code.claude.com/docs/en/slash-commands)).
+- **Cursor** lists prompts as supported in its documentation; reports on its forum say it may
+  not ask for their arguments, so a prompt then asks the agent to get them from you.
+- **Codex** does not show a server's prompts (openai/codex issues 5059 and 8342).
+- **Claude Desktop, Windsurf and Antigravity**: not checked by us.
+
 ## Why a call was refused or failed
 
 When a tool call is refused or fails, the agent gets the same sentence as before and, in the
