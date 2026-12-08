@@ -2020,7 +2020,7 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
     </div>
   ) : (
     <div style={{ flex: tab.table || maximized ? "1 1 0" : `${1 - editorShare} 1 0` }} className="results-pane">
-      {planOpen && plan ? <PlanViewer key={plan.id} summary={plan} controls={planControls} onBack={() => { setPlan(null); setPlanOpen(false); }} /> : <>{planOpen && planControls}<Results
+      {planOpen && plan ? <PlanViewer key={plan.id} summary={plan} tab={tab.id} controls={planControls} onBack={() => { setPlan(null); setPlanOpen(false); }} /> : <>{planOpen && planControls}<Results
         maximize={tab.table ? undefined : { maximized, onToggle: () => toggleResultsMaximized(tab.id) }}
         onDetach={tab.table ? undefined : () => void detach()}
         run={tab.run}

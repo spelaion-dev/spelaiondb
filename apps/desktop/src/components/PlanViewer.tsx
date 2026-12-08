@@ -8,6 +8,8 @@ import { chooseSavePath } from "../dialogs";
 import { openSavedPlan } from "../planFiles";
 import { type Tab } from "../store";
 import { Icon } from "./Icons";
+import { PlanAssistantDialog } from "./PlanAssistantDialog";
+import { PLAN_ASSISTANT_EVENT, markShowingPlan } from "../planAssistant";
 
 const PAGE_SIZE = 50;
 const defaultView = (): PlanView => ({ sort: "tree", descending: false, collapsed: [], findingsOnly: false });
@@ -50,13 +52,13 @@ export function PlanFileTab({ tab }: { tab: Tab }) {
     }).catch((e: unknown) => { if (active) setError(t("plan.openFailed", { reason: reason(e) })); });
     return () => { active = false; };
   }, [path, revision, t]);
-  if (summary) return <PlanViewer summary={summary} />;
+  if (summary) return <PlanViewer summary={summary} tab={tab.id} />;
   return <div className="plan-viewer"><div className="plan-heading"><h2>{t("plan.title")}</h2></div>{error
     ? <div className="banner plan-error" role="alert"><p>{error}</p><button onClick={() => setRevision(r => r + 1)}>{t("history.retry")}</button></div>
     : <div className="empty" role="status">{t("plan.opening")}</div>}</div>;
 }
 
-export function PlanViewer({ summary, controls, onBack }: { summary: PlanSummary; controls?: ReactNode; onBack?(): void }) {
+export function PlanViewer({ summary, tab, controls, onBack }: { summary: PlanSummary; tab: string; controls?: ReactNode; onBack?(): void }) {
   const { t, i18n } = useTranslation("editor");
   const number = useMemo(() => new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 3 }), [i18n.language]);
   const fmt = (value: number | null | undefined) => value == null ? t("plan.unavailable") : number.format(value);
@@ -73,6 +75,14 @@ export function PlanViewer({ summary, controls, onBack }: { summary: PlanSummary
   const [raw, setRaw] = useState<RawWindow | null>(null);
   const [rawBusy, setRawBusy] = useState(false);
   const [exportJob, setExportJob] = useState<Job | null>(null);
+  const [assistant, setAssistant] = useState(false);
+  // The palette's "Copy for an assistant" reaches the plan view of the active tab.
+  useEffect(() => {
+    const unmark = markShowingPlan(tab);
+    const open = (e: Event) => { if ((e as CustomEvent<{ tab: string }>).detail.tab === tab) setAssistant(true); };
+    window.addEventListener(PLAN_ASSISTANT_EVENT, open);
+    return () => { unmark(); window.removeEventListener(PLAN_ASSISTANT_EVENT, open); };
+  }, [tab]);
   const exportRef = useRef<Job | null>(null);
   const generation = useRef(0);
 
@@ -123,6 +133,7 @@ export function PlanViewer({ summary, controls, onBack }: { summary: PlanSummary
     <header className="plan-heading"><div><h2>{t("plan.title")}</h2><span className="muted small">{summary.name} · {t(summary.analyzed ? "plan.measured" : "plan.estimated")}</span></div><div className="spacer" />
       {onBack && <button className="ghost" onClick={onBack}>{t("plan.back")}</button>}
       <button className="ghost" onClick={() => void openSavedPlan()}>{t("plan.open")}</button>
+      <button onClick={() => setAssistant(true)}>{t("plan.assistant.open")}</button>
       {exportJob === null ? <><button onClick={() => void save(false)}>{t("plan.saveRaw")}</button><button onClick={() => void save(true)}>{t("plan.exportCsv")}</button></> : <button onClick={() => exportJob.cancel()}>{t("export.cancel")}</button>}
     </header>
     {controls}
@@ -147,6 +158,7 @@ export function PlanViewer({ summary, controls, onBack }: { summary: PlanSummary
         </> : <div className="empty">{t("plan.selectStep")}</div>}</aside>
       </div>{paging}
     </>}
+    {assistant && <PlanAssistantDialog plan={summary.id} onClose={() => setAssistant(false)} />}
   </section>;
 }
 

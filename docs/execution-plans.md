@@ -198,6 +198,33 @@ the existing classifier, native read-only transaction, timeout and row limits st
 A SQLite plan has a row per step: the agent's row limit bounds query results, not those rows,
 which are read whole up to the 10,000-node bound.
 
+## Copy for an assistant
+
+The plan view's heading, and the palette while the active tab shows a plan, offer **Copy for
+an assistant…** (no shortcut). It opens a dialog with a compact text the core builds
+(`plan/assistant.rs`): the statement, the overview, the findings, and the steps in tree order
+with their metrics, measured ones included after ANALYZE. The dialog shows the text and its
+size first; the person copies it or closes. The app sends nothing anywhere: there is no
+built-in assistant (ADR-073).
+
+Literals are replaced with `?` by default; a tick keeps them as written. Replacing them fails
+closed:
+- The statement is read with its engine's own scanner, as the run reads it (the MySQL
+  session's `sql_mode` included): strings of every kind (`N''`, `E''`, dollar quotes, MySQL's
+  double-quoted strings, hex and bit literals) and numbers become `?`; comments are dropped;
+  names and parameters (`$1`, `?1`) are kept.
+- Engine texts (filters, index and hash conditions, sort methods, details, including SQL
+  Server's predicates and MySQL's conditions) are read by a strict reader of their own. One it cannot be sure of (a backslash inside a
+  quote, a comment, a dollar quote, an unterminated quote, an engine it does not know) is left
+  out, and the text says how many were. DuckDB before 1.1 wrote its details as one text with
+  unquoted values, so all of a plan's engine texts are left out then.
+- Relation and index names are kept. A saved plan carries no statement and says so; only a
+  plan run in the app has one.
+
+The text is bounded to 32 KiB. A statement longer than half of it is left out and said; steps
+are added whole while they fit, and a last line says how many of the plan's steps were left
+out. React receives only that bounded text.
+
 ## Ownership and bounds
 
 The core owns parsing, findings, documents, sorting, CSV and file behavior. Tauri, CLI and

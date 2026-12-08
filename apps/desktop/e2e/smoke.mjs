@@ -7195,6 +7195,49 @@ try {
   await snippets.getByText("No saved queries yet.", { exact: false }).waitFor();
   await page.getByRole("button", { name: "Close saved queries" }).click();
 
+  // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
+  step("SQLite plan: Copy for an assistant shows the text without its literals, from the button and the palette, and copies it", { needs: ["SQLite: aggregation"] });
+  {
+    await replaceQuery(panel, "select c.country, o.total from orders o join customer c on c.id = o.customer_id where c.country = 'smoke_secret_value' and o.total > 4242.5;");
+    await panel.getByRole("button", { name: "Explain query", exact: true }).click();
+    const planView = panel.getByRole("region", { name: "Execution plan", exact: true });
+    await planView.getByText("Estimates only", { exact: false }).waitFor();
+    await planView.getByRole("button", { name: "Copy for an assistant…", exact: true }).click();
+    const assistant = page.getByRole("dialog", { name: "Copy for an assistant" });
+    const assistantText = assistant.getByLabel("Text to copy", { exact: true });
+    await assistantText.waitFor();
+    // The core replaced the statement's literals: the text says so and holds none of them.
+    let shown = await assistantText.innerText();
+    assert.match(shown, /^Execution plan from SpelaionDB: SQLite, estimated/);
+    assert.match(shown, /where c\.country = \? and o\.total > \?/);
+    assert.doesNotMatch(shown, /smoke_secret_value|4242/);
+    await assistant.getByRole("status").filter({ hasText: /\d+(\.\d+)? (B|KB), \d+ steps/ }).waitFor();
+    // Copy puts exactly the text shown on the clipboard; nothing else leaves the app.
+    const before = await page.evaluate(() => window.__copied.length);
+    await assistant.getByRole("button", { name: "Copy", exact: true }).click();
+    assert.equal((await copied(before + 1)).trimEnd(), shown.trimEnd());
+    await assistant.getByRole("button", { name: "Copied", exact: true }).waitFor();
+    // Keeping the literals asks the core again, and the text shows them as written.
+    await assistant.getByLabel("Keep literals", { exact: false }).check();
+    await assistantText.filter({ hasText: "smoke_secret_value" }).waitFor();
+    shown = await assistantText.innerText();
+    assert.match(shown, /'smoke_secret_value' and o\.total > 4242\.5/);
+    await shot("05i-plan-copy-for-assistant");
+    await page.keyboard.press("Escape");
+    await assistant.waitFor({ state: "detached" });
+    // The palette offers the action while the tab shows a plan, and opens the same dialog.
+    await page.keyboard.press("Control+Shift+P");
+    const palette = page.getByRole("dialog", { name: "Command palette" });
+    await palette.getByRole("combobox").fill("copy for an assistant");
+    await palette.locator('[data-command="plan.copyForAssistant"]').click();
+    await palette.waitFor({ state: "detached" });
+    await assistant.getByLabel("Text to copy", { exact: true }).filter({ hasText: "where c.country = ?" }).waitFor();
+    await assistant.getByRole("button", { name: "Close", exact: true }).click();
+    await assistant.waitFor({ state: "detached" });
+    await planView.getByRole("button", { name: "Back to results", exact: true }).click();
+    await planView.waitFor({ state: "detached" });
+  }
+
   // Needs (e2e/steps.mjs): finds big_orders in the catalog the explorer steps loaded.
   step("copy to another connection: into its own SQLite file it is refused before anything runs, saying what to do instead (ADR-069)", { needs: ["windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)"] });
   {
