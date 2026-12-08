@@ -2388,11 +2388,11 @@ function ConnectionNode({
         >
           <Icon name={open ? "chevronDown" : "chevronRight"} />
         </button>
-        {/* Its logo with a status dot on the corner (ADR-099); the state is said, not only
-            colored: the logo's name and the name's tooltip. */}
+        {/* Its logo, with a dot on the corner while it is connected (ADR-106); the state is also
+            said by the logo's name and the name's tooltip. */}
         <span className="connection-logo" role="img" aria-label={stateText} title={stateText}>
           <EngineIcon engine={connection.engineMark} fallback={connection.engine} />
-          <span className={`status-dot${connected ? " status-dot-connected" : ""}`} />
+          {connected && <span className="status-dot" />}
         </span>
         <span
           className="label"

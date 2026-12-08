@@ -1186,7 +1186,7 @@
     "loadFailed": "Could not read the tasks: {{reason}}",
     "retry": "Retry",
     "emptyTitle": "No saved tasks yet.",
-    "emptyHint": "Save one from an export, import, backup or SQL file dialog with Save as task….",
+    "emptyHint": "Use Save as task… in an export, import, backup or SQL file dialog to save one.",
     "unreadableShort": "cannot be read",
     "unreadable": "This task cannot be read, so it runs nothing: {{reason}}",
     "kind": "Kind",

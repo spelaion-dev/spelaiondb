@@ -1186,7 +1186,7 @@
     "loadFailed": "No se pudieron leer las tareas: {{reason}}",
     "retry": "Reintentar",
     "emptyTitle": "Aún no hay tareas guardadas.",
-    "emptyHint": "Guarda una desde un diálogo de exportación, importación, copia de seguridad o archivo SQL con Guardar como tarea….",
+    "emptyHint": "Usa Guardar como tarea… en un diálogo de exportación, importación, copia de seguridad o archivo SQL para guardar una.",
     "unreadableShort": "no se puede leer",
     "unreadable": "Esta tarea no se puede leer, así que no ejecuta nada: {{reason}}",
     "kind": "Tipo",
