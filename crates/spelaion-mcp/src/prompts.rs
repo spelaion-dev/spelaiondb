@@ -56,6 +56,13 @@ const STATEMENT: Arg = Arg {
     missing: "No statement was given. Ask the user for the query: one read statement.",
 };
 
+/// Added after a statement of a single word: Claude Code splits a command's arguments at every
+/// space, so only the first word of what the user typed arrives.
+const CUT_STATEMENT: &str = "The statement above is a single word, so the client may have cut \
+                             it at the first space. If it is not a whole statement, use the \
+                             one the user typed with the command, if you can see all of it; \
+                             otherwise ask them for it. Do not complete it yourself.\n\n";
+
 const TABLE: Arg = Arg {
     name: "table",
     description: "The table's name, with its schema if you know it (such as public.orders).",
@@ -259,7 +266,12 @@ pub(crate) fn get(
     }
     for (arg, value) in values {
         match value {
-            Some(value) => text.push_str(&fenced(arg, value)),
+            Some(value) => {
+                text.push_str(&fenced(arg, value));
+                if arg.name == STATEMENT.name && !value.contains(char::is_whitespace) {
+                    text.push_str(CUT_STATEMENT);
+                }
+            }
             None => {
                 text.push_str(arg.missing);
                 text.push_str("\n\n");

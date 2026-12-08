@@ -2937,6 +2937,28 @@ async fn a_wrong_prompt_or_argument_is_refused_without_repeating_it() {
 
 /// The plan fields the prompts tell the agent to read are the ones `explain_query` returns.
 #[tokio::test]
+async fn a_statement_of_one_word_is_flagged_as_perhaps_cut() {
+    let p = personal(false);
+    let answers = over_the_protocol(
+        p.server.clone(),
+        &[
+            get_prompt("explain_plan", serde_json::json!({"statement": "select"})),
+            get_prompt(
+                "find_slow_query",
+                serde_json::json!({"statement": "select"}),
+            ),
+            get_prompt("explain_plan", serde_json::json!({"statement": "select 1"})),
+        ],
+    )
+    .await;
+    let flagged =
+        |answer: &serde_json::Value| prompt_text(answer).contains("may have cut it at the first");
+    assert!(flagged(&answers[1]));
+    assert!(flagged(&answers[2]));
+    assert!(!flagged(&answers[3]));
+}
+
+#[tokio::test]
 async fn the_plan_fields_the_prompts_name_are_in_a_structured_plan() {
     let p = personal(false);
     let result = p
