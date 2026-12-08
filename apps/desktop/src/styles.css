@@ -6448,6 +6448,11 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .plan-paging { display:flex; flex-shrink:0; align-items:center; justify-content:space-between; gap:var(--space-md); padding:var(--space-md) var(--space-lg); border-top:1px solid var(--line); }
 .plan-raw { flex:1; min-height:0; overflow:auto; padding:var(--space-lg); }
 .plan-raw pre { font-family:var(--font-code); font-size:var(--text-sm); line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; margin:var(--space-lg) 0; }
+/* Copy for an assistant: the text as it will be copied, scrolled inside the dialog. */
+.modal.plan-assistant { width:min(760px, 92vw); }
+.plan-assistant-bar { display:flex; align-items:center; justify-content:space-between; gap:var(--space-lg); flex-wrap:wrap; }
+.plan-assistant-notes { margin:var(--space-sm) 0 0; padding-inline-start:var(--space-xl); }
+.plan-assistant-text { font-family:var(--font-code); font-size:var(--text-sm); line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; max-height:50vh; overflow:auto; margin:var(--space-md) 0 0; padding:var(--space-md); border:1px solid var(--line); border-radius:var(--radius-md); background:var(--editor-bg); }
 .plan-error { display:flex; align-items:center; justify-content:space-between; gap:var(--space-lg); flex-shrink:0; color:var(--danger-fg); background:var(--danger-soft); }
 .plan-error p { margin:0; overflow-wrap:anywhere; }
 .plan-graph-scroll { overflow:auto; height:100%; padding:var(--space-xl); }

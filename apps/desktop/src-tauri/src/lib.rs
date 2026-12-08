@@ -7127,6 +7127,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             plans::plan_page,
             plans::plan_statistics,
             plans::plan_raw_window,
+            plans::plan_assistant_text,
             plans::release_plan,
             plans::export_plan,
             workspace_info,

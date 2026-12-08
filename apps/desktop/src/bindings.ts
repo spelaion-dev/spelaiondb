@@ -74,6 +74,7 @@ export const commands = {
 	planPage: (plan: number, view: PlanView, offset: number, limit: number) => typedError<PlanPage_Serialize, string>(__TAURI_INVOKE("plan_page", { plan, view, offset, limit })),
 	planStatistics: (plan: number, kind: PlanStatKind, offset: number, limit: number) => typedError<PlanStatsPage_Serialize, string>(__TAURI_INVOKE("plan_statistics", { plan, kind, offset, limit })),
 	planRawWindow: (plan: number, offset: number) => typedError<RawWindow_Serialize, string>(__TAURI_INVOKE("plan_raw_window", { plan, offset })),
+	planAssistantText: (plan: number, keepLiterals: boolean) => typedError<AssistantText, string>(__TAURI_INVOKE("plan_assistant_text", { plan, keepLiterals })),
 	releasePlan: (plan: number) => __TAURI_INVOKE<void>("release_plan", { plan }),
 	exportPlan: (job: Channel<JobTicket>, plan: number, view: PlanView, path: string, csv: boolean) => typedError<number, string>(__TAURI_INVOKE("export_plan", { job, plan, view, path, csv })),
 	workspaceInfo: () => typedError<WorkspaceInfo_Serialize, string>(__TAURI_INVOKE("workspace_info")),
@@ -1580,6 +1581,23 @@ export type AnalyzeUnavailable =
 "readOnly" | 
 /**  The engine has no ANALYZE that executes the query (SQLite). */
 "engine";
+
+/**  What the plan view shows before anything is copied: the bounded text and what it left out. */
+export type AssistantText = {
+	text: string,
+	/**  The text's size in UTF-8 bytes. */
+	bytes: number,
+	literalsReplaced: boolean,
+	/**  The steps in the text, the first ones in tree order. */
+	steps: number,
+	/**  The steps the bound left out, after `steps`. */
+	stepsLeftOut: number,
+	/**
+	 *  Conditions and other engine texts left out because their literals could not be told
+	 *  apart. Always zero when literals are kept.
+	 */
+	conditionsLeftOut: number,
+};
 
 /**  What kind of call an MCP entry records (SDB-32), as the core reads it from the tool. */
 export type AuditActionItem = "read" | "write" | "catalog" | "unknown";

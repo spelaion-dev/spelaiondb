@@ -123,6 +123,8 @@ export const COMMANDS = [
   { id: "editor.runFromCursor", category: "editor", label: "editor:actions.runFromCursor", shortcut: "Ctrl+Alt+Enter", scope: "editor", editorAction: true, editorMenu: { group: "run", submenu: "run" } },
   { id: "editor.runNewTab", category: "editor", label: "editor:actions.runNewTab", shortcut: "Alt+Enter", scope: "editor", editorAction: true, editorMenu: { group: "run" } },
   { id: "editor.explain", category: "editor", label: "editor:plan.explain", editorMenu: { group: "run" } },
+  // The plan view's "Copy for an assistant…", in the tab that shows a plan (docs/execution-plans.md).
+  { id: "plan.copyForAssistant", category: "view", label: "editor:plan.assistant.open" },
   // A result tab's menu (SDB-378): they act on the tab's active result.
   { id: "results.rerun", category: "data", label: "editor:resultTabs.rerun", menus: ["result"] },
   { id: "results.pin", category: "data", label: "editor:resultTabs.pin", menus: ["result"] },
