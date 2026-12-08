@@ -458,6 +458,20 @@
   (`rowCount` in `smoke-linux.mjs`), never on `.statusline` text for rows or time; a change to
   where those facts show changes those selectors. The grid outlines the active cell after its lines are drawn,
   so no separator covers the accent.
+- The result's side panel (SDB-633): `.result-side-actions` in `ResultGrid.tsx` holds one
+  button, "Cell value panel", which closes the panel or opens it through `openCellViewer`
+  (always `viewerMode` "cell", as Enter does). Only an action that names a view sets another
+  mode: the cell menu's Show references and Selection numbers (`openCalc`), a header's Group by
+  this column and a header dropped on `.group-panel` (`openGroup`), and the panel's tabs. The
+  tabs are `ViewerModes` (`CellViewer.tsx`), drawn by every view (`CellViewer`, its no-selection
+  placeholder in `ResultGrid`, `ReferencesPanel`, `CalcPanel`, `GroupPanel`) in
+  `.cell-viewer-controls`, from the one `viewerModes` list; they are toggle buttons with
+  `.segment-control.viewer-tabs` classes, which the smoke test finds by role "button" in the
+  "View" group (`showSideView`, `referencesOffered` in `e2e/smoke.mjs`). The Cell view's value
+  toolbar is `.cell-viewer-toolbar`: the type's switches (or `.cell-viewer-label`) and
+  `.cell-viewer-actions`, whose icon buttons keep the accessible names "Wrap text", "Copy value"
+  and "Save to file…" the smoke tests click. The "cell viewer" smoke step checks the panel
+  reopens on Cell and that its header neither overlaps nor clips at its narrowest width.
 - A table data tab is the object tab archetype (ADR-100, point 2): `EditorTab` draws it without
   the connection row, as one `.object-panel` whose children are, in order, `.object-bar` (logo,
   connection, type badge, `schema.object`, the tab's status and chips, and `.object-tools`),
