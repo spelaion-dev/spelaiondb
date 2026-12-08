@@ -105,14 +105,19 @@ export type ViewerMode = "cell" | "row" | "references" | "calc" | "group";
 
 const MODE_LABELS: Record<ViewerMode, string> = { cell: "viewer.cellMode", row: "viewer.rowMode", references: "viewer.referencesMode", calc: "viewer.calcMode", group: "viewer.groupMode" };
 
-/** The side panel's views: the cell, its row, in a table data tab the row's references, and the
- *  numbers about the selection. */
+/** The side panel's views as its tabs: the cell, its row, in a table data tab the row's
+ *  references, the numbers about the selection and the groups. Every view draws them on a row of
+ *  their own under its title, the same order and look in each; they are the only way to switch
+ *  view from inside the panel (the strip beside the grid only opens and closes it, on the cell).
+ *  Drawn as the segmented control's track and segments, they stay toggle buttons: a click moves
+ *  the focus back to the grid, so the arrow keys keep moving through cells. At the panel's
+ *  narrowest they wrap to a second line rather than clip. */
 export function ViewerModes(props: { modes: ViewerMode[]; mode: ViewerMode; onMode(mode: ViewerMode): void }) {
   const { t } = useTranslation("editor");
   return (
-    <div className="viewer-modes" role="group" aria-label={t("viewer.mode")}>
+    <div className="segment-control viewer-tabs" role="group" aria-label={t("viewer.mode")}>
       {props.modes.map((m) => (
-        <button key={m} className="ghost small" aria-pressed={props.mode === m} onClick={() => props.onMode(m)}>
+        <button key={m} type="button" className={`segment small ${props.mode === m ? "active" : ""}`} aria-pressed={props.mode === m} onClick={() => props.onMode(m)}>
           {t(MODE_LABELS[m])}
         </button>
       ))}
@@ -314,6 +319,8 @@ export function CellViewer(props: {
       onPickRow={props.onPickRow}
     />
   );
+  /** The value is edited as text here (not drawn as a map, an image, a hex dump or formatted JSON). */
+  const textEditor = editable && !!(value || withheld) && !map && !(binary || withheld || (jsonCandidate && formattedJson !== null && jsonView === "formatted"));
   const canLoad = editable && !!props.onLoadFile;
   const loadBlocked = props.pendingChanges || loadingFile;
   const preview = shown && shown.kind !== "null" && (
@@ -333,6 +340,36 @@ export function CellViewer(props: {
     )
   );
 
+  // The type's own switch, at the left of the value toolbar: how JSON, an image or a geometry
+  // is shown. Without one, the toolbar names the value area there.
+  const switchGroups = [
+    jsonCandidate && (
+      <div key="json" className="viewer-modes" role="group" aria-label={t("viewer.jsonDisplay")}>
+        <button type="button" className="ghost small" aria-pressed={jsonView === "raw"} onClick={() => setJsonView("raw")}>{t("viewer.jsonRaw")}</button>
+        <button type="button" className="ghost small" aria-pressed={jsonView === "formatted"} disabled={formattedJson === null} onClick={() => setJsonView("formatted")}>{t("viewer.jsonFormatted")}</button>
+      </div>
+    ),
+    !hasEdit && item?.kind === "bytes" && item.imageUrl && (
+      <div key="binary" className="viewer-modes" role="group" aria-label={t("viewer.showAs")}>
+        <button type="button" className="ghost small" aria-pressed={binaryView === "image"} onClick={() => setBinaryView("image")}>{t("viewer.asImage")}</button>
+        <button type="button" className="ghost small" aria-pressed={binaryView === "hex"} onClick={() => setBinaryView("hex")}>{t("viewer.asHex")}</button>
+      </div>
+    ),
+    geometryKnown && (
+      <div key="geometry" className="viewer-modes" role="group" aria-label={t("viewer.showAs")}>
+        <button type="button" className="ghost small" aria-pressed={geometryView === "map"} onClick={() => setGeometryView("map")}>{t("viewer.asMap")}</button>
+        <button type="button" className="ghost small" aria-pressed={geometryView === "value"} onClick={() => setGeometryView("value")}>{t("viewer.asValue")}</button>
+      </div>
+    ),
+    showMap && (
+      <div key="scope" className="viewer-modes" role="group" aria-label={t("viewer.map.scope")}>
+        <button type="button" className="ghost small" aria-pressed={mapScope === "cell"} onClick={() => setMapScope("cell")}>{t("viewer.map.thisValue")}</button>
+        <button type="button" className="ghost small" aria-pressed={mapScope === "column"} onClick={() => setMapScope("column")}>{t("viewer.map.column")}</button>
+      </div>
+    ),
+  ].filter(Boolean);
+  const switches = switchGroups.length > 0 ? switchGroups : null;
+
   return (
     <aside className="cell-viewer" aria-label={t("viewer.title")} onKeyDown={(e) => e.key === "Escape" && props.onClose()}>
       <header>
@@ -346,51 +383,48 @@ export function CellViewer(props: {
           </div>
           <button className="ghost cell-viewer-close" aria-label={t("viewer.close", { shortcut: keyText("close") })} title={t("viewer.close", { shortcut: keyText("close") })} onClick={props.onClose}><Icon name="x" /></button>
         </div>
-        <div className="cell-viewer-controls">
-          {modes}
-          {jsonCandidate && <div className="viewer-modes" role="group" aria-label={t("viewer.jsonDisplay")}>
-            <button className="ghost small" aria-pressed={jsonView === "raw"} onClick={() => setJsonView("raw")}>{t("viewer.jsonRaw")}</button>
-            <button className="ghost small" aria-pressed={jsonView === "formatted"} disabled={formattedJson === null} onClick={() => setJsonView("formatted")}>{t("viewer.jsonFormatted")}</button>
-          </div>}
-          <button className="ghost small" aria-pressed={grid.viewerWrap} onClick={() => void setGrid({ ...usePreferences.getState().grid, viewerWrap: !grid.viewerWrap })}>{t("viewer.wrap")}</button>
-          {!hasEdit && item?.kind === "bytes" && item.imageUrl && (
-            <div className="viewer-modes" role="group" aria-label={t("viewer.showAs")}>
-              <button className="ghost small" aria-pressed={binaryView === "image"} onClick={() => setBinaryView("image")}>{t("viewer.asImage")}</button>
-              <button className="ghost small" aria-pressed={binaryView === "hex"} onClick={() => setBinaryView("hex")}>{t("viewer.asHex")}</button>
-            </div>
-          )}
-          {geometryKnown && (
-            <div className="viewer-modes" role="group" aria-label={t("viewer.showAs")}>
-              <button className="ghost small" aria-pressed={geometryView === "map"} onClick={() => setGeometryView("map")}>{t("viewer.asMap")}</button>
-              <button className="ghost small" aria-pressed={geometryView === "value"} onClick={() => setGeometryView("value")}>{t("viewer.asValue")}</button>
-            </div>
-          )}
-          {showMap && (
-            <div className="viewer-modes" role="group" aria-label={t("viewer.map.scope")}>
-              <button className="ghost small" aria-pressed={mapScope === "cell"} onClick={() => setMapScope("cell")}>{t("viewer.map.thisValue")}</button>
-              <button className="ghost small" aria-pressed={mapScope === "column"} onClick={() => setMapScope("column")}>{t("viewer.map.column")}</button>
-            </div>
-          )}
+        <div className="cell-viewer-controls">{modes}</div>
+        <div className="cell-viewer-toolbar" role="group" aria-label={t("viewer.valueToolbar")}>
+          <div className="cell-viewer-switches">
+            {switches || <span className="cell-viewer-label">{t(textEditor ? "viewer.editValue" : "viewer.valueLabel")}</span>}
+          </div>
           <div className="cell-viewer-actions">
             <button
-              className="ghost small"
+              type="button"
+              className="ghost"
+              aria-label={t("viewer.wrap")}
+              title={t("viewer.wrap")}
+              aria-pressed={grid.viewerWrap}
+              onClick={() => void setGrid({ ...usePreferences.getState().grid, viewerWrap: !grid.viewerWrap })}
+            >
+              <Icon name="wrap" />
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              aria-label={t("viewer.copy")}
+              title={copied ? t("viewer.copied") : t("viewer.copy")}
               disabled={!value || value.text === null}
               onClick={() => {
                 if (value?.text != null) void navigator.clipboard.writeText(value.text).then(() => { setCopied(true); setCopyError(null); }, (e: unknown) => { setCopied(false); setCopyError(errorText(e)); });
               }}
             >
-              {copied ? t("viewer.copied") : t("viewer.copy")}
+              <Icon name={copied ? "check" : "copy"} />
             </button>
             <button
-              className="ghost small"
-              title={hasEdit ? t("viewer.saveEditedHint") : undefined}
+              type="button"
+              className="ghost"
+              aria-label={t("viewer.save")}
+              title={hasEdit ? t("viewer.saveEditedHint") : t("viewer.save")}
               disabled={!item || item.kind === "null" || hasEdit}
               onClick={() => void saveToFile()}
             >
-              {t("viewer.save")}
+              <Icon name="saveFile" />
             </button>
           </div>
         </div>
+        {/* "Copied", announced once the value is on the clipboard. */}
+        <span className="sr-only" role="status">{copied ? t("viewer.copied") : ""}</span>
       </header>
       {error && <p className="error small" role="alert">{error}</p>}
       {copyError && <p className="error small" role="alert">{t("viewer.copyError", { detail: copyError })}</p>}
@@ -422,7 +456,6 @@ export function CellViewer(props: {
             preview
           ) : (
             <>
-              <div className="viewer-value-heading">{t("viewer.editValue")}</div>
               <textarea
                 className={`cell-viewer-value cell-viewer-editor ${picker ? "with-picker" : ""}${grid.viewerWrap ? "" : " no-wrap"}`}
                 wrap={grid.viewerWrap ? "soft" : "off"}

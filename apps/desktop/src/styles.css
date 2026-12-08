@@ -4047,7 +4047,45 @@ select {
   min-width: 0;
 }
 .cell-viewer-controls { flex-wrap: wrap; }
-.cell-viewer-controls > button { margin-left: auto; }
+/* The panel's tabs (ViewerModes, the same in every view): the segmented control's track across
+   the panel's width on a row of their own. At the panel's narrowest they wrap to a second line
+   rather than clip. */
+.segment-control.viewer-tabs {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-self: stretch;
+  min-width: 0;
+}
+.viewer-tabs .segment {
+  flex: 1 1 auto;
+  padding: 0 var(--space-sm);
+}
+/* The Cell view's value toolbar: the type's own switch (or the value area's name) at the left,
+   the icon buttons at the right; the switches wrap, the icons never move or shrink. */
+.cell-viewer-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+  min-height: var(--control-sm);
+}
+.cell-viewer-switches {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+.cell-viewer-label {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .cell-viewer-close { flex: none; padding: var(--space-2xs) var(--space-sm); font-size: var(--text-lg); line-height: 1; }
 .cell-viewer-title {
   display: flex;
@@ -4082,8 +4120,24 @@ select {
 }
 .cell-viewer-actions {
   display: flex;
-  gap: var(--space-xs);
+  flex: none;
+  gap: var(--space-2xs);
   margin-left: auto;
+}
+.cell-viewer-actions button {
+  display: grid;
+  place-items: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  padding: 0;
+  border-radius: var(--radius-md);
+  color: var(--muted);
+}
+.cell-viewer-actions button:hover:not(:disabled) { color: var(--fg); }
+/* Wrap text while it is on: the soft fill of a pressed toggle (ADR-099). */
+.cell-viewer-actions button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--fg);
 }
 /* An image the core recognised by its bytes (PNG, JPEG, GIF, WebP), as a data: URL. */
 .cell-viewer-image {
