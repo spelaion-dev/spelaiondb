@@ -257,7 +257,8 @@ Each role is defined for both themes:
 - No text characters as icons (`+`, `×`, `⋯`, `▸`, `▾`): their size and weight change with
   the font and the system.
 - Engine logos keep their brand colors; nothing else in the interface is multicolored. A
-  multicolored logo (PostgreSQL, SQL Server, Firebird) is drawn as its file is, in both themes. A
+  multicolored logo is drawn as its file only in a theme where its edge reaches 3:1 (ADR-103:
+  PostgreSQL in the light theme); otherwise its source's one-color version shows. A
   one-color logo is its file's shape as a mask, painted in its brand color, or in the shade
   (light theme) or tint (dark theme) of it that reaches 3:1 against `--sidebar`, `--panel`,
   `--bg` and `--accent-soft` over them (ADR-099); the values live in
