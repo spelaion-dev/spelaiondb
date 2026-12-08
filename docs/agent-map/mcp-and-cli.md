@@ -43,6 +43,19 @@
   (`plan::agent_plan_engines`: the plan reader's engines that agents see), filled in at start
   in place of `{engines}` in its description and its `structured` argument (SDB-103); a test
   fails if one is missing. Never write engine names there by hand.
+  The prompts (ADR-073: `explain_plan`, `find_slow_query`, `table_overview`) live in
+  `crates/spelaion-mcp/src/prompts.rs`, one `Kind` variant each; `list_prompts` and
+  `get_prompt` in `lib.rs`'s `ServerHandler` only call it, and `get_info` declares the prompts
+  capability. A prompt is text only: building one reads no configuration, opens no session and
+  writes no audit entry, and it never checks or names a connection (the one in its text is the
+  user's argument, so it reveals nothing about hidden ones). Arguments are optional (Cursor may
+  not ask for them), go in fenced as data (`fenced_value`: a fence longer than any backtick run
+  in the value), and an unknown prompt or argument is `invalid_params` without echoing it. The
+  structured-plan engines come from `plan_engine_names` (the core's `agent_plan_engines`). Its
+  tests are at the end of `tests.rs`, over the protocol itself (`over_the_protocol`: a duplex
+  pipe, no client crate); one checks that the plan fields a prompt names are in
+  `explain_query`'s structured answer, so renaming one there fails it. The clients that show
+  prompts are listed in `docs/guide/mcp.md`.
   `spelaion-config::mcp_clients` finds each AI client's file and writes our entry there for the
   app's MCP page (ADR-033): only our entry changes, JSON edited as text at the spans it finds,
   Codex's TOML with `toml_edit`, a backup first, and only the change the user saw (its
