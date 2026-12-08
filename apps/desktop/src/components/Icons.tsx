@@ -22,9 +22,11 @@ import {
   Circle,
   CircleX,
   Columns3,
+  Copy,
   CopyPlus,
   Database,
   FileCode,
+  FileDown,
   FilePlus2,
   FileText,
   Folder,
@@ -75,6 +77,7 @@ import {
   TriangleAlert,
   Undo2,
   Workflow,
+  WrapText,
   X,
   Zap,
 } from "lucide-react";
@@ -166,6 +169,10 @@ const ICONS = {
   redo: Redo2,
   discard: CircleX,
   sidePanel: PanelRight,
+  // The cell panel's value toolbar: Wrap text, Copy value (`check` once copied), Save to file….
+  wrap: WrapText,
+  copy: Copy,
+  saveFile: FileDown,
   // "Hide side panel" (SDB-451).
   panelHide: PanelLeftClose,
 } satisfies Record<string, LucideIcon>;

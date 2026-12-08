@@ -526,6 +526,23 @@ try {
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     }
   }
+  /** Opens the result's side panel with the strip's one button (it opens on Cell) unless it is
+   *  open, then shows `view` with the panel's tab of that name ("References", "Numbers"…). */
+  async function showSideView(panel, view) {
+    const toggle = panel.getByRole("button", { name: "Cell value panel" });
+    if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+    const tab = panel.locator(".viewer-panel").getByRole("group", { name: "View", exact: true }).getByRole("button", { name: view, exact: true });
+    await tab.click();
+  }
+  /** Waits until the side panel offers a References tab (the core knows the result's table and
+   *  its keys), opening the panel with the strip's button for it and closing it again. */
+  async function referencesOffered(panel) {
+    const toggle = panel.getByRole("button", { name: "Cell value panel" });
+    if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+    await panel.locator(".viewer-panel").getByRole("group", { name: "View", exact: true }).getByRole("button", { name: "References", exact: true }).waitFor();
+    await toggle.click();
+    await panel.locator(".viewer-panel").waitFor({ state: "detached" });
+  }
   async function waitForHistoryCount(count) {
     await page.waitForFunction((expected) => document.querySelectorAll(".history-entry").length === expected && document.querySelector(".history-entries")?.getAttribute("aria-busy") === "false", count);
   }
@@ -1716,6 +1733,57 @@ try {
   await viewer.getByRole("button", { name: "Show the value of doc" }).focus();
   await page.keyboard.press("Enter");
   await viewer.locator(".cell-viewer-json").waitFor();
+  // The panel's tabs are its only views, in the same order in each; the strip has one button,
+  // which opens the panel on Cell whichever tab was used last.
+  const viewTabs = viewer.getByRole("group", { name: "View", exact: true });
+  assert.deepEqual(await viewTabs.getByRole("button").allInnerTexts(), ["Cell", "Row", "Numbers", "Groups"]);
+  assert.equal(await panel.locator(".result-side-actions button").count(), 1, "the strip has one button");
+  await viewTabs.getByRole("button", { name: "Row", exact: true }).click();
+  await viewer.locator(".row-field").first().waitFor();
+  assert.deepEqual(await viewTabs.getByRole("button").allInnerTexts(), ["Cell", "Row", "Numbers", "Groups"]);
+  await viewerToggle.click();
+  await viewer.waitFor({ state: "detached" });
+  await viewerToggle.click();
+  await viewer.locator(".cell-viewer-json").waitFor();
+  assert.equal(await viewTabs.getByRole("button", { name: "Cell", exact: true }).getAttribute("aria-pressed"), "true", "the panel opens on Cell");
+  // The value toolbar's icon buttons keep their names; Wrap text says whether it is on.
+  const wrapToggle = viewer.getByRole("button", { name: "Wrap text", exact: true });
+  const wrapWas = await wrapToggle.getAttribute("aria-pressed");
+  await wrapToggle.click();
+  assert.notEqual(await wrapToggle.getAttribute("aria-pressed"), wrapWas);
+  await wrapToggle.click();
+  assert.equal(await wrapToggle.getAttribute("aria-pressed"), wrapWas);
+  await viewer.getByRole("button", { name: "Copy value", exact: true }).click();
+  await viewer.getByRole("status").filter({ hasText: /^Copied$/ }).waitFor();
+  await viewer.getByRole("button", { name: "Save to file…", exact: true }).waitFor();
+  // At the panel's narrowest, the tabs and the icons neither overlap nor get cut.
+  const roomyWidth = await viewerWidthNow();
+  await viewerResize.focus();
+  await page.keyboard.press("Home");
+  await viewerWidthWhen((width) => width <= 200);
+  const crowded = await viewer.evaluate((aside) => {
+    const panelBox = aside.getBoundingClientRect();
+    const items = [...aside.querySelectorAll(".viewer-tabs button, .cell-viewer-toolbar button, .cell-viewer-close")];
+    const name = (el) => el.getAttribute("aria-label") ?? el.textContent;
+    const boxes = items.map((el) => [el, el.getBoundingClientRect()]);
+    const problems = [];
+    for (const [el, box] of boxes) {
+      if (el.scrollWidth > el.clientWidth + 1) problems.push(`${name(el)} is cut`);
+      if (box.left < panelBox.left - 0.5 || box.right > panelBox.right + 0.5) problems.push(`${name(el)} is outside the panel`);
+    }
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const [a, ab] = boxes[i];
+        const [b, bb] = boxes[j];
+        if (ab.left < bb.right - 0.5 && bb.left < ab.right - 0.5 && ab.top < bb.bottom - 0.5 && bb.top < ab.bottom - 0.5) problems.push(`${name(a)} overlaps ${name(b)}`);
+      }
+    }
+    return problems;
+  });
+  assert.deepEqual(crowded, [], "the panel's header at its narrowest");
+  await shot("03f-cell-viewer-narrow");
+  while ((await viewerWidthNow()) < roomyWidth - 8) await page.keyboard.press("ArrowLeft");
+  await panel.locator(".grid-scroller").focus();
   await page.keyboard.press("Escape");
   await viewer.waitFor({ state: "detached" });
 
@@ -2055,7 +2123,8 @@ try {
   // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
   step("grouping panel: rows counted by a column, duplicates only, a header dragged in, and a click filters the grid to a group", { needs: ["sort: header clicks sort the 50,000 rows"] });
   {
-    await panel.getByRole("button", { name: "Group rows", exact: true }).click();
+    // The strip's one button opens the side panel; its Groups tab shows the groups.
+    await showSideView(panel, "Groups");
     const groups = panel.getByRole("complementary", { name: "Group rows" });
     await groups.waitFor();
     const addColumn = (name) => groups.getByRole("combobox", { name: "Add a column…" }).selectOption({ label: name });
@@ -6206,9 +6275,8 @@ try {
     await ordersNode.locator(".label").dblclick();
     await activeTabNamed("orders").waitFor();
     await range.filter({ hasText: "rows 1–500" }).waitFor();
-    // The table's keys are known once the references panel can be shown.
-    const toggle = panel.getByRole("button", { name: "References panel" });
-    await toggle.waitFor();
+    // The table's keys are known once the side panel offers its References tab.
+    await referencesOffered(panel);
     // The first row's customer_id, as the grid has it.
     let box = await gridBox();
     let widths = (await panel.locator(".grid-scroller").getAttribute("data-column-widths")).split(",").map(Number);
@@ -6234,7 +6302,7 @@ try {
     await shot("sdb-11-referenced-row");
 
     // Back the other way: the customer's orders in the references panel.
-    await panel.getByRole("button", { name: "References panel" }).click();
+    await showSideView(panel, "References");
     const references = panel.getByRole("complementary", { name: "References of the row" });
     await references.waitFor();
     await references.getByRole("heading", { name: "Rows that point here" }).waitFor();
@@ -6274,7 +6342,7 @@ try {
     panel = await newQuery("Shop (SQLite)", "select * from orders where id = 1;");
     await run(panel);
     await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
-    await panel.getByRole("button", { name: "References panel" }).waitFor();
+    await referencesOffered(panel);
     box = await gridBox();
     widths = (await panel.locator(".grid-scroller").getAttribute("data-column-widths")).split(",").map(Number);
     await page.mouse.click(box.x + 52 + widths[0] + 20, box.y + 34 + 12);
@@ -6320,7 +6388,7 @@ try {
     // The whole id column (Ctrl+Space): the core adds up 1 to 500.
     await page.mouse.click(box.x + 52 + 20, box.y + 34 + 12);
     await page.keyboard.press("Control+Space");
-    await panel.getByRole("button", { name: "Selection numbers panel" }).click();
+    await showSideView(panel, "Numbers");
     const calc = panel.getByRole("complementary", { name: "Selection numbers" });
     await calc.waitFor();
     const field = (name) => calc.locator(".reference-field", { has: page.locator("dt", { hasText: new RegExp(`^${name}$`) }) }).locator("dd");

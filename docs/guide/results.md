@@ -30,8 +30,15 @@ Numbers compare by value and text ignores case. They run in the core on the load
 they also work where a `WHERE` cannot go, such as `SHOW FULL PROCESSLIST` filtered by
 `Command <> 'Sleep'`.
 
-**Enter** or a double-click opens the cell viewer beside the grid with the full value of the
-active cell: JSON pretty-printed, binary values as a hex dump and long text with its line
-breaks. **Row** switches to every column of the active row, one under the other (click a
-field to see that value in full). The arrow keys move through cells while it stays open;
-**Esc** closes it.
+**Enter**, a double-click or the panel button at the right edge of the grid opens the side
+panel on the full value of the active cell: JSON pretty-printed, binary values as a hex dump and
+long text with its line breaks. It always opens on the **Cell** view. Its tabs switch view:
+**Row** lists every column of the active row, one under the other (click a field to see that
+value in full), **References** the rows the active row points to and the rows that point to it
+(in a table data tab), **Numbers** the count, sum and more of the selection, and **Groups** the
+rows counted by the columns you choose. The cell menu's Show references and Selection numbers,
+a header's Group by this column, and dragging a header onto the open Groups view also open
+those views. Above the value, the type's own switch (As stored / Formatted for JSON, Image / Hex
+for an image, Map / Value for a geometry) sits at the left, and Wrap text, Copy value and Save to
+file… are icons at the right. The arrow keys move through cells while it stays open; **Esc** or
+the same button closes it.

@@ -1474,8 +1474,11 @@ export function ResultGrid({
     if (path) await editing.onLoadFile(row, col, path);
   }
 
+  /** Opens the side panel on its Cell view, never on the view used last: the strip's button and
+   *  Enter (View value) both show the cell. A view is chosen with the panel's tabs, or by an
+   *  action that names it (Show references, Selection numbers, Group by this column). */
   function openCellViewer() {
-    if (viewerMode === "references" || viewerMode === "calc" || viewerMode === "group") setViewerMode("cell");
+    setViewerMode("cell");
     setViewer(true);
   }
 
@@ -3397,8 +3400,11 @@ export function ResultGrid({
     ) : (
       <aside className="cell-viewer" aria-label={t("viewer.title")}>
         <header>
-          <div className="cell-viewer-title"><strong>{t("viewer.title")}</strong></div>
-          <button className="ghost" aria-label={t("viewer.close", { shortcut: keyText("close") })} title={t("viewer.close", { shortcut: keyText("close") })} onClick={() => setViewer(false)}><Icon name="x" /></button>
+          <div className="cell-viewer-heading">
+            <div className="cell-viewer-title"><strong>{t("viewer.title")}</strong></div>
+            <button className="ghost cell-viewer-close" aria-label={t("viewer.close", { shortcut: keyText("close") })} title={t("viewer.close", { shortcut: keyText("close") })} onClick={() => setViewer(false)}><Icon name="x" /></button>
+          </div>
+          <div className="cell-viewer-controls"><ViewerModes modes={viewerModes} mode={shownMode} onMode={(mode) => { setViewerMode(mode); scrollerRef.current?.focus(); }} /></div>
         </header>
         <p className="muted small">{t("viewer.selectCell")}</p>
       </aside>
@@ -3408,64 +3414,17 @@ export function ResultGrid({
     <div className="result-side-actions" role="toolbar" aria-label={t("viewer.toolbar")}>
       <button
         type="button"
-        className={`result-side-action ${viewer && !referencesShown && !calcShown && !groupShown ? "active" : ""}`}
+        className={`result-side-action ${viewer ? "active" : ""}`}
         aria-label={t("viewer.toggle")}
-        aria-pressed={viewer && !referencesShown && !calcShown && !groupShown}
+        aria-pressed={viewer}
         aria-controls={viewer ? viewerId : undefined}
-        title={t(viewer && !referencesShown && !calcShown && !groupShown ? "viewer.hide" : "viewer.show")}
+        title={viewer ? t("viewer.hide", { shortcut: keyText("close") }) : t("viewer.show", { shortcut: keyText("cellViewer") })}
         onClick={() => {
-          if (referencesShown || calcShown || groupShown) setViewerMode("cell");
-          else setViewer(!viewer);
+          if (viewer) setViewer(false);
+          else openCellViewer();
         }}
       >
         <Icon name="sidePanel" />
-      </button>
-      {keyTable && keys.length > 0 && (
-        <button
-          type="button"
-          className={`result-side-action ${referencesShown ? "active" : ""}`}
-          aria-label={t("references.toggle")}
-          aria-pressed={referencesShown}
-          aria-controls={referencesShown ? viewerId : undefined}
-          title={t(referencesShown ? "references.hide" : "references.showPanel")}
-          onClick={() => {
-            if (referencesShown) setViewer(false);
-            else {
-              setViewerMode("references");
-              setViewer(true);
-            }
-          }}
-        >
-          <Icon name="link" />
-        </button>
-      )}
-      <button
-        type="button"
-        className={`result-side-action ${calcShown ? "active" : ""}`}
-        aria-label={t("calc.toggle")}
-        aria-pressed={calcShown}
-        aria-controls={calcShown ? viewerId : undefined}
-        title={t(calcShown ? "calc.hide" : "calc.show")}
-        onClick={() => {
-          if (calcShown) setViewer(false);
-          else openCalc();
-        }}
-      >
-        <Icon name="sigma" />
-      </button>
-      <button
-        type="button"
-        className={`result-side-action ${groupShown ? "active" : ""}`}
-        aria-label={t("group.toggle")}
-        aria-pressed={groupShown}
-        aria-controls={groupShown ? viewerId : undefined}
-        title={t(groupShown ? "group.hide" : "group.show")}
-        onClick={() => {
-          if (groupShown) setViewer(false);
-          else openGroup();
-        }}
-      >
-        <Icon name="group" />
       </button>
     </div>
     {headerGhost && (
