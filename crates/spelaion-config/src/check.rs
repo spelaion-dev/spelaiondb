@@ -163,6 +163,19 @@ fn check_connection(config: &Config, root: &Path, entry: &ConnectionEntry, add: 
             format!("{what} lets AI agents write (mcp.writes = \"allow\")"),
         );
     }
+    // ADR-072, point 3: functions a connection lets agents call are a grant, like writes.
+    if let Some(what) = &protected
+        && file.mcp.exposed
+        && !file.mcp.functions.is_empty()
+    {
+        add(
+            path,
+            Severity::Warning,
+            format!(
+                "{what} lets AI agents call functions besides the engine's built-ins (mcp.functions)"
+            ),
+        );
+    }
     if file.mcp.writes == WritePolicy::Confirm {
         add(
             path,

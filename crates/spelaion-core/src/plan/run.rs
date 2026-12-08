@@ -401,7 +401,10 @@ pub async fn explain_read_only(
     let result = session
         .run_read_only(&read, &limits)
         .await
-        .map_err(|e| PlanError::Execution(e.to_string()))?;
+        .map_err(|e| match e {
+            crate::ReadError::FunctionNotListed(_) => PlanError::FunctionNotListed(e.to_string()),
+            other => PlanError::Execution(other.to_string()),
+        })?;
     if result.truncated {
         return Err(match engine {
             "sqlite" => PlanError::Limit("tree has more than 10,000 nodes".into()),

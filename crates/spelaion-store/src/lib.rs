@@ -345,6 +345,15 @@ const MIGRATIONS: &[&str] = &["create table audit (
           or (new.key = 'mcp.approval_wait' and (new.value = '' or new.value glob '*[^0-9]*'
               or cast(new.value as integer) not between 10 and 600))
         begin select raise(abort, 'unsupported MCP setting'); end;",
+    // A call refused for a function that is not on the list agents may call (ADR-072): a code
+    // of its own, so the Activity tab can show which functions agents were refused.
+    "drop trigger audit_code_insert;
+    create trigger audit_code_insert before insert on audit
+        when new.code is not null and new.code not in ('session_lost', 'connection_unavailable',
+            'not_exposed', 'not_trusted', 'read_only', 'refused_by_guard', 'function_not_listed',
+            'engine_without_barrier', 'plugin_missing', 'cancelled', 'timed_out',
+            'statement_failed', 'invalid_arguments', 'internal')
+        begin select raise(abort, 'unknown audit code'); end;",
 ];
 
 /// How long `spelaiondb mcp` waits for a person's approval when the user did not say, in
@@ -517,6 +526,9 @@ pub enum FailureCode {
     ReadOnly,
     /// A barrier of SpelaionDB refused the statement before it was sent.
     RefusedByGuard,
+    /// The statement calls a function that is not on the list agents may call on the
+    /// connection (ADR-072); nothing was sent.
+    FunctionNotListed,
     /// The engine or server has no barrier agents can rely on.
     EngineWithoutBarrier,
     /// The engine's plugin is not installed.
@@ -538,13 +550,14 @@ pub enum FailureCode {
 
 impl FailureCode {
     /// Every code that is written, as its text: the same words agents get.
-    pub const WRITTEN: [FailureCode; 13] = [
+    pub const WRITTEN: [FailureCode; 14] = [
         FailureCode::SessionLost,
         FailureCode::ConnectionUnavailable,
         FailureCode::NotExposed,
         FailureCode::NotTrusted,
         FailureCode::ReadOnly,
         FailureCode::RefusedByGuard,
+        FailureCode::FunctionNotListed,
         FailureCode::EngineWithoutBarrier,
         FailureCode::PluginMissing,
         FailureCode::Cancelled,
@@ -563,6 +576,7 @@ impl FailureCode {
             FailureCode::NotTrusted => "not_trusted",
             FailureCode::ReadOnly => "read_only",
             FailureCode::RefusedByGuard => "refused_by_guard",
+            FailureCode::FunctionNotListed => "function_not_listed",
             FailureCode::EngineWithoutBarrier => "engine_without_barrier",
             FailureCode::PluginMissing => "plugin_missing",
             FailureCode::Cancelled => "cancelled",

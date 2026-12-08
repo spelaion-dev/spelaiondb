@@ -38,7 +38,8 @@ use spelaion_driver_api::{
 };
 
 use crate::Session;
-use crate::classify::{ReadKind, classify_read_only, reject_mysql_executable_comments};
+use crate::agent_functions::classify_agent_read;
+use crate::classify::{ReadKind, reject_mysql_executable_comments};
 use crate::server_family::first_row;
 
 #[derive(Debug, Clone)]
@@ -74,6 +75,10 @@ pub enum ReadError {
     /// The classifier rejected it: nothing was sent to the server.
     #[error("rejected: {0}")]
     Rejected(String),
+    /// It calls a function that is not on the list agents may call on this connection
+    /// (ADR-072): nothing was sent to the server.
+    #[error("rejected: {0}")]
+    FunctionNotListed(String),
     #[error("exceeded the time limit of {} s", .0.as_secs())]
     Timeout(Duration),
     #[error("{0}")]
@@ -356,7 +361,9 @@ impl Session {
         let engine = self.dialect().name();
         let sql = sql.trim().trim_end_matches(';').trim();
         reject_mysql_executable_comments(engine, sql).map_err(ReadError::Rejected)?;
-        let kind = classify_read_only(engine, sql).map_err(ReadError::Rejected)?;
+        // What an agent sends: the read-only classifier, then the functions agents may call
+        // (ADR-072).
+        let kind = classify_agent_read(engine, sql, self.agent_functions())?;
         // A server of PostgreSQL's protocol that accepts `BEGIN READ ONLY` and still writes, or
         // Babelfish, whose T-SQL reaches PostgreSQL's functions past SQL Server's rolled-back
         // transaction, has no second layer (SDB-169, SDB-313): nothing is sent.

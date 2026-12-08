@@ -266,6 +266,9 @@ pub struct Session {
     /// The connection's column masking (ADR-051), applied to every result this session stores
     /// from a run, and by the core's own reads that do not go through the result store.
     masking: Arc<MaskPolicy>,
+    /// The functions the connection lets agents call (`[mcp] functions`, ADR-072), read by
+    /// agents' reads and writes only.
+    agent_functions: Arc<crate::AgentFunctions>,
     /// The connection is read-only (ADR-053): a run refuses, before anything is sent, a script
     /// with a statement that is not a read, a session setting or transaction control.
     read_only: bool,
@@ -403,6 +406,7 @@ impl Session {
             pause: Arc::new(Pause::default()),
             cancel_gate: CancelGate::default(),
             masking: Arc::new(MaskPolicy::none()),
+            agent_functions: Arc::default(),
             read_only: false,
             standard_reading: None,
             session_read_only: AtomicBool::new(false),
@@ -567,6 +571,17 @@ impl Session {
     /// The connection's column masking (ADR-051).
     pub fn masking(&self) -> &MaskPolicy {
         &self.masking
+    }
+
+    /// Lets agents call these functions besides the engine's list (ADR-072).
+    pub fn with_agent_functions(mut self, functions: crate::AgentFunctions) -> Self {
+        self.agent_functions = Arc::new(functions);
+        self
+    }
+
+    /// The functions the connection lets agents call (ADR-072).
+    pub fn agent_functions(&self) -> &crate::AgentFunctions {
+        &self.agent_functions
     }
 
     /// Whether the connection still works. Once lost it stays lost: reconnecting means a

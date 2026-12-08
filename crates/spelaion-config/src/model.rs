@@ -1183,6 +1183,14 @@ pub struct McpConfig {
     /// through `execute_write`). `confirm` is not supported yet.
     #[serde(default)]
     pub writes: WritePolicy,
+    /// Functions agents may call on this connection besides the engine's own harmless
+    /// built-ins (ADR-072, point 3): a name (`order_total`), a schema and a name
+    /// (`reporting.order_total`), a name prefix (`st_*`) or every function of one schema
+    /// (`analytics.*`). An entry without a schema allows calls written without one; one with a
+    /// schema allows calls written with it. A bare `*` is refused. It never allows a function
+    /// that reaches outside the database.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub functions: Vec<String>,
 }
 
 impl McpConfig {

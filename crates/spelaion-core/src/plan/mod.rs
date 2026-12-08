@@ -52,6 +52,9 @@ pub enum PlanError {
     Missing,
     #[error("{0}")]
     Execution(String),
+    /// The statement calls a function agents may not call on this connection (ADR-072).
+    #[error("{0}")]
+    FunctionNotListed(String),
     #[error("{0}")]
     Io(#[from] std::io::Error),
 }

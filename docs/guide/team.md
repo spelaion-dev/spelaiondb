@@ -29,6 +29,13 @@ first time a connection needs one you have not defined, SpelaionDB asks for ever
 value at once and saves it in the `[vars]` section of your `user.toml`, outside the
 repository; `spelaiondb mcp` says which ones to add instead.
 
+A connection lets agents call only its engine's harmless built-in functions plus the ones its
+file names in `[mcp] functions` (ADR-072; see [Functions agents may call](mcp.md#functions-agents-may-call)).
+That list is how a team extends what agents may call without loosening Production: it lives in
+the connection's file, so it is reviewed in pull requests and pinned by trust like any other
+field. Nothing personal can add to a repository's connection, and no connection type can add
+names.
+
 Commit the team's SSH server keys as `.spelaion/known_hosts` (the usual `known_hosts`
 format; copy the lines from your own `~/.ssh/known_hosts` or SpelaionDB's after checking each
 server once). They are checked before anyone's own files, so a newcomer's first connection
@@ -51,9 +58,9 @@ Check the team repository before a change is merged with `spelaiondb check` (it 
 repository, nothing personal, so it runs in CI). It fails on files that do not load,
 references to tunnels that do not exist, malformed `${…}` variables, passwords written
 inside a `cmd:` (`--password`, `PGPASSWORD=`, `user:pass@` in a URL…) and private keys in
-the repository; it warns about production connections that let agents write or do not
-verify the server's certificate, SSH keys inside the repository and broken
-`.spelaion/known_hosts` lines (`--strict` fails on warnings too). In GitHub Actions, with the
+the repository; it warns about production connections that let agents write, name functions
+agents may call (`[mcp] functions`) or do not verify the server's certificate, SSH keys inside
+the repository and broken `.spelaion/known_hosts` lines (`--strict` fails on warnings too). In GitHub Actions, with the
 `spelaiondb` binary from a release archive on the `PATH`:
 
 ```yaml

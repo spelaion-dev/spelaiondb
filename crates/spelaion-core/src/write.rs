@@ -18,6 +18,7 @@ use sqlparser::ast::{AlterTableOperation, Statement, visit_statements};
 use sqlparser::parser::Parser;
 
 use crate::Session;
+use crate::agent_functions::{AgentFunctionRefusal, AgentFunctions, check_agent_calls};
 use crate::classify::{
     classify_read_only, reaches_outside, reject_client_command, reject_mysql_executable_comments,
     reject_unicode_escapes,
@@ -50,6 +51,10 @@ pub enum WriteError {
     /// A barrier refused it: nothing was sent to the server.
     #[error("rejected: {0}")]
     Rejected(String),
+    /// It calls a function that is not on the list agents may call on this connection
+    /// (ADR-072): nothing was sent to the server.
+    #[error("rejected: {0}")]
+    FunctionNotListed(String),
     #[error("exceeded the time limit of {} s", .0.as_secs())]
     Timeout(Duration),
     #[error("{0}")]
@@ -260,8 +265,34 @@ impl ReadOnlyBecause {
 /// Margin of the client timer over `statement_timeout` in PostgreSQL (as for reads).
 const CLIENT_GRACE: Duration = Duration::from_secs(2);
 
-/// Can an agent run `sql` as a write? `Err` says why not, in words for the agent.
+/// Can an agent run `sql` as a write, on a connection that names no function of its own?
+/// `Err` says why not, in words for the agent. [`check_agent_write`] with no `[mcp] functions`.
 pub fn check_write(dialect: &dyn Dialect, sql: &str) -> Result<(), String> {
+    check_agent_write(dialect, sql, &AgentFunctions::default()).map_err(|error| match error {
+        WriteError::Rejected(reason) | WriteError::FunctionNotListed(reason) => reason,
+        other => other.to_string(),
+    })
+}
+
+/// Can an agent run `sql` as a write on a connection that lets agents call `functions`
+/// (ADR-072)? `Err` is [`WriteError::Rejected`] or [`WriteError::FunctionNotListed`], in words
+/// for the agent.
+pub fn check_agent_write(
+    dialect: &dyn Dialect,
+    sql: &str,
+    functions: &AgentFunctions,
+) -> Result<(), WriteError> {
+    let statements = write_statements(dialect, sql).map_err(WriteError::Rejected)?;
+    // The functions agents may call, after the names refused for everyone (ADR-072, point 4),
+    // on the statement and every statement nested in it.
+    check_agent_calls(dialect.name(), &statements, functions).map_err(|refusal| match refusal {
+        AgentFunctionRefusal::NotListed(_) => WriteError::FunctionNotListed(refusal.to_string()),
+        AgentFunctionRefusal::Unreadable(reason) => WriteError::Rejected(reason),
+    })
+}
+
+/// The statement of an agent's write, once it passed every barrier but the function list.
+fn write_statements(dialect: &dyn Dialect, sql: &str) -> Result<Vec<Statement>, String> {
     let engine = dialect.name();
     reject_mysql_executable_comments(engine, sql)?;
     reject_unicode_escapes(engine, sql)?;
@@ -300,7 +331,7 @@ pub fn check_write(dialect: &dyn Dialect, sql: &str) -> Result<(), String> {
     }
     match reaches_outside(engine, &statements) {
         Some(reason) => Err(reason),
-        None => Ok(()),
+        None => Ok(statements),
     }
 }
 
@@ -385,7 +416,7 @@ impl Session {
             return Err(WriteError::Unsupported(engine.into()));
         };
         let sql = sql.trim().trim_end_matches(';').trim();
-        check_write(self.dialect().as_ref(), sql).map_err(WriteError::Rejected)?;
+        check_agent_write(self.dialect().as_ref(), sql, self.agent_functions())?;
         // ADR-019's transaction of its own must hold: not on a server that accepts `BEGIN` and
         // ignores it (RisingWave, SDB-302), where a failed write could stay half applied.
         if let Some(reason) = self.atomic_writes_refusal() {
@@ -1077,5 +1108,160 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Agents' writes call only listed functions (ADR-072), wherever a statement holds a call:
+    /// a view's query, a column's DEFAULT, CHECK and generated value, an index's expression,
+    /// ON CONFLICT, RETURNING, MERGE. Checked with the test list, the only one there is yet.
+    #[test]
+    fn writes_call_only_listed_functions() {
+        let _list = crate::agent_functions::tests::WithTestList::on();
+        let none = AgentFunctions::default();
+        let write = |sql: &str, functions: &AgentFunctions| {
+            check_agent_write(&PostgresDialect, sql, functions)
+        };
+        for (allowed, refused) in [
+            (
+                "create view v as select lower(a) from t",
+                "create view v as select my_func(a) from t",
+            ),
+            (
+                "create view v as with x as (select upper(a) as a from t) select * from x",
+                "create view v as with x as (select my_func(a) as a from t) select * from x",
+            ),
+            (
+                "create view v as select * from t where a in (select count(*) from u)",
+                "create view v as select * from t where a in (select my_func(b) from u)",
+            ),
+            (
+                "create view v as select * from generate_series(1, 3)",
+                "create view v as select * from my_func(1, 3)",
+            ),
+            (
+                "insert into t (a) values (lower('x'))",
+                "insert into t (a) values (my_func('x'))",
+            ),
+            (
+                "insert into t (a) select upper(b) from u",
+                "insert into t (a) select b from my_func(1)",
+            ),
+            (
+                "insert into t (a) values (1) on conflict (a) do update set b = lower(excluded.b)",
+                "insert into t (a) values (1) on conflict (a) do update set b = my_func(excluded.b)",
+            ),
+            (
+                "insert into t (a) values (1) returning lower(a)",
+                "insert into t (a) values (1) returning my_func(a)",
+            ),
+            (
+                "update t set a = lower(a) where id = 1",
+                "update t set a = my_func(a) where id = 1",
+            ),
+            (
+                "update t set a = 1 where lower(b) = 'x'",
+                "update t set a = 1 where my_func(b) = 'x'",
+            ),
+            (
+                "delete from t where lower(a) = 'x'",
+                "delete from t where my_func(a) = 'x'",
+            ),
+            (
+                "merge into t using u on t.a = u.a when matched then update set b = lower(u.b)",
+                "merge into t using u on t.a = u.a when matched then update set b = my_func(u.b)",
+            ),
+            (
+                "merge into t using (select lower(a) as a from u) s on t.a = s.a when not matched then insert (a) values (s.a)",
+                "merge into t using (select my_func(a) as a from u) s on t.a = s.a when not matched then insert (a) values (s.a)",
+            ),
+            (
+                "create table t2 (a timestamp default now())",
+                "create table t2 (a timestamp default my_func())",
+            ),
+            (
+                "create table t2 (a int check (coalesce(a, 0) > 0))",
+                "create table t2 (a int check (my_func(a) > 0))",
+            ),
+            (
+                "create table t2 (a int, b text generated always as (lower(c)) stored)",
+                "create table t2 (a int, b text generated always as (my_func(c)) stored)",
+            ),
+            (
+                "create table t2 (a bigint default nextval('s'))",
+                "create table t2 (a bigint default public.nextval('s'))",
+            ),
+            (
+                "create table t2 as select lower(a) from t",
+                "create table t2 as select my_func(a) from t",
+            ),
+            (
+                "create index i on t (lower(a))",
+                "create index i on t (my_func(a))",
+            ),
+            (
+                "create index i on t (a) where lower(b) = 'x'",
+                "create index i on t (a) where my_func(b) = 'x'",
+            ),
+            (
+                "alter table t add column c timestamp default now()",
+                "alter table t add column c timestamp default my_func()",
+            ),
+        ] {
+            assert_eq!(
+                write(allowed, &none).map_err(|e| e.to_string()),
+                Ok(()),
+                "{allowed}"
+            );
+            match write(refused, &none) {
+                Err(WriteError::FunctionNotListed(reason)) => {
+                    assert!(
+                        reason.contains("my_func()") || reason.contains("public.nextval()"),
+                        "{refused}: {reason}"
+                    )
+                }
+                other => panic!("{refused}: {other:?}"),
+            }
+            // `check_write` names no function of a connection: as strict.
+            assert!(check_write(&PostgresDialect, refused).is_err(), "{refused}");
+        }
+        // A connection's entry allows its functions in a write too.
+        let shapes = AgentFunctions::new(&["st_*".to_string()]);
+        assert!(write("create view v as select st_area(g) from t", &shapes).is_ok());
+        assert!(write("create view v as select st_area(g) from t", &none).is_err());
+        // An entry never allows a name refused for everyone: that refusal comes first.
+        let wide = AgentFunctions::new(&["dblink*".to_string(), "public.*".to_string()]);
+        for sql in [
+            "insert into t (a) select a from dblink('host=x', 'select 1') as d",
+            "create view v as select public.dblink_exec('x')",
+        ] {
+            match write(sql, &wide) {
+                Err(WriteError::Rejected(reason)) => {
+                    assert!(reason.contains("reaches outside"), "{sql}: {reason}")
+                }
+                other => panic!("{sql}: {other:?}"),
+            }
+        }
+    }
+
+    /// With no engine's list, agents' writes are checked as before: any function passes.
+    #[test]
+    fn writes_on_an_engine_without_a_list_keep_todays_check() {
+        let none = AgentFunctions::default();
+        assert!(
+            check_agent_write(
+                &PostgresDialect,
+                "insert into t (a) values (my_func(1))",
+                &none
+            )
+            .is_ok()
+        );
+        let _list = crate::agent_functions::tests::WithTestList::on();
+        assert!(
+            check_agent_write(
+                &SqliteDialect,
+                "insert into t (a) values (my_func(1))",
+                &none
+            )
+            .is_ok()
+        );
     }
 }

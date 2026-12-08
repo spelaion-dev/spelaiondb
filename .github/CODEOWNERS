@@ -8,6 +8,9 @@
 /crates/spelaion-core/src/readonly.rs           @petilolz @frglez
 /crates/spelaion-core/src/write.rs              @petilolz @frglez
 /crates/spelaion-core/src/guard.rs              @petilolz @frglez
+# The functions agents may call (ADR-072): the check and the connection's entries.
+/crates/spelaion-core/src/agent_functions.rs    @petilolz @frglez
+/crates/spelaion-config/src/agent_functions.rs  @petilolz @frglez
 
 # Generated reads, session setup and import execution (ADR-034, ADR-037, ADR-038).
 /crates/spelaion-core/src/export_stream.rs             @petilolz @frglez

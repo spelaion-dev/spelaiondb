@@ -172,6 +172,8 @@ impl AgentFailure {
     pub fn from_read(error: &ReadError, lost: bool) -> Self {
         match error {
             ReadError::Rejected(_) => Self::new(FailureCode::RefusedByGuard, false),
+            // The same statement calls the same function: it has to be written without it.
+            ReadError::FunctionNotListed(_) => Self::new(FailureCode::FunctionNotListed, false),
             ReadError::Unsupported(_) => Self::engine_without_barrier(),
             ReadError::Timeout(_) | ReadError::Database(_) if lost => {
                 Self::new(FailureCode::SessionLost, true)
@@ -202,6 +204,7 @@ impl AgentFailure {
     pub fn from_write(error: &WriteError, lost: bool) -> Self {
         match error {
             WriteError::Rejected(_) => Self::new(FailureCode::RefusedByGuard, false),
+            WriteError::FunctionNotListed(_) => Self::new(FailureCode::FunctionNotListed, false),
             WriteError::Unsupported(_) => Self::engine_without_barrier(),
             WriteError::Timeout(_) | WriteError::Database(_) if lost => {
                 Self::new(FailureCode::SessionLost, false)
@@ -232,6 +235,7 @@ impl AgentFailure {
                 Self::new(FailureCode::RefusedByGuard, false)
             }
             // Not on this engine, or a plan no longer cached: a different call is needed.
+            PlanError::FunctionNotListed(_) => Self::new(FailureCode::FunctionNotListed, false),
             PlanError::Unsupported(_) | PlanError::Missing => Self::invalid_arguments(),
             PlanError::Execution(_) => Self::new(FailureCode::StatementFailed, false),
             PlanError::Io(_) => Self::internal(),
@@ -330,6 +334,11 @@ mod tests {
                 false,
             ),
             (
+                AgentFailure::from_read(&ReadError::FunctionNotListed("f()".into()), false),
+                C::FunctionNotListed,
+                false,
+            ),
+            (
                 AgentFailure::from_open(&OpenError::NoReadOnlyBarrier("RisingWave".into()), false),
                 C::EngineWithoutBarrier,
                 false,
@@ -401,6 +410,13 @@ mod tests {
         let rejected = AgentFailure::from_write(&WriteError::Rejected("DROP".into()), false);
         assert_eq!(rejected.code(), FailureCode::RefusedByGuard);
         assert!(!rejected.retry());
+        let not_listed =
+            AgentFailure::from_write(&WriteError::FunctionNotListed("f()".into()), false);
+        assert_eq!(not_listed.code(), FailureCode::FunctionNotListed);
+        assert!(!not_listed.retry());
+        let plan = AgentFailure::from_plan(&PlanError::FunctionNotListed("f()".into()), false);
+        assert_eq!(plan.code(), FailureCode::FunctionNotListed);
+        assert!(!plan.retry());
     }
 
     /// What needs the user is never retried; what may answer next time is.

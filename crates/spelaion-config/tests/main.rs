@@ -10,6 +10,7 @@
 mod common;
 mod serial;
 
+mod agent_functions;
 mod beekeeper;
 mod cassandra;
 mod config;
