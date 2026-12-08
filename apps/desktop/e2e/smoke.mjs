@@ -8181,6 +8181,12 @@ try {
     await wizard.getByLabel("User", { exact: true }).fill("spelaion");
     await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
     await wizard.getByRole("radiogroup", { name: "Databases" }).getByRole("radio", { name: "Every database of the server" }).check();
+    // Its sessions carry a name of their own (the setup runs on every session it opens,
+    // ADR-037), so the server counts them apart from any other client of the shared test
+    // PostgreSQL: the core's tests open sessions on spelaion_gis too, as "SpelaionDB" (SDB-586).
+    const sessionTag = `smoke-sdb504-${process.pid}`;
+    await wizard.getByRole("tab", { name: "Session" }).click();
+    await wizard.locator('textarea[name="sessionSetup"]').fill(`SET application_name = '${sessionTag}';`);
     await wizard.getByRole("tab", { name: "Options" }).click();
     await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
     await wizard.getByRole("button", { name: "Save", exact: true }).click();
@@ -8199,19 +8205,22 @@ try {
     assert.equal(await databaseRow("template1").count(), 0, "templates are not listed");
     assert.equal(await node.locator(".database-row").first().locator(".label").innerText(), "spelaion (its own)");
 
-    // Expanding another database opens exactly one more session, on that database.
+    // Expanding another database opens exactly one more session, on that database: this
+    // connection's sessions on it, as the server lists them.
     const sessionsOn = (database) => Number(execFileSync("docker", [
       "compose", "-f", join(root, "testing/docker/compose.yaml"), "exec", "-T", "postgres",
       "psql", "-U", "spelaion", "-d", "spelaion", "-X", "-q", "-tA", "-c",
-      `select count(*) from pg_stat_activity where datname = '${database}'`,
+      `select count(*) from pg_stat_activity where datname = '${database}' and application_name = '${sessionTag}'`,
     ], { encoding: "utf8" }).trim());
     const before = sessionsOn("spelaion_gis");
+    assert.equal(before, 0, "no session on a database not expanded yet");
     const gis = databaseRow("spelaion_gis");
     // A `has` locator is resolved inside each candidate, so it starts from its row, not the page.
     const gisNode = node.locator(".database-node").filter({
       has: page.locator(".database-row").filter({ has: page.locator(".label", { hasText: /^spelaion_gis$/ }) }),
     });
     await gis.locator(".twisty").click();
+    // Its schemas listed say the core opened its session and read them through it.
     await gisNode.locator(".row .label", { hasText: /^public$/ }).first().waitFor();
     assert.equal(sessionsOn("spelaion_gis"), before + 1, "one session for the expanded database");
     await shot("sdb-504-databases");
@@ -8219,9 +8228,24 @@ try {
     await shot("sdb-504-databases-dark");
     await setTheme("light", "light");
 
-    // A query opened from its row is connected to that database.
+    // A choice is a round trip to the core (is a transaction open?) before the tab starts
+    // connecting, and the picker keeps showing the tab's database until the new session is there:
+    // right after `selectOption` the tab is still connected to the old one. So the change has ended
+    // only when the picker shows the new database and is enabled again (the tab is no longer busy
+    // with it), never when a status that was already there is found. The same wait says a tab
+    // opened on a database is there and on it.
+    const pickerShows = (name) => page.waitForFunction(({ name }) => {
+      const select = document.querySelector('.tab-panel:not([hidden]) select[name="tab-database"]');
+      return select !== null && !select.disabled && select.value === name;
+    }, { name });
+
+    // A query opened from its row is connected to that database. The panel on screen is the
+    // new tab's only once the tab is there (SDB-586): until then it is the tab that was active.
+    const tabsBefore = await page.locator(".tabbar .tab").count();
     await gis.click({ button: "right" });
     await page.getByRole("menu", { name: "Database spelaion_gis" }).getByRole("menuitem", { name: "New query", exact: true }).click();
+    await page.waitForFunction((n) => document.querySelectorAll(".tabbar .tab").length === n + 1, tabsBefore);
+    await pickerShows("spelaion_gis");
     const gisPanel = page.locator(".tab-panel:not([hidden])");
     // A run's row count shows when its result ends, a moment before the core says the run
     // ended; until then the tab is running (its tab shows the spinner, Run is Cancel) and the
@@ -8242,16 +8266,7 @@ try {
     // SDB-505: the tab's database picker. Choosing another is a disconnect and a connect, never
     // a switch: back to the connection's own database, then to spelaion_gis again.
     const picker = gisPanel.locator('select[name="tab-database"]');
-    // A choice is a round trip to the core (is a transaction open?) before the tab starts
-    // connecting, and the picker keeps showing the tab's database until the new session is there:
-    // right after `selectOption` the tab is still connected to the old one. So the change has ended
-    // only when the picker shows the new database and is enabled again (the tab is no longer busy
-    // with it), never when a status that was already there is found.
-    const pickerShows = (name) => page.waitForFunction(({ name }) => {
-      const select = document.querySelector('.tab-panel:not([hidden]) select[name="tab-database"]');
-      return select !== null && !select.disabled && select.value === name;
-    }, { name });
-    assert.equal(await picker.inputValue(), "spelaion_gis");
+    await pickerShows("spelaion_gis");
     await shot("sdb-505-database-picker");
     await picker.selectOption("spelaion");
     await pickerShows("spelaion");
@@ -8269,7 +8284,8 @@ try {
     await changeOpen.getByRole("button", { name: "Cancel", exact: true }).click();
     await changeOpen.waitFor({ state: "detached" });
     await gisPanel.locator(".tx-badge").waitFor();
-    assert.equal(await picker.inputValue(), "spelaion");
+    // Cancel ends the choice: the picker is enabled again on the database the tab kept.
+    await pickerShows("spelaion");
     await picker.selectOption("spelaion_gis");
     await changeOpen.getByRole("button", { name: "Disconnect and roll back", exact: true }).click();
     await changeOpen.waitFor({ state: "detached" });
