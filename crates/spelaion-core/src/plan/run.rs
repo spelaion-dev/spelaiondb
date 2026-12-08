@@ -597,7 +597,9 @@ pub async fn explain(
             result.rows(),
             |row, column| result.value_at(row, column),
         )?;
-        parse_plan_from(&raw, "Execution plan", policy.flavor)
+        // The statement as the session's dialect reads it, for the copy for an assistant.
+        Ok(parse_plan_from(&raw, "Execution plan", policy.flavor)?
+            .with_statement(session.dialect().as_ref(), sql))
     })()
     .map_err(|error| {
         if options.analyze && !error.to_string().starts_with("ANALYZE ") {
