@@ -109,7 +109,8 @@ See [execution plans](execution-plans.md) for metric semantics, capabilities and
    every tool call, so the user's changes apply to a server that is already running.
 3. Every `run_query` goes through the classifier, runs in a read-only transaction with
    limits, and is recorded in the audit log.
-4. On connections with `mcp.writes = "allow"`, `execute_write` runs one checked write in its
+4. On connections with `mcp.writes = "allow"` and no approval asked for (ADR-071),
+   `execute_write` runs one checked write in its
    own transaction, in a session separate from the reads, also audited (ADR-019).
 5. A refused or failed call answers its sentence and, as structured content, the core's code
    for it and whether running it again makes sense (`spelaion-core::agent_state`, SDB-374);

@@ -7,9 +7,14 @@
   dialogs, `Questions::Refuse`, a yes only from `--yes`; its tests are `apps/cli/tests/task.rs`,
   with PostgreSQL). In `spelaiondb mcp`, stdout is the protocol: no `println!`. Reads and writes
   (`execute_write`, only with `[mcp] writes = "allow"`) use separate sessions. What agents may
-  do on a connection is `spelaion-core::agent_access` (`write.rs`): the user's read-only mode
-  for every agent (ADR-033, `mcp.read_only` in the store, read on every call, failing closed)
-  only takes writes away. Every tool call starts by reading the configuration and the trust
+  do on a connection is `spelaion-core::agent_access` (`write.rs`), from the connection's file
+  and `AgentRules`: read and write, write after approval, or read only with its reason. The
+  user's read-only mode for every agent (ADR-033, `mcp.read_only` in the store, read on every
+  call, failing closed) and the other read-only reasons only take writes away, and win over an
+  approval. Approval (ADR-071) is asked by `writes = "confirm"`, the type's
+  `confirm_agent_writes` (`type_asks_approval`) or `mcp.approval` (`agents_ask_approval`), the
+  last two failing closed; the server cannot ask yet, so it refuses those writes
+  (`write_refusal` in `lib.rs`). Every tool call starts by reading the configuration and the trust
   store again (`Snapshot` in `lib.rs`): a change the user makes applies at the next call of a
   running server, never in the middle of one; a configuration with any problem exposes nothing;
   a cached session is reused only while its connection is exposed and its `Definition` (what it

@@ -75,7 +75,7 @@ its own; `retry` only tells the agent whether it may. The audit log records the 
 | `connection_unavailable` | The connection could not be opened. | `true` when it may answer next time (the network, a tunnel, a timeout); `false` when only you can fix it (a password asked interactively, SSH authentication, a secret, the session setup) |
 | `not_exposed` | The connection does not exist or is not exposed to agents, or the configuration has a problem and exposes nothing. The same code in every case, so it never tells an agent that a hidden connection exists. | `false` |
 | `not_trusted` | An SSH host key you have not accepted, one that changed, or a repository change you have not reviewed. | `false` |
-| `read_only` | A write on a connection agents may only read (your switch, its local restriction, the connection, its `[mcp] writes`, its engine). | `false` |
+| `read_only` | A write on a connection agents may only read (your switch, its local restriction, the connection, its `[mcp] writes`, its engine), or one that asks for your approval, which is not available yet. | `false` |
 | `refused_by_guard` | A barrier refused the statement before it was sent: a write through `run_query`, a statement `execute_write` never runs, a plan limit. | `false` |
 | `engine_without_barrier` | The engine or server has no read-only barrier agents can rely on (SDB-169). | `false` |
 | `plugin_missing` | The engine's plugin is not installed. | `false` |
@@ -100,9 +100,19 @@ A failed write says `retry: true` only when its transaction is known to be rolle
 }
 ```
 
-`read_only_because` is one of `all_agents`, `connection_override`, `connection`,
-`writes_denied`, `confirm_unsupported` and `engine_without_writes`. Hidden connections are
-never listed.
+`access` is `read_write`, `write_after_approval` or `read_only`. `read_only_because`, given
+only with `read_only`, is one of `all_agents`, `connection_override`, `connection`,
+`writes_denied` and `engine_without_writes`. Hidden connections are never listed.
+
+## Approving writes (not available yet)
+
+A connection can ask for a person's approval of each agent's write (ADR-071): with
+`[mcp] writes = "confirm"`, or with `writes = "allow"` when its connection type has
+`confirm_agent_writes = true` or you asked for it for every connection. A type's setting only
+adds up, as its other safeguards do: your own file cannot switch off a team's. The built-in
+Production type does not turn it on.
+
+This version cannot ask yet, so `execute_write` is **refused** on those connections.
 
 ## Long catalog answers
 
