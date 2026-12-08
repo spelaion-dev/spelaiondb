@@ -456,6 +456,9 @@
   leaves none), and edit statements are written only through an `EditTarget` from
   `Session::edit_target`, which refuses rows read through another session (another connection,
   a reconnected tab) or in another database; `tests/edit_source.rs` tries it on every engine.
+  `editable_query_source` accepts columns and a wildcard qualified by the one table in FROM
+  (its alias, else the end of its name as written; ADR-107, SDB-630) and refuses any other
+  qualifier and an alias that renames columns: its unit tests list both sides.
   An editable query result also keeps the table it was matched to (`ResultTable`, SDB-433,
   ADR-061): the desktop's edit commands get their target and table only from
   `result_edit_table`, which refuses another table's name and an identity (`table_identity`)
