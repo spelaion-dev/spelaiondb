@@ -162,10 +162,12 @@ impl ResolvedConnection {
     }
 
     /// What the editor's run and table edits ask for: [`Resolved::safeguards`] with the
-    /// questions this user waived for themselves taken off (ADR-098), as `config`'s personal
-    /// `connection-types.toml` says now, so a waiver turned on or off applies to connections
-    /// already open. Nothing is waived on a type a team defined when the connection was
-    /// resolved. Never for anything that runs by itself.
+    /// questions this user waived for themselves taken off (ADR-098), and smart commit when
+    /// they waived it (ADR-101), as `config`'s personal `connection-types.toml` says now, so a
+    /// question waived or asked again applies to connections already open. Smart commit is
+    /// read when an editor session starts following its transaction, so its waiver applies to
+    /// the sessions opened after it changes. Nothing is waived on a type a team defined when
+    /// the connection was resolved. Never for anything that runs by itself.
     pub fn editor_safeguards(&self, config: &Config) -> Safeguards {
         let Some(kind) = &self.kind else {
             return Safeguards::default();
@@ -180,6 +182,7 @@ impl ResolvedConnection {
             .map(|personal| Waivers {
                 data_changes: personal.waive_confirm_data_changes,
                 execution: personal.waive_confirm_execution,
+                smart_commit: personal.waive_smart_commit,
             })
             .unwrap_or_default();
         kind.safeguards.without(waivers)

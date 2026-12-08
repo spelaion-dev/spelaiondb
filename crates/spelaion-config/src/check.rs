@@ -28,7 +28,8 @@ pub struct Finding {
 
 /// What `spelaiondb check` tells this user, apart from the repository's findings (ADR-098):
 /// each type that confirms data changes (Production, or one like it) on which this user turned
-/// a question off for themselves, so a waiver is never forgotten. `config` is loaded with the
+/// a question off for themselves, and each type with smart commit (Production, or one like it)
+/// on which they turned it off (ADR-101), so a waiver is never forgotten. `config` is loaded with the
 /// user's directory; only waivers that apply are told (none on a type a trusted folder
 /// defines). A note never fails the check.
 pub fn personal_waiver_notes(config: &Config, trust: &crate::trust::TrustStore) -> Vec<String> {
@@ -38,11 +39,9 @@ pub fn personal_waiver_notes(config: &Config, trust: &crate::trust::TrustStore) 
             return Vec::new();
         }
     };
-    ConnectionTypes::load(config, trust)
-        .all()
-        .iter()
-        .filter(|kind| kind.safeguards.confirm_data_changes)
-        .filter_map(|kind| {
+    let mut notes = Vec::new();
+    for kind in ConnectionTypes::load(config, trust).all() {
+        if kind.safeguards.confirm_data_changes {
             let off: Vec<&str> = [
                 (kind.waivers.data_changes, "before data changes"),
                 (kind.waivers.execution, "before every run"),
@@ -50,16 +49,24 @@ pub fn personal_waiver_notes(config: &Config, trust: &crate::trust::TrustStore) 
             .into_iter()
             .filter_map(|(waived, what)| waived.then_some(what))
             .collect();
-            (!off.is_empty()).then(|| {
-                format!(
+            if !off.is_empty() {
+                notes.push(format!(
                     "you are not asked {} on {} ({}) connections: you turned it off in {file}; dropping, truncating and changing every row still ask",
                     off.join(" nor "),
                     kind.name,
                     kind.id
-                )
-            })
-        })
-        .collect()
+                ));
+            }
+        }
+        // ADR-101: a type whose writes would wait for Commit, where this user's do not.
+        if kind.safeguards.smart_commit && kind.waivers.smart_commit {
+            notes.push(format!(
+                "your writes on {} ({}) connections commit as they run, without waiting for Commit: you turned smart commit off in {file}",
+                kind.name, kind.id
+            ));
+        }
+    }
+    notes
 }
 
 /// Checks the repository whose root (the folder holding `.spelaion/`) is `root`.

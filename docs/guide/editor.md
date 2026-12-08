@@ -86,10 +86,16 @@ connections that must never change.
 The questions a connection type adds can be turned off for yourself: **Run, and don't ask again
 on Production** in that dialog, or **Don't ask me before data changes** and **Don't ask me before
 every run** in Settings → Connection types. They are saved in your own `connection-types.toml`
-and can be turned back on there. Dropping, truncating and changing every row still ask, writes
-still wait for Commit where smart commit is on, and a type your team defines in the repository's
-`.spelaion/connection-types.toml` keeps every question the team set. `spelaiondb check` reminds
-you of the Production types on which you turned them off.
+and can be turned back on there. Dropping, truncating and changing every row still ask, and a
+type your team defines in the repository's `.spelaion/connection-types.toml` keeps every question
+the team set. `spelaiondb check` reminds you of the Production types on which you turned them off.
+
+Smart commit, on for Production, makes your first write wait for Commit or Rollback. **Don't make
+my writes wait for Commit**, next to those questions in Settings → Connection types, turns it off
+for you on a built-in or personal type: each write then commits as it runs (`waive_smart_commit =
+true` in your own `connection-types.toml`; tabs connected from then on follow it). The questions
+still ask unless you turned them off too, a tab can still turn auto-commit off, and a type your
+team defines keeps its smart commit.
 
 ## Keyboard shortcuts
 

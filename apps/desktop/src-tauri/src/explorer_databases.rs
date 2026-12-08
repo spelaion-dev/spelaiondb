@@ -217,9 +217,10 @@ pub async fn change_tab_database(
             return Err(error.to_string());
         }
     };
+    // The editor's safeguards, with this user's smart commit waiver (ADR-101).
     opened
         .session
-        .follow_transactions(&opened.resolved.safeguards())
+        .follow_transactions(&opened.resolved.editor_safeguards(&config))
         .await;
     // Whether it is on another database than the connection's own, as its saved file says.
     let other_database = config

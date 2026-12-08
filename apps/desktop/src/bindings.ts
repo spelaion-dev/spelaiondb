@@ -2811,6 +2811,8 @@ export type ConnectionTypeDraft_Deserialize = {
 	waiveConfirmDataChanges?: boolean,
 	/**  This user is not asked before every run in the editor (ADR-098). */
 	waiveConfirmExecution?: boolean,
+	/**  This user's writes in the editor commit as they run: no smart commit (ADR-101). */
+	waiveSmartCommit?: boolean,
 };
 
 /**
@@ -2835,6 +2837,8 @@ export type ConnectionTypeDraft_Serialize = {
 	waiveConfirmDataChanges: boolean,
 	/**  This user is not asked before every run in the editor (ADR-098). */
 	waiveConfirmExecution: boolean,
+	/**  This user's writes in the editor commit as they run: no smart commit (ADR-101). */
+	waiveSmartCommit: boolean,
 };
 
 /**
@@ -2871,9 +2875,12 @@ export type ConnectionTypeItem_Deserialize = {
 	 *  this user's waivers taken off (ADR-098).
 	 */
 	editor: SafeguardsItem_Deserialize,
-	/**  The editor's questions this user turned off for themselves (ADR-098). */
+	/**
+	 *  The editor's questions (ADR-098) and smart commit (ADR-101) this user turned off for
+	 *  themselves.
+	 */
 	waivers: WaiversItem,
-	/**  This user may turn its questions off: no team defines it (ADR-098). */
+	/**  This user may turn its questions and smart commit off: no team defines it (ADR-098). */
 	waivable: boolean,
 };
 
@@ -2905,9 +2912,12 @@ export type ConnectionTypeItem_Serialize = {
 	 *  this user's waivers taken off (ADR-098).
 	 */
 	editor: SafeguardsItem_Serialize,
-	/**  The editor's questions this user turned off for themselves (ADR-098). */
+	/**
+	 *  The editor's questions (ADR-098) and smart commit (ADR-101) this user turned off for
+	 *  themselves.
+	 */
 	waivers: WaiversItem,
-	/**  This user may turn its questions off: no team defines it (ADR-098). */
+	/**  This user may turn its questions and smart commit off: no team defines it (ADR-098). */
 	waivable: boolean,
 };
 
@@ -9054,13 +9064,17 @@ export type VariableItem = {
 	value: string,
 };
 
-/**  One of the editor's questions a user may turn off for themselves (ADR-098). */
-export type WaivedQuestionItem = "dataChanges" | "execution";
+/**
+ *  One of the editor's questions (ADR-098), or smart commit (ADR-101), that a user may turn off
+ *  for themselves.
+ */
+export type WaivedQuestionItem = "dataChanges" | "execution" | "smartCommit";
 
-/**  The editor's questions a user turned off on a type (ADR-098). */
+/**  The editor's questions (ADR-098) and smart commit (ADR-101) a user turned off on a type. */
 export type WaiversItem = {
 	dataChanges: boolean,
 	execution: boolean,
+	smartCommit: boolean,
 };
 
 /**

@@ -1972,10 +1972,12 @@ mod tests {
         let waived = PRODUCTION.without(spelaion_config::Waivers {
             data_changes: true,
             execution: true,
+            smart_commit: false,
         });
         let every_run = EVERY_RUN.without(spelaion_config::Waivers {
             data_changes: false,
             execution: true,
+            smart_commit: false,
         });
         let script = "insert into t values (1);
             update t set x = 1 where id = 1;
