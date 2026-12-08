@@ -673,6 +673,23 @@
   statement, never destructive, only the kinds on its allow list). Each engine's read barrier
   is in `readonly.rs` (ADR-020) and is tested in `tests/agents_engines.rs`; like
   `classify.rs`, any change there needs tests that try to get around it.
+  `agent_functions.rs` is the agents' function list (ADR-072): what an agent sends
+  (`Session::run_read_only`, so `run_query` and `explain_query`, and `run_write` through
+  `check_agent_write`) may call only the engine's listed built-ins and the connection's
+  `[mcp] functions` (`spelaion-config`'s `agent_functions.rs` reads and validates an entry; a
+  bare `*` and `*` before the end of a name are refused when the file loads). It runs after
+  `classify_read_only` and `reaches_outside`, so the names refused for everyone win over any
+  entry. It is never called for the person's statements nor for session setup: `classify_read_only`
+  itself is unchanged (exports, data search, statistics, plans, the guard and read-only
+  connections call it). An engine without a list (all of them until each engine's card lands)
+  keeps today's check: `engine_functions` returns `None`, and the unit tests use a small list of
+  their own (`WithTestList`). The walk is sqlparser's visitor (`Expr::Function`, relations with
+  arguments, `TableFactor::Function`, `|> CALL`, `CALL`), and it fails closed: the parser's tree,
+  as `Debug` writes it (literals skipped), must hold no more `Function` nodes and relations with
+  arguments than the walk checked, so a call kept somewhere new by a parser upgrade is refused.
+  The refusal is `ReadError`/`WriteError`/`PlanError::FunctionNotListed`, audit code
+  `function_not_listed`. Like `classify.rs`, any change there needs tests that try to get around
+  it.
 - Lifecycles (ADR-060): a state the core has (a session's health, run and transaction, a
   tunnel, a stored result's end, a job's cancel and ending) is one enum with its transitions in
   the type or actor that owns it, published on a watch when something follows it, and passed
