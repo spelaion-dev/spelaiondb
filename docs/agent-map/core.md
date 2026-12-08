@@ -444,7 +444,12 @@
   run (`run.rs`) is serialized and cancellable; `ANALYZE`, which runs the statement, needs a
   confirmation of its own and is off on a read-only connection; explicit runs are recorded in
   history; raw plan rows stay in the core, the page receives a bounded projection
-  (`tests/plans*.rs`).
+  (`tests/plans*.rs`). `assistant.rs` builds "Copy for an assistant": a run plan keeps its
+  statement (`with_statement`, never a saved one); literals are replaced fail-closed, with the
+  dialect's own scanner for the statement and a strict reader for engine texts, which leaves
+  out what it cannot tell apart; the text is bounded at whole steps. A new engine reader, or a
+  new engine text on a node, needs a case in `assistant_tests.rs` with its literals
+  (docs/execution-plans.md).
   `edit.rs` writes and applies the edits of a table data tab (ADR-014: primary key from the
   database, one transaction, one row per statement). Each stored result remembers the session
   that read it and that session's database (`ResultSource`; a statement that changed database
