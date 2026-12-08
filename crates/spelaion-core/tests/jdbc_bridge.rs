@@ -16,8 +16,8 @@ use std::sync::Arc;
 use futures_util::StreamExt;
 use spelaion_config::{ConnectionId, Engine, Resolver, Source, SystemBackend, TrustStore, load};
 use spelaion_core::{
-    AgentView, CoreEvent, Engines, OpenConnection, OpenOptions, ResultId, ResultStore, TunnelPool,
-    agent_view, open_connection,
+    AgentRules, AgentView, CoreEvent, Engines, OpenConnection, OpenOptions, ResultId, ResultStore,
+    TunnelPool, agent_view, open_connection,
 };
 use spelaion_driver_api::{ObjectKind, Secret, Value};
 use spelaion_ssh::KnownHosts;
@@ -375,7 +375,7 @@ async fn no_read_only_mode_and_no_agents() {
             .find(|c| c.id.path == "shop")
             .expect("loaded");
         assert_eq!(
-            agent_view(entry, false, false),
+            agent_view(entry, false, AgentRules::NONE),
             AgentView::EngineWithoutBarrier,
             "{engine:?}"
         );

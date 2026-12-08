@@ -1416,6 +1416,9 @@ pub struct ConnectionTypeConfig {
     /// until that transaction is committed or rolled back (ADR-031). On for Production.
     #[serde(default, skip_serializing_if = "is_false")]
     pub smart_commit: bool,
+    /// A person approves each agent's write in the app before it runs (ADR-071).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub confirm_agent_writes: bool,
     /// Columns every connection of this type masks (ADR-051), as `[masking] always`
     /// patterns. They add up across layers, and no connection's `never` unmasks them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

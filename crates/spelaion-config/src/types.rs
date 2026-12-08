@@ -46,6 +46,8 @@ pub struct Safeguards {
     /// The first write switches an auto-commit session to manual commit until that
     /// transaction ends (ADR-031).
     pub smart_commit: bool,
+    /// A person approves each agent's write in the app before it runs (ADR-071).
+    pub confirm_agent_writes: bool,
 }
 
 impl Safeguards {
@@ -65,6 +67,7 @@ impl Safeguards {
             ),
             manual_commit: self.manual_commit || other.manual_commit,
             smart_commit: self.smart_commit || other.smart_commit,
+            confirm_agent_writes: self.confirm_agent_writes || other.confirm_agent_writes,
         }
     }
 
@@ -86,6 +89,7 @@ impl Safeguards {
             close_idle_transaction_after: config.close_idle_transaction_after.filter(|s| *s > 0),
             manual_commit: config.manual_commit,
             smart_commit: config.smart_commit,
+            confirm_agent_writes: config.confirm_agent_writes,
         }
     }
 }
@@ -165,6 +169,7 @@ const BUILT_IN: [BuiltIn; 3] = [
             close_idle_transaction_after: None,
             manual_commit: false,
             smart_commit: false,
+            confirm_agent_writes: false,
         },
     },
     BuiltIn {
@@ -179,6 +184,7 @@ const BUILT_IN: [BuiltIn; 3] = [
             close_idle_transaction_after: None,
             manual_commit: false,
             smart_commit: false,
+            confirm_agent_writes: false,
         },
     },
     BuiltIn {
@@ -193,6 +199,8 @@ const BUILT_IN: [BuiltIn; 3] = [
             close_idle_transaction_after: None,
             manual_commit: false,
             smart_commit: true,
+            // Not by default (ADR-071, point 3): a team turns it on for its own Production.
+            confirm_agent_writes: false,
         },
     },
 ];

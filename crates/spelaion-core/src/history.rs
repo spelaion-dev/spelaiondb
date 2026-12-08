@@ -291,6 +291,9 @@ enum Request {
     GetMcp {
         reply: Reply<(bool, ToolOutput)>,
     },
+    McpApproval {
+        reply: Reply<bool>,
+    },
     AuditEvents {
         filter: AuditFilter,
         limit: usize,
@@ -619,6 +622,9 @@ impl QueryHistory {
                         }
                         Request::SetUpdateCheck { enabled, reply } => {
                             let _ = reply.send(store.set_update_check(enabled));
+                        }
+                        Request::McpApproval { reply } => {
+                            let _ = reply.send(store.mcp_approval());
                         }
                         Request::GetMcp { reply } => {
                             let _ = reply.send(
@@ -1323,6 +1329,11 @@ impl QueryHistory {
     /// output of query tools.
     pub async fn mcp_settings(&self) -> Result<(bool, ToolOutput), HistoryError> {
         self.request(|reply| Request::GetMcp { reply }).await
+    }
+
+    /// Whether the user asks to approve every agent's write (ADR-071).
+    pub async fn mcp_approval(&self) -> Result<bool, HistoryError> {
+        self.request(|reply| Request::McpApproval { reply }).await
     }
 
     /// The MCP activity `filter` keeps (ADR-033), newest first, with how many there are in all.

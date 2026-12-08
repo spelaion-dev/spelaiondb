@@ -146,6 +146,8 @@
       "noneInFolder": "No connections in this folder.",
       "readOnly": "Read only",
       "readWrite": "Read and write",
+      "writeAfterApproval": "Write after approval",
+      "approvalUnavailable": "Approval is not available in this version: writes are refused.",
       "notExposed": "Nothing: not exposed to agents",
       "untrusted": "Nothing: the project is not trusted",
       "noAgents": "Nothing: agents are not offered on this engine yet",
@@ -156,7 +158,6 @@
         "allAgents": "Read-only mode is on.",
         "connection": "The connection is read-only.",
         "writesDenied": "The connection does not let agents write.",
-        "confirmUnsupported": "The connection asks to confirm each write, which is not supported yet.",
         "engineWithoutWrites": "Writes from agents are not available for this engine yet."
       },
       "change": "To change what agents can do on one connection, edit it: “Expose to AI agents” and “Agents can”. This page can only make agents stricter."
@@ -166,6 +167,7 @@
       "confirmDataChanges": "asks before changing data",
       "manualCommit": "auto-commit off",
       "smartCommit": "smart commit",
+      "confirmAgentWrites": "approves agents' writes",
       "closeIdle": "closes after {{minutes}} min idle",
       "none": "no safeguards"
     }

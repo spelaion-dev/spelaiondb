@@ -1768,6 +1768,8 @@ pub struct SafeguardsItem {
     pub manual_commit: bool,
     /// The first write switches a tab to manual commit (ADR-031).
     pub smart_commit: bool,
+    /// A person approves each agent's write (ADR-071).
+    pub confirm_agent_writes: bool,
 }
 
 impl From<spelaion_config::Safeguards> for SafeguardsItem {
@@ -1779,6 +1781,7 @@ impl From<spelaion_config::Safeguards> for SafeguardsItem {
             close_idle_transaction_after: s.close_idle_transaction_after,
             manual_commit: s.manual_commit,
             smart_commit: s.smart_commit,
+            confirm_agent_writes: s.confirm_agent_writes,
         }
     }
 }
@@ -1837,6 +1840,8 @@ pub struct ConnectionTypeDraft {
     pub manual_commit: bool,
     #[serde(default)]
     pub smart_commit: bool,
+    #[serde(default)]
+    pub confirm_agent_writes: bool,
     /// Column patterns every connection of the type masks (ADR-051).
     #[serde(default)]
     pub mask_columns: Vec<String>,
@@ -1861,6 +1866,7 @@ impl From<&spelaion_config::ConnectionTypeConfig> for ConnectionTypeDraft {
             close_idle_transaction_after: c.close_idle_transaction_after,
             manual_commit: c.manual_commit,
             smart_commit: c.smart_commit,
+            confirm_agent_writes: c.confirm_agent_writes,
             mask_columns: c.mask_columns.clone(),
             waive_confirm_data_changes: c.waive_confirm_data_changes,
             waive_confirm_execution: c.waive_confirm_execution,
@@ -1881,6 +1887,7 @@ impl From<ConnectionTypeDraft> for spelaion_config::ConnectionTypeConfig {
             close_idle_transaction_after: d.close_idle_transaction_after,
             manual_commit: d.manual_commit,
             smart_commit: d.smart_commit,
+            confirm_agent_writes: d.confirm_agent_writes,
             mask_columns: d.mask_columns,
             waive_confirm_data_changes: d.waive_confirm_data_changes,
             waive_confirm_execution: d.waive_confirm_execution,
@@ -6901,6 +6908,8 @@ pub enum McpVisibilityItem {
 pub enum McpAccessKindItem {
     ReadOnly,
     ReadWrite,
+    /// A person approves each write (ADR-071).
+    WriteAfterApproval,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Type)]
@@ -6910,7 +6919,6 @@ pub enum McpReadOnlyReasonItem {
     ConnectionOverride,
     Connection,
     WritesDenied,
-    ConfirmUnsupported,
     /// The engine cannot run agents' writes yet (`runs_agent_writes`).
     EngineWithoutWrites,
 }
@@ -6950,6 +6958,11 @@ impl McpAccessItem {
                 Some(McpAccessKindItem::ReadWrite),
                 None,
             ),
+            AgentView::Visible(AgentAccess::WriteAfterApproval) => (
+                McpVisibilityItem::Visible,
+                Some(McpAccessKindItem::WriteAfterApproval),
+                None,
+            ),
             AgentView::Visible(AgentAccess::ReadOnly(because)) => (
                 McpVisibilityItem::Visible,
                 Some(McpAccessKindItem::ReadOnly),
@@ -6960,9 +6973,6 @@ impl McpAccessItem {
                     }
                     ReadOnlyBecause::Connection => McpReadOnlyReasonItem::Connection,
                     ReadOnlyBecause::WritesDenied => McpReadOnlyReasonItem::WritesDenied,
-                    ReadOnlyBecause::ConfirmUnsupported => {
-                        McpReadOnlyReasonItem::ConfirmUnsupported
-                    }
                     ReadOnlyBecause::EngineWithoutWrites => {
                         McpReadOnlyReasonItem::EngineWithoutWrites
                     }

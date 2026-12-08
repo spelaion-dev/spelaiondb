@@ -56,14 +56,15 @@ use rmcp::{
 use serde::Deserialize;
 use spelaion_config::{
     Config, ConfigError, ConnectionEntry, ConnectionFile, ConnectionId, ConnectionKey,
-    ConnectionTypesFile, Engine, Resolver, Source, SystemBackend, TrustStore, TunnelFile,
-    TypesLayer, UserFile, WritePolicy,
+    ConnectionTypes, ConnectionTypesFile, Engine, Resolver, Source, SystemBackend, TrustStore,
+    TunnelFile, TypesLayer, UserFile, WritePolicy,
 };
 use spelaion_core::{
-    AgentAccess, AgentFailure, AgentView, Engines, Liveness, OpenConnection, OpenError,
+    AgentAccess, AgentFailure, AgentRules, AgentView, Engines, Liveness, OpenConnection, OpenError,
     OpenOptions, ReadError, ReadLimits, ResultStore, ToolOutput, TunnelPool, WriteError,
-    WriteLimits, access_code, agent_access_with_override, agent_view, agent_workspace,
-    all_agents_read_only, open_connection, statement_database::statement_database,
+    WriteLimits, access_code, agent_access, agent_view, agent_workspace, agents_ask_approval,
+    all_agents_read_only, approval_unavailable, open_connection,
+    statement_database::statement_database, type_asks_approval,
 };
 use spelaion_ssh::{KnownHosts, NonInteractive};
 use spelaion_store::{AuditEntry, Decision, Store};
@@ -183,7 +184,12 @@ impl Snapshot {
         self.config
             .connections
             .iter()
-            .filter(|c| matches!(agent_view(c, self.trusted, false), AgentView::Visible(_)))
+            .filter(|c| {
+                matches!(
+                    agent_view(c, self.trusted, AgentRules::NONE),
+                    AgentView::Visible(_)
+                )
+            })
             .collect()
     }
 
@@ -652,17 +658,64 @@ impl SpelaionMcp {
         }
     }
 
+    /// Whether the user asks to approve agents' writes (ADR-071), read on every call like the
+    /// read-only mode. If it cannot be read, approval is asked.
+    fn user_asks_approval(&self) -> bool {
+        let setting = match self.state.store.lock() {
+            Ok(store) => store
+                .as_ref()
+                .ok_or(())
+                .and_then(|store| store.mcp_approval().map_err(|_| ())),
+            Err(_) => Err(()),
+        };
+        agents_ask_approval(setting)
+    }
+
     fn write_access(
         &self,
         snapshot: &Snapshot,
         entry: &ConnectionEntry,
         all_read_only: bool,
     ) -> AgentAccess {
-        agent_access_with_override(
+        let types = ConnectionTypes::load(&snapshot.config, &snapshot.trust);
+        agent_access(
             &entry.file,
-            all_read_only,
-            self.connection_read_only(&snapshot.config, entry),
+            AgentRules {
+                all_read_only,
+                connection_read_only: self.connection_read_only(&snapshot.config, entry),
+                type_asks_approval: type_asks_approval(&types, &entry.file),
+                user_asks_approval: self.user_asks_approval(),
+            },
         )
+    }
+
+    /// Why `execute_write` may not run on `entry` now, if it may not.
+    fn write_refusal(
+        &self,
+        snapshot: &Snapshot,
+        entry: &ConnectionEntry,
+        connection: &str,
+    ) -> Option<Failure> {
+        match self.write_access(snapshot, entry, self.all_read_only()) {
+            AgentAccess::ReadWrite => None,
+            // Never run while the server cannot ask a person. Where the type itself could not
+            // be resolved, that is what the agent is told.
+            AgentAccess::WriteAfterApproval => Some(
+                match ConnectionTypes::load(&snapshot.config, &snapshot.trust)
+                    .resolve(entry.file.env.as_deref())
+                {
+                    Ok(_) => Failure::new(
+                        AgentFailure::approval_unavailable(),
+                        approval_unavailable(connection),
+                    ),
+                    Err(e) => Failure::new(AgentFailure::from_resolve(&e), e.to_string()),
+                },
+            ),
+            AgentAccess::ReadOnly(because) => Some(Failure::new(
+                AgentFailure::read_only(because),
+                because.refusal(connection),
+            )),
+        }
     }
 
     /// The user's default for a query's rows; JSON if it cannot be read.
@@ -909,13 +962,8 @@ impl SpelaionMcp {
             Ok(found) => found,
             Err(failure) => return refuse(failure),
         };
-        if let AgentAccess::ReadOnly(because) =
-            self.write_access(snapshot, entry, self.all_read_only())
-        {
-            return refuse(Failure::new(
-                AgentFailure::read_only(because),
-                because.refusal(connection),
-            ));
+        if let Some(failure) = self.write_refusal(snapshot, entry, connection) {
+            return refuse(failure);
         }
         let (open, _) = match self.session_for(&view, connection, Use::Write).await {
             Ok(found) => found,
@@ -926,14 +974,9 @@ impl SpelaionMcp {
         };
         let (result, lost, database) = {
             let open = open.lock().await;
-            // The override may have changed while opening or waiting for this session.
-            if let AgentAccess::ReadOnly(because) =
-                self.write_access(snapshot, entry, self.all_read_only())
-            {
-                return refuse(Failure::new(
-                    AgentFailure::read_only(because),
-                    because.refusal(connection),
-                ));
+            // The user's settings may have changed while opening or waiting for this session.
+            if let Some(failure) = self.write_refusal(snapshot, entry, connection) {
+                return refuse(failure);
             }
             let result = open.session.run_write(sql, &limits).await;
             // The database it ran in (SDB-32), read from the session without running SQL.
@@ -1273,7 +1316,7 @@ impl SpelaionMcp {
     }
 
     #[tool(
-        description = concat!("Lists the available database connections (only those exposed to the MCP). Its structuredContent gives each one's state: {\"all_agents_read_only\", \"repository_not_trusted\", \"connections\": [{\"id\", \"engine\", \"access\": \"read_write\" or \"read_only\", \"read_only_because\"}]}.", failure_codes!()),
+        description = concat!("Lists the available database connections (only those exposed to the MCP). Its structuredContent gives each one's state: {\"all_agents_read_only\", \"repository_not_trusted\", \"connections\": [{\"id\", \"engine\", \"access\": \"read_write\", \"write_after_approval\" (execute_write is refused: approval is not available in this version) or \"read_only\", \"read_only_because\"}]}.", failure_codes!()),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_connections(&self, peer: Peer<RoleServer>) -> Result<CallToolResult, ErrorData> {

@@ -20,8 +20,8 @@ use std::sync::Arc;
 use futures_util::StreamExt;
 use spelaion_config::{ConnectionId, Resolver, Source, SystemBackend, TrustStore, load};
 use spelaion_core::{
-    AgentAccess, AgentView, CoreEvent, Engines, OpenConnection, OpenOptions, ReadError, ReadLimits,
-    ResultStore, SessionHealth, TunnelPool, agent_view, open_connection,
+    AgentAccess, AgentRules, AgentView, CoreEvent, Engines, OpenConnection, OpenOptions, ReadError,
+    ReadLimits, ResultStore, SessionHealth, TunnelPool, agent_view, open_connection,
 };
 use spelaion_driver_api::{Secret, TransactionState, Value};
 use spelaion_ssh::KnownHosts;
@@ -277,7 +277,14 @@ fn oracle_read_only_connections_load_and_agents_see_it_read_only() {
     let config = ws.config();
     assert!(config.problems.is_empty(), "{:?}", config.problems);
     for all_read_only in [false, true] {
-        let view = agent_view(&config.connections[0], true, all_read_only);
+        let view = agent_view(
+            &config.connections[0],
+            true,
+            AgentRules {
+                all_read_only,
+                ..AgentRules::NONE
+            },
+        );
         assert!(
             matches!(view, AgentView::Visible(AgentAccess::ReadOnly(_))),
             "{view:?}"

@@ -333,7 +333,24 @@ const MIGRATIONS: &[&str] = &["create table audit (
     "alter table audit add column database text check (length(database) > 0);",
     // The connections the user used recently, for the welcome screen (SDB-603).
     recent_connections::MIGRATION,
+    // Approval of agents' writes (ADR-071), read by `spelaiondb mcp` on every call. The wait is
+    // whole seconds, from 10 to 600.
+    "create trigger personal_settings_mcp_approval_insert before insert on personal_settings
+        when (new.key = 'mcp.approval' and new.value not in ('off', 'writes'))
+          or (new.key = 'mcp.approval_wait' and (new.value = '' or new.value glob '*[^0-9]*'
+              or cast(new.value as integer) not between 10 and 600))
+        begin select raise(abort, 'unsupported MCP setting'); end;
+    create trigger personal_settings_mcp_approval_update before update on personal_settings
+        when (new.key = 'mcp.approval' and new.value not in ('off', 'writes'))
+          or (new.key = 'mcp.approval_wait' and (new.value = '' or new.value glob '*[^0-9]*'
+              or cast(new.value as integer) not between 10 and 600))
+        begin select raise(abort, 'unsupported MCP setting'); end;",
 ];
+
+/// How long `spelaiondb mcp` waits for a person's approval when the user did not say, in
+/// seconds, and the range the user may choose from (ADR-071, point 6).
+pub const DEFAULT_APPROVAL_WAIT: u32 = 120;
+pub const APPROVAL_WAIT_RANGE: std::ops::RangeInclusive<u32> = 10..=600;
 
 /// The longest name of an editor variable (SDB-383), in bytes.
 pub const MAX_VARIABLE_NAME: usize = 64;
@@ -2195,6 +2212,39 @@ impl Store {
         self.set_flag("mcp.read_only", read_only)
     }
 
+    /// Whether the user asks to approve every agent's write (ADR-071). Off until turned on; any
+    /// value other than `off` counts as asking.
+    pub fn mcp_approval(&self) -> Result<bool, StoreError> {
+        Ok(match self.personal_setting("mcp.approval")? {
+            None => false,
+            Some(value) => value != "off",
+        })
+    }
+
+    pub fn set_mcp_approval(&self, ask: bool) -> Result<(), StoreError> {
+        self.set_personal_setting("mcp.approval", if ask { "writes" } else { "off" })
+    }
+
+    /// The seconds the server waits for that approval; an unusable value is the default.
+    pub fn mcp_approval_wait(&self) -> Result<u32, StoreError> {
+        Ok(self
+            .personal_setting("mcp.approval_wait")?
+            .and_then(|v| v.parse().ok())
+            .filter(|seconds| APPROVAL_WAIT_RANGE.contains(seconds))
+            .unwrap_or(DEFAULT_APPROVAL_WAIT))
+    }
+
+    pub fn set_mcp_approval_wait(&self, seconds: u32) -> Result<(), StoreError> {
+        if !APPROVAL_WAIT_RANGE.contains(&seconds) {
+            return Err(StoreError::new(format!(
+                "the wait for an approval is in seconds, from {} to {}",
+                APPROVAL_WAIT_RANGE.start(),
+                APPROVAL_WAIT_RANGE.end()
+            )));
+        }
+        self.set_personal_setting("mcp.approval_wait", &seconds.to_string())
+    }
+
     /// A local restriction on one connection. Every read error is handled as read-only by
     /// the caller, and an absent row is the default for newly migrated stores.
     pub fn mcp_connection_read_only(
@@ -3973,6 +4023,60 @@ mod tests {
             )
             .unwrap();
         assert!(store.mcp_read_only().unwrap());
+    }
+
+    /// ADR-071: nothing asks until the user says so, and the wait has a default and bounds.
+    #[test]
+    fn mcp_approval_starts_off_persists_and_keeps_its_wait_in_bounds() {
+        let path = temp("mcp-approval");
+        let store = Store::open(&path).unwrap();
+        assert!(!store.mcp_approval().unwrap());
+        assert_eq!(store.mcp_approval_wait().unwrap(), 120);
+        store.set_mcp_approval(true).unwrap();
+        store.set_mcp_approval_wait(600).unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert!(store.mcp_approval().unwrap());
+        assert_eq!(store.mcp_approval_wait().unwrap(), 600);
+        store.set_mcp_approval(false).unwrap();
+        assert!(!store.mcp_approval().unwrap());
+        store.set_mcp_approval_wait(10).unwrap();
+        for seconds in [0, 9, 601, u32::MAX] {
+            assert!(store.set_mcp_approval_wait(seconds).is_err(), "{seconds}");
+        }
+        assert_eq!(store.mcp_approval_wait().unwrap(), 10);
+    }
+
+    #[test]
+    fn mcp_approval_cannot_be_switched_off_by_a_strange_value() {
+        let path = temp("mcp-approval-values");
+        let store = Store::open(&path).unwrap();
+        store.set_mcp_approval(true).unwrap();
+        store.set_mcp_approval_wait(30).unwrap();
+        for sql in [
+            "update personal_settings set value = 'no' where key = 'mcp.approval'",
+            "update personal_settings set value = 'OFF' where key = 'mcp.approval'",
+            "update personal_settings set value = '' where key = 'mcp.approval'",
+            "insert or replace into personal_settings (key, value) values ('mcp.approval', 'on')",
+            "update personal_settings set value = '9' where key = 'mcp.approval_wait'",
+            "update personal_settings set value = '601' where key = 'mcp.approval_wait'",
+            "update personal_settings set value = '30s' where key = 'mcp.approval_wait'",
+            "update personal_settings set value = '' where key = 'mcp.approval_wait'",
+            "insert or replace into personal_settings (key, value) values ('mcp.approval_wait', '-30')",
+        ] {
+            assert!(store.conn.execute(sql, []).is_err(), "{sql}");
+        }
+        // Even if one got in, only `off` stops asking, and an unusable wait is the default.
+        store
+            .conn
+            .execute_batch(
+                "drop trigger personal_settings_mcp_approval_update;
+                 update personal_settings set value = 'never' where key = 'mcp.approval';
+                 update personal_settings set value = '99999' where key = 'mcp.approval_wait';",
+            )
+            .unwrap();
+        assert!(store.mcp_approval().unwrap());
+        assert_eq!(store.mcp_approval_wait().unwrap(), 120);
     }
 
     /// SDB-32: an entry keeps the database its statement ran in; a store from before the column

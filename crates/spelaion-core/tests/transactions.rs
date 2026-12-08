@@ -25,6 +25,7 @@ const SMART: Safeguards = Safeguards {
     close_idle_transaction_after: None,
     manual_commit: false,
     smart_commit: true,
+    confirm_agent_writes: false,
 };
 
 /// Two sessions on the same database: `a` is the editor tab, `b` looks from outside.

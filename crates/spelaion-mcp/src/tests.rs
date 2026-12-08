@@ -2499,3 +2499,101 @@ async fn oracle_agent_queries_pass_the_barrier_through_the_server() {
         }
     }
 }
+
+/// ADR-071, until the server can ask a person: whoever asks for approval, `execute_write` is
+/// refused, nothing reaches the database, and the agent is told before it tries.
+#[tokio::test]
+async fn a_write_that_needs_approval_is_refused_and_nothing_runs() {
+    let p = personal(false);
+    let file = p.user_dir.join("connections/notes.toml");
+    let allow = writable_connection(&p.db, "");
+    let assert_refused = async |source: &str| {
+        let result = write(&p.server, "~/notes", INSERT).await;
+        assert!(refused(&result), "{source}: {}", body(&result));
+        assert!(
+            body(&result).contains("approval is not available in this version"),
+            "{source}: {}",
+            body(&result)
+        );
+        assert_eq!(code(&result), ("read_only".into(), false), "{source}");
+        assert_eq!(
+            last_code(&p.user_dir),
+            Some(FailureCode::ReadOnly),
+            "{source}"
+        );
+        assert_eq!(rows(&p.db), 1, "{source}");
+        let listed = listed(&p.server).await;
+        assert!(
+            listed.contains("need the user's approval"),
+            "{source}: {listed}"
+        );
+        assert!(
+            !listed.contains("execute_write is allowed"),
+            "{source}: {listed}"
+        );
+        let access = p.server.begin().await;
+        let state = p
+            .server
+            .list_connections_inner(&access)
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(
+            state["connections"][0]["access"], "write_after_approval",
+            "{source}"
+        );
+        assert!(
+            state["connections"][0].get("read_only_because").is_none(),
+            "{source}"
+        );
+    };
+
+    // The connection asks.
+    rewrite(
+        &file,
+        &allow.replace("writes = \"allow\"", "writes = \"confirm\""),
+    );
+    assert_refused("the connection").await;
+
+    // Its type asks.
+    std::fs::write(
+        p.user_dir.join("connection-types.toml"),
+        "schema_version = 1\n[types.ledger]\nconfirm_agent_writes = true\n",
+    )
+    .unwrap();
+    rewrite(&file, &writable_connection(&p.db, "env = \"ledger\""));
+    assert_refused("the type").await;
+
+    // The user asks, on a running server.
+    std::fs::remove_file(p.user_dir.join("connection-types.toml")).unwrap();
+    rewrite(&file, &allow);
+    app_store(&p.user_dir).set_mcp_approval(true).unwrap();
+    assert_refused("the user").await;
+
+    // A read-only reason is what it says, over the approval.
+    app_store(&p.user_dir).set_mcp_read_only(true).unwrap();
+    let result = write(&p.server, "~/notes", INSERT).await;
+    assert!(
+        body(&result).contains("every agent read-only"),
+        "{}",
+        body(&result)
+    );
+    app_store(&p.user_dir).set_mcp_read_only(false).unwrap();
+
+    // A setting that holds something else asks too.
+    rusqlite::Connection::open(spelaion_config::state_db(&p.user_dir))
+        .unwrap()
+        .execute_batch(
+            "drop trigger personal_settings_mcp_approval_update;
+             update personal_settings set value = 'maybe' where key = 'mcp.approval';",
+        )
+        .unwrap();
+    assert_refused("a strange setting").await;
+
+    // Nothing asking: as before.
+    app_store(&p.user_dir).set_mcp_approval(false).unwrap();
+    let done = write(&p.server, "~/notes", INSERT).await;
+    assert!(!refused(&done), "{}", body(&done));
+    assert_eq!(rows(&p.db), 2);
+}

@@ -170,11 +170,12 @@ fn connection_types_snapshot(file: &ConnectionTypesFile) -> Snapshot {
             field("close_idle_after"),
             kind.close_idle_after.unwrap_or(0).to_string(),
         );
-        // ADR-031's settings, only when on: snapshots trusted before them stay unchanged,
-        // and switching one on or off is still a change to review.
+        // ADR-031's settings and ADR-071's, only when on: snapshots trusted before them stay
+        // unchanged, and switching one on or off is still a change to review.
         for (name, on) in [
             ("manual_commit", kind.manual_commit),
             ("smart_commit", kind.smart_commit),
+            ("confirm_agent_writes", kind.confirm_agent_writes),
         ] {
             if on {
                 out.insert(field(name), "true".into());

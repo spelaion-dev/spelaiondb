@@ -610,6 +610,7 @@ async fn continue_after_a_failed_write_under_smart_commit() {
         close_idle_transaction_after: None,
         manual_commit: false,
         smart_commit: true,
+        confirm_agent_writes: false,
     };
     for engine in engines().await {
         let name = engine.name;
