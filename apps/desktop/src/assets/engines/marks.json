@@ -1,14 +1,14 @@
 {
   "marks": {
-    "postgres": "postgresql-original.svg",
+    "postgres": "postgresql-plain.svg",
     "sqlite": "sqlite.svg",
     "mysql": "mysql-original.svg",
     "mariadb": "mariadb.svg",
     "tidb": "tidb.svg",
     "singlestore": "singlestore.svg",
     "greptimedb": "greptimedb.svg",
-    "sqlserver": "microsoftsqlserver.svg",
-    "firebird": "firebird-original.svg",
+    "sqlserver": "microsoftsqlserver-plain.svg",
+    "firebird": "firebird-plain.svg",
     "libsql": "turso.svg",
     "cockroachdb": "cockroachlabs.svg",
     "yugabytedb": "yugabytedb-plain.svg",
@@ -39,8 +39,13 @@
     "meilisearch": "meilisearch.svg",
     "couchdb": "apachecouchdb.svg"
   },
-  "colored": ["postgres", "sqlserver", "firebird"],
+  "colored": {
+    "postgres": { "file": "postgresql-original.svg", "themes": ["light"], "edge": ["#000000", "#336791"] }
+  },
   "tints": {
+    "postgres": { "brand": "#336791", "light": "#336791", "dark": "#668dad" },
+    "sqlserver": { "brand": "#ee352c", "light": "#e2322a", "dark": "#f04941" },
+    "firebird": { "brand": "#f4790e", "light": "#b75b0b", "dark": "#f4790e" },
     "sqlite": { "brand": "#003b57", "light": "#003b57", "dark": "#66899a" },
     "mysql": { "brand": "#00618a", "light": "#00618a", "dark": "#4d90ad" },
     "mariadb": { "brand": "#003545", "light": "#003545", "dark": "#739099" },

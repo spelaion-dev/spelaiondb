@@ -422,16 +422,16 @@ try {
     await shot(name);
     await back();
   };
-  // An engine mark drew its file: an <img> that loaded, or a one-color mark's mask, painted
-  // (ADR-099: `.engine-mark`, its file in `--mark`).
+  // An engine mark drew its file: the mask, painted, or the multicolored file as the background
+  // (ADR-099, ADR-103: `.engine-mark`, its mask in `--mark`).
   const markDrawn = (locator) => locator.evaluate(async (mark) => {
-    if (mark instanceof HTMLImageElement) return mark.complete && mark.naturalWidth > 0;
     const url = /^url\("(.+)"\)$/.exec(mark.style.getPropertyValue("--mark").trim())?.[1];
     if (!url) return false;
     const image = new Image();
     image.src = url;
     try { await image.decode(); } catch { return false; }
-    return image.naturalWidth > 0 && getComputedStyle(mark).backgroundColor !== "rgba(0, 0, 0, 0)";
+    const style = getComputedStyle(mark);
+    return image.naturalWidth > 0 && (style.backgroundImage !== "none" || style.backgroundColor !== "rgba(0, 0, 0, 0)");
   });
   // The folder menu (SDB-397, ADR-075): Add folder… adds a folder beside the open ones
   // (`__spelaionOpenFolder` answers the folder chooser); each open folder has its Close.
@@ -9687,16 +9687,16 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // Every card shows a mark that loaded, or the icon set's database or folder (SDB-363): never
   // a text character, and the engines with a licensed mark show theirs.
   const marks = await wizard.locator(".engine-card").evaluateAll((cards) => Promise.all(cards.map(async (card) => {
-    // An <img> (a multicolored mark) or a one-color mark's mask (ADR-099), as `markDrawn`.
-    const mark = card.querySelector("img.engine-icon, .engine-mark");
+    // A mark's mask or its multicolored file (ADR-099, ADR-103), as `markDrawn`.
+    const mark = card.querySelector(".engine-mark");
     let loaded = false;
-    if (mark instanceof HTMLImageElement) loaded = mark.complete && mark.naturalWidth > 0;
-    else if (mark) {
+    if (mark) {
       const url = /^url\("(.+)"\)$/.exec(mark.style.getPropertyValue("--mark").trim())?.[1];
       const image = new Image();
       if (url) image.src = url;
+      const style = getComputedStyle(mark);
       loaded = Boolean(url) && await image.decode().then(() => image.naturalWidth > 0, () => false) &&
-        getComputedStyle(mark).backgroundColor !== "rgba(0, 0, 0, 0)";
+        (style.backgroundImage !== "none" || style.backgroundColor !== "rgba(0, 0, 0, 0)");
     }
     return { name: card.textContent.trim(), img: Boolean(mark), loaded, icon: Boolean(card.querySelector(".engine-icon-fallback svg")) };
   })));
@@ -9934,17 +9934,25 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await shot("12a3-duckdb");
   {
     // One-color marks follow the theme (ADR-099): each is painted in marks.json's color for
-    // the theme, here in the explorer; PostgreSQL's multicolored file is an <img>.
+    // the theme, here in the explorer; PostgreSQL's multicolored file shows in the light theme
+    // only (ADR-103).
     const tints = JSON.parse(readFileSync(join(import.meta.dirname, "../src/assets/engines/marks.json"), "utf8")).tints;
     const rgb = (hex) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
     const duckRow = page.locator(".connection-row", { hasText: "analytics" });
     await duckRow.locator(".label").click();
     assert.ok(await markDrawn(duckRow.locator(".engine-mark")));
-    assert.ok(await markDrawn(page.locator('.connection-row:has-text("Postgres (Docker)") img.engine-icon')));
+    const postgresMark = page.locator('.connection-row:has-text("Postgres (Docker)") .engine-mark');
+    assert.ok(await markDrawn(postgresMark));
     const themeBefore = await page.evaluate(() => document.documentElement.dataset.theme);
     for (const theme of ["dark", "light"]) {
       await lookOf(theme);
       assert.equal(await duckRow.locator(".engine-mark").evaluate((mark) => getComputedStyle(mark).backgroundColor), rgb(tints.duckdb[theme]));
+      const postgres = await postgresMark.evaluate((mark) => {
+        const style = getComputedStyle(mark);
+        return { file: style.backgroundImage, color: style.backgroundColor };
+      });
+      if (theme === "light") assert.match(postgres.file, /postgresql-original/);
+      else assert.deepEqual(postgres, { file: "none", color: rgb(tints.postgres.dark) });
       await shot(`sdb-578-explorer-marks-${theme}`);
     }
     await lookOf(themeBefore);

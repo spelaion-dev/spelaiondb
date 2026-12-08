@@ -858,7 +858,7 @@ select {
   object-fit: contain;
 }
 /* A one-color engine mark (ADR-099): its file is the mask, painted in the color marks.json
-   gives it for the theme (EngineIcon sets the three variables). Multicolored marks are <img>. */
+   gives it for the theme (EngineIcon sets the variables). */
 .engine-mark {
   background-color: var(--mark-light);
   -webkit-mask: var(--mark) center / contain no-repeat;
@@ -866,6 +866,13 @@ select {
   forced-color-adjust: none;
 }
 :root[data-theme="dark"] .engine-mark { background-color: var(--mark-dark); }
+/* Where a multicolored file's edge reaches 3:1, the file itself is drawn instead (ADR-103). */
+:root:not([data-theme="dark"]) .engine-mark-file-light,
+:root[data-theme="dark"] .engine-mark-file-dark {
+  background: var(--mark-file) center / contain no-repeat;
+  -webkit-mask: none;
+  mask: none;
+}
 /* An engine without a licensed mark (SDB-363): the icon set's database or folder, muted. */
 .engine-icon-fallback { color: var(--muted); }
 .engine-icon-fallback .icon { display: block; width: 100%; height: 100%; }
