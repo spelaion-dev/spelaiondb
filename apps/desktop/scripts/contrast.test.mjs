@@ -249,6 +249,17 @@ for (const [name, theme, target] of [["light", light, 0], ["dark", dark, 255]]) 
   });
 }
 
+// A multicolored mark is drawn as its file only where every color on its edge reaches 3:1 on
+// those surfaces (ADR-103); in the other theme some edge color fails and the one-color mark shows.
+for (const [name, theme] of [["light", light], ["dark", dark]]) {
+  test(`multicolored engine marks are drawn only where their edge reaches 3:1, ${name} theme`, () => {
+    for (const [engine, entry] of Object.entries(marks.colored)) {
+      const readable = entry.edge.every((color) => markSurfaces(theme).every(([, surface]) => contrast(color, surface) >= 3));
+      assert.equal(entry.themes.includes(name), readable, `${engine}: its file ${readable ? "reads" : "fades"} in the ${name} theme`);
+    }
+  });
+}
+
 test("the connected status and the test's ok marks use --success, not a literal green", () => {
   for (const selector of [".status-connected", ".test-result .ok", ".test-log header .ok", ".test-log .step.ok .icon"]) {
     const start = css.indexOf(`\n${selector} {`);

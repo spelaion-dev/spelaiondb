@@ -57,34 +57,40 @@ test("an engine has a mark or a reason, never both, and the list without one sta
 test("Oracle shows the database icon, as an engine without a mark does (ADR-105)", () => {
   assert.ok(!("oracle" in table.marks), "Oracle's wordmark is about 2px tall at 18px");
   assert.ok(!("oracle" in table.tints));
-  assert.ok(!table.colored.includes("oracle"));
+  assert.ok(!("oracle" in table.colored));
   assert.equal(table.without.oracle?.shows, "database");
   // MySQL keeps its dolphin: thin at 18px, but recognisable.
   assert.equal(table.marks.mysql, "mysql-original.svg");
 });
 
-test("a mark is multicolored or one color with its tints, never both (ADR-099)", () => {
-  for (const id of table.colored) assert.ok(id in table.marks, id);
-  for (const id of Object.keys(table.tints)) assert.ok(id in table.marks, id);
+/** The colors a file names. */
+function paintsOf(svg) {
+  return new Set([...svg.matchAll(/\b(?:fill|stroke|stop-color)="([^"]+)"/g)]
+    .map((m) => m[1].toLowerCase()).filter((paint) => paint !== "none"));
+}
+
+// Every file of the table: each engine's one-color mark, and the multicolored ones beside them.
+const markFiles = () => [...Object.entries(table.marks), ...Object.entries(table.colored).map(([id, entry]) => [id, entry.file])];
+
+test("every mark is one color with its tints, and a multicolored file comes beside it (ADR-099, ADR-103)", () => {
+  assert.deepEqual(Object.keys(table.tints).sort(), Object.keys(table.marks).sort());
   for (const [id, file] of Object.entries(table.marks)) {
-    const colored = table.colored.includes(id);
-    assert.notEqual(colored, id in table.tints, `${id} is in exactly one of \`colored\` and \`tints\``);
-    const svg = readFileSync(resolve(assets, file), "utf8");
-    const paints = new Set([...svg.matchAll(/\b(?:fill|stroke|stop-color)="([^"]+)"/g)]
-      .map((m) => m[1].toLowerCase()).filter((paint) => paint !== "none"));
-    if (colored) {
-      // Its own colors are what is drawn: a gradient, or more than one paint.
-      assert.ok(paints.size > 1 || /Gradient/.test(svg), `${file} is multicolored: ${[...paints]}`);
-    } else {
-      // Drawn as a mask, so only its shape counts; a paint it names is its brand color.
-      assert.ok(paints.size <= 1, `${file} is one color: ${[...paints]}`);
-      for (const paint of paints) assert.equal(paint, table.tints[id].brand.toLowerCase(), `${file}'s color is its brand`);
-    }
+    // Drawn as a mask, so only its shape counts; a paint it names is its brand color.
+    const paints = paintsOf(readFileSync(resolve(assets, file), "utf8"));
+    assert.ok(paints.size <= 1, `${file} is one color: ${[...paints]}`);
+    for (const paint of paints) assert.equal(paint, table.tints[id].brand.toLowerCase(), `${file}'s color is its brand`);
+  }
+  for (const [id, entry] of Object.entries(table.colored)) {
+    assert.ok(id in table.marks, `${id} has a one-color mark too`);
+    assert.ok(entry.themes.length > 0 && entry.themes.every((theme) => ["light", "dark"].includes(theme)), `${id}: ${entry.themes}`);
+    const svg = readFileSync(resolve(assets, entry.file), "utf8");
+    const paints = paintsOf(svg);
+    assert.ok(paints.size > 1 || /Gradient/.test(svg), `${entry.file} is multicolored: ${[...paints]}`);
   }
 });
 
 test("every mark is a file of the folder, credited in its README, with nothing that runs", () => {
-  for (const [id, file] of Object.entries(table.marks)) {
+  for (const [id, file] of markFiles()) {
     const path = resolve(assets, file);
     assert.ok(existsSync(path), `${id}: ${file}`);
     assert.ok(readme.includes(`\`${file}\``), `${file} is credited in assets/engines/README.md`);
@@ -97,7 +103,7 @@ test("every mark is a file of the folder, credited in its README, with nothing t
 
 test("every file of the folder is a mark some engine shows, and only those are credited", () => {
   // A file no engine shows would still ship in the bundle and need its credit: it leaves.
-  const shown = new Set(Object.values(table.marks));
+  const shown = new Set(markFiles().map(([, file]) => file));
   const unused = readdirSync(assets).filter((file) => file.endsWith(".svg") && !shown.has(file));
   assert.deepEqual(unused, []);
   const credited = [...readme.matchAll(/^\| `([^`]+\.svg)` \|/gm)].map((m) => m[1]).filter((file) => !shown.has(file));

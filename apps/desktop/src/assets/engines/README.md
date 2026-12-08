@@ -9,10 +9,11 @@ policy](https://www.apache.org/foundation/marks).
 
 | File | Engine | Source | Licence |
 |---|---|---|---|
-| `postgresql-original.svg` | PostgreSQL | devicon@2.18.0 `icons/postgresql/postgresql-original.svg` | MIT (Devicon, notice below) |
+| `postgresql-original.svg` | PostgreSQL (light theme) | devicon@2.18.0 `icons/postgresql/postgresql-original.svg` | MIT (Devicon, notice below) |
+| `postgresql-plain.svg` | PostgreSQL | devicon@2.18.0 `icons/postgresql/postgresql-plain.svg` | MIT (Devicon) |
 | `mysql-original.svg` | MySQL | devicon@2.18.0 `icons/mysql/mysql-original.svg` | MIT (Devicon) |
-| `microsoftsqlserver.svg` | SQL Server | devicon@2.18.0 `icons/microsoftsqlserver/microsoftsqlserver-original.svg` | MIT (Devicon) |
-| `firebird-original.svg` | Firebird | devicon@2.18.0 `icons/firebird/firebird-original.svg` | MIT (Devicon) |
+| `microsoftsqlserver-plain.svg` | SQL Server | devicon@2.18.0 `icons/microsoftsqlserver/microsoftsqlserver-plain.svg` | MIT (Devicon) |
+| `firebird-plain.svg` | Firebird | devicon@2.18.0 `icons/firebird/firebird-plain.svg` | MIT (Devicon) |
 | `yugabytedb-plain.svg` | YugabyteDB | devicon@2.18.0 `icons/yugabytedb/yugabytedb-plain.svg` | MIT (Devicon) |
 | `sqlite.svg` | SQLite | simple-icons@16.36.0 `icons/sqlite.svg` | CC0-1.0 |
 | `mariadb.svg` | MariaDB | simple-icons@16.36.0 `icons/mariadb.svg` | CC0-1.0 |
@@ -50,12 +51,14 @@ policy](https://www.apache.org/foundation/marks).
 
 ## How marks are drawn
 
-The files are never edited; `marks.json` says how each is drawn (ADR-099):
+The files are never edited; `marks.json` says how each is drawn (ADR-099, ADR-103):
 
-- `colored`: the multicolored files (Devicon's PostgreSQL, SQL Server and Firebird) are drawn as
-  they are, in both themes.
-- `tints`: every other mark is one color (the Simple Icons files have no fill; Devicon's MySQL
-  and YugabyteDB are one color too). Its shape is used as a CSS mask (`.engine-mark` in
+- `colored`: a multicolored file beside an engine's one-color one (today only PostgreSQL's), drawn
+  as it is in the `themes` where every color of its `edge` reaches 3:1 on the surfaces below; in
+  the other theme the one-color mark shows. A new one writes its edge colors down; a source with
+  no one-color version and an edge that fails is not added.
+- `tints`: every engine's mark in `marks` is one color (the Simple Icons files have no fill;
+  Devicon's `plain` files and its MySQL one are one color too). Its shape is used as a CSS mask (`.engine-mark` in
   `styles.css`) and painted in its entry's `light` or `dark` color. `brand` is the color its
   source gives it: Simple Icons' `hex`, Devicon's `color`, or the fill the file names.
 - The rule for `light` and `dark`: the brand color, or the first step of 5% toward black (light
@@ -63,8 +66,8 @@ The files are never edited; `marks.json` says how each is drawn (ADR-099):
   `--sidebar`, `--panel`, `--bg`, `--accent-soft` over `--sidebar` and over `--panel` (a
   selected or hovered row or card) and `--hover` over `--sidebar`.
   `scripts/contrast.test.mjs` checks each value against the theme tokens and that it is what the
-  rule gives, and `scripts/engine-marks.test.mjs` that every mark is in exactly one of the two
-  lists and that a `tints` file names no color but its brand.
+  rule gives, and `scripts/engine-marks.test.mjs` that every mark has its tint and names no color
+  but its brand.
 
 A new one-color mark gets its brand color and the two values the rule gives (the test's failure
 message says them); a change of a surface token that breaks a mark fails the test the same way.
