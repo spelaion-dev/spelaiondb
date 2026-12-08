@@ -175,6 +175,18 @@ anything to the user's app. No dependency was added for it. The installers regis
 files (`tauri.conf.json`'s `fileAssociations`); macOS's Finder sends them as an event, read
 the same way.
 
+The same port carries a second kind of message (ADR-071, `approval.rs`): `spelaiondb mcp`
+asking a person to approve an agent's write. It names its kind (`"approval"`) and a protocol
+version, where a handover names neither, and carries what the dialog shows: the statement, the
+connection's id, name and type, the workspace, the client's name, the server's audit session
+and a deadline. The app answers on that connection, at once `pending` or `busy` (beyond a cap
+of five), then approved or denied with the fingerprint of the statement it showed and, on a
+denial, a short note; never SQL. Anything else (no file, nobody listening, a wrong token, an
+app that does not know the version and answers `no`, a dropped connection) is "nobody to ask",
+never a yes; the deadline is "no answer in time". Closing the connection withdraws the request.
+The app keeps pending requests in memory only (`Approvals`), and serves each connection on a
+thread of its own, so a later launch is never held up behind a request waiting for a person.
+
 **Several windows over one core (SDB-30, ADR-083)**
 The app may show more than one window, all in one process over one `AppState`: the main window,
 a connection's own window, and a tab's results in a window of their own. The desktop adapter's

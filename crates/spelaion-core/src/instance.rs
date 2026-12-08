@@ -11,10 +11,17 @@
 //!
 //! It is per personal folder, not per app: a second profile (`SPELAION_USER_DIR`, the smoke
 //! test's folder) is its own app and never sends anything to the user's.
+//!
+//! The same channel carries a second kind of message: `spelaiondb mcp` asking a person to
+//! approve an agent's write (ADR-071, [`crate::approval`]). It names its kind (`"approval"`)
+//! and a protocol version; a handover names none. Each connection is served on a thread of its
+//! own, so a request that waits for a person never holds up a second launch.
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -23,13 +30,18 @@ use serde::{Deserialize, Serialize};
 pub const INSTANCE_FILE: &str = "desktop-instance.json";
 /// The longest handover accepted: arguments are paths and a connection id.
 const MAX_MESSAGE: u64 = 256 * 1024;
+/// The longest message read at all: an approval request carries a whole statement.
+const MAX_REQUEST: u64 = 4 * 1024 * 1024;
+/// How many connections are served at once; beyond it a new one is closed unread. Well above
+/// the approvals that may wait ([`crate::approval::MAX_PENDING`]), so a launch still gets in.
+const MAX_CONNECTIONS: usize = 32;
 /// How long either side waits for the other.
-const TIMEOUT: Duration = Duration::from_secs(3);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Serialize, Deserialize)]
-struct InstanceFile {
-    port: u16,
-    token: String,
+pub(crate) struct InstanceFile {
+    pub(crate) port: u16,
+    pub(crate) token: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -128,16 +140,53 @@ impl InstanceServer {
     }
 
     /// Serves later launches on a thread of its own: `on_launch` gets each one's arguments and
-    /// folder, once its token was checked.
+    /// folder, once its token was checked. Approval requests are refused at once: this app has
+    /// nobody to show them to.
     pub fn serve(
         self,
-        on_launch: impl Fn(Vec<String>, PathBuf) + Send + 'static,
+        on_launch: impl Fn(Vec<String>, PathBuf) + Send + Sync + 'static,
     ) -> std::thread::JoinHandle<()> {
+        self.serve_all(on_launch, None)
+    }
+
+    /// As [`InstanceServer::serve`], and approval requests wait in `approvals` for a person.
+    pub fn serve_with_approvals(
+        self,
+        on_launch: impl Fn(Vec<String>, PathBuf) + Send + Sync + 'static,
+        approvals: crate::approval::Approvals,
+    ) -> std::thread::JoinHandle<()> {
+        self.serve_all(on_launch, Some(approvals))
+    }
+
+    fn serve_all(
+        self,
+        on_launch: impl Fn(Vec<String>, PathBuf) + Send + Sync + 'static,
+        approvals: Option<crate::approval::Approvals>,
+    ) -> std::thread::JoinHandle<()> {
+        let on_launch: Arc<dyn Fn(Vec<String>, PathBuf) + Send + Sync> = Arc::new(on_launch);
+        let token: Arc<str> = self.token.into();
+        let open = Arc::new(AtomicUsize::new(0));
+        let listener = self.listener;
         std::thread::spawn(move || {
-            for stream in self.listener.incoming() {
+            for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
-                if let Some(handover) = read_handover(stream, &self.token) {
-                    on_launch(handover.args, handover.cwd);
+                if open.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                    open.fetch_sub(1, Ordering::SeqCst);
+                    continue;
+                }
+                let done = Arc::clone(&open);
+                let token = Arc::clone(&token);
+                let on_launch = Arc::clone(&on_launch);
+                let approvals = approvals.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("instance-connection".into())
+                    .spawn(move || {
+                        serve_connection(stream, &token, &*on_launch, approvals.as_ref());
+                        done.fetch_sub(1, Ordering::SeqCst);
+                    });
+                if spawned.is_err() {
+                    // The connection was dropped unread with the closure.
+                    open.fetch_sub(1, Ordering::SeqCst);
                 }
             }
         })
@@ -149,20 +198,70 @@ impl InstanceServer {
     }
 }
 
-/// One launch's message, if it carries the token; the launch is answered either way.
-fn read_handover(stream: TcpStream, token: &str) -> Option<Handover> {
+/// What a connection's first line asks, once its token was checked.
+enum Message {
+    Launch(Handover),
+    Approval(crate::approval::WireRequest),
+}
+
+/// Reads a first line: a handover names no kind, an approval names its kind and version.
+/// Anything else, or anything without the token, is nothing.
+fn read_message(line: &str, token: &str) -> Option<Message> {
+    let value: serde_json::Value = serde_json::from_str(line).ok()?;
+    let given = value.get("token")?.as_str()?;
+    if !same_token(given, token) {
+        return None;
+    }
+    match value.get("kind") {
+        None => {
+            if line.len() as u64 > MAX_MESSAGE {
+                return None;
+            }
+            serde_json::from_value(value).ok().map(Message::Launch)
+        }
+        Some(kind) if kind.as_str() == Some(crate::approval::KIND) => {
+            if value.get("version")?.as_u64()? != u64::from(crate::approval::PROTOCOL_VERSION) {
+                return None;
+            }
+            serde_json::from_value(value).ok().map(Message::Approval)
+        }
+        Some(_) => None,
+    }
+}
+
+/// Serves one connection: a launch is answered `ok` and handed on; an approval waits on this
+/// connection for its answer; anything else is answered `no`.
+fn serve_connection(
+    stream: TcpStream,
+    token: &str,
+    on_launch: &(dyn Fn(Vec<String>, PathBuf) + Send + Sync),
+    approvals: Option<&crate::approval::Approvals>,
+) {
     let _ = stream.set_read_timeout(Some(TIMEOUT));
     let _ = stream.set_write_timeout(Some(TIMEOUT));
-    let mut writer = stream.try_clone().ok()?;
+    let Ok(reading) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(reading.take(MAX_REQUEST));
     let mut line = String::new();
-    BufReader::new(stream.take(MAX_MESSAGE))
-        .read_line(&mut line)
-        .ok()?;
-    let accepted = serde_json::from_str::<Handover>(&line)
-        .ok()
-        .filter(|handover| same_token(&handover.token, token));
-    let _ = writer.write_all(if accepted.is_some() { b"ok\n" } else { b"no\n" });
-    accepted
+    let message = match reader.read_line(&mut line) {
+        Ok(_) if line.ends_with('\n') => read_message(&line, token),
+        Ok(_) | Err(_) => None,
+    };
+    drop(line);
+    let mut writer = &stream;
+    match (message, approvals) {
+        (Some(Message::Launch(handover)), _) => {
+            let _ = writer.write_all(b"ok\n");
+            on_launch(handover.args, handover.cwd);
+        }
+        (Some(Message::Approval(request)), Some(approvals)) => {
+            crate::approval::serve_request(approvals, request, reader, &stream);
+        }
+        (Some(Message::Approval(_)), None) | (None, _) => {
+            let _ = writer.write_all(b"no\n");
+        }
+    }
 }
 
 /// Compares tokens in a time that does not depend on where they differ.
