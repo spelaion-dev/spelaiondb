@@ -21,10 +21,13 @@
 //!   stable code for it and whether running it again makes sense (`AgentFailure`, SDB-374);
 //!   the audit log records the same code.
 //! - Headless: unknown SSH hosts and `prompt` passwords are rejected.
+//! - Prompts (`prompts.rs`, ADR-073) are text only: getting one opens nothing and runs
+//!   nothing.
 //! - stdout is the protocol channel: nothing else is ever written to it.
 
 mod catalog;
 mod format;
+mod prompts;
 
 /// What every tool's description says about failures (SDB-374), as one literal so `concat!`
 /// can add it. A test checks it names every code the core has.
@@ -48,7 +51,10 @@ use std::time::Duration;
 
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig};
+use rmcp::model::{
+    CallToolResult, ContentBlock, GetPromptRequestParams, GetPromptResponse, ListPromptsResult,
+    PaginatedRequestParams, ServerCapabilities, ServerConfig,
+};
 use rmcp::{
     ErrorData, Peer, RoleServer, ServerHandler, ServiceExt, schemars, tool, tool_handler,
     tool_router,
@@ -1636,8 +1642,33 @@ impl ServerHandler for SpelaionMcp {
             .await
     }
 
+    /// The prompts (`prompts.rs`): the same list whatever the configuration says, read from
+    /// nothing.
+    async fn list_prompts(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: rmcp::service::RequestContext<RoleServer>,
+    ) -> Result<ListPromptsResult, ErrorData> {
+        Ok(ListPromptsResult::with_all_items(prompts::list()))
+    }
+
+    /// A prompt's text: built from its arguments alone, with no session, no configuration and
+    /// no audit entry.
+    async fn get_prompt(
+        &self,
+        request: GetPromptRequestParams,
+        _context: rmcp::service::RequestContext<RoleServer>,
+    ) -> Result<GetPromptResponse, ErrorData> {
+        prompts::get(&request.name, request.arguments.as_ref()).map(Into::into)
+    }
+
     fn get_info(&self) -> ServerConfig {
-        let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build());
+        let mut info = ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_prompts()
+                .enable_tools()
+                .build(),
+        );
         info.server_info.name = "spelaiondb".into();
         info.server_info.version = env!("CARGO_PKG_VERSION").into();
         info.instructions = Some(
