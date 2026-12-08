@@ -56,6 +56,12 @@ impl AgentFailure {
         Self::new(FailureCode::ReadOnly, false)
     }
 
+    /// A write that needs a person's approval where none can be asked for. A person has to act
+    /// first, so never to be run again as it is.
+    pub const fn approval_unavailable() -> Self {
+        Self::new(FailureCode::ReadOnly, false)
+    }
+
     /// The server accepts a read-only transaction without enforcing it (SDB-169).
     pub const fn engine_without_barrier() -> Self {
         Self::new(FailureCode::EngineWithoutBarrier, false)
@@ -233,11 +239,12 @@ impl AgentFailure {
     }
 }
 
-/// What agents may do on a visible connection, as stable words: `("read_write", None)` or
-/// `("read_only", Some(why))`.
+/// What agents may do on a visible connection, as stable words: `("read_write", None)`,
+/// `("write_after_approval", None)` or `("read_only", Some(why))`.
 pub fn access_code(access: AgentAccess) -> (&'static str, Option<&'static str>) {
     match access {
         AgentAccess::ReadWrite => ("read_write", None),
+        AgentAccess::WriteAfterApproval => ("write_after_approval", None),
         AgentAccess::ReadOnly(because) => (
             "read_only",
             Some(match because {
@@ -245,7 +252,6 @@ pub fn access_code(access: AgentAccess) -> (&'static str, Option<&'static str>) 
                 ReadOnlyBecause::ConnectionOverride => "connection_override",
                 ReadOnlyBecause::Connection => "connection",
                 ReadOnlyBecause::WritesDenied => "writes_denied",
-                ReadOnlyBecause::ConfirmUnsupported => "confirm_unsupported",
                 ReadOnlyBecause::EngineWithoutWrites => "engine_without_writes",
             }),
         ),
@@ -258,6 +264,12 @@ pub fn access_code(access: AgentAccess) -> (&'static str, Option<&'static str>) 
 /// never has a server's flag) so that both show the same answer.
 pub fn all_agents_read_only<E>(flag: bool, setting: Result<bool, E>) -> bool {
     flag || setting.unwrap_or(true)
+}
+
+/// Whether the user asks to approve agents' writes (ADR-071). A setting that cannot be read
+/// asks. Asked by the MCP server on every call and by the app's MCP page.
+pub fn agents_ask_approval<E>(setting: Result<bool, E>) -> bool {
+    setting.unwrap_or(true)
 }
 
 #[cfg(test)]

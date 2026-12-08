@@ -452,6 +452,7 @@ function SecurityTab() {
                     {c.visibility === "visible" ? t(`security.access.${c.access}`) : t(`security.access.${c.visibility}`)}
                   </div>
                   {c.visibility === "visible" && c.reason && <div className="muted">{t(`security.access.because.${c.reason}`)}</div>}
+                  {c.visibility === "visible" && c.access === "writeAfterApproval" && <div className="muted">{t("security.access.approvalUnavailable")}</div>}
                 </td>
                 <td>
                   <label className="mcp-switch">
@@ -495,6 +496,7 @@ function safeguards(c: McpAccessItem, t: (key: string, options?: Record<string, 
   if (s.confirmDataChanges) parts.push(t("security.safeguards.confirmDataChanges"));
   if (s.manualCommit) parts.push(t("security.safeguards.manualCommit"));
   if (s.smartCommit) parts.push(t("security.safeguards.smartCommit"));
+  if (s.confirmAgentWrites) parts.push(t("security.safeguards.confirmAgentWrites"));
   if (s.closeIdleAfter) parts.push(t("security.safeguards.closeIdle", { minutes: Math.round(s.closeIdleAfter / 60) }));
   return parts.length ? parts.join(" · ") : t("security.safeguards.none");
 }

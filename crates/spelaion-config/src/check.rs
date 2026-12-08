@@ -138,10 +138,9 @@ fn check_connection(config: &Config, root: &Path, entry: &ConnectionEntry, add: 
     }
     // Production, or a team type that confirms data changes like it (ADR-029).
     let types = ConnectionTypes::of_repository(config);
-    let protected = file
-        .env
-        .as_deref()
-        .and_then(|env| types.get(env))
+    let kind = file.env.as_deref().and_then(|env| types.get(env));
+    let asks_approval = kind.is_some_and(|kind| kind.safeguards.confirm_agent_writes);
+    let protected = kind
         .filter(|kind| kind.safeguards.confirm_data_changes)
         .map(|kind| {
             if kind.is_production() {
@@ -156,6 +155,7 @@ fn check_connection(config: &Config, root: &Path, entry: &ConnectionEntry, add: 
     if let Some(what) = &protected
         && file.mcp.exposed
         && file.mcp.writes == WritePolicy::Allow
+        && !asks_approval
     {
         add(
             path,
@@ -167,7 +167,7 @@ fn check_connection(config: &Config, root: &Path, entry: &ConnectionEntry, add: 
         add(
             path,
             Severity::Warning,
-            "mcp.writes = \"confirm\" is not supported yet: agents only read".into(),
+            "mcp.writes = \"confirm\" asks a person to approve each write, which is not available in this version: agents' writes are refused".into(),
         );
     }
     let direct = file.tunnel.is_none() && file.kubernetes.is_none();

@@ -146,6 +146,8 @@
       "noneInFolder": "No hay conexiones en esta carpeta.",
       "readOnly": "Solo leer",
       "readWrite": "Leer y escribir",
+      "writeAfterApproval": "Escribir tras aprobación",
+      "approvalUnavailable": "La aprobación aún no está disponible en esta versión: las escrituras se rechazan.",
       "notExposed": "Nada: no está expuesta a los agentes",
       "untrusted": "Nada: el proyecto no es de confianza",
       "noAgents": "Nada: este motor aún no admite agentes",
@@ -156,7 +158,6 @@
         "allAgents": "El modo solo lectura está activado.",
         "connection": "La conexión es de solo lectura.",
         "writesDenied": "La conexión no deja escribir a los agentes.",
-        "confirmUnsupported": "La conexión pide confirmar cada escritura, y eso aún no está disponible.",
         "engineWithoutWrites": "Las escrituras de los agentes aún no están disponibles para este motor."
       },
       "change": "Para cambiar lo que pueden hacer los agentes en una conexión, edítala: «Exponer a agentes de IA» y «Los agentes pueden». Esta página solo puede hacer a los agentes más estrictos."
@@ -166,6 +167,7 @@
       "confirmDataChanges": "pregunta antes de cambiar datos",
       "manualCommit": "auto-commit desactivado",
       "smartCommit": "smart commit",
+      "confirmAgentWrites": "aprueba las escrituras de los agentes",
       "closeIdle": "se cierra tras {{minutes}} min inactiva",
       "none": "sin salvaguardas"
     }

@@ -10,7 +10,9 @@ use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
-use spelaion_config::{Config, ConnectionEntry, ConnectionFile, Engine, Source, WritePolicy};
+use spelaion_config::{
+    Config, ConnectionEntry, ConnectionFile, ConnectionTypes, Engine, Source, WritePolicy,
+};
 use spelaion_driver_api::{Dialect, DriverError, ExecEvent, ExecOptions};
 use sqlparser::ast::{AlterTableOperation, Statement, visit_statements};
 use sqlparser::parser::Parser;
@@ -63,6 +65,9 @@ pub enum WriteError {
 pub enum AgentAccess {
     /// `execute_write` may run, through the barriers of [`check_write`].
     ReadWrite,
+    /// A person approves each write before it runs (ADR-071). The barriers come first, as with
+    /// [`AgentAccess::ReadWrite`]: an approval never widens what may run.
+    WriteAfterApproval,
     ReadOnly(ReadOnlyBecause),
 }
 
@@ -78,30 +83,51 @@ pub enum ReadOnlyBecause {
     Connection,
     /// `[mcp] writes = "deny"`, the default.
     WritesDenied,
-    /// `[mcp] writes = "confirm"`, which is not supported yet (ADR-019).
-    ConfirmUnsupported,
     /// The engine cannot run agents' writes yet: each runs in a transaction of its own, and the
     /// engine has none [`Session::run_write`] can open (ClickHouse, Trino, Presto).
     EngineWithoutWrites,
 }
 
-/// What agents may do on the connection in `file`. `all_read_only` is the user's read-only
-/// mode for every agent (or `spelaiondb mcp --read-only`); it can only take writes away.
-pub fn agent_access(file: &ConnectionFile, all_read_only: bool) -> AgentAccess {
-    agent_access_with_override(file, all_read_only, false)
+/// What limits agents on one connection beyond its own file. Each can only take away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentRules {
+    /// The user's read-only mode for every agent, or `spelaiondb mcp --read-only` (ADR-033).
+    pub all_read_only: bool,
+    /// The user's local restriction on this connection. One that cannot be read is `true`.
+    pub connection_read_only: bool,
+    /// Its type's `confirm_agent_writes` safeguard ([`type_asks_approval`]).
+    pub type_asks_approval: bool,
+    /// The user's `mcp.approval` setting. One that cannot be read is `true`.
+    pub user_asks_approval: bool,
 }
 
-/// The same policy with a local connection restriction. An unreadable override must be
-/// passed as read-only by the caller.
-pub fn agent_access_with_override(
-    file: &ConnectionFile,
-    all_read_only: bool,
-    connection_read_only: bool,
-) -> AgentAccess {
-    if all_read_only {
+impl AgentRules {
+    /// Nothing limits agents but the connection's own file.
+    pub const NONE: Self = Self {
+        all_read_only: false,
+        connection_read_only: false,
+        type_asks_approval: false,
+        user_asks_approval: false,
+    };
+}
+
+/// Whether the type of the connection in `file` requires a person's approval of agents' writes
+/// (ADR-071). A type that cannot be resolved, because its file does not load or a team's change
+/// waits for review, counts as requiring it.
+pub fn type_asks_approval(types: &ConnectionTypes, file: &ConnectionFile) -> bool {
+    match types.resolve(file.env.as_deref()) {
+        Ok(kind) => kind.is_some_and(|kind| kind.safeguards.confirm_agent_writes),
+        Err(_) => true,
+    }
+}
+
+/// What agents may do on the connection in `file`. Every read-only reason wins over an
+/// approval, and an approval never gives writes the connection does not.
+pub fn agent_access(file: &ConnectionFile, rules: AgentRules) -> AgentAccess {
+    if rules.all_read_only {
         return AgentAccess::ReadOnly(ReadOnlyBecause::AllAgents);
     }
-    if connection_read_only {
+    if rules.connection_read_only {
         return AgentAccess::ReadOnly(ReadOnlyBecause::ConnectionOverride);
     }
     if file.read_only {
@@ -111,9 +137,12 @@ pub fn agent_access_with_override(
         return AgentAccess::ReadOnly(ReadOnlyBecause::EngineWithoutWrites);
     }
     match file.mcp.writes {
+        WritePolicy::Allow if rules.type_asks_approval || rules.user_asks_approval => {
+            AgentAccess::WriteAfterApproval
+        }
         WritePolicy::Allow => AgentAccess::ReadWrite,
+        WritePolicy::Confirm => AgentAccess::WriteAfterApproval,
         WritePolicy::Deny => AgentAccess::ReadOnly(ReadOnlyBecause::WritesDenied),
-        WritePolicy::Confirm => AgentAccess::ReadOnly(ReadOnlyBecause::ConfirmUnsupported),
     }
 }
 
@@ -176,21 +205,11 @@ fn write_begin(dialect: &str) -> Option<&'static str> {
     }
 }
 
-/// What agents see of `entry` (ADR-008, ADR-022) and may do on it (ADR-019, ADR-033).
+/// What agents see of `entry` (ADR-008, ADR-022) and may do on it (ADR-019, ADR-033, ADR-071).
 pub fn agent_view(
     entry: &ConnectionEntry,
     repository_trusted: bool,
-    all_read_only: bool,
-) -> AgentView {
-    agent_view_with_override(entry, repository_trusted, all_read_only, false)
-}
-
-/// What agents see and may do, including a local connection restriction.
-pub fn agent_view_with_override(
-    entry: &ConnectionEntry,
-    repository_trusted: bool,
-    all_read_only: bool,
-    connection_read_only: bool,
+    rules: AgentRules,
 ) -> AgentView {
     if !has_read_barrier(entry.file.engine) {
         return AgentView::EngineWithoutBarrier;
@@ -203,12 +222,16 @@ pub fn agent_view_with_override(
     }
     match entry.id.source {
         Source::Workspace if !repository_trusted => AgentView::UntrustedRepository,
-        Source::Workspace | Source::User => AgentView::Visible(agent_access_with_override(
-            &entry.file,
-            all_read_only,
-            connection_read_only,
-        )),
+        Source::Workspace | Source::User => AgentView::Visible(agent_access(&entry.file, rules)),
     }
+}
+
+/// Why a write that needs approval is refused, in words for the agent, while the server cannot
+/// ask for it.
+pub fn approval_unavailable(connection: &str) -> String {
+    format!(
+        "connection {connection:?} asks a person to approve each write, and approval is not available in this version"
+    )
 }
 
 impl ReadOnlyBecause {
@@ -226,9 +249,6 @@ impl ReadOnlyBecause {
             }
             ReadOnlyBecause::WritesDenied => format!(
                 "connection {connection:?} is read-only for agents; the user can allow writes in its settings"
-            ),
-            ReadOnlyBecause::ConfirmUnsupported => format!(
-                "connection {connection:?} asks to confirm each write, which is not supported yet; the user can set writes to allow or deny"
             ),
             ReadOnlyBecause::EngineWithoutWrites => format!(
                 "connection {connection:?} is read-only for agents: writes from agents are not available for its engine yet"
@@ -459,6 +479,132 @@ mod tests {
     use spelaion_dialect::PostgresDialect;
     use spelaion_dialect::SqlServerDialect;
     use spelaion_dialect::SqliteDialect;
+
+    /// No restriction but the read-only mode for every agent, as `all_read_only` says.
+    fn mode(all_read_only: bool) -> AgentRules {
+        AgentRules {
+            all_read_only,
+            ..AgentRules::NONE
+        }
+    }
+
+    /// ADR-071, point 2: the connection, its type and the user can each ask, any one of them
+    /// is enough, and none of them gives an agent a write it did not have.
+    #[test]
+    fn any_one_source_asks_for_approval_and_none_adds_writes() {
+        let file = |writes: &str| -> ConnectionFile {
+            toml::from_str(&format!(
+                "schema_version = 1\nengine = \"sqlite\"\ndatabase = \"a.db\"\n[mcp]\nwrites = \"{writes}\"\n"
+            ))
+            .unwrap()
+        };
+        for type_asks_approval in [false, true] {
+            for user_asks_approval in [false, true] {
+                let rules = AgentRules {
+                    type_asks_approval,
+                    user_asks_approval,
+                    ..AgentRules::NONE
+                };
+                let asked = type_asks_approval || user_asks_approval;
+                assert_eq!(
+                    agent_access(&file("allow"), rules),
+                    if asked {
+                        AgentAccess::WriteAfterApproval
+                    } else {
+                        AgentAccess::ReadWrite
+                    },
+                    "{rules:?}"
+                );
+                assert_eq!(
+                    agent_access(&file("confirm"), rules),
+                    AgentAccess::WriteAfterApproval,
+                    "{rules:?}"
+                );
+                assert_eq!(
+                    agent_access(&file("deny"), rules),
+                    AgentAccess::ReadOnly(ReadOnlyBecause::WritesDenied),
+                    "{rules:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_read_only_reason_wins_over_an_approval() {
+        let connection = |engine: &str, extra: &str| -> ConnectionFile {
+            toml::from_str(&format!(
+                "schema_version = 1\nengine = \"{engine}\"\ndatabase = \"a\"\n{extra}\n[mcp]\nwrites = \"confirm\"\n"
+            ))
+            .unwrap()
+        };
+        let asked = AgentRules {
+            type_asks_approval: true,
+            user_asks_approval: true,
+            ..AgentRules::NONE
+        };
+        let every_agent = AgentRules {
+            all_read_only: true,
+            ..asked
+        };
+        let restricted = AgentRules {
+            connection_read_only: true,
+            ..asked
+        };
+        for (file, rules, because) in [
+            (
+                connection("sqlite", ""),
+                every_agent,
+                ReadOnlyBecause::AllAgents,
+            ),
+            (
+                connection("sqlite", ""),
+                restricted,
+                ReadOnlyBecause::ConnectionOverride,
+            ),
+            (
+                connection("sqlite", "read_only = true"),
+                asked,
+                ReadOnlyBecause::Connection,
+            ),
+            (
+                connection("clickhouse", ""),
+                asked,
+                ReadOnlyBecause::EngineWithoutWrites,
+            ),
+        ] {
+            assert_eq!(agent_access(&file, rules), AgentAccess::ReadOnly(because));
+        }
+    }
+
+    /// A type that cannot be resolved (its file does not load, or a team change waits for
+    /// review) asks: it may be the type that requires it.
+    #[test]
+    fn a_type_that_cannot_be_read_asks_for_approval() {
+        let root =
+            std::env::temp_dir().join(format!("spelaion-approval-type-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let file = |env: &str| -> ConnectionFile {
+            toml::from_str(&format!(
+                "schema_version = 1\nengine = \"sqlite\"\ndatabase = \"a.db\"\nenv = \"{env}\"\n"
+            ))
+            .unwrap()
+        };
+        let load = |content: &str| {
+            std::fs::write(root.join("connection-types.toml"), content).unwrap();
+            let config = spelaion_config::load(None, &root);
+            let trust = spelaion_config::TrustStore::load(&root).unwrap();
+            ConnectionTypes::load(&config, &trust)
+        };
+        let types = load("schema_version = 1\n[types.ledger]\nconfirm_agent_writes = true\n");
+        assert!(type_asks_approval(&types, &file("ledger")));
+        assert!(!type_asks_approval(&types, &file("prod")));
+        assert!(!type_asks_approval(&types, &file("just-a-label")));
+        let types = load("not toml [");
+        assert!(type_asks_approval(&types, &file("ledger")));
+        assert!(type_asks_approval(&types, &file("prod")));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn postgres_writes_refuse_unicode_escapes_and_sql_given_as_text() {
@@ -696,9 +842,9 @@ mod tests {
         // A connection that lets agents write, Production included (ADR-019): the user's
         // read-only mode takes the writes away, and nothing in the file brings them back.
         let writable = connection("[mcp]\nexposed = true\nwrites = \"allow\"\n");
-        assert_eq!(agent_access(&writable, false), AgentAccess::ReadWrite);
+        assert_eq!(agent_access(&writable, mode(false)), AgentAccess::ReadWrite);
         assert_eq!(
-            agent_access(&writable, true),
+            agent_access(&writable, mode(true)),
             AgentAccess::ReadOnly(ReadOnlyBecause::AllAgents)
         );
         for extra in [
@@ -708,7 +854,7 @@ mod tests {
             "[mcp]\nwrites = \"deny\"\n",
         ] {
             assert_eq!(
-                agent_access(&connection(extra), true),
+                agent_access(&connection(extra), mode(true)),
                 AgentAccess::ReadOnly(ReadOnlyBecause::AllAgents),
                 "{extra}"
             );
@@ -723,19 +869,19 @@ mod tests {
     #[test]
     fn without_the_switch_each_connection_decides_as_before() {
         assert_eq!(
-            agent_access(&connection(""), false),
+            agent_access(&connection(""), mode(false)),
             AgentAccess::ReadOnly(ReadOnlyBecause::WritesDenied)
         );
         assert_eq!(
             agent_access(
                 &connection("read_only = true\n[mcp]\nwrites = \"allow\"\n"),
-                false
+                mode(false)
             ),
             AgentAccess::ReadOnly(ReadOnlyBecause::Connection)
         );
         assert_eq!(
-            agent_access(&connection("[mcp]\nwrites = \"confirm\"\n"), false),
-            AgentAccess::ReadOnly(ReadOnlyBecause::ConfirmUnsupported)
+            agent_access(&connection("[mcp]\nwrites = \"confirm\"\n"), mode(false)),
+            AgentAccess::WriteAfterApproval
         );
     }
 
@@ -758,24 +904,27 @@ mod tests {
                 "[mcp]\nwrites = \"confirm\"\n",
             ] {
                 assert_eq!(
-                    agent_access(&on(engine, extra), false),
+                    agent_access(&on(engine, extra), mode(false)),
                     AgentAccess::ReadOnly(ReadOnlyBecause::EngineWithoutWrites),
                     "{engine}: {extra}"
                 );
             }
             // The user's switch and the connection's own read-only mode still come first.
             assert_eq!(
-                agent_access(&on(engine, allow), true),
+                agent_access(&on(engine, allow), mode(true)),
                 AgentAccess::ReadOnly(ReadOnlyBecause::AllAgents)
             );
             assert_eq!(
-                agent_access(&on(engine, &format!("read_only = true\n{allow}")), false),
+                agent_access(
+                    &on(engine, &format!("read_only = true\n{allow}")),
+                    mode(false)
+                ),
                 AgentAccess::ReadOnly(ReadOnlyBecause::Connection)
             );
         }
         for engine in ["postgres", "mysql", "mariadb", "sqlserver"] {
             assert_eq!(
-                agent_access(&on(engine, allow), false),
+                agent_access(&on(engine, allow), mode(false)),
                 AgentAccess::ReadWrite,
                 "{engine}"
             );
@@ -826,24 +975,24 @@ mod tests {
         };
         let writable = "[mcp]\nexposed = true\nwrites = \"allow\"\n";
         assert_eq!(
-            agent_view(&entry(Source::Workspace, ""), true, false),
+            agent_view(&entry(Source::Workspace, ""), true, mode(false)),
             AgentView::NotExposed
         );
         assert_eq!(
-            agent_view(&entry(Source::Workspace, writable), false, false),
+            agent_view(&entry(Source::Workspace, writable), false, mode(false)),
             AgentView::UntrustedRepository
         );
         assert_eq!(
-            agent_view(&entry(Source::Workspace, writable), true, false),
+            agent_view(&entry(Source::Workspace, writable), true, mode(false)),
             AgentView::Visible(AgentAccess::ReadWrite)
         );
         assert_eq!(
-            agent_view(&entry(Source::Workspace, writable), true, true),
+            agent_view(&entry(Source::Workspace, writable), true, mode(true)),
             AgentView::Visible(AgentAccess::ReadOnly(ReadOnlyBecause::AllAgents))
         );
         // A personal connection needs no trust.
         assert_eq!(
-            agent_view(&entry(Source::User, writable), false, false),
+            agent_view(&entry(Source::User, writable), false, mode(false)),
             AgentView::Visible(AgentAccess::ReadWrite)
         );
     }
@@ -889,7 +1038,7 @@ mod tests {
             ] {
                 for all_read_only in [false, true] {
                     assert_eq!(
-                        agent_view(&connection(extra), true, all_read_only),
+                        agent_view(&connection(extra), true, mode(all_read_only)),
                         AgentView::EngineWithoutBarrier,
                         "{engine}: {extra}"
                     );
@@ -922,7 +1071,7 @@ mod tests {
         ] {
             for all_read_only in [false, true] {
                 assert_eq!(
-                    agent_view(&folder(extra), true, all_read_only),
+                    agent_view(&folder(extra), true, mode(all_read_only)),
                     AgentView::FileFolder,
                     "{extra}"
                 );

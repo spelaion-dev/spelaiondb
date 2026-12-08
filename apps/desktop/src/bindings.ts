@@ -2786,6 +2786,7 @@ export type ConnectionTypeDraft_Deserialize = {
 	closeIdleTransactionAfter?: number | null,
 	manualCommit?: boolean,
 	smartCommit?: boolean,
+	confirmAgentWrites?: boolean,
 	/**  Column patterns every connection of the type masks (ADR-051). */
 	maskColumns?: string[],
 	/**  This user is not asked before data changes in the editor (ADR-098). */
@@ -2809,6 +2810,7 @@ export type ConnectionTypeDraft_Serialize = {
 	closeIdleTransactionAfter: number | null,
 	manualCommit: boolean,
 	smartCommit: boolean,
+	confirmAgentWrites: boolean,
 	/**  Column patterns every connection of the type masks (ADR-051). */
 	maskColumns: string[],
 	/**  This user is not asked before data changes in the editor (ADR-098). */
@@ -5279,7 +5281,9 @@ export type McpAccessItem_Serialize = {
 	kind: ConnectionTypeItem_Serialize | null,
 };
 
-export type McpAccessKindItem = "readOnly" | "readWrite";
+export type McpAccessKindItem = "readOnly" | "readWrite" | 
+/**  A person approves each write (ADR-071). */
+"writeAfterApproval";
 
 export type McpCliItem = {
 	path: string,
@@ -5382,7 +5386,7 @@ export type McpInstallPlanItem = {
 
 export type McpInstallStateItem = "noFile" | "notInstalled" | "installed" | "different" | "unreadable";
 
-export type McpReadOnlyReasonItem = "allAgents" | "connectionOverride" | "connection" | "writesDenied" | "confirmUnsupported" | 
+export type McpReadOnlyReasonItem = "allAgents" | "connectionOverride" | "connection" | "writesDenied" | 
 /**  The engine cannot run agents' writes yet (`runs_agent_writes`). */
 "engineWithoutWrites";
 
@@ -7421,6 +7425,8 @@ export type SafeguardsItem_Deserialize = {
 	manualCommit: boolean,
 	/**  The first write switches a tab to manual commit (ADR-031). */
 	smartCommit: boolean,
+	/**  A person approves each agent's write (ADR-071). */
+	confirmAgentWrites: boolean,
 };
 
 /**  What a connection type asks for (ADR-029). */
@@ -7435,6 +7441,8 @@ export type SafeguardsItem_Serialize = {
 	manualCommit: boolean,
 	/**  The first write switches a tab to manual commit (ADR-031). */
 	smartCommit: boolean,
+	/**  A person approves each agent's write (ADR-071). */
+	confirmAgentWrites: boolean,
 };
 
 /**  What a save did. The conflicts are answers, not errors: the app asks the user. */

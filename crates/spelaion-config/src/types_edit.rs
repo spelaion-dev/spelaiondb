@@ -70,6 +70,7 @@ pub fn set_personal_type(
     flag(table, "confirm_data_changes", kind.confirm_data_changes);
     flag(table, "manual_commit", kind.manual_commit);
     flag(table, "smart_commit", kind.smart_commit);
+    flag(table, "confirm_agent_writes", kind.confirm_agent_writes);
     flag(
         table,
         "waive_confirm_data_changes",
@@ -128,6 +129,7 @@ fn tidy(kind: &ConnectionTypeConfig) -> ConnectionTypeConfig {
         close_idle_transaction_after: kind.close_idle_transaction_after.filter(|s| *s > 0),
         manual_commit: kind.manual_commit,
         smart_commit: kind.smart_commit,
+        confirm_agent_writes: kind.confirm_agent_writes,
         mask_columns: kind
             .mask_columns
             .iter()

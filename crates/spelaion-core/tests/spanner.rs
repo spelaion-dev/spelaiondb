@@ -21,8 +21,8 @@ use spelaion_config::{
     ConnectionId, Resolver, Safeguards, Source, SystemBackend, TrustStore, load,
 };
 use spelaion_core::{
-    AgentView, CoreEvent, Engines, OpenConnection, OpenOptions, ResultId, ResultStore, Risk,
-    TunnelPool, agent_view, open_connection, qualified_name, script_risks,
+    AgentRules, AgentView, CoreEvent, Engines, OpenConnection, OpenOptions, ResultId, ResultStore,
+    Risk, TunnelPool, agent_view, open_connection, qualified_name, script_risks,
 };
 use spelaion_driver_api::{Secret, TransactionState, Value};
 use spelaion_ssh::KnownHosts;
@@ -424,7 +424,7 @@ fn spanner_has_no_read_only_mode_nor_agents() {
     let config = ws.config();
     assert!(config.problems.is_empty(), "{:?}", config.problems);
     assert_eq!(
-        agent_view(&config.connections[0], true, false),
+        agent_view(&config.connections[0], true, AgentRules::NONE),
         AgentView::EngineWithoutBarrier
     );
 }

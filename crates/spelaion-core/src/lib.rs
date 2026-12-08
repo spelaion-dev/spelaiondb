@@ -115,7 +115,9 @@ mod variables;
 mod write;
 
 pub use agent_folders::{AgentFolder, ConnectionAgents, FolderAgents, agents_by_folder};
-pub use agent_state::{AgentFailure, FailureCode, access_code, all_agents_read_only};
+pub use agent_state::{
+    AgentFailure, FailureCode, access_code, agents_ask_approval, all_agents_read_only,
+};
 pub use app_log::{
     AppLog, LogEntry, LogLevel, LogPage, MAX_LOG_BYTES, MAX_LOG_ENTRIES, scrub as scrub_log,
 };
@@ -382,7 +384,7 @@ pub use variables::{
     script_variables, substitute_variables,
 };
 pub use write::{
-    AgentAccess, AgentView, ReadOnlyBecause, WriteError, WriteLimits, WriteResult, agent_access,
-    agent_access_with_override, agent_view, agent_view_with_override, agent_workspace, check_write,
-    has_read_barrier, runs_agent_writes,
+    AgentAccess, AgentRules, AgentView, ReadOnlyBecause, WriteError, WriteLimits, WriteResult,
+    agent_access, agent_view, agent_workspace, approval_unavailable, check_write, has_read_barrier,
+    runs_agent_writes, type_asks_approval,
 };

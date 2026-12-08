@@ -5696,7 +5696,7 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .mcp-access { width: 100%; border-collapse: collapse; }
 .mcp-access th, .mcp-access td { text-align: left; vertical-align: top; padding: var(--space-sm) var(--space-lg); border-bottom: 1px solid var(--line); }
 .mcp-access th { font-weight: 600; color: var(--muted); }
-.mcp-access-readWrite { color: var(--tone-amber); font-weight: 600; }
+.mcp-access-readWrite, .mcp-access-writeAfterApproval { color: var(--tone-amber); font-weight: 600; }
 .mcp-access-hidden { color: var(--muted); }
 /* One open folder's connections, or the personal ones (ADR-075). */
 .mcp-access .mcp-folder-row th { color: var(--fg); padding-top: var(--space-md); border-bottom-color: var(--line-strong); }

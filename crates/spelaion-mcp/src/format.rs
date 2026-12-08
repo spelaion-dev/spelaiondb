@@ -29,6 +29,9 @@ pub fn connection_entry(c: &ConnectionEntry, access: AgentAccess) -> String {
         .unwrap_or_default();
     let access = match access {
         AgentAccess::ReadWrite => "Read and write: execute_write is allowed.",
+        AgentAccess::WriteAfterApproval => {
+            "Writes need the user's approval, which is not available in this version: execute_write is refused."
+        }
         AgentAccess::ReadOnly(ReadOnlyBecause::AllAgents) => {
             "Read-only (the user made every agent read-only)."
         }
@@ -38,11 +41,9 @@ pub fn connection_entry(c: &ConnectionEntry, access: AgentAccess) -> String {
         AgentAccess::ReadOnly(ReadOnlyBecause::EngineWithoutWrites) => {
             "Read-only (writes from agents are not available for this engine yet)."
         }
-        AgentAccess::ReadOnly(
-            ReadOnlyBecause::Connection
-            | ReadOnlyBecause::WritesDenied
-            | ReadOnlyBecause::ConfirmUnsupported,
-        ) => "Read-only.",
+        AgentAccess::ReadOnly(ReadOnlyBecause::Connection | ReadOnlyBecause::WritesDenied) => {
+            "Read-only."
+        }
     };
     let mut out = format!(
         "- {} — {} ({}{env}). {access}\n",
@@ -604,7 +605,10 @@ mod tests {
             "schema_version = 1\nname = \"Events\"\nengine = \"clickhouse\"\nhost = \"db\"\n\n[mcp]\nexposed = true\nwrites = \"allow\"\n",
         );
         assert_eq!(
-            connection_entry(&events, spelaion_core::agent_access(&events.file, false)),
+            connection_entry(
+                &events,
+                spelaion_core::agent_access(&events.file, spelaion_core::AgentRules::NONE)
+            ),
             "- prod/orders — Events (clickhouse). Read-only (writes from agents are not available for this engine yet).\n"
         );
     }

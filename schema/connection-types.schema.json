@@ -82,6 +82,10 @@
           "description": "The first statement that is not a read switches an auto-commit tab to manual commit,\nuntil that transaction is committed or rolled back (ADR-031). On for Production.",
           "type": "boolean"
         },
+        "confirm_agent_writes": {
+          "description": "A person approves each agent's write in the app before it runs (ADR-071).",
+          "type": "boolean"
+        },
         "mask_columns": {
           "description": "Columns every connection of this type masks (ADR-051), as `[masking] always`\npatterns. They add up across layers, and no connection's `never` unmasks them.",
           "type": "array",
