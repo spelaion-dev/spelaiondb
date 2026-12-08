@@ -431,7 +431,8 @@
   blended over each surface a selected item sits on, and each one-color engine mark's
   `light` and `dark` color from `src/assets/engines/marks.json` at 3:1 on the surfaces marks
   are drawn on (ADR-099; the rule is in that folder's README). `EngineIcon` draws those marks as
-  a CSS mask (`.engine-mark`, a `span`) and the multicolored ones (`colored`) as `<img>`. An
+  a CSS mask (`.engine-mark`, a `span`); a multicolored file (`colored`, ADR-103) replaces the
+  mask by CSS in the themes it lists (`.engine-mark-file-light`/`-dark`). An
   engine in `without` (Oracle among them, ADR-105: its wordmark cannot be read at 18px) gets
   the database or folder `Icon`; `engine-marks.test.mjs` caps that list and fails on a file of
   `src/assets/engines/` that no engine shows.
