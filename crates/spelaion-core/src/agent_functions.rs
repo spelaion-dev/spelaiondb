@@ -19,7 +19,18 @@
 //! - a part is read as the engine reads it ([`NameRules`]): on PostgreSQL an unquoted part in
 //!   lower case and a quoted one as written; on MySQL and MariaDB a function's unquoted name in
 //!   lower case, a quoted one as written and never as a built-in (the server looks a quoted
-//!   `` `count` `` up as a stored function), and a database as written;
+//!   `` `count` `` up as a stored function), and a database as written; on SQL Server a
+//!   function's name without a schema in lower case when unquoted and never a built-in when
+//!   bracketed or quoted (`[len](…)` is not the built-in), and every part of a name with a schema
+//!   as written (`[dbo].[fn]` is `dbo.fn`; `dbo.FN` may be another function in a case-sensitive
+//!   database);
+//! - on SQL Server, a method of a value (`x.value(…)`, `g.STDistance(…)`, `FROM x.nodes(…)`) is
+//!   allowed when its name, as written, is one of the methods of the built-in `xml`,
+//!   `hierarchyid`, `geography` and `geometry` types; a static method (`geography::Point(…)`)
+//!   only of those types; and `$PARTITION.pf(…)`, which only reads a partition function's
+//!   boundaries;
+//! - a call chained after a value (`x.f(1).g()`) is a method of that value: the first is read
+//!   with the name before it (`dbo.f(1).x` is `dbo.f`), the next ones as methods only;
 //! - a relation is a call only when it has arguments (`FROM generate_series(1, 3)`);
 //! - the parser's own nodes for built-in syntax (`CAST`, `EXTRACT`, `CASE`…) are not calls.
 //!
@@ -33,8 +44,8 @@ use std::sync::LazyLock;
 
 use spelaion_config::FunctionEntry;
 use sqlparser::ast::{
-    Expr, Ident, ObjectName, ObjectNamePart, PipeOperator, Query, Statement, TableFactor, Visit,
-    Visitor,
+    AccessExpr, CastKind, Expr, Function, Ident, ObjectName, ObjectNamePart, PipeOperator, Query,
+    Statement, TableFactor, Value, Visit, Visitor,
 };
 
 use crate::ReadError;
@@ -49,6 +60,10 @@ pub(crate) struct EngineFunctions {
     /// The built-ins, in lower case.
     pub(crate) names: HashSet<&'static str>,
     pub(crate) rules: NameRules,
+    /// The methods of the engine's built-in types, as written (SQL Server's are case
+    /// sensitive): a call with more than one part whose last part is one of these, unquoted, is
+    /// a method of a value.
+    pub(crate) methods: &'static [&'static str],
 }
 
 /// How an engine reads the parts of a call's name (ADR-072, point 6).
@@ -63,6 +78,12 @@ pub(crate) enum NameRules {
     /// written, quoted or not: whether `Reporting` is `reporting` depends on the server's
     /// `lower_case_table_names`.
     Mysql,
+    /// SQL Server: a function's name without a schema in lower case when unquoted (built-in names
+    /// are not case sensitive), and never a built-in when bracketed or quoted (the server reads
+    /// `[len](…)` as no function at all). A name with a schema as written, every part, quoted or
+    /// not: a user's scalar function is always called with its schema, and whether `dbo.FN` is
+    /// `dbo.fn` depends on the database's collation.
+    Sqlserver,
 }
 
 /// PostgreSQL's built-ins that only compute, generated from `pg_catalog` and reviewed
@@ -148,6 +169,125 @@ const MYSQL_LIST: &str = include_str!("agent_functions/mysql.txt");
 /// (`PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY …)`).
 const MYSQL_SYNTAX: &[&str] = &["percentile_cont", "percentile_disc"];
 
+/// SQL Server's built-ins that only compute, from the T-SQL reference's index of functions and
+/// reviewed by name (ADR-072, point 9): SQL Server lists no catalog of its built-in functions.
+/// The catalog test (`tests/agents_engines.rs`) calls every name and fails when the server does
+/// not know it.
+const SQLSERVER_LIST: &str = include_str!("agent_functions/sqlserver.txt");
+
+/// SQL Server's built-in syntax that the SQL parser reads as a call: `CURRENT_TIMESTAMP`,
+/// `COALESCE`, `NULLIF`, `GROUP BY ROLLUP(…)` and `CUBE(…)`, the full-text predicates
+/// `CONTAINS(…)` and `FREETEXT(…)`, and the table hints `WITH (INDEX(…), FORCESEEK(…))`. A
+/// one-part call is never a user's scalar function on SQL Server, which needs its schema.
+const SQLSERVER_SYNTAX: &[&str] = &[
+    "coalesce",
+    "contains",
+    "cube",
+    "current_timestamp",
+    "forceseek",
+    "freetext",
+    "index",
+    "nullif",
+    "rollup",
+];
+
+/// The methods of SQL Server's built-in types agents may call on a value, as written: `xml`'s
+/// that read (`modify` only stands in an `UPDATE … SET`, which the parser does not read),
+/// `hierarchyid`'s, and `geography`'s and `geometry`'s. Those types are the server's own: no one
+/// adds a method to them. The catalog test calls each on a value of its types.
+#[doc(hidden)]
+pub const SQLSERVER_XML_METHODS: &[&str] = &["exist", "nodes", "query", "value"];
+
+#[doc(hidden)]
+pub const SQLSERVER_HIERARCHYID_METHODS: &[&str] = &[
+    "GetAncestor",
+    "GetDescendant",
+    "GetLevel",
+    "GetReparentedValue",
+    "IsDescendantOf",
+    "ToString",
+];
+
+/// `geography`'s and `geometry`'s methods; each is a method of at least one of the two.
+#[doc(hidden)]
+pub const SQLSERVER_SPATIAL_METHODS: &[&str] = &[
+    "AsBinaryZM",
+    "AsGml",
+    "AsTextZM",
+    "BufferWithCurves",
+    "BufferWithTolerance",
+    "CurveToLineWithTolerance",
+    "EnvelopeAngle",
+    "EnvelopeCenter",
+    "Filter",
+    "InstanceOf",
+    "IsValidDetailed",
+    "MakeValid",
+    "MinDbCompatibilityLevel",
+    "NumRings",
+    "Reduce",
+    "ReorientObject",
+    "RingN",
+    "STArea",
+    "STAsBinary",
+    "STAsText",
+    "STBoundary",
+    "STBuffer",
+    "STCentroid",
+    "STContains",
+    "STConvexHull",
+    "STCrosses",
+    "STCurveN",
+    "STCurveToLine",
+    "STDifference",
+    "STDimension",
+    "STDisjoint",
+    "STDistance",
+    "STEndPoint",
+    "STEnvelope",
+    "STEquals",
+    "STExteriorRing",
+    "STGeometryN",
+    "STGeometryType",
+    "STInteriorRingN",
+    "STIntersection",
+    "STIntersects",
+    "STIsClosed",
+    "STIsEmpty",
+    "STIsRing",
+    "STIsSimple",
+    "STIsValid",
+    "STLength",
+    "STNumCurves",
+    "STNumGeometries",
+    "STNumInteriorRing",
+    "STNumPoints",
+    "STOverlaps",
+    "STPointN",
+    "STPointOnSurface",
+    "STRelate",
+    "STStartPoint",
+    "STSymDifference",
+    "STTouches",
+    "STUnion",
+    "STWithin",
+    "ShortestLineTo",
+    "ToString",
+];
+
+/// The built-in types whose static methods agents may call (`geography::Point(…)`): the
+/// server's own, so no one adds a method to them.
+const SQLSERVER_STATIC_TYPES: &[&str] = &["geography", "geometry", "hierarchyid"];
+
+static SQLSERVER_METHODS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    SQLSERVER_XML_METHODS
+        .iter()
+        .chain(SQLSERVER_HIERARCHYID_METHODS)
+        .chain(SQLSERVER_SPATIAL_METHODS)
+        .copied()
+        .collect()
+});
+
 /// The lines of a list file: one name per line, maybe followed by the one server that has it;
 /// `#` starts a comment line.
 fn list_lines(file: &'static str) -> impl Iterator<Item = (&'static str, Option<&'static str>)> {
@@ -174,6 +314,7 @@ pub fn generated_agent_functions(engine: &str) -> Vec<&'static str> {
     match engine {
         "postgres" => list_names(POSTGRES_LIST).collect(),
         "mysql" => list_names(MYSQL_LIST).collect(),
+        "sqlserver" => list_names(SQLSERVER_LIST).collect(),
         _ => Vec::new(),
     }
 }
@@ -194,6 +335,7 @@ static POSTGRES: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
         .chain(POSTGRES_SYNTAX.iter().copied())
         .collect(),
     rules: NameRules::Postgres,
+    methods: &[],
 });
 
 /// A built-in cannot be written with a schema on MySQL: `mysql.lower(…)` is a stored function of
@@ -204,6 +346,17 @@ static MYSQL: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
         .chain(MYSQL_SYNTAX.iter().copied())
         .collect(),
     rules: NameRules::Mysql,
+    methods: &[],
+});
+
+/// A built-in cannot be written with a schema on SQL Server: `sys.len(…)` is no function.
+static SQLSERVER: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
+    system_schemas: &[],
+    names: list_names(SQLSERVER_LIST)
+        .chain(SQLSERVER_SYNTAX.iter().copied())
+        .collect(),
+    rules: NameRules::Sqlserver,
+    methods: SQLSERVER_METHODS.as_slice(),
 });
 
 /// The engine's list, or `None` where the engine has none yet and keeps today's check.
@@ -217,6 +370,8 @@ fn engine_functions(engine: &str) -> Option<&'static EngineFunctions> {
         "postgres" => Some(&POSTGRES),
         // MariaDB's dialect is MySQL's: its sessions classify as `mysql`.
         "mysql" | "mariadb" => Some(&MYSQL),
+        // Babelfish gets no agents (ADR-020): only SQL Server's own sessions classify here.
+        "sqlserver" => Some(&SQLSERVER),
         _ => None,
     }
 }
@@ -292,6 +447,7 @@ pub(crate) fn check_agent_calls(
             list,
             entries: &functions.entries,
             seen: Seen::default(),
+            chained: HashSet::new(),
         };
         if let ControlFlow::Break(refusal) = statement.visit(&mut calls) {
             return Err(refusal);
@@ -308,6 +464,9 @@ struct Calls<'a> {
     list: &'static EngineFunctions,
     entries: &'a [FunctionEntry],
     seen: Seen,
+    /// The calls of a chain (`x.f(1).g()`), already checked with what stands before them when
+    /// the walk met the chain: the walk only counts them when it reaches them.
+    chained: HashSet<*const Function>,
 }
 
 /// What the walk checked, to compare with the parser's tree ([`unvisited_calls`]).
@@ -321,15 +480,21 @@ struct Seen {
 
 impl Calls<'_> {
     fn call(&mut self, name: &ObjectName) -> ControlFlow<AgentFunctionRefusal> {
+        // A method of a value (`x.value(…)`, `t.c.STAsText()`), by its own name as written.
+        if name.0.len() > 1 && self.is_method(name.0.last()) {
+            return ControlFlow::Continue(());
+        }
         let mut parts = Vec::with_capacity(name.0.len());
         let last = name.0.len().saturating_sub(1);
+        let qualified = name.0.len() > 1;
         // Whether the function's own name (the last part) may be a built-in, as the engine
         // reads it.
         let mut built_in = true;
         for (i, part) in name.0.iter().enumerate() {
             match part {
                 ObjectNamePart::Identifier(ident) => {
-                    let (text, may_be_built_in) = read_part(self.list.rules, ident, i == last);
+                    let (text, may_be_built_in) =
+                        read_part(self.list.rules, ident, i == last, qualified);
                     if i == last {
                         built_in = may_be_built_in;
                     }
@@ -357,11 +522,62 @@ impl Calls<'_> {
             ControlFlow::Break(AgentFunctionRefusal::NotListed(name.to_string()))
         }
     }
+
+    /// Whether `part` is, unquoted and as written, a method of the engine's built-in types.
+    fn is_method(&self, part: Option<&ObjectNamePart>) -> bool {
+        matches!(
+            part,
+            Some(ObjectNamePart::Identifier(ident))
+                if ident.quote_style.is_none() && self.list.methods.contains(&ident.value.as_str())
+        )
+    }
+
+    /// A chain of accesses after `root` (`x.f(1).g()`, `dbo.f(1).x`, `$PARTITION.pf(a)`): each
+    /// call in it is checked here, and only counted when the walk reaches it. The first call
+    /// after a name is read with that name before it (`dbo.f` is a function of `dbo`); every
+    /// other call is a method of the value before it.
+    fn chain(&mut self, root: &Expr, chain: &[AccessExpr]) -> ControlFlow<AgentFunctionRefusal> {
+        for (i, access) in chain.iter().enumerate() {
+            let AccessExpr::Dot(Expr::Function(function)) = access else {
+                continue;
+            };
+            self.chained.insert(function as *const Function);
+            if i == 0 {
+                let before: Option<Vec<Ident>> = match root {
+                    Expr::Identifier(ident) => Some(vec![ident.clone()]),
+                    Expr::CompoundIdentifier(idents) => Some(idents.clone()),
+                    _ => None,
+                };
+                if let Some(before) = before {
+                    let mut name: Vec<ObjectNamePart> =
+                        before.into_iter().map(ObjectNamePart::Identifier).collect();
+                    name.extend(function.name.0.iter().cloned());
+                    self.call(&ObjectName(name))?;
+                    continue;
+                }
+                // `$PARTITION.pf(a)`: the partition a value falls in, from the boundaries of the
+                // partition function `pf`, which runs no code.
+                if self.list.rules == NameRules::Sqlserver
+                    && matches!(root, Expr::Value(value)
+                        if matches!(&value.value, Value::Placeholder(p) if p.eq_ignore_ascii_case("$partition")))
+                {
+                    continue;
+                }
+            }
+            if !(function.name.0.len() == 1 && self.is_method(function.name.0.last())) {
+                return ControlFlow::Break(AgentFunctionRefusal::Unreadable(format!(
+                    "{}() is called as a method of a value, and it is not a method agents may call",
+                    function.name
+                )));
+            }
+        }
+        ControlFlow::Continue(())
+    }
 }
 
 /// A part of a name as the engine reads it ([`NameRules`]), and, for the function's own name
 /// (`last`), whether it may be a built-in.
-fn read_part(rules: NameRules, ident: &Ident, last: bool) -> (String, bool) {
+fn read_part(rules: NameRules, ident: &Ident, last: bool, qualified: bool) -> (String, bool) {
     let quoted = ident.quote_style.is_some();
     match rules {
         // Unquoted in lower case (ASCII, as PostgreSQL folds it), quoted as written.
@@ -370,6 +586,9 @@ fn read_part(rules: NameRules, ident: &Ident, last: bool) -> (String, bool) {
         NameRules::Mysql if !last => (ident.value.clone(), true),
         NameRules::Mysql if quoted => (ident.value.clone(), false),
         NameRules::Mysql => (ident.value.to_ascii_lowercase(), true),
+        NameRules::Sqlserver if qualified => (ident.value.clone(), false),
+        NameRules::Sqlserver if quoted => (ident.value.clone(), false),
+        NameRules::Sqlserver => (ident.value.to_ascii_lowercase(), true),
     }
 }
 
@@ -383,7 +602,30 @@ impl Visitor for Calls<'_> {
         match expr {
             Expr::Function(function) => {
                 self.seen.functions += 1;
+                if self.chained.contains(&(function as *const Function)) {
+                    return ControlFlow::Continue(());
+                }
                 self.call(&function.name)
+            }
+            Expr::CompoundFieldAccess { root, access_chain } => self.chain(root, access_chain),
+            // On SQL Server `::` is no cast: it calls a type's static method
+            // (`geography::Point(…)`), which the parser holds as a cast to a type.
+            Expr::Cast {
+                kind: CastKind::DoubleColon,
+                expr,
+                data_type,
+                ..
+            } if self.list.rules == NameRules::Sqlserver => {
+                let built_in = matches!(&**expr, Expr::Identifier(ident)
+                    if ident.quote_style.is_none()
+                        && SQLSERVER_STATIC_TYPES.contains(&ident.value.to_ascii_lowercase().as_str()));
+                if built_in {
+                    ControlFlow::Continue(())
+                } else {
+                    ControlFlow::Break(AgentFunctionRefusal::Unreadable(format!(
+                        "{expr}::{data_type} calls a static method of a type other than geography, geometry and hierarchyid, which agents may not call"
+                    )))
+                }
             }
             _ => ControlFlow::Continue(()),
         }
@@ -514,6 +756,7 @@ pub(crate) mod tests {
     static TEST_LIST: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
         system_schemas: &["pg_catalog"],
         rules: NameRules::Postgres,
+        methods: &[],
         names: [
             "lower",
             "upper",
@@ -789,7 +1032,7 @@ pub(crate) mod tests {
     fn an_engine_without_a_list_keeps_todays_check() {
         // No list: any function passes, the refused names still do not.
         let none = AgentFunctions::default();
-        for engine in ["sqlite", "sqlserver", "duckdb"] {
+        for engine in ["sqlite", "duckdb"] {
             assert!(
                 classify_agent_read(engine, "select my_func(1)", &none).is_ok(),
                 "{engine}"
@@ -797,7 +1040,7 @@ pub(crate) mod tests {
         }
         assert!(classify_agent_read("sqlite", "select load_extension('x')", &none).is_err());
         let _list = WithTestList::on();
-        assert!(classify_agent_read("sqlserver", "select my_func(1)", &none).is_ok());
+        assert!(classify_agent_read("duckdb", "select my_func(1)", &none).is_ok());
         assert!(classify_agent_read("sqlite", "select my_func(1)", &none).is_ok());
     }
 
@@ -810,7 +1053,7 @@ pub(crate) mod tests {
     fn postgres_has_its_list_and_ordinary_queries_pass() {
         let none = AgentFunctions::default();
         assert!(generated_agent_functions("postgres").len() > 1000);
-        assert!(generated_agent_functions("sqlserver").is_empty());
+        assert!(generated_agent_functions("sqlite").is_empty());
         for sql in [
             "select lower(name), upper(name), length(name), count(*) from t group by 1, 2, 3",
             "select date_trunc('day', created_at), sum(total), avg(total) from orders group by 1",
@@ -1101,6 +1344,323 @@ pub(crate) mod tests {
             assert!(
                 matches!(words.as_slice(), [_] | [_, "mysql" | "mariadb"]),
                 "{line}"
+            );
+        }
+    }
+
+    /// SQL Server's list, as agents get it.
+    fn sqlserver(sql: &str, functions: &AgentFunctions) -> Result<ReadKind, ReadError> {
+        classify_agent_read("sqlserver", sql, functions)
+    }
+
+    fn sqlserver_write(sql: &str, functions: &AgentFunctions) -> Result<(), crate::WriteError> {
+        crate::check_agent_write(&spelaion_dialect::SqlServerDialect, sql, functions)
+    }
+
+    #[track_caller]
+    fn sqlserver_not_listed(sql: &str, functions: &AgentFunctions, name: &str) {
+        match sqlserver(sql, functions) {
+            Err(ReadError::FunctionNotListed(reason)) => {
+                assert!(reason.starts_with(&format!("{name}()")), "{sql}: {reason}")
+            }
+            other => panic!("{sql}: {other:?}"),
+        }
+    }
+
+    #[track_caller]
+    fn sqlserver_unreadable(sql: &str, functions: &AgentFunctions, says: &str) {
+        match sqlserver(sql, functions) {
+            Err(ReadError::Rejected(reason)) => assert!(reason.contains(says), "{sql}: {reason}"),
+            other => panic!("{sql}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sqlserver_has_its_list_and_ordinary_queries_pass() {
+        let none = AgentFunctions::default();
+        assert!(generated_agent_functions("sqlserver").len() > 200);
+        for sql in [
+            "select len(name), upper(name), LOWER(name), Left(name, 2), count(*) from t group by len(name), upper(name), lower(name), left(name, 2)",
+            "select top 5 dateadd(day, 1, d), datediff(day, a, b), datepart(year, d), eomonth(d), format(d, 'yyyy-MM') from t",
+            "select getdate(), sysdatetime(), current_timestamp, current_user, session_user, @@version, @@rowcount",
+            "select coalesce(a, b), nullif(a, 0), isnull(a, 1), iif(a > 0, 1, 0), choose(1, 'a', 'b'), greatest(a, b) from t",
+            "select cast(a as int), convert(varchar(10), d, 120), try_convert(int, a), try_cast(a as int) from t",
+            "select substring(a, 1, 2), trim(a), ltrim(a), rtrim(a), replace(a, 'x', 'y'), concat_ws(',', a, b), string_agg(a, ',') within group (order by a) from t",
+            "select row_number() over (order by a), rank() over (order by a), lag(a) over (order by a), percentile_cont(0.5) within group (order by a) over () from t",
+            "select json_value(doc, '$.a'), json_query(doc, '$.a'), isjson(doc), json_object('a': 1), json_array(1, 2) from t",
+            "select * from openjson('[1, 2]') with (x int '$')",
+            "select * from t cross apply openjson(t.doc)",
+            "select value from string_split('a,b', ',')",
+            "select * from t cross apply string_split(t.a, ',') s",
+            "select value from generate_series(1, 10)",
+            "select object_id('t'), object_name(1), db_name(), schema_name(), objectproperty(1, 'IsTable'), object_definition(object_id('v'))",
+            "select newid(), rand(), checksum(a), binary_checksum(*), hashbytes('SHA2_256', a), crypt_gen_random(8) from t",
+            "select a from t group by rollup(a)",
+            "select a from t group by cube(a, b)",
+            "select * from t where contains(c, 'x') or freetext(c, 'y')",
+            "select * from containstable(t, c, 'x')",
+            "select * from t with (index(ix_a))",
+            "select * from t pivot (sum(a) for b in ([x], [y])) p",
+            // Methods of the built-in types, on a column, a variable and a table's column.
+            "select x.value('(/a)[1]', 'int'), x.query('/a'), x.exist('/a') from t",
+            "select @x.value('.', 'int')",
+            "select t.x.value('.', 'int') from t",
+            "select n.c.value('.', 'int') from t cross apply t.x.nodes('/a') as n(c)",
+            "select g.STAsText(), g.STDistance(h), g.STIntersects(h), g.MakeValid() from t",
+            "select h.GetLevel(), h.GetAncestor(1).ToString(), h.IsDescendantOf(hierarchyid::GetRoot()) from t",
+            "select geography::Point(1, 2, 4326), geometry::STGeomFromText('POINT(1 1)', 0), hierarchyid::Parse('/1/')",
+            "select $partition.pf(a) from t",
+            "explain select lower(a) from t",
+        ] {
+            if let Err(e) = sqlserver(sql, &none) {
+                panic!("{sql}: {e}");
+            }
+        }
+        // Writes: a DEFAULT, a view, MERGE.
+        for sql in [
+            "insert into t (id, a, b) values (1, newid(), getdate())",
+            "update t set a = upper(a), d = dateadd(day, 1, d) where id = 1",
+            "create view v as select lower(a) as a, count(*) as n from t group by lower(a)",
+            "merge into t using s on t.id = s.id when matched then update set a = upper(s.a) when not matched then insert (a) values (lower(s.a));",
+            "delete from t where d < dateadd(day, -30, getdate())",
+        ] {
+            if let Err(e) = sqlserver_write(sql, &none) {
+                panic!("{sql}: {e}");
+            }
+        }
+    }
+
+    #[test]
+    fn sqlserver_refuses_what_is_not_a_built_in_that_only_computes() {
+        let none = AgentFunctions::default();
+        for (sql, name) in [
+            // A user's scalar function, CLR or not, is always written with its schema.
+            ("select dbo.order_total(1)", "dbo.order_total"),
+            ("select [dbo].[order_total](1)", "[dbo].[order_total]"),
+            (
+                "select spelaion.dbo.order_total(1)",
+                "spelaion.dbo.order_total",
+            ),
+            // A user's table-valued function, with its schema or without one.
+            ("select * from dbo.orders_of(1)", "dbo.orders_of"),
+            ("select * from orders_of(1)", "orders_of"),
+            (
+                "select * from t cross apply dbo.orders_of(t.id) o",
+                "dbo.orders_of",
+            ),
+            // The sys schema's functions are written with it: only an entry allows them.
+            (
+                "select * from sys.dm_exec_sql_text(0x01)",
+                "sys.dm_exec_sql_text",
+            ),
+            (
+                "select * from sys.fn_get_audit_file('x', null, null)",
+                "sys.fn_get_audit_file",
+            ),
+            (
+                "select * from sys.fn_helpcollations()",
+                "sys.fn_helpcollations",
+            ),
+            // A built-in's name with a schema is not the built-in.
+            ("select dbo.len('a')", "dbo.len"),
+            ("select sys.len('a')", "sys.len"),
+            // Left off by review.
+            ("select pwdcompare('x', 0x01)", "pwdcompare"),
+            (
+                "select loginproperty('sa', 'PasswordHash')",
+                "loginproperty",
+            ),
+            ("select decryptbykey(a) from t", "decryptbykey"),
+            ("select certprivatekey(1, 'x')", "certprivatekey"),
+            (
+                "select applock_test('public', 'x', 'Exclusive', 'Transaction')",
+                "applock_test",
+            ),
+            ("select cursor_status('global', 'c')", "cursor_status"),
+            ("select eventdata()", "eventdata"),
+            ("select {fn ucase('a')}", "ucase"),
+            // In a nested place.
+            ("select a from t where a in (select dbo.f(1))", "dbo.f"),
+            (
+                "with x as (select dbo.f(a) v from t) select * from x",
+                "dbo.f",
+            ),
+            ("select (dbo.f(1)).x", "dbo.f"),
+        ] {
+            sqlserver_not_listed(sql, &none, name);
+        }
+        // The rowset functions and four-part names stay refused for everyone, entries or not.
+        let wide = entries(&[
+            "openrowset",
+            "openquery",
+            "opendatasource",
+            "srv.*",
+            "dbo.*",
+        ]);
+        for sql in [
+            "select * from openrowset('SQLNCLI', 'server=x', 'select 1')",
+            "select * from openquery(other, 'select 1')",
+            "select * from srv.spelaion.dbo.t",
+        ] {
+            assert!(
+                matches!(sqlserver(sql, &wide), Err(ReadError::Rejected(r)) if r.contains("reaches outside") || r.contains("another server")),
+                "{sql}"
+            );
+        }
+        for sql in [
+            "insert into t select * from openquery(other, 'select 1')",
+            "insert into t select * from srv.spelaion.dbo.t",
+        ] {
+            assert!(
+                matches!(
+                    sqlserver_write(sql, &wide),
+                    Err(crate::WriteError::Rejected(_))
+                ),
+                "{sql}"
+            );
+        }
+        // And as writes, a user's function is refused too.
+        for sql in [
+            "insert into t (a) values (dbo.f(1))",
+            "update t set a = dbo.f(a) where id = 1",
+            "insert into t (a) select a from dbo.orders_of(1)",
+        ] {
+            assert!(
+                matches!(
+                    sqlserver_write(sql, &none),
+                    Err(crate::WriteError::FunctionNotListed(_))
+                ),
+                "{sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn sqlserver_reads_names_as_the_server_does() {
+        let none = AgentFunctions::default();
+        // A bracketed or quoted name without a schema is not the built-in (`[len](…)` is no
+        // function on SQL Server).
+        sqlserver_not_listed("select [len]('a')", &none, "[len]");
+        sqlserver_not_listed("select \"len\"('a')", &none, "\"len\"");
+        // An entry allows a user's function by its schema and name; bracket names are names
+        // with a schema, compared as written.
+        let entry = entries(&["dbo.order_total", "\"Reports\".\"Total\"", "orders_of"]);
+        for sql in [
+            "select dbo.order_total(1)",
+            "select [dbo].[order_total](1)",
+            "select \"dbo\".\"order_total\"(1)",
+            "select [Reports].[Total](1), Reports.Total(1)",
+            "select * from orders_of(1)",
+            "select dbo.order_total(1).ToString()",
+        ] {
+            if let Err(e) = sqlserver(sql, &entry) {
+                panic!("{sql}: {e}");
+            }
+        }
+        for (sql, name) in [
+            ("select DBO.order_total(1)", "DBO.order_total"),
+            ("select dbo.Order_Total(1)", "dbo.Order_Total"),
+            ("select [DBO].[ORDER_TOTAL](1)", "[DBO].[ORDER_TOTAL]"),
+            ("select reports.total(1)", "reports.total"),
+            ("select order_total(1)", "order_total"),
+            ("select other.order_total(1)", "other.order_total"),
+            (
+                "select spelaion.dbo.order_total(1)",
+                "spelaion.dbo.order_total",
+            ),
+            ("select * from dbo.orders_of(1)", "dbo.orders_of"),
+        ] {
+            sqlserver_not_listed(sql, &entry, name);
+        }
+        // `dbo.*` allows the schema's functions, not another schema's.
+        assert!(sqlserver("select dbo.anything(1)", &entries(&["dbo.*"])).is_ok());
+        sqlserver_not_listed(
+            "select sales.anything(1)",
+            &entries(&["dbo.*"]),
+            "sales.anything",
+        );
+        // A connection's entry never allows a refused name.
+        assert!(matches!(
+            sqlserver("select * from openquery(other, 'select 1')", &entries(&["openquery"])),
+            Err(ReadError::Rejected(r)) if r.contains("reaches outside")
+        ));
+        // The person's own reads keep today's check.
+        assert!(classify_read_only("sqlserver", "select dbo.order_total(1), x.evil()").is_ok());
+    }
+
+    #[test]
+    fn sqlserver_methods_and_chains_do_not_hide_a_call() {
+        let none = AgentFunctions::default();
+        // A method's name is compared as written: SQL Server's are case sensitive.
+        sqlserver_not_listed("select x.VALUE('.', 'int') from t", &none, "x.VALUE");
+        sqlserver_not_listed("select x.[value]('.', 'int') from t", &none, "x.[value]");
+        sqlserver_not_listed("select g.stastext() from t", &none, "g.stastext");
+        // A name that is no method of a built-in type, after a value, is a user's function.
+        sqlserver_not_listed("select x.evil(1) from t", &none, "x.evil");
+        sqlserver_not_listed("select t.x.evil(1) from t", &none, "t.x.evil");
+        sqlserver_not_listed(
+            "select * from t cross apply t.x.evil(1) e",
+            &none,
+            "t.x.evil",
+        );
+        // A call chained after a call is checked with the name before it: `dbo.len(1).x` is the
+        // user's `dbo.len`, not the built-in `len`.
+        sqlserver_not_listed("select dbo.len(1).ToString()", &none, "dbo.len");
+        sqlserver_not_listed("select dbo.f(1).value('.', 'int')", &none, "dbo.f");
+        sqlserver_not_listed("select x.f(1).g(2) from t", &none, "x.f");
+        // A call chained after a method is only a method of its value.
+        sqlserver_unreadable(
+            "select h.GetAncestor(1).evil() from t",
+            &none,
+            "called as a method of a value",
+        );
+        sqlserver_unreadable(
+            "select h.GetAncestor(1).len('a') from t",
+            &none,
+            "called as a method of a value",
+        );
+        // A static method only of the server's own types.
+        sqlserver_unreadable(
+            "select dbo.MyType::Create(1)",
+            &none,
+            "static method of a type other than",
+        );
+        sqlserver_unreadable(
+            "select [geography]::Point(1, 2, 4326)",
+            &none,
+            "static method of a type other than",
+        );
+        sqlserver_unreadable("select x::Evil(1) from t", &none, "static method");
+        // Nor in a write.
+        assert!(matches!(
+            sqlserver_write("update t set a = dbo.MyType::Create(1)", &none),
+            Err(crate::WriteError::Rejected(_))
+        ));
+        // `NEXT VALUE FOR` does not parse: refused, as anything the barrier cannot read.
+        assert!(sqlserver("select next value for dbo.s", &none).is_err());
+    }
+
+    #[test]
+    fn no_sqlserver_listed_name_is_refused_today() {
+        let names = generated_agent_functions("sqlserver")
+            .into_iter()
+            .chain(SQLSERVER_SYNTAX.iter().copied());
+        for name in names {
+            assert_eq!(name.to_ascii_lowercase(), name);
+            let sql = format!("select {name}(1)");
+            let statement =
+                sqlparser::parser::Parser::parse_sql(&sqlparser::dialect::MsSqlDialect {}, &sql)
+                    .unwrap_or_else(|e| panic!("{sql}: {e}"));
+            assert_eq!(
+                crate::classify::reaches_outside("sqlserver", &statement),
+                None,
+                "{name}"
+            );
+        }
+        for method in SQLSERVER_METHODS.iter() {
+            assert!(
+                !["openrowset", "openquery", "opendatasource"]
+                    .contains(&method.to_ascii_lowercase().as_str())
             );
         }
     }

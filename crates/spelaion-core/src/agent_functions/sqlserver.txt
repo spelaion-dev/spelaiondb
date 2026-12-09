@@ -1,0 +1,276 @@
+# SQL Server's built-in functions that only compute (ADR-072, point 2), the names agents may
+# call without a schema. SQL Server lists no catalog of its built-in functions (sys.system_objects
+# holds only the sys schema's own, such as sys.fn_* and sys.dm_*), so this list starts from the
+# T-SQL reference's index of functions, by category, and is reviewed by name. The catalog test
+# (tests/agents_engines.rs) calls every name on the test server and fails when the server does
+# not know it.
+#
+# Left off, whatever their use: the rowset functions (OPENROWSET, OPENQUERY, OPENDATASOURCE,
+# refused for everyone; OPENXML, which needs a document only a procedure prepares); the keys,
+# certificates and passwords (ENCRYPTBY*, DECRYPTBY*, SIGNBY*, VERIFYSIGNEDBY*, CERTENCODED,
+# CERTPRIVATEKEY, PWDCOMPARE, PWDENCRYPT, LOGINPROPERTY, which return a login's password hash);
+# application locks (APPLOCK_MODE, APPLOCK_TEST); FILESTREAM's transaction context; triggers'
+# own (COLUMNS_UPDATED, EVENTDATA, TRIGGER_NESTLEVEL, UPDATE); cursors (CURSOR_STATUS);
+# IDENTITY, which only makes a column in SELECT … INTO; the deprecated text pointers (TEXTPTR,
+# TEXTVALID); and the sys schema's functions, which are written with their schema and so allowed
+# only by a connection's entry. The ODBC escapes ({fn ucase(…)}) are not on it either.
+#
+# One name per line, in lower case (T-SQL's built-in names are not case sensitive).
+
+# Aggregates.
+approx_count_distinct
+avg
+checksum_agg
+count
+count_big
+grouping
+grouping_id
+max
+min
+stdev
+stdevp
+string_agg
+sum
+var
+varp
+
+# Analytic and ranking (window) functions.
+approx_percentile_cont
+approx_percentile_disc
+cume_dist
+dense_rank
+first_value
+lag
+last_value
+lead
+ntile
+percent_rank
+percentile_cont
+percentile_disc
+rank
+row_number
+
+# Bit manipulation.
+bit_count
+get_bit
+left_shift
+right_shift
+set_bit
+
+# Collation.
+collationproperty
+tertiary_weights
+
+# Conversion (CAST, CONVERT, TRY_CAST, TRY_CONVERT, PARSE and TRY_PARSE are the parser's own
+# syntax).
+
+# Cryptographic: hashes and random bytes only.
+crypt_gen_random
+hashbytes
+
+# Data types.
+datalength
+ident_current
+ident_incr
+ident_seed
+sql_variant_property
+
+# Date and time.
+current_timezone
+current_timezone_id
+date_bucket
+dateadd
+datediff
+datediff_big
+datefromparts
+datename
+datepart
+datetime2fromparts
+datetimefromparts
+datetimeoffsetfromparts
+datetrunc
+day
+eomonth
+getdate
+getutcdate
+isdate
+month
+smalldatetimefromparts
+switchoffset
+sysdatetime
+sysdatetimeoffset
+sysutcdatetime
+timefromparts
+todatetimeoffset
+year
+
+# Graph.
+edge_id_from_parts
+graph_id_from_edge_id
+graph_id_from_node_id
+node_id_from_parts
+object_id_from_edge_id
+object_id_from_node_id
+
+# JSON (OPENJSON is the parser's own syntax).
+isjson
+json_array
+json_modify
+json_object
+json_path_exists
+json_query
+json_value
+
+# Logical.
+choose
+greatest
+iif
+least
+
+# Mathematical.
+abs
+acos
+asin
+atan
+atn2
+ceiling
+cos
+cot
+degrees
+exp
+floor
+log
+log10
+pi
+power
+radians
+rand
+round
+sign
+sin
+sqrt
+square
+tan
+
+# Metadata.
+app_name
+assemblyproperty
+col_length
+col_name
+columnproperty
+databasepropertyex
+db_id
+db_name
+file_id
+file_idex
+file_name
+filegroup_id
+filegroup_name
+filegroupproperty
+fileproperty
+fulltextcatalogproperty
+fulltextserviceproperty
+index_col
+indexkey_property
+indexproperty
+object_definition
+object_id
+object_name
+object_schema_name
+objectproperty
+objectpropertyex
+original_db_name
+parsename
+schema_id
+schema_name
+scope_identity
+serverproperty
+stats_date
+type_id
+type_name
+typeproperty
+
+# Security: who the session is and what it may do.
+database_principal_id
+has_dbaccess
+has_perms_by_name
+is_member
+is_rolemember
+is_srvrolemember
+original_login
+permissions
+sessionproperty
+suser_id
+suser_name
+suser_sid
+suser_sname
+user_id
+user_name
+
+# String.
+ascii
+char
+charindex
+concat
+concat_ws
+difference
+format
+left
+len
+lower
+ltrim
+nchar
+patindex
+quotename
+replace
+replicate
+reverse
+right
+rtrim
+soundex
+space
+str
+string_escape
+stuff
+substring
+translate
+unicode
+upper
+
+# System.
+binary_checksum
+checksum
+compress
+connectionproperty
+context_info
+current_request_id
+current_transaction_id
+decompress
+error_line
+error_message
+error_number
+error_procedure
+error_severity
+error_state
+formatmessage
+getansinull
+host_id
+host_name
+isnull
+isnumeric
+min_active_rowversion
+newid
+newsequentialid
+rowcount_big
+session_context
+xact_state
+
+# Table-valued: a relation with arguments in FROM or APPLY. The built-in wins over a function of
+# the same name in the user's default schema.
+containstable
+freetexttable
+generate_series
+semantickeyphrasetable
+semanticsimilaritydetailstable
+semanticsimilaritytable
+string_split

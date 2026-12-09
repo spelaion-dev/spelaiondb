@@ -1,7 +1,7 @@
 //! Agents' reads and writes (ADR-020) on MySQL and MariaDB (`SPELAION_TEST_MYSQL`,
 //! `SPELAION_TEST_MARIADB`), SQL Server (`SPELAION_TEST_MSSQL`), PostgreSQL (`SPELAION_TEST_PG`)
-//! and DuckDB (always), and PostgreSQL's and MySQL's lists of the functions agents may call,
-//! checked against their servers (ADR-072). Each test
+//! and DuckDB (always), and PostgreSQL's, MySQL's and SQL Server's lists of the functions agents
+//! may call, checked against their servers (ADR-072). Each test
 //! tries to get around the barriers: what the parser lets through must still be stopped by the
 //! engine, and nothing may be left open after an error or a timeout. What a test creates on
 //! the shared servers is dropped even when one of its assertions fails (`support`).
@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 use spelaion_core::{
     AgentFunctions, CoreEvent, POSTGRES_REVIEWED_VOLATILE, ReadError, ReadKind, ReadLimits,
-    ResultStore, Session, WriteError, WriteLimits, generated_agent_functions,
-    generated_mysql_agent_functions,
+    ResultStore, SQLSERVER_HIERARCHYID_METHODS, SQLSERVER_SPATIAL_METHODS, SQLSERVER_XML_METHODS,
+    Session, WriteError, WriteLimits, generated_agent_functions, generated_mysql_agent_functions,
 };
 use spelaion_driver_api::{ConnectParams, Driver, Secret, TlsMode, Value};
 
@@ -1461,6 +1461,330 @@ async fn sqlserver_writes_commit_roll_back_and_time_out() {
             first(&session, &format!("select sum(n) from {t}")).await,
             "30"
         );
+    };
+    cleaning_up(body, |panicked| {
+        run_cleanup("sqlserver", &session, &drops, panicked)
+    })
+    .await;
+}
+
+/// The server's answer to `sql`, sent straight to the driver: `Ok` when it ran, or the error.
+async fn sqlserver_answer(session: &Session, sql: &str) -> Result<(), String> {
+    async {
+        let mut events = session
+            .connection()
+            .execute(sql, &spelaion_driver_api::ExecOptions::default())
+            .await?;
+        while let Some(event) = events.next().await {
+            event?;
+        }
+        Ok::<_, spelaion_driver_api::DriverError>(())
+    }
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Whether SQL Server knows the built-in `name`: called with no arguments, it runs or fails for
+/// another reason than "not a recognized built-in function name" (its number of arguments, a
+/// missing OVER or WITHIN GROUP, a keyword's own syntax); a table-valued one, called in FROM,
+/// fails for another reason than an unknown object.
+async fn sqlserver_has_function(session: &Session, name: &str) -> Result<(), Vec<String>> {
+    let scalar = format!("select {name}()");
+    let Err(answer) = sqlserver_answer(session, &scalar).await else {
+        return Ok(());
+    };
+    if !answer.contains("is not a recognized built-in function name") {
+        return Ok(());
+    }
+    let table = format!("select * from {name}()");
+    match sqlserver_answer(session, &table).await {
+        Ok(()) => Ok(()),
+        Err(e) if !(e.contains("Invalid object name") || e.contains("is not a recognized")) => {
+            Ok(())
+        }
+        Err(e) => Err(vec![format!("{scalar}: {answer}"), format!("{table}: {e}")]),
+    }
+}
+
+/// Whether a value made by `declare` has the method `method`: called with no arguments, in the
+/// select list or in FROM (`nodes`), it runs or fails for another reason than an unknown method.
+async fn sqlserver_has_method(
+    session: &Session,
+    declare: &str,
+    method: &str,
+) -> Result<(), String> {
+    let mut answers = Vec::new();
+    for sql in [
+        format!("{declare}; select @v.{method}()"),
+        format!("{declare}; select * from @v.{method}() as n(c)"),
+    ] {
+        match sqlserver_answer(session, &sql).await {
+            Ok(()) => return Ok(()),
+            Err(e)
+                if e.contains("Could not find method")
+                    || e.contains("is not a valid function, property, or field")
+                    // In FROM, a name that is no method of the value.
+                    || e.contains("cannot have a column alias") =>
+            {
+                answers.push(format!("{sql}: {e}"));
+            }
+            Err(_) => return Ok(()),
+        }
+    }
+    Err(answers.join(" | "))
+}
+
+/// A test per engine fails when a listed name does not exist on the tested server (ADR-072,
+/// point 9): SQL Server is asked for every name of its list, and for every method agents may
+/// call on a value of its built-in types.
+#[tokio::test]
+async fn sqlserver_agent_function_list_exists_on_the_server() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some(session) = sqlserver().await else {
+        return;
+    };
+    let names = generated_agent_functions("sqlserver");
+    assert!(names.len() > 200, "{}", names.len());
+    let mut missing = Vec::new();
+    for name in &names {
+        if let Err(answers) = sqlserver_has_function(&session, name).await {
+            missing.push(format!("{name}: {}", answers.join(" | ")));
+        }
+    }
+    let xml = "declare @v xml = '<a>1</a>'";
+    let hierarchyid = "declare @v hierarchyid = '/1/'";
+    let geography = "declare @v geography = 'POINT(1 1)'";
+    let geometry = "declare @v geometry = 'POINT(1 1)'";
+    for method in SQLSERVER_XML_METHODS {
+        if let Err(answer) = sqlserver_has_method(&session, xml, method).await {
+            missing.push(answer);
+        }
+    }
+    for method in SQLSERVER_HIERARCHYID_METHODS {
+        if let Err(answer) = sqlserver_has_method(&session, hierarchyid, method).await {
+            missing.push(answer);
+        }
+    }
+    for method in SQLSERVER_SPATIAL_METHODS {
+        let on_geography = sqlserver_has_method(&session, geography, method).await;
+        let on_geometry = sqlserver_has_method(&session, geometry, method).await;
+        if let (Err(a), Err(b)) = (on_geography, on_geometry) {
+            missing.push(format!("{a} | {b}"));
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "listed and not known to the server:\n{}",
+        missing.join("\n")
+    );
+    // The probes themselves tell a missing function and a missing method.
+    assert!(
+        sqlserver_has_function(&session, "spelaion_no_such_function")
+            .await
+            .is_err()
+    );
+    assert!(sqlserver_has_method(&session, xml, "Value").await.is_err());
+    assert!(
+        sqlserver_has_method(&session, geography, "NoSuchMethod")
+            .await
+            .is_err()
+    );
+}
+
+/// Agents call SQL Server's listed built-ins and the methods of its built-in types; a user's
+/// scalar and table-valued functions and a name refused for everyone are refused, through
+/// `run_read_only` and `run_write`, and nothing is sent. A connection's entry allows `dbo.fn`,
+/// never the refused name.
+#[tokio::test]
+async fn sqlserver_agents_call_only_listed_functions() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some(session) = sqlserver().await else {
+        return;
+    };
+    let n = std::process::id();
+    let t = format!("agent_fn_t_{n}");
+    let f = format!("agent_fn_f_{n}");
+    let tvf = format!("agent_fn_tvf_{n}");
+    let listed = sqlserver()
+        .await
+        .unwrap()
+        .with_agent_functions(AgentFunctions::new(&[
+            format!("dbo.{f}"),
+            "openquery".into(),
+            "openrowset".into(),
+        ]));
+    let drops = [
+        format!("if object_id('dbo.{tvf}') is not null drop function dbo.{tvf}"),
+        format!("if object_id('dbo.{f}') is not null drop function dbo.{f}"),
+        format!("if object_id('{t}') is not null drop table {t}"),
+    ];
+    let body = async {
+        for drop in &drops {
+            raw(&session, drop).await;
+        }
+        raw(
+            &session,
+            &format!("create table {t} (id int primary key, v nvarchar(80), n int, x xml)"),
+        )
+        .await;
+        raw(
+            &session,
+            &format!("create function dbo.{f}(@x int) returns int as begin return @x + 1 end"),
+        )
+        .await;
+        raw(
+            &session,
+            &format!("create function dbo.{tvf}(@x int) returns table as return select @x as v"),
+        )
+        .await;
+
+        // Listed built-ins and methods pass, in reads and writes.
+        for sql in [
+            format!(
+                "select len('ab'), upper('a'), count(*), getdate(), coalesce(null, 1), \
+                 iif(1 > 0, 1, 0), datepart(year, getdate()) from {t}"
+            ),
+            format!(
+                "select id, row_number() over (order by id) from {t} \
+                 where id > (select count(*) from {t})"
+            ),
+            "select value from string_split('a,b', ',')".into(),
+            "select json_value('{\"a\": 1}', '$.a'), isjson('[]'), concat_ws(',', 'a', 'b')".into(),
+            "select s.g.STAsText(), s.g.STDistance(s.g) from (select geography::Point(1, 2, 4326) as g) s"
+                .into(),
+            format!("select x.value('(/a)[1]', 'int'), x.exist('/a') from {t}"),
+            format!("select n.c.value('.', 'int') from {t} cross apply {t}.x.nodes('/a') as n(c)"),
+            format!("explain select lower(v) from {t}"),
+        ] {
+            if let Err(e) = session.run_read_only(&sql, &limits(5)).await {
+                panic!("{sql}: {e}");
+            }
+        }
+        session
+            .run_unattended_write(
+                &format!(
+                    "insert into {t} (id, v, n, x) values (1, lower(convert(nvarchar(36), newid())), len('ab'), '<a>7</a>')"
+                ),
+                &write_limits(),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        // A user's scalar and table-valued functions, as reads.
+        for (sql, name) in [
+            (format!("select dbo.{f}(1)"), format!("dbo.{f}")),
+            (format!("select [dbo].[{f}](1)"), format!("[dbo].[{f}]")),
+            (
+                format!("select spelaion.dbo.{f}(1)"),
+                format!("spelaion.dbo.{f}"),
+            ),
+            (
+                format!("with x as (select dbo.{f}(id) as v from {t}) select * from x"),
+                format!("dbo.{f}"),
+            ),
+            (format!("select * from dbo.{tvf}(1)"), format!("dbo.{tvf}")),
+            // Without its schema, a table-valued function is found in the default schema.
+            (format!("select * from {tvf}(1)"), tvf.clone()),
+            (
+                format!("select * from {t} cross apply dbo.{tvf}(id) o"),
+                format!("dbo.{tvf}"),
+            ),
+            // Chained after a method's name: still the user's function.
+            (format!("select dbo.{f}(1).ToString()"), format!("dbo.{f}")),
+        ] {
+            not_listed(session.run_read_only(&sql, &limits(5)).await, &sql, &name);
+        }
+        // A static method of another type than the server's own is refused.
+        rejected(
+            session
+                .run_read_only("select dbo.NoType::Create(1)", &limits(5))
+                .await,
+            "static method",
+        );
+        // A rowset function and a four-part name stay refused for everyone.
+        for sql in [
+            "select * from openquery(other, 'select 1')".to_string(),
+            format!("select * from other.spelaion.dbo.{t}"),
+        ] {
+            rejected(session.run_read_only(&sql, &limits(5)).await, &sql);
+        }
+        // And as writes.
+        for (sql, name) in [
+            (
+                format!("insert into {t} (id, v, n) values (2, 'x', dbo.{f}(1))"),
+                format!("dbo.{f}"),
+            ),
+            (
+                format!("update {t} set n = dbo.{f}(id) where id = 1"),
+                format!("dbo.{f}"),
+            ),
+            (
+                format!("insert into {t} (id, v, n) select v + 10, 'y', 0 from dbo.{tvf}(1)"),
+                format!("dbo.{tvf}"),
+            ),
+        ] {
+            write_not_listed(
+                session.run_unattended_write(&sql, &write_limits()).await,
+                &sql,
+                &name,
+            );
+        }
+        for sql in [
+            format!(
+                "insert into {t} (id, v, n) select 3, a, 0 from openquery(other, 'select 1 as a')"
+            ),
+            format!("insert into {t} select * from other.spelaion.dbo.{t}"),
+        ] {
+            assert!(
+                matches!(
+                    session.run_unattended_write(&sql, &write_limits()).await,
+                    Err(WriteError::Rejected(_))
+                ),
+                "{sql}"
+            );
+        }
+        // Nothing refused was sent: the table holds the one listed write.
+        assert_eq!(
+            first(&session, &format!("select count(*) from {t}")).await,
+            "1"
+        );
+        assert_eq!(
+            first(&session, &format!("select n from {t} where id = 1")).await,
+            "2"
+        );
+
+        // With the connection's entry, the user's function runs, written with brackets too;
+        // a refused name stays refused, whatever the entries say.
+        let result = listed
+            .run_read_only(&format!("select dbo.{f}(1), [dbo].[{f}](2)"), &limits(1))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(result.rows, [[Value::Int(2), Value::Int(3)]]);
+        listed
+            .run_unattended_write(
+                &format!("update {t} set n = dbo.{f}(n) where id = 1"),
+                &write_limits(),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            first(&session, &format!("select n from {t} where id = 1")).await,
+            "3"
+        );
+        // The entry names `dbo.{f}`: another schema, or the table-valued function, is not it.
+        not_listed(
+            listed
+                .run_read_only(&format!("select * from dbo.{tvf}(1)"), &limits(1))
+                .await,
+            "tvf",
+            &format!("dbo.{tvf}"),
+        );
+        for sql in [
+            "select * from openquery(other, 'select 1')",
+            "select * from openrowset('SQLNCLI', 'Server=x;Trusted_Connection=yes', 'select 1')",
+        ] {
+            rejected(listed.run_read_only(sql, &limits(1)).await, sql);
+        }
     };
     cleaning_up(body, |panicked| {
         run_cleanup("sqlserver", &session, &drops, panicked)
