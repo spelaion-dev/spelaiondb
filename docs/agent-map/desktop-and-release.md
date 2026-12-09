@@ -296,6 +296,14 @@
   editor tab goes through `openTabSession` (`connect.ts`), which opens its connection then moves
   it to its database with `change_tab_database` (the core's `change_session_database`: refused
   mid-run, then `open_other_database`), or leaves it disconnected, never on another database.
+  A new query on a connection (`newQueryOnConnection`) opens on the last database chosen in a
+  tab's picker (SDB-636): `EditorTab` records the choice with `remember_tab_database` (its own
+  forgets it) into the store's `last_databases`; `last_tab_database` gives it back only while
+  the core's `file_opens_database` still says the file opens it, and otherwise forgets it and
+  answers `missing` (the tab gets the `databaseMissing` note). The tab connects to its own
+  database first and `moveToLastDatabase` moves it; a move that fails leaves it connected on its
+  own, with a notice, never disconnected. A tab from a database's row or a restored tab is not
+  affected. `last_databases` follows `move_connection_settings` and is forgotten on delete.
   `EditorTab`'s `TabDatabases` (`asking`, `none`, `several`) is the core's answer for PostgreSQL
   and SQL Server tabs; the `USE` picker (`usePicker`) shows only on MySQL, MariaDB and a SQL
   Server connection that answers `none`, so a SQL Server connection with other databases never
