@@ -2,8 +2,9 @@
 
 - `crates/spelaion-ssh`: tunnels with `russh` (ADR-007). It does not know the configuration:
   it receives a `TunnelSpec`. `KnownHosts` checks the teams' `.spelaion/known_hosts` first
-  (ADR-022; the resolver passes each only when trusted and unchanged: a folder's connection its
-  folder's, a personal one every open folder's, ADR-075), all of them: a key any of them pins
+  (ADR-022). The resolver passes immutable parsed entries that matched the user's review.
+  Negotiation and verification use these entries directly. A folder's connection checks its
+  folder's, and a personal one checks every open trusted folder's (ADR-075). A key any of them pins
   differently blocks, and one pinning the presented key is enough only when none differs
   (`hostkeys::verify`, `a_key_any_open_folder_pins_differently_blocks`). Then the user's and
   SpelaionDB's, where the first that names the host decides. Each hop

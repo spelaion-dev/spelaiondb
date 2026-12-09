@@ -190,8 +190,11 @@
   (`ConnectionTypes::load_open`; looks from the user, then the first folder that defines the
   type, then the built-in one), any folder whose types file does not load or changed since it
   was trusted refuses the typed personal connections it touches, every trusted folder's
-  `known_hosts` goes with its tunnel (`ResolvedTunnel::known_hosts`, all read by
-  `spelaion-ssh`), and a network profile it names is a personal one first, else the one open
+  `known_hosts` goes with its tunnel as a parsed file (`ResolvedTunnel::known_hosts`). Trust
+  review compares the same entries that SSH uses. A removed file needs review when previously
+  pinned, even when it held no entries. Unreadable or invalid team files block resolution and
+  approval. Trusting the repository with such a file still works and pins nothing of it
+  (`pinnable_known_hosts`), so the fixed file is reviewed as new. A network profile it names is a personal one first, else the one open
   folder's that has it (`Resolver::network_profile`), refused, naming the folders, when
   several have it. A tunnel carries the folder whose profile it is (`ResolvedTunnel::folder`).
   Without `with_open_folders`, or with one folder, it is today's resolver. Any change there
