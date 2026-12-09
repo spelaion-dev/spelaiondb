@@ -289,6 +289,28 @@ built-in. A name with a schema is compared as written, brackets or not: `dbo.ord
 `[dbo].[order_total](x)` but not `dbo.Order_Total(x)`, which a case-sensitive database may hold
 as another function. Babelfish gets no agents and does not change.
 
+**SQLite has its list**, for local files and for files on a server (read through the server's
+`sqlite3` shell, ADR-018): about two hundred built-ins that only compute (text, dates, JSON,
+aggregates and window functions, full-text search's `snippet` and `bm25`, `random()`,
+`changes()`, `sqlite_version()`…) and its table-valued functions (`json_each`, `json_tree`, and
+the pragmas read as tables, such as `pragma_table_info('t')`). It comes from the SQLite the app
+bundles and from the test server's `sqlite3` shell; SQLite's math functions (`sqrt`, `pow`,
+`ln`…) and `generate_series` are on it for files on a server, whose shell has them, and the
+bundled SQLite answers that they do not exist. Left off: the shell's own functions
+(`readfile`, `writefile` and `edit`, refused for everyone, and `sha3_query`, `usleep`, `fsdir`,
+`shell_*`…, until each is reviewed), `load_extension`, and what writes, logs or reads the file's
+raw pages (FTS3's `optimize()`, `pragma_optimize`, `sqlite_log`, `sqlite_dbpage`).
+**Functions an extension adds (SpatiaLite's, a vector extension's) are refused to agents until
+the connection lists them in `[mcp] functions`.** SQLite has no functions written in SQL, so a
+connection's entries matter only for those. On SQLite a name matches in any letter case, quoted
+or not, as SQLite looks it up, and no schema names a built-in. A virtual table read without
+arguments (`select * from pragma_optimize`) is a table to the list, as any relation is: the
+read-only barrier is what stops it from writing.
+
+**DuckDB has no list**, and will not get one: its barrier is the engine's own setting
+(`enable_external_access = false`), which no function can get around, so a list would refuse
+queries without stopping anything. Its agents keep the names refused below.
+
 Each other engine's list comes in a release of its own; until then its agents keep today's
 check: any function may be called except the ones refused by name below, and `[mcp] functions`
 changes nothing.
