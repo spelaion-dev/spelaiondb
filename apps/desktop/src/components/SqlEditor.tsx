@@ -14,7 +14,7 @@ import { defaultKeymap, history, historyKeymap, toggleLineComment, toggleBlockCo
 import { tags } from "@lezer/highlight";
 import { closeLintPanel, diagnosticCount, lintGutter, lintKeymap, openLintPanel, setDiagnostics } from "@codemirror/lint";
 import { closeSearchPanel, gotoLine, highlightSelectionMatches, openSearchPanel, searchKeymap, searchPanelOpen } from "@codemirror/search";
-import { autocompletion, closeBrackets, closeBracketsKeymap, closeCompletion, completionKeymap, completionStatus, startCompletion, snippet, snippetCompletion, nextSnippetField, prevSnippetField, acceptCompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
+import { autocompletion, closeBrackets, closeBracketsKeymap, closeCompletion, completionKeymap, completionStatus, startCompletion, snippet, snippetCompletion, nextSnippetField, prevSnippetField, acceptCompletion, type CompletionContext, type CompletionResult, type CompletionSource } from "@codemirror/autocomplete";
 import { occurrenceOrigin, selectAllOccurrences, selectNextOccurrence } from "../editorOccurrences";
 import { editorKey, editorKeyBindings, SNIPPET_COMMANDS, quotedLines, type EditorActionId } from "../editorActions";
 import { commandKeys, commandSpec, KEYS } from "../commandRegistry";
@@ -326,9 +326,12 @@ function snippetCompletionSource(describe: (snippet: EditorSnippet) => string) {
   };
 }
 
-function language(engine: string | null, catalog: CompletionCatalog, keywordCase: KeywordCase, describe: (snippet: EditorSnippet) => string) {
+/** `source` is read at every completion, so the catalog can grow while an open list stays: a
+ * reconfigured `autocompletion` starts its list over and refuses Enter and Tab until it is
+ * read again (SDB-635). */
+function language(engine: string | null, catalog: CompletionCatalog, source: { current: CompletionSource | null }, describe: (snippet: EditorSnippet) => string) {
   if (engine && isHttpLanguage(engine)) return httpLanguage(engine, catalog);
-  return [sql({ dialect: sqlDialect(engine) }), autocompletion({ override: [sqlCompletionSource(catalog, engine, keywordCase), snippetCompletionSource(describe)] })];
+  return [sql({ dialect: sqlDialect(engine) }), autocompletion({ override: [(context: CompletionContext) => source.current?.(context) ?? null, snippetCompletionSource(describe)] })];
 }
 
 function editorPreferences(p: EditorPreferencesItem) {
@@ -348,6 +351,8 @@ export function SqlEditor({ handle, onFormatError, onActionError, value, revisio
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const lang = useRef(new Compartment());
+  const completionSource = useRef<CompletionSource | null>(null);
+  const languageKey = useRef(`${engine ?? ""}|${preferences.keywordCase as KeywordCase}`);
   const locale = useRef(new Compartment());
   // The registry's commands' keys, rebuilt when the user changes one (SDB-447).
   const commandKeymap = useRef(new Compartment());
@@ -659,7 +664,7 @@ export function SqlEditor({ handle, onFormatError, onActionError, value, revisio
           editorSetup,
           syntaxHighlighting(defaultHighlightStyle),
           syntaxHighlighting(sqlColors),
-          lang.current.of(language(engine, catalog, preferences.keywordCase as KeywordCase, describeSnippet)),
+          lang.current.of(language(engine, catalog, completionSource, describeSnippet)),
           locale.current.of([
             EditorState.phrases.of(t("codeMirror", { returnObjects: true }) as Record<string, string>),
             EditorView.contentAttributes.of({ "aria-label": t("sqlEditor") }),
@@ -722,7 +727,16 @@ export function SqlEditor({ handle, onFormatError, onActionError, value, revisio
   }, []);
 
   useEffect(() => {
-    view.current?.dispatch({ effects: lang.current.reconfigure(language(engine, catalog, preferences.keywordCase as KeywordCase, describeSnippet)) });
+    const keywordCase = preferences.keywordCase as KeywordCase;
+    completionSource.current = sqlCompletionSource(catalog, engine, keywordCase);
+    // Only a new engine or keyword case reconfigures the language. The catalog loads in steps,
+    // and each step would close the list the user is choosing from (SDB-635); the HTTP
+    // languages read the catalog when they are built.
+    const key = `${engine ?? ""}|${keywordCase}`;
+    if ((engine && isHttpLanguage(engine)) || languageKey.current !== key) {
+      languageKey.current = key;
+      view.current?.dispatch({ effects: lang.current.reconfigure(language(engine, catalog, completionSource, describeSnippet)) });
+    }
   }, [engine, catalog, preferences.keywordCase]);
 
   // Asked at once when the editor opens and when its engine changes: another engine reads the
