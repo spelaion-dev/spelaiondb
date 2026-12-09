@@ -162,6 +162,10 @@ async fn the_read_only_transaction_stops_what_the_parser_cannot_see() {
 async fn errors_and_timeouts_leave_the_session_clean() {
     let _turn = crate::serial::file_turn(module_path!());
     let Some(session) = pg().await else { return };
+    // The read that runs too long waits with `pg_sleep`, which agents may call only where the
+    // connection lists it (ADR-072).
+    let session =
+        session.with_agent_functions(spelaion_core::AgentFunctions::new(&["pg_sleep".into()]));
     assert!(matches!(
         session.run_read_only("select 1 / 0", &limits(1)).await,
         Err(ReadError::Database(_))
