@@ -19,7 +19,10 @@
 //! - a part is read as the engine reads it ([`NameRules`]): on PostgreSQL an unquoted part in
 //!   lower case and a quoted one as written; on MySQL and MariaDB a function's unquoted name in
 //!   lower case, a quoted one as written and never as a built-in (the server looks a quoted
-//!   `` `count` `` up as a stored function), and a database as written; on SQL Server a
+//!   `` `count` `` up as a stored function), and a database as written; on ClickHouse as
+//!   written, quoted or not, with the list saying which names are case-insensitive and which
+//!   aggregates take combinators (`countIf`); on Trino and Presto in lower case, quoted or not;
+//!   on SQL Server a
 //!   function's name without a schema in lower case when unquoted and never a built-in when
 //!   bracketed or quoted (`[len](…)` is not the built-in), and every part of a name with a schema
 //!   as written (`[dbo].[fn]` is `dbo.fn`; `dbo.FN` may be another function in a case-sensitive
@@ -31,6 +34,8 @@
 //!   boundaries;
 //! - a call chained after a value (`x.f(1).g()`) is a method of that value: the first is read
 //!   with the name before it (`dbo.f(1).x` is `dbo.f`), the next ones as methods only;
+//! - on ClickHouse a table function (`FROM numbers(10)`) is matched against a list of its own:
+//!   the session's `readonly` setting stops writes, not reads that reach outside the server;
 //! - a relation is a call only when it has arguments (`FROM generate_series(1, 3)`);
 //! - the parser's own nodes for built-in syntax (`CAST`, `EXTRACT`, `CASE`…) are not calls.
 //!
@@ -98,6 +103,14 @@ pub(crate) enum NameRules {
     /// written, quoted or not: whether `Reporting` is `reporting` depends on the server's
     /// `lower_case_table_names`.
     Mysql,
+    /// ClickHouse: every part as written, quoted or not (a function's name is case-sensitive,
+    /// and quotes do not change it); its list says which names the server also finds in any
+    /// letter case, and which aggregates take the combinators' suffixes
+    /// ([`clickhouse_listed`]).
+    Clickhouse,
+    /// Trino and Presto: every part in lower case, quoted or not, as both servers read a
+    /// function's name (`"LOWER"('a')` is `lower`).
+    Trino,
     /// SQL Server: a function's name without a schema in lower case when unquoted (built-in names
     /// are not case sensitive), and never a built-in when bracketed or quoted (the server reads
     /// `[len](…)` as no function at all). A name with a schema as written, every part, quoted or
@@ -370,6 +383,13 @@ pub fn generated_agent_functions(engine: &str) -> Vec<&'static str> {
     match engine {
         "postgres" => list_names(POSTGRES_LIST).collect(),
         "mysql" => list_names(MYSQL_LIST).collect(),
+        // ClickHouse's functions, without the combinators' suffixes.
+        "clickhouse" => clickhouse_lines()
+            .filter(|(_, marks)| !marks.contains(&"combinator"))
+            .map(|(name, _)| name)
+            .collect(),
+        "trino" => list_names(TRINO_LIST).collect(),
+        "presto" => list_names(PRESTO_LIST).collect(),
         "sqlserver" => list_names(SQLSERVER_LIST).collect(),
         "sqlite" => sqlite_lines().map(|(name, _, _)| name).collect(),
         _ => Vec::new(),
@@ -438,6 +458,172 @@ static SQLITE: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
     refused_relations: SQLITE_REFUSED_RELATIONS,
 });
 
+/// ClickHouse's functions that only compute, generated from the test image's `system.functions`
+/// (the server's own, never a user's SQL or executable function) and reviewed
+/// (`scripts/agent-functions-clickhouse.sh`, ADR-072, point 9). A line is a name as the server
+/// writes it, then `aggregate`, `case-insensitive`, or `combinator` for an aggregate
+/// combinator's suffix.
+const CLICKHOUSE_LIST: &str = include_str!("agent_functions/clickhouse.txt");
+
+/// ClickHouse's table functions that read nothing outside the server: generators and the
+/// server's own tables, from `system.table_functions` and reviewed one by one (the same script).
+/// The session's `readonly` setting stops writes, not reads that reach outside, so every other
+/// table function is refused, and one a newer server adds too.
+const CLICKHOUSE_TABLE_LIST: &str = include_str!("agent_functions/clickhouse-tables.txt");
+
+/// What ClickHouse's list says beyond its exact names.
+#[derive(Debug)]
+struct ClickhouseNames {
+    /// The names the server finds in any letter case, in lower case.
+    case_insensitive: HashSet<String>,
+    /// The aggregate functions, as written.
+    aggregates: HashSet<&'static str>,
+    /// The aggregate functions the server finds in any letter case, in lower case.
+    aggregates_case_insensitive: HashSet<String>,
+    /// The aggregate combinators' suffixes (`If`, `Array`, `State`…), as written.
+    combinators: Vec<&'static str>,
+    /// The table functions, as written.
+    tables: HashSet<&'static str>,
+}
+
+/// A line of ClickHouse's list: its name and its marks.
+fn clickhouse_lines() -> impl Iterator<Item = (&'static str, Vec<&'static str>)> {
+    CLICKHOUSE_LIST
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let mut words = line.split_whitespace();
+            let name = words.next().unwrap_or(line);
+            (name, words.collect())
+        })
+}
+
+static CLICKHOUSE_NAMES: LazyLock<ClickhouseNames> = LazyLock::new(|| {
+    let mut names = ClickhouseNames {
+        case_insensitive: HashSet::new(),
+        aggregates: HashSet::new(),
+        aggregates_case_insensitive: HashSet::new(),
+        combinators: Vec::new(),
+        tables: list_names(CLICKHOUSE_TABLE_LIST).collect(),
+    };
+    for (name, marks) in clickhouse_lines() {
+        if marks.contains(&"combinator") {
+            names.combinators.push(name);
+            continue;
+        }
+        let insensitive = marks.contains(&"case-insensitive");
+        if insensitive {
+            names.case_insensitive.insert(name.to_ascii_lowercase());
+        }
+        if marks.contains(&"aggregate") {
+            names.aggregates.insert(name);
+            if insensitive {
+                names
+                    .aggregates_case_insensitive
+                    .insert(name.to_ascii_lowercase());
+            }
+        }
+    }
+    names
+});
+
+/// No function is written with a schema on ClickHouse: `default.lower(…)` is no function.
+static CLICKHOUSE: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
+    system_schemas: &[],
+    names: clickhouse_lines()
+        .filter(|(_, marks)| !marks.contains(&"combinator"))
+        .map(|(name, _)| name)
+        .collect(),
+    rules: NameRules::Clickhouse,
+    methods: &[],
+    refused_relations: &[],
+});
+
+/// Whether ClickHouse's list has `name`, as the server finds a function: by its exact name, by
+/// its name in lower case when it is case-insensitive, or as an aggregate followed by one or
+/// more combinators' suffixes (`countIf`, `sumArrayIf`, `COUNTIf`; a suffix is matched as
+/// written, as the server matches it).
+fn clickhouse_listed(name: &str) -> bool {
+    let names = &*CLICKHOUSE_NAMES;
+    CLICKHOUSE.names.contains(name)
+        || names.case_insensitive.contains(&name.to_ascii_lowercase())
+        || clickhouse_combined_aggregate(names, name)
+}
+
+/// `name` is an aggregate of the list followed by one or more combinators' suffixes.
+fn clickhouse_combined_aggregate(names: &ClickhouseNames, name: &str) -> bool {
+    names.combinators.iter().any(|suffix| {
+        name.strip_suffix(suffix).is_some_and(|nested| {
+            !nested.is_empty()
+                && (names.aggregates.contains(nested)
+                    || names
+                        .aggregates_case_insensitive
+                        .contains(&nested.to_ascii_lowercase())
+                    || clickhouse_combined_aggregate(names, nested))
+        })
+    })
+}
+
+/// Trino's built-ins, generated from the test image's `SHOW FUNCTIONS` and reviewed
+/// (`scripts/agent-functions-trino.sh`, ADR-072, point 9).
+const TRINO_LIST: &str = include_str!("agent_functions/trino.txt");
+
+/// Presto's built-ins, from the same script and its own test image.
+const PRESTO_LIST: &str = include_str!("agent_functions/presto.txt");
+
+/// Trino's and Presto's built-in syntax that the SQL parser reads as a call, though `SHOW
+/// FUNCTIONS` does not list it: `COALESCE`, `IF`, `TRY`, `CURRENT_USER`, the SQL/JSON forms…
+const TRINO_SYNTAX: &[&str] = &[
+    "coalesce",
+    "current_catalog",
+    "current_path",
+    "current_schema",
+    "current_time",
+    "current_timestamp",
+    "current_user",
+    "format",
+    "grouping",
+    "if",
+    "json_array",
+    "json_exists",
+    "json_object",
+    "json_query",
+    "json_value",
+    "localtime",
+    "localtimestamp",
+    "nullif",
+    "try",
+];
+
+/// Both servers' sessions read SQL with one dialect (`trino`): an agent of either may call a
+/// name of either list, and a server without it answers that it does not exist. A built-in is
+/// written without a catalog and a schema: `system.builtin.lower(…)` is refused unless a
+/// connection names it, as every catalog's function is (`pg.system.query`).
+static TRINO: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
+    system_schemas: &[],
+    names: list_names(TRINO_LIST)
+        .chain(list_names(PRESTO_LIST))
+        .chain(TRINO_SYNTAX.iter().copied())
+        .collect(),
+    rules: NameRules::Trino,
+    methods: &[],
+    refused_relations: &[],
+});
+
+/// The names of ClickHouse's table function list, for the test that asks the server for each.
+#[doc(hidden)]
+pub fn generated_clickhouse_table_functions() -> Vec<&'static str> {
+    list_names(CLICKHOUSE_TABLE_LIST).collect()
+}
+
+/// The lines of ClickHouse's function list, each a name and its marks (`aggregate`,
+/// `case-insensitive`, `combinator`), for the test that asks the server for each.
+#[doc(hidden)]
+pub fn generated_clickhouse_agent_functions() -> Vec<(&'static str, Vec<&'static str>)> {
+    clickhouse_lines().collect()
+}
+
 /// The engine's list, or `None` where the engine has none yet and keeps today's check.
 fn engine_functions(engine: &str) -> Option<&'static EngineFunctions> {
     #[cfg(test)]
@@ -449,6 +635,9 @@ fn engine_functions(engine: &str) -> Option<&'static EngineFunctions> {
         "postgres" => Some(&POSTGRES),
         // MariaDB's dialect is MySQL's: its sessions classify as `mysql`.
         "mysql" | "mariadb" => Some(&MYSQL),
+        "clickhouse" => Some(&CLICKHOUSE),
+        // Presto's sessions classify as `trino`, its dialect.
+        "trino" | "presto" => Some(&TRINO),
         // Babelfish gets no agents (ADR-020): only SQL Server's own sessions classify here.
         "sqlserver" => Some(&SQLSERVER),
         // Local files and files on a server (the server's `sqlite3` shell) alike.
@@ -620,7 +809,7 @@ impl Calls<'_> {
                 }
             }
         }
-        let listed = |name: &str| built_in && self.list.names.contains(name);
+        let listed = |name: &str| built_in && listed_name(self.list, name);
         let allowed = match parts.as_slice() {
             [name] => listed(name) || self.entries.iter().any(|e| e.allows(None, name)),
             [schema, name] => {
@@ -688,6 +877,48 @@ impl Calls<'_> {
     }
 }
 
+/// Whether the engine's list has the function `name`, read as the engine reads it.
+fn listed_name(list: &EngineFunctions, name: &str) -> bool {
+    match list.rules {
+        NameRules::Clickhouse => clickhouse_listed(name),
+        NameRules::Postgres
+        | NameRules::Mysql
+        | NameRules::Trino
+        | NameRules::Sqlserver
+        | NameRules::Sqlite => list.names.contains(name),
+    }
+}
+
+impl Calls<'_> {
+    /// `FROM f(…)`: on ClickHouse a table function, matched against its own list, exactly as
+    /// written (the server finds a table function by its exact name), or allowed by an entry;
+    /// on every other engine a call like any other.
+    fn table_call(&mut self, name: &ObjectName) -> ControlFlow<AgentFunctionRefusal> {
+        if self.list.rules != NameRules::Clickhouse {
+            return self.call(name);
+        }
+        let allowed = match name.0.as_slice() {
+            [ObjectNamePart::Identifier(ident)] => {
+                CLICKHOUSE_NAMES.tables.contains(ident.value.as_str())
+                    || self.entries.iter().any(|e| e.allows(None, &ident.value))
+            }
+            [
+                ObjectNamePart::Identifier(schema),
+                ObjectNamePart::Identifier(ident),
+            ] => self
+                .entries
+                .iter()
+                .any(|e| e.allows(Some(&schema.value), &ident.value)),
+            _ => false,
+        };
+        if allowed {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(AgentFunctionRefusal::NotListed(name.to_string()))
+        }
+    }
+}
+
 /// A part of a name as the engine reads it ([`NameRules`]), and, for the function's own name
 /// (`last`), whether it may be a built-in.
 fn read_part(rules: NameRules, ident: &Ident, last: bool, qualified: bool) -> (String, bool) {
@@ -699,6 +930,8 @@ fn read_part(rules: NameRules, ident: &Ident, last: bool, qualified: bool) -> (S
         NameRules::Mysql if !last => (ident.value.clone(), true),
         NameRules::Mysql if quoted => (ident.value.clone(), false),
         NameRules::Mysql => (ident.value.to_ascii_lowercase(), true),
+        NameRules::Clickhouse => (ident.value.clone(), true),
+        NameRules::Trino => (ident.value.to_ascii_lowercase(), true),
         NameRules::Sqlserver if qualified => (ident.value.clone(), false),
         NameRules::Sqlserver if quoted => (ident.value.clone(), false),
         NameRules::Sqlserver => (ident.value.to_ascii_lowercase(), true),
@@ -763,7 +996,7 @@ impl Visitor for Calls<'_> {
                 self.seen.table_functions += 1;
                 // A refused relation's own refusal first: no entry lifts it.
                 self.relation(name)?;
-                self.call(name)
+                self.table_call(name)
             }
             // `LATERAL f(…)`.
             TableFactor::Function { name, .. } => {
@@ -2091,5 +2324,335 @@ pub(crate) mod tests {
         .remove(0);
         assert!(unvisited_calls(&statement, seen(1, 1)).is_none());
         assert!(unvisited_calls(&statement, seen(1, 0)).is_some());
+    }
+
+    // ClickHouse, Trino and Presto (SDB-490).
+
+    #[track_caller]
+    fn engine_passes(engine: &str, sql: &str, functions: &AgentFunctions) {
+        if let Err(e) = classify_agent_read(engine, sql, functions) {
+            panic!("{engine}: {sql}: refused: {e}");
+        }
+    }
+
+    #[track_caller]
+    fn engine_not_listed(engine: &str, sql: &str, functions: &AgentFunctions, name: &str) {
+        match classify_agent_read(engine, sql, functions) {
+            Err(ReadError::FunctionNotListed(reason)) => {
+                assert!(reason.starts_with(&format!("{name}()")), "{sql}: {reason}")
+            }
+            other => panic!("{engine}: {sql}: {other:?}"),
+        }
+    }
+
+    /// Refused for everyone, with its own message: no entry allows it.
+    #[track_caller]
+    fn engine_refused(engine: &str, sql: &str, functions: &AgentFunctions) {
+        match classify_agent_read(engine, sql, functions) {
+            Err(ReadError::Rejected(_)) => {}
+            other => panic!("{engine}: {sql}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn clickhouse_has_its_lists_and_ordinary_queries_pass() {
+        let none = AgentFunctions::default();
+        assert!(generated_agent_functions("clickhouse").len() > 1500);
+        assert!(generated_clickhouse_table_functions().contains(&"numbers"));
+        assert!(CLICKHOUSE_NAMES.combinators.contains(&"If"));
+        assert!(
+            generated_clickhouse_agent_functions()
+                .contains(&("count", vec!["aggregate", "case-insensitive"]))
+        );
+        for sql in [
+            "select lower(name), upper(name), length(name), count() from t group by 1, 2, 3",
+            // Case-insensitive names in any letter case, case-sensitive ones as written.
+            "select LOWER(name), Upper(name), COUNT(*), Sum(n), toString(n), toStartOfDay(now()) from t group by 1, 2, 5, 6",
+            "select formatDateTime(now(), '%F'), dateDiff('day', d, today()), toDate('2024-01-01'), now() - interval 1 day from t",
+            "select if(n > 1, 'a', 'b'), multiIf(n = 1, 'x', 'y'), coalesce(a, b), ifNull(a, 1), nullIf(a, 0) from t",
+            "select JSONExtractString(doc, 'a'), JSONExtractInt(doc, 'b'), simpleJSONExtractString(doc, 'c') from t",
+            // Aggregates with combinators and parameters.
+            "select countIf(n > 1), sumIf(n, n > 1), avgArray(arr), sumArrayIf(arr, n > 0), COUNTIf(n > 2), uniqExactIf(n, n > 0) from t",
+            "select uniqState(n), uniqMerge(s), sumForEach(arr), maxOrNull(n), argMax(a, n), groupArrayDistinct(n), sumResample(0, 10, 2)(n, n) from t",
+            "select quantile(0.5)(n), quantiles(0.5, 0.9)(n), quantileIf(0.5)(n, n > 1), topK(3)(n), groupArray(10)(n) from t",
+            // Lambdas, arrays, tuples, maps, windows.
+            "select arrayMap(x -> lower(x), arr), arrayFilter(x -> x > 1, nums), arraySum(nums), tupleElement(tuple(1, 2), 1), map('a', 1)['a'] from t",
+            "select row_number() over (order by n), rank() over w, lagInFrame(n) over w from t window w as (order by n)",
+            // Table functions that read nothing outside the server.
+            "select number from numbers(10)",
+            "select * from numbers(3) as a join zeros(3) as b on 1 = 1",
+            "select * from generateRandom('a UInt8, b String') limit 3",
+            "select * from (select number from numbers_mt(5)) where number in (select number from numbers(2))",
+            "select number from system.numbers limit 10",
+            "select * from t where n in (1, 2) and toString(n) like '1%'",
+            "select `lower`('A'), \"upper\"('b')",
+            "explain select lower(a) from t",
+        ] {
+            engine_passes("clickhouse", sql, &none);
+        }
+    }
+
+    #[test]
+    fn clickhouse_refuses_what_is_not_a_built_in_that_only_computes() {
+        let none = AgentFunctions::default();
+        for (sql, name) in [
+            // A user's SQL or executable function.
+            ("select my_udf(1)", "my_udf"),
+            ("select `my_udf`(1)", "`my_udf`"),
+            ("select default.lower('a')", "default.lower"),
+            // Left off by review: waits, dictionaries, the server's files and binary, Keeper.
+            ("select sleep(1)", "sleep"),
+            ("select sleepEachRow(1) from t", "sleepEachRow"),
+            ("select dictGet('d', 'a', toUInt64(1))", "dictGet"),
+            (
+                "select dictGetString('d', 'a', toUInt64(1))",
+                "dictGetString",
+            ),
+            ("select dictHas('d', toUInt64(1))", "dictHas"),
+            ("select regionToName(1)", "regionToName"),
+            (
+                "select hasColumnInTable('h', 'db', 't', 'c')",
+                "hasColumnInTable",
+            ),
+            ("select generateSerialID('s')", "generateSerialID"),
+            ("select logTrace('x')", "logTrace"),
+            ("select catboostEvaluate('/m.bin', 1)", "catboostEvaluate"),
+            ("select filesystemAvailable()", "filesystemAvailable"),
+            ("select getOSKernelVersion()", "getOSKernelVersion"),
+            ("select showCertificate()", "showCertificate"),
+            ("select addressToSymbol(1)", "addressToSymbol"),
+            ("select __getScalar('x')", "__getScalar"),
+            // A case-sensitive name in another letter case is not the built-in.
+            ("select tostring(1)", "tostring"),
+            ("select TOSTRING(1)", "TOSTRING"),
+            ("select SLEEP(1)", "SLEEP"),
+            // Combinators only follow an aggregate, as written.
+            ("select countIF(n > 1) from t", "countIF"),
+            ("select sleepIf(1, 1)", "sleepIf"),
+            ("select lowerIf(a, 1) from t", "lowerIf"),
+            ("select dictGetIf('d', 'a', 1, 1)", "dictGetIf"),
+            ("select State(1)", "State"),
+            ("select IfIf(1)", "IfIf"),
+            ("select my_udfState(n) from t", "my_udfState"),
+            // Nested: in a lambda, a subquery, IN, a parametric aggregate's argument.
+            ("select arrayMap(x -> sleep(x), [1])", "sleep"),
+            (
+                "select * from t where n in (select dictGet('d', 'a', toUInt64(1)))",
+                "dictGet",
+            ),
+            ("select 1 in dictionary('d')", "dictionary"),
+            ("select quantile(0.5)(my_udf(n)) from t", "my_udf"),
+            ("select countIf(my_udf(n) > 1) from t", "my_udf"),
+            // Table functions off their list, in any place, and the scalar list does not count.
+            ("select * from dictionary('d')", "dictionary"),
+            ("select * from Numbers(3)", "Numbers"),
+            ("select * from NUMBERS(3)", "NUMBERS"),
+            ("select * from default.numbers(3)", "default.numbers"),
+            ("select * from lower('a')", "lower"),
+            (
+                "select * from (select * from dictionary('d')) as x",
+                "dictionary",
+            ),
+            (
+                "select * from numbers(3) as a join dictionary('d') as b on 1 = 1",
+                "dictionary",
+            ),
+            (
+                "select * from t where n in (select * from dictionary('d'))",
+                "dictionary",
+            ),
+            ("select * from my_table_function(1)", "my_table_function"),
+        ] {
+            engine_not_listed("clickhouse", sql, &none, name);
+        }
+    }
+
+    #[test]
+    fn clickhouse_reads_names_as_the_server_does_and_entries_add_to_them() {
+        let none = AgentFunctions::default();
+        // The refused names stay and win, whatever the entries say.
+        let wide = entries(&[
+            "url",
+            "file",
+            "s3*",
+            "remote",
+            "executable",
+            "sleep",
+            "my_udf",
+            "dictionary",
+        ]);
+        for sql in [
+            "select * from url('http://x/y.csv', CSV, 'a String')",
+            "select * from URL('http://x/y.csv', CSV, 'a String')",
+            "select * from file('/etc/passwd', LineAsString)",
+            "select file('/etc/passwd')",
+            "select * from s3Cluster('c', 'https://b/x')",
+            "select * from remote('h:9000', system.one)",
+            "select * from executable('x.sh', CSV, 'a String')",
+            "select * from (select * from url('http://x', CSV, 'a String'))",
+            "select 1 in (select * from url('http://x', CSV, 'a String'))",
+        ] {
+            engine_refused("clickhouse", sql, &wide);
+            engine_refused("clickhouse", sql, &none);
+        }
+        // An entry adds a user's function, a table function off the list, a waiting one; an
+        // unquoted entry is the name in lower case, a quoted one as written, as ClickHouse
+        // reads every call.
+        engine_passes(
+            "clickhouse",
+            "select my_udf(1), sleep(1), countIf(my_udf(n) > 1) from t",
+            &wide,
+        );
+        engine_passes("clickhouse", "select * from dictionary('d')", &wide);
+        engine_not_listed("clickhouse", "select MY_UDF(1)", &wide, "MY_UDF");
+        engine_not_listed("clickhouse", "select my_udfIf(1, 1)", &wide, "my_udfIf");
+        let camel = entries(&["\"myUdf\"", "reporting.*"]);
+        engine_passes("clickhouse", "select myUdf(1)", &camel);
+        engine_not_listed("clickhouse", "select myudf(1)", &camel, "myudf");
+        engine_not_listed("clickhouse", "select reporting.f(1)", &none, "reporting.f");
+        // The person's own reads keep today's check.
+        assert!(classify_read_only("clickhouse", "select my_udf(1), sleep(1)").is_ok());
+        assert!(classify_read_only("clickhouse", "select * from dictionary('d')").is_ok());
+    }
+
+    #[test]
+    fn no_clickhouse_listed_name_is_refused_today() {
+        let dialect = sqlparser::dialect::ClickHouseDialect {};
+        let names = generated_agent_functions("clickhouse");
+        for name in names
+            .iter()
+            .copied()
+            .chain(generated_clickhouse_table_functions())
+        {
+            for sql in [
+                format!("select `{name}`(1)"),
+                format!("select * from `{name}`(1)"),
+            ] {
+                let statement = sqlparser::parser::Parser::parse_sql(&dialect, &sql)
+                    .unwrap_or_else(|e| panic!("{sql}: {e}"));
+                assert_eq!(
+                    crate::classify::reaches_outside("clickhouse", &statement),
+                    None,
+                    "{name}"
+                );
+            }
+        }
+        // Each line is a name and its marks, and a combinator is no function.
+        for (name, marks) in clickhouse_lines() {
+            assert!(!name.is_empty());
+            for mark in &marks {
+                assert!(
+                    ["aggregate", "case-insensitive", "combinator"].contains(mark),
+                    "{name}: {mark}"
+                );
+            }
+            if marks.contains(&"combinator") {
+                assert_eq!(marks.len(), 1, "{name}");
+                assert!(!names.contains(&name), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn trino_has_its_lists_and_ordinary_queries_pass() {
+        let none = AgentFunctions::default();
+        assert!(generated_agent_functions("trino").len() > 350);
+        assert!(generated_agent_functions("presto").len() > 400);
+        for sql in [
+            "select lower(name), upper(name), length(name), count(*) from t group by 1, 2, 3",
+            "select LOWER(name), \"LOWER\"(name), Upper(name), COUNT(*) from t group by 1, 2, 3",
+            "select date_trunc('day', created_at), sum(total), avg(total), approx_distinct(id) from orders group by 1",
+            "select now(), current_timestamp, current_date, localtimestamp, current_user, current_catalog, current_schema",
+            "select coalesce(a, b), nullif(a, 0), if(a > 0, 'y', 'n'), try(a / 0), greatest(a, b), least(a, b) from t",
+            "select format('%s', a), format_datetime(now(), 'yyyy'), date_format(now(), '%Y'), cast(a as varchar), try_cast(a as integer) from t",
+            "select row_number() over (order by a), rank() over (order by a), lag(a) over (order by a) from t",
+            "select count(*) filter (where a > 1), array_agg(a order by a), listagg(a, ',') within group (order by a) from t",
+            "select transform(arr, x -> x + 1), filter(arr, x -> x > 1), reduce(arr, 0, (s, x) -> s + x, s -> s) from t",
+            "select json_extract_scalar(doc, '$.a'), json_query(doc, 'lax $.a'), json_value(doc, 'lax $.a') from t",
+            "select ST_Point(1, 2), st_astext(ST_Point(1, 2)), regexp_like(a, 'x'), split_part(a, ',', 1) from t",
+            "select a from t group by grouping sets ((a), ())",
+            "select * from unnest(sequence(1, 3)) as s(x)",
+            "select * from table(sequence(start => 1, stop => 3))",
+            // Presto's own names, for its agents.
+            "select array_sum(arr), secure_random(), ends_with(a, 'x') from t",
+            "select catalog_name from system.metadata.catalogs",
+            "explain select lower(a) from t",
+        ] {
+            engine_passes("trino", sql, &none);
+        }
+    }
+
+    #[test]
+    fn trino_refuses_what_is_not_a_built_in() {
+        let none = AgentFunctions::default();
+        for (sql, name) in [
+            // A user's function, with its catalog and schema or not.
+            ("select my_fn(1)", "my_fn"),
+            ("select default.my_fn(1)", "default.my_fn"),
+            ("select memory.default.my_fn(1)", "memory.default.my_fn"),
+            // A built-in written with its catalog and schema, or a schema that is not its own.
+            ("select system.builtin.lower('a')", "system.builtin.lower"),
+            ("select builtin.lower('a')", "builtin.lower"),
+            ("select presto.default.lower('a')", "presto.default.lower"),
+            // A catalog's table function.
+            (
+                "select * from table(memory.system.my_table_function(a => 1))",
+                "memory.system.my_table_function",
+            ),
+            ("select * from my_table_function(1)", "my_table_function"),
+            // Nested.
+            ("select transform(arr, x -> my_fn(x)) from t", "my_fn"),
+            ("select a from t where a in (select my_fn(1))", "my_fn"),
+            ("select \"MY_FN\"(1)", "\"MY_FN\""),
+        ] {
+            engine_not_listed("trino", sql, &none, name);
+        }
+        // The pass-through queries stay refused, however they are written, entries or not.
+        let wide = entries(&["query", "raw_query", "system.*", "default.my_fn", "my_fn"]);
+        for sql in [
+            "select * from table(pg.system.query(query => 'delete from t'))",
+            "select * from TABLE(pg.system.QUERY(query => 'delete from t'))",
+            "select * from table(pg.system.\"query\"(query => 'select 1'))",
+            "select * from table(system.query(query => 'select 1'))",
+            "select * from table(query(query => 'select 1'))",
+            "select * from table(es.system.raw_query(schema => 'x', index => 'i', query => '{}'))",
+            "select * from (select * from table(pg.system.query(query => 'select 1')))",
+            "select a from t where a in (select * from table(pg.system.query(query => 'select 1')))",
+            // A function defined inside the query is not read.
+            "with function f(x bigint) returns bigint return x * 2 select f(3)",
+        ] {
+            engine_refused("trino", sql, &wide);
+            engine_refused("trino", sql, &none);
+        }
+        // A connection's entry allows a user's function, in any letter case (both servers
+        // read a function's name in lower case).
+        engine_passes(
+            "trino",
+            "select default.my_fn(1), DEFAULT.MY_FN(2), my_fn(3)",
+            &wide,
+        );
+        engine_not_listed("trino", "select other.my_fn(1)", &wide, "other.my_fn");
+        // The person's own reads keep today's check.
+        assert!(classify_read_only("trino", "select my_fn(1)").is_ok());
+    }
+
+    #[test]
+    fn no_trino_listed_name_is_refused_today() {
+        let dialect = sqlparser::dialect::GenericDialect {};
+        let names = generated_agent_functions("trino")
+            .into_iter()
+            .chain(generated_agent_functions("presto"))
+            .chain(TRINO_SYNTAX.iter().copied());
+        for name in names {
+            assert_eq!(name.to_ascii_lowercase(), name);
+            let sql = format!("select \"{name}\"(1)");
+            let statement = sqlparser::parser::Parser::parse_sql(&dialect, &sql)
+                .unwrap_or_else(|e| panic!("{sql}: {e}"));
+            assert_eq!(
+                crate::classify::reaches_outside("trino", &statement),
+                None,
+                "{name}"
+            );
+        }
     }
 }

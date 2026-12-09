@@ -268,6 +268,37 @@ or not, but a quoted call (`` `count`(x) ``) is never the built-in, since the se
 among the database's stored functions; and a database's name is compared as written
 (`Reporting.f` is not allowed by `reporting.*`), since the server may tell them apart.
 
+**ClickHouse has two lists**, from the server's own `system.functions` and
+`system.table_functions`, checked against ClickHouse 25.8. Its functions: about sixteen hundred
+built-ins that only compute (text, numbers, dates, JSON, arrays and lambdas, maps, geo, hashes,
+aggregates and window functions), with every aggregate also callable with the combinators'
+suffixes (`countIf`, `sumArrayIf`, `uniqState`) and parameters (`quantile(0.5)(x)`). Left off:
+what only waits (`sleep`), dictionaries (`dictGet…`, whose source may be another server, a URL
+or a program) and the regions' dictionaries, what reads the server's files, disks, binary or
+certificate, `hasColumnInTable` (it can connect to another host), and what writes to the
+server's log or to Keeper. Its table functions: only those that read nothing outside the server,
+since a ClickHouse agent's barrier is the session's `readonly` setting, which stops writes and
+not reads: generators (`numbers`, `zeros`, `generateRandom`, `values`…) and the server's own
+tables (`merge`, `view`, `loop`, `mergeTreeIndex`…). `dictionary`, `format` and every table
+function that reads files, URLs, buckets, lakes or other servers stay off. **A user's SQL or
+executable function is refused to agents until the connection lists it in `[mcp] functions`.**
+ClickHouse's names are case-sensitive, so a call is compared as written, quoted or not: `LOWER`
+and `Count` pass because the server reads those functions in any letter case, `toString` only
+written so. An entry without quotes is the name in lower case (`my_udf`); quote one that has
+capitals (`'"myUdf"'`).
+
+**Trino and Presto have a list each**, from each server's `SHOW FUNCTIONS`, checked against
+Trino 479 and Presto 0.295: their built-ins, all of which only compute (text, numbers, dates,
+JSON, arrays and lambdas, maps, geospatial, sketches, aggregates and window functions), plus the
+grammar's own `IF`, `TRY`, `COALESCE`, `CURRENT_USER`… Both servers read SQL alike, so an agent
+of either may call a name of either list; the other server answers that it does not exist. Both
+read a function's name in any letter case, quoted or not. A built-in is written without a
+catalog: `system.builtin.lower(x)` needs an entry. **A catalog's functions and your SQL routines
+(`memory.default.order_total`) are refused to agents until the connection lists them**, written
+as the agent calls them (`default.order_total` for a call with the schema only). A catalog's
+`system.query` and `raw_query`, which send their text to the database behind the catalog, stay
+refused whatever the entries say.
+
 **SQL Server has its list**: over two hundred built-ins that only compute (text, numbers,
 dates, JSON, aggregates and window functions, `getdate()`, `newid()`, `rand()`, `hashbytes()`,
 the metadata functions such as `object_id()` and `object_definition()`, and the table-valued
@@ -375,8 +406,11 @@ confirms data changes, names functions for agents.
 
 What a list cannot see: a view, a row security policy, an operator or a cast that someone with
 rights in the database defined over a function, or a function created with a built-in's name in
-another schema. On SQL Server, a function someone named like a method of a built-in type
-(`reports.value(…)`) reads as that method, since a column and a schema look alike in a call. A read-only database user stays the real guarantee.
+another schema. On ClickHouse, someone who may create functions can also give a SQL function a
+case-insensitive built-in's name in other letters (`LOWER`) or an aggregate's name with a
+combinator (`countIf`), and the server then calls theirs. On SQL Server, a function someone
+named like a method of a built-in type (`reports.value(…)`) reads as that method, since a
+column and a schema look alike in a call. A read-only database user stays the real guarantee.
 
 ## Long catalog answers
 

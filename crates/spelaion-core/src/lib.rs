@@ -124,6 +124,9 @@ pub use agent_functions::{
     classify_agent_read, generated_agent_functions, generated_mysql_agent_functions,
     generated_sqlite_agent_functions,
 };
+pub use agent_functions::{
+    generated_clickhouse_agent_functions, generated_clickhouse_table_functions,
+};
 pub use agent_state::{
     AgentFailure, FailureCode, access_code, agents_ask_approval, all_agents_read_only,
 };

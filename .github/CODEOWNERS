@@ -15,6 +15,12 @@
 /crates/spelaion-core/src/agent_functions/      @petilolz @frglez
 /scripts/agent-functions-postgres.sh            @petilolz @frglez
 /scripts/agent-functions-mysql.sh               @petilolz @frglez
+/scripts/agent-functions-clickhouse.sh          @petilolz @frglez
+/scripts/agent-functions-trino.sh               @petilolz @frglez
+/crates/spelaion-core/src/agent_functions/clickhouse.txt         @petilolz @frglez
+/crates/spelaion-core/src/agent_functions/clickhouse-tables.txt  @petilolz @frglez
+/crates/spelaion-core/src/agent_functions/trino.txt              @petilolz @frglez
+/crates/spelaion-core/src/agent_functions/presto.txt             @petilolz @frglez
 /crates/spelaion-core/src/agent_functions/sqlserver.txt  @petilolz @frglez
 /scripts/agent-functions-sqlite.sh              @petilolz @frglez
 /crates/spelaion-core/examples/sqlite_functions.rs @petilolz @frglez

@@ -20,7 +20,8 @@ use spelaion_config::{
 use spelaion_core::{
     CoreEvent, CsvOptions, DEFAULT_BATCH_ROWS, Engines, ExportError, ExportFormat, JobCancel,
     OpenConnection, OpenOptions, ReadError, ReadLimits, ResultStore, Session, StreamExport,
-    TextEncoding, TunnelPool, WriteError, WriteLimits, export_query, open_connection,
+    TextEncoding, TunnelPool, WriteError, WriteLimits, export_query, generated_agent_functions,
+    open_connection,
 };
 use spelaion_driver_api::{
     ConnectParams, Driver, DriverError, ExecOptions, TlsMode, TransactionState, Value,
@@ -422,6 +423,193 @@ async fn a_read_only_connection_refuses_writes() {
         }
         assert!(refused, "{engine}");
         open.close().await;
+    }
+}
+
+/// The first column of every row of a statement run as the editor runs it, as text.
+async fn column(session: &Session, sql: &str) -> Vec<String> {
+    let mut events = session.run_script(sql);
+    let mut last = None;
+    while let Some(event) = events.next().await {
+        match event {
+            CoreEvent::ResultStarted { result, .. } => last = Some(result),
+            CoreEvent::StatementFailed { error, .. } => panic!("{sql}: {}", error.message),
+            _ => {}
+        }
+    }
+    let id = last.unwrap_or_else(|| panic!("{sql}: no result"));
+    let stored = session.results().get(id).expect("the result");
+    let stored = stored.read().unwrap();
+    (0..stored.rows())
+        .map(|row| stored.value_at(row, 0).expect("a cell").to_string())
+        .collect()
+}
+
+/// A test per engine fails when a listed name does not exist on the tested server (ADR-072,
+/// point 9): every name of the server's list is one of its `SHOW FUNCTIONS`.
+#[tokio::test]
+async fn agent_function_lists_exist_on_the_servers() {
+    for (engine, driver, host, port) in servers() {
+        let session = session(&driver, &host, port, "tpch.tiny").await;
+        let functions: std::collections::HashSet<String> = column(&session, "SHOW FUNCTIONS")
+            .await
+            .into_iter()
+            .map(|name| name.to_lowercase())
+            .collect();
+        assert!(functions.len() > 300, "{engine}: {}", functions.len());
+        let listed = generated_agent_functions(engine);
+        assert!(listed.len() > 300, "{engine}: {}", listed.len());
+        let missing: Vec<_> = listed
+            .iter()
+            .filter(|name| !functions.contains(**name))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "{engine}: listed and not functions of the server: {missing:?}"
+        );
+        assert!(!functions.contains("spelaion_no_such_function"));
+    }
+}
+
+#[track_caller]
+fn not_listed<T: std::fmt::Debug>(result: Result<T, ReadError>, what: &str, name: &str) {
+    match result {
+        Err(ReadError::FunctionNotListed(reason)) => {
+            assert!(reason.starts_with(&format!("{name}()")), "{what}: {reason}")
+        }
+        other => panic!("{what}: {other:?}"),
+    }
+}
+
+/// Agents call Trino's and Presto's built-ins, in any letter case and with the grammar's own
+/// forms (`IF`, `TRY`, `COALESCE`). A user's function, a built-in written with a catalog and a
+/// schema, and a catalog's pass-through query are refused, and nothing is sent. A connection's
+/// entry allows the user's function (Trino keeps it in the memory catalog; Presto has none to
+/// keep, so the call reaches the server, which does not know it), never the pass-through query.
+#[tokio::test]
+async fn agents_call_only_listed_functions() {
+    for (engine, driver, host, port) in servers() {
+        let session = session(&driver, &host, port, "memory.default").await;
+        let cleanup = self::session(&driver, &host, port, "memory.default").await;
+        let f = format!("agent_fn_{engine}_{}", std::process::id());
+        let listed = self::session(&driver, &host, port, "memory.default")
+            .await
+            .with_agent_functions(spelaion_core::AgentFunctions::new(&[
+                format!("default.{f}"),
+                f.clone(),
+                "query".into(),
+                "system.*".into(),
+            ]));
+        let drops: Vec<String> = if engine == "trino" {
+            vec![format!(
+                "DROP FUNCTION IF EXISTS memory.default.{f}(bigint)"
+            )]
+        } else {
+            Vec::new()
+        };
+        let body = async {
+            for sql in [
+                "SELECT lower('A'), \"LOWER\"('B'), Upper('c'), count(*), approx_distinct(x), \
+                 if(x > 1, 'a', 'b'), coalesce(NULL, x), try(x / 0), greatest(x, 2) \
+                 FROM (VALUES (1), (2)) t(x) GROUP BY x",
+                "SELECT transform(ARRAY[1, 2], v -> v * 2), date_trunc('day', now()), \
+                 json_extract_scalar('{\"a\": 1}', '$.a'), current_user",
+                "SELECT x FROM UNNEST(sequence(1, 3)) AS s(x)",
+                "SELECT row_number() OVER (ORDER BY x) FROM (VALUES (1), (2)) t(x)",
+            ] {
+                if let Err(e) = session.run_read_only(sql, &limits(5)).await {
+                    panic!("{engine}: {sql}: {e}");
+                }
+            }
+            let r = session
+                .run_read_only(
+                    "SELECT \"LOWER\"('AB'), count_if(x > 1) FROM (VALUES (1), (2), (3)) t(x)",
+                    &limits(1),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                r.rows,
+                [[Value::Text("ab".into()), Value::Int(2)]],
+                "{engine}"
+            );
+            for (sql, name) in [
+                (format!("SELECT {f}(1)"), f.clone()),
+                (format!("SELECT default.{f}(1)"), format!("default.{f}")),
+                (
+                    format!("SELECT memory.default.{f}(1)"),
+                    format!("memory.default.{f}"),
+                ),
+                (
+                    format!("SELECT x FROM (VALUES (1)) t(x) WHERE x IN (SELECT default.{f}(1))"),
+                    format!("default.{f}"),
+                ),
+                (
+                    "SELECT system.builtin.lower('A')".to_string(),
+                    "system.builtin.lower".to_string(),
+                ),
+            ] {
+                not_listed(
+                    session.run_read_only(&sql, &limits(5)).await,
+                    &format!("{engine}: {sql}"),
+                    &name,
+                );
+            }
+            for sql in [
+                "SELECT * FROM TABLE(memory.system.query(query => 'DELETE FROM t'))",
+                "SELECT * FROM TABLE(system.QUERY(query => 'SELECT 1'))",
+            ] {
+                rejected(
+                    session.run_read_only(sql, &limits(5)).await,
+                    &format!("{engine}: {sql}"),
+                );
+                rejected(
+                    listed.run_read_only(sql, &limits(5)).await,
+                    &format!("{engine}: {sql}"),
+                );
+            }
+
+            // The user's function, allowed by the connection's entry.
+            if engine == "trino" {
+                must(
+                    &cleanup,
+                    &format!(
+                        "CREATE FUNCTION memory.default.{f}(x bigint) RETURNS bigint RETURN x + 1"
+                    ),
+                )
+                .await;
+                let r = listed
+                    .run_read_only(&format!("SELECT default.{f}(1)"), &limits(1))
+                    .await
+                    .unwrap_or_else(|e| panic!("{engine}: {e}"));
+                assert_eq!(r.rows, [[Value::Int(2)]], "{engine}");
+            } else {
+                // Presto keeps no function of a user's in its memory catalog, and a temporary
+                // one lives in a client's session, which the plugin does not carry from one
+                // statement to the next: the entry lets the call through to the server, which
+                // answers that it does not know it.
+                match listed
+                    .run_read_only(&format!("SELECT {f}(1)"), &limits(1))
+                    .await
+                {
+                    Err(ReadError::Database(e)) => {
+                        assert!(e.to_string().contains("not registered"), "{engine}: {e}")
+                    }
+                    other => panic!("{engine}: {other:?}"),
+                }
+            }
+            not_listed(
+                listed
+                    .run_read_only(&format!("SELECT other.{f}(1)"), &limits(1))
+                    .await,
+                engine,
+                &format!("other.{f}"),
+            );
+        };
+        cleaning_up(body, |panicked| {
+            run_cleanup(engine, &cleanup, &drops, panicked)
+        })
+        .await;
     }
 }
 
