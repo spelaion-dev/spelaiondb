@@ -121,16 +121,19 @@ its own; `retry` only tells the agent whether it may. The audit log records the 
 | `connection_unavailable` | The connection could not be opened. | `true` when it may answer next time (the network, a tunnel, a timeout); `false` when only you can fix it (a password asked interactively, SSH authentication, a secret, the session setup) |
 | `not_exposed` | The connection does not exist or is not exposed to agents, or the configuration has a problem and exposes nothing. The same code in every case, so it never tells an agent that a hidden connection exists. | `false` |
 | `not_trusted` | An SSH host key you have not accepted, one that changed, or a repository change you have not reviewed. | `false` |
-| `read_only` | A write on a connection agents may only read (your switch, its local restriction, the connection, its `[mcp] writes`, its engine), or one that asks for your approval, which is not available yet. | `false` |
+| `read_only` | A write on a connection agents may only read (your switch, its local restriction, the connection, its `[mcp] writes`, its engine). | `false` |
 | `refused_by_guard` | A barrier refused the statement before it was sent: a write through `run_query`, a statement `execute_write` never runs, a plan limit. | `false` |
 | `function_not_listed` | The statement calls a function that is not on the list agents may call on this connection (see [Functions agents may call](#functions-agents-may-call)). Nothing was sent. | `false` |
 | `engine_without_barrier` | The engine or server has no read-only barrier agents can rely on (SDB-169). | `false` |
 | `plugin_missing` | The engine's plugin is not installed. | `false` |
-| `cancelled` | The statement was cancelled. | `true` (a write is only cancelled before its commit, and rolled back) |
+| `cancelled` | The statement was cancelled; or the AI client cancelled a write while it waited for your approval (the request is withdrawn); or the connection started asking for your approval while the write was on its way. | `true` (a write is only cancelled before its commit, and rolled back; nothing ran in the other cases) |
 | `timed_out` | The statement exceeded the time limit; it has to be narrowed first. | `false` |
 | `statement_failed` | The database refused or failed the statement. | `false` |
 | `invalid_arguments` | The call's arguments do not go together (a plan page without a plan, `sql` and `plan_id` together). | `false` |
 | `internal` | Something went wrong inside SpelaionDB. | `false` |
+| `approval_denied` | You denied the write in SpelaionDB (see [Approving writes](#approving-writes)). Nothing ran; your note, if you wrote one, is in the refusal. | `false` |
+| `approval_unavailable` | The write needs your approval and nobody could be asked: SpelaionDB is not open (or is a version that cannot ask), too many writes already wait, it closed while the write waited, or its answer was not for this statement. Nothing ran. | `false` |
+| `approval_timed_out` | Nobody answered in time. The request was withdrawn and nothing ran. | `false` |
 
 A failed write says `retry: true` only when its transaction is known to be rolled back.
 
@@ -151,15 +154,42 @@ A failed write says `retry: true` only when its transaction is known to be rolle
 only with `read_only`, is one of `all_agents`, `connection_override`, `connection`,
 `writes_denied` and `engine_without_writes`. Hidden connections are never listed.
 
-## Approving writes (not available yet)
+## Approving writes
 
 A connection can ask for a person's approval of each agent's write (ADR-071): with
 `[mcp] writes = "confirm"`, or with `writes = "allow"` when its connection type has
 `confirm_agent_writes = true` or you asked for it for every connection. A type's setting only
 adds up, as its other safeguards do: your own file cannot switch off a team's. The built-in
-Production type does not turn it on.
+Production type does not turn it on. Every read-only reason wins over an approval, and reads
+are never asked about.
 
-This version cannot ask yet, so `execute_write` is **refused** on those connections.
+On such a connection `execute_write` goes like this:
+
+1. The statement goes through every barrier that needs no server first. A statement a barrier
+   refuses (a `DROP`, a `DELETE` without `WHERE`, two statements…) is refused at once, and you
+   are never asked about it: an approval never lets through what the barriers refuse.
+2. `spelaiondb mcp` asks SpelaionDB, the app you have open for the same personal folder, over
+   its local channel, and waits for your answer: at most the wait you chose (120 seconds by
+   default, from 10 seconds to 10 minutes). Without the app open nothing waits: the write is
+   refused at once with `approval_unavailable`. The server never starts the app.
+3. You approve or deny the statement as the agent sent it; it cannot be edited. A denial may
+   carry a short note, which the agent gets in the refusal (`approval_denied`). A denial is
+   final for that statement: the agent sends a corrected one, which is asked about again.
+4. After an approval, everything is checked again before anything runs: the configuration,
+   the trust store and what agents may do there. If you made every agent read-only, hid the
+   connection or set `writes = "deny"` while the request waited, that wins. Only then is the
+   write session opened, so no transaction waits on you, and the statement runs, byte for byte
+   what was approved, through the barriers once more.
+5. No answer in time is `approval_timed_out`, and the request is withdrawn. If the AI client
+   cancels the call, the request is withdrawn too. Nothing is queued and nothing is retried.
+
+The audit log records each such call with how the approval ended (`approved`, `denied`,
+`no_app`, `refused`, `too_many_waiting`, `lost`, `unreadable_answer`, `no_answer` or
+`withdrawn`), when it was asked and when the wait ended.
+
+**This version of the app does not show the request yet**: its approval dialog comes in a
+later release. Until then the app answers that it cannot ask, and those writes are refused
+with `approval_unavailable`.
 
 ## Functions agents may call
 
