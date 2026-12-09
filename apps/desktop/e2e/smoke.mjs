@@ -13858,7 +13858,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
       );
 
     // Enter, as the dialog appears, presses Deny: the focus starts there, never on Approve.
-    const pressed = agent.call("execute_write", { connection: "shop", sql: "insert into product (name) values ('pressed enter')" });
+    const pressed = agent.call("execute_write", { connection: "shop", sql: "insert into product (name, price) values ('pressed enter', 1)" });
     await dialog.waitFor();
     await page.waitForFunction(() => document.activeElement?.classList.contains("approval-deny"));
     assert.equal(await focusedText(), "Deny");
@@ -13883,7 +13883,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     assert.equal(productCount("pressed enter"), 0, "Enter did not approve");
 
     // Space on the next one presses Deny too. A right-to-left override shows as an escape.
-    const spaced = agent.call("execute_write", { connection: "shop", sql: "insert into product (name) values ('a‮b')" });
+    const spaced = agent.call("execute_write", { connection: "shop", sql: "insert into product (name, price) values ('a‮b', 1)" });
     await dialog.waitFor();
     await page.waitForFunction(() => document.activeElement?.classList.contains("approval-deny"));
     await dialog.locator(".approval-statement .approval-escape", { hasText: "U+202E" }).waitFor();
@@ -13894,7 +13894,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await dialog.waitFor({ state: "detached" });
 
     // Deny with a note: the agent gets the note in the refusal.
-    const noted = agent.call("execute_write", { connection: "shop", sql: "insert into product (name) values ('denied with a note')" });
+    const noted = agent.call("execute_write", { connection: "shop", sql: "insert into product (name, price) values ('denied with a note', 1)" });
     await dialog.waitFor();
     await dialog.getByRole("textbox", { name: "Note for the agent if you deny it (optional)" }).fill("use the staging table");
     await dialog.getByRole("button", { name: "Deny", exact: true }).click();
@@ -13906,7 +13906,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await dialog.waitFor({ state: "detached" });
 
     // Approve runs it.
-    const approvedWrite = agent.call("execute_write", { connection: "shop", sql: "insert into product (name) values ('approved in the dialog')" });
+    const approvedWrite = agent.call("execute_write", { connection: "shop", sql: "insert into product (name, price) values ('approved in the dialog', 1)" });
     await dialog.waitFor();
     // The dark theme, drawn by its tokens (Settings cannot open over a modal).
     const theme = await page.evaluate(() => document.documentElement.dataset.theme ?? "");
@@ -13925,11 +13925,11 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // Put aside with Escape, two requests wait in the MCP page's Activity, with the same
     // Approve and Deny: one approved there, the other denied.
     const onPage = page.locator(".mcp-pending");
-    const firstAside = agent.call("execute_write", { connection: "shop", sql: "insert into product (name) values ('approved on the page')" });
+    const firstAside = agent.call("execute_write", { connection: "shop", sql: "insert into product (name, price) values ('approved on the page', 1)" });
     await dialog.waitFor();
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
-    const secondAside = agent.call("execute_write", { connection: "shop", sql: "insert into product (name) values ('denied on the page')" });
+    const secondAside = agent.call("execute_write", { connection: "shop", sql: "insert into product (name, price) values ('denied on the page', 1)" });
     await dialog.waitFor();
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
@@ -13952,7 +13952,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await mcp.getByLabel("Folder", { exact: true }).selectOption("all");
 
     // "Deny and make every agent read-only" turns ADR-033's switch on.
-    const lastOne = agent.call("execute_write", { connection: "shop", sql: "insert into product (name) values ('denied, every agent read-only')" });
+    const lastOne = agent.call("execute_write", { connection: "shop", sql: "insert into product (name, price) values ('denied, every agent read-only', 1)" });
     await dialog.waitFor();
     await dialog.getByRole("button", { name: "Deny and make every agent read-only" }).click();
     assert.equal(refusal(await lastOne).code, "approval_denied");
@@ -13962,7 +13962,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
 
     // When the agent stops waiting, the dialog says so and that nothing ran.
     await invoke("set_mcp_approval_settings", { settings: { ...(await invoke("mcp_approval_settings")), waitSeconds: 10 } });
-    const unanswered = agent.call("execute_write", { connection: "shop", sql: "insert into product (name) values ('nobody answered')" });
+    const unanswered = agent.call("execute_write", { connection: "shop", sql: "insert into product (name, price) values ('nobody answered', 1)" });
     await dialog.waitFor();
     assert.equal(refusal(await unanswered).code, "approval_timed_out");
     const stopped = page.getByRole("dialog", { name: "The agent stopped waiting" });
