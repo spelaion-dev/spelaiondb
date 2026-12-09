@@ -516,6 +516,8 @@ pub fn import_plan(
             session: connection.session.clone(),
             mcp_exposed: false,
             mcp_writes: WritePolicy::Deny,
+            // ADR-072: an import never lets agents call a function.
+            mcp_functions: Vec::new(),
             masking: Default::default(),
         },
         password: if file {

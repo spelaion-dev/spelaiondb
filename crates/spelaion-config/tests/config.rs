@@ -675,6 +675,7 @@ fn postgres_draft() -> ConnectionDraft {
         statement_timeout: None,
         mcp_exposed: true,
         mcp_writes: WritePolicy::Deny,
+        mcp_functions: Vec::new(),
         session: Default::default(),
         masking: Default::default(),
     }
@@ -1549,6 +1550,7 @@ fn kubernetes_connection(resource: &str) -> ConnectionDraft {
         statement_timeout: None,
         mcp_exposed: false,
         mcp_writes: WritePolicy::Deny,
+        mcp_functions: Vec::new(),
         session: Default::default(),
         masking: Default::default(),
     }

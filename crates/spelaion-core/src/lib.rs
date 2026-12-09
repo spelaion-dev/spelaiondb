@@ -71,6 +71,7 @@ mod progress;
 mod query_page;
 mod readonly;
 mod references;
+mod refused_functions;
 mod resolve;
 #[cfg(test)]
 mod result_end_tests;
@@ -297,6 +298,7 @@ pub use references::{
     ReferenceOutcome, RowReference, TableKey, check_key_table, find_key, follow, key_rows,
     query_key_table, read_references, reference_targets, table_keys,
 };
+pub use refused_functions::{RefusedFunctionCount, refused_function};
 pub use resolve::{
     EchoLine, ResolvedScript, ScriptEcho, StatementOrigin, missing_variables, resolve_script,
 };

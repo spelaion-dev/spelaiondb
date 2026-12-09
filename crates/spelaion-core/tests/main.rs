@@ -84,6 +84,7 @@ mod read_only_connection;
 mod readonly;
 mod redis;
 mod references;
+mod refused_functions;
 mod result_jumps;
 mod run_from_cursor;
 mod schema_compare;

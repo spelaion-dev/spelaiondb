@@ -161,6 +161,9 @@ pub struct ConnectionDraft {
     /// What agents may do (ADR-019, ADR-071): only read (`deny`), write after a person
     /// approves each write in the app (`confirm`) or write unattended (`allow`).
     pub mcp_writes: WritePolicy,
+    /// Functions agents may call besides the engine's own (ADR-072, point 3): entries as typed,
+    /// one per line. Kept whether or not agents see the connection; the core checks each one.
+    pub mcp_functions: Vec<String>,
     /// How every new session starts (ADR-037).
     pub session: SessionDraft,
     /// Columns masked on this connection (ADR-051): patterns as typed, one per entry.
@@ -196,6 +199,45 @@ fn tidy_patterns(patterns: &[String]) -> Vec<String> {
         }
     }
     out
+}
+
+/// An entry of the form's `[mcp] functions` the core refuses (ADR-072, point 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionEntryProblem {
+    /// Its line in the form, from 0, blank lines counted.
+    pub line: usize,
+    /// Why, for the person who typed it.
+    pub message: String,
+}
+
+/// What the core refuses in the functions the form holds, one entry per line, before it is
+/// saved: each entry [`crate::FunctionEntry::parse`] refuses, with its reason, and, past
+/// [`crate::MAX_AGENT_FUNCTIONS`] entries, the first one over. Blank lines are not entries;
+/// a repeated entry is saved once. Saving checks the same again, so the file never holds what
+/// this refuses.
+pub fn function_entry_problems(lines: &[String]) -> Vec<FunctionEntryProblem> {
+    let mut problems = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    for (line, entry) in lines.iter().enumerate() {
+        let entry = entry.trim();
+        if entry.is_empty() || seen.contains(&entry) {
+            continue;
+        }
+        seen.push(entry);
+        if let Err(message) = crate::FunctionEntry::parse(entry) {
+            problems.push(FunctionEntryProblem { line, message });
+        } else if seen.len() > crate::MAX_AGENT_FUNCTIONS {
+            problems.push(FunctionEntryProblem {
+                line,
+                message: format!(
+                    "a connection names at most {} functions",
+                    crate::MAX_AGENT_FUNCTIONS
+                ),
+            });
+            break;
+        }
+    }
+    problems
 }
 
 /// The Session tab of the connection form (ADR-037); empty fields mean "not set".
@@ -634,6 +676,7 @@ impl ConnectionDraft {
             mcp: McpConfig {
                 exposed: self.mcp_exposed,
                 writes: self.mcp_writes,
+                functions: tidy_patterns(&self.mcp_functions),
                 ..McpConfig::default()
             },
             masking: MaskingConfig {
@@ -749,6 +792,7 @@ impl ConnectionDraft {
             read_only: file.read_only,
             mcp_exposed: file.mcp.exposed,
             mcp_writes: file.mcp.writes,
+            mcp_functions: file.mcp.functions.clone(),
             session: SessionDraft::from_config(&file.session),
             masking: file.masking.clone(),
         }
@@ -1127,6 +1171,12 @@ pub fn update_connection(
             WritePolicy::Allow => Some(Value::from("allow")),
         };
         put(&mut doc, &["mcp", "writes"], value);
+    }
+    // ADR-072, point 3: the list as the form left it, removed when empty.
+    if old.mcp.functions != new.mcp.functions {
+        let value = (!new.mcp.functions.is_empty())
+            .then(|| Value::Array(new.mcp.functions.iter().map(String::as_str).collect()));
+        put(&mut doc, &["mcp", "functions"], value);
     }
 
     // Column masking (ADR-051): each list as the form left it, removed when empty.

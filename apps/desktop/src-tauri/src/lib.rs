@@ -1670,6 +1670,17 @@ async fn draft_tls_warning(
     Ok(spelaion_core::connection_draft_tls_warning(&config, &draft).map(TlsWarningItem::from))
 }
 
+/// What the core refuses in the functions the connection form holds (ADR-072, point 3), one
+/// entry per line, with why: the form shows each message beside its entry. Saving checks the
+/// same again.
+#[command]
+fn connection_function_problems(lines: Vec<String>) -> Vec<FunctionEntryProblemItem> {
+    spelaion_config::function_entry_problems(&lines)
+        .into_iter()
+        .map(FunctionEntryProblemItem::from)
+        .collect()
+}
+
 /// Saves a new connection file (and, for `keychain`, its password) and reloads the
 /// configuration. Returns the new connection's identity (its folder and id). A repository
 /// connection goes into the open folder `repository` (its root, ADR-075), or the shown one.
@@ -7151,6 +7162,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             mcp::audit_events,
             mcp::audit_tools,
             mcp::audit_folders,
+            mcp::audit_refused_functions,
             mcp::audit_sessions,
             mcp::export_audit,
             mcp::clear_audit,
@@ -7470,6 +7482,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             count_query_rows,
             transpose_rows,
             draft_tls_warning,
+            connection_function_problems,
             set_session_read_only,
             load_estimate,
             load_query_rows,

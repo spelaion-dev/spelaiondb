@@ -316,6 +316,8 @@ function SecurityTab() {
   const [access, setAccess] = useState<McpAccessGroupItem[] | null>(null);
   const [savingRestriction, setSavingRestriction] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The connection whose functions for agents are shown (ADR-072), read-only. */
+  const [functionsOf, setFunctionsOf] = useState<McpAccessItem | null>(null);
   const connectionsRevision = useApp((s) => s.connections);
   const groupNames = useMemo(() => {
     const folders = (access ?? []).flatMap((group) => (group.folder.kind === "repository" ? [group.folder.path] : []));
@@ -418,13 +420,14 @@ function SecurityTab() {
               <th>{t("security.access.connection")}</th>
               <th>{t("security.access.agents")}</th>
               <th>{t("security.access.restriction")}</th>
+              <th>{t("security.access.functions")}</th>
               <th>{t("security.access.type")}</th>
             </tr>
           </thead>
           {access?.every((group) => group.connections.length === 0) && (
             <tbody>
               <tr>
-                <td colSpan={4} className="muted">{t("security.access.none")}</td>
+                <td colSpan={5} className="muted">{t("security.access.none")}</td>
               </tr>
             </tbody>
           )}
@@ -433,14 +436,14 @@ function SecurityTab() {
             return group.connections.length === 0 && group.folder.kind === "personal" ? null : (
             <tbody key={group.folder.kind === "repository" ? group.folder.root : ""} aria-label={name} data-folder={group.folder.kind === "repository" ? group.folder.root : ""}>
               <tr className="mcp-folder-row">
-                <th colSpan={4} scope="rowgroup">
+                <th colSpan={5} scope="rowgroup">
                   <span title={group.folder.kind === "repository" ? group.folder.path : undefined}>{name}</span>
                   {group.folder.kind === "repository" && !group.folder.trusted && <span className="muted"> · {t("security.access.folderUntrusted")}</span>}
                 </th>
               </tr>
               {group.connections.length === 0 && (
                 <tr>
-                  <td colSpan={4} className="muted">{t("security.access.noneInFolder")}</td>
+                  <td colSpan={5} className="muted">{t("security.access.noneInFolder")}</td>
                 </tr>
               )}
             {group.connections.map((c) => (
@@ -468,6 +471,20 @@ function SecurityTab() {
                   </label>
                 </td>
                 <td>
+                  {c.functions.length === 0 ? (
+                    <span className="muted">{t("security.access.noFunctions")}</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="link"
+                      aria-label={t("security.access.showFunctions", { name: c.name, count: c.functions.length })}
+                      onClick={() => setFunctionsOf(c)}
+                    >
+                      {t("security.access.functionCount", { count: c.functions.length })}
+                    </button>
+                  )}
+                </td>
+                <td>
                   {c.kind ? (
                     <>
                       <TypeBadge type={c.kind} small />
@@ -485,7 +502,39 @@ function SecurityTab() {
         </table>
         <p className="muted page-panel-note">{t("security.access.change")}</p>
       </PagePanel>
+      {functionsOf && <FunctionsDialog connection={functionsOf} onClose={() => setFunctionsOf(null)} />}
     </div>
+  );
+}
+
+/** A connection's `[mcp] functions` (ADR-072, point 3), as its file names them: read here,
+ *  changed only where the file is (the connection form for a personal connection, the
+ *  repository's file for a repository's, which its team reviews). */
+function FunctionsDialog({ connection, onClose }: { connection: McpAccessItem; onClose(): void }) {
+  const { t } = useTranslation("mcp");
+  return (
+    <DialogFrame
+      title={t("security.functions.title", { name: connection.name })}
+      description={t("security.functions.intro")}
+      onClose={onClose}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") { e.stopPropagation(); onClose(); }
+      }}
+      footer={
+        <DialogFooter>
+          <button onClick={onClose}>{t("security.functions.close")}</button>
+        </DialogFooter>
+      }
+    >
+      <ul className="mcp-functions" aria-label={t("security.functions.list")}>
+        {connection.functions.map((entry) => (
+          <li key={entry}>
+            <code>{entry}</code>
+          </li>
+        ))}
+      </ul>
+      <p className="muted">{connection.personal ? t("security.functions.changePersonal") : t("security.functions.changeRepository")}</p>
+    </DialogFrame>
   );
 }
 

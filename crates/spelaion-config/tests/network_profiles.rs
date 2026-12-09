@@ -565,6 +565,7 @@ fn the_connection_form_keeps_the_profile_and_writes_only_its_own_fields() {
         statement_timeout: None,
         mcp_exposed: false,
         mcp_writes: WritePolicy::Deny,
+        mcp_functions: Vec::new(),
         session: Default::default(),
         masking: Default::default(),
     };

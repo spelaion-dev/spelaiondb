@@ -74,9 +74,10 @@ pub use datagrip::{DatagripError, datagrip_dirs, jetbrains_dir, read_datagrip};
 pub use dbeaver::{DbeaverError, dbeaver_workspace, read_dbeaver};
 pub use definition::ConnectionDefinition;
 pub use draft::{
-    CloudToken, ConnectionDraft, KubernetesDraft, PasswordChoice, SessionDraft, add_connection,
-    connection_password_stored, connection_revision, connections_dir, delete_connection,
-    normalize_tags, slug, update_connection, update_connection_at_revision,
+    CloudToken, ConnectionDraft, FunctionEntryProblem, KubernetesDraft, PasswordChoice,
+    SessionDraft, add_connection, connection_password_stored, connection_revision, connections_dir,
+    delete_connection, function_entry_problems, normalize_tags, slug, update_connection,
+    update_connection_at_revision,
 };
 pub use edit::{
     CONNECTION_SCHEMA_URL, create_connection, remove_value, set_tunnel_ports, set_user_masking,

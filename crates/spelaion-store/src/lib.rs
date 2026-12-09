@@ -762,6 +762,19 @@ pub struct AuditFilter {
     pub session: Option<String>,
     /// Only the entries of one folder, or only those with none (ADR-075).
     pub folder: Option<AuditFolder>,
+    /// Only the entries that ended with this code (ADR-072, point 7: `function_not_listed`).
+    /// [`FailureCode::Unknown`] keeps the entries whose code this build does not know.
+    pub code: Option<FailureCode>,
+}
+
+/// How many entries of one connection share a refusal text (ADR-072, point 7), for the
+/// Activity tab's counts; the core reads the function's name from the text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditDetailCount {
+    pub folder: Option<String>,
+    pub connection: String,
+    pub detail: String,
+    pub count: i64,
 }
 
 /// The folder an audit filter keeps (ADR-075).
@@ -837,6 +850,28 @@ fn audit_where(filter: &AuditFilter) -> (String, Vec<String>) {
         }
         Some(AuditFolder::NoFolder) => clauses.push("folder is null".into()),
         None => {}
+    }
+    if let Some(code) = filter.code {
+        match code.as_str() {
+            Some(text) => {
+                params.push(text.into());
+                clauses.push(format!("code = ?{}", params.len()));
+            }
+            // Every record with a code none of the known ones.
+            None => {
+                let mut known = Vec::new();
+                for written in FailureCode::WRITTEN {
+                    if let Some(text) = written.as_str() {
+                        params.push(text.into());
+                        known.push(format!("?{}", params.len()));
+                    }
+                }
+                clauses.push(format!(
+                    "code is not null and code not in ({})",
+                    known.join(", ")
+                ));
+            }
+        }
     }
     let clause = if clauses.is_empty() {
         String::new()
@@ -1525,6 +1560,33 @@ impl Store {
         );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), audit_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// How many entries `filter` keeps per folder, connection and detail, most first. Entries
+    /// without a detail are left out.
+    pub fn audit_detail_counts(
+        &self,
+        filter: &AuditFilter,
+    ) -> Result<Vec<AuditDetailCount>, StoreError> {
+        let (clause, params) = audit_where(filter);
+        let clause = if clause.is_empty() {
+            "where detail is not null".to_string()
+        } else {
+            format!("{clause} and detail is not null")
+        };
+        let mut stmt = self.conn.prepare(&format!(
+            "select folder, connection, detail, count(*) from audit {clause}
+             group by folder, connection, detail order by count(*) desc, connection, detail"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |r| {
+            Ok(AuditDetailCount {
+                folder: r.get(0)?,
+                connection: r.get(1)?,
+                detail: r.get(2)?,
+                count: r.get(3)?,
+            })
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 

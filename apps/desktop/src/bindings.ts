@@ -108,6 +108,11 @@ export const commands = {
 	auditTools: () => typedError<string[], string>(__TAURI_INVOKE("audit_tools")),
 	/**  The folders the MCP activity records (ADR-075), for the Activity tab's filter. */
 	auditFolders: () => typedError<string[], string>(__TAURI_INVOKE("audit_folders")),
+	/**
+	 *  The functions agents were refused because they are not on the list (ADR-072, point 7),
+	 *  per connection and function, among the calls `filter` keeps: the core counts them.
+	 */
+	auditRefusedFunctions: (filter: AuditFilterItem_Deserialize) => typedError<RefusedFunctionItem_Serialize[], string>(__TAURI_INVOKE("audit_refused_functions", { filter })),
 	/**  The latest `spelaiondb mcp` processes and their calls. */
 	auditSessions: () => typedError<AuditSessionItem[], string>(__TAURI_INVOKE("audit_sessions")),
 	/**
@@ -1384,6 +1389,12 @@ export const commands = {
 	 */
 	draftTlsWarning: (draft: ConnectionDraftItem_Deserialize) => typedError<TlsWarningItem | null, string>(__TAURI_INVOKE("draft_tls_warning", { draft })),
 	/**
+	 *  What the core refuses in the functions the connection form holds (ADR-072, point 3), one
+	 *  entry per line, with why: the form shows each message beside its entry. Saving checks the
+	 *  same again.
+	 */
+	connectionFunctionProblems: (lines: string[]) => __TAURI_INVOKE<FunctionEntryProblemItem[]>("connection_function_problems", { lines }),
+	/**
 	 *  "Read-only for this session" (SDB-395): the tab's session refuses every write, as a
 	 *  read-only connection's does, until it reconnects or this turns it off. Turning it off never
 	 *  makes a read-only connection writable; the core refuses with a transaction open.
@@ -1825,6 +1836,8 @@ export type AuditFilterItem_Deserialize = {
 	session?: string | null,
 	/**  Only one folder's entries, or only those with none (ADR-075). */
 	folder?: AuditFolderItem | null,
+	/**  Only the calls refused for this reason (ADR-072, point 7). */
+	refusal?: AuditRefusalItem | null,
 };
 
 export type AuditFilterItem_Serialize = {
@@ -1834,6 +1847,8 @@ export type AuditFilterItem_Serialize = {
 	session: string | null,
 	/**  Only one folder's entries, or only those with none (ADR-075). */
 	folder: AuditFolderItem | null,
+	/**  Only the calls refused for this reason (ADR-072, point 7). */
+	refusal: AuditRefusalItem | null,
 };
 
 /**  The folder the Activity tab keeps (ADR-075). */
@@ -1858,6 +1873,11 @@ export type AuditPageItem_Serialize = {
 	/**  How many the filter keeps in all. */
 	total: number,
 };
+
+/**  Why a refused call was refused, for the Activity tab's filter (ADR-072, point 7). */
+export type AuditRefusalItem = 
+/**  It called a function that is not on the list of functions agents may call. */
+"functionNotListed";
 
 export type AuditSessionItem = {
 	session: string,
@@ -2679,6 +2699,11 @@ export type ConnectionDraftItem_Deserialize = {
 	mcpExposed: boolean,
 	/**  What agents may do: only read, write after approval, or read and write. */
 	mcpWrites: AgentWritesItem,
+	/**
+	 *  Functions agents may call besides the engine's own (ADR-072, `[mcp] functions`), one
+	 *  entry per line as typed; the core trims, checks and saves them.
+	 */
+	mcpFunctions: string[],
 	/**  SQL run on every new session (ADR-037); empty for none. */
 	sessionSetup: string,
 	/**  A setup statement the database rejects is skipped. */
@@ -2756,6 +2781,11 @@ export type ConnectionDraftItem_Serialize = {
 	mcpExposed: boolean,
 	/**  What agents may do: only read, write after approval, or read and write. */
 	mcpWrites: AgentWritesItem,
+	/**
+	 *  Functions agents may call besides the engine's own (ADR-072, `[mcp] functions`), one
+	 *  entry per line as typed; the core trims, checks and saves them.
+	 */
+	mcpFunctions: string[],
 	/**  SQL run on every new session (ADR-037); empty for none. */
 	sessionSetup: string,
 	/**  A setup statement the database rejects is skipped. */
@@ -4331,6 +4361,13 @@ export type FromSessionOutcome = { kind: "connected"; serverVersion: string } |
  */
 { kind: "connectAgain" };
 
+/**  An entry of the connection form's functions the core refuses (ADR-072, point 3). */
+export type FunctionEntryProblemItem = {
+	/**  Its line in the field, from 0. */
+	line: number,
+	message: string,
+};
+
 /**  How the stored value was written. */
 export type GeoFormat = 
 /**  OGC well-known binary (DuckDB, and any blob of plain WKB). */
@@ -5472,6 +5509,12 @@ export type McpAccessItem_Deserialize = {
 	restrictionWorkspace?: string | null,
 	readOnlyOverride?: boolean | null,
 	kind?: ConnectionTypeItem_Deserialize | null,
+	/**
+	 *  The functions its file lets agents call besides the engine's own (ADR-072,
+	 *  `[mcp] functions`), as written there. A repository's connection changes them in the
+	 *  repository's file, never from this page.
+	 */
+	functions: string[],
 };
 
 /**  What agents can do on one connection, as the core decides it. */
@@ -5490,6 +5533,12 @@ export type McpAccessItem_Serialize = {
 	restrictionWorkspace: string | null,
 	readOnlyOverride: boolean | null,
 	kind: ConnectionTypeItem_Serialize | null,
+	/**
+	 *  The functions its file lets agents call besides the engine's own (ADR-072,
+	 *  `[mcp] functions`), as written there. A repository's connection changes them in the
+	 *  repository's file, never from this page.
+	 */
+	functions: string[],
 };
 
 export type McpAccessKindItem = "readOnly" | "readWrite" | 
@@ -7331,6 +7380,36 @@ export type ReferencedRowsItem = {
 export type RefusedFilterItem = {
 	filter: string,
 	reason: string,
+};
+
+/**
+ *  How many calls of one function agents were refused on one connection (ADR-072, point 7),
+ *  as the core counts them. `function` is an agent's text: shown as text.
+ */
+export type RefusedFunctionItem = RefusedFunctionItem_Serialize | RefusedFunctionItem_Deserialize;
+
+/**
+ *  How many calls of one function agents were refused on one connection (ADR-072, point 7),
+ *  as the core counts them. `function` is an agent's text: shown as text.
+ */
+export type RefusedFunctionItem_Deserialize = {
+	/**  The connection's folder (ADR-075); null for a personal connection. */
+	folder?: string | null,
+	connection: string,
+	function: string,
+	count: number,
+};
+
+/**
+ *  How many calls of one function agents were refused on one connection (ADR-072, point 7),
+ *  as the core counts them. `function` is an agent's text: shown as text.
+ */
+export type RefusedFunctionItem_Serialize = {
+	/**  The connection's folder (ADR-075); null for a personal connection. */
+	folder: string | null,
+	connection: string,
+	function: string,
+	count: number,
 };
 
 /**  A table or view chosen in the explorer. */

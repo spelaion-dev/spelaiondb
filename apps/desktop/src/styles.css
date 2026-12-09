@@ -5814,6 +5814,15 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .mcp-events-table th, .mcp-events-table td { text-align: left; vertical-align: top; padding: 5px 8px; border-bottom: 1px solid var(--line); }
 .mcp-events-table th { font-weight: 600; color: var(--muted); }
 .mcp-events-table .nowrap { white-space: nowrap; }
+/* A connection's functions for agents (SDB-494), as its file names them; and the functions
+   agents were refused, counted per connection. Names come from files and agents: text. */
+.mcp-functions { list-style: none; margin: 0 0 var(--space-md); padding: 0; display: flex; flex-direction: column; gap: var(--space-xs); }
+.mcp-functions code, .mcp-refused-functions code { font-family: var(--font-code); overflow-wrap: anywhere; }
+.mcp-refused-functions { width: 100%; border-collapse: collapse; margin-bottom: var(--space-lg); }
+.mcp-refused-functions caption { text-align: left; font-weight: 600; padding: var(--space-xs) 0; }
+.mcp-refused-functions th, .mcp-refused-functions td { text-align: left; vertical-align: top; padding: var(--space-xs) var(--space-sm); border-bottom: 1px solid var(--line); }
+.mcp-refused-functions th { font-weight: 600; color: var(--muted); }
+.mcp-refused-functions .count { text-align: right; font-variant-numeric: tabular-nums; }
 .mcp-statement { white-space: pre-wrap; word-break: break-word; font-size: var(--text-sm); }
 .mcp-detail { font-size: var(--text-sm); margin-top: var(--space-2xs); }
 .mcp-status-ok { color: var(--tone-green); border-color: var(--tone-green); }
@@ -6831,6 +6840,28 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .their-plugin-facts dt { color: var(--muted); }
 .their-plugin-facts dd { margin: 0; overflow-wrap: anywhere; }
 .missing-plugin { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-md); padding: var(--space-xs) 0; color: var(--fg); }
+
+/* Entries of the form's functions for agents that the core refuses (SDB-494): each under the
+   field, its text as typed beside the core's reason. */
+.function-problems {
+  list-style: none;
+  margin: var(--space-xs) 0;
+  padding: 0;
+}
+.function-problems li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  line-height: 1.5;
+}
+.function-problems .icon {
+  flex: none;
+  margin-top: var(--space-2xs);
+}
+.function-problems code {
+  font-family: var(--font-code);
+  overflow-wrap: anywhere;
+}
 
 /* A connection whose TLS does not check its server (SDB-395): in the form, the connection
    test and the explorer's row. */
