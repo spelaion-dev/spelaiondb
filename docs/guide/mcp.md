@@ -200,9 +200,17 @@ is sent, with the code `function_not_listed`, and the refusal names the function
 in the statement and in every statement nested in it: a CTE, a subquery, a table function in
 `FROM`, the query of a `CREATE VIEW`, a column's `DEFAULT`, an index's expression.
 
-**No engine has its list yet.** Each engine's list comes in a release of its own; until then
-its agents keep today's check: any function may be called except the ones refused by name below,
-and `[mcp] functions` changes nothing.
+**PostgreSQL has its list**, and so do the servers that speak its protocol and get agents
+(CockroachDB, YugabyteDB): about two thousand built-ins of `pg_catalog` that only compute
+(text, numbers, dates, JSON, arrays, aggregates and window functions, the catalog's own
+`pg_get_…` and `format_type`, sizes, `random()`, `gen_random_uuid()`, `nextval()`…). Left off:
+what reads files, reaches other servers, runs SQL given as text, changes the session or the
+server, takes locks or waits (`pg_sleep`, `set_config`, `pg_advisory_xact_lock`, `lo_get`,
+`pg_notify`, `setval`…). **An extension's functions (PostGIS's `st_*`, for example), your
+team's own functions, and CockroachDB's and YugabyteDB's own functions are refused to agents
+until the connection lists them in `[mcp] functions`.** Each other engine's list comes in a
+release of its own; until then its agents keep today's check: any function may be called except
+the ones refused by name below, and `[mcp] functions` changes nothing.
 
 A connection adds its own functions in its file:
 

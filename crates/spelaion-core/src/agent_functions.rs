@@ -24,7 +24,9 @@
 //! which the parser holds a function call in a place the walk does not count is refused
 //! ([`unvisited_calls`]).
 
+use std::collections::HashSet;
 use std::ops::ControlFlow;
+use std::sync::LazyLock;
 
 use spelaion_config::FunctionEntry;
 use sqlparser::ast::{
@@ -41,8 +43,103 @@ pub(crate) struct EngineFunctions {
     /// The engine's system schemas (`pg_catalog`): a name written with one is a built-in.
     pub(crate) system_schemas: &'static [&'static str],
     /// The built-ins, in lower case.
-    pub(crate) names: &'static [&'static str],
+    pub(crate) names: HashSet<&'static str>,
 }
+
+/// PostgreSQL's built-ins that only compute, generated from `pg_catalog` and reviewed
+/// (`scripts/agent-functions-postgres.sh`, ADR-072, point 9). The servers of its protocol use
+/// it too (CockroachDB, YugabyteDB): their own functions are refused until a connection names
+/// them (point 8).
+const POSTGRES_LIST: &str = include_str!("agent_functions/postgres.txt");
+
+/// The VOLATILE names on PostgreSQL's list, reviewed one by one: random values, the clock, the
+/// database's own sizes and its partitions, and a sequence's next and current values (a write's
+/// DEFAULT and INSERT use them; a read-only transaction refuses `nextval`). The script's
+/// `VOLATILE_ON`; the catalog test (`tests/agents_engines.rs`) fails when the list holds any
+/// other VOLATILE name.
+#[doc(hidden)]
+pub const POSTGRES_REVIEWED_VOLATILE: &[&str] = &[
+    "array_sample",
+    "array_shuffle",
+    "clock_timestamp",
+    "currval",
+    "gen_random_uuid",
+    "lastval",
+    "nextval",
+    "pg_database_size",
+    "pg_indexes_size",
+    "pg_partition_ancestors",
+    "pg_partition_tree",
+    "pg_relation_size",
+    "pg_table_size",
+    "pg_total_relation_size",
+    "random",
+    "random_normal",
+    "timeofday",
+];
+
+/// PostgreSQL's built-in syntax that the SQL parser reads as a call, though `pg_proc` has no
+/// function by that name: `COALESCE`, `CURRENT_TIMESTAMP`, `ROW`, the SQL/XML and SQL/JSON
+/// forms…
+/// The grammar builds these, so no schema can define them in their place.
+const POSTGRES_SYNTAX: &[&str] = &[
+    "coalesce",
+    "current_catalog",
+    "current_date",
+    "current_time",
+    "current_timestamp",
+    "greatest",
+    "grouping",
+    "json",
+    "json_array",
+    "json_arrayagg",
+    "json_exists",
+    "json_objectagg",
+    "json_query",
+    "json_scalar",
+    "json_serialize",
+    "json_value",
+    "least",
+    "localtime",
+    "localtimestamp",
+    "merge_action",
+    "nullif",
+    "row",
+    "user",
+    "xmlattributes",
+    "xmlconcat",
+    "xmlelement",
+    "xmlforest",
+    "xmlparse",
+    "xmlpi",
+    "xmlroot",
+    "xmlserialize",
+];
+
+/// The names of a list file: one per line, `#` starts a comment line.
+fn list_names(file: &'static str) -> impl Iterator<Item = &'static str> {
+    file.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+}
+
+/// An engine's generated list, as its data file has it (the built-in syntax is not on it), for
+/// the tests that check it against the engine's catalog (ADR-072, point 9). Empty for an engine
+/// without a list.
+#[doc(hidden)]
+pub fn generated_agent_functions(engine: &str) -> Vec<&'static str> {
+    match engine {
+        "postgres" => list_names(POSTGRES_LIST).collect(),
+        _ => Vec::new(),
+    }
+}
+
+static POSTGRES: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
+    system_schemas: &["pg_catalog"],
+    names: list_names(POSTGRES_LIST)
+        .chain(POSTGRES_SYNTAX.iter().copied())
+        .collect(),
+});
 
 /// The engine's list, or `None` where the engine has none yet and keeps today's check.
 fn engine_functions(engine: &str) -> Option<&'static EngineFunctions> {
@@ -50,9 +147,11 @@ fn engine_functions(engine: &str) -> Option<&'static EngineFunctions> {
     if let Some(list) = tests::test_list(engine) {
         return Some(list);
     }
-    // No engine has its list yet (ADR-072, "What follows", 2 to 6).
-    let _ = engine;
-    None
+    // One engine per change (ADR-072, "What follows", 3 to 6).
+    match engine {
+        "postgres" => Some(&POSTGRES),
+        _ => None,
+    }
 }
 
 /// The functions a connection lets agents call (`[mcp] functions`), read.
@@ -166,7 +265,7 @@ impl Calls<'_> {
                 }
             }
         }
-        let listed = |name: &str| self.list.names.contains(&name);
+        let listed = |name: &str| self.list.names.contains(name);
         let allowed = match parts.as_slice() {
             [name] => listed(name) || self.entries.iter().any(|e| e.allows(None, name)),
             [schema, name] => {
@@ -328,10 +427,11 @@ pub(crate) mod tests {
     use super::*;
     use crate::classify::{classify_read_only, classify_read_only_connection};
 
-    /// A small list, used only by these tests: no engine has its own yet.
-    static TEST_LIST: EngineFunctions = EngineFunctions {
+    /// A small list, used only by the tests of the rule itself, so they do not depend on
+    /// PostgreSQL's generated list.
+    static TEST_LIST: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
         system_schemas: &["pg_catalog"],
-        names: &[
+        names: [
             "lower",
             "upper",
             "count",
@@ -343,8 +443,10 @@ pub(crate) mod tests {
             "string_agg",
             "unnest",
             "nextval",
-        ],
-    };
+        ]
+        .into_iter()
+        .collect(),
+    });
 
     thread_local! {
         static LIST_ON: Cell<bool> = const { Cell::new(false) };
@@ -602,14 +704,125 @@ pub(crate) mod tests {
 
     #[test]
     fn an_engine_without_a_list_keeps_todays_check() {
-        // No list on: any function passes, the refused names still do not.
+        // No list: any function passes, the refused names still do not.
         let none = AgentFunctions::default();
-        assert_eq!(read("select my_func(1)", &none).unwrap(), ReadKind::Query);
-        assert!(classify_agent_read("mysql", "select my_func(1)", &none).is_ok());
-        assert!(read("select pg_read_file('x')", &none).is_err());
+        for engine in ["mysql", "sqlite", "sqlserver", "duckdb"] {
+            assert!(
+                classify_agent_read(engine, "select my_func(1)", &none).is_ok(),
+                "{engine}"
+            );
+        }
+        assert!(classify_agent_read("mysql", "select load_file('x')", &none).is_err());
         let _list = WithTestList::on();
         assert!(classify_agent_read("mysql", "select my_func(1)", &none).is_ok());
         assert!(classify_agent_read("sqlite", "select my_func(1)", &none).is_ok());
+    }
+
+    /// PostgreSQL's generated list, as agents get it (no test list on).
+    fn postgres(sql: &str, functions: &AgentFunctions) -> Result<ReadKind, ReadError> {
+        classify_agent_read("postgres", sql, functions)
+    }
+
+    #[test]
+    fn postgres_has_its_list_and_ordinary_queries_pass() {
+        let none = AgentFunctions::default();
+        assert!(generated_agent_functions("postgres").len() > 1000);
+        assert!(generated_agent_functions("mysql").is_empty());
+        for sql in [
+            "select lower(name), upper(name), length(name), count(*) from t group by 1, 2, 3",
+            "select date_trunc('day', created_at), sum(total), avg(total) from orders group by 1",
+            "select now(), current_timestamp, current_date, localtimestamp, current_user",
+            "select coalesce(a, b), nullif(a, 0), greatest(a, b), least(a, b) from t",
+            "select to_char(now(), 'YYYY-MM-DD'), extract(year from now()), age(now())",
+            "select row_number() over (order by a), rank() over (order by a), lag(a) over () from t",
+            "select string_agg(a, ','), array_agg(a), json_agg(t), jsonb_build_object('a', 1) from t",
+            "select * from generate_series(1, 3), unnest(array[1, 2])",
+            "select pg_catalog.format_type(atttypid, atttypmod) from pg_attribute",
+            "select pg_get_viewdef('v'::regclass), pg_total_relation_size('t'), pg_size_pretty(1)",
+            "select random(), gen_random_uuid(), clock_timestamp()",
+            "select regexp_replace(a, 'x', 'y'), split_part(a, ',', 1), md5(a) from t",
+            "select jsonb_path_query(doc, '$.a'), doc ->> 'a' from t",
+            "select xmlforest(a, b), xmlconcat(a, b), row(1, 2), json_value(doc, '$.a') from t",
+        ] {
+            if let Err(e) = postgres(sql, &none) {
+                panic!("{sql}: {e}");
+            }
+        }
+    }
+
+    #[test]
+    fn postgres_refuses_what_is_not_a_built_in_that_only_computes() {
+        let none = AgentFunctions::default();
+        for (sql, name) in [
+            // An extension's function, a user's function, and the servers of the protocol's own.
+            ("select st_distance(a, b) from t", "st_distance"),
+            ("select public.st_astext(g) from t", "public.st_astext"),
+            ("select my_func(1)", "my_func"),
+            ("select crdb_internal.node_id()", "crdb_internal.node_id"),
+            ("select yb_servers()", "yb_servers"),
+            // VOLATILE built-ins that move, wait, or change the session.
+            ("select setval('s', 1)", "setval"),
+            ("select pg_sleep(10)", "pg_sleep"),
+            ("select setseed(0.5)", "setseed"),
+            ("select pg_notify('c', 'x')", "pg_notify"),
+            ("select lo_get(1)", "lo_get"),
+            ("select pg_advisory_xact_lock(1)", "pg_advisory_xact_lock"),
+            // Not VOLATILE, and still off: it reads the server's files.
+            (
+                "select * from pg_available_extensions()",
+                "pg_available_extensions",
+            ),
+            // A built-in's name in a schema that is not the system's.
+            ("select public.lower('a')", "public.lower"),
+        ] {
+            match postgres(sql, &none) {
+                Err(ReadError::FunctionNotListed(reason)) => {
+                    assert!(reason.starts_with(&format!("{name}()")), "{sql}: {reason}")
+                }
+                other => panic!("{sql}: {other:?}"),
+            }
+        }
+        // A connection's entry allows an extension's functions, and never a refused name.
+        let postgis = entries(&["st_*", "pg_read_file"]);
+        assert!(postgres("select st_distance(a, b) from t", &postgis).is_ok());
+        assert!(matches!(
+            postgres("select pg_read_file('/etc/passwd')", &postgis),
+            Err(ReadError::Rejected(reason)) if reason.contains("reaches outside")
+        ));
+    }
+
+    #[test]
+    fn no_listed_name_is_refused_today() {
+        // The refused names stay and win (ADR-072, point 4): none is on the list, nor in
+        // the reviewed sets.
+        let names = generated_agent_functions("postgres")
+            .into_iter()
+            .chain(POSTGRES_SYNTAX.iter().copied())
+            .chain(POSTGRES_REVIEWED_VOLATILE.iter().copied());
+        for name in names {
+            let sql = format!("select \"{name}\"(1)");
+            let statement = sqlparser::parser::Parser::parse_sql(
+                &sqlparser::dialect::PostgreSqlDialect {},
+                &sql,
+            )
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+            assert_eq!(
+                crate::classify::reaches_outside("postgres", &statement),
+                None,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_reviewed_volatile_names_and_the_syntax_are_lower_case_and_listed() {
+        let listed: HashSet<_> = generated_agent_functions("postgres").into_iter().collect();
+        for name in POSTGRES_REVIEWED_VOLATILE {
+            assert!(listed.contains(name), "{name} is reviewed but not listed");
+        }
+        for name in POSTGRES_SYNTAX.iter().chain(listed.iter()) {
+            assert_eq!(name.to_ascii_lowercase(), *name);
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Agents' reads and writes (ADR-020) on MySQL and MariaDB (`SPELAION_TEST_MYSQL`,
 //! `SPELAION_TEST_MARIADB`), SQL Server (`SPELAION_TEST_MSSQL`), PostgreSQL (`SPELAION_TEST_PG`)
-//! and DuckDB (always). Each test
+//! and DuckDB (always), and PostgreSQL's list of the functions agents may call, checked against
+//! its catalog (ADR-072). Each test
 //! tries to get around the barriers: what the parser lets through must still be stopped by the
 //! engine, and nothing may be left open after an error or a timeout. What a test creates on
 //! the shared servers is dropped even when one of its assertions fails (`support`).
@@ -11,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use spelaion_core::{
-    CoreEvent, ReadError, ReadKind, ReadLimits, ResultStore, Session, WriteError, WriteLimits,
+    AgentFunctions, CoreEvent, POSTGRES_REVIEWED_VOLATILE, ReadError, ReadKind, ReadLimits,
+    ResultStore, Session, WriteError, WriteLimits, generated_agent_functions,
 };
 use spelaion_driver_api::{ConnectParams, Driver, Secret, TlsMode, Value};
 
@@ -110,6 +112,11 @@ fn timed_out<T: std::fmt::Debug>(result: Result<T, ReadError>, started: Instant)
 }
 
 async fn postgres() -> Option<Session> {
+    postgres_on("spelaion").await
+}
+
+/// A PostgreSQL session on `database` of the test server (`spelaion_gis` has PostGIS).
+async fn postgres_on(database: &str) -> Option<Session> {
     let Ok(addr) = std::env::var("SPELAION_TEST_PG") else {
         eprintln!("SPELAION_TEST_PG not set: test skipped");
         return None;
@@ -120,7 +127,7 @@ async fn postgres() -> Option<Session> {
         port: port.parse().unwrap(),
         user: "spelaion".into(),
         password: Some(Secret::new("spelaion")),
-        database: "spelaion".into(),
+        database: database.into(),
         ..Default::default()
     };
     let driver = engines::postgres();
@@ -204,6 +211,271 @@ async fn postgres_unicode_escaped_names_and_sql_given_as_text_do_not_bypass_agen
     };
     cleaning_up(body, |panicked| {
         run_cleanup("postgres", &session, &drops, panicked)
+    })
+    .await;
+}
+
+/// `names` as a PostgreSQL text array.
+fn text_array(names: &[&str]) -> String {
+    let quoted: Vec<String> = names
+        .iter()
+        .map(|name| format!("'{}'", name.replace('\'', "''")))
+        .collect();
+    format!("array[{}]::text[]", quoted.join(", "))
+}
+
+/// The catalog checks the review (ADR-072, point 9): every listed name is a function of
+/// `pg_catalog` on the server the tests run against, and none is VOLATILE unless it is on the
+/// reviewed set. (That no refused name is on the list is a unit test of `agent_functions.rs`.)
+#[tokio::test]
+async fn postgres_agent_function_list_matches_the_catalog() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some(session) = postgres().await else {
+        return;
+    };
+    let listed = generated_agent_functions("postgres");
+    assert!(listed.len() > 1000, "{}", listed.len());
+    let names = text_array(&listed);
+    let missing = first(
+        &session,
+        &format!(
+            "select coalesce(string_agg(name, ', ' order by name), '') from unnest({names}) as name
+             where not exists (
+               select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+               where n.nspname = 'pg_catalog' and p.proname = name)"
+        ),
+    )
+    .await;
+    assert_eq!(missing, "", "listed, and not functions of pg_catalog");
+    let volatile = first(
+        &session,
+        &format!(
+            "select coalesce(string_agg(distinct p.proname, ', '), '')
+             from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'pg_catalog' and p.provolatile = 'v'
+               and p.proname = any({names}) and p.proname <> all({})",
+            text_array(POSTGRES_REVIEWED_VOLATILE)
+        ),
+    )
+    .await;
+    assert_eq!(volatile, "", "listed, VOLATILE and not reviewed");
+    // Each reviewed VOLATILE name is VOLATILE indeed: the set holds nothing it need not.
+    let not_volatile = first(
+        &session,
+        &format!(
+            "select coalesce(string_agg(name, ', '), '') from unnest({}) as name
+             where not exists (
+               select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+               where n.nspname = 'pg_catalog' and p.proname = name and p.provolatile = 'v')",
+            text_array(POSTGRES_REVIEWED_VOLATILE)
+        ),
+    )
+    .await;
+    assert_eq!(not_volatile, "", "reviewed as VOLATILE, and not VOLATILE");
+}
+
+#[track_caller]
+fn not_listed<T: std::fmt::Debug>(result: Result<T, ReadError>, sql: &str, name: &str) {
+    match result {
+        Err(ReadError::FunctionNotListed(reason)) => {
+            assert!(reason.starts_with(&format!("{name}()")), "{sql}: {reason}")
+        }
+        other => panic!("{sql}: {other:?}"),
+    }
+}
+
+#[track_caller]
+fn write_not_listed<T: std::fmt::Debug>(result: Result<T, WriteError>, sql: &str, name: &str) {
+    match result {
+        Err(WriteError::FunctionNotListed(reason)) => {
+            assert!(reason.starts_with(&format!("{name}()")), "{sql}: {reason}")
+        }
+        other => panic!("{sql}: {other:?}"),
+    }
+}
+
+/// Agents call PostgreSQL's listed built-ins; a user's function and a name refused for
+/// everyone are refused, through `run_read_only` and `run_write`, and nothing is sent.
+#[tokio::test]
+async fn postgres_agents_call_only_listed_functions() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some(session) = postgres().await else {
+        return;
+    };
+    let n = std::process::id();
+    let t = format!("agent_fn_t_{n}");
+    let f = format!("agent_fn_f_{n}");
+    let drops = [
+        format!("drop table if exists {t}"),
+        format!("drop function if exists {f}(int)"),
+    ];
+    let body = async {
+        run(
+            &session,
+            &format!(
+                "drop table if exists {t}; create table {t} (id int primary key, v text);
+                 create or replace function {f}(x int) returns int language sql as 'select x + 1'"
+            ),
+        )
+        .await;
+        // Listed built-ins pass, in reads and writes.
+        for sql in [
+            format!("select lower('A'), count(*), now() is not null, coalesce(null, 1) from {t}"),
+            format!("select pg_size_pretty(pg_total_relation_size('{t}')), format_type(23, -1)"),
+            format!(
+                "select * from generate_series(1, 3) as g where g > (select count(*) from {t})"
+            ),
+            format!("explain select string_agg(v, ',') from {t}"),
+        ] {
+            if let Err(e) = session.run_read_only(&sql, &limits(5)).await {
+                panic!("{sql}: {e}");
+            }
+        }
+        session
+            .run_unattended_write(
+                &format!("insert into {t} values (1, lower('X') || gen_random_uuid()::text)"),
+                &write_limits(),
+            )
+            .await
+            .unwrap();
+        // A user's function is refused, written plainly, with its schema or in a CTE.
+        for (sql, name) in [
+            (format!("select {f}(1)"), f.clone()),
+            (format!("select public.{f}(1)"), format!("public.{f}")),
+            (
+                format!("with x as (select {f}(id) as v from {t}) select * from x"),
+                f.clone(),
+            ),
+            (format!("select * from {f}(1)"), f.clone()),
+        ] {
+            not_listed(session.run_read_only(&sql, &limits(5)).await, &sql, &name);
+        }
+        let sql = format!("insert into {t} values (2, {f}(1)::text)");
+        write_not_listed(
+            session.run_unattended_write(&sql, &write_limits()).await,
+            &sql,
+            &f,
+        );
+        let sql = format!("update {t} set v = {f}(id)::text where id = 1");
+        write_not_listed(
+            session.run_unattended_write(&sql, &write_limits()).await,
+            &sql,
+            &f,
+        );
+        // A name refused for everyone keeps its refusal, ahead of the list's.
+        rejected(
+            session
+                .run_read_only("select pg_read_file('/etc/passwd')", &limits(5))
+                .await,
+            "pg_read_file",
+        );
+        assert!(matches!(
+            session
+                .run_unattended_write(
+                    &format!("insert into {t} select 3, pg_read_file('/etc/passwd')"),
+                    &write_limits()
+                )
+                .await,
+            Err(WriteError::Rejected(_))
+        ));
+        // Nothing refused was sent: the table holds the one listed write.
+        assert_eq!(
+            first(&session, &format!("select count(*) from {t}")).await,
+            "1"
+        );
+        assert_eq!(
+            first(&session, &format!("select v from {t} where id = 1"))
+                .await
+                .get(..1),
+            Some("x")
+        );
+    };
+    cleaning_up(body, |panicked| {
+        run_cleanup("postgres", &session, &drops, panicked)
+    })
+    .await;
+}
+
+/// An extension's functions (PostGIS) are refused to agents until the connection names them in
+/// `[mcp] functions`; an entry never allows a refused name.
+#[tokio::test]
+async fn postgres_a_connection_entry_allows_an_extensions_functions_and_no_refused_name() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some(plain) = postgres_on("spelaion_gis").await else {
+        return;
+    };
+    let Some(listed) = postgres_on("spelaion_gis").await else {
+        return;
+    };
+    let listed = listed.with_agent_functions(AgentFunctions::new(&[
+        "st_*".to_string(),
+        "pg_read_file".to_string(),
+        "public.*".to_string(),
+    ]));
+    let t = format!("agent_fn_gis_{}", std::process::id());
+    let drops = [format!("drop table if exists {t}")];
+    let body = async {
+        run(
+            &plain,
+            &format!("drop table if exists {t}; create table {t} (id int primary key, p text)"),
+        )
+        .await;
+        let read = "select st_astext(st_point(1, 2))";
+        not_listed(
+            plain.run_read_only(read, &limits(1)).await,
+            read,
+            "st_astext",
+        );
+        let qualified = "select public.st_astext(public.st_point(1, 2))";
+        not_listed(
+            plain.run_read_only(qualified, &limits(1)).await,
+            qualified,
+            "public.st_astext",
+        );
+        let write = format!("insert into {t} values (1, st_astext(st_point(1, 2)))");
+        write_not_listed(
+            plain.run_unattended_write(&write, &write_limits()).await,
+            &write,
+            "st_astext",
+        );
+        assert_eq!(
+            first(&plain, &format!("select count(*) from {t}")).await,
+            "0"
+        );
+
+        // With the connection's entries, the same calls run.
+        for sql in [read, qualified] {
+            let result = listed
+                .run_read_only(sql, &limits(1))
+                .await
+                .unwrap_or_else(|e| panic!("{sql}: {e}"));
+            assert_eq!(result.rows.len(), 1, "{sql}");
+        }
+        listed
+            .run_unattended_write(&write, &write_limits())
+            .await
+            .unwrap_or_else(|e| panic!("{write}: {e}"));
+        assert_eq!(
+            first(&plain, &format!("select p from {t} where id = 1")).await,
+            "POINT(1 2)"
+        );
+        // A refused name stays refused, whatever the entries say.
+        for sql in [
+            "select pg_read_file('/etc/passwd')",
+            "select public.pg_read_file('/etc/passwd')",
+        ] {
+            rejected(listed.run_read_only(sql, &limits(1)).await, sql);
+        }
+        // An entry with a schema does not allow an unqualified call of another name.
+        let other = "select my_missing_func(1)";
+        not_listed(
+            listed.run_read_only(other, &limits(1)).await,
+            other,
+            "my_missing_func",
+        );
+    };
+    cleaning_up(body, |panicked| {
+        run_cleanup("postgres", &plain, &drops, panicked)
     })
     .await;
 }

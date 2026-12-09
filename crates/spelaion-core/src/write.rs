@@ -1168,7 +1168,8 @@ mod tests {
 
     /// Agents' writes call only listed functions (ADR-072), wherever a statement holds a call:
     /// a view's query, a column's DEFAULT, CHECK and generated value, an index's expression,
-    /// ON CONFLICT, RETURNING, MERGE. Checked with the test list, the only one there is yet.
+    /// ON CONFLICT, RETURNING, MERGE. Checked with the test list, so the rule's tests do not
+    /// depend on PostgreSQL's generated list.
     #[test]
     fn writes_call_only_listed_functions() {
         let _list = crate::agent_functions::tests::WithTestList::on();
@@ -1299,13 +1300,30 @@ mod tests {
     }
 
     /// With no engine's list, agents' writes are checked as before: any function passes.
+    /// PostgreSQL has its list.
     #[test]
     fn writes_on_an_engine_without_a_list_keep_todays_check() {
         let none = AgentFunctions::default();
         assert!(
             check_agent_write(
+                &SqliteDialect,
+                "insert into t (a) values (my_func(1))",
+                &none
+            )
+            .is_ok()
+        );
+        assert!(matches!(
+            check_agent_write(
                 &PostgresDialect,
                 "insert into t (a) values (my_func(1))",
+                &none
+            ),
+            Err(WriteError::FunctionNotListed(_))
+        ));
+        assert!(
+            check_agent_write(
+                &PostgresDialect,
+                "insert into t (a, b) values (lower('x'), nextval('s'))",
                 &none
             )
             .is_ok()
