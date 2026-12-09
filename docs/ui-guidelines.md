@@ -156,12 +156,13 @@ Each role is defined for both themes:
   tab's state (Connected and the version, the first thing to shorten; Reconnect when the session
   is lost; the Read-only session chip), and at the right the result's tools. The filter bar:
   WHERE and ORDER BY as fields with their labels inside in `--text-xs` uppercase (600,
-  `letter-spacing: 0.04em`), the field's focus ring around label and text, then Apply. The row
-  edit bar, on `--editor-bg`, only when the core says the rows can be edited: Add row, Duplicate,
+  `letter-spacing: 0.04em`), the field's focus ring around label and text, then Apply. The grid.
+  The row edit bar, below the grid as in a query's results (ADR-108), on `--editor-bg` with a
+  `--line` above it, only when the core says the rows can be edited: Add row, Duplicate,
   Delete and Revert at the left, Undo and Redo after a divider, then at the right the pending
   count as an amber badge (`--warning-soft` and `--warning-fg`, "1 pending change", with what
   each change is in its tooltip; "No pending changes" in `--muted` when there is none), Discard
-  and Save changes (primary). The grid. The status line: the pages at the left (first, previous,
+  and Save changes (primary). The status line: the pages at the left (first, previous,
   the page's number, "rows 1–500 of 12,480", next, last, then rows per page, Count and Load every
   row…), and at the right how the rows can be edited, the rows and the time, on one line at
   1280×800 (SDB-614): the editability is a short label ("Editable", "Read-only", "Checking…")

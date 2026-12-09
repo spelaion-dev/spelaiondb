@@ -461,13 +461,15 @@
 - A table data tab is the object tab archetype (ADR-100, point 2): `EditorTab` draws it without
   the connection row, as one `.object-panel` whose children are, in order, `.object-bar` (logo,
   connection, type badge, `schema.object`, the tab's status and chips, and `.object-tools`),
-  `.table-bar` (`TableDataBar`: WHERE, ORDER BY, Apply), `.object-edit-row` and the
+  `.table-bar` (`TableDataBar`: WHERE, ORDER BY, Apply) and the
   `.results-pane`. `Results` takes `objectLayout`: it draws no result tabs, portals its
   `.result-tools` into `.object-tools`, and ends with `.object-status` (`TablePager` at the left;
   `.object-status-end` at the right: `TableEditability`, the short label of `editabilityStatus`
   with its full text as tooltip and `aria-describedby`, then the `.statusline` with the rows and
   the time). The smoke test checks that line is one bar high at its window size (SDB-614).
-  `ResultGrid` portals the row edit bar into `.object-edit-row` (`editBarTarget`) only when the
+  `Results` draws `.object-edit-row` itself, between the grid and `.object-status` (ADR-108; the
+  tab gives it `objectLayout.editRow`: the ref, and the height to hold). `ResultGrid` portals the
+  row edit bar into it (`editBarTarget`) only when the
   core says the rows can be edited, so the row is empty and hidden otherwise; while a page or a
   refresh loads (the grid unmounts), `EditorTab` keeps the row at the bar's last measured height
   (`.holding`, SDB-613), which decides nothing about editability, and `Results` draws the run's
@@ -482,8 +484,8 @@
 - The other object tabs reuse those classes (SDB-611). `ObjectSource` (`ObjectBar.tsx`) draws
   the left of every `.object-bar` (logo, connection, type badge, `.object-name` with
   `title="schema.object"`); table data, `TableDetailsView` and `ResultsWindow` all use it.
-  `ResultsWindow` is a raised `.object-panel` whose children are `.object-bar`,
-  `.object-edit-row` (always empty: `editingState` is `detached`, ADR-083) and `.results-pane`;
+  `ResultsWindow` is a raised `.object-panel` whose children are `.object-bar`
+  and `.results-pane` (whose `.object-edit-row` stays empty: `editingState` is `detached`, ADR-083);
   it passes `objectLayout` with `tabs` (`.object-result-tabs`, where `Results` portals
   `ResultTabList` only when the run holds several results, or one result beside messages that
   say more than its statement's own line, `messagesSayMore` in `scriptRun.ts`, or while the
