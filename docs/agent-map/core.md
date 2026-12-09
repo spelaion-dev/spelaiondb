@@ -664,7 +664,10 @@
   existed after the others, folder by folder), each connection looked up only in the folder it
   was kept under. History and saved queries list every open folder's and the personal ones
   (`history_page`, `snippet_page` and the rest take the open folders' keys; each entry has its
-  `workspace`).
+  `workspace`). History records and reads go through `audit::redact_secrets`; its SQL marker
+  scan includes all six ASCII SQL whitespace characters and flexible whitespace in
+  `IDENTIFIED BY`, preserving the
+  SQL string prefix (`N` or `E`). History exports use that same core masker.
   `notebook/` (ADR-087, SDB-36) reads and writes SQL notebooks: `format.rs` is the file format
   (a front matter block, `sql cell=<name>` fences, `<!-- cell -->` between two Markdown cells)
   and its round trip, which the tests hold (`write(parse(write(x))) == write(x)`); files go

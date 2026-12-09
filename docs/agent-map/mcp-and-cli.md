@@ -87,7 +87,11 @@
   of the folder the server serves for a repository connection, none for a personal one or for
   entries from before 0.17; `audit_folder` takes it from the call's snapshot through
   `ConnectionKey`); the app's Activity tab reads it through `spelaion-core::audit`, which masks
-  secrets (`redact_secrets`) before anything is shown or exported. The Activity tab filters by
+  secrets (`redact_secrets`) before anything is shown or exported. Its SQL marker scanner treats
+  SQL whitespace (including CRLF/LF between `IDENTIFIED` and `BY`) consistently for history and
+  CSV/JSON exports. A resolver failure from a secret provider is a safe core error containing
+  only the provider kind; references, commands and helper stderr never enter MCP results or
+  audit details. The Activity tab filters by
   folder (`AuditFilter.folder`: `AuditFolder::Folder(root)` or `NoFolder`, a store query) and
   lists the recorded folders (`audit_folders`); both exports end with a `folder` column, then a
   `database` one. A read or write records the database it ran in (`audit.database`, SDB-32):
