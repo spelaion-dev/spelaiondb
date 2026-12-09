@@ -70,7 +70,8 @@ fn main() {
         };
         let Ok(mut query) = db.prepare(
             "select connection, tool, statement from audit
-             where tool in ('run_query', 'explain_query', 'execute_write')",
+             where tool in ('run_query', 'explain_query', 'execute_write')
+               and decision <> 'write_intent'",
         ) else {
             unreadable += 1;
             continue;
