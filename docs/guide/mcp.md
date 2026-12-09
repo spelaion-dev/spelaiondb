@@ -2,7 +2,9 @@
 
 `spelaiondb mcp` gives an agent access to the connections you mark with
 `[mcp] exposed = true` ("Expose to AI agents" in the connection form). Agents only read,
-unless you choose "Agents can: Read and write" (`[mcp] writes = "allow"`, ADR-019): then the
+unless you choose "Agents can: Write after I approve" (`[mcp] writes = "confirm"`, ADR-071:
+each write waits for your approval in SpelaionDB, and is refused while the app is closed) or
+"Agents can: Read and write" (`[mcp] writes = "allow"`, ADR-019: unattended). Then the
 `execute_write` tool runs one statement at a time in its own transaction: data changes and
 `CREATE`/`ALTER` of tables, views, indexes, schemas and sequences. `DROP`, `TRUNCATE`,
 `DELETE`/`UPDATE` without `WHERE`, procedures, permissions, settings, transaction control and
@@ -158,9 +160,11 @@ only with `read_only`, is one of `all_agents`, `connection_override`, `connectio
 
 A connection can ask for a person's approval of each agent's write (ADR-071): with
 `[mcp] writes = "confirm"`, or with `writes = "allow"` when its connection type has
-`confirm_agent_writes = true` or you asked for it for every connection. A type's setting only
-adds up, as its other safeguards do: your own file cannot switch off a team's. The built-in
-Production type does not turn it on. Every read-only reason wins over an approval, and reads
+`confirm_agent_writes = true` or you asked for it for every connection. In the app, the first is
+"Agents can: Write after I approve" in the connection form, and the second is "Approve each
+write from AI agents" in Settings → Connection types. A type's setting only adds up, as its
+other safeguards do: your own file cannot switch off a team's, and the form shows a team's
+setting ticked and locked. The built-in Production type does not turn it on. Every read-only reason wins over an approval, and reads
 are never asked about.
 
 On such a connection `execute_write` goes like this:

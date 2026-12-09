@@ -36,6 +36,17 @@ the connection's file, so it is reviewed in pull requests and pinned by trust li
 field. Nothing personal can add to a repository's connection, and no connection type can add
 names.
 
+A team can also require a person's approval of every agent's write on its connections
+(ADR-071): `confirm_agent_writes = true` on a type in `.spelaion/connection-types.toml`
+(**Approve each write from AI agents** in Settings → Connection types). Like the type's other
+safeguards it only adds up: in each person's Settings it shows ticked and cannot be unticked,
+and no personal file switches it off. Its connections then ask before each agent's write even
+when they say `writes = "allow"`, and with SpelaionDB closed those writes are refused. The
+built-in Production type does not ask by default, so a team that wants it on Production sets it
+on `[types.prod]`. A change to the setting in the team's file is reviewed, like any change to a
+type, before it applies. Each connection can also ask on its own with `[mcp] writes =
+"confirm"` (**Agents can: Write after I approve** in the form).
+
 Commit the team's SSH server keys as `.spelaion/known_hosts` (the usual `known_hosts`
 format; copy the lines from your own `~/.ssh/known_hosts` or SpelaionDB's after checking each
 server once). They are checked before anyone's own files, so a newcomer's first connection

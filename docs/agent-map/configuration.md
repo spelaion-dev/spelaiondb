@@ -174,7 +174,12 @@
   it only when on. The decision is not made here: see `agent_access` in
   `mcp-and-cli.md`. The user's own `mcp.approval` and `mcp.approval_wait` are in the store
   (`spelaion-store`, with triggers that refuse other values); a settings import never turns
-  `mcp.approval` off.
+  `mcp.approval` off. The connection form's "Agents can" is `ConnectionDraft::mcp_writes`, the
+  file's `WritePolicy` (`AgentWritesItem` in the app): `deny` takes the key out, `confirm` and
+  `allow` write it, and an unchanged choice keeps its line (`draft.rs`; tests:
+  `tests/config.rs`'s `the_form_lets_agents_read_write_after_approval_or_write`). The type
+  editor ticks and locks `confirm_agent_writes` from `inherited`, as every safeguard
+  (`tests/connection_types.rs`'s `a_team_agent_approval_is_shown_on_and_locked_in_the_personal_form`).
   Several folders open (ADR-075, SDB-497): each folder is one `Config`, loaded alone with the
   personal layer; never build a `Config` or a resolver over two repositories. A folder's
   connection sees its own folder and the personal layer: its folder's types, its folder's
