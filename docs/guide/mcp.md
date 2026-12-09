@@ -187,9 +187,48 @@ The audit log records each such call with how the approval ended (`approved`, `d
 `no_app`, `refused`, `too_many_waiting`, `lost`, `unreadable_answer`, `no_answer` or
 `withdrawn`), when it was asked and when the wait ended.
 
-**This version of the app does not show the request yet**: its approval dialog comes in a
-later release. Until then the app answers that it cannot ask, and those writes are refused
-with `approval_unavailable`.
+### The approval dialog
+
+When a write waits for you, SpelaionDB shows a dialog in its main window, one request at a
+time, oldest first, above anything else that is open. It shows:
+
+- the whole statement, exactly as it will run. It is drawn as text and scrolls rather than
+  being cut. A character that would hide or reorder what you read (a control character, a
+  right-to-left override or another bidirectional control, a zero-width space) is shown as its
+  code, such as `U+202E`, and the dialog says how many there are;
+- the connection, with its type's badge, and the folder the agent's server runs for;
+- the kind of statement and what it changes (`INSERT` into `product`), as SpelaionDB's own
+  parser reads the statement, never from its comments;
+- the AI client's name, marked as what the client says about itself;
+- the time left before the agent stops waiting.
+
+Its buttons are **Deny**, **Approve** and **Deny and make every agent read-only**, which also
+turns on read-only mode for every agent (Security). A denial may carry a short note, sent to
+the agent in the refusal. The focus starts on Deny, and Approve is never the default button and
+has no key of its own: an Enter or a space meant for another window denies, it never approves.
+No keyboard shortcut answers the dialog. Closing it (Escape or its close button) only puts the
+request aside: it keeps waiting on the MCP page's Activity tab, at the top, with the same
+Approve and Deny, until its time runs out. When the agent stops waiting (no answer in time, or
+the AI client cancelled the call), the dialog says so: nothing ran.
+
+When a request arrives, SpelaionDB asks for attention in the taskbar or dock and, if the window
+is not in front, shows a system notification that names the client and the connection, never
+the statement. Each event of the Activity tab shows how its approval ended ("Approved by you",
+"Denied by you", "Not answered in time"…).
+
+### Settings
+
+The Security tab's **Approval of agents' writes** holds:
+
+- **Ask me to approve every agent's write** (`mcp.approval`, off by default): every connection
+  that lets agents write asks. A connection or its type can ask on their own; this switch only
+  adds to them.
+- **Wait for an answer**: from 10 to 600 seconds (120 by default).
+- **Show a notification when a write waits** (on by default) and **Bring the window to the
+  front when a write waits** (off by default). These only change how the app tells you: none of
+  them changes what is approved.
+
+Its list of connections shows "Write after approval" where agents write only after you approve.
 
 ## Functions agents may call
 
