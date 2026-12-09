@@ -13984,7 +13984,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     const stopped = page.getByRole("dialog", { name: "The agent stopped waiting" });
     await stopped.getByText("Nothing ran.", { exact: false }).waitFor();
     await shot("sdb-482-approval-stopped");
-    await stopped.getByRole("button", { name: "Close" }).click();
+    await stopped.locator("button.primary", { hasText: "Close" }).click();
     await stopped.waitFor({ state: "detached" });
     await invoke("set_mcp_approval_settings", { settings: { ...(await invoke("mcp_approval_settings")), waitSeconds: 120, notify: true } });
     await agent.end();
