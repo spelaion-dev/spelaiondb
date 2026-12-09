@@ -18,6 +18,7 @@
 mod engines;
 mod support;
 
+use crate::support::UnattendedWrite as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock};
@@ -724,7 +725,7 @@ async fn risingwave_gets_no_agents_because_views_hide_calls_outside() {
             // An agent's write: its transaction would not hold.
             let write = owner
                 .session
-                .run_write(
+                .run_unattended_write(
                     &format!("insert into {table} values (1)"),
                     &WriteLimits::default(),
                 )

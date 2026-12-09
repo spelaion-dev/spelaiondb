@@ -12,8 +12,10 @@
 //!   new session through the same path as the first one (ADR-028).
 //! - Every query goes through the core's read-only mode (classifier, read-only transaction,
 //!   limits) and is recorded in the audit log.
-//! - Writes only through `execute_write`, on connections with `mcp.writes = "allow"`, through
-//!   the core's write barriers (`Session::run_write`), in a session of their own.
+//! - Writes only through `execute_write`, on connections whose user allows them, through the
+//!   core's write barriers (`Session::run_write`), in a session of their own. Where a person
+//!   approves each write (ADR-071), the app the user has open is asked first, over its local
+//!   channel, and the write runs only with the approval made for that statement.
 //! - The user's read-only mode for every agent (ADR-033), read from the local store on every
 //!   call, takes writes away from every connection; it never adds any.
 //! - Query rows come as JSON or TOON (ADR-033): the user's default, or `output_format`.
@@ -33,7 +35,7 @@ mod prompts;
 /// can add it. A test checks it names every code the core has.
 macro_rules! failure_codes {
     () => {
-        " On a refusal or failure the result is an error whose structuredContent is {\"code\", \"retry\"}: code is one of session_lost, connection_unavailable, not_exposed, not_trusted, read_only, refused_by_guard, function_not_listed, engine_without_barrier, plugin_missing, cancelled, timed_out, statement_failed, invalid_arguments, internal; retry says whether running the same call again, unchanged, may work. The server never retries."
+        " On a refusal or failure the result is an error whose structuredContent is {\"code\", \"retry\"}: code is one of session_lost, connection_unavailable, not_exposed, not_trusted, read_only, refused_by_guard, function_not_listed, engine_without_barrier, plugin_missing, cancelled, timed_out, statement_failed, invalid_arguments, internal, approval_denied, approval_unavailable, approval_timed_out; retry says whether running the same call again, unchanged, may work. The server never retries."
     };
 }
 
@@ -65,15 +67,16 @@ use spelaion_config::{
     ConnectionTypes, ConnectionTypesFile, Engine, Resolver, Source, SystemBackend, TrustStore,
     TunnelFile, TypesLayer, UserFile, WritePolicy,
 };
+use spelaion_core::approval::{ApprovalOutcome, ApprovalRequest, WriteApproval, ask_approval};
 use spelaion_core::{
     AgentAccess, AgentFailure, AgentRules, AgentView, Engines, Liveness, OpenConnection, OpenError,
-    OpenOptions, ReadError, ReadLimits, ResultStore, ToolOutput, TunnelPool, WriteError,
-    WriteLimits, access_code, agent_access, agent_view, agent_workspace, agents_ask_approval,
-    all_agents_read_only, approval_unavailable, open_connection,
-    statement_database::statement_database, type_asks_approval,
+    OpenOptions, PermitRefusal, ReadError, ReadLimits, ResultStore, ToolOutput, TunnelPool,
+    WriteError, WriteLimits, WritePermit, access_code, agent_access, agent_view, agent_workspace,
+    agents_ask_approval, all_agents_read_only, check_write_before_approval, open_connection,
+    permit_write, statement_database::statement_database, type_asks_approval,
 };
 use spelaion_ssh::{KnownHosts, NonInteractive};
-use spelaion_store::{AuditEntry, Decision, Store};
+use spelaion_store::{AuditApproval, AuditEntry, Decision, Store};
 
 /// Default rows if the connection does not set `mcp.max_rows`.
 pub const DEFAULT_MAX_ROWS: usize = 200;
@@ -429,6 +432,34 @@ fn driver_failure(open: &OpenConnection, error: &spelaion_driver_api::DriverErro
     )
 }
 
+/// How asking a person to approve a write went (ADR-071, point 12), for its audit entry.
+#[derive(Debug, Clone, Copy)]
+struct Asked {
+    approval: AuditApproval,
+    asked_ms: i64,
+    /// When the wait ended: the answer, the refusal, the deadline or the withdrawal.
+    answered_ms: i64,
+}
+
+impl Asked {
+    /// Writes `asked`, if approval was asked, into an audit entry.
+    fn fill(asked: Option<Asked>, entry: &mut AuditEntry) {
+        if let Some(asked) = asked {
+            entry.approval = Some(asked.approval);
+            entry.approval_asked_ms = Some(asked.asked_ms);
+            entry.approval_answered_ms = Some(asked.answered_ms);
+        }
+    }
+}
+
+/// Milliseconds since 1970 (UTC), as the audit keeps times; 0 if the clock is before it.
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
 /// Who called which tool, for the audit log.
 struct Call {
     client: String,
@@ -695,32 +726,151 @@ impl SpelaionMcp {
         )
     }
 
-    /// Why `execute_write` may not run on `entry` now, if it may not.
-    fn write_refusal(
+    /// Whether `execute_write` may run on `entry` now ([`AgentAccess::ReadWrite`]), may run
+    /// once a person approves it ([`AgentAccess::WriteAfterApproval`]), or why it may not.
+    fn write_gate(
         &self,
         snapshot: &Snapshot,
         entry: &ConnectionEntry,
         connection: &str,
-    ) -> Option<Failure> {
+    ) -> Result<AgentAccess, Failure> {
         match self.write_access(snapshot, entry, self.all_read_only()) {
-            AgentAccess::ReadWrite => None,
-            // Never run while the server cannot ask a person. Where the type itself could not
-            // be resolved, that is what the agent is told.
-            AgentAccess::WriteAfterApproval => Some(
+            AgentAccess::ReadWrite => Ok(AgentAccess::ReadWrite),
+            // Nobody is asked about a connection whose type cannot be resolved: that is what
+            // the agent is told.
+            AgentAccess::WriteAfterApproval => {
                 match ConnectionTypes::load(&snapshot.config, &snapshot.trust)
                     .resolve(entry.file.env.as_deref())
                 {
-                    Ok(_) => Failure::new(
-                        AgentFailure::approval_unavailable(),
-                        approval_unavailable(connection),
-                    ),
-                    Err(e) => Failure::new(AgentFailure::from_resolve(&e), e.to_string()),
-                },
-            ),
-            AgentAccess::ReadOnly(because) => Some(Failure::new(
+                    Ok(_) => Ok(AgentAccess::WriteAfterApproval),
+                    Err(e) => Err(Failure::new(AgentFailure::from_resolve(&e), e.to_string())),
+                }
+            }
+            AgentAccess::ReadOnly(because) => Err(Failure::new(
                 AgentFailure::read_only(because),
                 because.refusal(connection),
             )),
+        }
+    }
+
+    /// What lets the write of `sql` on `entry` start now, as the core decides it from what
+    /// agents may do there and the approval this call got, if any (ADR-071, point 7).
+    fn write_permit(
+        &self,
+        snapshot: &Snapshot,
+        entry: &ConnectionEntry,
+        connection: &str,
+        sql: &str,
+        approval: Option<&WriteApproval>,
+    ) -> Result<WritePermit, Failure> {
+        let access = self.write_access(snapshot, entry, self.all_read_only());
+        permit_write(access, sql, approval).map_err(|refusal| {
+            Failure::new(
+                AgentFailure::from_permit(refusal),
+                match refusal {
+                    PermitRefusal::ReadOnly(because) => because.refusal(connection),
+                    PermitRefusal::NeedsApproval => format!(
+                        "connection {connection:?} started asking a person to approve each write while this call ran: nothing ran. Calling execute_write again asks for the approval"
+                    ),
+                },
+            )
+        })
+    }
+
+    /// How long a write waits for a person's approval (ADR-071, point 6): the user's setting,
+    /// or the default if it cannot be read.
+    fn approval_wait(&self) -> Duration {
+        let seconds = match self.state.store.lock() {
+            Ok(store) => store
+                .as_ref()
+                .and_then(|store| store.mcp_approval_wait().ok())
+                .unwrap_or(spelaion_store::DEFAULT_APPROVAL_WAIT),
+            Err(_) => spelaion_store::DEFAULT_APPROVAL_WAIT,
+        };
+        Duration::from_secs(u64::from(seconds))
+    }
+
+    /// Asks the app to have a person approve `sql` on `entry`, after every barrier that needs
+    /// no server: a statement a barrier refuses never reaches the app (ADR-071, point 4). Ends
+    /// with the approval, or with why the write is refused and how the asking went. If the
+    /// client cancels the call (`cancelled`), the request is withdrawn.
+    async fn ask_person(
+        &self,
+        client: &Call,
+        snapshot: &Snapshot,
+        entry: &ConnectionEntry,
+        sql: &str,
+        cancelled: impl std::future::Future<Output = ()>,
+    ) -> Result<(WriteApproval, Asked), (Failure, Option<Asked>)> {
+        let connection = entry.id.to_string();
+        if let Err(error) =
+            check_write_before_approval(entry.file.engine, sql, &entry.file.mcp.functions)
+        {
+            return Err((
+                Failure::new(
+                    AgentFailure::from_write(&error, false),
+                    format!("Write {error}."),
+                ),
+                None,
+            ));
+        }
+        let connection_type = ConnectionTypes::load(&snapshot.config, &snapshot.trust)
+            .resolve(entry.file.env.as_deref())
+            .ok()
+            .flatten()
+            .map(|kind| kind.name)
+            .unwrap_or_default();
+        let request = ApprovalRequest {
+            statement: sql.to_string(),
+            connection_id: connection.clone(),
+            connection_name: entry.name().to_string(),
+            connection_type,
+            workspace: snapshot
+                .config
+                .workspace_root
+                .as_ref()
+                .map(|root| root.display().to_string()),
+            client_name: client.client.clone(),
+            audit_session: self.state.audit_session.clone(),
+        };
+        let asked_ms = now_ms();
+        let outcome = tokio::select! {
+            outcome = ask_approval(&self.state.options.user_dir, request, self.approval_wait()) => Some(outcome),
+            () = cancelled => None,
+        };
+        let asked = |approval| Asked {
+            approval,
+            asked_ms,
+            answered_ms: now_ms(),
+        };
+        match outcome {
+            // Dropping the request's future closed its connection: the app took it away.
+            None => Err((
+                Failure::new(
+                    AgentFailure::cancelled_before_running(),
+                    "the call was cancelled while it waited for the user's approval: the request was withdrawn and nothing ran",
+                ),
+                Some(asked(AuditApproval::Withdrawn)),
+            )),
+            Some(ApprovalOutcome::Approved(approval)) => {
+                Ok((approval, asked(AuditApproval::Approved)))
+            }
+            Some(other) => {
+                let refused = asked(other.audit());
+                match (
+                    AgentFailure::from_approval(&other),
+                    other.refusal(&connection),
+                ) {
+                    (Some(failure), Some(message)) => {
+                        Err((Failure::new(failure, message), Some(refused)))
+                    }
+                    // Only an approval has neither: never reached.
+                    _ => Err((
+                        Failure::new(AgentFailure::internal(), "the approval ended unread"),
+                        Some(refused),
+                    )),
+                }
+            }
         }
     }
 
@@ -950,27 +1100,86 @@ impl SpelaionMcp {
         }
     }
 
+    /// Records a refused write with its code, its sentence and how asking for approval went,
+    /// and answers it.
+    fn refuse_write(
+        &self,
+        client: &Call,
+        connection: &str,
+        sql: &str,
+        failure: Failure,
+        asked: Option<Asked>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.audit(client, connection, sql, Decision::Rejected, |e| {
+            e.code = Some(failure.failure.code());
+            e.detail = Some(format!("write: {}", failure.message));
+            Asked::fill(asked, e);
+        });
+        Ok(failure.result())
+    }
+
+    /// `execute_write`. Where a person approves each write (ADR-071), the statement goes
+    /// through every barrier that needs no server, then the app is asked and the call waits;
+    /// after an approval the configuration, the trust store and what agents may do are read
+    /// again, the write session is opened, and the core lets the write start only with the
+    /// approval made for this statement. `cancelled` ends when the client cancels the call.
     async fn write(
         &self,
         client: &Call,
         connection: &str,
         sql: &str,
+        cancelled: impl std::future::Future<Output = ()>,
     ) -> Result<CallToolResult, ErrorData> {
-        let refuse = |failure: Failure| {
-            self.audit(client, connection, sql, Decision::Rejected, |e| {
-                e.code = Some(failure.failure.code());
-                e.detail = Some(format!("write: {}", failure.message))
-            });
-            Ok(failure.result())
+        let first = self.begin().await;
+        let asked = {
+            let (snapshot, entry) = match exposed_entry(&first, connection) {
+                Ok(found) => found,
+                Err(failure) => return self.refuse_write(client, connection, sql, failure, None),
+            };
+            match self.write_gate(snapshot, entry, connection) {
+                Ok(AgentAccess::ReadWrite) => None,
+                Ok(AgentAccess::WriteAfterApproval) => {
+                    match self
+                        .ask_person(client, snapshot, entry, sql, cancelled)
+                        .await
+                    {
+                        Ok(approved) => Some(approved),
+                        Err((failure, asked)) => {
+                            return self.refuse_write(client, connection, sql, failure, asked);
+                        }
+                    }
+                }
+                // `write_gate` never says read-only without a refusal.
+                Ok(AgentAccess::ReadOnly(because)) => {
+                    let failure = Failure::new(
+                        AgentFailure::read_only(because),
+                        because.refusal(connection),
+                    );
+                    return self.refuse_write(client, connection, sql, failure, None);
+                }
+                Err(failure) => return self.refuse_write(client, connection, sql, failure, None),
+            }
         };
-        let view = self.begin().await;
+        let (approval, asked) = match asked {
+            Some((approval, asked)) => (Some(approval), Some(asked)),
+            None => (None, None),
+        };
+        // Every check runs again after the click (ADR-071, point 7): what the user changed
+        // while the person decided wins.
+        let view = match approval {
+            Some(_) => self.begin().await,
+            None => first,
+        };
+        let refuse = |failure: Failure| self.refuse_write(client, connection, sql, failure, asked);
         let (snapshot, entry) = match exposed_entry(&view, connection) {
             Ok(found) => found,
             Err(failure) => return refuse(failure),
         };
-        if let Some(failure) = self.write_refusal(snapshot, entry, connection) {
+        if let Err(failure) = self.write_permit(snapshot, entry, connection, sql, approval.as_ref())
+        {
             return refuse(failure);
         }
+        // Opened only now: no transaction waits on a person (ADR-071, point 9).
         let (open, _) = match self.session_for(&view, connection, Use::Write).await {
             Ok(found) => found,
             Err(failure) => return refuse(failure),
@@ -981,10 +1190,12 @@ impl SpelaionMcp {
         let (result, lost, database) = {
             let open = open.lock().await;
             // The user's settings may have changed while opening or waiting for this session.
-            if let Some(failure) = self.write_refusal(snapshot, entry, connection) {
-                return refuse(failure);
-            }
-            let result = open.session.run_write(sql, &limits).await;
+            let permit =
+                match self.write_permit(snapshot, entry, connection, sql, approval.as_ref()) {
+                    Ok(permit) => permit,
+                    Err(failure) => return refuse(failure),
+                };
+            let result = open.session.run_write(&permit, &limits).await;
             // The database it ran in (SDB-32), read from the session without running SQL.
             let database = statement_database(&open).await;
             (result, lost(&open), database)
@@ -996,6 +1207,7 @@ impl SpelaionMcp {
                     e.duration_ms = Some(done.elapsed.as_millis() as i64);
                     e.detail = Some("write".into());
                     e.database = database.clone();
+                    Asked::fill(asked, e);
                 });
                 text(match done.rows_affected {
                     Some(n) => format!("Done: {n} row(s) affected, committed."),
@@ -1012,6 +1224,7 @@ impl SpelaionMcp {
                     e.code = Some(failure.failure.code());
                     e.detail = Some(format!("write: {}", failure.message));
                     e.database = database.clone();
+                    Asked::fill(asked, e);
                 });
                 Ok(failure.result())
             }
@@ -1022,6 +1235,7 @@ impl SpelaionMcp {
                     e.code = Some(failure.code());
                     e.detail = Some(format!("write: {message}"));
                     e.database = database.clone();
+                    Asked::fill(asked, e);
                 });
                 // Never retried: with the connection gone, the commit may or may not have
                 // reached the server, and the code says not to run it again.
@@ -1339,7 +1553,7 @@ impl SpelaionMcp {
     }
 
     #[tool(
-        description = concat!("Lists the available database connections (only those exposed to the MCP). Its structuredContent gives each one's state: {\"all_agents_read_only\", \"repository_not_trusted\", \"connections\": [{\"id\", \"engine\", \"access\": \"read_write\", \"write_after_approval\" (execute_write is refused: approval is not available in this version) or \"read_only\", \"read_only_because\"}]}.", failure_codes!()),
+        description = concat!("Lists the available database connections (only those exposed to the MCP). Its structuredContent gives each one's state: {\"all_agents_read_only\", \"repository_not_trusted\", \"connections\": [{\"id\", \"engine\", \"access\": \"read_write\", \"write_after_approval\" (each execute_write waits for the user to approve it in SpelaionDB) or \"read_only\", \"read_only_because\"}]}.", failure_codes!()),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_connections(&self, peer: Peer<RoleServer>) -> Result<CallToolResult, ErrorData> {
@@ -1581,7 +1795,7 @@ impl SpelaionMcp {
     }
 
     #[tool(
-        description = concat!("Runs ONE write statement (INSERT, UPDATE or DELETE with WHERE, CREATE, ALTER…) in a transaction of its own, on a connection whose user allowed writes (see list_connections). DROP, TRUNCATE, DELETE/UPDATE without WHERE, transaction control and statements that reach other files are refused. Returns the rows affected. A failed write says retry true only when it is known to be rolled back; after session_lost or connection_unavailable it may have been committed: check before writing again.", failure_codes!()),
+        description = concat!("Runs ONE write statement (INSERT, UPDATE or DELETE with WHERE, CREATE, ALTER…) in a transaction of its own, on a connection whose user allowed writes (see list_connections). DROP, TRUNCATE, DELETE/UPDATE without WHERE, transaction control and statements that reach other files are refused. On a connection whose access is write_after_approval the call waits, up to a few minutes, for the user to approve this exact statement in SpelaionDB; a denial is final for that statement (its note, if any, is in the refusal), and a corrected statement asks again. Returns the rows affected. A failed write says retry true only when it is known to be rolled back; after session_lost or connection_unavailable it may have been committed: check before writing again.", failure_codes!()),
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -1590,13 +1804,16 @@ impl SpelaionMcp {
     )]
     async fn execute_write(
         &self,
-        peer: Peer<RoleServer>,
+        context: rmcp::service::RequestContext<RoleServer>,
         Parameters(args): Parameters<WriteArgs>,
     ) -> Result<CallToolResult, ErrorData> {
+        // The client cancelling the call withdraws a request for approval (ADR-071, point 6).
+        let cancel = context.ct.clone();
         self.write(
-            &Call::new(&peer, "execute_write"),
+            &Call::new(&context.peer, "execute_write"),
             &args.connection,
             &args.sql,
+            cancel.cancelled(),
         )
         .await
     }

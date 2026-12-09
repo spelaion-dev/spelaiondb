@@ -8,6 +8,7 @@
 //! them the tests are skipped, which does not count as tested. What a test creates on the
 //! shared server is dropped even when one of its assertions fails (`support`).
 
+use crate::support::UnattendedWrite as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -301,7 +302,7 @@ async fn agents_reads_make_the_session_read_only_in_the_engine() {
         // Agents' writes run in a transaction of their own: ClickHouse has none.
         assert!(matches!(
             session
-                .run_write(
+                .run_unattended_write(
                     &format!("insert into {t} values (6)"),
                     &WriteLimits {
                         timeout: Duration::from_secs(2)

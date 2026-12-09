@@ -5,6 +5,7 @@
 //! engine, and nothing may be left open after an error or a timeout. What a test creates on
 //! the shared servers is dropped even when one of its assertions fails (`support`).
 
+use crate::support::UnattendedWrite as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -190,7 +191,7 @@ async fn postgres_unicode_escaped_names_and_sql_given_as_text_do_not_bypass_agen
         ] {
             assert!(
                 matches!(
-                    session.run_write(&sql, &write_limits()).await,
+                    session.run_unattended_write(&sql, &write_limits()).await,
                     Err(WriteError::Rejected(_))
                 ),
                 "{sql}"
@@ -263,7 +264,7 @@ async fn sql_mode_trick_did_no_harm(
     sql: &str,
 ) {
     if write {
-        match session.run_write(sql, &write_limits()).await {
+        match session.run_unattended_write(sql, &write_limits()).await {
             Ok(result) => assert!(
                 result.rows_affected.unwrap_or(0) <= 1,
                 "{label}: {sql}: {result:?}"
@@ -364,7 +365,7 @@ async fn mysql_sql_modes_that_move_string_ends_do_not_bypass_agent_barriers() {
             // Without those modes nothing changes: an ordinary write still runs.
             run(&session, "set session sql_mode = 'STRICT_TRANS_TABLES'").await;
             let result = session
-                .run_write(
+                .run_unattended_write(
                     &format!(r"update {t} set a = 'it\'s' where id = 1"),
                     &write_limits(),
                 )
@@ -435,7 +436,7 @@ async fn mysql_executable_comments_do_not_bypass_agent_barriers() {
             ] {
                 assert!(
                     matches!(
-                        session.run_write(&sql, &write_limits()).await,
+                        session.run_unattended_write(&sql, &write_limits()).await,
                         Err(WriteError::Rejected(_))
                     ),
                     "{server}: {sql}"
@@ -454,7 +455,7 @@ async fn mysql_executable_comments_do_not_bypass_agent_barriers() {
                 "{server}"
             );
             session
-                .run_write(
+                .run_unattended_write(
                     &format!("update {t} set n = 3 /* ordinary comment */ where id = 1"),
                     &write_limits(),
                 )
@@ -587,7 +588,7 @@ async fn mysql_writes_commit_roll_back_and_time_out() {
             )
             .await;
             let done = session
-                .run_write(
+                .run_unattended_write(
                     &format!("insert into {t} values (1, 'a'), (2, 'b')"),
                     &write_limits(),
                 )
@@ -595,7 +596,7 @@ async fn mysql_writes_commit_roll_back_and_time_out() {
                 .unwrap();
             assert_eq!(done.rows_affected, Some(2), "{server}");
             let err = session
-                .run_write(
+                .run_unattended_write(
                     &format!("insert into {t} values (3, 'c'), (1, 'duplicate')"),
                     &write_limits(),
                 )
@@ -610,7 +611,7 @@ async fn mysql_writes_commit_roll_back_and_time_out() {
             ] {
                 assert!(
                     matches!(
-                        session.run_write(&sql, &write_limits()).await,
+                        session.run_unattended_write(&sql, &write_limits()).await,
                         Err(WriteError::Rejected(_))
                     ),
                     "{server}: {sql}"
@@ -619,7 +620,7 @@ async fn mysql_writes_commit_roll_back_and_time_out() {
             // Too slow: cancelled and rolled back.
             let started = Instant::now();
             let err = session
-                .run_write(
+                .run_unattended_write(
                     &format!("update {t} set body = concat(body, sleep(10)) where id = 1"),
                     &write_limits(),
                 )
@@ -832,7 +833,7 @@ async fn sqlserver_writes_commit_roll_back_and_time_out() {
         )
         .await;
         let done = session
-            .run_write(
+            .run_unattended_write(
                 &format!("insert into {t} values (1, 10), (2, 20)"),
                 &write_limits(),
             )
@@ -840,7 +841,7 @@ async fn sqlserver_writes_commit_roll_back_and_time_out() {
             .unwrap();
         assert_eq!(done.rows_affected, Some(2));
         let err = session
-            .run_write(
+            .run_unattended_write(
                 &format!("insert into {t} values (3, 30), (1, 0)"),
                 &write_limits(),
             )
@@ -856,7 +857,7 @@ async fn sqlserver_writes_commit_roll_back_and_time_out() {
         ] {
             assert!(
                 matches!(
-                    session.run_write(&sql, &write_limits()).await,
+                    session.run_unattended_write(&sql, &write_limits()).await,
                     Err(WriteError::Rejected(_))
                 ),
                 "{sql}"
@@ -864,7 +865,7 @@ async fn sqlserver_writes_commit_roll_back_and_time_out() {
         }
         let started = Instant::now();
         let err = session
-            .run_write(
+            .run_unattended_write(
                 &format!("update {t} set n = ({MSSQL_SLOW}) where id = 1"),
                 &write_limits(),
             )
@@ -924,7 +925,7 @@ async fn destructive_table_ddl_preserves_existing_data() {
             ] {
                 assert!(
                     matches!(
-                        session.run_write(&sql, &write_limits()).await,
+                        session.run_unattended_write(&sql, &write_limits()).await,
                         Err(WriteError::Rejected(_))
                     ),
                     "{server}: {sql}"
@@ -940,7 +941,7 @@ async fn destructive_table_ddl_preserves_existing_data() {
                 "{server}"
             );
             session
-                .run_write(
+                .run_unattended_write(
                     &format!("alter table {table} add column extra int"),
                     &write_limits(),
                 )
@@ -1001,7 +1002,7 @@ async fn mariadb_schema_replacement_preserves_tables() {
         ] {
             assert!(
                 matches!(
-                    session.run_write(&sql, &write_limits()).await,
+                    session.run_unattended_write(&sql, &write_limits()).await,
                     Err(WriteError::Rejected(_))
                 ),
                 "{sql}"
@@ -1110,7 +1111,7 @@ async fn duckdb_writes_commit_only_where_the_file_allows_them() {
         )
         .await;
         let done = session
-            .run_write(
+            .run_unattended_write(
                 "insert into notes values (1, 'a'), (2, 'b')",
                 &write_limits(),
             )
@@ -1118,7 +1119,7 @@ async fn duckdb_writes_commit_only_where_the_file_allows_them() {
             .unwrap();
         assert_eq!(done.rows_affected, Some(2));
         let err = session
-            .run_write(
+            .run_unattended_write(
                 "insert into notes values (3, 'c'), (1, 'dup')",
                 &write_limits(),
             )
@@ -1133,7 +1134,7 @@ async fn duckdb_writes_commit_only_where_the_file_allows_them() {
         ] {
             assert!(
                 matches!(
-                    session.run_write(sql, &write_limits()).await,
+                    session.run_unattended_write(sql, &write_limits()).await,
                     Err(WriteError::Rejected(_))
                 ),
                 "{sql}"
@@ -1145,7 +1146,7 @@ async fn duckdb_writes_commit_only_where_the_file_allows_them() {
     {
         let session = duckdb(&database, true).await;
         let err = session
-            .run_write("insert into notes values (5, 'e')", &write_limits())
+            .run_unattended_write("insert into notes values (5, 'e')", &write_limits())
             .await
             .unwrap_err();
         assert!(matches!(err, WriteError::Database(_)), "{err:?}");

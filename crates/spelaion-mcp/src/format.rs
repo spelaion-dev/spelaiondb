@@ -30,7 +30,7 @@ pub fn connection_entry(c: &ConnectionEntry, access: AgentAccess) -> String {
     let access = match access {
         AgentAccess::ReadWrite => "Read and write: execute_write is allowed.",
         AgentAccess::WriteAfterApproval => {
-            "Writes need the user's approval, which is not available in this version: execute_write is refused."
+            "Read and write after the user approves each write in SpelaionDB: execute_write waits for the answer."
         }
         AgentAccess::ReadOnly(ReadOnlyBecause::AllAgents) => {
             "Read-only (the user made every agent read-only)."

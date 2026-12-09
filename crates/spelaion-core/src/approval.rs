@@ -27,6 +27,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
+use spelaion_store::AuditApproval;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::broadcast;
 
@@ -166,6 +167,65 @@ impl WriteApproval {
     /// The fingerprint of the statement approved.
     pub fn fingerprint(&self) -> &str {
         &self.fingerprint
+    }
+
+    /// An approval of `statement`, for the core's own unit tests.
+    #[cfg(test)]
+    pub(crate) fn for_tests(statement: &str) -> Self {
+        Self {
+            fingerprint: statement_fingerprint(statement),
+        }
+    }
+}
+
+impl ApprovalOutcome {
+    /// How it ended, as the audit keeps it (ADR-071, point 12).
+    pub fn audit(&self) -> AuditApproval {
+        match self {
+            ApprovalOutcome::Approved(_) => AuditApproval::Approved,
+            ApprovalOutcome::Denied { .. } => AuditApproval::Denied,
+            ApprovalOutcome::NoAnswerInTime => AuditApproval::NoAnswer,
+            ApprovalOutcome::NobodyToAsk(why) => match why {
+                NobodyToAsk::NoApp => AuditApproval::NoApp,
+                NobodyToAsk::Refused => AuditApproval::Refused,
+                NobodyToAsk::TooManyWaiting => AuditApproval::TooManyWaiting,
+                NobodyToAsk::Lost => AuditApproval::Lost,
+                NobodyToAsk::UnreadableAnswer => AuditApproval::UnreadableAnswer,
+            },
+        }
+    }
+
+    /// Why a write on `connection` was refused, in words for the agent; `None` when it was
+    /// approved. None of them says to run it again as it is: a person has to act first.
+    pub fn refusal(&self, connection: &str) -> Option<String> {
+        let asks =
+            format!("connection {connection:?} asks a person to approve each write in SpelaionDB");
+        Some(match self {
+            ApprovalOutcome::Approved(_) => return None,
+            ApprovalOutcome::Denied { note: Some(note) } => format!(
+                "the user denied this write on connection {connection:?}, saying: {note:?}. Nothing ran. The denial is final for this statement"
+            ),
+            ApprovalOutcome::Denied { note: None } => format!(
+                "the user denied this write on connection {connection:?}. Nothing ran. The denial is final for this statement"
+            ),
+            ApprovalOutcome::NoAnswerInTime => format!(
+                "{asks}, and nobody answered in time: the request was withdrawn and nothing ran"
+            ),
+            ApprovalOutcome::NobodyToAsk(why) => match why {
+                NobodyToAsk::NoApp | NobodyToAsk::Refused => format!(
+                    "{asks}, and SpelaionDB is not open to ask (or is a version that cannot): nothing ran. The user has to open SpelaionDB first"
+                ),
+                NobodyToAsk::TooManyWaiting => format!(
+                    "{asks}, and too many writes already wait for an answer there: nothing ran"
+                ),
+                NobodyToAsk::Lost => {
+                    format!("{asks}, and SpelaionDB closed while the write waited: nothing ran")
+                }
+                NobodyToAsk::UnreadableAnswer => format!(
+                    "{asks}, and its answer was not an answer for this statement: nothing ran"
+                ),
+            },
+        })
     }
 }
 

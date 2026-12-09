@@ -357,6 +357,27 @@ const MIGRATIONS: &[&str] = &["create table audit (
         begin select raise(abort, 'unknown audit code'); end;",
     // The database a connection's new query tabs open on (SDB-636).
     last_databases::MIGRATION,
+    // A person's approval of an agent's write (ADR-071, point 12): three codes of their own,
+    // and how the approval ended with when it was asked and when the wait ended. Rows written
+    // before have none.
+    "drop trigger audit_code_insert;
+    create trigger audit_code_insert before insert on audit
+        when new.code is not null and new.code not in ('session_lost', 'connection_unavailable',
+            'not_exposed', 'not_trusted', 'read_only', 'refused_by_guard', 'function_not_listed',
+            'engine_without_barrier', 'plugin_missing', 'cancelled', 'timed_out',
+            'statement_failed', 'invalid_arguments', 'internal', 'approval_denied',
+            'approval_unavailable', 'approval_timed_out')
+        begin select raise(abort, 'unknown audit code'); end;
+    alter table audit add column approval text;
+    alter table audit add column approval_asked_ms integer;
+    alter table audit add column approval_answered_ms integer;
+    create trigger audit_approval_insert before insert on audit
+        when (new.approval is not null and new.approval not in ('approved', 'denied', 'no_app',
+            'refused', 'too_many_waiting', 'lost', 'unreadable_answer', 'no_answer',
+            'withdrawn'))
+          or (new.approval is null and (new.approval_asked_ms is not null
+            or new.approval_answered_ms is not null))
+        begin select raise(abort, 'unknown audit approval'); end;",
 ];
 
 /// How long `spelaiondb mcp` waits for a person's approval when the user did not say, in
@@ -508,6 +529,77 @@ pub struct AuditEntry {
     /// the connection; `None` otherwise, for a call that never reached a session, and for
     /// entries written before 0.18.
     pub database: Option<String>,
+    /// How a person's approval of this write ended (ADR-071); `None` where none was asked, and
+    /// for entries written before 0.19.
+    pub approval: Option<AuditApproval>,
+    /// When the approval was asked, in milliseconds since 1970 (UTC).
+    pub approval_asked_ms: Option<i64>,
+    /// When the wait for it ended: the answer, the refusal, the deadline or the withdrawal.
+    pub approval_answered_ms: Option<i64>,
+}
+
+/// How asking a person to approve an agent's write ended (ADR-071), as the audit keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AuditApproval {
+    /// A person approved this statement.
+    Approved,
+    /// A person denied it.
+    Denied,
+    /// No app was running to ask.
+    NoApp,
+    /// The app refused the request (another version, a wrong token, no approvals served).
+    Refused,
+    /// Too many requests already waited in the app.
+    TooManyWaiting,
+    /// The app closed, or its connection dropped, while the request waited.
+    Lost,
+    /// The app answered something that is not an answer for this request and statement.
+    UnreadableAnswer,
+    /// Nobody answered before the deadline; the request was withdrawn.
+    NoAnswer,
+    /// The AI client cancelled the call; the request was withdrawn.
+    Withdrawn,
+    /// A value this build does not know (written by a newer one). Never written.
+    Unknown,
+}
+
+impl AuditApproval {
+    /// Every value that is written.
+    pub const WRITTEN: [AuditApproval; 9] = [
+        AuditApproval::Approved,
+        AuditApproval::Denied,
+        AuditApproval::NoApp,
+        AuditApproval::Refused,
+        AuditApproval::TooManyWaiting,
+        AuditApproval::Lost,
+        AuditApproval::UnreadableAnswer,
+        AuditApproval::NoAnswer,
+        AuditApproval::Withdrawn,
+    ];
+
+    /// Its stable text; `None` for [`AuditApproval::Unknown`], which is never written.
+    pub fn as_str(self) -> Option<&'static str> {
+        Some(match self {
+            AuditApproval::Approved => "approved",
+            AuditApproval::Denied => "denied",
+            AuditApproval::NoApp => "no_app",
+            AuditApproval::Refused => "refused",
+            AuditApproval::TooManyWaiting => "too_many_waiting",
+            AuditApproval::Lost => "lost",
+            AuditApproval::UnreadableAnswer => "unreadable_answer",
+            AuditApproval::NoAnswer => "no_answer",
+            AuditApproval::Withdrawn => "withdrawn",
+            AuditApproval::Unknown => return None,
+        })
+    }
+
+    /// The value `s` names, or [`AuditApproval::Unknown`].
+    pub fn parse(s: &str) -> Self {
+        Self::WRITTEN
+            .into_iter()
+            .find(|value| value.as_str() == Some(s))
+            .unwrap_or(AuditApproval::Unknown)
+    }
 }
 
 /// Why an agent's call was refused or failed, as a stable code agents and the Activity tab can
@@ -546,6 +638,13 @@ pub enum FailureCode {
     InvalidArguments,
     /// Something went wrong inside SpelaionDB.
     Internal,
+    /// A person denied the write in the app (ADR-071); nothing ran.
+    ApprovalDenied,
+    /// The write needs a person's approval and nobody could be asked (no app open, too many
+    /// requests waiting, the app closed while it waited); nothing ran.
+    ApprovalUnavailable,
+    /// Nobody answered the request for approval in time; it was withdrawn and nothing ran.
+    ApprovalTimedOut,
     /// A code this build does not know (written by a newer one): read as unknown, never as one
     /// of the others (SDB-376). Never written.
     Unknown,
@@ -553,7 +652,7 @@ pub enum FailureCode {
 
 impl FailureCode {
     /// Every code that is written, as its text: the same words agents get.
-    pub const WRITTEN: [FailureCode; 14] = [
+    pub const WRITTEN: [FailureCode; 17] = [
         FailureCode::SessionLost,
         FailureCode::ConnectionUnavailable,
         FailureCode::NotExposed,
@@ -568,6 +667,9 @@ impl FailureCode {
         FailureCode::StatementFailed,
         FailureCode::InvalidArguments,
         FailureCode::Internal,
+        FailureCode::ApprovalDenied,
+        FailureCode::ApprovalUnavailable,
+        FailureCode::ApprovalTimedOut,
     ];
 
     /// Its stable text; `None` for [`FailureCode::Unknown`], which is never written.
@@ -587,6 +689,9 @@ impl FailureCode {
             FailureCode::StatementFailed => "statement_failed",
             FailureCode::InvalidArguments => "invalid_arguments",
             FailureCode::Internal => "internal",
+            FailureCode::ApprovalDenied => "approval_denied",
+            FailureCode::ApprovalUnavailable => "approval_unavailable",
+            FailureCode::ApprovalTimedOut => "approval_timed_out",
             FailureCode::Unknown => return None,
         })
     }
@@ -616,6 +721,9 @@ impl AuditEntry {
             code: None,
             folder: None,
             database: None,
+            approval: None,
+            approval_asked_ms: None,
+            approval_answered_ms: None,
         }
     }
 }
@@ -717,6 +825,7 @@ fn audit_where(filter: &AuditFilter) -> (String, Vec<String>) {
 fn audit_row(r: &rusqlite::Row) -> rusqlite::Result<AuditRecord> {
     let decision: String = r.get(5)?;
     let code: Option<String> = r.get(11)?;
+    let approval: Option<String> = r.get(14)?;
     Ok(AuditRecord {
         id: r.get(0)?,
         entry: AuditEntry {
@@ -733,6 +842,9 @@ fn audit_row(r: &rusqlite::Row) -> rusqlite::Result<AuditRecord> {
             code: code.as_deref().map(FailureCode::parse),
             folder: r.get(12)?,
             database: r.get(13)?,
+            approval: approval.as_deref().map(AuditApproval::parse),
+            approval_asked_ms: r.get(15)?,
+            approval_answered_ms: r.get(16)?,
         },
     })
 }
@@ -1331,9 +1443,15 @@ impl Store {
                 StoreError::new("an audit record's code must be a known one".into())
             })?),
         };
+        let approval = match entry.approval {
+            None => None,
+            Some(approval) => Some(approval.as_str().ok_or_else(|| {
+                StoreError::new("an audit record's approval must be a known one".into())
+            })?),
+        };
         self.conn.execute(
-            "insert into audit (at_ms, client, connection, statement, decision, rows, duration_ms, detail, session, tool, code, folder, database)
-             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            "insert into audit (at_ms, client, connection, statement, decision, rows, duration_ms, detail, session, tool, code, folder, database, approval, approval_asked_ms, approval_answered_ms)
+             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 entry.at_ms,
                 entry.client,
@@ -1347,7 +1465,10 @@ impl Store {
                 entry.tool,
                 code,
                 entry.folder,
-                entry.database.as_deref().filter(|database| !database.is_empty())
+                entry.database.as_deref().filter(|database| !database.is_empty()),
+                approval,
+                entry.approval_asked_ms,
+                entry.approval_answered_ms
             ],
         )?;
         Ok(())
@@ -1373,7 +1494,7 @@ impl Store {
         params.push(limit.min(i64::MAX as usize).to_string());
         params.push(offset.min(i64::MAX as usize).to_string());
         let sql = format!(
-            "select id, at_ms, client, connection, statement, decision, rows, duration_ms, detail, session, tool, code, folder, database
+            "select id, at_ms, client, connection, statement, decision, rows, duration_ms, detail, session, tool, code, folder, database, approval, approval_asked_ms, approval_answered_ms
              from audit {clause} order by id desc limit cast(?{} as integer) offset cast(?{} as integer)",
             params.len() - 1,
             params.len()
@@ -2637,6 +2758,73 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(store.recent(1).unwrap()[0].code, None);
+    }
+
+    /// How a person's approval ended, and both times, are kept and read back (ADR-071, point
+    /// 12); a value the build does not know is refused when written and read as unknown when a
+    /// newer build wrote it, and times without an approval are refused.
+    #[test]
+    fn audit_approvals_are_kept_with_both_times() {
+        let path = temp("audit-approvals");
+        let store = Store::open(&path).unwrap();
+        for approval in AuditApproval::WRITTEN {
+            let mut entry = AuditEntry::now(
+                "agent",
+                "~/c",
+                "update t set a = 1 where b = 2",
+                Decision::Rejected,
+            );
+            entry.approval = Some(approval);
+            entry.approval_asked_ms = Some(10);
+            entry.approval_answered_ms = Some(20);
+            store.record(&entry).unwrap();
+            let read = &store.recent(1).unwrap()[0];
+            assert_eq!(read.approval, Some(approval));
+            assert_eq!(read.approval_asked_ms, Some(10));
+            assert_eq!(read.approval_answered_ms, Some(20));
+            assert_eq!(AuditApproval::parse(approval.as_str().unwrap()), approval);
+        }
+        // None asked: none recorded.
+        store
+            .record(&AuditEntry::now("a", "~/c", "select 1", Decision::Executed))
+            .unwrap();
+        let read = &store.recent(1).unwrap()[0];
+        assert_eq!(
+            (
+                read.approval,
+                read.approval_asked_ms,
+                read.approval_answered_ms
+            ),
+            (None, None, None)
+        );
+        let mut unknown = AuditEntry::now("agent", "~/c", "select 1", Decision::Rejected);
+        unknown.approval = Some(AuditApproval::Unknown);
+        assert!(store.record(&unknown).is_err());
+        let mut timeless = AuditEntry::now("agent", "~/c", "select 1", Decision::Rejected);
+        timeless.approval_asked_ms = Some(1);
+        assert!(store.record(&timeless).is_err());
+        assert!(
+            store
+                .conn
+                .execute(
+                    "insert into audit (at_ms, client, connection, statement, decision, approval)
+                     values (1, 'agent', '~/c', 'select 1', 'rejected', 'Approved')",
+                    [],
+                )
+                .is_err()
+        );
+        store
+            .conn
+            .execute_batch(
+                "drop trigger audit_approval_insert;
+                 insert into audit (at_ms, client, connection, statement, decision, approval)
+                 values (1, 'agent', '~/c', 'select 1', 'rejected', 'something_new');",
+            )
+            .unwrap();
+        assert_eq!(
+            store.recent(1).unwrap()[0].approval,
+            Some(AuditApproval::Unknown)
+        );
     }
 
     #[test]

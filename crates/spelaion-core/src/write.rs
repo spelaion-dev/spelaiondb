@@ -231,12 +231,66 @@ pub fn agent_view(
     }
 }
 
-/// Why a write that needs approval is refused, in words for the agent, while the server cannot
-/// ask for it.
-pub fn approval_unavailable(connection: &str) -> String {
-    format!(
-        "connection {connection:?} asks a person to approve each write, and approval is not available in this version"
-    )
+/// What lets one agent's write start (ADR-071, point 7): made only by [`permit_write`], for one
+/// statement, which is what [`Session::run_write`] runs.
+#[derive(Debug)]
+pub struct WritePermit {
+    statement: String,
+}
+
+impl WritePermit {
+    /// The statement it lets run, byte for byte as the agent sent it.
+    pub fn statement(&self) -> &str {
+        &self.statement
+    }
+}
+
+/// Why a write may not start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermitRefusal {
+    /// Agents may only read the connection.
+    ReadOnly(ReadOnlyBecause),
+    /// The connection asks a person to approve each write, and there is no approval for this
+    /// statement.
+    NeedsApproval,
+}
+
+/// Whether a write of `statement` may start where agents have `access`. Where approval is
+/// asked, only with the [`WriteApproval`](crate::approval::WriteApproval) the exchange with
+/// the app made for this very statement: no code path can skip the question (ADR-071, point 7).
+/// The barriers still run when it runs: an approval never widens what may run.
+pub fn permit_write(
+    access: AgentAccess,
+    statement: &str,
+    approval: Option<&crate::approval::WriteApproval>,
+) -> Result<WritePermit, PermitRefusal> {
+    let permit = || WritePermit {
+        statement: statement.to_string(),
+    };
+    match access {
+        AgentAccess::ReadWrite => Ok(permit()),
+        AgentAccess::WriteAfterApproval => match approval {
+            Some(approval) if approval.covers(statement) => Ok(permit()),
+            Some(_) | None => Err(PermitRefusal::NeedsApproval),
+        },
+        AgentAccess::ReadOnly(because) => Err(PermitRefusal::ReadOnly(because)),
+    }
+}
+
+/// Every barrier of an agent's write on `engine` that needs no server, for a connection that
+/// lets agents call `functions` (ADR-072): what is checked before a person is asked, so a
+/// statement a barrier refuses never reaches the app (ADR-071, point 4). [`Session::run_write`]
+/// checks again, with the session's dialect, when it runs.
+pub fn check_write_before_approval(
+    engine: Engine,
+    sql: &str,
+    functions: &[String],
+) -> Result<(), WriteError> {
+    let Some(dialect) = crate::dialect_of(engine).filter(|_| runs_agent_writes(engine)) else {
+        return Err(WriteError::Unsupported(engine.as_str().into()));
+    };
+    let sql = sql.trim().trim_end_matches(';').trim();
+    check_agent_write(dialect.as_ref(), sql, &AgentFunctions::new(functions))
 }
 
 impl ReadOnlyBecause {
@@ -405,12 +459,14 @@ fn allowed(statement: &Statement) -> Result<(), String> {
 }
 
 impl Session {
-    /// Runs one write statement from an agent in a transaction of its own (ADR-019).
+    /// Runs the one write statement `permit` lets run, from an agent, in a transaction of its
+    /// own (ADR-019). Every barrier is checked here again, whatever let it start.
     pub async fn run_write(
         &self,
-        sql: &str,
+        permit: &WritePermit,
         limits: &WriteLimits,
     ) -> Result<WriteResult, WriteError> {
+        let sql = permit.statement();
         let engine = self.dialect().name();
         let Some(begin) = write_begin(engine) else {
             return Err(WriteError::Unsupported(engine.into()));
@@ -1263,5 +1319,78 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    /// ADR-071, point 7: where approval is asked, a write starts only with the approval made
+    /// for its very statement; a read-only reason wins over any approval.
+    #[test]
+    fn a_write_that_asks_starts_only_with_its_own_approval() {
+        use crate::approval::WriteApproval;
+        let sql = "update orders set total = 0 where id = 1";
+        let approved = WriteApproval::for_tests(sql);
+        let permit = permit_write(AgentAccess::ReadWrite, sql, None).unwrap();
+        assert_eq!(permit.statement(), sql);
+        assert_eq!(
+            permit_write(AgentAccess::WriteAfterApproval, sql, None).unwrap_err(),
+            PermitRefusal::NeedsApproval
+        );
+        assert_eq!(
+            permit_write(AgentAccess::WriteAfterApproval, sql, Some(&approved))
+                .unwrap()
+                .statement(),
+            sql
+        );
+        // Another statement, even one byte apart, is not approved.
+        for other in [
+            "update orders set total = 0 where id = 2",
+            "update orders set total = 0 where id = 1 ",
+            "UPDATE orders set total = 0 where id = 1",
+        ] {
+            assert_eq!(
+                permit_write(AgentAccess::WriteAfterApproval, other, Some(&approved)).unwrap_err(),
+                PermitRefusal::NeedsApproval,
+                "{other}"
+            );
+        }
+        for because in [
+            ReadOnlyBecause::AllAgents,
+            ReadOnlyBecause::ConnectionOverride,
+            ReadOnlyBecause::Connection,
+            ReadOnlyBecause::WritesDenied,
+            ReadOnlyBecause::EngineWithoutWrites,
+        ] {
+            assert_eq!(
+                permit_write(AgentAccess::ReadOnly(because), sql, Some(&approved)).unwrap_err(),
+                PermitRefusal::ReadOnly(because)
+            );
+        }
+    }
+
+    /// ADR-071, point 4: the barriers that need no server refuse before a person is asked, as
+    /// `run_write` would; an engine without agents' writes is refused too.
+    #[test]
+    fn the_barriers_run_before_a_person_is_asked() {
+        assert!(
+            check_write_before_approval(Engine::Postgres, "insert into t values (1);", &[]).is_ok()
+        );
+        for sql in [
+            "drop table orders",
+            "delete from orders",
+            "insert into t values (1); insert into t values (2)",
+            "begin",
+            "select 1",
+        ] {
+            assert!(
+                matches!(
+                    check_write_before_approval(Engine::Postgres, sql, &[]),
+                    Err(WriteError::Rejected(_))
+                ),
+                "{sql}"
+            );
+        }
+        assert!(matches!(
+            check_write_before_approval(Engine::Clickhouse, "insert into t values (1)", &[]),
+            Err(WriteError::Unsupported(_))
+        ));
     }
 }

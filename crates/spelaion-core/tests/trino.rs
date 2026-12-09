@@ -8,6 +8,7 @@
 //! machine (`SPELAION_DEV_PLUGIN_TRINO`, `SPELAION_DEV_PLUGIN_PRESTO`). The tunnel test also
 //! needs `SPELAION_TEST_SSH`. Without them the tests are skipped, which does not count as tested.
 
+use crate::support::UnattendedWrite as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -212,7 +213,7 @@ async fn agents_read_in_a_read_only_transaction_the_server_enforces() {
             // cannot all give: refused.
             assert!(matches!(
                 session
-                    .run_write(
+                    .run_unattended_write(
                         &format!("INSERT INTO {t} VALUES (6)"),
                         &WriteLimits::default()
                     )
