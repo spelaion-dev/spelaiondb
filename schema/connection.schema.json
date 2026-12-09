@@ -521,7 +521,7 @@
           "minimum": 0
         },
         "writes": {
-          "description": "What agents may do (ADR-019): `deny` (read only, the default) or `allow` (writes\nthrough `execute_write`). `confirm` is not supported yet.",
+          "description": "What agents may do (ADR-019, ADR-071): `deny` (read only, the default), `confirm`\n(writes through `execute_write` once a person approves each one in the app; refused\nwhile the app is closed) or `allow` (writes through `execute_write` unattended).",
           "$ref": "#/$defs/WritePolicy",
           "default": "deny"
         },

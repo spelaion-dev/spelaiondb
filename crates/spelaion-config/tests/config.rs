@@ -674,7 +674,7 @@ fn postgres_draft() -> ConnectionDraft {
         connect_timeout: None,
         statement_timeout: None,
         mcp_exposed: true,
-        mcp_writes: false,
+        mcp_writes: WritePolicy::Deny,
         session: Default::default(),
         masking: Default::default(),
     }
@@ -758,7 +758,7 @@ fn sqlite_drafts_keep_repository_paths_portable_and_drop_network_fields() {
         tunnel: String::new(),
         password: PasswordChoice::Prompt,
         mcp_exposed: false,
-        mcp_writes: false,
+        mcp_writes: WritePolicy::Deny,
         ..postgres_draft()
     };
     let file = draft.to_file(&config).unwrap();
@@ -1229,39 +1229,61 @@ fn tags_are_normalised_validated_and_edited() {
 }
 
 #[test]
-fn the_form_lets_agents_write_or_only_read() {
+fn the_form_lets_agents_read_write_after_approval_or_write() {
     let _turn = crate::serial::file_turn(module_path!());
     let fx = Fixture::new("draft-mcp-writes");
-    let path = fx.write("repo/.spelaion/connections/orders.toml", HAND_WRITTEN);
     let id = ws("orders");
     let backend = FakeBackend::default();
-    let config = load(Some(&fx.repo()), &fx.user());
-    let draft = ConnectionDraft::from_entry(config.connection(&id).unwrap());
-    assert!(!draft.mcp_writes);
+    let choices = [
+        (WritePolicy::Deny, "deny"),
+        (WritePolicy::Confirm, "confirm"),
+        (WritePolicy::Allow, "allow"),
+    ];
+    // ADR-071: every choice from every other, starting from a file that says it by hand.
+    for (before, before_text) in choices {
+        for (after, after_text) in choices {
+            let path = fx.write(
+                "repo/.spelaion/connections/orders.toml",
+                &HAND_WRITTEN.replace("writes = \"deny\"", &format!("writes = \"{before_text}\"")),
+            );
+            let config = load(Some(&fx.repo()), &fx.user());
+            let draft = ConnectionDraft::from_entry(config.connection(&id).unwrap());
+            // Opening the file shows its choice.
+            assert_eq!(draft.mcp_writes, before, "{before_text}");
 
-    let allow = ConnectionDraft {
-        mcp_writes: true,
-        ..draft.clone()
-    };
-    spelaion_config::update_connection(&config, &id, &allow, None, &backend).unwrap();
-    let content = std::fs::read_to_string(&path).unwrap();
-    assert!(content.contains("writes = \"allow\""), "{content}");
-    assert!(
-        content.contains("max_rows = 50 # agents get few rows"),
-        "{content}"
-    );
-    let config = load(Some(&fx.repo()), &fx.user());
-    let entry = config.connection(&id).unwrap();
-    assert_eq!(entry.file.mcp.writes, WritePolicy::Allow);
-    assert!(ConnectionDraft::from_entry(entry).mcp_writes);
+            let chosen = ConnectionDraft {
+                mcp_writes: after,
+                ..draft
+            };
+            spelaion_config::update_connection(&config, &id, &chosen, None, &backend).unwrap();
+            let content = std::fs::read_to_string(&path).unwrap();
+            if before == after {
+                assert!(
+                    content.contains(&format!("writes = \"{before_text}\"")),
+                    "an unchanged choice keeps its line: {content}"
+                );
+            } else if after == WritePolicy::Deny {
+                // Reading only is the default, so the key goes away.
+                assert!(!content.contains("writes"), "{content}");
+            } else {
+                assert!(
+                    content.contains(&format!("writes = \"{after_text}\"")),
+                    "{before_text} → {after_text}: {content}"
+                );
+            }
+            assert!(
+                content.contains("max_rows = 50 # agents get few rows"),
+                "{content}"
+            );
+            let config = load(Some(&fx.repo()), &fx.user());
+            let entry = config.connection(&id).unwrap();
+            assert_eq!(entry.file.mcp.writes, after, "{before_text} → {after_text}");
+            assert_eq!(ConnectionDraft::from_entry(entry).mcp_writes, after);
+        }
+    }
 
-    // Back to reading only: the default, so the key goes away.
-    spelaion_config::update_connection(&config, &id, &draft, None, &backend).unwrap();
-    let content = std::fs::read_to_string(&path).unwrap();
-    assert!(!content.contains("writes"), "{content}");
-
-    // A hand-written `confirm` the form cannot show is kept by unrelated edits.
-    fx.write(
+    // A choice nobody touches is kept by unrelated edits.
+    let path = fx.write(
         "repo/.spelaion/connections/orders.toml",
         &HAND_WRITTEN.replace("writes = \"deny\"", "writes = \"confirm\""),
     );
@@ -1274,14 +1296,16 @@ fn the_form_lets_agents_write_or_only_read() {
     let content = std::fs::read_to_string(&path).unwrap();
     assert!(content.contains("writes = \"confirm\""), "{content}");
 
-    // New connections that allow writes say so in their file.
-    let file = ConnectionDraft {
-        mcp_writes: true,
-        ..postgres_draft()
+    // New connections say their choice in their file.
+    for (choice, _) in choices {
+        let file = ConnectionDraft {
+            mcp_writes: choice,
+            ..postgres_draft()
+        }
+        .to_file(&config)
+        .unwrap();
+        assert_eq!(file.mcp.writes, choice);
     }
-    .to_file(&config)
-    .unwrap();
-    assert_eq!(file.mcp.writes, WritePolicy::Allow);
 }
 
 #[test]
@@ -1524,7 +1548,7 @@ fn kubernetes_connection(resource: &str) -> ConnectionDraft {
         connect_timeout: None,
         statement_timeout: None,
         mcp_exposed: false,
-        mcp_writes: false,
+        mcp_writes: WritePolicy::Deny,
         session: Default::default(),
         masking: Default::default(),
     }

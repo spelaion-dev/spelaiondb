@@ -13,7 +13,7 @@ use crate::secrets::SecretBackend;
 
 use crate::draft::{ConnectionDraft, PasswordChoice, SessionDraft, folder_parts, normalize_tags};
 use crate::load::{Config, ConnectionEntry, Source, check_tag, is_hidden_char};
-use crate::model::{ConnectionFile, Engine, ProxyType, SshAuth, TlsModeConfig};
+use crate::model::{ConnectionFile, Engine, ProxyType, SshAuth, TlsModeConfig, WritePolicy};
 use crate::tunnel_draft::{HopDraft, ProxyDraft, TunnelDraft, TunnelDraftOptions, TunnelPasswords};
 
 /// The clients SpelaionDB imports connections from.
@@ -515,7 +515,7 @@ pub fn import_plan(
             // The client's startup SQL, already checked (`spelaion_core::vet_imported_setup`).
             session: connection.session.clone(),
             mcp_exposed: false,
-            mcp_writes: false,
+            mcp_writes: WritePolicy::Deny,
             masking: Default::default(),
         },
         password: if file {

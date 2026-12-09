@@ -1179,8 +1179,9 @@ pub struct McpConfig {
     /// Maximum rows per response.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_rows: Option<u32>,
-    /// What agents may do (ADR-019): `deny` (read only, the default) or `allow` (writes
-    /// through `execute_write`). `confirm` is not supported yet.
+    /// What agents may do (ADR-019, ADR-071): `deny` (read only, the default), `confirm`
+    /// (writes through `execute_write` once a person approves each one in the app; refused
+    /// while the app is closed) or `allow` (writes through `execute_write` unattended).
     #[serde(default)]
     pub writes: WritePolicy,
     /// Functions agents may call on this connection besides the engine's own harmless

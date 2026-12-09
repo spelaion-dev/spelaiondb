@@ -5,10 +5,10 @@
 use std::path::PathBuf;
 
 use spelaion_config::{
-    ConnectionDraft, ConnectionId, ConnectionTypeConfig, Engine, NamePattern, NameValues,
-    ResolveError, ResolvedConnection, Resolver, SecretBackend, Severity, Source, Tone, TrustStore,
-    check_workspace, connection_clipboard_text, duplicate_connection, load, paste_connection,
-    remove_personal_type, set_personal_type,
+    ConnectionDraft, ConnectionId, ConnectionTypeConfig, ConnectionTypes, Engine, NamePattern,
+    NameValues, ResolveError, ResolvedConnection, Resolver, SecretBackend, Severity, Source, Tone,
+    TrustStore, check_workspace, connection_clipboard_text, duplicate_connection, load,
+    paste_connection, remove_personal_type, set_personal_type,
 };
 
 struct Fixture {
@@ -845,6 +845,45 @@ fn approving_agents_writes_only_adds_up_and_no_built_in_type_asks() {
     assert!(asks("dev"));
     assert!(!asks("prod"), "the built-in Production type does not ask");
     assert!(!asks("test"));
+}
+
+#[test]
+fn a_team_agent_approval_is_shown_on_and_locked_in_the_personal_form() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("agent-approval-form");
+    fx.write(
+        "repo/.spelaion/connection-types.toml",
+        "schema_version = 1\n[types.ledger]\nname = \"Ledger\"\nconfirm_agent_writes = true\n",
+    );
+    // The user's own changes to the team's type, saved from Settings with the box unticked.
+    set_personal_type(
+        &fx.user(),
+        "ledger",
+        &ConnectionTypeConfig {
+            tone: Some(Tone::Amber),
+            confirm_agent_writes: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let trust = fx.trusted();
+    let config = load(Some(&fx.repo()), &fx.user());
+    let types = ConnectionTypes::load(&config, &trust);
+    let ledger = types.get("ledger").unwrap();
+    // What the form ticks and locks (`inherited`), what the type does, and what the user's
+    // layer says: the team's safeguard stays on whatever the personal file says (ADR-029).
+    assert!(ledger.inherited.confirm_agent_writes);
+    assert!(ledger.safeguards.confirm_agent_writes);
+    assert!(
+        !ledger
+            .personal
+            .as_ref()
+            .is_some_and(|p| p.confirm_agent_writes)
+    );
+    // No built-in type has it, so nothing is locked on Production (ADR-071, point 3).
+    let prod = types.get("prod").unwrap();
+    assert!(!prod.inherited.confirm_agent_writes);
+    assert!(!prod.safeguards.confirm_agent_writes);
 }
 
 #[test]

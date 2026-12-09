@@ -158,8 +158,9 @@ pub struct ConnectionDraft {
     /// Seconds a statement may run from the editor (ADR-035); `None` or 0 for no limit.
     pub statement_timeout: Option<u32>,
     pub mcp_exposed: bool,
-    /// Agents may write through `execute_write` (ADR-019); otherwise they only read.
-    pub mcp_writes: bool,
+    /// What agents may do (ADR-019, ADR-071): only read (`deny`), write after a person
+    /// approves each write in the app (`confirm`) or write unattended (`allow`).
+    pub mcp_writes: WritePolicy,
     /// How every new session starts (ADR-037).
     pub session: SessionDraft,
     /// Columns masked on this connection (ADR-051): patterns as typed, one per entry.
@@ -632,11 +633,7 @@ impl ConnectionDraft {
             session: self.session.to_config(),
             mcp: McpConfig {
                 exposed: self.mcp_exposed,
-                writes: if self.mcp_writes {
-                    WritePolicy::Allow
-                } else {
-                    WritePolicy::Deny
-                },
+                writes: self.mcp_writes,
                 ..McpConfig::default()
             },
             masking: MaskingConfig {
@@ -751,7 +748,7 @@ impl ConnectionDraft {
             }),
             read_only: file.read_only,
             mcp_exposed: file.mcp.exposed,
-            mcp_writes: file.mcp.writes == WritePolicy::Allow,
+            mcp_writes: file.mcp.writes,
             session: SessionDraft::from_config(&file.session),
             masking: file.masking.clone(),
         }
@@ -1122,14 +1119,14 @@ pub fn update_connection(
             new.mcp.exposed.then(|| Value::from(true)),
         );
     }
-    // The form only knows allow and deny: a hand-written `confirm` stays until it is changed.
-    let allows = |file: &ConnectionFile| file.mcp.writes == WritePolicy::Allow;
-    if allows(old) != allows(&new) {
-        put(
-            &mut doc,
-            &["mcp", "writes"],
-            allows(&new).then(|| Value::from("allow")),
-        );
+    // Reading only is the default, so choosing it takes the key away.
+    if old.mcp.writes != new.mcp.writes {
+        let value = match new.mcp.writes {
+            WritePolicy::Deny => None,
+            WritePolicy::Confirm => Some(Value::from("confirm")),
+            WritePolicy::Allow => Some(Value::from("allow")),
+        };
+        put(&mut doc, &["mcp", "writes"], value);
     }
 
     // Column masking (ADR-051): each list as the form left it, removed when empty.
