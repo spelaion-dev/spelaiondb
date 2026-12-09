@@ -1300,26 +1300,36 @@ mod tests {
     }
 
     /// With no engine's list, agents' writes are checked as before: any function passes.
-    /// PostgreSQL has its list.
+    /// PostgreSQL and SQLite have their lists.
     #[test]
     fn writes_on_an_engine_without_a_list_keep_todays_check() {
         let none = AgentFunctions::default();
         assert!(
             check_agent_write(
-                &SqliteDialect,
+                &DuckdbDialect,
                 "insert into t (a) values (my_func(1))",
                 &none
             )
             .is_ok()
         );
-        assert!(matches!(
+        for listed in [&SqliteDialect as &dyn Dialect, &PostgresDialect] {
+            assert!(
+                matches!(
+                    check_agent_write(listed, "insert into t (a) values (my_func(1))", &none),
+                    Err(WriteError::FunctionNotListed(_))
+                ),
+                "{}",
+                listed.name()
+            );
+        }
+        assert!(
             check_agent_write(
-                &PostgresDialect,
-                "insert into t (a) values (my_func(1))",
+                &SqliteDialect,
+                "insert into t (a, b) values (lower('x'), json_object('k', 1))",
                 &none
-            ),
-            Err(WriteError::FunctionNotListed(_))
-        ));
+            )
+            .is_ok()
+        );
         assert!(
             check_agent_write(
                 &PostgresDialect,
@@ -1331,7 +1341,7 @@ mod tests {
         let _list = crate::agent_functions::tests::WithTestList::on();
         assert!(
             check_agent_write(
-                &SqliteDialect,
+                &DuckdbDialect,
                 "insert into t (a) values (my_func(1))",
                 &none
             )
