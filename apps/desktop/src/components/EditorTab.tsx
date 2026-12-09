@@ -2137,6 +2137,7 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
         objectLayout={tab.table ? {
           tools: toolsSlot,
           editBar: editSlot,
+          editRow: { ref: setEditSlot, holding: holdEditRow, height: editRowHeight },
           pager: (
             <TablePager
               view={tab.table}
@@ -2298,11 +2299,6 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
               session={tab.id}
               columns={tableColumns}
               loaded={!!tab.run && !running && !tab.run.error && tab.run.results.length > 0}
-            />
-            <div
-              className={`object-edit-row${holdEditRow ? " holding" : ""}`}
-              style={holdEditRow ? { minHeight: editRowHeight } : undefined}
-              ref={setEditSlot}
             />
             {resultsArea}
           </div>
@@ -2494,6 +2490,9 @@ export function Results({
      *  table data, which shows one page. */
     tabs?: HTMLElement | null;
     editBar: HTMLElement | null;
+    /** The row of the panel that holds the row edit bar, drawn between the grid and the status
+     *  line: `ref` receives it, and `holding` keeps `height` while a page loads (SDB-613). */
+    editRow: { ref: (element: HTMLDivElement | null) => void; holding: boolean; height: number };
     pager: ReactNode;
     editability: { label: string; text: string; readOnly: boolean } | null;
     primaryKey?: string[];
@@ -2809,6 +2808,15 @@ export function Results({
           </div>
         )}
       </div>
+      {objectLayout && (
+        // The row edit bar, below the grid as in a query's results (ADR-107); empty and hidden
+        // on rows the core says cannot be edited.
+        <div
+          className={`object-edit-row${objectLayout.editRow.holding ? " holding" : ""}`}
+          style={objectLayout.editRow.holding ? { minHeight: objectLayout.editRow.height } : undefined}
+          ref={objectLayout.editRow.ref}
+        />
+      )}
       {objectLayout ? (
         // A table data tab's status line (ADR-100): its pages at the left; at the right how its
         // rows can be edited, then the rows and the time.

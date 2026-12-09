@@ -4642,7 +4642,7 @@ try {
           resultTabs: el.querySelectorAll(".result-tabs, .result-tab-list").length,
         };
       });
-      assert.deepEqual(look.rows, ["object-bar", "object-edit-row", "results-pane"], JSON.stringify(look));
+      assert.deepEqual(look.rows, ["object-bar", "results-pane"], JSON.stringify(look));
       assert.notEqual(look.shadow, "none", "the results window's panel is raised");
       assert.equal(look.border, look.lineStrong, "the raised panel's border is --line-strong");
       assert.ok(look.logo && look.tools && look.reattach.includes("Re-attach results"), JSON.stringify(look));
@@ -5631,23 +5631,23 @@ try {
         radius: style.borderTopLeftRadius,
         border: style.borderTopColor,
         lineStrong,
-        tops: [".object-bar", ".table-bar", ".object-edit-row", ".grid-scroller", ".object-status"].map(top),
+        tops: [".object-bar", ".table-bar", ".grid-scroller", ".object-edit-row", ".object-status"].map(top),
         tools: !!el.querySelector(".object-bar .result-tools .export-button"),
         logo: !!el.querySelector(".object-bar .engine-icon"),
         object: el.querySelector(".object-bar .object-table")?.textContent ?? "",
         resultTabs: el.querySelectorAll(".result-tabs").length,
       };
     });
-    assert.deepEqual(look.rows, ["object-bar", "table-bar", "object-edit-row", "results-pane"], JSON.stringify(look));
+    assert.deepEqual(look.rows, ["object-bar", "table-bar", "results-pane"], JSON.stringify(look));
     assert.notEqual(look.shadow, "none", "the table data panel is raised");
     assert.equal(look.radius, "8px", "--radius-panel");
     assert.equal(look.border, look.lineStrong, "the raised panel's border is --line-strong");
     assert.ok(look.tools && look.logo && look.object === "orders", JSON.stringify(look));
     assert.equal(look.resultTabs, 0, "a table data tab has no result tabs");
-    const tops = look.tops.filter((top, i) => i !== 2 || editable);
+    const tops = look.tops.filter((top, i) => i !== 3 || editable);
     assert.ok(tops.every((top) => top !== null), JSON.stringify(look.tops));
     assert.deepEqual([...tops].sort((a, b) => a - b), tops, `the bars in order: ${JSON.stringify(look.tops)}`);
-    assert.equal(look.tops[2] === null, !editable, "the row edit bar only on editable rows");
+    assert.equal(look.tops[3] === null, !editable, "the row edit bar only on editable rows");
     await shot("sdb-581-table-data-light");
     // Through Settings, as a user switches it (SDB-607), not only the page's attribute.
     await setTheme("dark", "dark");
