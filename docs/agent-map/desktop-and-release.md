@@ -488,7 +488,8 @@
   refresh loads (the grid unmounts), `EditorTab` keeps the row at the bar's last measured height
   (`.holding`, SDB-613), which decides nothing about editability, and `Results` draws the run's
   `ResultRunProgress` inside `.result-run-overlay` (no height; the row laid over the grid's top)
-  instead of above the grid; the smoke test samples the edit row's height, the pane's top and
+  instead of above the grid (before the tab has any result, `Results` draws `.result-loading` in the middle of the
+  panel instead: "Connecting…" without a run, then the same progress, `centered`); the smoke test samples the edit row's height, the pane's top and
   `.grid-scroller`'s top every frame across Next page and Refresh. The query result's bar keeps its own place and order. The smoke test reads that order and the panel's border and
   shadow, and the result's id from `.result-view[data-result]` (there is no result tab). Header
   key marks come from the core: the primary key from `describe_table` (`primaryKey` prop), the
