@@ -113,6 +113,7 @@ mod value_files;
 mod value_pickers;
 mod variables;
 mod write;
+mod write_estimates;
 mod xlsx;
 
 /// Every test of this binary takes its file's turn, so no file's tests overlap another's.
