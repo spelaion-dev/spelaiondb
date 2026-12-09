@@ -118,8 +118,9 @@ mod write;
 
 pub use agent_folders::{AgentFolder, ConnectionAgents, FolderAgents, agents_by_folder};
 pub use agent_functions::{
-    AgentFunctionRefusal, AgentFunctions, POSTGRES_REVIEWED_VOLATILE, classify_agent_read,
-    generated_agent_functions, generated_mysql_agent_functions,
+    AgentFunctionRefusal, AgentFunctions, POSTGRES_REVIEWED_VOLATILE,
+    SQLSERVER_HIERARCHYID_METHODS, SQLSERVER_SPATIAL_METHODS, SQLSERVER_XML_METHODS,
+    classify_agent_read, generated_agent_functions, generated_mysql_agent_functions,
 };
 pub use agent_state::{
     AgentFailure, FailureCode, access_code, agents_ask_approval, all_agents_read_only,

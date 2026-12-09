@@ -15,6 +15,7 @@
 /crates/spelaion-core/src/agent_functions/      @petilolz @frglez
 /scripts/agent-functions-postgres.sh            @petilolz @frglez
 /scripts/agent-functions-mysql.sh               @petilolz @frglez
+/crates/spelaion-core/src/agent_functions/sqlserver.txt  @petilolz @frglez
 
 # Generated reads, session setup and import execution (ADR-034, ADR-037, ADR-038).
 /crates/spelaion-core/src/export_stream.rs             @petilolz @frglez

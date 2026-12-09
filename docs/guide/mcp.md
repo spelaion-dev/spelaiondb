@@ -268,6 +268,27 @@ or not, but a quoted call (`` `count`(x) ``) is never the built-in, since the se
 among the database's stored functions; and a database's name is compared as written
 (`Reporting.f` is not allowed by `reporting.*`), since the server may tell them apart.
 
+**SQL Server has its list**: over two hundred built-ins that only compute (text, numbers,
+dates, JSON, aggregates and window functions, `getdate()`, `newid()`, `rand()`, `hashbytes()`,
+the metadata functions such as `object_id()` and `object_definition()`, and the table-valued
+`string_split()`, `generate_series()` and full-text `containstable()`), taken from the T-SQL
+reference, since SQL Server lists its built-in functions in no catalog, and checked against
+SQL Server 2022. The methods of its own types are allowed too: `xml`'s `value()`, `query()`,
+`exist()` and `nodes()`, `hierarchyid`'s, and `geography`'s and `geometry`'s (`STAsText()`,
+`STDistance()`…), with their names written as the server writes them, and the static methods
+of those types (`geography::Point(…)`). Left off: keys, certificates and password hashes
+(`decryptbykey`, `pwdcompare`, `loginproperty`…), application locks, cursors, the functions
+only a trigger may call, and the `sys` schema's functions (`sys.fn_…`, `sys.dm_…`), which a
+connection may list by their schema. `OPENROWSET`, `OPENQUERY`, `OPENDATASOURCE` and four-part
+names (a linked server) stay refused for everyone. **A user's scalar function, CLR or not, is
+written with its schema (`dbo.order_total`), and is refused to agents until the connection lists
+it in `[mcp] functions` with that schema; so is a user's table-valued function, with its schema
+or without it, and a static method of a user's type.** On SQL Server a built-in's name matches
+in any letter case, but a bracketed or quoted name without a schema (`[len](x)`) is never the
+built-in. A name with a schema is compared as written, brackets or not: `dbo.order_total` allows
+`[dbo].[order_total](x)` but not `dbo.Order_Total(x)`, which a case-sensitive database may hold
+as another function. Babelfish gets no agents and does not change.
+
 Each other engine's list comes in a release of its own; until then its agents keep today's
 check: any function may be called except the ones refused by name below, and `[mcp] functions`
 changes nothing.
@@ -308,7 +329,8 @@ confirms data changes, names functions for agents.
 
 What a list cannot see: a view, a row security policy, an operator or a cast that someone with
 rights in the database defined over a function, or a function created with a built-in's name in
-another schema. A read-only database user stays the real guarantee.
+another schema. On SQL Server, a function someone named like a method of a built-in type
+(`reports.value(…)`) reads as that method, since a column and a schema look alike in a call. A read-only database user stays the real guarantee.
 
 ## Long catalog answers
 
