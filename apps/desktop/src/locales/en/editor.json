@@ -57,6 +57,7 @@
     "result": "Result {{number}}",
     "messages": "Messages",
     "messagesError": "with errors",
+    "connecting": "Connecting…",
     "running": "Running query…",
     "paused": "Paused at statement {{index}}",
     "cancelling": "Cancelling query…",
