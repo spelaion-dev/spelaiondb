@@ -697,6 +697,10 @@
   statement, never destructive, only the kinds on its allow list). Each engine's read barrier
   is in `readonly.rs` (ADR-020) and is tested in `tests/agents_engines.rs`; like
   `classify.rs`, any change there needs tests that try to get around it.
+  `tests/write_estimates.rs` keeps what an estimated plan of a write does inside each engine's
+  read barrier and what row figure it carries (SDB-484, ADR-071 point 9's note): PostgreSQL and
+  SQL Server let it through, MySQL, MariaDB and DuckDB refuse it, SQLite's has no numbers. A
+  change that shows an estimate in the approval dialog starts from those tests.
   `agent_functions.rs` is the agents' function list (ADR-072): what an agent sends
   (`Session::run_read_only`, so `run_query` and `explain_query`, and `run_write` through
   `check_agent_write`) may call only the engine's listed built-ins and the connection's

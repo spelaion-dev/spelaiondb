@@ -123,6 +123,41 @@ closed, editing before approving, the audit, and how it adds up with connection 
    shows no estimate of rows either. An estimated plan of a write, never one that executes it,
    may be added later where an engine can give it inside the read barrier. That needs an
    experiment per engine first (see "What follows").
+
+   **2026-12-09, what an estimated plan of a write tells (SDB-484).** Checked against the
+   servers of `testing/docker` (PostgreSQL 17, MySQL 8.4, MariaDB 11.4, SQL Server 2022) and
+   the SQLite and DuckDB 2.0 the app opens, in `crates/spelaion-core/tests/write_estimates.rs`.
+   On a table of 1,000 rows, an `INSERT … SELECT` and an `UPDATE` that would change 100 rows, a
+   `DELETE` that would change 250 (a range of the primary key) and, where the engine has one, a
+   `MERGE` of 100 were planned with the estimated statements of `docs/execution-plans.md`, never
+   one that executes them. Each plan was asked for inside the barrier `readonly.rs` opens for
+   agents' reads, opened by hand: the agents' own path refuses all of them before anything is
+   sent (its classifier lets only plans of reads through), and so does a read-only connection's
+   plan view. Each engine was planned once without statistics and once after they were
+   refreshed (`ANALYZE`, `ANALYZE TABLE`, `UPDATE STATISTICS … WITH FULLSCAN`).
+
+   | Engine | Runs inside the barrier | Changes nothing | Usable estimate (estimated / real rows) |
+   |---|---|---|---|
+   | PostgreSQL | yes, in `BEGIN READ ONLY` | yes: no row, sequence value or lock | yes once statistics are fresh: exact (100 / 100, 250 / 250); without them a guess (10 / 100, 680 / 250) |
+   | SQL Server | yes, under `SHOWPLAN_XML` | no row, identity value or lock; compiling creates the statistics of the `WHERE`'s column (the database's `AUTO_CREATE_STATISTICS`, on by default) outside any transaction, as the plan of a read with the same `WHERE` already does | yes: exact in both rounds, since the plan made its own statistics |
+   | MySQL | no: "Cannot execute statement in a READ ONLY transaction" | yes, refused before it runs | no. Outside the barrier, a single-table `UPDATE`'s figure is the rows it examines (1,000 / 100) |
+   | MariaDB | no: the same refusal | yes, refused before it runs | no. Outside the barrier, 1,000 / 100 for `UPDATE` and `INSERT … SELECT`, 250 / 250 for `DELETE` |
+   | SQLite | yes, on the read-only connection with `query_only` | yes | no: `EXPLAIN QUERY PLAN` lists steps without numbers |
+   | DuckDB | no: "transaction is launched in read-only mode" | yes, refused before it runs | no. Outside the barrier, 91 / 100 and 200 / 250, with or without `ANALYZE` |
+
+   - **Where the figure is.** PostgreSQL's `ModifyTable` estimates the rows it returns (0
+     without `RETURNING`); the rows it would change are the estimate of the step that feeds
+     it. SQL Server's top step is the write itself (`Clustered Index Update`, `… Merge`).
+   - **PostgreSQL and SQL Server answer yes to all three**, which is the rule this experiment
+     was given for a follow-up: show the estimated rows in the approval dialog for those two
+     engines, labelled as an estimate. It needs the agents' read barrier to accept the
+     estimated plan of a write that has already passed `check_write`, a change to
+     `classify.rs` and `readonly.rs` with tests that try to get around it, reviewed by an
+     owner. PostgreSQL's figure on a table never analyzed can be off by ten times, so the
+     label matters.
+   - **MySQL, MariaDB, SQLite and DuckDB stay without an estimate.** A figure planned outside
+     the read barrier would need a writable transaction, and the dialog would show it only on
+     some engines anyway.
 10. **The dialog shows what will run, as text nobody else chose.**
     - It shows the whole statement as it will run, the connection with its type's badge, the
       workspace, the kind of statement and its target as the core's parser read them, the
@@ -239,4 +274,4 @@ Several touch CODEOWNERS files (`write.rs`, `types.rs`, `trust.rs`, `spelaion-mc
 5. The connection form's third choice and the type form's new safeguard.
 6. An experiment, before any estimate is shown: on each engine agents write to, whether an
    estimated plan of a write runs inside the read barrier without changing anything and gives a
-   row estimate worth showing.
+   row estimate worth showing. Done on 2026-12-09: see the note under point 9.
