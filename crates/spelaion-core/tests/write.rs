@@ -232,6 +232,10 @@ async fn a_failed_write_leaves_nothing_behind() {
 async fn postgres_writes_commit_roll_back_and_time_out() {
     let _turn = crate::serial::file_turn(module_path!());
     let Some(session) = pg().await else { return };
+    // The write that runs too long waits with `pg_sleep`, which agents may call only where
+    // the connection lists it (ADR-072).
+    let session =
+        session.with_agent_functions(spelaion_core::AgentFunctions::new(&["pg_sleep".into()]));
     // Its own name: another run on the shared server may be using the table at the same time.
     let t = format!("agent_notes_{}", std::process::id());
     let drops = [format!("drop table if exists {t}")];
