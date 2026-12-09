@@ -3,7 +3,10 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { call, commands, type AuditEventItem, type AuditFolderItem, type AuditSessionItem, type AuditStatusItem } from "../api";
+import { call, commands, type AuditEventItem, type AuditFolderItem, type AuditSessionItem, type AuditStatusItem, type PendingApprovalItem } from "../api";
+import { answerApproval, useNow, usePendingApprovals } from "../approvals";
+import { secondsLeft, timeLeftText, visibleName } from "../approvalText";
+import { ApprovalConnection, StatementSummary, StatementText } from "./ApprovalDialog";
 import { chooseSavePath } from "../dialogs";
 import { folderLabels } from "../folderLabels";
 import { keyOf, listedConnection } from "../connectionIdentity";
@@ -53,6 +56,8 @@ export function ActivityTab() {
   const [sub, setSub] = useState<Sub>("events");
   const [session, setSession] = useState<AuditSessionItem | null>(null);
   return (
+    <>
+    <PendingApprovals />
     <PagePanel
       title={t("activity.title")}
       titleId="mcp-activity-title"
@@ -80,6 +85,76 @@ export function ActivityTab() {
           />
         )}
       </div>
+    </PagePanel>
+    </>
+  );
+}
+
+/** Agents' writes waiting for the person's approval (ADR-071, point 12), at the top, from the
+ *  core's own list: not audit entries, which cannot change. The same Approve and Deny as the
+ *  dialog; the core says what an answer did. Nothing is drawn while none waits. */
+function PendingApprovals() {
+  const { t } = useTranslation("mcp");
+  const pending = usePendingApprovals();
+  const now = useNow((pending?.length ?? 0) > 0);
+  const [busy, setBusy] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (!pending || pending.length === 0) return null;
+
+  async function answer(request: PendingApprovalItem, approve: boolean) {
+    setBusy(request.id);
+    setError(null);
+    try {
+      const done = await answerApproval(request.id, approve ? { kind: "approve" } : { kind: "deny", note: null });
+      switch (done.kind) {
+        case "answered":
+          break;
+        case "expired":
+        case "notPending":
+          setError(t("approval.noLongerWaits", { connection: visibleName(request.connectionName) }));
+          break;
+        case "readOnlyFailed":
+          setError(t("approval.readOnlyFailed", { error: done.message }));
+          break;
+        default: {
+          const never: never = done;
+          return never;
+        }
+      }
+    } catch (e) {
+      setError(t("approval.couldNotAnswer", { error: message(e) }));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <PagePanel title={t("approval.pendingTitle", { count: pending.length })} titleId="mcp-pending-title" className="mcp-pending">
+      {error && <p className="error page-panel-note" role="alert">{error}</p>}
+      <ul className="page-list mcp-pending-list" aria-labelledby="mcp-pending-title">
+        {pending.map((request) => (
+          <li key={request.id} className="mcp-pending-row" data-approval={request.id}>
+            <div className="mcp-pending-text">
+              <div className="mcp-pending-head">
+                <ApprovalConnection request={request} />
+                <StatementSummary request={request} />
+                <span className="muted">
+                  {t("approval.from", { client: visibleName(request.clientName) })} · {t("approval.left", { time: timeLeftText(secondsLeft(request.deadlineMs, now)) })}
+                </span>
+              </div>
+              <StatementText statement={request.statement} label={t("approval.statement")} className="mcp-pending-statement" />
+            </div>
+            <div className="mcp-pending-actions">
+              <button type="button" disabled={busy !== null} onClick={() => void answer(request, false)}>
+                {t("approval.deny")}
+              </button>
+              <button type="button" disabled={busy !== null} onClick={() => void answer(request, true)}>
+                {t("approval.approve")}
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
     </PagePanel>
   );
 }
@@ -263,6 +338,7 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
                 <td className="nowrap">
                   {e.action !== "unknown" && <span className={`mcp-action mcp-action-${e.action}`}>{t(`activity.action.${e.action}`)}</span>}{" "}
                   <span className={`badge mcp-status mcp-status-${e.status}`}>{t(`activity.statusName.${e.status}`)}</span>
+                  {e.approval !== null && <div className="muted mcp-approval">{t(`activity.approval.${e.approval}`)}</div>}
                 </td>
                 <td className="nowrap">{e.durationMs === null ? "—" : t("activity.ms", { ms: e.durationMs })}</td>
               </tr>

@@ -50,6 +50,7 @@ import { restoreTabs } from "./tabPersistence";
 import { ScreenBoundary } from "./components/ScreenBoundary";
 import { WelcomeScreen } from "./components/WelcomeScreen";
 import { openLaunchRequest } from "./launch";
+import { ApprovalDialog } from "./components/ApprovalDialog";
 
 const EDITOR_MIN = 360;
 const ACTIVITY_WIDTH = 48;
@@ -343,6 +344,9 @@ export default function App() {
       <RunFileDialog />
       <SaveTaskDialog />
       <Dialogs />
+      {/* An agent's write waiting for the person's approval (ADR-071): in the main window only,
+          above any other dialog. */}
+      {windowContext().kind === "main" && <ScreenBoundary screen="approval"><ApprovalDialog /></ScreenBoundary>}
     </div>
   );
 }

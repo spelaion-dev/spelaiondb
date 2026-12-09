@@ -7222,6 +7222,44 @@ pub struct AuditEventItem {
     pub database: Option<String>,
     /// What kind of call it was, from its tool (SDB-32): read, write or catalog.
     pub action: AuditActionItem,
+    /// How asking the person to approve this write ended (ADR-071, point 12); none where no
+    /// approval was asked.
+    pub approval: Option<AuditApprovalItem>,
+}
+
+/// How asking a person to approve an agent's write ended, as the audit keeps it (ADR-071).
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AuditApprovalItem {
+    Approved,
+    Denied,
+    NoApp,
+    Refused,
+    TooManyWaiting,
+    Lost,
+    UnreadableAnswer,
+    NoAnswer,
+    Withdrawn,
+    /// Written by a newer version.
+    Unknown,
+}
+
+impl From<spelaion_core::AuditApproval> for AuditApprovalItem {
+    fn from(approval: spelaion_core::AuditApproval) -> Self {
+        use spelaion_core::AuditApproval;
+        match approval {
+            AuditApproval::Approved => Self::Approved,
+            AuditApproval::Denied => Self::Denied,
+            AuditApproval::NoApp => Self::NoApp,
+            AuditApproval::Refused => Self::Refused,
+            AuditApproval::TooManyWaiting => Self::TooManyWaiting,
+            AuditApproval::Lost => Self::Lost,
+            AuditApproval::UnreadableAnswer => Self::UnreadableAnswer,
+            AuditApproval::NoAnswer => Self::NoAnswer,
+            AuditApproval::Withdrawn => Self::Withdrawn,
+            AuditApproval::Unknown => Self::Unknown,
+        }
+    }
 }
 
 /// What kind of call an MCP entry records (SDB-32), as the core reads it from the tool.
@@ -7265,6 +7303,7 @@ impl From<spelaion_core::AuditRecord> for AuditEventItem {
             folder: e.folder,
             database: e.database,
             action,
+            approval: e.approval.map(AuditApprovalItem::from),
         }
     }
 }

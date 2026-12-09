@@ -19,6 +19,7 @@ fn request(statement: &str) -> ApprovalRequest {
         connection_id: "shop".into(),
         connection_name: "Shop".into(),
         connection_type: "Production".into(),
+        engine: "postgres".into(),
         workspace: Some("C:/work/shop".into()),
         client_name: "Some client".into(),
         audit_session: "session-1".into(),
@@ -44,7 +45,7 @@ async fn next(events: &mut broadcast::Receiver<ApprovalEvent>) -> ApprovalEvent 
 
 async fn arrived(events: &mut broadcast::Receiver<ApprovalEvent>) -> PendingApproval {
     match next(events).await {
-        ApprovalEvent::Arrived(pending) => pending,
+        ApprovalEvent::Arrived(pending) => *pending,
         other => panic!("expected an arrival, got {other:?}"),
     }
 }
@@ -78,6 +79,14 @@ async fn an_approval_comes_back_for_the_statement_that_was_sent() {
     let pending = arrived(&mut events).await;
     assert_eq!(pending.request, request(STATEMENT));
     assert_eq!(pending.fingerprint, statement_fingerprint(STATEMENT));
+    // What the dialog says beside the text is the app's own reading of it.
+    assert_eq!(
+        pending.summary,
+        WriteSummary {
+            kind: Some("UPDATE".into()),
+            target: Some("orders".into())
+        }
+    );
     assert_eq!(approvals.list(), vec![pending.clone()]);
     assert_eq!(approvals.state(pending.id), Some(ApprovalState::Pending));
     approvals

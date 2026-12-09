@@ -44,7 +44,7 @@ impl App {
     async fn arrived(&mut self) -> PendingApproval {
         loop {
             match self.next().await {
-                ApprovalEvent::Arrived(pending) => return pending,
+                ApprovalEvent::Arrived(pending) => return *pending,
                 ApprovalEvent::Ended { .. } => {}
             }
         }

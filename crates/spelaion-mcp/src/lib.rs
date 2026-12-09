@@ -825,6 +825,7 @@ impl SpelaionMcp {
             connection_id: connection.clone(),
             connection_name: entry.name().to_string(),
             connection_type,
+            engine: entry.file.engine.as_str().to_string(),
             workspace: snapshot
                 .config
                 .workspace_root

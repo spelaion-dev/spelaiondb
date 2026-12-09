@@ -237,9 +237,11 @@ execFileSync(process.platform === "win32" ? "python" : "python3", [
 ]);
 let app = startApp({ SPELAION_E2E_STARTUP_CHOICE: "start-over" });
 
-/** Runs `spelaiondb mcp` as an AI client would (stdio, JSON-RPC): `list_connections`, then each
- *  call, as the client "smoke-agent". Needs the CLI, built with the app (see the top). */
-async function agentSession(calls, workspace = demo) {
+/** Starts `spelaiondb mcp` as an AI client would (stdio, JSON-RPC), as the client
+ *  "smoke-agent", and calls `list_connections`. `call` sends a tool call and resolves with its
+ *  result (calls may wait at once: a write waiting for the person's approval); `end` closes it.
+ *  Needs the CLI, built with the app (see the top). */
+async function startAgent(workspace = demo) {
   const cli = process.env.SPELAION_E2E_CLI ?? join(root, "target/release/spelaiondb" + (process.platform === "win32" ? ".exe" : ""));
   if (!existsSync(cli)) throw new Error(`${cli} is missing: in apps/desktop, run npx tauri build --no-bundle -- -p spelaion-desktop -p spelaion-cli`);
   const agent = spawn(cli, ["mcp", "--workspace", workspace], {
@@ -262,7 +264,8 @@ async function agentSession(calls, workspace = demo) {
   const request = (method, params) =>
     new Promise((done, fail) => {
       const id = next++;
-      const timer = setTimeout(() => fail(new Error(`${method}: no answer`)), 30_000);
+      // A write may wait for the person's approval: at most the wait the user chose.
+      const timer = setTimeout(() => fail(new Error(`${method}: no answer`)), 150_000);
       waiting.set(id, (message) => {
         clearTimeout(timer);
         if (message.error) fail(new Error(`${method}: ${JSON.stringify(message.error)}`));
@@ -272,11 +275,21 @@ async function agentSession(calls, workspace = demo) {
     });
   await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke-agent", version: "1.0" } });
   agent.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
-  for (const [name, args] of [["list_connections", {}], ...calls]) {
-    await request("tools/call", { name, arguments: args });
-  }
-  agent.stdin.end();
-  await once(agent, "exit");
+  await request("tools/call", { name: "list_connections", arguments: {} });
+  return {
+    call: (name, args) => request("tools/call", { name, arguments: args }),
+    end: async () => {
+      agent.stdin.end();
+      await once(agent, "exit");
+    },
+  };
+}
+
+/** Runs `spelaiondb mcp` as an AI client would: `list_connections`, then each call in turn. */
+async function agentSession(calls, workspace = demo) {
+  const agent = await startAgent(workspace);
+  for (const [name, args] of calls) await agent.call(name, args);
+  await agent.end();
 }
 
 async function stopApp() {
@@ -13800,6 +13813,185 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.getByRole("button", { name: "Connections", exact: true }).click();
     await mcp.waitFor({ state: "detached" });
     await invoke("close_folder", { root: secondRoot });
+  }
+
+  step("MCP server page: an agent's write waits for the person's approval; Enter never approves, Approve runs it, Deny returns the note (SDB-482)");
+  {
+    // ADR-071: a folder whose connection asks for approval of agents' writes (`writes =
+    // "confirm"`), on a copy of the demo's database. The dialog shows each request, oldest
+    // first; the MCP page's Activity lists the ones put aside.
+    const folder = join(userDir, "approval-folder");
+    mkdirSync(join(folder, ".spelaion", "connections"), { recursive: true });
+    copyFileSync(join(demo, "data", "shop.db"), join(folder, "shop.db"));
+    writeFileSync(
+      join(folder, ".spelaion", "connections", "shop.toml"),
+      `schema_version = 1\nname = "Approval shop"\nengine = "sqlite"\ndatabase = '${join(folder, "shop.db")}'\n\n[mcp]\nexposed = true\nwrites = "confirm"\n`,
+    );
+    const invoke = (command, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [command, args]);
+    const opened = await invoke("add_folder", { path: folder });
+    const folderRoot = opened.folders.find((f) => f.path === folder).root;
+    await invoke("trust_workspace", { root: folder });
+
+    // Security: the approval panel. The notification goes off first, so no toast reaches the
+    // user's screen (the smoke's window never takes the taskbar either, SDB-274).
+    await page.getByRole("button", { name: "MCP server", exact: true }).click();
+    await mcp.getByRole("radio", { name: "Security", exact: true }).click();
+    const approvalPanel = mcp.getByRole("region", { name: "Approval of agents' writes" });
+    await approvalPanel.getByRole("switch", { name: "Ask me to approve every agent's write" }).waitFor();
+    assert.equal(await approvalPanel.getByRole("switch", { name: "Ask me to approve every agent's write" }).isChecked(), false);
+    assert.equal(await approvalPanel.getByRole("switch", { name: "Bring the window to the front when a write waits" }).isChecked(), false, "off by default");
+    await approvalPanel.getByRole("switch", { name: "Show a notification when a write waits" }).uncheck();
+    await page.waitForFunction(async () => (await window.__TAURI_INTERNALS__.invoke("mcp_approval_settings")).notify === false);
+    // A wait out of bounds is refused where it is typed, and what was typed stays.
+    const waitField = approvalPanel.getByRole("spinbutton", { name: "Wait for an answer" });
+    assert.equal(await waitField.inputValue(), "120");
+    await waitField.fill("5");
+    await waitField.press("Tab");
+    await approvalPanel.getByRole("alert").filter({ hasText: "from 10 to 600" }).waitFor();
+    assert.equal(await waitField.inputValue(), "5");
+    await waitField.fill("120");
+    await waitField.press("Tab");
+    await approvalPanel.getByText("How long an agent's write waits for your answer", { exact: false }).waitFor();
+    const approvalShop = mcp.locator(`tbody[data-folder="${folderRoot.replaceAll("\\", "\\\\")}"] tr[data-connection="shop"]`);
+    await approvalShop.getByText("Write after approval").waitFor();
+    await shot("sdb-482-security-approval");
+    await page.getByRole("button", { name: "Connections", exact: true }).click();
+    await mcp.waitFor({ state: "detached" });
+
+    const agent = await startAgent(folder);
+    const dialog = page.getByRole("dialog", { name: "Approve this write by an agent?" });
+    const focusedText = () => page.evaluate(() => document.activeElement?.textContent ?? "");
+    const refusal = (result) => ({ isError: result.isError === true, code: result.structuredContent?.code, text: result.content?.map((c) => c.text).join("\n") ?? "" });
+    // What the approval folder's database holds, read apart from the app and the agent.
+    const productCount = (name) =>
+      Number(
+        execFileSync(process.platform === "win32" ? "python" : "python3", [
+          "-c",
+          "import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute('select count(*) from product where name = ?', (sys.argv[2],)).fetchone()[0])",
+          join(folder, "shop.db"),
+          name,
+        ]).toString().trim(),
+      );
+
+    // Enter, as the dialog appears, presses Deny: the focus starts there, never on Approve.
+    const pressed = agent.call("execute_write", { connection: "shop", sql: "insert into product (name) values ('pressed enter')" });
+    await dialog.waitFor();
+    await page.waitForFunction(() => document.activeElement?.classList.contains("approval-deny"));
+    assert.equal(await focusedText(), "Deny");
+    // What the core read, and who asks, as the client says it.
+    await dialog.getByText("INSERT", { exact: true }).waitFor();
+    await dialog.locator("code", { hasText: /^product$/ }).waitFor();
+    await dialog.getByText("smoke-agent", { exact: false }).first().waitFor();
+    await dialog.getByText("Approval shop", { exact: false }).first().waitFor();
+    assert.match(await dialog.locator(".approval-time").innerText(), /^[0-2]:\d\d$/);
+    // A global shortcut does nothing while it is open: Ctrl+T opens no tab.
+    const tabsBefore = await page.locator(".tabbar .tab").count();
+    await page.keyboard.press("Control+t");
+    assert.equal(await page.locator(".tabbar .tab").count(), tabsBefore, "no shortcut acts under the dialog");
+    await shot("sdb-482-approval-dialog-light");
+    await page.keyboard.press("Enter");
+    {
+      const result = refusal(await pressed);
+      assert.equal(result.isError, true, JSON.stringify(result));
+      assert.equal(result.code, "approval_denied", JSON.stringify(result));
+    }
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(productCount("pressed enter"), 0, "Enter did not approve");
+
+    // Space on the next one presses Deny too. A right-to-left override shows as an escape.
+    const spaced = agent.call("execute_write", { connection: "shop", sql: "insert into product (name) values ('a‮b')" });
+    await dialog.waitFor();
+    await page.waitForFunction(() => document.activeElement?.classList.contains("approval-deny"));
+    await dialog.locator(".approval-statement .approval-escape", { hasText: "U+202E" }).waitFor();
+    assert.ok(!(await dialog.locator(".approval-statement").innerText()).includes("‮"), "the override is never drawn as itself");
+    await dialog.getByText("The statement has 1 hidden character", { exact: false }).waitFor();
+    await page.keyboard.press(" ");
+    assert.equal(refusal(await spaced).code, "approval_denied");
+    await dialog.waitFor({ state: "detached" });
+
+    // Deny with a note: the agent gets the note in the refusal.
+    const noted = agent.call("execute_write", { connection: "shop", sql: "insert into product (name) values ('denied with a note')" });
+    await dialog.waitFor();
+    await dialog.getByRole("textbox", { name: "Note for the agent if you deny it (optional)" }).fill("use the staging table");
+    await dialog.getByRole("button", { name: "Deny", exact: true }).click();
+    {
+      const result = refusal(await noted);
+      assert.equal(result.code, "approval_denied");
+      assert.ok(result.text.includes("use the staging table"), result.text);
+    }
+    await dialog.waitFor({ state: "detached" });
+
+    // Approve runs it.
+    const approvedWrite = agent.call("execute_write", { connection: "shop", sql: "insert into product (name) values ('approved in the dialog')" });
+    await dialog.waitFor();
+    // The dark theme, drawn by its tokens (Settings cannot open over a modal).
+    const theme = await page.evaluate(() => document.documentElement.dataset.theme ?? "");
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await shot("sdb-482-approval-dialog-dark");
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    await dialog.getByRole("button", { name: "Approve", exact: true }).click();
+    {
+      const result = refusal(await approvedWrite);
+      assert.equal(result.isError, false, JSON.stringify(result));
+    }
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(productCount("approved in the dialog"), 1, "an approved write ran");
+    assert.equal(productCount("denied with a note"), 0);
+
+    // Put aside with Escape, two requests wait in the MCP page's Activity, with the same
+    // Approve and Deny: one approved there, the other denied.
+    const onPage = page.locator(".mcp-pending");
+    const firstAside = agent.call("execute_write", { connection: "shop", sql: "insert into product (name) values ('approved on the page')" });
+    await dialog.waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    const secondAside = agent.call("execute_write", { connection: "shop", sql: "insert into product (name) values ('denied on the page')" });
+    await dialog.waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "MCP server", exact: true }).click();
+    await mcp.getByRole("radio", { name: "Activity", exact: true }).click();
+    await onPage.getByRole("heading", { name: "2 writes waiting for your approval" }).waitFor();
+    await shot("sdb-482-activity-pending");
+    await onPage.locator("li", { hasText: "approved on the page" }).getByRole("button", { name: "Approve", exact: true }).click();
+    assert.equal(refusal(await firstAside).isError, false);
+    await onPage.getByRole("heading", { name: "1 write waiting for your approval" }).waitFor();
+    await onPage.locator("li", { hasText: "denied on the page" }).getByRole("button", { name: "Deny", exact: true }).click();
+    assert.equal(refusal(await secondAside).code, "approval_denied");
+    await onPage.waitFor({ state: "detached" });
+    // Each event shows how its approval ended.
+    await mcp.getByRole("button", { name: "Refresh" }).click();
+    const events = mcp.getByRole("table", { name: "Events" });
+    await mcp.getByLabel("Folder", { exact: true }).selectOption({ label: "approval-folder" });
+    await events.getByRole("row").filter({ hasText: "approved on the page" }).getByText("Approved by you").waitFor();
+    await events.getByRole("row").filter({ hasText: "denied on the page" }).getByText("Denied by you").waitFor();
+    await mcp.getByLabel("Folder", { exact: true }).selectOption("all");
+
+    // "Deny and make every agent read-only" turns ADR-033's switch on.
+    const lastOne = agent.call("execute_write", { connection: "shop", sql: "insert into product (name) values ('denied, every agent read-only')" });
+    await dialog.waitFor();
+    await dialog.getByRole("button", { name: "Deny and make every agent read-only" }).click();
+    assert.equal(refusal(await lastOne).code, "approval_denied");
+    await dialog.waitFor({ state: "detached" });
+    assert.equal((await invoke("mcp_settings")).readOnly, true);
+    await invoke("set_mcp_read_only", { readOnly: false });
+
+    // When the agent stops waiting, the dialog says so and that nothing ran.
+    await invoke("set_mcp_approval_settings", { settings: { ...(await invoke("mcp_approval_settings")), waitSeconds: 10 } });
+    const unanswered = agent.call("execute_write", { connection: "shop", sql: "insert into product (name) values ('nobody answered')" });
+    await dialog.waitFor();
+    assert.equal(refusal(await unanswered).code, "approval_timed_out");
+    const stopped = page.getByRole("dialog", { name: "The agent stopped waiting" });
+    await stopped.getByText("Nothing ran.", { exact: false }).waitFor();
+    await shot("sdb-482-approval-stopped");
+    await stopped.getByRole("button", { name: "Close" }).click();
+    await stopped.waitFor({ state: "detached" });
+    await invoke("set_mcp_approval_settings", { settings: { ...(await invoke("mcp_approval_settings")), waitSeconds: 120, notify: true } });
+    await agent.end();
+
+    await page.getByRole("button", { name: "Connections", exact: true }).click();
+    await mcp.waitFor({ state: "detached" });
+    await invoke("close_folder", { root: folderRoot });
   }
 
   // Needs (e2e/steps.mjs): Shop (SQLite) connected from the explorer, so the core keeps it as a

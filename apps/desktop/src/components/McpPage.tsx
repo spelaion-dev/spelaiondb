@@ -11,6 +11,7 @@ import {
   type McpAccessItem,
   type McpClientItem,
   type McpClientsItem,
+  type McpApprovalSettingsItem,
   type McpInstallPlanItem,
   type McpSettingsItem,
   type ToolOutputItem,
@@ -408,6 +409,7 @@ function SecurityTab() {
           <p className="muted">{t("security.readOnly.hint")}</p>
         </div>
       </PagePanel>
+      <ApprovalSettings onSaved={load} />
       <PagePanel title={t("security.access.title")} titleId="mcp-access-title">
         <p className="muted page-panel-note">{t("security.access.oneFolder")}</p>
         <table className="mcp-access" aria-label={t("security.access.title")}>
@@ -452,8 +454,7 @@ function SecurityTab() {
                     {c.visibility === "visible" ? t(`security.access.${c.access}`) : t(`security.access.${c.visibility}`)}
                   </div>
                   {c.visibility === "visible" && c.reason && <div className="muted">{t(`security.access.because.${c.reason}`)}</div>}
-                  {c.visibility === "visible" && c.access === "writeAfterApproval" && <div className="muted">{t("security.access.approvalUnavailable")}</div>}
-                </td>
+                    </td>
                 <td>
                   <label className="mcp-switch">
                     <input
@@ -485,6 +486,98 @@ function SecurityTab() {
         <p className="muted page-panel-note">{t("security.access.change")}</p>
       </PagePanel>
     </div>
+  );
+}
+
+/** How the user asks to approve agents' writes (ADR-071): the mode and the wait, which every
+ *  `spelaiondb mcp` reads on each call, and how this app tells a request arrived. Saved as they
+ *  change; the core refuses a wait out of bounds and says why. */
+function ApprovalSettings({ onSaved }: { onSaved(): void }) {
+  const { t } = useTranslation("mcp");
+  const [settings, setSettings] = useState<McpApprovalSettingsItem | null>(null);
+  /** The wait as typed, kept while it cannot be saved. */
+  const [wait, setWait] = useState("");
+  const [waitError, setWaitError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    call(commands.mcpApprovalSettings()).then(
+      (loaded) => {
+        setSettings(loaded);
+        setWait(String(loaded.waitSeconds));
+      },
+      (e: unknown) => setError(message(e)),
+    );
+  }, []);
+  useEffect(load, [load]);
+
+  async function save(changed: Partial<McpApprovalSettingsItem>) {
+    if (!settings) return;
+    const next = { ...settings, ...changed };
+    setError(null);
+    setSettings(next);
+    try {
+      await call(commands.setMcpApprovalSettings(next));
+    } catch (e) {
+      setError(message(e));
+    }
+    load();
+    // What agents can do on each connection follows the mode.
+    onSaved();
+  }
+
+  function saveWait() {
+    const seconds = Number(wait);
+    if (!Number.isInteger(seconds) || seconds < 10 || seconds > 600) {
+      setWaitError(t("security.approval.waitRange"));
+      return;
+    }
+    setWaitError(null);
+    if (seconds !== settings?.waitSeconds) void save({ waitSeconds: seconds });
+  }
+
+  const toggle = (name: "ask" | "notify" | "raiseWindow", label: string) => (
+    <label className="mcp-switch">
+      <input type="checkbox" role="switch" checked={settings?.[name] ?? false} disabled={!settings} onChange={(e) => void save({ [name]: e.currentTarget.checked })} />
+      <span>{label}</span>
+    </label>
+  );
+
+  return (
+    <PagePanel title={t("security.approval.title")} titleId="mcp-approval-title">
+      <div className="page-panel-body mcp-approval-settings">
+        {error && <p className="error" role="alert">{error}</p>}
+        {toggle("ask", t("security.approval.ask"))}
+        <p className="muted">{t("security.approval.askHint")}</p>
+        <label className="mcp-approval-wait">
+          <span>{t("security.approval.wait")}</span>
+          <input
+            type="number"
+            min={10}
+            max={600}
+            step={1}
+            value={wait}
+            disabled={!settings}
+            aria-invalid={waitError !== null}
+            aria-describedby="mcp-approval-wait-hint"
+            onChange={(e) => setWait(e.currentTarget.value)}
+            onBlur={saveWait}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") saveWait();
+            }}
+          />
+          <span className="muted">{t("security.approval.seconds")}</span>
+        </label>
+        {waitError ? (
+          <p className="error" role="alert" id="mcp-approval-wait-hint">{waitError}</p>
+        ) : (
+          <p className="muted" id="mcp-approval-wait-hint">{t("security.approval.waitHint")}</p>
+        )}
+        {toggle("notify", t("security.approval.notify"))}
+        {toggle("raiseWindow", t("security.approval.raise"))}
+        <p className="muted">{t("security.approval.prefsHint")}</p>
+      </div>
+    </PagePanel>
   );
 }
 

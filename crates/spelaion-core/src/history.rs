@@ -294,6 +294,13 @@ enum Request {
     McpApproval {
         reply: Reply<bool>,
     },
+    GetMcpApprovalSettings {
+        reply: Reply<spelaion_store::McpApprovalSettings>,
+    },
+    SetMcpApprovalSettings {
+        settings: spelaion_store::McpApprovalSettings,
+        reply: Reply<()>,
+    },
     AuditEvents {
         filter: AuditFilter,
         limit: usize,
@@ -641,6 +648,12 @@ impl QueryHistory {
                         }
                         Request::McpApproval { reply } => {
                             let _ = reply.send(store.mcp_approval());
+                        }
+                        Request::GetMcpApprovalSettings { reply } => {
+                            let _ = reply.send(store.mcp_approval_settings());
+                        }
+                        Request::SetMcpApprovalSettings { settings, reply } => {
+                            let _ = reply.send(store.set_mcp_approval_settings(&settings));
                         }
                         Request::GetMcp { reply } => {
                             let _ = reply.send(
@@ -1376,6 +1389,23 @@ impl QueryHistory {
     /// Whether the user asks to approve every agent's write (ADR-071).
     pub async fn mcp_approval(&self) -> Result<bool, HistoryError> {
         self.request(|reply| Request::McpApproval { reply }).await
+    }
+
+    /// How the user asks to approve agents' writes, and how the app tells a request arrived
+    /// (ADR-071).
+    pub async fn mcp_approval_settings(
+        &self,
+    ) -> Result<spelaion_store::McpApprovalSettings, HistoryError> {
+        self.request(|reply| Request::GetMcpApprovalSettings { reply })
+            .await
+    }
+
+    pub async fn set_mcp_approval_settings(
+        &self,
+        settings: spelaion_store::McpApprovalSettings,
+    ) -> Result<(), HistoryError> {
+        self.request(|reply| Request::SetMcpApprovalSettings { settings, reply })
+            .await
     }
 
     /// The MCP activity `filter` keeps (ADR-033), newest first, with how many there are in all.

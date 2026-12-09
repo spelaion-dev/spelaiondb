@@ -33,6 +33,9 @@ use tokio::sync::broadcast;
 
 use crate::instance::{INSTANCE_FILE, InstanceFile, TIMEOUT};
 
+mod summary;
+pub use summary::{WriteSummary, summarize};
+
 /// The message kind that tells an approval apart from a second launch's handover.
 pub(crate) const KIND: &str = "approval";
 /// The version of the approval messages. An app that does not know it answers `no`.
@@ -58,6 +61,11 @@ pub struct ApprovalRequest {
     pub connection_name: String,
     /// The connection type's name, for its badge.
     pub connection_type: String,
+    /// The connection's engine, as its file names it (`postgres`, `sqlite`…): the dialect the
+    /// app reads the statement with for the dialog's summary ([`summarize`]). Empty from a
+    /// server that does not send it: the summary then says it could not read the statement.
+    #[serde(default)]
+    pub engine: String,
     /// The workspace folder the server runs for, if it has one.
     pub workspace: Option<String>,
     /// The client's name, as the client says it.
@@ -371,6 +379,10 @@ pub enum ApprovalEnd {
 pub struct PendingApproval {
     pub id: ApprovalId,
     pub request: ApprovalRequest,
+    /// The kind of statement and its target, as the core's parser reads the statement with
+    /// the connection's engine: what the dialog says beside the text, never from the text's
+    /// comments (ADR-071, point 10).
+    pub summary: WriteSummary,
     /// The fingerprint of the statement shown, sent back with the answer.
     pub fingerprint: String,
     /// When the server stops waiting, in milliseconds since the Unix epoch.
@@ -388,7 +400,7 @@ pub enum ApprovalDecision {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum ApprovalEvent {
-    Arrived(PendingApproval),
+    Arrived(Box<PendingApproval>),
     Ended { id: ApprovalId, end: ApprovalEnd },
 }
 
@@ -535,6 +547,8 @@ impl Approvals {
         let left = Duration::from_millis(wire.deadline_unix_ms.saturating_sub(unix_ms(now)));
         let left = left.min(MAX_WAIT);
         let deadline = Instant::now() + left;
+        // Read before the board is locked: parsing a long statement holds up nobody.
+        let summary = summarize(&wire.request.engine, &wire.request.statement);
         let view = {
             let mut board = self.board();
             if board.pending.len() >= MAX_PENDING {
@@ -547,6 +561,7 @@ impl Approvals {
             board.next += 1;
             let view = PendingApproval {
                 id,
+                summary,
                 fingerprint: statement_fingerprint(&wire.request.statement),
                 request: wire.request,
                 deadline_unix_ms: unix_ms(now + left),
@@ -560,7 +575,7 @@ impl Approvals {
             view
         };
         let id = view.id;
-        let _ = self.events.send(ApprovalEvent::Arrived(view));
+        let _ = self.events.send(ApprovalEvent::Arrived(Box::new(view)));
         Some((id, deadline))
     }
 }

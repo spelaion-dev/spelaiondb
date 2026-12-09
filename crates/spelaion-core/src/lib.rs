@@ -338,6 +338,7 @@ pub use settings_transfer::{
 pub use shortcuts::{MAX_SHORTCUT_LENGTH, MAX_SHORTCUT_OVERRIDES, ShortcutError, check_shortcut};
 pub use sort::{MAX_SORT_KEYS, SortKey, ViewError};
 pub use spelaion_store::ShortcutOverride;
+pub use spelaion_store::{AuditApproval, McpApprovalSettings};
 pub use spelaion_store::{
     AuditFilter, AuditFolder, AuditRecord, AuditSession, Decision as AuditDecision, HistoryEntry,
     HistoryFilter, HistoryOutcome, HistoryPage, HistoryStatus, Snippet, SnippetFilter,

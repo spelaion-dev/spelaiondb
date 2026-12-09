@@ -117,6 +117,30 @@ export const commands = {
 	exportAudit: (filter: AuditFilterItem_Deserialize, format: AuditFormatItem, path: string) => typedError<number, string>(__TAURI_INVOKE("export_audit", { filter, format, path })),
 	/**  Empties the MCP activity log, leaving a record that it was cleared (done by the core). */
 	clearAudit: () => typedError<number, string>(__TAURI_INVOKE("clear_audit")),
+	/**  The requests waiting, oldest first. */
+	pendingApprovals: () => typedError<PendingApprovalItem_Serialize[], string>(__TAURI_INVOKE("pending_approvals")),
+	/**
+	 *  Where request `id` stands: pending, how it ended, or `None` for one the core no longer
+	 *  remembers.
+	 */
+	approvalState: (id: number) => __TAURI_INVOKE<ApprovalStateItem_Serialize | null>("approval_state", { id }),
+	/**
+	 *  A person's answer to request `id`. The core decides whether it still waits and what the
+	 *  answer means. "Deny and make every agent read-only" turns the switch on first, so another
+	 *  request that is approved meanwhile still runs nothing; the request is denied either way.
+	 */
+	answerApproval: (id: number, answer: ApprovalAnswerItem_Deserialize) => typedError<ApprovalAnsweredItem, string>(__TAURI_INVOKE("answer_approval", { id, answer })),
+	/**
+	 *  A request arrived: the system notification (when the user wants it and the window is not
+	 *  in front), a request for attention in the taskbar or dock, and the window brought forward
+	 *  when the user asked for it. The page gives the words, which never carry the statement.
+	 *  None of this changes what is approved.
+	 */
+	announceApproval: (title: string, body: string) => typedError<null, string>(__TAURI_INVOKE("announce_approval", { title, body })),
+	/**  The approval settings of the Security tab. */
+	mcpApprovalSettings: () => typedError<McpApprovalSettingsItem, string>(__TAURI_INVOKE("mcp_approval_settings")),
+	/**  Saves them together; the core refuses a wait out of bounds. */
+	setMcpApprovalSettings: (settings: McpApprovalSettingsItem) => typedError<null, string>(__TAURI_INVOKE("set_mcp_approval_settings", { settings })),
 	/**
 	 *  Reads the start of the source and detects its columns' types for the engine of `session`.
 	 *  `options: None` guesses them from the source.
@@ -1546,6 +1570,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	approvalsChanged: makeEvent<ApprovalsChanged_Serialize, ApprovalsChanged_Deserialize>("approvals-changed"),
 	idleTransactionRolledBack: makeEvent<IdleTransactionRolledBack, IdleTransactionRolledBack>("idle-transaction-rolled-back"),
 	interactionClosed: makeEvent<InteractionClosed, InteractionClosed>("interaction-closed"),
 	interactionRequest: makeEvent<InteractionRequest, InteractionRequest>("interaction-request"),
@@ -1602,6 +1627,103 @@ export type AnalyzeUnavailable =
 /**  The engine has no ANALYZE that executes the query (SQLite). */
 "engine";
 
+/**  A person's answer, as the page passes on the click. */
+export type ApprovalAnswerItem = ApprovalAnswerItem_Serialize | ApprovalAnswerItem_Deserialize;
+
+/**  A person's answer, as the page passes on the click. */
+export type ApprovalAnswerItem_Deserialize = { kind: "approve" } | { kind: "deny"; note?: string | null } | 
+/**  Deny, and make every agent read-only (ADR-033's switch). */
+{ kind: "denyAndMakeReadOnly"; note?: string | null };
+
+/**  A person's answer, as the page passes on the click. */
+export type ApprovalAnswerItem_Serialize = { kind: "approve" } | { kind: "deny"; note: string | null } | 
+/**  Deny, and make every agent read-only (ADR-033's switch). */
+{ kind: "denyAndMakeReadOnly"; note: string | null };
+
+/**  What an answer did, as the core says. */
+export type ApprovalAnsweredItem = 
+/**  The answer was sent to the agent's server. */
+{ kind: "answered" } | 
+/**  The request no longer waits: answered elsewhere, or the agent stopped waiting. */
+{ kind: "notPending" } | 
+/**  Its time ran out before the answer. */
+{ kind: "expired" } | 
+/**  The request was denied, but every agent could not be made read-only. */
+{ kind: "readOnlyFailed"; message: string };
+
+/**  What changed on the core's board of requests. */
+export type ApprovalChangeItem = ApprovalChangeItem_Serialize | ApprovalChangeItem_Deserialize;
+
+/**  What changed on the core's board of requests. */
+export type ApprovalChangeItem_Deserialize = { kind: "arrived"; id: number } | { kind: "ended"; id: number; end: ApprovalEndItem_Deserialize } | 
+/**  Changes were missed: read the list again. */
+{ kind: "missed" };
+
+/**  What changed on the core's board of requests. */
+export type ApprovalChangeItem_Serialize = { kind: "arrived"; id: number } | { kind: "ended"; id: number; end: ApprovalEndItem_Serialize } | 
+/**  Changes were missed: read the list again. */
+{ kind: "missed" };
+
+/**  How a request stopped waiting (the core's `ApprovalEnd`). */
+export type ApprovalEndItem = ApprovalEndItem_Serialize | ApprovalEndItem_Deserialize;
+
+/**  How a request stopped waiting (the core's `ApprovalEnd`). */
+export type ApprovalEndItem_Deserialize = { kind: "approved" } | { kind: "denied"; note?: string | null } | 
+/**  Its time ran out: the agent stopped waiting, nothing ran. */
+{ kind: "expired" } | 
+/**  The agent stopped waiting (its call was cancelled, or its server ended): nothing ran. */
+{ kind: "withdrawn" };
+
+/**  How a request stopped waiting (the core's `ApprovalEnd`). */
+export type ApprovalEndItem_Serialize = { kind: "approved" } | { kind: "denied"; note: string | null } | 
+/**  Its time ran out: the agent stopped waiting, nothing ran. */
+{ kind: "expired" } | 
+/**  The agent stopped waiting (its call was cancelled, or its server ended): nothing ran. */
+{ kind: "withdrawn" };
+
+/**  Where a request stands, as the core says (ADR-060). */
+export type ApprovalStateItem = ApprovalStateItem_Serialize | ApprovalStateItem_Deserialize;
+
+/**  Where a request stands, as the core says (ADR-060). */
+export type ApprovalStateItem_Deserialize = { kind: "pending" } | { kind: "ended"; end: ApprovalEndItem_Deserialize };
+
+/**  Where a request stands, as the core says (ADR-060). */
+export type ApprovalStateItem_Serialize = { kind: "pending" } | { kind: "ended"; end: ApprovalEndItem_Serialize };
+
+/**  The badge of the connection's type, as this app's configuration knows a type of that name. */
+export type ApprovalTypeItem = ApprovalTypeItem_Serialize | ApprovalTypeItem_Deserialize;
+
+/**  The badge of the connection's type, as this app's configuration knows a type of that name. */
+export type ApprovalTypeItem_Deserialize = {
+	id: string,
+	name: string,
+	tone: ToneItem,
+	production: boolean,
+	description?: string | null,
+};
+
+/**  The badge of the connection's type, as this app's configuration knows a type of that name. */
+export type ApprovalTypeItem_Serialize = {
+	id: string,
+	name: string,
+	tone: ToneItem,
+	production: boolean,
+	description: string | null,
+};
+
+/**  A request arrived or stopped waiting; sent to the main window only. */
+export type ApprovalsChanged = ApprovalsChanged_Serialize | ApprovalsChanged_Deserialize;
+
+/**  A request arrived or stopped waiting; sent to the main window only. */
+export type ApprovalsChanged_Deserialize = {
+	change: ApprovalChangeItem_Deserialize,
+};
+
+/**  A request arrived or stopped waiting; sent to the main window only. */
+export type ApprovalsChanged_Serialize = {
+	change: ApprovalChangeItem_Serialize,
+};
+
 /**  What the plan view shows before anything is copied: the bounded text and what it left out. */
 export type AssistantText = {
 	text: string,
@@ -1621,6 +1743,11 @@ export type AssistantText = {
 
 /**  What kind of call an MCP entry records (SDB-32), as the core reads it from the tool. */
 export type AuditActionItem = "read" | "write" | "catalog" | "unknown";
+
+/**  How asking a person to approve an agent's write ended, as the audit keeps it (ADR-071). */
+export type AuditApprovalItem = "approved" | "denied" | "noApp" | "refused" | "tooManyWaiting" | "lost" | "unreadableAnswer" | "noAnswer" | "withdrawn" | 
+/**  Written by a newer version. */
+"unknown";
 
 /**  One MCP call, with its secrets already masked by the core. */
 export type AuditEventItem = AuditEventItem_Serialize | AuditEventItem_Deserialize;
@@ -1650,6 +1777,11 @@ export type AuditEventItem_Deserialize = {
 	database?: string | null,
 	/**  What kind of call it was, from its tool (SDB-32): read, write or catalog. */
 	action: AuditActionItem,
+	/**
+	 *  How asking the person to approve this write ended (ADR-071, point 12); none where no
+	 *  approval was asked.
+	 */
+	approval?: AuditApprovalItem | null,
 };
 
 /**  One MCP call, with its secrets already masked by the core. */
@@ -1677,6 +1809,11 @@ export type AuditEventItem_Serialize = {
 	database: string | null,
 	/**  What kind of call it was, from its tool (SDB-32): read, write or catalog. */
 	action: AuditActionItem,
+	/**
+	 *  How asking the person to approve this write ended (ADR-071, point 12); none where no
+	 *  approval was asked.
+	 */
+	approval: AuditApprovalItem | null,
 };
 
 export type AuditFilterItem = AuditFilterItem_Serialize | AuditFilterItem_Deserialize;
@@ -5359,6 +5496,18 @@ export type McpAccessKindItem = "readOnly" | "readWrite" |
 /**  A person approves each write (ADR-071). */
 "writeAfterApproval";
 
+/**  The settings of the Security tab's approval panel (ADR-071, points 2, 6 and 10). */
+export type McpApprovalSettingsItem = {
+	/**  `mcp.approval`: every agent's write waits for the user's approval. */
+	ask: boolean,
+	/**  Seconds the server waits, from 10 to 600. */
+	waitSeconds: number,
+	/**  A system notification when a request arrives. */
+	notify: boolean,
+	/**  Bring the window to the front when a request arrives. */
+	raiseWindow: boolean,
+};
+
 export type McpCliItem = {
 	path: string,
 	source: McpCliSourceItem,
@@ -6110,6 +6259,59 @@ export type PathDialogRequest_Serialize = {
 	fileName: string | null,
 	/**  The file types, the first one chosen unless `file_name` has another's extension. */
 	filters: PathDialogFilter[],
+};
+
+/**  A request waiting for a person, as the dialog and the Activity tab show it. */
+export type PendingApprovalItem = PendingApprovalItem_Serialize | PendingApprovalItem_Deserialize;
+
+/**  A request waiting for a person, as the dialog and the Activity tab show it. */
+export type PendingApprovalItem_Deserialize = {
+	id: number,
+	/**  The whole statement, as it will run: an agent's text, drawn as text. */
+	statement: string,
+	connectionId: string,
+	connectionName: string,
+	/**  The connection type's name as the server sent it; empty when it has none. */
+	connectionTypeName: string,
+	/**  Its badge, when this app knows a type of that name. */
+	connectionType?: ApprovalTypeItem_Deserialize | null,
+	/**  The workspace folder the server runs for. */
+	workspace?: string | null,
+	/**  The client's name, as the client says it about itself. */
+	clientName: string,
+	/**
+	 *  The kind of statement and its target, as the core's parser read them; `None` when it
+	 *  could not read them.
+	 */
+	kind?: string | null,
+	target?: string | null,
+	/**  When the server stops waiting, in milliseconds since the Unix epoch. */
+	deadlineMs: number,
+};
+
+/**  A request waiting for a person, as the dialog and the Activity tab show it. */
+export type PendingApprovalItem_Serialize = {
+	id: number,
+	/**  The whole statement, as it will run: an agent's text, drawn as text. */
+	statement: string,
+	connectionId: string,
+	connectionName: string,
+	/**  The connection type's name as the server sent it; empty when it has none. */
+	connectionTypeName: string,
+	/**  Its badge, when this app knows a type of that name. */
+	connectionType: ApprovalTypeItem_Serialize | null,
+	/**  The workspace folder the server runs for. */
+	workspace: string | null,
+	/**  The client's name, as the client says it about itself. */
+	clientName: string,
+	/**
+	 *  The kind of statement and its target, as the core's parser read them; `None` when it
+	 *  could not read them.
+	 */
+	kind: string | null,
+	target: string | null,
+	/**  When the server stops waiting, in milliseconds since the Unix epoch. */
+	deadlineMs: number,
 };
 
 /**  A cell's new value; `null` takes it back to its value in the database. */
