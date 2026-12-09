@@ -328,6 +328,25 @@ exposed = true
 functions = ["st_*", "reporting.order_total", "analytics.*"]
 ```
 
+The connection form writes the same list: in its Options tab, under **Agents can**, **Functions
+agents may call** takes one entry per line. SpelaionDB checks each entry as you type and shows,
+under the field, the entry it refuses and why (a bare `*`, a name with two dots…); saving checks
+them again, trims them and keeps each one once. Emptying the field removes the key. The list is
+kept while the connection is not exposed, for when it is. Nothing is added to it but what you
+type: no import or connection type adds a function. A repository's connection keeps its list in
+the repository's file, so editing it there is a change to that file, and its trust asks for the
+change to be reviewed (see [Connections](connections.md)).
+
+The MCP page's Security tab shows each connection's list: its **Functions it adds** column counts
+the entries and opens into them, read-only. To change them, edit the connection; a repository's
+connection is changed in the repository's file, never from this page.
+
+The Activity tab's **Status** filter has **Refused: function not on the list**: it keeps the
+calls refused for a function that is not on the list (code `function_not_listed`), and above
+them counts, per connection, how many calls of each function were refused, so you can see which
+functions agents keep asking for before you add any. The counts follow the other filters (tool,
+folder, search, session). A function's name is shown as the agent wrote it.
+
 - An entry is a function's name (`order_total`), or a schema and a name
   (`reporting.order_total`). `*` may end a name (`st_*`: every function whose name starts with
   `st_`) or stand for every function of one schema (`analytics.*`).
