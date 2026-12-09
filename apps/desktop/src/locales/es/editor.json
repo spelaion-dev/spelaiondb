@@ -239,6 +239,12 @@
     "copying": "Copiando…",
     "copyFailed": "No se pudo copiar: {{reason}}",
     "shownInZone": "mostrado en {{zone}}",
+    "timeTip": {
+      "utc": "{{date}} UTC",
+      "none": "{{date}} (sin zona horaria)",
+      "seconds": "{{date}} UTC (hora Unix, leída como segundos)",
+      "millis": "{{date}} UTC (hora Unix, leída como milisegundos)"
+    },
     "copyNamesMenu": "Copiar nombres de columna",
     "copyNamesPlain": "Nombres (id, name)",
     "copyNamesQuoted": "Entrecomillados para esta base de datos",

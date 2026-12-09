@@ -29,6 +29,18 @@ pub const LOCAL_ZONE: &str = "local";
 pub const KIND_KEY: &str = "spelaion.kind";
 /// Field metadata of a window's display columns: the zone its values are shown in.
 pub const ZONE_KEY: &str = "spelaion.zone";
+/// A tooltip's tag for a point in time converted to UTC (SDB-632).
+pub const TIP_UTC: &str = "utc";
+/// A tooltip's tag for a timestamp without a time zone, shown as it is.
+pub const TIP_NO_ZONE: &str = "none";
+/// A tooltip's tag for a number read as Unix seconds, shown in UTC.
+pub const TIP_UNIX_SECONDS: &str = "seconds";
+/// A tooltip's tag for a number read as Unix milliseconds, shown in UTC.
+pub const TIP_UNIX_MILLIS: &str = "millis";
+/// The shape of a timestamp tooltip's date when the user has no pattern for timestamps.
+const TIP_PATTERN: &str = "%Y-%m-%d %H:%M:%S%.f";
+/// Unix seconds read as a date: from 1980 up to 2100, so a small or a huge number is not one.
+const UNIX_SECONDS: std::ops::Range<i64> = 315_532_800..4_102_444_800;
 
 /// The character between groups of three digits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -380,6 +392,66 @@ impl Display {
         shown.filter(|text| *text != value.to_string())
     }
 
+    /// What a hover over a time value says (SDB-632): `tag|date`, where the tag is `TIP_UTC` for a
+    /// timestamp with a zone or an offset (converted to UTC), `TIP_NO_ZONE` for one without a
+    /// zone (formatted as it is, never converted), and `TIP_UNIX_SECONDS` or `TIP_UNIX_MILLIS`
+    /// for an integer in a column named like a time that falls between 1980 and 2100 (UTC). The
+    /// date follows the user's timestamp pattern; it never uses the display time zone or this
+    /// computer's. `None` for NULL, for a value that is not a time or cannot be converted
+    /// (`infinity`, a zero date), and for anything the caller says is masked.
+    pub fn tip(&self, meta: &ColumnMeta, value: &Value) -> Option<String> {
+        let pattern = if self.format.as_stored || self.format.timestamp.is_empty() {
+            TIP_PATTERN
+        } else {
+            &self.format.timestamp
+        };
+        let utc = |micros: i64, tag: &str| {
+            let zoned = jiff::Timestamp::from_microsecond(micros)
+                .ok()?
+                .to_zoned(TimeZone::UTC);
+            let date = strtime::format(pattern, &zoned)
+                .or_else(|_| strtime::format(TIP_PATTERN, &zoned))
+                .ok()?;
+            Some(format!("{tag}|{date}"))
+        };
+        match value {
+            Value::TimestampTz(micros) => utc(*micros, TIP_UTC),
+            Value::Timestamp(micros) => {
+                let civil =
+                    TimeZone::UTC.to_datetime(jiff::Timestamp::from_microsecond(*micros).ok()?);
+                let date = strtime::format(pattern, civil)
+                    .or_else(|_| strtime::format(TIP_PATTERN, civil))
+                    .ok()?;
+                Some(format!("{TIP_NO_ZONE}|{date}"))
+            }
+            Value::Int(number) if names_a_time(&meta.name) => {
+                if UNIX_SECONDS.contains(number) {
+                    utc(number.checked_mul(1_000_000)?, TIP_UNIX_SECONDS)
+                } else if UNIX_SECONDS.contains(&(number / 1_000)) {
+                    utc(number.checked_mul(1_000)?, TIP_UNIX_MILLIS)
+                } else {
+                    None
+                }
+            }
+            // A text column that holds timestamps (MySQL, SQL Server) is read as the type it holds.
+            Value::Text(text) | Value::Native(text) => match temporal::text_temporal(meta) {
+                Some(LogicalType::TimestampTz) => {
+                    match temporal::parse(text, LogicalType::TimestampTz) {
+                        Some(Value::TimestampTz(micros)) => utc(micros, TIP_UTC),
+                        _ => None,
+                    }
+                }
+                Some(LogicalType::Timestamp) => match temporal::parse(text, LogicalType::Timestamp)
+                {
+                    Some(Value::Timestamp(micros)) => self.tip(meta, &Value::Timestamp(micros)),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn date(&self, days: i32) -> Option<String> {
         if self.format.date.is_empty() {
             return None;
@@ -486,6 +558,50 @@ impl Display {
     }
 }
 
+/// Whether a column's name says it holds a time (`created_at`, `updatedAt`, `ts`, `epoch`…): the
+/// only integers a tooltip reads as Unix time, so an ordinary number is never shown as a date.
+fn names_a_time(name: &str) -> bool {
+    const WORDS: [&str; 15] = [
+        "at",
+        "time",
+        "timestamp",
+        "ts",
+        "epoch",
+        "unix",
+        "date",
+        "datetime",
+        "created",
+        "updated",
+        "modified",
+        "deleted",
+        "expires",
+        "expiry",
+        "seen",
+    ];
+    let mut words: Vec<String> = Vec::new();
+    let mut word = String::new();
+    let mut previous_lower = false;
+    for c in name.chars() {
+        if !c.is_alphanumeric() {
+            if !word.is_empty() {
+                words.push(std::mem::take(&mut word));
+            }
+            previous_lower = false;
+            continue;
+        }
+        // `createdAt` is `created` and `at`.
+        if c.is_uppercase() && previous_lower && !word.is_empty() {
+            words.push(std::mem::take(&mut word));
+        }
+        previous_lower = c.is_lowercase() || c.is_ascii_digit();
+        word.extend(c.to_lowercase());
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words.iter().any(|w| WORDS.contains(&w.as_str()))
+}
+
 /// Whether a pattern writes the zone or the offset itself.
 fn names_zone(pattern: &str) -> bool {
     let mut chars = pattern.chars().peekable();
@@ -554,7 +670,8 @@ pub fn time_zones() -> Vec<String> {
 
 /// Rows `[start, start + len)` of a result's current view as Arrow IPC, every cell as text:
 /// first each column as the database prints it, then each column as `display` shows it, with
-/// a cell there only where that differs. The display columns carry what kind of value the
+/// a cell there only where that differs, then each column's hover text for a time value
+/// (`tip`). The display columns carry what kind of value the
 /// column holds and the zone it is shown in. A masked column is never formatted.
 pub fn window_ipc(
     stored: &StoredResult,
@@ -583,6 +700,10 @@ pub fn window_ipc(
             Field::new(format!("\u{1}shown{i}"), DataType::Utf8, true).with_metadata(metadata),
         );
     }
+    // Then each column's hover text (SDB-632): `tag|date` where the value is a time.
+    for i in 0..columns.len() {
+        fields.push(Field::new(format!("\u{1}tip{i}"), DataType::Utf8, true));
+    }
     let schema = Arc::new(Schema::new(fields));
     let mut out = Vec::new();
     let mut writer = StreamWriter::try_new(&mut out, &schema)?;
@@ -590,18 +711,26 @@ pub fn window_ipc(
     for batch in stored.window(start, len) {
         let mut stored_text: Vec<ArrayRef> = Vec::with_capacity(columns.len());
         let mut shown_text: Vec<ArrayRef> = Vec::with_capacity(columns.len());
+        let mut tip_text: Vec<ArrayRef> = Vec::with_capacity(columns.len());
         for (i, meta) in columns.iter().enumerate() {
             let column = batch.column(i);
             let formatted = formats && !stored.is_masked(i);
             let mut as_stored: Vec<Option<String>> = Vec::with_capacity(batch.num_rows());
             let mut as_shown: Vec<Option<String>> = Vec::with_capacity(batch.num_rows());
+            let mut as_tip: Vec<Option<String>> = Vec::with_capacity(batch.num_rows());
             for row in 0..batch.num_rows() {
                 match Value::from_array(column.as_ref(), row, meta.logical) {
                     Some(Value::Null) | None => {
                         as_stored.push(None);
                         as_shown.push(None);
+                        as_tip.push(None);
                     }
                     Some(value) => {
+                        as_tip.push(if stored.is_masked(i) {
+                            None
+                        } else {
+                            display.tip(meta, &value)
+                        });
                         as_shown.push(if formatted {
                             display.cell(meta, &value)
                         } else {
@@ -613,8 +742,10 @@ pub fn window_ipc(
             }
             stored_text.push(Arc::new(StringArray::from(as_stored)));
             shown_text.push(Arc::new(StringArray::from(as_shown)));
+            tip_text.push(Arc::new(StringArray::from(as_tip)));
         }
         stored_text.extend(shown_text);
+        stored_text.extend(tip_text);
         writer.write(&RecordBatch::try_new(schema.clone(), stored_text)?)?;
     }
     writer.finish()?;
@@ -705,6 +836,243 @@ mod tests {
 
     /// 2026-11-16 20:07:16.5 UTC.
     const INSTANT: i64 = 1_794_859_636_500_000;
+
+    fn time_column(name: &str, logical: LogicalType) -> ColumnMeta {
+        ColumnMeta {
+            name: name.into(),
+            ..meta(logical, "x")
+        }
+    }
+
+    fn tip(display: &Display, name: &str, logical: LogicalType, value: Value) -> Option<String> {
+        display.tip(&time_column(name, logical), &value)
+    }
+
+    #[test]
+    fn a_timestamp_with_a_zone_is_a_tooltip_in_utc() {
+        let display = Display::default();
+        assert_eq!(
+            tip(
+                &display,
+                "c",
+                LogicalType::TimestampTz,
+                Value::TimestampTz(INSTANT)
+            )
+            .as_deref(),
+            Some("utc|2026-11-16 20:07:16.5")
+        );
+        // A value written with another offset is the same instant, in UTC.
+        let sql_server = ColumnMeta {
+            name: "c".into(),
+            ..meta(LogicalType::Text, "datetimeoffset")
+        };
+        assert_eq!(
+            display
+                .tip(
+                    &sql_server,
+                    &Value::Text("2026-11-16 22:07:16.5 +02:00".into())
+                )
+                .as_deref(),
+            Some("utc|2026-11-16 20:07:16.5")
+        );
+    }
+
+    #[test]
+    fn a_timestamp_without_a_zone_is_shown_as_it_is_and_says_so() {
+        let display = Display::default();
+        assert_eq!(
+            tip(
+                &display,
+                "c",
+                LogicalType::Timestamp,
+                Value::Timestamp(INSTANT)
+            )
+            .as_deref(),
+            Some("none|2026-11-16 20:07:16.5")
+        );
+        let mysql = ColumnMeta {
+            name: "c".into(),
+            ..meta(LogicalType::Text, "datetime")
+        };
+        assert_eq!(
+            display
+                .tip(&mysql, &Value::Text("2026-11-16 20:07:16".into()))
+                .as_deref(),
+            Some("none|2026-11-16 20:07:16")
+        );
+    }
+
+    #[test]
+    fn a_number_in_a_time_column_is_read_as_unix_seconds_or_milliseconds() {
+        let display = Display::default();
+        let int = |name: &str, n: i64| tip(&display, name, LogicalType::Int, Value::Int(n));
+        assert_eq!(
+            int("created_at", 1_794_859_636).as_deref(),
+            Some("seconds|2026-11-16 20:07:16")
+        );
+        assert_eq!(
+            int("createdAt", 1_794_859_636_500).as_deref(),
+            Some("millis|2026-11-16 20:07:16.5")
+        );
+        assert_eq!(
+            int("ts", 1_794_859_636).as_deref(),
+            Some("seconds|2026-11-16 20:07:16")
+        );
+        // An ordinary integer is never a date: by the column's name, then by its size.
+        assert_eq!(int("id", 1_794_859_636), None);
+        assert_eq!(int("quantity", 1_794_859_636_500), None);
+        assert_eq!(int("created_at", 42), None);
+        assert_eq!(
+            int("created_at", 1_794_859_636_500_000),
+            None,
+            "microseconds are not read"
+        );
+        assert_eq!(int("created_at", -1_794_859_636), None);
+        assert_eq!(int("created_at", i64::MAX), None);
+        assert_eq!(int("created_at", i64::MIN), None);
+    }
+
+    #[test]
+    fn what_is_not_a_time_or_cannot_be_converted_has_no_tooltip() {
+        let display = Display::default();
+        assert_eq!(
+            tip(&display, "c", LogicalType::Timestamp, Value::Null),
+            None
+        );
+        // PostgreSQL's `infinity` and `-infinity`.
+        for micros in [i64::MAX, i64::MIN] {
+            assert_eq!(
+                tip(
+                    &display,
+                    "c",
+                    LogicalType::Timestamp,
+                    Value::Timestamp(micros)
+                ),
+                None
+            );
+            assert_eq!(
+                tip(
+                    &display,
+                    "c",
+                    LogicalType::TimestampTz,
+                    Value::TimestampTz(micros)
+                ),
+                None
+            );
+        }
+        // MySQL's zero date, which no calendar has.
+        let mysql = ColumnMeta {
+            name: "c".into(),
+            ..meta(LogicalType::Text, "datetime")
+        };
+        assert_eq!(
+            display.tip(&mysql, &Value::Text("0000-00-00 00:00:00".into())),
+            None
+        );
+        assert_eq!(
+            tip(&display, "c", LogicalType::Date, Value::Date(20_773)),
+            None
+        );
+        assert_eq!(
+            tip(
+                &display,
+                "c",
+                LogicalType::Text,
+                Value::Text("2026-11-16".into())
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn the_users_display_zone_never_changes_the_tooltip() {
+        let plain = Display::default();
+        let madrid = display(|f| f.time_zone = "Europe/Madrid".into());
+        let local = display(|f| f.time_zone = LOCAL_ZONE.into());
+        for value in [
+            tip(
+                &plain,
+                "c",
+                LogicalType::TimestampTz,
+                Value::TimestampTz(INSTANT),
+            ),
+            tip(
+                &plain,
+                "created_at",
+                LogicalType::Int,
+                Value::Int(1_794_859_636),
+            ),
+        ] {
+            assert!(value.is_some());
+        }
+        for other in [&madrid, &local] {
+            assert_eq!(
+                tip(
+                    other,
+                    "c",
+                    LogicalType::TimestampTz,
+                    Value::TimestampTz(INSTANT)
+                ),
+                tip(
+                    &plain,
+                    "c",
+                    LogicalType::TimestampTz,
+                    Value::TimestampTz(INSTANT)
+                )
+            );
+            assert_eq!(
+                tip(
+                    other,
+                    "created_at",
+                    LogicalType::Int,
+                    Value::Int(1_794_859_636)
+                ),
+                tip(
+                    &plain,
+                    "created_at",
+                    LogicalType::Int,
+                    Value::Int(1_794_859_636)
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn the_tooltip_follows_the_users_timestamp_pattern() {
+        let display = display(|f| f.timestamp = "%d/%m/%Y %H:%M".into());
+        assert_eq!(
+            tip(
+                &display,
+                "c",
+                LogicalType::TimestampTz,
+                Value::TimestampTz(INSTANT)
+            )
+            .as_deref(),
+            Some("utc|16/11/2026 20:07")
+        );
+        // As stored, the pattern is not used.
+        let stored = display_as_stored();
+        assert_eq!(
+            tip(
+                &stored,
+                "c",
+                LogicalType::TimestampTz,
+                Value::TimestampTz(INSTANT)
+            )
+            .as_deref(),
+            Some("utc|2026-11-16 20:07:16.5")
+        );
+    }
+
+    fn display_as_stored() -> Display {
+        DisplayFormat {
+            timestamp: "%d/%m/%Y".into(),
+            as_stored: true,
+            ..DisplayFormat::default()
+        }
+        .compile()
+        .unwrap()
+    }
 
     #[test]
     fn by_default_everything_is_as_the_database_prints_it() {

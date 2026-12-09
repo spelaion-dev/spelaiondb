@@ -2653,7 +2653,17 @@ export function ResultGrid({
           if (!selection || (selection.rows ? !selection.rows.includes(cell.row) : (!cell.gutter && !inside(bounds(selection), cell.row, cell.col)))) selectAt(e, false);
           setMenu({ x: e.clientX, y: e.clientY, cell: cell.gutter ? null : cell });
         }}
+        onMouseLeave={(e) => e.currentTarget.removeAttribute("title")}
         onMouseMove={(e) => {
+          // A time value says what it is in UTC (SDB-632), from the core's text: not a cell with
+          // a pending edit, whose text is not the database's.
+          const hover = cellAt(e.clientX, e.clientY);
+          const tip = hover && !hover.gutter && !(editing && `${hover.row}:${hover.col}` in editing.cells) ? cache.tip(hover.row, hover.col) : null;
+          const tipText = tip ? t(`results.timeTip.${tip.how}`, { date: tip.date }) : "";
+          if ((e.currentTarget.getAttribute("title") ?? "") !== tipText) {
+            if (tipText) e.currentTarget.setAttribute("title", tipText);
+            else e.currentTarget.removeAttribute("title");
+          }
           e.currentTarget.style.cursor =
             resizing.current || edgeAt(e.clientX, e.clientY) !== null
               ? "col-resize"
