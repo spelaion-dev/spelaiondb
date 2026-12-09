@@ -208,9 +208,26 @@ what reads files, reaches other servers, runs SQL given as text, changes the ses
 server, takes locks or waits (`pg_sleep`, `set_config`, `pg_advisory_xact_lock`, `lo_get`,
 `pg_notify`, `setval`…). **An extension's functions (PostGIS's `st_*`, for example), your
 team's own functions, and CockroachDB's and YugabyteDB's own functions are refused to agents
-until the connection lists them in `[mcp] functions`.** Each other engine's list comes in a
-release of its own; until then its agents keep today's check: any function may be called except
-the ones refused by name below, and `[mcp] functions` changes nothing.
+until the connection lists them in `[mcp] functions`.**
+
+**MySQL and MariaDB have their list**, one for both, and so does OceanBase, which speaks MySQL's
+protocol and gets agents: about five hundred built-ins that only compute (text, numbers, dates,
+JSON, spatial functions, aggregates and window functions, `now()`, `uuid()`, `rand()`,
+`database()`, `version()`, MariaDB's `nextval()`…), from the servers' own help tables and
+checked against MySQL 8.4 and MariaDB 11.4. A built-in only one of the two has is on the list for
+both, and the other server answers that it does not exist. Left off: what waits or burns time
+(`sleep`, `benchmark`, `master_pos_wait`…), changes the session (`last_insert_id`, with or
+without an argument), reads other sessions' locks, the server's threads, accounts, binary log or
+key file, and the data dictionary's internal functions. **Stored functions (`mydb.order_total`)
+and loadable functions (`CREATE FUNCTION … SONAME`) are refused to agents until the connection
+lists them in `[mcp] functions`.** On MySQL a function's name matches in any letter case, quoted
+or not, but a quoted call (`` `count`(x) ``) is never the built-in, since the server looks it up
+among the database's stored functions; and a database's name is compared as written
+(`Reporting.f` is not allowed by `reporting.*`), since the server may tell them apart.
+
+Each other engine's list comes in a release of its own; until then its agents keep today's
+check: any function may be called except the ones refused by name below, and `[mcp] functions`
+changes nothing.
 
 A connection adds its own functions in its file:
 
