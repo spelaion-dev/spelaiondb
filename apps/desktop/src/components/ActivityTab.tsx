@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { call, commands, type AuditEventItem, type AuditFolderItem, type AuditSessionItem, type AuditStatusItem, type PendingApprovalItem } from "../api";
+import { call, commands, type AuditEventItem, type AuditFolderItem, type AuditSessionItem, type AuditStatusItem, type PendingApprovalItem, type RefusedFunctionItem } from "../api";
 import { answerApproval, useNow, usePendingApprovals } from "../approvals";
 import { secondsLeft, timeLeftText, visibleName } from "../approvalText";
 import { ApprovalConnection, StatementSummary, StatementText } from "./ApprovalDialog";
@@ -32,6 +32,10 @@ function folderFilter(choice: FolderChoice): AuditFolderItem | null {
     }
   }
 }
+
+/** The status filter's value: every call, one status, or the calls refused because they call a
+ *  function that is not on the list (ADR-072, point 7). */
+type StatusChoice = AuditStatusItem | "" | "functionNotListed";
 
 const PAGE = 500;
 
@@ -165,7 +169,7 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [tool, setTool] = useState("");
-  const [status, setStatus] = useState<AuditStatusItem | "">("");
+  const [status, setStatus] = useState<StatusChoice>("");
   const [folder, setFolder] = useState<FolderChoice>({ kind: "all" });
   /** The folders the log records (ADR-075), as the core lists them. */
   const [folders, setFolders] = useState<string[]>([]);
@@ -185,21 +189,37 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
   }, [search]);
 
   const filter = useMemo(
-    () => ({ search: query, tool: tool || null, status: status || null, session: session?.session ?? null, folder: folderFilter(folder) }),
+    () => ({
+      search: query,
+      tool: tool || null,
+      status: status === "functionNotListed" ? ("refused" as const) : status || null,
+      session: session?.session ?? null,
+      folder: folderFilter(folder),
+      refusal: status === "functionNotListed" ? ("functionNotListed" as const) : null,
+    }),
     [query, tool, status, session, folder],
   );
+  /** Per connection and function, the calls refused for a function not on the list, as the
+   *  core counts them among what the filter keeps; shown with that filter only. */
+  const [refusedFunctions, setRefusedFunctions] = useState<RefusedFunctionItem[]>([]);
 
   useEffect(() => {
     let current = true;
     setLoading(true);
     setError(null);
-    Promise.all([call(commands.auditEvents(filter, 0, PAGE)), call(commands.auditTools()), call(commands.auditFolders())])
-      .then(([page, toolNames, folderRoots]) => {
+    Promise.all([
+      call(commands.auditEvents(filter, 0, PAGE)),
+      call(commands.auditTools()),
+      call(commands.auditFolders()),
+      filter.refusal ? call(commands.auditRefusedFunctions(filter)) : Promise.resolve([]),
+    ])
+      .then(([page, toolNames, folderRoots, counts]) => {
         if (!current) return;
         setEvents(page.events);
         setTotal(page.total);
         setTools(toolNames);
         setFolders(folderRoots);
+        setRefusedFunctions(counts);
       })
       .catch((e: unknown) => current && setError(message(e)))
       .finally(() => current && setLoading(false));
@@ -261,11 +281,12 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
             <option key={name} value={name}>{name}</option>
           ))}
         </select>
-        <select aria-label={t("activity.status")} value={status} onChange={(e) => setStatus(e.currentTarget.value as AuditStatusItem | "")}>
+        <select aria-label={t("activity.status")} value={status} onChange={(e) => setStatus(e.currentTarget.value as StatusChoice)}>
           <option value="">{t("activity.allStatuses")}</option>
           {(["ok", "error", "refused", "cleared"] as AuditStatusItem[]).map((s) => (
             <option key={s} value={s}>{t(`activity.statusName.${s}`)}</option>
           ))}
+          <option value="functionNotListed">{t("activity.functionNotListed")}</option>
         </select>
         <select
           aria-label={t("activity.folder")}
@@ -300,6 +321,29 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
       )}
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p className="mcp-notice">{notice}</p>}
+      {status === "functionNotListed" && refusedFunctions.length > 0 && (
+        <table className="mcp-refused-functions" aria-label={t("activity.refusedFunctions")}>
+          <caption>{t("activity.refusedFunctions")}</caption>
+          <thead>
+            <tr>
+              <th>{t("activity.folder")}</th>
+              <th>{t("activity.connection")}</th>
+              <th>{t("activity.function")}</th>
+              <th className="count">{t("activity.calls")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {refusedFunctions.map((r) => (
+              <tr key={`${r.folder ?? ""}\u0000${r.connection}\u0000${r.function}`} data-connection={r.connection}>
+                <td title={r.folder ?? t("activity.noFolderHint")}>{r.folder === null ? <span className="muted">{t("activity.noFolder")}</span> : (folderNames.get(r.folder) ?? r.folder)}</td>
+                <td>{r.connection}</td>
+                <td><code>{r.function}</code></td>
+                <td className="count">{r.count}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       {!loading && events.length === 0 ? (
         <div className="mcp-empty">
           <p>{query || tool || status || session || folder.kind !== "all" ? t("activity.noMatch") : t("activity.empty")}</p>

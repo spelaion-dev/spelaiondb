@@ -288,6 +288,21 @@ pub async fn audit_folders(state: State<'_, AppState>) -> CmdResult<Vec<String>>
         .map_err(|e| e.to_string())
 }
 
+/// The functions agents were refused because they are not on the list (ADR-072, point 7),
+/// per connection and function, among the calls `filter` keeps: the core counts them.
+#[command]
+pub async fn audit_refused_functions(
+    filter: AuditFilterItem,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<RefusedFunctionItem>> {
+    state
+        .history
+        .audit_refused_functions(filter.into())
+        .await
+        .map(|counts| counts.into_iter().map(RefusedFunctionItem::from).collect())
+        .map_err(|e| e.to_string())
+}
+
 /// The latest `spelaiondb mcp` processes and their calls.
 #[command]
 pub async fn audit_sessions(state: State<'_, AppState>) -> CmdResult<Vec<AuditSessionItem>> {

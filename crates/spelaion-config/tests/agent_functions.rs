@@ -1,12 +1,14 @@
 //! `[mcp] functions` (ADR-072, point 3): the functions a connection lets agents call besides its
 //! engine's built-ins. What loads, what is refused when the file loads, that repository trust
-//! pins it like any other field, and that the connection form keeps it.
+//! pins it like any other field, and that the connection form keeps it, adds to it, changes
+//! and removes entries, and refuses one the core refuses (SDB-494).
 
 use std::path::PathBuf;
 
 use spelaion_config::{
-    ConnectionDraft, ConnectionId, ResolveError, ResolvedConnection, Resolver, SecretBackend,
-    Severity, Source, TrustStore, WritePolicy, check_workspace, load, update_connection,
+    ConnectionDraft, ConnectionId, FunctionEntry, FunctionEntryProblem, MAX_AGENT_FUNCTIONS,
+    ResolveError, ResolvedConnection, Resolver, SecretBackend, Severity, Source, TrustStore,
+    WritePolicy, check_workspace, function_entry_problems, load, update_connection,
 };
 
 struct Fixture {
@@ -209,6 +211,157 @@ fn agent_functions_stay_when_the_form_edits_a_connection() {
     let config = load(None, &fx.user());
     let mcp = &config.connection(&personal("mine")).unwrap().file.mcp;
     assert_eq!(mcp.functions.len(), 2);
+}
+
+/// The connection form's field (SDB-494): an entry added, changed and removed through the
+/// core's draft, each saved as the form left it, trimmed and once.
+#[test]
+fn agent_functions_form_adds_changes_and_removes_entries() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("form-edit");
+    let file = fx.write(
+        "user/connections/mine.toml",
+        "schema_version = 1\nengine = \"sqlite\"\n# kept\ndatabase = \"app.db\"\n\n[mcp]\nexposed = true\n",
+    );
+    let id = personal("mine");
+    let functions = |fx: &Fixture| {
+        load(None, &fx.user())
+            .connection(&id)
+            .unwrap()
+            .file
+            .mcp
+            .functions
+            .clone()
+    };
+    let save = |fx: &Fixture, lines: &[&str]| {
+        let config = load(None, &fx.user());
+        let mut draft = ConnectionDraft::from_entry(config.connection(&id).unwrap());
+        draft.mcp_functions = lines.iter().map(|l| l.to_string()).collect();
+        update_connection(&config, &id, &draft, None, &NoSecrets)
+    };
+
+    let config = load(None, &fx.user());
+    assert!(
+        ConnectionDraft::from_entry(config.connection(&id).unwrap())
+            .mcp_functions
+            .is_empty()
+    );
+    save(&fx, &[" st_* ", "", "reporting.order_total", "st_*"]).unwrap();
+    assert_eq!(
+        functions(&fx),
+        vec!["st_*".to_string(), "reporting.order_total".into()]
+    );
+    assert_eq!(
+        ConnectionDraft::from_entry(load(None, &fx.user()).connection(&id).unwrap()).mcp_functions,
+        vec!["st_*".to_string(), "reporting.order_total".into()]
+    );
+    save(&fx, &["st_distance", "reporting.order_total"]).unwrap();
+    assert_eq!(
+        functions(&fx),
+        vec!["st_distance".to_string(), "reporting.order_total".into()]
+    );
+    save(&fx, &["", "  "]).unwrap();
+    assert!(functions(&fx).is_empty());
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("functions"), "{text}");
+    assert!(
+        text.contains("# kept"),
+        "the rest of the file stays: {text}"
+    );
+    // Agents that do not see the connection keep its list for when they do.
+    let config = load(None, &fx.user());
+    let mut draft = ConnectionDraft::from_entry(config.connection(&id).unwrap());
+    draft.mcp_exposed = false;
+    draft.mcp_functions = vec!["st_*".into()];
+    update_connection(&config, &id, &draft, None, &NoSecrets).unwrap();
+    assert_eq!(functions(&fx), vec!["st_*".to_string()]);
+}
+
+/// An entry the core refuses: the form is told which line and why, in the core's words, and
+/// saving it is refused with the same words, the file left as it was.
+#[test]
+fn agent_functions_form_refuses_an_invalid_entry_with_the_cores_message() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("form-invalid");
+    let file = fx.write("user/connections/mine.toml", &connection(r#"["st_*"]"#));
+    let lines: Vec<String> = ["st_*", "", "*", "a.b.c", "analytics.*", "*"]
+        .map(String::from)
+        .to_vec();
+    let problems = function_entry_problems(&lines);
+    let reason = |entry: &str| FunctionEntry::parse(entry).unwrap_err();
+    assert_eq!(
+        problems,
+        vec![
+            FunctionEntryProblem {
+                line: 2,
+                message: reason("*"),
+            },
+            FunctionEntryProblem {
+                line: 3,
+                message: reason("a.b.c"),
+            },
+        ]
+    );
+    assert!(problems[0].message.contains("bare `*`"), "{problems:?}");
+    assert!(function_entry_problems(&["st_*".into(), "reporting.f".into()]).is_empty());
+    let many: Vec<String> = (0..=MAX_AGENT_FUNCTIONS).map(|i| format!("f{i}")).collect();
+    assert_eq!(
+        function_entry_problems(&many)
+            .iter()
+            .map(|p| p.line)
+            .collect::<Vec<_>>(),
+        vec![MAX_AGENT_FUNCTIONS]
+    );
+
+    let before = std::fs::read_to_string(&file).unwrap();
+    let config = load(None, &fx.user());
+    let mut draft = ConnectionDraft::from_entry(config.connection(&personal("mine")).unwrap());
+    draft.mcp_functions = vec!["st_*".into(), "a.b.c".into()];
+    let error = update_connection(&config, &personal("mine"), &draft, None, &NoSecrets)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains(&reason("a.b.c")), "{error}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+}
+
+/// ADR-072, point 3: a repository's connection names its functions in the repository's file
+/// only. The form writes them there, where trust asks for them to be reviewed; nothing goes to
+/// the personal layer.
+#[test]
+fn agent_functions_form_on_a_repository_connection_writes_the_repository_file() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("form-repo");
+    let file = fx.write(
+        "repo/.spelaion/connections/team.toml",
+        &connection(r#"["st_*"]"#),
+    );
+    let mut trust = TrustStore::load(&fx.user()).unwrap();
+    trust.trust(&load(Some(&fx.repo()), &fx.user())).unwrap();
+    let config = load(Some(&fx.repo()), &fx.user());
+    let mut draft = ConnectionDraft::from_entry(config.connection(&ws("team")).unwrap());
+    assert_eq!(draft.mcp_functions, vec!["st_*".to_string()]);
+    draft.mcp_functions.push("analytics.*".into());
+    update_connection(&config, &ws("team"), &draft, None, &NoSecrets).unwrap();
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains(r#"functions = ["st_*", "analytics.*"]"#)
+    );
+    assert!(
+        !fx.user().join("connections").exists()
+            || std::fs::read_dir(fx.user().join("connections"))
+                .unwrap()
+                .next()
+                .is_none(),
+        "nothing personal is written"
+    );
+    match fx.resolve(&trust, &ws("team")) {
+        Err(ResolveError::Changed { .. }) => {}
+        other => panic!(
+            "the added entry is not reviewed: {:?}",
+            other.map(|c| c.mcp)
+        ),
+    }
 }
 
 #[test]

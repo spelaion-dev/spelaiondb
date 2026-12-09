@@ -68,6 +68,10 @@
     "allTools": "Todas las herramientas",
     "status": "Estado",
     "allStatuses": "Todos los estados",
+    "functionNotListed": "Rechazada: función fuera de la lista",
+    "refusedFunctions": "Funciones rechazadas a los agentes, por conexión",
+    "function": "Función",
+    "calls": "Llamadas",
     "statusName": {
       "ok": "OK",
       "error": "Error",
@@ -169,6 +173,12 @@
       "noAgents": "Nada: este motor aún no admite agentes",
       "restriction": "Restricción local",
       "restrict": "Dar a los agentes acceso de solo lectura a {{name}}",
+      "functions": "Funciones que añade",
+      "noFunctions": "Ninguna",
+      "functionCount_one": "{{count}} función",
+      "functionCount_other": "{{count}} funciones",
+      "showFunctions_one": "Ver la {{count}} función que {{name}} deja llamar a los agentes",
+      "showFunctions_other": "Ver las {{count}} funciones que {{name}} deja llamar a los agentes",
       "because": {
         "connectionOverride": "Restricción local de MCP.",
         "allAgents": "El modo solo lectura está activado.",
@@ -177,6 +187,14 @@
         "engineWithoutWrites": "Las escrituras de los agentes aún no están disponibles para este motor."
       },
       "change": "Para cambiar lo que pueden hacer los agentes en una conexión, edítala: «Exponer a agentes de IA» y «Los agentes pueden». Esta página solo puede hacer a los agentes más estrictos."
+    },
+    "functions": {
+      "title": "Funciones que pueden llamar los agentes en {{name}}",
+      "intro": "Además de las funciones propias de la base de datos que solo calculan, tal como las nombra el archivo de la conexión.",
+      "list": "Funciones",
+      "close": "Cerrar",
+      "changePersonal": "Para cambiarlas, edita la conexión: «Funciones que pueden llamar los agentes».",
+      "changeRepository": "Esta conexión es del repositorio: sus funciones cambian en el archivo del repositorio, que revisa el equipo. Nada personal las amplía."
     },
     "safeguards": {
       "confirmExecution": "pregunta antes de ejecutar SQL",

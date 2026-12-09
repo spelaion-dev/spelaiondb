@@ -20,7 +20,7 @@ import {
 } from "../api";
 import { tagsInUse } from "../connectionInfo";
 import { tlsWarningText } from "../tlsWarning";
-import type { AgentWritesItem, TlsWarningItem } from "../bindings";
+import type { AgentWritesItem, FunctionEntryProblemItem, TlsWarningItem } from "../bindings";
 import { Icon } from "./Icons";
 import { type ConnectionDialog, useApp, useDialogs } from "../store";
 import { DISCONNECTED, questionOpen } from "../tabState";
@@ -634,6 +634,7 @@ function ConnectionForm(props: {
     isolation: null,
     maskAlways: [],
     maskNever: [],
+    mcpFunctions: [],
   });
   const [tunnel, setTunnel] = useState(initial?.tunnel ?? "");
   // Types and what they do come from the core (ADR-029).
@@ -796,6 +797,21 @@ function ConnectionForm(props: {
     // Only what the rule reads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tlsKey]);
+  // The entries of `[mcp] functions` the core refuses, with its reason (ADR-072, point 3): asked
+  // while the field is typed in; saving checks the same again.
+  const [functionProblems, setFunctionProblems] = useState<FunctionEntryProblemItem[]>([]);
+  const functionsKey = JSON.stringify(draft.mcpFunctions);
+  useEffect(() => {
+    let current = true;
+    const timer = window.setTimeout(() => {
+      commands.connectionFunctionProblems(draft.mcpFunctions)
+        .then((problems) => { if (current) setFunctionProblems(problems); })
+        .catch(() => { if (current) setFunctionProblems([]); });
+    }, 250);
+    return () => { current = false; window.clearTimeout(timer); };
+    // Only the entries.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [functionsKey]);
   const tlsNote = (warning: TlsWarningItem | null, className = "") =>
     warning && (
       <p className={`tls-warning small${className}`} role="status">
@@ -1688,6 +1704,35 @@ function ConnectionForm(props: {
             )}
             <p className="muted small">{agentWritesHint(agentWrites, engine.agentWrites, t)}</p>
             {agentWrites === "allow" && typeApproves && <p className="muted small">{t("fields.mcpTypeApproves")}</p>}
+            {/* ADR-072, point 3: one entry per line, as typed; the core checks each one and
+                saves them. Nothing is added here but what the person types. */}
+            <Field label={t("fields.mcpFunctions")}>
+              <textarea
+                className="masking-patterns"
+                name="mcpFunctions"
+                rows={3}
+                spellCheck={false}
+                value={draft.mcpFunctions.join("\n")}
+                placeholder={t("fields.mcpFunctionsPlaceholder")}
+                disabled={fileFolder}
+                aria-invalid={functionProblems.length > 0}
+                aria-describedby="mcp-functions-hint"
+                onChange={(e) => update({ mcpFunctions: e.target.value.split("\n") })}
+              />
+            </Field>
+            {functionProblems.length > 0 && (
+              <ul className="error small function-problems" role="alert" aria-label={t("fields.mcpFunctionsProblems")}>
+                {functionProblems.map((problem) => (
+                  <li key={problem.line}>
+                    <Icon name="warning" />
+                    <span>
+                      <code>{draft.mcpFunctions[problem.line]?.trim() ?? ""}</code> {problem.message}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="muted small" id="mcp-functions-hint">{t("fields.mcpFunctionsHint")}</p>
             {/* What the engine's read barrier lets through, where it lets something (SDB-319). */}
             {t(`fields.barrierNotes.${engine.engine ?? engine.id}`, { defaultValue: "" }) && (
               <p className="muted small">{t(`fields.barrierNotes.${engine.engine ?? engine.id}`)}</p>

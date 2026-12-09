@@ -4643,6 +4643,9 @@ pub struct ConnectionDraftItem {
     pub mcp_exposed: bool,
     /// What agents may do: only read, write after approval, or read and write.
     pub mcp_writes: AgentWritesItem,
+    /// Functions agents may call besides the engine's own (ADR-072, `[mcp] functions`), one
+    /// entry per line as typed; the core trims, checks and saves them.
+    pub mcp_functions: Vec<String>,
     /// SQL run on every new session (ADR-037); empty for none.
     pub session_setup: String,
     /// A setup statement the database rejects is skipped.
@@ -4718,6 +4721,7 @@ impl TryFrom<ConnectionDraftItem> for spelaion_config::ConnectionDraft {
             statement_timeout: item.statement_timeout,
             mcp_exposed: item.mcp_exposed,
             mcp_writes: item.mcp_writes.into(),
+            mcp_functions: item.mcp_functions,
             session: spelaion_config::SessionDraft {
                 setup: item.session_setup,
                 ignore_setup_errors: item.ignore_setup_errors,
@@ -4792,6 +4796,7 @@ impl From<spelaion_config::ConnectionDraft> for ConnectionDraftItem {
             statement_timeout: draft.statement_timeout,
             mcp_exposed: draft.mcp_exposed,
             mcp_writes: draft.mcp_writes.into(),
+            mcp_functions: draft.mcp_functions,
             session_setup: draft.session.setup,
             ignore_setup_errors: draft.session.ignore_setup_errors,
             default_schema: draft.session.schema,
@@ -7016,6 +7021,10 @@ pub struct McpAccessItem {
     pub restriction_workspace: Option<String>,
     pub read_only_override: Option<bool>,
     pub kind: Option<ConnectionTypeItem>,
+    /// The functions its file lets agents call besides the engine's own (ADR-072,
+    /// `[mcp] functions`), as written there. A repository's connection changes them in the
+    /// repository's file, never from this page.
+    pub functions: Vec<String>,
 }
 
 impl McpAccessItem {
@@ -7069,6 +7078,7 @@ impl McpAccessItem {
             kind: connection.kind.as_ref().map(ConnectionTypeItem::from),
             restriction_workspace: connection.override_scope,
             read_only_override: connection.read_only_override,
+            functions: entry.file.mcp.functions.clone(),
         }
     }
 }
@@ -7168,6 +7178,8 @@ pub struct AuditFilterItem {
     pub session: Option<String>,
     /// Only one folder's entries, or only those with none (ADR-075).
     pub folder: Option<AuditFolderItem>,
+    /// Only the calls refused for this reason (ADR-072, point 7).
+    pub refusal: Option<AuditRefusalItem>,
 }
 
 /// The folder the Activity tab keeps (ADR-075).
@@ -7191,6 +7203,61 @@ impl From<AuditFilterItem> for spelaion_core::AuditFilter {
                 AuditFolderItem::Folder { root } => spelaion_core::AuditFolder::Folder(root),
                 AuditFolderItem::NoFolder => spelaion_core::AuditFolder::NoFolder,
             }),
+            code: f.refusal.map(|refusal| match refusal {
+                AuditRefusalItem::FunctionNotListed => {
+                    spelaion_core::FailureCode::FunctionNotListed
+                }
+            }),
+        }
+    }
+}
+
+/// Why a refused call was refused, for the Activity tab's filter (ADR-072, point 7).
+#[derive(Debug, Clone, Copy, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AuditRefusalItem {
+    /// It called a function that is not on the list of functions agents may call.
+    FunctionNotListed,
+}
+
+/// How many calls of one function agents were refused on one connection (ADR-072, point 7),
+/// as the core counts them. `function` is an agent's text: shown as text.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RefusedFunctionItem {
+    /// The connection's folder (ADR-075); null for a personal connection.
+    pub folder: Option<String>,
+    pub connection: String,
+    pub function: String,
+    #[specta(type = specta_typescript::Number)]
+    pub count: i64,
+}
+
+impl From<spelaion_core::RefusedFunctionCount> for RefusedFunctionItem {
+    fn from(count: spelaion_core::RefusedFunctionCount) -> Self {
+        Self {
+            folder: count.folder,
+            connection: count.connection,
+            function: count.function,
+            count: count.count,
+        }
+    }
+}
+
+/// An entry of the connection form's functions the core refuses (ADR-072, point 3).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FunctionEntryProblemItem {
+    /// Its line in the field, from 0.
+    pub line: u32,
+    pub message: String,
+}
+
+impl From<spelaion_config::FunctionEntryProblem> for FunctionEntryProblemItem {
+    fn from(problem: spelaion_config::FunctionEntryProblem) -> Self {
+        Self {
+            line: u32::try_from(problem.line).unwrap_or(u32::MAX),
+            message: problem.message,
         }
     }
 }

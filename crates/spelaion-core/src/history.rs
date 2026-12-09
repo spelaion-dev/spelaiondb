@@ -317,6 +317,10 @@ enum Request {
     AuditFolders {
         reply: Reply<Vec<String>>,
     },
+    AuditRefusedFunctions {
+        filter: AuditFilter,
+        reply: Reply<Vec<crate::RefusedFunctionCount>>,
+    },
     AuditSessions {
         limit: usize,
         reply: Reply<Vec<AuditSession>>,
@@ -686,6 +690,14 @@ impl QueryHistory {
                         }
                         Request::AuditFolders { reply } => {
                             let _ = reply.send(store.audit_folders());
+                        }
+                        Request::AuditRefusedFunctions { filter, reply } => {
+                            let filter = crate::refused_functions::refused_functions_filter(filter);
+                            let _ = reply.send(
+                                store
+                                    .audit_detail_counts(&filter)
+                                    .map(crate::refused_functions::count_refused_functions),
+                            );
                         }
                         Request::AuditSessions { limit, reply } => {
                             let _ = reply.send(store.audit_sessions(limit));
@@ -1438,6 +1450,16 @@ impl QueryHistory {
     /// The folders the MCP activity records (ADR-075), for the Activity tab's filter.
     pub async fn audit_folders(&self) -> Result<Vec<String>, HistoryError> {
         self.request(|reply| Request::AuditFolders { reply }).await
+    }
+
+    /// The functions agents were refused because they are not on the list (ADR-072, point 7),
+    /// counted per connection and function among the entries `filter` keeps, most first.
+    pub async fn audit_refused_functions(
+        &self,
+        filter: AuditFilter,
+    ) -> Result<Vec<crate::RefusedFunctionCount>, HistoryError> {
+        self.request(|reply| Request::AuditRefusedFunctions { filter, reply })
+            .await
     }
 
     pub async fn audit_sessions(&self, limit: usize) -> Result<Vec<AuditSession>, HistoryError> {

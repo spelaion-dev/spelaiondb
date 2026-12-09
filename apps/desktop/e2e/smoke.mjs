@@ -13609,6 +13609,52 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("button", { name: "Connections", exact: true }).click();
   await mcp.waitFor({ state: "detached" });
 
+  step("MCP server page, Security: a function added in the connection form shows in the connection's row (SDB-494)");
+  {
+    await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+    const form = page.locator(".modal.wizard");
+    await form.locator(".engine-card", { hasText: "SQLite" }).click();
+    await form.getByLabel("Name", { exact: true }).fill("Agent functions");
+    await form.getByLabel("File", { exact: true }).fill(join(demo, "data", "shop.db"));
+    await form.getByRole("tab", { name: "Options" }).click();
+    await form.getByRole("radio", { name: "Personal", exact: true }).check();
+    await form.getByRole("checkbox", { name: "Expose to AI agents" }).check();
+    const functions = form.getByLabel("Functions agents may call", { exact: true });
+    // One entry per line; the core says why an entry cannot be saved, beside it.
+    await functions.fill("st_*\n*");
+    const problems = form.getByRole("alert").filter({ hasText: "bare `*`" });
+    await problems.waitFor();
+    assert.equal(await problems.locator("code").innerText(), "*");
+    await shot("sdb-494-functions-field");
+    await functions.fill("st_*");
+    await problems.waitFor({ state: "detached" });
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await form.waitFor({ state: "detached" });
+    assert.match(readFileSync(join(userDir, "connections", "agent-functions.toml"), "utf8"), /functions = \["st_\*"\]/);
+    // The Security tab counts it on the connection's row and opens into the list, read-only.
+    await page.getByRole("button", { name: "MCP server", exact: true }).click();
+    await mcp.getByRole("radio", { name: "Security", exact: true }).click();
+    const row = mcp.locator('tr[data-connection="~/agent-functions"]');
+    await row.getByRole("button", { name: "Show the 1 function Agent functions lets agents call" }).click();
+    const list = page.getByRole("dialog", { name: "Functions agents may call on Agent functions" });
+    assert.deepEqual(await list.getByRole("list", { name: "Functions" }).getByRole("listitem").allTextContents(), ["st_*"]);
+    await list.getByText("To change them, edit the connection", { exact: false }).waitFor();
+    assert.equal(await list.getByRole("textbox").count(), 0, "nothing is edited here");
+    await shot("sdb-494-security-functions");
+    // The footer's Close (the header's close button comes last in the DOM).
+    await list.getByRole("button", { name: "Close", exact: true }).first().click();
+    await list.waitFor({ state: "detached" });
+    // The demo's repository connection names none.
+    await mcp.locator('tr[data-connection="shop"]').getByText("None", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Connections", exact: true }).click();
+    await mcp.waitFor({ state: "detached" });
+    await (await connectionMenu("Agent functions")).getByRole("menuitem", { name: "Delete…" }).click();
+    const deleteDialog = page.getByRole("dialog", { name: "Delete connection?" });
+    await deleteDialog.getByRole("button", { name: "Delete connection", exact: true }).click();
+    await deleteDialog.waitFor({ state: "detached" });
+    await page.locator(".connection-row", { hasText: "Agent functions" }).waitFor({ state: "detached" });
+  }
+
   step("MCP server page, Activity: calls from a real spelaiondb mcp, filtered, exported and cleared");
   await page.getByRole("button", { name: "MCP server", exact: true }).click();
   await mcp.getByRole("radio", { name: "Activity", exact: true }).click();

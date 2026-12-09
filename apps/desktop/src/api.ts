@@ -130,6 +130,7 @@ import {
   type AuditSessionItem,
   type AuditStatusItem,
   type AuditFolderItem,
+  type RefusedFunctionItem_Serialize,
   type ErrorAnswerItem,
   type OnErrorItem,
   type RunOptionsItem_Deserialize,
@@ -228,6 +229,7 @@ export type McpClientsItem = McpClientsItem_Serialize;
 export type { McpInstallPlanItem, McpSettingsItem, ToolOutputItem };
 export type AuditEventItem = AuditEventItem_Serialize;
 export type { AuditApprovalItem, AuditFolderItem, AuditSessionItem, AuditStatusItem };
+export type RefusedFunctionItem = RefusedFunctionItem_Serialize;
 // A person approves an agent's write (ADR-071): the core's requests and how they end.
 export type PendingApprovalItem = PendingApprovalItem_Serialize;
 export type ApprovalStateItem = ApprovalStateItem_Serialize;

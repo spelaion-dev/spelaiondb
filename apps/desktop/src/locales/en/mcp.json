@@ -68,6 +68,10 @@
     "allTools": "All tools",
     "status": "Status",
     "allStatuses": "All statuses",
+    "functionNotListed": "Refused: function not on the list",
+    "refusedFunctions": "Functions agents were refused, per connection",
+    "function": "Function",
+    "calls": "Calls",
     "statusName": {
       "ok": "OK",
       "error": "Error",
@@ -169,6 +173,12 @@
       "noAgents": "Nothing: agents are not offered on this engine yet",
       "restriction": "Local restriction",
       "restrict": "Make agents read-only on {{name}}",
+      "functions": "Functions it adds",
+      "noFunctions": "None",
+      "functionCount_one": "{{count}} function",
+      "functionCount_other": "{{count}} functions",
+      "showFunctions_one": "Show the {{count}} function {{name}} lets agents call",
+      "showFunctions_other": "Show the {{count}} functions {{name}} lets agents call",
       "because": {
         "connectionOverride": "Local MCP restriction.",
         "allAgents": "Read-only mode is on.",
@@ -177,6 +187,14 @@
         "engineWithoutWrites": "Writes from agents are not available for this engine yet."
       },
       "change": "To change what agents can do on one connection, edit it: “Expose to AI agents” and “Agents can”. This page can only make agents stricter."
+    },
+    "functions": {
+      "title": "Functions agents may call on {{name}}",
+      "intro": "Besides the database's own functions that only compute, as the connection's file names them.",
+      "list": "Functions",
+      "close": "Close",
+      "changePersonal": "To change them, edit the connection: “Functions agents may call”.",
+      "changeRepository": "This connection is the repository's: its functions change in the repository's file, which the team reviews. Nothing personal adds to them."
     },
     "safeguards": {
       "confirmExecution": "asks before running SQL",
