@@ -13,6 +13,7 @@ mod backup;
 mod editor_snippets;
 mod er_diagrams;
 mod export;
+mod last_databases;
 mod library;
 mod map;
 mod portable;
@@ -354,6 +355,8 @@ const MIGRATIONS: &[&str] = &["create table audit (
             'engine_without_barrier', 'plugin_missing', 'cancelled', 'timed_out',
             'statement_failed', 'invalid_arguments', 'internal')
         begin select raise(abort, 'unknown audit code'); end;",
+    // The database a connection's new query tabs open on (SDB-636).
+    last_databases::MIGRATION,
 ];
 
 /// How long `spelaiondb mcp` waits for a person's approval when the user did not say, in
@@ -1578,7 +1581,7 @@ impl Store {
     }
 
     /// A connection moved to another folder: its explorer filter, bookmarks, history setting,
-    /// place among the recent connections and the saved open tabs that use it follow its new
+    /// place among the recent connections, last database and the saved open tabs that use it follow its new
     /// identifier. Earlier history, saved
     /// queries and the audit keep the identifier they were recorded with. `workspace` is the
     /// repository's for a repository connection, `None` for a personal one (every workspace
@@ -1600,6 +1603,7 @@ impl Store {
             "table_filter_defaults",
             "er_diagrams",
             "recent_connections",
+            "last_databases",
         ] {
             transaction.execute(
                 &format!(

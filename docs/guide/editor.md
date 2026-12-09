@@ -17,8 +17,11 @@ you ran is run again, and the rows on screen, read in the other database, can no
 edited. A tab opened from a database in the explorer is on that database. The tab remembers
 its database: restored after a restart it comes back disconnected, and connects to that
 database when run; if the connection no longer opens it, the tab comes back on the
-connection's own database with a note. Bookmarks and a table's saved filters are kept per
-database. On SQL Server a `USE` you type still runs, as the server allows, and the selector
+connection's own database with a note. A new query on the connection opens on the last
+database chosen in a tab's selector (choosing its own again forgets it); if the connection no
+longer opens that one, the query opens on its own database with a note. The choice is kept on
+this computer only, never in the connection's file. Bookmarks and a table's saved filters are
+kept per database. On SQL Server a `USE` you type still runs, as the server allows, and the selector
 shows the database the session is in; one the connection does not open shows there but cannot
 be chosen.
 

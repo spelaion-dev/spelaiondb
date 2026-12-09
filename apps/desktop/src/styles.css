@@ -166,6 +166,8 @@
   --plan-inspector-compact-share: 40%;
   /* The sidebar's separator lies over the edge of the editor, above its sticky parts. */
   --z-resizer: calc(var(--z-sticky) + 1);
+  /* A tab's connection row, above the editor panel right under it so a focus ring shows whole. */
+  --z-toolbar: calc(var(--z-sticky) + 1);
   /* The history laid over the editor in a narrow window. */
   --z-panel-overlay: calc(var(--z-sticky) + 1);
   /* The cell editor and the grid's notices, over the grid and its sticky parts. */
@@ -1725,6 +1727,10 @@ select {
   min-width: 0;
   gap: var(--space-md);
   padding: var(--space-sm) var(--space-sm) 0;
+  /* Above the editor panel that follows with no gap, so a focus ring (2px offset) is not painted
+     over along the bottom edge. */
+  position: relative;
+  z-index: var(--z-toolbar);
 }
 .toolbar select {
   max-width: 340px;

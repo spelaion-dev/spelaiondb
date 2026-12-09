@@ -1290,6 +1290,17 @@ export const commands = {
 	 *  that session). Answers the new session's server version.
 	 */
 	changeTabDatabase: (session: string, database: string) => typedError<string, string>(__TAURI_INVOKE("change_tab_database", { session, database })),
+	/**
+	 *  Keeps the database chosen in a tab's picker as the one the connection's new query tabs open
+	 *  on (SDB-636); `None`, its own, forgets it. Local data only, never in the connection's file.
+	 */
+	rememberTabDatabase: (connection: ConnectionKeyItem_Deserialize, database: string | null) => typedError<null, string>(__TAURI_INVOKE("remember_tab_database", { connection, database })),
+	/**
+	 *  The database a new query tab on the connection opens on (SDB-636). One its file no longer
+	 *  opens is the core's rule (`file_opens_database`, ADR-074) and is forgotten; under
+	 *  `all_databases` the server decides when the tab connects.
+	 */
+	lastTabDatabase: (connection: ConnectionKeyItem_Deserialize) => typedError<LastDatabaseItem, string>(__TAURI_INVOKE("last_tab_database", { connection })),
 	disconnect: (session: string) => typedError<null, string>(__TAURI_INVOKE("disconnect", { session })),
 	listProcesses: (session: string) => typedError<ProcessSnapshotItem_Serialize, string>(__TAURI_INVOKE("list_processes", { session })),
 	controlProcess: (session: string, target: ProcessTargetItem_Deserialize, terminate: boolean, confirmed: boolean) => typedError<null, string>(__TAURI_INVOKE("control_process", { session, target, terminate, confirmed })),
@@ -4966,6 +4977,18 @@ export type KubernetesDraftItem = {
 	kubeconfig: string,
 	kubectl: string,
 };
+
+/**  The database a connection's new query tabs open on (SDB-636). */
+export type LastDatabaseItem = 
+/**  None chosen, or its own: the tab opens on the connection's own database. */
+{ kind: "own" } | 
+/**  The last one chosen in a tab's picker, which its file still opens. */
+{ kind: "database"; database: string } | 
+/**
+ *  The last one chosen, which its file no longer opens (ADR-074): forgotten, and the tab
+ *  opens on its own database with a note.
+ */
+{ kind: "missing"; database: string };
 
 /**  The last page of a table data tab, from its rows counted now (SDB-386). */
 export type LastPageItem = {
