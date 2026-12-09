@@ -8498,7 +8498,35 @@ try {
     await replaceQuery(gisPanel, "select current_database() from generate_series(1, 3) where current_database() = 'spelaion_gis';");
     await run(gisPanel);
     await ran(3);
-    await page.locator(".tabbar .tab.active .close").click();
+    // Closed before the next tabs are counted: a close takes a moment to leave the tab bar.
+    const closeActiveTab = async () => {
+      const count = await page.locator(".tabbar .tab").count();
+      await page.locator(".tabbar .tab.active .close").click();
+      await page.waitForFunction((n) => document.querySelectorAll(".tabbar .tab").length === n - 1, count);
+    };
+    await closeActiveTab();
+
+    // SDB-636: a new query on the connection opens on the last database chosen in a picker
+    // (spelaion_gis, above), not on its own; choosing its own again forgets it, so a new query
+    // after that opens on its own, as before.
+    const ownRow = databaseRow("spelaion \\(its own\\)");
+    const newQueryOnOwn = async () => {
+      const count = await page.locator(".tabbar .tab").count();
+      await ownRow.click({ button: "right" });
+      await page.getByRole("menu").getByRole("menuitem", { name: "New query", exact: true }).click();
+      await page.waitForFunction((n) => document.querySelectorAll(".tabbar .tab").length === n + 1, count);
+    };
+    await newQueryOnOwn();
+    await pickerShows("spelaion_gis");
+    const lastPanel = page.locator(".tab-panel:not([hidden])");
+    await lastPanel.locator(".status-connected").waitFor();
+    await shot("sdb-636-last-database");
+    await lastPanel.locator('select[name="tab-database"]').selectOption("spelaion");
+    await pickerShows("spelaion");
+    await closeActiveTab();
+    await newQueryOnOwn();
+    await pickerShows("spelaion");
+    await closeActiveTab();
 
     // SDB-506: backup and restore from a database's row act on that database, and say so.
     await gis.click({ button: "right" });

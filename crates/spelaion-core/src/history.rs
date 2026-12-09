@@ -466,6 +466,22 @@ enum Request {
         connection: String,
         reply: Reply<bool>,
     },
+    SetLastDatabase {
+        workspace: String,
+        connection: String,
+        database: Option<String>,
+        reply: Reply<()>,
+    },
+    LastDatabase {
+        workspace: String,
+        connection: String,
+        reply: Reply<Option<String>>,
+    },
+    ForgetLastDatabase {
+        workspace: String,
+        connection: String,
+        reply: Reply<bool>,
+    },
     GetReconnectOnStart {
         reply: Reply<bool>,
     },
@@ -971,6 +987,32 @@ impl QueryHistory {
                         } => {
                             let _ =
                                 reply.send(store.forget_recent_connection(&workspace, &connection));
+                        }
+                        Request::SetLastDatabase {
+                            workspace,
+                            connection,
+                            database,
+                            reply,
+                        } => {
+                            let _ = reply.send(store.set_last_database(
+                                &workspace,
+                                &connection,
+                                database.as_deref(),
+                            ));
+                        }
+                        Request::LastDatabase {
+                            workspace,
+                            connection,
+                            reply,
+                        } => {
+                            let _ = reply.send(store.last_database(&workspace, &connection));
+                        }
+                        Request::ForgetLastDatabase {
+                            workspace,
+                            connection,
+                            reply,
+                        } => {
+                            let _ = reply.send(store.forget_last_database(&workspace, &connection));
                         }
                         Request::GetReconnectOnStart { reply } => {
                             let _ = reply.send(store.reconnect_on_start());
@@ -1753,6 +1795,51 @@ impl QueryHistory {
         connection: String,
     ) -> Result<bool, HistoryError> {
         self.request(|reply| Request::ForgetRecentConnection {
+            workspace,
+            connection,
+            reply,
+        })
+        .await
+    }
+
+    /// Keeps the database a connection's new query tabs open on (SDB-636): the last one chosen
+    /// in a tab's picker; `None`, its own database, forgets it. `workspace` is its store scope.
+    pub async fn set_last_database(
+        &self,
+        workspace: String,
+        connection: String,
+        database: Option<String>,
+    ) -> Result<(), HistoryError> {
+        self.request(|reply| Request::SetLastDatabase {
+            workspace,
+            connection,
+            database,
+            reply,
+        })
+        .await
+    }
+
+    /// The database a connection's new query tabs open on, if one was chosen (SDB-636).
+    pub async fn last_database(
+        &self,
+        workspace: String,
+        connection: String,
+    ) -> Result<Option<String>, HistoryError> {
+        self.request(|reply| Request::LastDatabase {
+            workspace,
+            connection,
+            reply,
+        })
+        .await
+    }
+
+    /// Forgets a connection's last database (it was deleted, or no longer opens it).
+    pub async fn forget_last_database(
+        &self,
+        workspace: String,
+        connection: String,
+    ) -> Result<bool, HistoryError> {
+        self.request(|reply| Request::ForgetLastDatabase {
             workspace,
             connection,
             reply,

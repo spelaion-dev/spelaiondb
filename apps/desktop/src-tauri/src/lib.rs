@@ -2064,6 +2064,10 @@ async fn delete_connection(
         )
     };
     // It is no longer a recent connection; a new one with its id starts without its past.
+    let _ = state
+        .history
+        .forget_last_database(scope.clone(), id.clone())
+        .await;
     let _ = state.history.forget_recent_connection(scope, id).await;
     state.reload().await;
     Ok(())
@@ -7437,6 +7441,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             explorer_databases::connection_databases,
             explorer_databases::connect_database,
             explorer_databases::change_tab_database,
+            explorer_databases::remember_tab_database,
+            explorer_databases::last_tab_database,
             disconnect,
             list_processes,
             control_process,

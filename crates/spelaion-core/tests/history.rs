@@ -434,6 +434,55 @@ async fn a_statement_with_variables_is_recorded_as_it_ran() {
 }
 
 #[tokio::test]
+async fn a_connection_keeps_its_last_database_follows_a_move_and_forgets_its_own() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let (history, path) = history("last-databases");
+    let last = |history: &QueryHistory, workspace: &str, connection: &str| {
+        let history = history.clone();
+        let (workspace, connection) = (workspace.to_string(), connection.to_string());
+        async move { history.last_database(workspace, connection).await.unwrap() }
+    };
+    assert_eq!(last(&history, "/repo", "shop").await, None);
+    history
+        .set_last_database("/repo".into(), "shop".into(), Some("billing".into()))
+        .await
+        .unwrap();
+    history
+        .set_last_database(String::new(), "~/local".into(), Some("archive".into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        last(&history, "/repo", "shop").await.as_deref(),
+        Some("billing")
+    );
+    history
+        .move_connection(Some("/repo".into()), "shop".into(), "team/shop".into())
+        .await
+        .unwrap();
+    assert_eq!(last(&history, "/repo", "shop").await, None);
+    // The connection's own database chosen: it opens there again, as before.
+    history
+        .set_last_database(String::new(), "~/local".into(), None)
+        .await
+        .unwrap();
+    assert_eq!(last(&history, "", "~/local").await, None);
+    drop(history);
+    // Kept on disk: it is there after a restart, and a deleted connection forgets it.
+    let reopened = QueryHistory::open(path).unwrap();
+    assert_eq!(
+        last(&reopened, "/repo", "team/shop").await.as_deref(),
+        Some("billing")
+    );
+    assert!(
+        reopened
+            .forget_last_database("/repo".into(), "team/shop".into())
+            .await
+            .unwrap()
+    );
+    assert_eq!(last(&reopened, "/repo", "team/shop").await, None);
+}
+
+#[tokio::test]
 async fn recent_connections_keep_only_keys_and_follow_a_moved_connection() {
     let _turn = crate::serial::file_turn(module_path!());
     let (history, path) = history("recent-connections");

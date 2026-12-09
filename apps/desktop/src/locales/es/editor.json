@@ -271,6 +271,7 @@
     "connectionLost": "Se perdió la conexión: {{detail}}. No se ejecutó nada. Reconecta y vuelve a ejecutarlo: nada se repite solo.",
     "idleClosed": "La conexión se cerró tras {{minutes}} min sin uso, como pide su tipo de conexión. No se ejecutó nada. Vuelve a conectar y ejecútalo de nuevo: nada se vuelve a ejecutar solo.",
     "connectionFailed": "No se pudo conectar: {{detail}}",
+    "lastDatabaseFailed": "No se pudo abrir {{database}}, la última base de datos elegida en esta conexión: {{detail}}. La pestaña está en la base de datos propia de la conexión.",
     "runFailed": "No se pudo ejecutar la consulta: {{detail}}",
     "statementOk": "Sentencia {{index}}: OK ({{duration}} ms: {{execution}} ms de ejecución, {{fetch}} ms de lectura)",
     "statementRows_one": "Sentencia {{index}}: {{formattedCount}} fila ({{duration}} ms: {{execution}} ms de ejecución, {{fetch}} ms de lectura)",

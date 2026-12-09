@@ -1240,6 +1240,8 @@ export function EditorTab({ tab }: { tab: Tab }) {
     try {
       const version = await call(commands.changeTabDatabase(tab.id, next));
       updateTab(tab.id, { database: next === own ? null : next });
+      // The connection's new query tabs open on it from now on (SDB-636); local data only.
+      if (tab.connectionId) void call(commands.rememberTabDatabase(tabConnectionOf(tab.connectionId, tab.connectionFolder), next === own ? null : next)).catch(() => undefined);
       setConnection(tab.id, connectedWith({ version }));
       updateRun(tab.id, (r) => ({ ...r, results: r.results.map((result) => ({ ...result, paging: undefined })) }));
       setQueryTarget(null);

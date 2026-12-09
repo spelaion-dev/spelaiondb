@@ -271,6 +271,7 @@
     "connectionLost": "The connection was lost: {{detail}}. Nothing ran. Reconnect, then run it again: nothing is re-run on its own.",
     "idleClosed": "The connection was closed after {{minutes}} min without use, as its connection type asks. Nothing ran. Reconnect, then run it again: nothing is re-run on its own.",
     "connectionFailed": "Could not connect: {{detail}}",
+    "lastDatabaseFailed": "Could not open {{database}}, the last database chosen on this connection: {{detail}}. The tab is on the connection's own database.",
     "runFailed": "Could not run the query: {{detail}}",
     "statementOk": "Statement {{index}}: OK ({{duration}} ms: {{execution}} ms execute, {{fetch}} ms fetch)",
     "statementRows_one": "Statement {{index}}: {{formattedCount}} row ({{duration}} ms: {{execution}} ms execute, {{fetch}} ms fetch)",
