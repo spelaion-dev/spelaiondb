@@ -339,26 +339,15 @@ fn inside_repository(path: &str, root: &Path) -> bool {
 
 fn check_known_hosts(root: &Path, add: &mut Add<'_>) {
     let path = team_known_hosts(root);
-    let Ok(content) = std::fs::read_to_string(&path) else {
-        return;
-    };
-    for (n, line) in content.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        let needed = if fields[0].starts_with('@') { 4 } else { 3 };
-        if fields.len() < needed {
-            add(
-                &path,
-                Severity::Warning,
-                format!(
-                    "line {}: expected \"<hosts> <key type> <key>\", it will be ignored",
-                    n + 1
-                ),
-            );
-        }
+    if let Err(error) = spelaion_ssh::KnownHostsFile::read(path.clone()) {
+        // ADR-022 makes broken lines warnings for the CI check. Opening a connection
+        // still requires a successfully parsed and reviewed file.
+        let severity = if error.kind() == std::io::ErrorKind::InvalidData {
+            Severity::Warning
+        } else {
+            Severity::Error
+        };
+        add(&path, severity, error.to_string());
     }
 }
 

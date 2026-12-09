@@ -211,37 +211,43 @@ fn tunnel_snapshot(file: &TunnelFile) -> Snapshot {
 
 /// One field per entry: `<hosts> <type>` (with `@cert-authority`/`@revoked` if present)
 /// mapped to the key. Comments and blank lines do not count.
-fn known_hosts_snapshot(path: &Path) -> Snapshot {
+pub(crate) fn read_known_hosts(
+    root: &Path,
+) -> Result<Option<spelaion_ssh::KnownHostsFile>, ConfigError> {
+    let path = team_known_hosts(root);
+    spelaion_ssh::KnownHostsFile::read(path.clone())
+        .map_err(|error| ConfigError::new(&path, format!("could not read team host keys: {error}")))
+}
+
+fn known_hosts_snapshot(file: &spelaion_ssh::KnownHostsFile) -> Snapshot {
     let mut out = Snapshot::new();
-    let content = std::fs::read_to_string(path).unwrap_or_default();
-    for line in content.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        let (marker, rest) = match fields.first() {
-            Some(first) if first.starts_with('@') => (Some(*first), &fields[1..]),
-            _ => (None, &fields[..]),
-        };
-        let [hosts, kind, key, ..] = rest else {
-            // A broken line is kept as it is: changing it is a change too.
-            out.insert(format!("line {line}"), String::new());
-            continue;
-        };
-        let mut name = match marker {
-            Some(marker) => format!("{marker} {hosts} {kind}"),
-            None => format!("{hosts} {kind}"),
-        };
-        let base = name.clone();
+    for (base, key) in file.pin_fields() {
+        let mut name = base.clone();
         let mut n = 2;
         while out.contains_key(&name) {
             name = format!("{base} #{n}");
             n += 1;
         }
-        out.insert(name, key.to_string());
+        out.insert(name, key);
     }
     out
+}
+
+/// What trusting a repository pins of its team file. One that cannot be read or parsed pins
+/// nothing: trusting the repository still works (broken lines are warnings, ADR-022), its SSH
+/// connections fail until the file parses, and the file is then new, reviewed before use.
+fn pinnable_known_hosts(
+    read: &Result<Option<spelaion_ssh::KnownHostsFile>, ConfigError>,
+) -> Option<Snapshot> {
+    match read {
+        Ok(file) => file.as_ref().map(known_hosts_snapshot),
+        Err(_) => None,
+    }
+}
+
+/// The missing file needs a distinct review, including when its pinned copy was empty.
+fn missing_known_hosts() -> Snapshot {
+    Snapshot::from([("file".into(), "removed".into())])
 }
 
 fn flatten(value: toml::Value) -> Snapshot {
@@ -366,14 +372,16 @@ impl TrustStore {
     /// Returns what changed since it was last trusted, if it was (for `spelaiondb trust`).
     pub fn trust(&mut self, config: &Config) -> Result<Vec<ItemChange>, ConfigError> {
         let root = workspace_root(config)?;
+        let read = read_known_hosts(&root);
+        let known_hosts = pinnable_known_hosts(&read);
         let changes = if self.trusted.contains(&root) && !self.legacy.contains(&root) {
-            self.changes(config)
+            self.changes_with_hosts(config, &root, read.as_ref().map(|_| known_hosts.as_ref()))
         } else {
             Vec::new()
         };
         self.trusted.insert(root.clone());
         self.legacy.remove(&root);
-        self.pin_all(&root, config);
+        self.pin_all(&root, config, known_hosts);
         self.save()?;
         Ok(changes)
     }
@@ -404,8 +412,9 @@ impl TrustStore {
         if !self.legacy.contains(&root) {
             return Ok(false);
         }
+        let known_hosts = pinnable_known_hosts(&read_known_hosts(&root));
         self.legacy.remove(&root);
-        self.pin_all(&root, config);
+        self.pin_all(&root, config, known_hosts);
         self.save()?;
         Ok(true)
     }
@@ -414,7 +423,7 @@ impl TrustStore {
     /// its change, or wrote it through the app. An item that no longer exists is forgotten.
     pub fn accept(&mut self, config: &Config, item: &str) -> Result<(), ConfigError> {
         let root = workspace_root(config)?;
-        match self.current(&root, config, item) {
+        match self.current(&root, config, item)? {
             Some(snapshot) => {
                 self.pins.insert((root, item.to_string()), snapshot);
             }
@@ -439,14 +448,23 @@ impl TrustStore {
                 "the workspace changed; review again",
             ));
         }
-        let snapshot = self
-            .current(&root, config, &reviewed.item)
-            .ok_or_else(|| ConfigError::new(&root, "the item changed; review again"))?;
         let key = (root.clone(), reviewed.item.clone());
+        let current = self.current(&root, config, &reviewed.item)?;
+        let snapshot = match current.as_ref() {
+            Some(snapshot) => snapshot.clone(),
+            None if reviewed.item == KNOWN_HOSTS_ITEM && self.pins.contains_key(&key) => {
+                missing_known_hosts()
+            }
+            None => return Err(ConfigError::new(&root, "the item changed; review again")),
+        };
         if diff(reviewed.item.clone(), self.pins.get(&key), &snapshot).as_ref() != Some(reviewed) {
             return Err(ConfigError::new(&root, "the item changed; review again"));
         }
-        self.pins.insert(key, snapshot);
+        if let Some(snapshot) = current {
+            self.pins.insert(key, snapshot);
+        } else {
+            self.pins.remove(&key);
+        }
         self.save()
     }
 
@@ -557,10 +575,32 @@ impl TrustStore {
         if !self.trusted.contains(&root) || self.legacy.contains(&root) {
             return Vec::new();
         }
-        self.items(&root, config)
+        let known_hosts =
+            read_known_hosts(&root).map(|file| file.as_ref().map(known_hosts_snapshot));
+        self.changes_with_hosts(config, &root, known_hosts.as_ref().map(Option::as_ref))
+    }
+
+    fn changes_with_hosts(
+        &self,
+        config: &Config,
+        root: &Path,
+        known_hosts: Result<Option<&Snapshot>, &ConfigError>,
+    ) -> Vec<ItemChange> {
+        let mut items = self.items(root, config);
+        let key = (root.to_path_buf(), KNOWN_HOSTS_ITEM.to_string());
+        match known_hosts {
+            Ok(Some(snapshot)) => items.push((key.1, snapshot.clone())),
+            Ok(None) if self.pins.contains_key(&key) => items.push((key.1, missing_known_hosts())),
+            Ok(None) => {}
+            Err(error) => items.push((
+                key.1,
+                Snapshot::from([("file".into(), error.message.clone())]),
+            )),
+        }
+        items
             .into_iter()
             .filter_map(|(item, snapshot)| {
-                let pinned = self.pins.get(&(root.clone(), item.clone()));
+                let pinned = self.pins.get(&(root.to_path_buf(), item.clone()));
                 diff(item, pinned, &snapshot)
             })
             .collect()
@@ -579,10 +619,19 @@ impl TrustStore {
         )
     }
 
-    /// Is the team's `.spelaion/known_hosts` as the user trusted it? `Err` says what changed.
-    pub(crate) fn check_known_hosts(&self, root: &Path) -> Result<(), ItemChange> {
-        let path = team_known_hosts(root);
-        self.check(root, KNOWN_HOSTS_ITEM.into(), known_hosts_snapshot(&path))
+    /// Compare the exact team file the caller will use against the user's review.
+    pub(crate) fn check_known_hosts(
+        &self,
+        root: &Path,
+        file: Option<&spelaion_ssh::KnownHostsFile>,
+    ) -> Result<(), ItemChange> {
+        let key = (canonical(root), KNOWN_HOSTS_ITEM.to_string());
+        let snapshot = match file {
+            Some(file) => known_hosts_snapshot(file),
+            None if self.pins.contains_key(&key) => missing_known_hosts(),
+            None => return Ok(()),
+        };
+        self.check(root, key.1, snapshot)
     }
 
     /// Are the team's connection types as the user trusted them (ADR-029)? `Err` says what
@@ -634,16 +683,26 @@ impl TrustStore {
         items
     }
 
-    fn current(&self, root: &Path, config: &Config, item: &str) -> Option<Snapshot> {
-        self.items(root, config)
+    fn current(
+        &self,
+        root: &Path,
+        config: &Config,
+        item: &str,
+    ) -> Result<Option<Snapshot>, ConfigError> {
+        if item == KNOWN_HOSTS_ITEM {
+            return Ok(read_known_hosts(root)?.as_ref().map(known_hosts_snapshot));
+        }
+        Ok(self
+            .items(root, config)
             .into_iter()
             .find(|(key, _)| key == item)
-            .map(|(_, snapshot)| snapshot)
+            .map(|(_, snapshot)| snapshot))
     }
 
-    fn pin_all(&mut self, root: &Path, config: &Config) {
+    fn pin_all(&mut self, root: &Path, config: &Config, known_hosts: Option<Snapshot>) {
         self.pins.retain(|(pinned, _), _| pinned != root);
-        for (item, snapshot) in repository_items(config) {
+        let known_hosts = known_hosts.map(|snapshot| (KNOWN_HOSTS_ITEM.to_string(), snapshot));
+        for (item, snapshot) in repository_items(config).into_iter().chain(known_hosts) {
             self.pins.insert((root.to_path_buf(), item), snapshot);
         }
     }
@@ -699,19 +758,9 @@ fn repository_items(config: &Config) -> Vec<(String, Snapshot)> {
         .iter()
         .filter(|t| t.source == Source::Workspace)
         .map(|t| (tunnel_item(&t.name), tunnel_snapshot(&t.file)));
-    let known_hosts = config
-        .workspace_root
-        .as_deref()
-        .map(team_known_hosts)
-        .filter(|path| path.is_file())
-        .map(|path| (KNOWN_HOSTS_ITEM.to_string(), known_hosts_snapshot(&path)));
     let types =
         team_types_snapshot(config).map(|snapshot| (CONNECTION_TYPES_ITEM.to_string(), snapshot));
-    connections
-        .chain(tunnels)
-        .chain(known_hosts)
-        .chain(types)
-        .collect()
+    connections.chain(tunnels).chain(types).collect()
 }
 
 /// Canonical path, so that `C:\repo` and `c:/repo/./` are the same repository.

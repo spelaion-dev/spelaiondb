@@ -3056,14 +3056,21 @@ fn stale_reviews_of_tunnels_and_server_keys_are_rejected() {
     let _turn = crate::serial::file_turn(module_path!());
     let fx = Fixture::new("review-tunnel-keys");
     let tunnel = fx.write("repo/.spelaion/tunnels/bastion.toml", PINNED_TUNNEL);
-    let hosts = fx.write("repo/.spelaion/known_hosts", "server ssh-ed25519 key-one\n");
+    let hosts = fx.write(
+        "repo/.spelaion/known_hosts",
+        "server ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC0Cx5aAdFPmIIPx6ZxdIYFKbARZbBbB5NV0QIO3Qdp2\n",
+    );
     let mut trust = fx.trusted();
     std::fs::write(
         &tunnel,
         PINNED_TUNNEL.replace("bastion.internal", "first.example"),
     )
     .unwrap();
-    std::fs::write(&hosts, "server ssh-ed25519 key-two\n").unwrap();
+    std::fs::write(
+        &hosts,
+        "server ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA6rWI3G1sz07DnfFlrouTcysQlj2P+jpNSOEWD9OJ3X\n",
+    )
+    .unwrap();
     let first = load(Some(&fx.repo()), &fx.user());
     let changes = trust.changes(&first);
     let reviewed_tunnel = changes
@@ -3081,7 +3088,7 @@ fn stale_reviews_of_tunnels_and_server_keys_are_rejected() {
         PINNED_TUNNEL.replace("bastion.internal", "second.example"),
     )
     .unwrap();
-    std::fs::write(&hosts, "server ssh-ed25519 key-three\n").unwrap();
+    std::fs::write(&hosts, "another.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA6rWI3G1sz07DnfFlrouTcysQlj2P+jpNSOEWD9OJ3X\n").unwrap();
     let latest = load(Some(&fx.repo()), &fx.user());
     assert!(
         trust
@@ -3606,7 +3613,14 @@ fn the_teams_known_hosts_is_used_only_as_trusted() {
         let config = load(Some(&fx.repo()), &fx.user());
         Resolver::new(&config, trust, &backend)
             .resolve(&ws("orders"))
-            .map(|r| r.tunnel.unwrap().known_hosts)
+            .map(|r| {
+                r.tunnel
+                    .unwrap()
+                    .known_hosts
+                    .into_iter()
+                    .map(|file| file.path().to_path_buf())
+                    .collect::<Vec<_>>()
+            })
     };
     assert_eq!(known(&trust).unwrap(), vec![hosts.clone()]);
 
@@ -3646,13 +3660,84 @@ fn the_teams_known_hosts_is_used_only_as_trusted() {
 
     // Added after trusting: new, so reviewed before it is used.
     std::fs::remove_file(&hosts).unwrap();
+    let change = changed(known(&trust).map(|_| ()));
     let config = load(Some(&fx.repo()), &fx.user());
-    trust
-        .accept(&config, spelaion_config::KNOWN_HOSTS_ITEM)
-        .unwrap();
+    assert!(trust.changes(&config).contains(&change));
+    trust.accept_reviewed(&config, &fx.repo(), &change).unwrap();
     assert!(known(&trust).unwrap().is_empty());
     std::fs::write(&hosts, TEAM_HOSTS).unwrap();
     assert!(changed(known(&trust).map(|_| ())).new);
+}
+
+#[test]
+fn unavailable_team_host_keys_are_not_an_empty_file() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("unavailable-team-hosts");
+    fx.write("repo/.spelaion/connections/orders.toml", PINNED_DB);
+    fx.write("repo/.spelaion/tunnels/bastion.toml", PINNED_TUNNEL);
+    let hosts = fx.write("repo/.spelaion/known_hosts", "# no pins yet\n");
+    let mut trust = fx.trusted();
+    let config = load(Some(&fx.repo()), &fx.user());
+    let backend = FakeBackend::default();
+    let resolve =
+        |trust: &TrustStore| Resolver::new(&config, trust, &backend).resolve(&ws("orders"));
+    assert!(resolve(&trust).is_ok());
+
+    // A formerly empty file still needs a review when removed.
+    std::fs::remove_file(&hosts).unwrap();
+    let removed = changed(resolve(&trust).map(|_| ()));
+    assert!(trust.changes(&config).contains(&removed));
+
+    // An unreadable or malformed file cannot be approved as a valid empty file.
+    std::fs::create_dir(&hosts).unwrap();
+    assert!(matches!(resolve(&trust), Err(ResolveError::Config(_))));
+    assert!(
+        trust
+            .accept(&config, spelaion_config::KNOWN_HOSTS_ITEM)
+            .is_err()
+    );
+    std::fs::remove_dir(&hosts).unwrap();
+    std::fs::write(&hosts, "server.invalid ssh-ed25519 invalid\n").unwrap();
+    assert!(matches!(resolve(&trust), Err(ResolveError::Config(_))));
+    assert!(
+        trust
+            .accept(&config, spelaion_config::KNOWN_HOSTS_ITEM)
+            .is_err()
+    );
+
+    std::fs::write(&hosts, "# no pins yet\n").unwrap();
+    assert!(resolve(&trust).is_ok());
+}
+
+/// A malformed team file does not stop the repository from being trusted (broken lines are
+/// warnings, ADR-022), pins nothing, and its tunnels open only once the file parses and is
+/// reviewed.
+#[test]
+fn a_malformed_team_file_is_trusted_without_its_pins() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("malformed-team-hosts");
+    fx.write("repo/.spelaion/connections/orders.toml", PINNED_DB);
+    fx.write("repo/.spelaion/tunnels/bastion.toml", PINNED_TUNNEL);
+    let hosts = fx.write(
+        "repo/.spelaion/known_hosts",
+        "bastion.internal ssh-ed25519 not-a-key\n",
+    );
+    let trust = fx.trusted();
+    assert!(trust.is_trusted(&fx.repo()));
+    let config = load(Some(&fx.repo()), &fx.user());
+    let backend = FakeBackend::default();
+    let resolve = |config: &spelaion_config::Config, trust: &TrustStore| {
+        Resolver::new(config, trust, &backend)
+            .resolve(&ws("orders"))
+            .map(|_| ())
+    };
+    assert!(matches!(
+        resolve(&config, &trust),
+        Err(ResolveError::Config(_))
+    ));
+    std::fs::write(&hosts, TEAM_HOSTS).unwrap();
+    let config = load(Some(&fx.repo()), &fx.user());
+    assert!(changed(resolve(&config, &trust)).new);
 }
 
 #[test]

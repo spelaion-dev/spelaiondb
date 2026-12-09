@@ -493,7 +493,7 @@ pub enum OpenError {
 /// references: the tunnel closes when its last connection closes.
 #[derive(Default)]
 pub struct TunnelPool {
-    tunnels: tokio::sync::Mutex<HashMap<String, Weak<Tunnel>>>,
+    tunnels: tokio::sync::Mutex<HashMap<TunnelPoolKey, Weak<Tunnel>>>,
     /// Kubernetes tunnels (ADR-015), shared the same way.
     kube: tokio::sync::Mutex<HashMap<String, Weak<KubeTunnel>>>,
 }
@@ -560,7 +560,7 @@ impl TunnelPool {
 
     async fn get_or_connect(
         &self,
-        key: String,
+        key: TunnelPoolKey,
         spec: &TunnelSpec,
         known_hosts: &KnownHosts,
         ui: Arc<dyn Interaction>,
@@ -1144,18 +1144,21 @@ pub(crate) fn team_known_hosts(tunnel: &ResolvedTunnel, base: &KnownHosts) -> Kn
 /// settings, proxy, SSM and hops. Two folders' profiles of the same name and settings, or one
 /// profile checked against different folders' host keys, are never one chain. Secrets are not
 /// part of the key (their Debug is `***`).
-fn tunnel_pool_key(source: spelaion_config::Source, tunnel: &ResolvedTunnel) -> String {
-    format!(
-        "{:?}|{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}",
-        source,
-        tunnel.folder,
-        tunnel.known_hosts,
-        tunnel.name,
-        tunnel.options,
-        tunnel.proxy,
-        tunnel.ssm,
-        tunnel.hops
-    )
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct TunnelPoolKey {
+    profile: String,
+    team_hosts: Vec<spelaion_ssh::KnownHostsFile>,
+}
+
+fn tunnel_pool_key(source: spelaion_config::Source, tunnel: &ResolvedTunnel) -> TunnelPoolKey {
+    let profile = format!(
+        "{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}",
+        source, tunnel.folder, tunnel.name, tunnel.options, tunnel.proxy, tunnel.ssm, tunnel.hops
+    );
+    TunnelPoolKey {
+        profile,
+        team_hosts: tunnel.known_hosts.clone(),
+    }
 }
 
 /// The database's address, as the tunnel's last hop must reach it.
@@ -1319,7 +1322,10 @@ mod tests {
 
     /// The same profile, `bastion` to `bastion.internal`, from `folder` (none: personal),
     /// checked against these teams' `known_hosts`.
-    fn bastion(folder: Option<&str>, known_hosts: &[&str]) -> ResolvedTunnel {
+    fn bastion(
+        folder: Option<&str>,
+        known_hosts: Vec<spelaion_ssh::KnownHostsFile>,
+    ) -> ResolvedTunnel {
         ResolvedTunnel {
             name: "bastion".into(),
             hops: vec![ResolvedHop {
@@ -1331,7 +1337,7 @@ mod tests {
                 password: Password::None,
                 command: None,
             }],
-            known_hosts: known_hosts.iter().map(PathBuf::from).collect(),
+            known_hosts,
             folder: folder.map(PathBuf::from),
             options: TunnelSettings {
                 keepalive_interval: Some(Duration::from_secs(30)),
@@ -1350,29 +1356,35 @@ mod tests {
     #[test]
     fn two_folders_identical_tunnels_are_two_pool_entries() {
         let key = |source, tunnel: &ResolvedTunnel| tunnel_pool_key(source, tunnel);
-        let a = bastion(Some("/work/a"), &["/work/a/.spelaion/known_hosts"]);
-        let b = bastion(Some("/work/b"), &["/work/b/.spelaion/known_hosts"]);
+        let dir =
+            std::env::temp_dir().join(format!("spelaion-tunnel-pool-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, host: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, format!("{host} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC0Cx5aAdFPmIIPx6ZxdIYFKbARZbBbB5NV0QIO3Qdp2\n")).unwrap();
+            spelaion_ssh::KnownHostsFile::read(path).unwrap().unwrap()
+        };
+        let a_hosts = file("a", "bastion.internal");
+        let b_hosts = file("b", "bastion.internal");
+        let a = bastion(Some("/work/a"), vec![a_hosts.clone()]);
+        let b = bastion(Some("/work/b"), vec![b_hosts.clone()]);
         assert_eq!(
             key(Source::Workspace, &a),
             key(Source::Workspace, &a.clone())
         );
         assert_ne!(key(Source::Workspace, &a), key(Source::Workspace, &b));
-        // The same files, another folder's profile: still two.
-        let b_with_a_hosts = bastion(Some("/work/b"), &["/work/a/.spelaion/known_hosts"]);
+        // The same reviewed file, another folder's profile: still two.
+        let b_with_a_hosts = bastion(Some("/work/b"), vec![a_hosts.clone()]);
         assert_ne!(
             key(Source::Workspace, &a),
             key(Source::Workspace, &b_with_a_hosts)
         );
-        // A personal profile checked against A's host keys (A's connection) and against A's
-        // and B's (a personal connection): two chains.
-        let for_a = bastion(None, &["/work/a/.spelaion/known_hosts"]);
-        let for_personal = bastion(
-            None,
-            &[
-                "/work/a/.spelaion/known_hosts",
-                "/work/b/.spelaion/known_hosts",
-            ],
-        );
+        // The same file path, different reviewed contents: a new chain is required.
+        let updated = bastion(Some("/work/a"), vec![file("a", "another.internal")]);
+        assert_ne!(key(Source::Workspace, &a), key(Source::Workspace, &updated));
+        let for_a = bastion(None, vec![a_hosts.clone()]);
+        let for_personal = bastion(None, vec![a_hosts, b_hosts]);
+        std::fs::remove_dir_all(&dir).unwrap();
         assert_ne!(
             key(Source::Workspace, &for_a),
             key(Source::User, &for_personal)
