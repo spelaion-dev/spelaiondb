@@ -12,6 +12,9 @@ use spelaion_store::{Decision, FailureCode, Store, ToolOutput};
 
 use super::*;
 
+/// A person approves an agent's write in the app (ADR-071).
+mod approval;
+
 /// A fresh directory for one test.
 fn temp(name: &str) -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -124,10 +127,15 @@ async fn query(server: &SpelaionMcp, connection: &str, sql: &str) -> CallToolRes
         .unwrap()
 }
 
+/// A client that never cancels its call.
+fn never() -> std::future::Pending<()> {
+    std::future::pending()
+}
+
 /// `execute_write` as a new call.
 async fn write(server: &SpelaionMcp, connection: &str, sql: &str) -> CallToolResult {
     server
-        .write(&call("execute_write"), connection, sql)
+        .write(&call("execute_write"), connection, sql, never())
         .await
         .unwrap()
 }
@@ -532,7 +540,7 @@ async fn the_switch_takes_writes_away_from_a_running_server() {
     // As before ADR-033: the connection lets agents write.
     let done = p
         .server
-        .write(&call("execute_write"), "~/notes", INSERT)
+        .write(&call("execute_write"), "~/notes", INSERT, never())
         .await
         .unwrap();
     assert!(!refused(&done), "{}", body(&done));
@@ -542,7 +550,7 @@ async fn the_switch_takes_writes_away_from_a_running_server() {
     app_store(&p.user_dir).set_mcp_read_only(true).unwrap();
     let result = p
         .server
-        .write(&call("execute_write"), "~/notes", INSERT)
+        .write(&call("execute_write"), "~/notes", INSERT, never())
         .await
         .unwrap();
     assert!(refused(&result));
@@ -593,7 +601,7 @@ async fn the_switch_takes_writes_away_from_a_running_server() {
     app_store(&p.user_dir).set_mcp_read_only(false).unwrap();
     let done = p
         .server
-        .write(&call("execute_write"), "~/notes", INSERT)
+        .write(&call("execute_write"), "~/notes", INSERT, never())
         .await
         .unwrap();
     assert!(!refused(&done), "{}", body(&done));
@@ -697,7 +705,7 @@ async fn a_trusted_repository_cannot_give_agents_writes_back() {
     assert!(listed.contains("- orders"), "{listed}");
     assert!(listed.contains("every agent read-only"), "{listed}");
     let result = server
-        .write(&call("execute_write"), "orders", INSERT)
+        .write(&call("execute_write"), "orders", INSERT, never())
         .await
         .unwrap();
     assert!(refused(&result));
@@ -707,7 +715,7 @@ async fn a_trusted_repository_cannot_give_agents_writes_back() {
     // With the switch off, the trusted repository's choice applies again.
     store.set_mcp_read_only(false).unwrap();
     let done = server
-        .write(&call("execute_write"), "orders", INSERT)
+        .write(&call("execute_write"), "orders", INSERT, never())
         .await
         .unwrap();
     assert!(!refused(&done), "{}", body(&done));
@@ -720,7 +728,7 @@ async fn the_command_line_flag_only_takes_writes_away() {
     assert!(!app_store(&p.user_dir).mcp_read_only().unwrap());
     let result = p
         .server
-        .write(&call("execute_write"), "~/notes", INSERT)
+        .write(&call("execute_write"), "~/notes", INSERT, never())
         .await
         .unwrap();
     assert!(refused(&result));
@@ -735,7 +743,7 @@ async fn without_a_readable_setting_every_agent_is_read_only() {
     p.server.state.store.lock().unwrap().take();
     let result = p
         .server
-        .write(&call("execute_write"), "~/notes", INSERT)
+        .write(&call("execute_write"), "~/notes", INSERT, never())
         .await
         .unwrap();
     assert!(refused(&result));
@@ -799,7 +807,12 @@ async fn every_call_is_recorded_with_its_tool_and_session() {
         .await
         .unwrap();
     p.server
-        .write(&call("execute_write"), "~/notes", "drop table notes")
+        .write(
+            &call("execute_write"),
+            "~/notes",
+            "drop table notes",
+            never(),
+        )
         .await
         .unwrap();
     let access = p.server.begin().await;
@@ -2397,6 +2410,7 @@ async fn an_agents_statement_is_recorded_with_the_database_it_ran_in() {
                 &call("execute_write"),
                 "~/server",
                 "create table audit_db_probe (id int)",
+                never(),
             )
             .await
             .unwrap();
@@ -2498,104 +2512,6 @@ async fn oracle_agent_queries_pass_the_barrier_through_the_server() {
             );
         }
     }
-}
-
-/// ADR-071, until the server can ask a person: whoever asks for approval, `execute_write` is
-/// refused, nothing reaches the database, and the agent is told before it tries.
-#[tokio::test]
-async fn a_write_that_needs_approval_is_refused_and_nothing_runs() {
-    let p = personal(false);
-    let file = p.user_dir.join("connections/notes.toml");
-    let allow = writable_connection(&p.db, "");
-    let assert_refused = async |source: &str| {
-        let result = write(&p.server, "~/notes", INSERT).await;
-        assert!(refused(&result), "{source}: {}", body(&result));
-        assert!(
-            body(&result).contains("approval is not available in this version"),
-            "{source}: {}",
-            body(&result)
-        );
-        assert_eq!(code(&result), ("read_only".into(), false), "{source}");
-        assert_eq!(
-            last_code(&p.user_dir),
-            Some(FailureCode::ReadOnly),
-            "{source}"
-        );
-        assert_eq!(rows(&p.db), 1, "{source}");
-        let listed = listed(&p.server).await;
-        assert!(
-            listed.contains("need the user's approval"),
-            "{source}: {listed}"
-        );
-        assert!(
-            !listed.contains("execute_write is allowed"),
-            "{source}: {listed}"
-        );
-        let access = p.server.begin().await;
-        let state = p
-            .server
-            .list_connections_inner(&access)
-            .await
-            .unwrap()
-            .structured_content
-            .unwrap();
-        assert_eq!(
-            state["connections"][0]["access"], "write_after_approval",
-            "{source}"
-        );
-        assert!(
-            state["connections"][0].get("read_only_because").is_none(),
-            "{source}"
-        );
-    };
-
-    // The connection asks.
-    rewrite(
-        &file,
-        &allow.replace("writes = \"allow\"", "writes = \"confirm\""),
-    );
-    assert_refused("the connection").await;
-
-    // Its type asks.
-    std::fs::write(
-        p.user_dir.join("connection-types.toml"),
-        "schema_version = 1\n[types.ledger]\nconfirm_agent_writes = true\n",
-    )
-    .unwrap();
-    rewrite(&file, &writable_connection(&p.db, "env = \"ledger\""));
-    assert_refused("the type").await;
-
-    // The user asks, on a running server.
-    std::fs::remove_file(p.user_dir.join("connection-types.toml")).unwrap();
-    rewrite(&file, &allow);
-    app_store(&p.user_dir).set_mcp_approval(true).unwrap();
-    assert_refused("the user").await;
-
-    // A read-only reason is what it says, over the approval.
-    app_store(&p.user_dir).set_mcp_read_only(true).unwrap();
-    let result = write(&p.server, "~/notes", INSERT).await;
-    assert!(
-        body(&result).contains("every agent read-only"),
-        "{}",
-        body(&result)
-    );
-    app_store(&p.user_dir).set_mcp_read_only(false).unwrap();
-
-    // A setting that holds something else asks too.
-    rusqlite::Connection::open(spelaion_config::state_db(&p.user_dir))
-        .unwrap()
-        .execute_batch(
-            "drop trigger personal_settings_mcp_approval_update;
-             update personal_settings set value = 'maybe' where key = 'mcp.approval';",
-        )
-        .unwrap();
-    assert_refused("a strange setting").await;
-
-    // Nothing asking: as before.
-    app_store(&p.user_dir).set_mcp_approval(false).unwrap();
-    let done = write(&p.server, "~/notes", INSERT).await;
-    assert!(!refused(&done), "{}", body(&done));
-    assert_eq!(rows(&p.db), 2);
 }
 
 // The prompts (ADR-073): text only, with the arguments fenced as data.

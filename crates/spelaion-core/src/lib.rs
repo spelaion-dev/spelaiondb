@@ -387,7 +387,8 @@ pub use variables::{
     script_variables, substitute_variables,
 };
 pub use write::{
-    AgentAccess, AgentRules, AgentView, ReadOnlyBecause, WriteError, WriteLimits, WriteResult,
-    agent_access, agent_view, agent_workspace, approval_unavailable, check_agent_write,
-    check_write, has_read_barrier, runs_agent_writes, type_asks_approval,
+    AgentAccess, AgentRules, AgentView, PermitRefusal, ReadOnlyBecause, WriteError, WriteLimits,
+    WritePermit, WriteResult, agent_access, agent_view, agent_workspace, check_agent_write,
+    check_write, check_write_before_approval, has_read_barrier, permit_write, runs_agent_writes,
+    type_asks_approval,
 };

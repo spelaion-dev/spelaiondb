@@ -883,7 +883,7 @@ fn switching_a_team_agent_approval_off_or_on_is_reviewed() {
 }
 
 #[test]
-fn check_says_approval_is_not_available_yet_and_counts_a_type_that_asks_for_it() {
+fn check_counts_approval_as_not_unattended_and_no_longer_warns_about_it() {
     let _turn = crate::serial::file_turn(module_path!());
     let fx = Fixture::new("check-approval");
     fx.write(
@@ -912,8 +912,9 @@ fn check_says_approval_is_not_available_yet_and_counts_a_type_that_asks_for_it()
     };
     // Agents do not write there unattended.
     assert!(!said("asks.toml", "lets AI agents write"), "{findings:?}");
+    // `writes = "confirm"` asks a person (SDB-481): nothing to warn about.
     assert!(
-        said("confirm.toml", "not available in this version"),
+        !findings.iter().any(|f| f.path.ends_with("confirm.toml")),
         "{findings:?}"
     );
 }

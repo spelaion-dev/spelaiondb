@@ -17,9 +17,12 @@ use spelaion_ssh::{ProxyFailure, SshError, SsmFailure};
 
 pub use spelaion_store::FailureCode;
 
+use crate::approval::ApprovalOutcome;
 use crate::kube::KubeError;
 use crate::plan::PlanError;
-use crate::{AgentAccess, OpenError, ReadError, ReadOnlyBecause, SetupError, WriteError};
+use crate::{
+    AgentAccess, OpenError, PermitRefusal, ReadError, ReadOnlyBecause, SetupError, WriteError,
+};
 
 /// Why a call failed, and whether running it again as it is may work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,10 +59,32 @@ impl AgentFailure {
         Self::new(FailureCode::ReadOnly, false)
     }
 
-    /// A write that needs a person's approval where none can be asked for. A person has to act
-    /// first, so never to be run again as it is.
-    pub const fn approval_unavailable() -> Self {
-        Self::new(FailureCode::ReadOnly, false)
+    /// A write that needed a person's approval and did not get it (ADR-071): denied, nobody
+    /// to ask, or no answer in time. A person has to act first, so never to be run again as it
+    /// is. `None` when it was approved.
+    pub fn from_approval(outcome: &ApprovalOutcome) -> Option<Self> {
+        Some(match outcome {
+            ApprovalOutcome::Approved(_) => return None,
+            ApprovalOutcome::Denied { .. } => Self::new(FailureCode::ApprovalDenied, false),
+            ApprovalOutcome::NobodyToAsk(_) => Self::new(FailureCode::ApprovalUnavailable, false),
+            ApprovalOutcome::NoAnswerInTime => Self::new(FailureCode::ApprovalTimedOut, false),
+        })
+    }
+
+    /// The AI client cancelled the call before it ran (a request for approval it withdrew):
+    /// nothing ran, so the same call may be sent again.
+    pub const fn cancelled_before_running() -> Self {
+        Self::new(FailureCode::Cancelled, true)
+    }
+
+    /// A write that may not start (`permit_write`). A connection that started asking for
+    /// approval while the call ran says so with [`FailureCode::Cancelled`]: nothing ran, and
+    /// calling again asks the person.
+    pub fn from_permit(refusal: PermitRefusal) -> Self {
+        match refusal {
+            PermitRefusal::ReadOnly(because) => Self::read_only(because),
+            PermitRefusal::NeedsApproval => Self::cancelled_before_running(),
+        }
     }
 
     /// The server accepts a read-only transaction without enforcing it (SDB-169).
@@ -369,6 +394,24 @@ mod tests {
                 false,
             ),
             (AgentFailure::internal(), C::Internal, false),
+            (
+                AgentFailure::from_approval(&ApprovalOutcome::Denied { note: None }).unwrap(),
+                C::ApprovalDenied,
+                false,
+            ),
+            (
+                AgentFailure::from_approval(&ApprovalOutcome::NobodyToAsk(
+                    crate::approval::NobodyToAsk::NoApp,
+                ))
+                .unwrap(),
+                C::ApprovalUnavailable,
+                false,
+            ),
+            (
+                AgentFailure::from_approval(&ApprovalOutcome::NoAnswerInTime).unwrap(),
+                C::ApprovalTimedOut,
+                false,
+            ),
         ];
         for (failure, code, retry) in &cases {
             assert_eq!(failure.code(), *code, "{failure:?}");

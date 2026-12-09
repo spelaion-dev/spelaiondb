@@ -183,13 +183,6 @@ fn check_connection(config: &Config, root: &Path, entry: &ConnectionEntry, add: 
             ),
         );
     }
-    if file.mcp.writes == WritePolicy::Confirm {
-        add(
-            path,
-            Severity::Warning,
-            "mcp.writes = \"confirm\" asks a person to approve each write, which is not available in this version: agents' writes are refused".into(),
-        );
-    }
     let direct = file.tunnel.is_none() && file.kubernetes.is_none();
     let verified = matches!(
         file.tls.mode,
