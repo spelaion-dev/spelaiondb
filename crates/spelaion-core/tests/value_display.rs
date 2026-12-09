@@ -257,6 +257,8 @@ struct Window {
     names: Vec<String>,
     stored: Vec<Vec<Option<String>>>,
     shown: Vec<Vec<Option<String>>>,
+    /// Each column's hover text for a time value (SDB-632).
+    tips: Vec<Vec<Option<String>>>,
     kinds: Vec<String>,
     zones: Vec<Option<String>>,
 }
@@ -265,7 +267,8 @@ impl Window {
     fn read(bytes: &[u8]) -> Self {
         let reader = StreamReader::try_new(Cursor::new(bytes), None).unwrap();
         let schema = reader.schema();
-        let half = schema.fields().len() / 2;
+        // The database's text, then the shown one, then the hover text: a third each.
+        let half = schema.fields().len() / 3;
         let mut window = Window {
             names: schema.fields()[..half]
                 .iter()
@@ -273,18 +276,19 @@ impl Window {
                 .collect(),
             stored: vec![Vec::new(); half],
             shown: vec![Vec::new(); half],
-            kinds: schema.fields()[half..]
+            tips: vec![Vec::new(); half],
+            kinds: schema.fields()[half..half * 2]
                 .iter()
                 .map(|f| f.metadata().get(KIND_KEY).cloned().unwrap_or_default())
                 .collect(),
-            zones: schema.fields()[half..]
+            zones: schema.fields()[half..half * 2]
                 .iter()
                 .map(|f| f.metadata().get(ZONE_KEY).cloned())
                 .collect(),
         };
         for batch in reader {
             let batch = batch.unwrap();
-            for column in 0..half * 2 {
+            for column in 0..half * 3 {
                 let text = batch
                     .column(column)
                     .as_any()
@@ -294,8 +298,10 @@ impl Window {
                     .map(|row| (!text.is_null(row)).then(|| text.value(row).to_string()));
                 if column < half {
                     window.stored[column].extend(cells);
-                } else {
+                } else if column < half * 2 {
                     window.shown[column - half].extend(cells);
+                } else {
+                    window.tips[column - half * 2].extend(cells);
                 }
             }
         }
@@ -487,6 +493,11 @@ async fn a_masked_column_is_never_formatted() {
                 "{label} {name}"
             );
             assert_eq!(window.shown[column], [None, None], "{label} {name}");
+            assert_eq!(
+                window.tips[column],
+                [None, None],
+                "{label} {name}: no tooltip"
+            );
             assert_eq!(window.kinds[column], "other", "{label} {name}");
             assert_eq!(window.zones[column], None, "{label} {name}");
         }

@@ -239,6 +239,12 @@
     "copying": "Copying…",
     "copyFailed": "Could not copy: {{reason}}",
     "shownInZone": "shown in {{zone}}",
+    "timeTip": {
+      "utc": "{{date}} UTC",
+      "none": "{{date}} (no time zone)",
+      "seconds": "{{date}} UTC (Unix time, read as seconds)",
+      "millis": "{{date}} UTC (Unix time, read as milliseconds)"
+    },
     "copyNamesMenu": "Copy column names",
     "copyNamesPlain": "Names (id, name)",
     "copyNamesQuoted": "Quoted for this database",

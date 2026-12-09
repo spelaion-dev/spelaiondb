@@ -10395,6 +10395,20 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     };
     const stored = ["2026-11-16 20:07:16+00", "2026-11-16", "1234567.89"];
     for (const [col, text] of stored.entries()) assert.equal(await copyStored(col), text);
+    // Hovering a time value says it in UTC, from the core's conversion (SDB-632); a date or a
+    // number says nothing, and the tooltip follows the pointer from cell to cell.
+    {
+      const hoverTitle = async (col) => {
+        const at = await cellPoint(col);
+        await page.mouse.move(at.x, at.y);
+        await page.waitForTimeout(100);
+        return (await shownGrid.getAttribute("title")) ?? "";
+      };
+      assert.equal(await hoverTitle(0), "2026-11-16 20:07:16 UTC");
+      assert.equal(await hoverTitle(1), "");
+      assert.equal(await hoverTitle(2), "");
+      assert.equal(await hoverTitle(0), "2026-11-16 20:07:16 UTC");
+    }
     // By default every value is as the database prints it: there is nothing else to copy.
     await openCopyMenu(0);
     assert.equal(await copyMenu.getByRole("menuitem", { name: "Copy as displayed", exact: true }).count(), 0);

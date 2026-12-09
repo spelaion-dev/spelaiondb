@@ -1,7 +1,8 @@
 // Blocks of rows requested from the core. Only what was seen recently lives in JS; the
 // full result is in Rust (ADR-010). Every cell already arrives as text: as the database
 // prints it and, where the user's display settings show it otherwise (SDB-385), as the grid
-// shows it. Only drawing uses the second; everything else keeps the database's text.
+// shows it. Only drawing uses the second; everything else keeps the database's text. A third
+// set holds the hover text of the cells that are a time (SDB-632), already converted by the core.
 
 import type { Table, Vector } from "apache-arrow";
 import { fetchWindow, windowError, type WindowErrorItem } from "../api";
@@ -11,6 +12,14 @@ const MAX_BLOCKS = 80;
 
 /** What kind of value a column holds, as the core says it with each window. */
 export type ValueKind = "number" | "text" | "date" | "time" | "timestamp" | "timestamptz" | "bool" | "binary" | "other";
+
+/** What a hover over a time value says, as the core writes it: how the date was read (`utc`: a
+ *  timestamp with a zone, `none`: one without, `seconds` or `millis`: a Unix time) and the date
+ *  itself. React only chooses the words around the date. */
+export interface TimeTip {
+  how: "utc" | "none" | "seconds" | "millis";
+  date: string;
+}
 
 /** What the core says of a column with each window: its kind and the zone it is shown in. */
 export interface ColumnShown {
@@ -23,6 +32,8 @@ interface Block {
   stored: Vector[];
   /** Each column as it is shown; a cell is null where that is how the database prints it. */
   shown: Vector[];
+  /** Each column's hover text for a time value: `how|date`, null where the cell is not one. */
+  tips: Vector[];
 }
 
 export class RowCache {
@@ -67,6 +78,16 @@ export class RowCache {
     return shown ?? stored;
   }
 
+  /** What a hover over the cell says when it holds a time (SDB-632); `null` otherwise. */
+  tip(row: number, col: number): TimeTip | null {
+    const b = Math.floor(row / BLOCK);
+    const text = this.blocks.get(b)?.tips[col]?.get(row - b * BLOCK) as string | null | undefined;
+    const split = text?.indexOf("|") ?? -1;
+    if (!text || split < 0) return null;
+    const how = text.slice(0, split);
+    return how === "utc" || how === "none" || how === "seconds" || how === "millis" ? { how, date: text.slice(split + 1) } : null;
+  }
+
   /** Why the row's block could not be read, if it could not. */
   failure(row: number): string | undefined {
     return this.failed.get(Math.floor(row / BLOCK));
@@ -94,23 +115,27 @@ export class RowCache {
     fetchWindow(this.resultId, b * BLOCK, BLOCK)
       .then((table: Table) => {
         if ((this.revisions.get(b) ?? 0) !== revision) return;
-        // The first half of the columns is the database's text, the second half the shown one.
-        const half = table.numCols / 2;
+        // A third of the columns is the database's text, a third the shown one and a third the
+        // hover text.
+        const half = table.numCols / 3;
         const stored: Vector[] = [];
         const shown: Vector[] = [];
+        const tips: Vector[] = [];
         const columns: ColumnShown[] = [];
         for (let i = 0; i < half; i++) {
           const storedColumn = table.getChildAt(i);
           const shownColumn = table.getChildAt(half + i);
-          if (!storedColumn || !shownColumn) continue;
+          const tipColumn = table.getChildAt(half * 2 + i);
+          if (!storedColumn || !shownColumn || !tipColumn) continue;
           stored.push(storedColumn);
           shown.push(shownColumn);
+          tips.push(tipColumn);
           const metadata = table.schema.fields[half + i]?.metadata;
           const zone = metadata?.get("spelaion.zone");
           columns.push({ kind: (metadata?.get("spelaion.kind") ?? "other") as ValueKind, ...(zone ? { zone } : {}) });
         }
         this.columns = columns;
-        this.blocks.set(b, { stored, shown });
+        this.blocks.set(b, { stored, shown, tips });
         while (this.blocks.size > MAX_BLOCKS) {
           const oldest = this.blocks.keys().next().value;
           if (oldest === undefined) break;
