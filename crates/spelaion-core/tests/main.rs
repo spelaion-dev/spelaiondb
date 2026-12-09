@@ -18,6 +18,7 @@ mod support;
 
 mod agent_folders;
 mod agents_engines;
+mod agents_sqlite;
 mod babelfish;
 mod backup;
 mod backup_files;
