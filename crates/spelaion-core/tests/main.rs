@@ -17,6 +17,7 @@ mod serial;
 mod support;
 
 mod agent_folders;
+mod agent_functions_sqlite;
 mod agents_engines;
 mod babelfish;
 mod backup;
