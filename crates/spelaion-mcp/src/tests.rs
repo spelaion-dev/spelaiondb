@@ -3043,6 +3043,42 @@ async fn getting_a_prompt_opens_nothing_and_reveals_no_connection() {
     assert!(app_store(&p.user_dir).recent(10).unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn secret_provider_failure_is_safe_in_the_mcp_result_and_persisted_audit() {
+    let p = personal(false);
+    let reference = format!("SPELAION_TEST_MCP_PRIVATE_REF_{}", std::process::id());
+    assert!(std::env::var_os(&reference).is_none(), "{reference} is set");
+    let file = p.user_dir.join("connections/notes.toml");
+    rewrite(
+        &file,
+        &writable_connection(
+            &p.db,
+            &format!("password = {{ secret = \"env:{reference}\" }}"),
+        ),
+    );
+    let result = query(&p.server, "~/notes", "select 1").await;
+
+    assert_eq!(code(&result), ("connection_unavailable".into(), false));
+    let response = body(&result);
+    assert_eq!(
+        response,
+        "the configured environment secret provider failed"
+    );
+    assert!(!response.contains(&reference));
+    assert!(!response.contains("cmd:"));
+    assert!(!response.contains("stderr"));
+
+    let entry = &app_store(&p.user_dir).recent(1).unwrap()[0];
+    assert_eq!(entry.decision, Decision::Rejected);
+    assert_eq!(
+        entry.detail.as_deref(),
+        Some("the configured environment secret provider failed")
+    );
+    assert!(!entry.detail.as_deref().unwrap().contains(&reference));
+    assert!(!entry.detail.as_deref().unwrap().contains("cmd:"));
+    assert!(!entry.detail.as_deref().unwrap().contains("stderr"));
+}
+
 /// An unknown prompt, an unknown argument or one that is not text is an invalid request whose
 /// message repeats none of them.
 #[tokio::test]

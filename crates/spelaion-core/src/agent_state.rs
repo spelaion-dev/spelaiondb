@@ -111,7 +111,10 @@ impl AgentFailure {
             }
             ResolveError::MissingVariables { .. }
             | ResolveError::Config(_)
-            | ResolveError::Secret { .. } => Self::new(FailureCode::ConnectionUnavailable, false),
+            | ResolveError::Secret { .. }
+            | ResolveError::SecretProvider { .. } => {
+                Self::new(FailureCode::ConnectionUnavailable, false)
+            }
         }
     }
 
@@ -493,6 +496,11 @@ mod tests {
             root: "/repo".into(),
         });
         assert_eq!(untrusted.code(), FailureCode::NotTrusted);
+        let provider = AgentFailure::from_resolve(&ResolveError::SecretProvider {
+            provider: spelaion_config::SecretProviderKind::Command,
+        });
+        assert_eq!(provider.code(), FailureCode::ConnectionUnavailable);
+        assert!(!provider.retry());
     }
 
     #[test]

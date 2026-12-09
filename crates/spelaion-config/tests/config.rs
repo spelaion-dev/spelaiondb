@@ -71,6 +71,8 @@ struct FakeBackend {
     no_keychain: bool,
     /// The keychain is there, but reading fails (locked, refused).
     locked_read: bool,
+    /// Simulates a helper failing with private command output.
+    run_error: Option<String>,
     /// Writes answer `Ok` and keep nothing, as a Secret Service that accepts an item and
     /// loses it.
     drops_writes: bool,
@@ -133,6 +135,9 @@ impl SecretBackend for FakeBackend {
 
     fn run_shell(&self, command: &str) -> Result<String, String> {
         self.runs.lock().unwrap().push(format!("shell {command}"));
+        if let Some(error) = &self.run_error {
+            return Err(error.clone());
+        }
         Ok("output-of-shell".into())
     }
 }
@@ -440,8 +445,31 @@ fn secrets_resolve_from_each_source() {
     );
     assert!(matches!(
         password("env:MISSING"),
-        Err(ResolveError::Secret { .. })
+        Err(ResolveError::SecretProvider {
+            provider: spelaion_config::SecretProviderKind::Environment
+        })
     ));
+    let failing_helper = FakeBackend {
+        run_error: Some("stderr PRIVATE_DIAGNOSTIC cmd:private-command".into()),
+        ..FakeBackend::default()
+    };
+    let error = Resolver::new(
+        &with_password(&fx, "cmd:private-command"),
+        &fx.trusted(),
+        &failing_helper,
+    )
+    .resolve(&ws("db"))
+    .unwrap_err();
+    assert!(matches!(
+        &error,
+        ResolveError::SecretProvider {
+            provider: spelaion_config::SecretProviderKind::Command
+        }
+    ));
+    let public = error.to_string();
+    assert!(public.contains("command"), "{public}");
+    assert!(!public.contains("private-command"), "{public}");
+    assert!(!public.contains("PRIVATE_DIAGNOSTIC"), "{public}");
     assert!(matches!(
         password("vault://x"),
         Err(ResolveError::Config(_))
@@ -4209,7 +4237,15 @@ fn a_keychain_that_fails_is_still_an_error() {
     let err = Resolver::new(&config, &trust, &backend)
         .resolve(&ws("db"))
         .unwrap_err();
-    assert!(matches!(err, ResolveError::Secret { .. }), "{err}");
+    assert!(
+        matches!(
+            err,
+            ResolveError::SecretProvider {
+                provider: spelaion_config::SecretProviderKind::Keychain
+            }
+        ),
+        "{err}"
+    );
 }
 
 #[test]
