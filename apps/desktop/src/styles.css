@@ -4062,9 +4062,11 @@ select {
   padding: 0 var(--space-sm);
 }
 /* The Cell view's value toolbar: the type's own switch (or the value area's name) at the left,
-   the icon buttons at the right; the switches wrap, the icons never move or shrink. */
+   the icon buttons at the right. Where both do not fit in one line, the icons go to the next
+   one, still at the right; the switches wrap too, and no button is squeezed. */
 .cell-viewer-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-sm);
   min-width: 0;
@@ -4078,6 +4080,9 @@ select {
   gap: var(--space-xs);
   min-width: 0;
 }
+.cell-viewer-switches .viewer-modes { flex-wrap: wrap; }
+.cell-viewer-switches button { white-space: nowrap; }
+.cell-viewer-toolbar .cell-viewer-actions { margin-left: auto; }
 .cell-viewer-label {
   overflow: hidden;
   color: var(--muted);
