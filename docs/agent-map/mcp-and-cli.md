@@ -6,15 +6,31 @@
   run's cancel, everything else is `spelaion-core::task`; it never asks: `NonInteractive`
   dialogs, `Questions::Refuse`, a yes only from `--yes`; its tests are `apps/cli/tests/task.rs`,
   with PostgreSQL). In `spelaiondb mcp`, stdout is the protocol: no `println!`. Reads and writes
-  (`execute_write`, only with `[mcp] writes = "allow"`) use separate sessions. What agents may
+  (`execute_write`, only with `[mcp] writes = "allow"` or `"confirm"`) use separate sessions. What agents may
   do on a connection is `spelaion-core::agent_access` (`write.rs`), from the connection's file
   and `AgentRules`: read and write, write after approval, or read only with its reason. The
   user's read-only mode for every agent (ADR-033, `mcp.read_only` in the store, read on every
   call, failing closed) and the other read-only reasons only take writes away, and win over an
   approval. Approval (ADR-071) is asked by `writes = "confirm"`, the type's
   `confirm_agent_writes` (`type_asks_approval`) or `mcp.approval` (`agents_ask_approval`), the
-  last two failing closed; the server cannot ask yet, so it refuses those writes
-  (`write_refusal` in `lib.rs`). Every tool call starts by reading the configuration and the trust
+  last two failing closed. `SpelaionMcp::write` (`lib.rs`) then asks a person (SDB-481):
+  `write_gate` says run, ask or refuse; `ask_person` first runs every barrier that needs no
+  server (`check_write_before_approval`), so a refused statement never reaches the app, then
+  `approval::ask_approval` over the instance channel, raced against the client's cancel
+  (`RequestContext::ct`: dropping the ask withdraws it), waiting at most `mcp.approval_wait`.
+  After an approval the call reads the configuration, the trust store and `agent_access` again
+  (`begin`), opens the write session only then, and `Session::run_write` takes a
+  `WritePermit` that only `permit_write` makes: where approval is asked, only with the
+  `WriteApproval` made for that statement (`covers`, byte for byte), so no path skips the
+  question. Denied, nobody to ask and no answer in time are `approval_denied`,
+  `approval_unavailable` and `approval_timed_out` (`AgentFailure::from_approval`, never
+  `retry`); the refusal's sentence is `ApprovalOutcome::refusal` (a denial's note is in it). The
+  audit entry records `approval` (`AuditApproval`: `ApprovalOutcome::audit`, or `withdrawn`),
+  `approval_asked_ms` and `approval_answered_ms` (when the wait ended). Its tests,
+  `src/tests/approval.rs`, use a real `Approvals` app and a fake one (`fake_app`) that answers
+  another statement's fingerprint or closes; any change there keeps the tests that try to get
+  around it: a refused statement, another fingerprint, the app closing, read-only mode, hiding
+  and `writes = "deny"` while pending, a cancelled call. Every tool call starts by reading the configuration and the trust
   store again (`Snapshot` in `lib.rs`): a change the user makes applies at the next call of a
   running server, never in the middle of one; a configuration with any problem exposes nothing;
   a cached session is reused only while its connection is exposed and its `Definition` (what it
