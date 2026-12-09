@@ -268,6 +268,26 @@ or not, but a quoted call (`` `count`(x) ``) is never the built-in, since the se
 among the database's stored functions; and a database's name is compared as written
 (`Reporting.f` is not allowed by `reporting.*`), since the server may tell them apart.
 
+**SQLite has its list**, for files on your machine and files on a server alike: about 130
+built-ins of the SQLite SpelaionDB bundles that only compute (text, numbers, dates, JSON,
+aggregates and window functions, `random()`, `changes()`, `sqlite_version()`, FTS's `snippet`
+and `bm25`…), and the table functions that read JSON or describe the schema (`json_each`,
+`json_tree`, `pragma_table_info`, `pragma_index_list`, `pragma_foreign_key_list`…). Left off:
+`sqlite_log`, FTS's `optimize` (a write), `rtreecheck`, and the pragmas' other tables (the file's
+settings and pages, `pragma_optimize`, the integrity checks) and `dbstat`. A file on a server
+runs through the server's `sqlite3` program, which adds functions of its own: its file
+functions (`readfile`, `writefile`, `edit`) stay refused for everyone, as `load_extension` does,
+and the rest (`sha3_query`, which runs SQL given as text, `usleep`, `regexp`, the math functions
+of its build, `generate_series`…) are refused to agents until the connection lists them in
+`[mcp] functions`. SQLite has no functions written in SQL, so a connection's entries matter only
+for an extension's functions and the server program's own. On SQLite a function's name matches in
+any letter case, quoted or not (`"LOWER"(x)` is `lower(x)`), as SQLite itself looks it up; a call
+written with a schema (`main.json_each(…)`) needs an entry with that schema.
+
+**DuckDB has no list, and gets none:** its barrier is the engine's own setting
+(`enable_external_access = false`), which no function can get around, so a list would refuse
+queries without stopping anything. DuckDB's agents keep the functions refused by name below.
+
 Each other engine's list comes in a release of its own; until then its agents keep today's
 check: any function may be called except the ones refused by name below, and `[mcp] functions`
 changes nothing.
