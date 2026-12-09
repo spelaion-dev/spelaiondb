@@ -37,6 +37,15 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   agents** in Settings → Connection types): its connections then ask before each agent's write
   even when they say **Read and write**, and the form says so. The built-in Production type
   does not ask unless you or your team turn it on.
+
+  **Functions agents may call** (`[mcp] functions`, ADR-072), under **Agents can**, lists the
+  functions agents may call on the connection besides the database's own functions that only
+  compute: one entry per line, such as `st_*` (every function whose name starts with `st_`),
+  `reporting.order_total` or `analytics.*` (every function of one schema). The form shows the
+  core's reason beside an entry it refuses, such as a bare `*`, and saves the list trimmed, each
+  entry once; an empty field removes the key. On a repository's connection the list is written
+  to the repository's file, and the repository's trust asks for the change to be reviewed. See
+  [Functions agents may call](mcp.md#functions-agents-may-call).
 - **SSH:** choose a tunnel, or create and edit one with **New tunnel…** / **Edit tunnel…**:
   the hops in order (the last one reaches the database), each with its host, user and
   authentication (SSH agent, including Pageant, a private key file, a password or

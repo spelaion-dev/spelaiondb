@@ -100,6 +100,21 @@
   and override scope, then the personal ones; `set_mcp_connection_read_only` finds the
   connection's own folder by its key. The server itself never reads the open folders. Clearing (`clear_audit`) is
   the only delete and leaves a record.
+  A connection's `[mcp] functions` (ADR-072, SDB-494) is shown on three surfaces, none of
+  which adds an entry by itself. The connection form edits it through the draft
+  (`ConnectionDraft::mcp_functions`, trimmed and once by `tidy_patterns`, written by
+  `update_connection` only when it changed, removed when empty, kept while the connection is not
+  exposed); `function_entry_problems` (`spelaion-config`'s `draft.rs`, behind the
+  `connection_function_problems` command) gives the form each refused line with
+  `FunctionEntry::parse`'s own words, and saving validates again in `validate_connection`. The
+  Security tab reads it from `McpAccessItem.functions` (the file as read), read-only for every
+  connection. The Activity tab filters by `AuditFilter.code` (`function_not_listed`, the UI's
+  `refusal`) and counts per folder, connection and function with
+  `QueryHistory::audit_refused_functions`: a store query groups the entries by detail
+  (`audit_detail_counts`) and `spelaion-core`'s `refused_functions.rs` reads the function back
+  from the refusal text with `AgentFunctionRefusal::NotListed`'s own wording (so a changed
+  message changes the reader too; its unit test goes through the read, write and plan texts).
+  The name is an agent's text: shown as text, never interpreted.
   The MCP page's header state is `spelaion_core::McpServerState` (`mcp_server_state.rs`,
   ADR-104): not set up, set up in N AI clients' files (`mcp_clients::install_state`,
   `Installed` or `Different`), or the latest recorded call (`audit_sessions(1)`, which a
