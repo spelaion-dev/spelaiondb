@@ -82,6 +82,25 @@ impl fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretProviderKind {
+    Keychain,
+    Environment,
+    OnePassword,
+    Command,
+}
+
+impl fmt::Display for SecretProviderKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Keychain => "keychain",
+            Self::Environment => "environment",
+            Self::OnePassword => "1Password",
+            Self::Command => "command",
+        })
+    }
+}
+
 /// Why a connection could not be resolved for connecting.
 #[derive(Debug, thiserror::Error)]
 pub enum ResolveError {
@@ -112,4 +131,25 @@ pub enum ResolveError {
 
     #[error("secret {reference}: {message}")]
     Secret { reference: String, message: String },
+
+    /// Resolution failed at a provider boundary. Never retains the reference, command, or
+    /// helper diagnostic, because this error may be returned to an MCP client and audited.
+    #[error("the configured {provider} secret provider failed")]
+    SecretProvider { provider: SecretProviderKind },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_failure_presentation_contains_only_the_provider_kind() {
+        let error = ResolveError::SecretProvider {
+            provider: SecretProviderKind::Command,
+        };
+        let public = error.to_string();
+        assert_eq!(public, "the configured command secret provider failed");
+        assert!(!public.contains("cmd:"));
+        assert!(!public.contains("stderr"));
+    }
 }

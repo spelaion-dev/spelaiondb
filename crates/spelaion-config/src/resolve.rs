@@ -16,7 +16,7 @@ use spelaion_driver_api::{ConnectParams, Secret, TlsMode};
 
 use crate::accounts::{connection_account, proxy_account, tunnel_account};
 use crate::draft::ConnectionDraft;
-use crate::error::{ConfigError, ResolveError};
+use crate::error::{ConfigError, ResolveError, SecretProviderKind};
 use crate::load::{Config, ConnectionEntry, ConnectionId, Source, TunnelEntry};
 use crate::masking::MaskingRules;
 use crate::model::{
@@ -1098,10 +1098,6 @@ impl<'a> Resolver<'a> {
             .secret
             .parse()
             .map_err(|message: String| ConfigError::new(file, message))?;
-        let fail = |message: String| ResolveError::Secret {
-            reference: reference.to_string(),
-            message,
-        };
         let value = match &reference {
             SecretRef::Prompt => return Ok(Password::Prompt { save_to: None }),
             SecretRef::Keychain(name) => {
@@ -1120,15 +1116,30 @@ impl<'a> Resolver<'a> {
                     Err(_) if !self.backend.keychain_available() => {
                         return Ok(Password::Prompt { save_to: None });
                     }
-                    Err(message) => return Err(fail(message)),
+                    Err(_) => {
+                        return Err(ResolveError::SecretProvider {
+                            provider: SecretProviderKind::Keychain,
+                        });
+                    }
                 }
             }
-            SecretRef::Env(var) => self
-                .backend
-                .env(var)
-                .ok_or_else(|| fail(format!("environment variable {var} is not set")))?,
-            SecretRef::OnePassword(uri) => self.backend.run("op", &["read", uri]).map_err(fail)?,
-            SecretRef::Command(command) => self.backend.run_shell(command).map_err(fail)?,
+            SecretRef::Env(var) => self.backend.env(var).ok_or(ResolveError::SecretProvider {
+                provider: SecretProviderKind::Environment,
+            })?,
+            SecretRef::OnePassword(uri) => {
+                self.backend.run("op", &["read", uri]).map_err(|_| {
+                    ResolveError::SecretProvider {
+                        provider: SecretProviderKind::OnePassword,
+                    }
+                })?
+            }
+            SecretRef::Command(command) => {
+                self.backend
+                    .run_shell(command)
+                    .map_err(|_| ResolveError::SecretProvider {
+                        provider: SecretProviderKind::Command,
+                    })?
+            }
         };
         Ok(Password::Value(Secret::new(value)))
     }

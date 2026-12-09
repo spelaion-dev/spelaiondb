@@ -3245,7 +3245,10 @@ mod tests {
             cancelled: false,
         };
         history
-            .record(entry("/repo", "ALTER USER bob PASSWORD 'not-stored'"))
+            .record(entry(
+                "/repo",
+                "ALTER USER bob IDENTIFIED\r\nBY\n'not-stored'",
+            ))
             .await
             .unwrap();
         history

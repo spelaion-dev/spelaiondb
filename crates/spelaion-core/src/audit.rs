@@ -30,22 +30,13 @@ fn redact_literals(text: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         // Bytes, not `str` slices: `i` may fall inside a multi-byte character.
-        let word = SECRET_WORDS.iter().find(|w| {
-            lower.as_bytes()[i..].starts_with(w.as_bytes())
-                && (i == 0 || !is_word(bytes[i - 1]))
-                && !lower
-                    .as_bytes()
-                    .get(i + w.len())
-                    .copied()
-                    .is_some_and(is_word)
-        });
-        let Some(word) = word else {
+        let Some(word_end) = sensitive_word_end(lower.as_bytes(), bytes, i) else {
             i += 1;
             continue;
         };
-        // Skip spaces and one `=`, then expect a quote.
-        let mut j = i + word.len();
-        while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t' || bytes[j] == b'=') {
+        // SQL whitespace can separate the marker from its literal, including CRLF and LF.
+        let mut j = word_end;
+        while j < bytes.len() && (is_sql_whitespace(bytes[j]) || bytes[j] == b'=') {
             j += 1;
         }
         // A Unicode (`N'…'`, SQL Server) or escape (`E'…'`, PostgreSQL) string's prefix is kept.
@@ -55,7 +46,7 @@ fn redact_literals(text: &str) -> String {
         }
         let escapes = prefix.is_some_and(|b| b.eq_ignore_ascii_case(&b'e'));
         let Some(&quote) = bytes.get(j).filter(|b| matches!(b, b'\'' | b'"')) else {
-            i += word.len();
+            i = word_end;
             continue;
         };
         // The literal ends at the next quote that is not doubled (nor escaped, in `E'…'`).
@@ -81,6 +72,46 @@ fn redact_literals(text: &str) -> String {
     }
     out.push_str(&text[copied..]);
     out
+}
+
+/// End of a sensitive keyword or the whitespace-flexible `IDENTIFIED BY` phrase.
+fn sensitive_word_end(lower: &[u8], bytes: &[u8], start: usize) -> Option<usize> {
+    if start > 0 && is_word(bytes[start - 1]) {
+        return None;
+    }
+    let tail = &lower[start..];
+    for word in SECRET_WORDS {
+        let end = if word == "identified by" {
+            let identified = b"identified";
+            if !tail.starts_with(identified) {
+                continue;
+            }
+            let mut cursor = start + identified.len();
+            if cursor >= bytes.len() || !is_sql_whitespace(bytes[cursor]) {
+                continue;
+            }
+            while cursor < bytes.len() && is_sql_whitespace(bytes[cursor]) {
+                cursor += 1;
+            }
+            if !lower[cursor..].starts_with(b"by") {
+                continue;
+            }
+            cursor + 2
+        } else {
+            if !tail.starts_with(word.as_bytes()) {
+                continue;
+            }
+            start + word.len()
+        };
+        if !bytes.get(end).copied().is_some_and(is_word) {
+            return Some(end);
+        }
+    }
+    None
+}
+
+fn is_sql_whitespace(byte: u8) -> bool {
+    byte.is_ascii_whitespace() || byte == b'\x0b'
 }
 
 fn is_word(b: u8) -> bool {
@@ -303,6 +334,30 @@ mod tests {
                 "CREATE USER x IDENTIFIED BY '***'",
             ),
             (
+                "CREATE USER x PASSWORD\n'line-feed-secret'",
+                "CREATE USER x PASSWORD\n'***'",
+            ),
+            (
+                "CREATE USER x PASSWORD\x0b'vertical-tab-secret'",
+                "CREATE USER x PASSWORD\x0b'***'",
+            ),
+            (
+                "CREATE USER x PASSWORD\t= \x0c'form-feed-secret'",
+                "CREATE USER x PASSWORD\t= \x0c'***'",
+            ),
+            (
+                "CREATE USER x PASSWORD\r\n=\r\nN'crlf-secret'",
+                "CREATE USER x PASSWORD\r\n=\r\nN'***'",
+            ),
+            (
+                "CREATE USER x IDENTIFIED\r\nBY\n'identified-secret'",
+                "CREATE USER x IDENTIFIED\r\nBY\n'***'",
+            ),
+            (
+                "CREATE USER x IDENTIFIED\x0bBY\x0b'identified-vtab-secret'",
+                "CREATE USER x IDENTIFIED\x0bBY\x0b'***'",
+            ),
+            (
                 "create user y with password = 'it''s'",
                 "create user y with password = '***'",
             ),
@@ -386,6 +441,18 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("'p'"));
+    }
+
+    #[test]
+    fn csv_and_json_exports_mask_multiline_sql_secrets() {
+        let statement = "CREATE USER x IDENTIFIED\r\nBY\n'multiline-secret'";
+        for format in [AuditFormat::Csv, AuditFormat::Json] {
+            let mut out = Vec::new();
+            write_audit(&[entry(statement, Decision::Failed)], format, &mut out).unwrap();
+            let exported = String::from_utf8(out).unwrap();
+            assert!(!exported.contains("multiline-secret"), "{exported}");
+            assert!(exported.contains("'***'"), "{exported}");
+        }
     }
 
     #[test]
