@@ -32,10 +32,12 @@
   another statement's fingerprint or closes; any change there keeps the tests that try to get
   around it: a refused statement, another fingerprint, the app closing, read-only mode, hiding
   and `writes = "deny"` while pending, a cancelled call. Every tool call starts by reading the configuration and the trust
-  store again (`Snapshot` in `lib.rs`): a change the user makes applies at the next call of a
-  running server, never in the middle of one; a configuration with any problem exposes nothing;
-  a cached session is reused only while its connection is exposed and its `Definition` (what it
-  is resolved from, secrets aside) is unchanged, and only while it is not lost (the core's
+  store again (`Snapshot` in `lib.rs`). A configuration with any problem exposes nothing.
+  The server compares the core's `ConnectionDefinition` and rechecks trust, including the
+  parsed team pins, before retaining a connection's authorization revision. Cached sessions
+  and plans belong to that revision. Observed revocation or a changed definition evicts both.
+  Plan paging and publication check ownership under the same lock as eviction. A session is
+  reused only while it is still live (the core's
   `Liveness`, `open.rs`: its health, its tunnel, its connection, asked by both `Cached::usable`
   and a call that fails); the call that meets a lost session fails and is never
   retried, and the next call opens a new one. Query rows go out as JSON or TOON (`format.rs`); any change there

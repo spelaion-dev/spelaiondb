@@ -16,8 +16,7 @@
   (ADR-035); `run_file.rs` returns the same list, its errors redacted.
   The `TunnelPool` shares one SSH chain between connections only when `tunnel_pool_key`
   (`open.rs`) is the same: the connection's layer, the folder whose profile it is, the teams'
-  `known_hosts` it is checked against (ADR-075: two folders' profiles of the same name and
-  settings, or one profile checked against different folders' host keys, are never one chain),
+  `known_hosts` snapshots used to verify it, including their entries and paths (ADR-075),
   its name, settings, proxy, SSM and hops. A new field of `ResolvedTunnel` that changes what
   the chain is or how it is verified goes into that key.
   A stored result's end is one type, `ResultEnd` (SDB-367, ADR-060): `Loading`, `Whole`, or
