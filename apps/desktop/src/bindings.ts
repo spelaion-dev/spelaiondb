@@ -1572,6 +1572,15 @@ export type AddedFolderItem = {
 	folders: OpenFolderItem[],
 };
 
+/**  What agents may do on a connection (`[mcp] writes`, ADR-019 and ADR-071). */
+export type AgentWritesItem = 
+/**  Only read. */
+"deny" | 
+/**  Write once a person approves each write in the app. */
+"confirm" | 
+/**  Read and write, unattended. */
+"allow";
+
 /**  A table column's alignment. */
 export type Align = "none" | "left" | "center" | "right";
 
@@ -2531,8 +2540,8 @@ export type ConnectionDraftItem_Deserialize = {
 	/**  Seconds a statement may run from the editor (ADR-035); `None` or 0 for no limit. */
 	statementTimeout?: number | null,
 	mcpExposed: boolean,
-	/**  Agents may write (`[mcp] writes = "allow"`, ADR-019). */
-	mcpWrites: boolean,
+	/**  What agents may do: only read, write after approval, or read and write. */
+	mcpWrites: AgentWritesItem,
 	/**  SQL run on every new session (ADR-037); empty for none. */
 	sessionSetup: string,
 	/**  A setup statement the database rejects is skipped. */
@@ -2608,8 +2617,8 @@ export type ConnectionDraftItem_Serialize = {
 	/**  Seconds a statement may run from the editor (ADR-035); `None` or 0 for no limit. */
 	statementTimeout: number | null,
 	mcpExposed: boolean,
-	/**  Agents may write (`[mcp] writes = "allow"`, ADR-019). */
-	mcpWrites: boolean,
+	/**  What agents may do: only read, write after approval, or read and write. */
+	mcpWrites: AgentWritesItem,
 	/**  SQL run on every new session (ADR-037); empty for none. */
 	sessionSetup: string,
 	/**  A setup statement the database rejects is skipped. */

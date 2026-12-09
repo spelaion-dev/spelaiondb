@@ -10101,7 +10101,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await clickhouseForm.getByRole("checkbox", { name: "Expose to AI agents" }).check();
   const clickhouseAgents = clickhouseForm.getByLabel("Agents can", { exact: true });
   assert.equal(await clickhouseAgents.isDisabled(), true);
-  assert.equal(await clickhouseAgents.inputValue(), "read");
+  assert.equal(await clickhouseAgents.inputValue(), "deny");
   await clickhouseForm.getByText("Writes from agents are not available for this engine yet", { exact: false }).waitFor();
   await shot("12a2-clickhouse-agents-read-only");
   await clickhouseForm.getByRole("tab", { name: "Main" }).click();
@@ -11497,10 +11497,17 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   const agentsCan = wizard.getByLabel("Agents can", { exact: true });
   assert.equal(await agentsCan.isDisabled(), true);
   await wizard.getByRole("checkbox", { name: "Expose to AI agents" }).check();
-  await agentsCan.selectOption("write");
-  // The warning follows what the core says the type does, not the label's text.
+  // Three choices (ADR-071): only read, write after I approve, read and write.
+  assert.deepEqual(await agentsCan.locator("option").allTextContents(), ["Only read", "Write after I approve", "Read and write"]);
+  await agentsCan.selectOption("allow");
+  // The warning follows what the core says the type does, not the label's text, and points at
+  // the choice that asks first; that choice has no warning.
   await wizard.getByLabel("Connection type", { exact: true }).selectOption("prod");
-  await wizard.getByRole("alert").filter({ hasText: "agents will be able to change its data" }).waitFor();
+  await wizard.getByRole("alert").filter({ hasText: "agents will be able to change its data" }).filter({ hasText: "Write after I approve" }).waitFor();
+  await agentsCan.selectOption("confirm");
+  await wizard.getByText("each one waits until you approve it in SpelaionDB", { exact: false }).waitFor();
+  assert.equal(await wizard.getByRole("alert").filter({ hasText: "agents will be able to change its data" }).count(), 0);
+  await agentsCan.selectOption("allow");
   await wizard.getByLabel("Connection type", { exact: true }).selectOption("");
   await wizard.getByRole("button", { name: "Test connection" }).click();
   await wizard.locator(".test-result", { hasText: /Connected · 17\./ }).waitFor();
@@ -11788,6 +11795,10 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await wizard.getByRole("tab", { name: "Options" }).click();
   assert.ok(await wizard.getByLabel("Folder", { exact: true }).isDisabled());
   assert.ok(await wizard.getByRole("radio", { name: "Project", exact: true }).isDisabled());
+  // The file's choice comes back, and "write after I approve" is set from the form (ADR-071).
+  const editedAgents = wizard.getByLabel("Agents can", { exact: true });
+  assert.equal(await editedAgents.inputValue(), "allow");
+  await editedAgents.selectOption("confirm");
   await wizard.getByRole("tab", { name: "Main" }).click();
   await wizard.getByLabel("Password", { exact: true }).fill("spelaion");
   await wizard.getByRole("button", { name: "Test connection" }).click();
@@ -11798,6 +11809,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.locator(".connection-row", { hasText: "Docker PG (edited)" }).waitFor();
   const edited = readFileSync(join(userDir, "connections", "wizard", "docker-pg-wizard.toml"), "utf8");
   assert.match(edited, /name = "Docker PG \(edited\)"/);
+  assert.match(edited, /\[mcp\]\nexposed = true\nwrites = "confirm"/);
   assert.doesNotMatch(edited, /\[tls\]|spelaion"\s*\n\s*password = "/);
 
   step("name pattern: Settings checks and previews it, the add-connection form fills the name from it");
@@ -12089,6 +12101,10 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     const confirmChanges = prodEditor.getByRole("checkbox", { name: "Ask before changing data" });
     assert.ok(await confirmChanges.isChecked());
     assert.ok(await confirmChanges.isDisabled());
+    // Production does not ask to approve agents' writes (ADR-071, point 3): the user may.
+    const approveAgents = prodEditor.getByRole("checkbox", { name: "Approve each write from AI agents" });
+    assert.equal(await approveAgents.isChecked(), false);
+    assert.equal(await approveAgents.isDisabled(), false);
     await shot("13b-connection-types");
     await prodEditor.getByRole("button", { name: "Cancel" }).click();
     await prodEditor.waitFor({ state: "detached" });

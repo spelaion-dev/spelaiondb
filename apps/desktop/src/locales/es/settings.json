@@ -139,6 +139,7 @@
     "manualCommitHint": "Los cambios esperan a Commit o Rollback; la pestaña puede activar auto-commit.",
     "smartCommit": "Smart commit: pasar a confirmación manual en el primer cambio",
     "confirmAgentWrites": "Aprobar cada escritura de los agentes de IA",
+    "confirmAgentWritesHint": "Las escrituras de los agentes en las conexiones de este tipo esperan a que apruebes cada una en SpelaionDB, permita lo que permita la conexión. Con SpelaionDB cerrado, se rechazan.",
     "smartCommitHint": "La primera sentencia que cambia datos abre una transacción que espera a Commit o Rollback; después la pestaña vuelve a auto-commit.",
     "closeIdle": "Cerrar conexiones inactivas tras (minutos)",
     "closeIdleHint": "Nada se reconecta ni se vuelve a ejecutar solo. Una conexión con una transacción abierta nunca se cierra.",

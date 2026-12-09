@@ -302,6 +302,18 @@ function TypeEditor({ editing, onCancel, onSaved }: { editing: Editing; onCancel
             />
             {t("types.smartCommit")}
           </label>
+          {/* ADR-071: one more safeguard that only adds up; a team's stays on here. */}
+          <label className="check">
+            <input
+              type="checkbox"
+              name="confirmAgentWrites"
+              checked={draft.confirmAgentWrites || Boolean(inherited?.confirmAgentWrites)}
+              disabled={Boolean(inherited?.confirmAgentWrites)}
+              onChange={(e) => update({ confirmAgentWrites: e.target.checked })}
+            />
+            {t("types.confirmAgentWrites")}
+          </label>
+          <p className="muted small">{t("types.confirmAgentWritesHint")}</p>
           <label className="field port">
             <span>{t("types.closeIdle")}</span>
             <input
@@ -328,7 +340,7 @@ function TypeEditor({ editing, onCancel, onSaved }: { editing: Editing; onCancel
             />
           </label>
           <p className="muted small">{t("types.closeIdleTransactionHint")}</p>
-          {(inherited?.confirmExecution || inherited?.confirmDataChanges || inherited?.closeIdleAfter || inherited?.closeIdleTransactionAfter || inherited?.manualCommit || inherited?.smartCommit) && (
+          {(inherited?.confirmExecution || inherited?.confirmDataChanges || inherited?.closeIdleAfter || inherited?.closeIdleTransactionAfter || inherited?.manualCommit || inherited?.smartCommit || inherited?.confirmAgentWrites) && (
             <p className="muted small">{t("types.inheritedHint")}</p>
           )}
         </DialogGroup>

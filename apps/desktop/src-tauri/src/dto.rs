@@ -4497,6 +4497,38 @@ impl From<spelaion_config::TlsModeConfig> for TlsModeItem {
     }
 }
 
+/// What agents may do on a connection (`[mcp] writes`, ADR-019 and ADR-071).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentWritesItem {
+    /// Only read.
+    Deny,
+    /// Write once a person approves each write in the app.
+    Confirm,
+    /// Read and write, unattended.
+    Allow,
+}
+
+impl From<spelaion_config::WritePolicy> for AgentWritesItem {
+    fn from(policy: spelaion_config::WritePolicy) -> Self {
+        match policy {
+            spelaion_config::WritePolicy::Deny => Self::Deny,
+            spelaion_config::WritePolicy::Confirm => Self::Confirm,
+            spelaion_config::WritePolicy::Allow => Self::Allow,
+        }
+    }
+}
+
+impl From<AgentWritesItem> for spelaion_config::WritePolicy {
+    fn from(item: AgentWritesItem) -> Self {
+        match item {
+            AgentWritesItem::Deny => Self::Deny,
+            AgentWritesItem::Confirm => Self::Confirm,
+            AgentWritesItem::Allow => Self::Allow,
+        }
+    }
+}
+
 /// A PostgreSQL connection's pooler (SDB-396).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
@@ -4609,8 +4641,8 @@ pub struct ConnectionDraftItem {
     /// Seconds a statement may run from the editor (ADR-035); `None` or 0 for no limit.
     pub statement_timeout: Option<u32>,
     pub mcp_exposed: bool,
-    /// Agents may write (`[mcp] writes = "allow"`, ADR-019).
-    pub mcp_writes: bool,
+    /// What agents may do: only read, write after approval, or read and write.
+    pub mcp_writes: AgentWritesItem,
     /// SQL run on every new session (ADR-037); empty for none.
     pub session_setup: String,
     /// A setup statement the database rejects is skipped.
@@ -4685,7 +4717,7 @@ impl TryFrom<ConnectionDraftItem> for spelaion_config::ConnectionDraft {
             connect_timeout: item.connect_timeout,
             statement_timeout: item.statement_timeout,
             mcp_exposed: item.mcp_exposed,
-            mcp_writes: item.mcp_writes,
+            mcp_writes: item.mcp_writes.into(),
             session: spelaion_config::SessionDraft {
                 setup: item.session_setup,
                 ignore_setup_errors: item.ignore_setup_errors,
@@ -4759,7 +4791,7 @@ impl From<spelaion_config::ConnectionDraft> for ConnectionDraftItem {
             connect_timeout: draft.connect_timeout,
             statement_timeout: draft.statement_timeout,
             mcp_exposed: draft.mcp_exposed,
-            mcp_writes: draft.mcp_writes,
+            mcp_writes: draft.mcp_writes.into(),
             session_setup: draft.session.setup,
             ignore_setup_errors: draft.session.ignore_setup_errors,
             default_schema: draft.session.schema,

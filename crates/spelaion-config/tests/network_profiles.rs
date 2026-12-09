@@ -9,7 +9,7 @@ use common::{FakeBackend, Fixture};
 use spelaion_config::{
     ConnectionDraft, ConnectionId, KubernetesConfig, KubernetesDraft, KubernetesProfileDraft,
     PasswordChoice, ResolveError, Resolver, Source, TrustStore, TunnelDraft, TunnelDraftOptions,
-    TunnelPasswords, add_tunnel, update_tunnel,
+    TunnelPasswords, WritePolicy, add_tunnel, update_tunnel,
 };
 
 fn repo_id(path: &str) -> ConnectionId {
@@ -564,7 +564,7 @@ fn the_connection_form_keeps_the_profile_and_writes_only_its_own_fields() {
         connect_timeout: None,
         statement_timeout: None,
         mcp_exposed: false,
-        mcp_writes: false,
+        mcp_writes: WritePolicy::Deny,
         session: Default::default(),
         masking: Default::default(),
     };

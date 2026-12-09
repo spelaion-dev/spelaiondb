@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use spelaion_config::{
     ConnectionDraft, ConnectionId, ResolveError, ResolvedConnection, Resolver, SecretBackend,
-    Severity, Source, TrustStore, check_workspace, load, update_connection,
+    Severity, Source, TrustStore, WritePolicy, check_workspace, load, update_connection,
 };
 
 struct Fixture {
@@ -196,7 +196,7 @@ fn agent_functions_stay_when_the_form_edits_a_connection() {
     let entry = config.connection(&personal("mine")).unwrap();
     let mut draft = ConnectionDraft::from_entry(entry);
     draft.description = "Shapes".into();
-    draft.mcp_writes = true;
+    draft.mcp_writes = WritePolicy::Allow;
     update_connection(&config, &personal("mine"), &draft, None, &NoSecrets).unwrap();
     let config = load(None, &fx.user());
     let mcp = &config.connection(&personal("mine")).unwrap().file.mcp;

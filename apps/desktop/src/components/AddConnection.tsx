@@ -20,7 +20,7 @@ import {
 } from "../api";
 import { tagsInUse } from "../connectionInfo";
 import { tlsWarningText } from "../tlsWarning";
-import type { TlsWarningItem } from "../bindings";
+import type { AgentWritesItem, TlsWarningItem } from "../bindings";
 import { Icon } from "./Icons";
 import { type ConnectionDialog, useApp, useDialogs } from "../store";
 import { DISCONNECTED, questionOpen } from "../tabState";
@@ -419,6 +419,23 @@ function otherDatabasesLabel(choice: OtherDatabasesChoice, database: string, sql
 const LOCALDB_PREFIX = "(localdb)\\";
 /** The instance every LocalDB installation has. */
 const LOCALDB_DEFAULT = "MSSQLLocalDB";
+/** What agents can do on the connection with the form's choice (ADR-019, ADR-071). */
+function agentWritesHint(choice: AgentWritesItem, engineWrites: boolean, t: (key: string) => string): string {
+  if (!engineWrites) return t("fields.mcpWritesUnavailable");
+  switch (choice) {
+    case "deny":
+      return t("fields.mcpHint");
+    case "confirm":
+      return t("fields.mcpConfirmHint");
+    case "allow":
+      return t("fields.mcpWriteHint");
+    default: {
+      const unknown: never = choice;
+      return unknown;
+    }
+  }
+}
+
 /** The instance's name in a LocalDB host, or the host as it is when it names none. */
 function localdbName(host: string): string {
   return host.slice(0, LOCALDB_PREFIX.length).toLowerCase() === LOCALDB_PREFIX ? host.slice(LOCALDB_PREFIX.length) : host;
@@ -604,7 +621,7 @@ function ConnectionForm(props: {
     tlsKey: "",
     readOnly: fileFolder,
     mcpExposed: false,
-    mcpWrites: false,
+    mcpWrites: "deny",
     sqlite3: "",
     localPort: null,
     // New connections keep idle sessions alive (ADR-028); 0 or empty turns it off.
@@ -697,9 +714,11 @@ function ConnectionForm(props: {
   // hops; a profile with only a proxy or SSM is refused there).
   const cleartextSafeRoute = draft.tlsMode === "verify-ca" || draft.tlsMode === "verify-full" || (useTunnel && !useKubernetes);
   // Agents write only on an exposed connection that is not read-only (ADR-019), on an engine
-  // whose writes the core can run (SDB-325).
-  const agentsWrite = draft.mcpWrites && draft.mcpExposed && !draft.readOnly && engine.agentWrites;
+  // whose writes the core can run (SDB-325); unattended or after a person approves (ADR-071).
+  const agentWrites: AgentWritesItem = draft.mcpExposed && !draft.readOnly && engine.agentWrites ? draft.mcpWrites : "deny";
   const selectedType = pickedType(connectionTypes, draft.env, savedType);
+  // The type may ask for approval itself: the core then asks whatever the connection says.
+  const typeApproves = Boolean(selectedType?.safeguards.confirmAgentWrites);
   const firestoreEmulator = firestore && draft.host.trim() !== "";
   // What the core receives: the form's choices mapped to the configuration format.
   const passwordMode: PasswordMode =
@@ -720,7 +739,7 @@ function ConnectionForm(props: {
     // file says so too, so what is written is what happens.
     readOnly: draft.readOnly || fileFolder,
     mcpExposed: draft.mcpExposed && !fileFolder,
-    mcpWrites: agentsWrite && !fileFolder,
+    mcpWrites: fileFolder ? "deny" : agentWrites,
     passwordMode,
     tunnel: tunnelsAllowed && network && useKubernetes ? kubeProfile : tunnelsAllowed && useTunnel ? tunnel : "",
     sqlite3: remoteFile && useTunnel ? draft.sqlite3 : "",
@@ -745,9 +764,9 @@ function ConnectionForm(props: {
     // a connection whose engine was changed may still carry it).
     ...(engine.sql
       ? {}
-      : { readOnly: false, mcpExposed: false, mcpWrites: false, sessionSetup: "", ignoreSetupErrors: false, defaultSchema: "", isolation: null }),
+      : { readOnly: false, mcpExposed: false, mcpWrites: "deny" as AgentWritesItem, sessionSetup: "", ignoreSetupErrors: false, defaultSchema: "", isolation: null }),
     // Neither is offered where the core has no read barrier (Oracle, libSQL, Flight SQL).
-    ...(engine.readBarrier ? {} : { readOnly: false, mcpExposed: false, mcpWrites: false }),
+    ...(engine.readBarrier ? {} : { readOnly: false, mcpExposed: false, mcpWrites: "deny" as AgentWritesItem }),
     // SDB-396: each only on the engine that has it, as the core checks.
     pooler: pooler ? draft.pooler : null,
     cleartextPassword: cleartext && draft.cleartextPassword,
@@ -1653,20 +1672,22 @@ function ConnectionForm(props: {
             <Field label={t("fields.mcpAccess")}>
               <select
                 aria-label={t("fields.mcpAccess")}
-                value={agentsWrite ? "write" : "read"}
+                value={agentWrites}
                 disabled={!draft.mcpExposed || draft.readOnly || fileFolder || !engine.agentWrites}
-                onChange={(e) => update({ mcpWrites: e.target.value === "write" })}
+                onChange={(e) => update({ mcpWrites: e.target.value as AgentWritesItem })}
               >
-                <option value="read">{t("fields.mcpRead")}</option>
-                <option value="write">{t("fields.mcpWrite")}</option>
+                <option value="deny">{t("fields.mcpRead")}</option>
+                <option value="confirm">{t("fields.mcpConfirm")}</option>
+                <option value="allow">{t("fields.mcpWrite")}</option>
               </select>
             </Field>
-            {agentsWrite && selectedType?.safeguards.confirmDataChanges && (
+            {/* ADR-071, point 3: unattended writes on a production-like type still only warn,
+                and the warning points at the choice that asks first. */}
+            {agentWrites === "allow" && !typeApproves && selectedType?.safeguards.confirmDataChanges && (
               <p className="banner" role="alert">{t("fields.mcpProdWarning")}</p>
             )}
-            <p className="muted small">
-              {agentsWrite ? t("fields.mcpWriteHint") : engine.agentWrites ? t("fields.mcpHint") : t("fields.mcpWritesUnavailable")}
-            </p>
+            <p className="muted small">{agentWritesHint(agentWrites, engine.agentWrites, t)}</p>
+            {agentWrites === "allow" && typeApproves && <p className="muted small">{t("fields.mcpTypeApproves")}</p>}
             {/* What the engine's read barrier lets through, where it lets something (SDB-319). */}
             {t(`fields.barrierNotes.${engine.engine ?? engine.id}`, { defaultValue: "" }) && (
               <p className="muted small">{t(`fields.barrierNotes.${engine.engine ?? engine.id}`)}</p>
