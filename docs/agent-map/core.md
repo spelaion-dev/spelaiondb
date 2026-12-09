@@ -380,6 +380,12 @@
   prints it and, next to it, as it is shown, and the grid draws the second; copies, exports,
   filters, value pickers, edits and Ctrl+F keep the database's text (`displayed_text` is the
   one copy of what is shown, asked for explicitly). A masked column is never formatted.
+  `window_ipc` also carries a third set of columns, the hover text of a time value (SDB-632):
+  `Display::tip` writes `how|date` (`utc` for a timestamp with a zone or an offset, `none` for
+  one without a zone, `seconds` or `millis` for an `Int` in a column whose name says a time,
+  between 1980 and 2100); always UTC, never the display zone, in the user's timestamp pattern;
+  `RowCache.tip` reads it and the grid sets it as the `title` of `.grid-scroller` on mouse move
+  (`results.timeTip.*`). The window is three equal parts: stored, shown, tips.
   `tests/value_display.rs` formats every engine's types and writes a filter from a formatted
   cell.
   `export.rs` formats copies and exports (HTML, IN lists, column names); `tests/grid_engines.rs`

@@ -449,6 +449,12 @@ animate data, the grid, layout changes or anything while the user types. Under
   (SDB-367), a script's summary ("2 OK, 0 failed, 0 not run") and the error's first line. An
   object tab, which has no results header (a table's data, a result window), says the rows and
   the time in its status line; a result window whose picker is drawn leaves the rows to it.
+- Hovering a time value in the grid (table data and query results) shows a tooltip with the
+  date in UTC (SDB-632): "2026-11-16 20:07:16 UTC" for a timestamp with a time zone, "… (no time
+  zone)" for one without (shown as it is, never converted), "… UTC (Unix time, read as seconds)"
+  or "… milliseconds" for an integer in a column named like a time. It never uses the display
+  time zone or this computer's, follows the user's timestamp pattern, and a masked column or a
+  cell with a pending edit has none. The core converts it; the page only chooses the words.
 - The row edit bar (Add row, Duplicate, Delete, Revert, Undo, Redo, Save changes, Discard) is
   drawn only on a result the core says can be edited (ADR-099, point 8): the page reads the
   core's `EditabilityItem` and decides nothing itself. A read-only result draws no edit
