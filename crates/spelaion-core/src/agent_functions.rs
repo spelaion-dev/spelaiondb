@@ -16,7 +16,10 @@
 //!   without a schema allows it; written with the engine's system schema, when the list has the
 //!   name or an entry with that schema allows it; with any other schema, only by an entry with
 //!   that schema; with more parts (a database, a server), never;
-//! - an unquoted part is read as the engine reads it, in lower case; a quoted one as written;
+//! - a part is read as the engine reads it ([`NameRules`]): on PostgreSQL an unquoted part in
+//!   lower case and a quoted one as written; on MySQL and MariaDB a function's unquoted name in
+//!   lower case, a quoted one as written and never as a built-in (the server looks a quoted
+//!   `` `count` `` up as a stored function), and a database as written;
 //! - a relation is a call only when it has arguments (`FROM generate_series(1, 3)`);
 //! - the parser's own nodes for built-in syntax (`CAST`, `EXTRACT`, `CASE`…) are not calls.
 //!
@@ -37,13 +40,29 @@ use sqlparser::ast::{
 use crate::ReadError;
 use crate::classify::{ReadKind, classify_read_only_statement};
 
-/// An engine's list: the built-ins agents may call, and the schema that names them.
+/// An engine's list: the built-ins agents may call, the schema that names them, and how the
+/// engine reads a call's name.
 #[derive(Debug)]
 pub(crate) struct EngineFunctions {
     /// The engine's system schemas (`pg_catalog`): a name written with one is a built-in.
     pub(crate) system_schemas: &'static [&'static str],
     /// The built-ins, in lower case.
     pub(crate) names: HashSet<&'static str>,
+    pub(crate) rules: NameRules,
+}
+
+/// How an engine reads the parts of a call's name (ADR-072, point 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NameRules {
+    /// PostgreSQL: an unquoted part in lower case, a quoted one as written, and a quoted
+    /// `"lower"` is the built-in `lower`.
+    Postgres,
+    /// MySQL and MariaDB: a function's unquoted name in lower case (function names are not case
+    /// sensitive), a quoted one as written and never a built-in: the server looks
+    /// `` `count`(1) `` up as the database's stored function `count`. A database's name as
+    /// written, quoted or not: whether `Reporting` is `reporting` depends on the server's
+    /// `lower_case_table_names`.
+    Mysql,
 }
 
 /// PostgreSQL's built-ins that only compute, generated from `pg_catalog` and reviewed
@@ -116,11 +135,35 @@ const POSTGRES_SYNTAX: &[&str] = &[
     "xmlserialize",
 ];
 
-/// The names of a list file: one per line, `#` starts a comment line.
-fn list_names(file: &'static str) -> impl Iterator<Item = &'static str> {
+/// MySQL's and MariaDB's built-ins that only compute, one list for the dialect, generated from
+/// the servers' help tables and MariaDB's `information_schema.SQL_FUNCTIONS`, asked of both
+/// servers, and reviewed (`scripts/agent-functions-mysql.sh`, ADR-072, point 9). A name only one
+/// server has is followed by that server's name (`json_storage_size mysql`); agents of either
+/// server may call every name, and a server without it answers that it does not exist. The
+/// servers of MySQL's protocol that get agents (OceanBase, ADR-020) use it too.
+const MYSQL_LIST: &str = include_str!("agent_functions/mysql.txt");
+
+/// MySQL's and MariaDB's built-in syntax that the SQL parser reads as a call, though no server
+/// answers `name(…)` as a function outside that syntax: MariaDB's ordered-set aggregates
+/// (`PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY …)`).
+const MYSQL_SYNTAX: &[&str] = &["percentile_cont", "percentile_disc"];
+
+/// The lines of a list file: one name per line, maybe followed by the one server that has it;
+/// `#` starts a comment line.
+fn list_lines(file: &'static str) -> impl Iterator<Item = (&'static str, Option<&'static str>)> {
     file.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let mut words = line.split_whitespace();
+            let name = words.next().unwrap_or(line);
+            (name, words.next())
+        })
+}
+
+/// The names of a list file.
+fn list_names(file: &'static str) -> impl Iterator<Item = &'static str> {
+    list_lines(file).map(|(name, _)| name)
 }
 
 /// An engine's generated list, as its data file has it (the built-in syntax is not on it), for
@@ -130,8 +173,19 @@ fn list_names(file: &'static str) -> impl Iterator<Item = &'static str> {
 pub fn generated_agent_functions(engine: &str) -> Vec<&'static str> {
     match engine {
         "postgres" => list_names(POSTGRES_LIST).collect(),
+        "mysql" => list_names(MYSQL_LIST).collect(),
         _ => Vec::new(),
     }
+}
+
+/// The names of MySQL's list that `server` (`mysql` or `mariadb`) has: those of both and its
+/// own, for the test that asks each server for each of them.
+#[doc(hidden)]
+pub fn generated_mysql_agent_functions(server: &str) -> Vec<&'static str> {
+    list_lines(MYSQL_LIST)
+        .filter(|(_, only)| only.is_none_or(|only| only == server))
+        .map(|(name, _)| name)
+        .collect()
 }
 
 static POSTGRES: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
@@ -139,6 +193,17 @@ static POSTGRES: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
     names: list_names(POSTGRES_LIST)
         .chain(POSTGRES_SYNTAX.iter().copied())
         .collect(),
+    rules: NameRules::Postgres,
+});
+
+/// A built-in cannot be written with a schema on MySQL: `mysql.lower(…)` is a stored function of
+/// the database `mysql`, as `sys.format_bytes(…)` is one of `sys`.
+static MYSQL: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
+    system_schemas: &[],
+    names: list_names(MYSQL_LIST)
+        .chain(MYSQL_SYNTAX.iter().copied())
+        .collect(),
+    rules: NameRules::Mysql,
 });
 
 /// The engine's list, or `None` where the engine has none yet and keeps today's check.
@@ -150,6 +215,8 @@ fn engine_functions(engine: &str) -> Option<&'static EngineFunctions> {
     // One engine per change (ADR-072, "What follows", 3 to 6).
     match engine {
         "postgres" => Some(&POSTGRES),
+        // MariaDB's dialect is MySQL's: its sessions classify as `mysql`.
+        "mysql" | "mariadb" => Some(&MYSQL),
         _ => None,
     }
 }
@@ -255,9 +322,19 @@ struct Seen {
 impl Calls<'_> {
     fn call(&mut self, name: &ObjectName) -> ControlFlow<AgentFunctionRefusal> {
         let mut parts = Vec::with_capacity(name.0.len());
-        for part in &name.0 {
+        let last = name.0.len().saturating_sub(1);
+        // Whether the function's own name (the last part) may be a built-in, as the engine
+        // reads it.
+        let mut built_in = true;
+        for (i, part) in name.0.iter().enumerate() {
             match part {
-                ObjectNamePart::Identifier(ident) => parts.push(read_part(ident)),
+                ObjectNamePart::Identifier(ident) => {
+                    let (text, may_be_built_in) = read_part(self.list.rules, ident, i == last);
+                    if i == last {
+                        built_in = may_be_built_in;
+                    }
+                    parts.push(text);
+                }
                 ObjectNamePart::Function(_) => {
                     return ControlFlow::Break(AgentFunctionRefusal::Unreadable(format!(
                         "{name} is a name built by a function, which the agents' function check cannot read"
@@ -265,7 +342,7 @@ impl Calls<'_> {
                 }
             }
         }
-        let listed = |name: &str| self.list.names.contains(name);
+        let listed = |name: &str| built_in && self.list.names.contains(name);
         let allowed = match parts.as_slice() {
             [name] => listed(name) || self.entries.iter().any(|e| e.allows(None, name)),
             [schema, name] => {
@@ -282,12 +359,17 @@ impl Calls<'_> {
     }
 }
 
-/// A part of a name as the engine reads it: unquoted in lower case (ASCII, as PostgreSQL
-/// folds it), quoted as written.
-fn read_part(ident: &Ident) -> String {
-    match ident.quote_style {
-        Some(_) => ident.value.clone(),
-        None => ident.value.to_ascii_lowercase(),
+/// A part of a name as the engine reads it ([`NameRules`]), and, for the function's own name
+/// (`last`), whether it may be a built-in.
+fn read_part(rules: NameRules, ident: &Ident, last: bool) -> (String, bool) {
+    let quoted = ident.quote_style.is_some();
+    match rules {
+        // Unquoted in lower case (ASCII, as PostgreSQL folds it), quoted as written.
+        NameRules::Postgres if quoted => (ident.value.clone(), true),
+        NameRules::Postgres => (ident.value.to_ascii_lowercase(), true),
+        NameRules::Mysql if !last => (ident.value.clone(), true),
+        NameRules::Mysql if quoted => (ident.value.clone(), false),
+        NameRules::Mysql => (ident.value.to_ascii_lowercase(), true),
     }
 }
 
@@ -431,6 +513,7 @@ pub(crate) mod tests {
     /// PostgreSQL's generated list.
     static TEST_LIST: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
         system_schemas: &["pg_catalog"],
+        rules: NameRules::Postgres,
         names: [
             "lower",
             "upper",
@@ -706,15 +789,15 @@ pub(crate) mod tests {
     fn an_engine_without_a_list_keeps_todays_check() {
         // No list: any function passes, the refused names still do not.
         let none = AgentFunctions::default();
-        for engine in ["mysql", "sqlite", "sqlserver", "duckdb"] {
+        for engine in ["sqlite", "sqlserver", "duckdb"] {
             assert!(
                 classify_agent_read(engine, "select my_func(1)", &none).is_ok(),
                 "{engine}"
             );
         }
-        assert!(classify_agent_read("mysql", "select load_file('x')", &none).is_err());
+        assert!(classify_agent_read("sqlite", "select load_extension('x')", &none).is_err());
         let _list = WithTestList::on();
-        assert!(classify_agent_read("mysql", "select my_func(1)", &none).is_ok());
+        assert!(classify_agent_read("sqlserver", "select my_func(1)", &none).is_ok());
         assert!(classify_agent_read("sqlite", "select my_func(1)", &none).is_ok());
     }
 
@@ -727,7 +810,7 @@ pub(crate) mod tests {
     fn postgres_has_its_list_and_ordinary_queries_pass() {
         let none = AgentFunctions::default();
         assert!(generated_agent_functions("postgres").len() > 1000);
-        assert!(generated_agent_functions("mysql").is_empty());
+        assert!(generated_agent_functions("sqlserver").is_empty());
         for sql in [
             "select lower(name), upper(name), length(name), count(*) from t group by 1, 2, 3",
             "select date_trunc('day', created_at), sum(total), avg(total) from orders group by 1",
@@ -822,6 +905,203 @@ pub(crate) mod tests {
         }
         for name in POSTGRES_SYNTAX.iter().chain(listed.iter()) {
             assert_eq!(name.to_ascii_lowercase(), *name);
+        }
+    }
+
+    /// MySQL's and MariaDB's list, as agents get it.
+    fn mysql(sql: &str, functions: &AgentFunctions) -> Result<ReadKind, ReadError> {
+        classify_agent_read("mysql", sql, functions)
+    }
+
+    #[track_caller]
+    fn mysql_not_listed(sql: &str, functions: &AgentFunctions, name: &str) {
+        match mysql(sql, functions) {
+            Err(ReadError::FunctionNotListed(reason)) => {
+                assert!(reason.starts_with(&format!("{name}()")), "{sql}: {reason}")
+            }
+            other => panic!("{sql}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn mysql_has_its_list_and_ordinary_queries_pass() {
+        let none = AgentFunctions::default();
+        assert!(generated_agent_functions("mysql").len() > 400);
+        let on_mysql = generated_mysql_agent_functions("mysql");
+        let on_mariadb = generated_mysql_agent_functions("mariadb");
+        assert!(
+            on_mysql.contains(&"json_storage_size") && !on_mariadb.contains(&"json_storage_size")
+        );
+        assert!(on_mariadb.contains(&"json_detailed") && !on_mysql.contains(&"json_detailed"));
+        assert!(on_mysql.contains(&"lower") && on_mariadb.contains(&"lower"));
+        for sql in [
+            "select lower(name), upper(name), length(name), count(*) from t group by 1, 2, 3",
+            "select LOWER(name), Upper(name), CONCAT(a, b), concat_ws(',', a, b) from t",
+            "select date_format(created_at, '%Y-%m'), sum(total), avg(total) from orders group by 1",
+            "select now(), current_timestamp, current_timestamp(), current_date, curdate(), sysdate(), utc_timestamp()",
+            "select current_user, current_user(), user(), database(), schema(), version(), connection_id()",
+            "select coalesce(a, b), nullif(a, 0), ifnull(a, 1), if(a > 0, 'y', 'n'), greatest(a, b), least(a, b) from t",
+            "select date_add(d, interval 1 day), date_sub(d, interval 2 hour), adddate(d, 1), datediff(a, b) from t",
+            "select timestampdiff(day, a, b), timestampadd(hour, 1, a), extract(year from d), year(d), month(d) from t",
+            "select str_to_date('2024-01-01', '%Y-%m-%d'), unix_timestamp(), from_unixtime(1), last_day(d) from t",
+            "select row_number() over (order by a), rank() over (order by a), lag(a) over (), dense_rank() over w from t window w as (order by a)",
+            "select group_concat(a order by a separator ','), json_arrayagg(a), json_objectagg(a, b) from t",
+            "select json_extract(doc, '$.a'), json_unquote(json_extract(doc, '$.a')), doc->'$.a', doc->>'$.a', json_object('a', 1) from t",
+            "select regexp_replace(a, 'x', 'y'), substring_index(a, ',', 1), md5(a), sha2(a, 256), uuid() from t",
+            "select cast(a as char), convert(a, unsigned), convert(a using utf8mb4), substring(a, 1, 2), trim(a), position('x' in a) from t",
+            "select round(a, 2), floor(a), ceil(a), mod(a, 2), abs(a), rand(), format(a, 2), truncate(a, 1) from t",
+            "select char_length(a), left(a, 2), right(a, 2), lpad(a, 5, '0'), replace(a, 'x', 'y'), insert(a, 1, 1, 'z') from t",
+            "select st_astext(st_geomfromtext('POINT(1 1)')), st_distance_sphere(p, q) from t",
+            "select * from t where match(a) against ('x' in boolean mode)",
+            "select found_rows(), row_count()",
+            "select table_name, table_rows from information_schema.tables where table_schema = database()",
+            "select * from json_table('[1, 2]', '$[*]' columns (x int path '$')) as j",
+            "select percentile_cont(0.5) within group (order by a) over (), median(a) over () from t",
+            "show create table t",
+            "explain select lower(a) from t",
+        ] {
+            if let Err(e) = mysql(sql, &none) {
+                panic!("{sql}: {e}");
+            }
+        }
+        // Writes: a DEFAULT, ON DUPLICATE KEY UPDATE's VALUES(), a generated column, a view.
+        for sql in [
+            "insert into t (id, a, b) values (1, now(), uuid()) on duplicate key update a = values(a)",
+            "update t set a = concat(a, '!'), b = date_add(b, interval 1 day) where id = 1",
+            "create table u (id int, d datetime default current_timestamp, g int as (id * 2),              key ((lower(name))))",
+            "create view v as select lower(a) as a, count(*) as n from t group by 1",
+            "delete from t where created_at < now() - interval 30 day",
+        ] {
+            if let Err(e) = crate::check_agent_write(&spelaion_dialect::MysqlDialect, sql, &none) {
+                panic!("{sql}: {e}");
+            }
+        }
+    }
+
+    #[test]
+    fn mysql_refuses_what_is_not_a_built_in_that_only_computes() {
+        let none = AgentFunctions::default();
+        for (sql, name) in [
+            // A stored function, written plainly or with its database; a loadable function.
+            ("select order_total(1)", "order_total"),
+            ("select mydb.order_total(1)", "mydb.order_total"),
+            ("select sys.format_bytes(1)", "sys.format_bytes"),
+            ("select mysql.lower('a')", "mysql.lower"),
+            ("select metaphon(a) from t", "metaphon"),
+            // What only waits or burns time, changes the session, or reads the server's state.
+            ("select sleep(10)", "sleep"),
+            ("select benchmark(1000000, md5('a'))", "benchmark"),
+            ("select last_insert_id(5)", "last_insert_id"),
+            ("select last_insert_id()", "last_insert_id"),
+            ("select master_pos_wait('log', 4)", "master_pos_wait"),
+            ("select source_pos_wait('log', 4)", "source_pos_wait"),
+            (
+                "select wait_for_executed_gtid_set('x')",
+                "wait_for_executed_gtid_set",
+            ),
+            ("select is_used_lock('x')", "is_used_lock"),
+            ("select is_free_lock('x')", "is_free_lock"),
+            ("select setval(s, 10)", "setval"),
+            ("select binlog_gtid_pos('log', 4)", "binlog_gtid_pos"),
+            ("select des_encrypt('a')", "des_encrypt"),
+            ("select roles_graphml()", "roles_graphml"),
+            ("select ps_thread_id(1)", "ps_thread_id"),
+            (
+                "select internal_table_rows('a', 'b', 'c', 1, 1, 1, 1, 1)",
+                "internal_table_rows",
+            ),
+            (
+                "select spider_direct_sql('select 1', 't', 'srv \"x\"')",
+                "spider_direct_sql",
+            ),
+            (
+                "select group_replication_set_as_primary('x')",
+                "group_replication_set_as_primary",
+            ),
+            // In a nested place.
+            ("select a from t where a in (select sleep(1))", "sleep"),
+            (
+                "with x as (select order_total(a) v from t) select * from x",
+                "order_total",
+            ),
+        ] {
+            mysql_not_listed(sql, &none, name);
+        }
+    }
+
+    #[test]
+    fn mysql_reads_names_as_the_server_does() {
+        let none = AgentFunctions::default();
+        // A function's name is not case sensitive on MySQL.
+        assert!(mysql("select LOWER(a), Lower(a) from t", &none).is_ok());
+        // A quoted name is looked up as the database's stored function (`` `count` `` is not
+        // `count(…)`), so it is never a built-in.
+        mysql_not_listed("select `count`(1)", &none, "`count`");
+        mysql_not_listed("select `lower`('a')", &none, "`lower`");
+        // Only an entry allows it, as written.
+        assert!(mysql("select `Total`(1)", &entries(&["\"Total\""])).is_ok());
+        mysql_not_listed("select `TOTAL`(1)", &entries(&["\"Total\""]), "`TOTAL`");
+        // An entry's database is compared as written: `Reporting` may be another database.
+        let reporting = entries(&["reporting.*", "order_total"]);
+        assert!(mysql("select reporting.f(1), `reporting`.g(1)", &reporting).is_ok());
+        assert!(mysql("select ORDER_TOTAL(1)", &reporting).is_ok());
+        mysql_not_listed("select Reporting.f(1)", &reporting, "Reporting.f");
+        mysql_not_listed("select `REPORTING`.f(1)", &reporting, "`REPORTING`.f");
+        mysql_not_listed("select reporting.x.f(1)", &reporting, "reporting.x.f");
+        // A connection's entry never allows a refused name.
+        for sql in ["select load_file('/etc/passwd')", "select get_lock('x', 1)"] {
+            match mysql(sql, &entries(&["load_file", "get_lock", "sleep"])) {
+                Err(ReadError::Rejected(reason)) => {
+                    assert!(reason.contains("reaches outside"), "{sql}: {reason}")
+                }
+                other => panic!("{sql}: {other:?}"),
+            }
+        }
+        assert!(mysql("select sleep(1)", &entries(&["sleep"])).is_ok());
+        // Executable comments stay refused on the raw text, before any list is read (SDB-116):
+        // the session refuses them first (`run_read_only`, `check_agent_write`).
+        assert!(
+            crate::classify::reject_mysql_executable_comments(
+                "mysql",
+                "select lower('/*!50000 a') /*!50000 , sleep(10) */"
+            )
+            .is_err()
+        );
+        assert!(matches!(
+            crate::check_agent_write(
+                &spelaion_dialect::MysqlDialect,
+                "insert into t values (1) /*!50000 , (sleep(10)) */",
+                &entries(&["sleep"])
+            ),
+            Err(crate::WriteError::Rejected(reason)) if reason.contains("executable comment")
+        ));
+        // The person's own reads keep today's check.
+        assert!(classify_read_only("mysql", "select order_total(1), sleep(1)").is_ok());
+    }
+
+    #[test]
+    fn no_mysql_listed_name_is_refused_today() {
+        let names = generated_agent_functions("mysql")
+            .into_iter()
+            .chain(MYSQL_SYNTAX.iter().copied());
+        for name in names {
+            assert_eq!(name.to_ascii_lowercase(), name);
+            let sql = format!("select `{name}`(1)");
+            let statement =
+                sqlparser::parser::Parser::parse_sql(&sqlparser::dialect::MySqlDialect {}, &sql)
+                    .unwrap_or_else(|e| panic!("{sql}: {e}"));
+            assert_eq!(
+                crate::classify::reaches_outside("mysql", &statement),
+                None,
+                "{name}"
+            );
+        }
+        for line in MYSQL_LIST.lines().filter(|l| !l.starts_with('#')) {
+            let words: Vec<_> = line.split_whitespace().collect();
+            assert!(
+                matches!(words.as_slice(), [_] | [_, "mysql" | "mariadb"]),
+                "{line}"
+            );
         }
     }
 

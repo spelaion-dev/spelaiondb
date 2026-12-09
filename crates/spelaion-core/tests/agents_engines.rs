@@ -1,7 +1,7 @@
 //! Agents' reads and writes (ADR-020) on MySQL and MariaDB (`SPELAION_TEST_MYSQL`,
 //! `SPELAION_TEST_MARIADB`), SQL Server (`SPELAION_TEST_MSSQL`), PostgreSQL (`SPELAION_TEST_PG`)
-//! and DuckDB (always), and PostgreSQL's list of the functions agents may call, checked against
-//! its catalog (ADR-072). Each test
+//! and DuckDB (always), and PostgreSQL's and MySQL's lists of the functions agents may call,
+//! checked against their servers (ADR-072). Each test
 //! tries to get around the barriers: what the parser lets through must still be stopped by the
 //! engine, and nothing may be left open after an error or a timeout. What a test creates on
 //! the shared servers is dropped even when one of its assertions fails (`support`).
@@ -14,6 +14,7 @@ use futures_util::StreamExt;
 use spelaion_core::{
     AgentFunctions, CoreEvent, POSTGRES_REVIEWED_VOLATILE, ReadError, ReadKind, ReadLimits,
     ResultStore, Session, WriteError, WriteLimits, generated_agent_functions,
+    generated_mysql_agent_functions,
 };
 use spelaion_driver_api::{ConnectParams, Driver, Secret, TlsMode, Value};
 
@@ -752,6 +753,10 @@ async fn mysql_reads_are_read_only_capped_and_leave_nothing_open() {
     for (server, session) in mysql_sessions().await {
         let t = format!("agent_read_{}", std::process::id());
         let f = format!("agent_writes_{}", std::process::id());
+        // The function that writes and `sleep`, which agents may call only where the connection
+        // lists them (ADR-072).
+        let session =
+            session.with_agent_functions(AgentFunctions::new(&[f.clone(), "sleep".into()]));
         let drops = [
             format!("drop function if exists {f}"),
             format!("drop table if exists {t}"),
@@ -848,6 +853,9 @@ async fn mysql_reads_are_read_only_capped_and_leave_nothing_open() {
 async fn mysql_writes_commit_roll_back_and_time_out() {
     let _turn = crate::serial::file_turn(module_path!());
     for (server, session) in mysql_sessions().await {
+        // The write that runs too long waits with `sleep`, which agents may call only where the
+        // connection lists it (ADR-072).
+        let session = session.with_agent_functions(AgentFunctions::new(&["sleep".into()]));
         let t = format!("agent_write_{}", std::process::id());
         let drops = [format!("drop table if exists {t}")];
         let body = async {
@@ -912,6 +920,309 @@ async fn mysql_writes_commit_roll_back_and_time_out() {
         };
         cleaning_up(body, |panicked| {
             run_cleanup(server, &session, &drops, panicked)
+        })
+        .await;
+    }
+}
+
+/// The probes that ask a MySQL or MariaDB server for a function without running it (as
+/// `scripts/agent-functions-mysql.sh` does): zero to four arguments, as a window function, with
+/// the grammar's own arguments.
+const MYSQL_PROBES: &[&str] = &[
+    "()",
+    "(1)",
+    "(1, 1)",
+    "(1, 1, 1)",
+    "(1, 1, 1, 1)",
+    "() over ()",
+    "(1) over ()",
+    "(1, 1) over ()",
+    "(1, interval 1 day)",
+    "(day, 1, 1)",
+    "(date, 'iso')",
+    "(a) from (select 1 as a) as t",
+];
+
+/// Whether `server` has the function `name`: some probe runs, or fails for another reason than
+/// "does not exist", a syntax error or an unknown column (a unit read as one).
+async fn mysql_has_function(session: &Session, name: &str) -> Result<(), Vec<String>> {
+    let mut answers = Vec::new();
+    for probe in MYSQL_PROBES {
+        let sql = format!("explain select {name}{probe}");
+        let outcome = async {
+            let mut events = session
+                .connection()
+                .execute(&sql, &spelaion_driver_api::ExecOptions::default())
+                .await?;
+            while let Some(event) = events.next().await {
+                event?;
+            }
+            Ok::<_, spelaion_driver_api::DriverError>(())
+        }
+        .await;
+        match outcome {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                let message = e.to_string();
+                if !(message.contains("does not exist")
+                    || message.contains("error in your SQL syntax")
+                    || message.contains("Unknown column"))
+                {
+                    return Ok(());
+                }
+                answers.push(format!("{sql}: {message}"));
+            }
+        }
+    }
+    Err(answers)
+}
+
+/// A test per engine fails when a listed name does not exist on the tested server (ADR-072,
+/// point 9): MySQL and MariaDB are asked for every name of the list they have (those of both,
+/// and their own), without running it.
+#[tokio::test]
+async fn mysql_agent_function_list_exists_on_both_servers() {
+    let _turn = crate::serial::file_turn(module_path!());
+    assert!(generated_agent_functions("mysql").len() > 400);
+    for (var, session) in mysql_sessions().await {
+        let server = match var {
+            "SPELAION_TEST_MYSQL" => "mysql",
+            _ => "mariadb",
+        };
+        let names = generated_mysql_agent_functions(server);
+        assert!(names.len() > 300, "{server}: {}", names.len());
+        let mut missing = Vec::new();
+        for name in &names {
+            if let Err(answers) = mysql_has_function(&session, name).await {
+                missing.push(format!("{name}: {}", answers.join(" | ")));
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "{server}: listed and not functions of the server:\n{}",
+            missing.join("\n")
+        );
+        // The probe itself tells a missing function.
+        assert!(
+            mysql_has_function(&session, "spelaion_no_such_function")
+                .await
+                .is_err(),
+            "{server}"
+        );
+    }
+}
+
+/// Agents call MySQL's and MariaDB's listed built-ins; a stored function, a loadable function
+/// and a name refused for everyone are refused, through `run_read_only` and `run_write`, and
+/// nothing is sent. A connection's entry allows the stored function, never the refused name.
+#[tokio::test]
+async fn mysql_agents_call_only_listed_functions() {
+    let _turn = crate::serial::file_turn(module_path!());
+    for (server, session) in mysql_sessions().await {
+        let n = std::process::id();
+        let t = format!("agent_fn_t_{n}");
+        let f = format!("agent_fn_f_{n}");
+        let listed = mysql_sessions()
+            .await
+            .into_iter()
+            .find(|(var, _)| *var == server)
+            .map(|(_, session)| session)
+            .unwrap()
+            .with_agent_functions(AgentFunctions::new(&[
+                f.clone(),
+                "load_file".into(),
+                "get_lock".into(),
+            ]));
+        // MySQL's image has a library of loadable functions that take locks: installed for the
+        // test (as root), so the call the agent is refused is one the server would run.
+        let addr = std::env::var(server).unwrap();
+        let loadable = "service_get_read_locks";
+        let admin = if server == "SPELAION_TEST_MYSQL" {
+            Some(
+                mysql_session_as(&engines::mysql(), &addr, "root", "spelaion-root")
+                    .await
+                    .unwrap(),
+            )
+        } else {
+            None
+        };
+        let drops = [
+            format!("drop function if exists {f}"),
+            format!("drop table if exists {t}"),
+        ];
+        let (admin, agent, drops) = (admin.as_ref(), &session, &drops);
+        let body = async {
+            run(
+                &session,
+                &format!(
+                    "drop table if exists {t}; \
+                     create table {t} (id int primary key, v varchar(80), n int); \
+                     drop function if exists {f}"
+                ),
+            )
+            .await;
+            raw(
+                &session,
+                &format!("create function {f}(x int) returns int deterministic return x + 1"),
+            )
+            .await;
+            if let Some(admin) = &admin {
+                run(
+                    admin,
+                    &format!(
+                        "create function if not exists {loadable} returns integer soname 'locking_service.so'"
+                    ),
+                )
+                .await;
+                assert_eq!(
+                    first(
+                        admin,
+                        &format!("select count(*) from mysql.func where name = '{loadable}'")
+                    )
+                    .await,
+                    "1",
+                    "{server}"
+                );
+            }
+
+            // Listed built-ins pass, in reads and writes.
+            for sql in [
+                format!(
+                    "select lower('A'), count(*), now() is not null, coalesce(null, 1), \
+                     date_format(now(), '%Y') from {t}"
+                ),
+                r#"select json_extract('{"a": 1}', '$.a'), concat_ws(',', 'a', 'b'), md5('x')"#
+                    .to_string(),
+                format!(
+                    "select id, row_number() over (order by id) from {t} \
+                     where id > (select count(*) from {t})"
+                ),
+                format!("explain select group_concat(v separator ',') from {t}"),
+            ] {
+                if let Err(e) = session.run_read_only(&sql, &limits(5)).await {
+                    panic!("{server}: {sql}: {e}");
+                }
+            }
+            session
+                .run_unattended_write(
+                    &format!(
+                        "insert into {t} values (1, concat(lower('X'), uuid()), length('ab')) \
+                         on duplicate key update n = values(n)"
+                    ),
+                    &write_limits(),
+                )
+                .await
+                .unwrap_or_else(|e| panic!("{server}: {e}"));
+
+            // A stored function, a loadable function and a refused name, as reads.
+            for (sql, name) in [
+                (format!("select {f}(1)"), f.clone()),
+                (format!("select spelaion.{f}(1)"), format!("spelaion.{f}")),
+                (format!("select `{f}`(1)"), format!("`{f}`")),
+                (
+                    format!("with x as (select {f}(id) as v from {t}) select * from x"),
+                    f.clone(),
+                ),
+                (
+                    format!("select {loadable}('ns', 'lock', 0)"),
+                    loadable.into(),
+                ),
+                ("select sleep(5)".into(), "sleep".into()),
+            ] {
+                not_listed(session.run_read_only(&sql, &limits(5)).await, &sql, &name);
+            }
+            rejected(
+                session
+                    .run_read_only("select load_file('/etc/passwd')", &limits(5))
+                    .await,
+                "load_file",
+            );
+            // And as writes.
+            for (sql, name) in [
+                (
+                    format!("insert into {t} values (2, 'x', {f}(1))"),
+                    f.clone(),
+                ),
+                (
+                    format!("update {t} set n = {f}(id) where id = 1"),
+                    f.clone(),
+                ),
+                (
+                    format!("update {t} set n = {loadable}('ns', 'lock', 0) where id = 1"),
+                    loadable.into(),
+                ),
+            ] {
+                write_not_listed(
+                    session.run_unattended_write(&sql, &write_limits()).await,
+                    &sql,
+                    &name,
+                );
+            }
+            assert!(matches!(
+                session
+                    .run_unattended_write(
+                        &format!("insert into {t} select 3, load_file('/etc/passwd'), 0"),
+                        &write_limits()
+                    )
+                    .await,
+                Err(WriteError::Rejected(_))
+            ));
+            // Nothing refused was sent: the table holds the one listed write.
+            assert_eq!(
+                first(&session, &format!("select count(*) from {t}")).await,
+                "1",
+                "{server}"
+            );
+            assert_eq!(
+                first(&session, &format!("select n from {t} where id = 1")).await,
+                "2",
+                "{server}"
+            );
+
+            // With the connection's entry, the stored function runs; a refused name stays
+            // refused, whatever the entries say.
+            let result = listed
+                .run_read_only(&format!("select {f}(1)"), &limits(1))
+                .await
+                .unwrap_or_else(|e| panic!("{server}: {e}"));
+            assert_eq!(result.rows, [[Value::Int(2)]], "{server}");
+            listed
+                .run_unattended_write(
+                    &format!("update {t} set n = {f}(n) where id = 1"),
+                    &write_limits(),
+                )
+                .await
+                .unwrap_or_else(|e| panic!("{server}: {e}"));
+            assert_eq!(
+                first(&session, &format!("select n from {t} where id = 1")).await,
+                "3",
+                "{server}"
+            );
+            for sql in [
+                "select load_file('/etc/passwd')",
+                "select get_lock('agent_fn', 0)",
+            ] {
+                rejected(listed.run_read_only(sql, &limits(1)).await, sql);
+            }
+            // Executable comments stay refused on the raw text (SDB-116), entries or not.
+            rejected(
+                listed
+                    .run_read_only(&format!("select 1 /*!50000 , {f}(1) */"), &limits(1))
+                    .await,
+                "executable comment",
+            );
+        };
+        cleaning_up(body, move |panicked| async move {
+            if let Some(admin) = admin {
+                run_cleanup(
+                    server,
+                    admin,
+                    &[format!("drop function if exists {loadable}")],
+                    panicked,
+                )
+                .await;
+            }
+            run_cleanup(server, agent, drops, panicked).await;
         })
         .await;
     }
