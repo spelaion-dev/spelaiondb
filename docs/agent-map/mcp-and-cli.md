@@ -26,7 +26,8 @@
   `approval_unavailable` and `approval_timed_out` (`AgentFailure::from_approval`, never
   `retry`); the refusal's sentence is `ApprovalOutcome::refusal` (a denial's note is in it). The
   audit entry records `approval` (`AuditApproval`: `ApprovalOutcome::audit`, or `withdrawn`),
-  `approval_asked_ms` and `approval_answered_ms` (when the wait ended). Its tests,
+  `approval_asked_ms` and `approval_answered_ms` (when the wait ended); the request carries the
+  connection's `engine`, which the app reads the statement's summary with. Its tests,
   `src/tests/approval.rs`, use a real `Approvals` app and a fake one (`fake_app`) that answers
   another statement's fingerprint or closes; any change there keeps the tests that try to get
   around it: a refused statement, another fingerprint, the app closing, read-only mode, hiding

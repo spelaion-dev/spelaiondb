@@ -240,7 +240,8 @@ Each role is defined for both themes:
   editor's edge) and `--z-panel-overlay` (the history over the editor in a narrow window),
   `--z-grid-overlay` (the cell editor and the grid's notices), `--z-dropdown`, `--z-submenu` (a
   menu opened from another menu) and `--z-grid-find` (the grid's find and jump boxes),
-  `--z-wizard` (the connection form, under the questions it opens), `--z-dialog`, `--z-popover`
+  `--z-wizard` (the connection form, under the questions it opens), `--z-dialog`,
+  `--z-approval` (an agent's write waiting for approval, ADR-071), `--z-popover`
   (a menu opened from a dialog shows above it), `--z-toast` and `--z-drag` (what is dragged
   under the pointer).
 
@@ -607,7 +608,10 @@ to an action that is also in a context menu, never its only way in.
   report" (the core's scrubbed report) and "Open a GitHub issue" (the empty bug report form in
   the browser, only on a click). The rest of the app keeps working.
 - **A system notification** only tells that a long run finished while the app was in the
-  background (opt-in, ADR-035), never with SQL, data or error text. Native dialogs only choose
+  background (opt-in, ADR-035), or that an agent's write waits for the person's approval
+  (ADR-071: on by default, switched in the MCP page's Security, sent only when the window is not
+  in front, with a request for attention in the taskbar or dock), never with SQL, data or error
+  text. Native dialogs only choose
   files and folders, always through `dialogs.ts`: on Linux it opens GTK's chooser over the
   window, starting in the file's folder or the workspace, with the saved name's extension
   following the chosen type (`src-tauri/src/file_dialog.rs`). The one other native dialog is the
@@ -643,6 +647,21 @@ A confirmation reads:
   applies it uses `usePreviewThenApply`, and one that runs a job uses `useJobPhase`
   (`useDialogState.ts`), started with the job's `startJob()`; a value it loads is a `Loaded<T>` (`dialogState.ts`), never flags
   beside each other (ADR-060).
+- **The approval of an agent's write** (ADR-071, `ApprovalDialog.tsx`) is the one dialog that
+  opens on its own: in the main window only, one request at a time, oldest first, above every
+  other dialog (`--z-approval`). Title "Approve this write by an agent?", one sentence naming the
+  client "that calls itself" so; then the connection with its type's badge, the folder, the
+  kind and target as the core read them, the client and the time left (`m:ss`, tabular), the
+  whole statement in `.approval-statement` (monospace, scrolling, never cut, left to right, every
+  control, bidirectional or invisible character as a `U+202E` escape on `--warning-soft`, with a
+  line counting them) and the optional note. Buttons: "Deny and make every agent read-only" at
+  the left, then Deny and Approve; none is primary. The focus starts on Deny, and Approve has no
+  key of its own and is never the default: an Enter or Space meant for another window denies,
+  never approves. Escape and the close button put the request aside, still waiting in the
+  Activity tab's "N writes waiting for your approval" panel, with the same Deny and Approve.
+  When the agent stops waiting it says so ("The agent stopped waiting", "Nothing ran."), with
+  Close. Names from the request (connection, client, target) are drawn on one line with the
+  same escapes.
 - Dialogs opened over a form (trust, password, fingerprint) take Escape first; only the topmost
   closes, and focus returns to what opened it (`modalFocus.ts`). Never decide a safeguard in
   React: dialogs show what the core decided (`check_script`, ADR-008, ADR-029).

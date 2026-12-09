@@ -250,6 +250,21 @@
   (now the task panel's header action), `.tasks-result` and `.tasks-run[data-origin]`.
   `contrast.test.mjs` checks the segmented control's pairs and that no full-page rule draws
   `--accent` text on `--accent-soft` (SDB-594).
+- An agent's write waiting for the person's approval (ADR-071, SDB-482): `src-tauri/src/approvals.rs`
+  is a thin adapter over the core's `Approvals`, kept in `AppState` and served on the instance
+  port (`launch::serve` calls `serve_with_approvals`). `forward` sends `ApprovalsChanged` to the
+  main window; `pending_approvals`, `approval_state` and `answer_approval` (whose
+  `denyAndMakeReadOnly` turns read-only mode on first) only list and pass the click on;
+  `announce_approval` sends the notification, the request for attention and the raise the
+  user's settings ask for (nothing under `SPELAION_E2E_OFFSCREEN`). The page (`approvals.ts`'s
+  `usePendingApprovals`, `components/ApprovalDialog.tsx`, the Activity tab's pending panel)
+  keeps no request in the store and reads every state as its generated type. What is drawn of
+  the statement is `approvalText.ts` (`statementPieces`: escapes for control, bidirectional and
+  invisible characters, nothing cut), tested by `scripts/approval-text.test.mjs`, which also
+  checks that Approve is never primary, focused or keyed and that the focus starts on Deny.
+  Any change there keeps those tests and the smoke step "an agent's write waits for the
+  person's approval" (Enter and Space deny, Approve runs, Deny returns the note, the Activity's
+  Approve and Deny, Deny and make every agent read-only, the agent that stopped waiting).
 - Split view (SDB-30): the editor area's layout is `useApp`'s `layout`, a `SplitLayout` union
   (`src/splitView.ts`: one tab, or two in panes `first` / `second`, side by side or one above the
   other, with the first pane's share), changed only through its transitions (`split`, `show`,

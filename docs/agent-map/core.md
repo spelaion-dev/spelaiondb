@@ -626,6 +626,12 @@
   `ApprovalState`. The answer never carries SQL, and anything that is not a well-formed answer
   for this request and statement is never a yes. Changes need tests that forge an answer, a
   token or a version, and the handover test while a request waits.
+  `approval/summary.rs` (`summarize`) is what the dialog says beside the statement: its kind
+  and target as the parser reads it with the request's `engine`, computed by the app's own core
+  when a request is admitted (`PendingApproval::summary`), never from the statement's comments.
+  The user's approval settings are `spelaion_store::McpApprovalSettings` (`mcp.approval`,
+  `mcp.approval_wait`, and the app's `mcp.approval_notify` and `mcp.approval_raise`), saved
+  together by `QueryHistory::set_mcp_approval_settings`.
   `startup.rs` is what the desktop app says when it cannot start (SDB-283): no personal folder,
   a local store it cannot open (a newer version's is never started over: it says to update) or
   no window; the app shows it in a native dialog (`apps/desktop/src-tauri/src/startup.rs`, never
