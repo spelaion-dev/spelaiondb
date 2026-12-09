@@ -2573,6 +2573,8 @@ export function Results({
     </button>
   );
   // Nothing to show yet: the button only brings the editor back if it was hidden.
+  // A table data tab always loads its first page: until its query starts, it is connecting.
+  if (!run && objectLayout && !connectFailed) return <div className="result-loading" role="status"><span className="result-run-spinner" aria-hidden="true" /><span>{t("results.connecting")}</span></div>;
   if (!run) return <div className="empty">{t("results.empty", { shortcut: commandShortcut("editor.run") })}{maximize?.maximized && maximizeButton}</div>;
   const active = run.results.find((r) => r.id === run.activeResult) ?? null;
   const canRefresh = !!active && (!!table || !!active.refreshable);
@@ -2714,7 +2716,13 @@ export function Results({
         )}
         {maximizeButton}
       </div>}
-      {running && (objectLayout ? (
+      {running && (objectLayout && !active ? (
+        // The first page of a table data tab: nothing to keep still yet, so the state sits in the
+        // middle of the panel.
+        <div className="result-loading">
+          <ResultRunProgress key={run.startedAt} startedAt={run.startedAt} status={runStatus} cancelRequested={cancelRequested} onCancel={onCancelRun} centered />
+        </div>
+      ) : objectLayout ? (
         // A table data tab's page loads and refreshes lay the progress over the top of the grid,
         // so the grid does not move for a load of a frame or two (SDB-613).
         <div className="result-run-overlay">
@@ -2845,7 +2853,9 @@ function TableEditability({ label, text, readOnly }: { label: string; text: stri
   );
 }
 
-function ResultRunProgress({ startedAt, status, cancelRequested, onCancel }: {
+function ResultRunProgress({ startedAt, status, cancelRequested, onCancel, centered }: {
+  /** Laid out as a block in the middle of the panel instead of a row. */
+  centered?: boolean;
   startedAt: number;
   status: string;
   cancelRequested: boolean;
@@ -2862,7 +2872,7 @@ function ResultRunProgress({ startedAt, status, cancelRequested, onCancel }: {
     return () => window.clearInterval(tick);
   }, []);
   return (
-    <div className="result-run-progress">
+    <div className={centered ? "result-run-progress result-run-centered" : "result-run-progress"}>
       <span className="result-run-spinner" aria-hidden="true" />
       <span aria-hidden="true">{status}</span>
       <span className="result-run-elapsed muted" role="timer">{t("results.elapsed", { seconds: seconds.format((now - startedAt) / 1000) })}</span>

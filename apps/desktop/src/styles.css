@@ -1921,7 +1921,11 @@ select {
   align-items: center;
   gap: var(--space-2xs);
   padding: var(--space-sm) var(--space-xs);
+  /* A scrollbar never shifts the buttons: its room is kept, and it never scrolls sideways. */
+  overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
   background: var(--panel);
   border-right: 1px solid var(--line);
 }
@@ -2349,6 +2353,29 @@ select {
   inset: 0 0 auto;
   background: var(--panel);
 }
+/* The first page of a table data tab, and its connecting state: in the middle of the panel. */
+.result-loading {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-md);
+  min-height: 0;
+  color: var(--muted);
+  font-size: var(--text-md);
+}
+.result-loading ~ .result-body { display: none; }
+.result-loading .result-run-spinner { width: var(--control-sm); height: var(--control-sm); border-width: 3px; }
+.result-run-centered {
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+  border-bottom: 0;
+  font-size: var(--text-md);
+}
+.result-run-centered .result-run-spinner { width: var(--control-sm); height: var(--control-sm); border-width: 3px; }
+.result-run-centered button { margin-inline-start: 0; }
 .result-run-elapsed {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
