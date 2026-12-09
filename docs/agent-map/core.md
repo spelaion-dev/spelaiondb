@@ -737,6 +737,23 @@
   script's probes; agents' MySQL tests that wait with `sleep` or call their own stored function
   list it in `[mcp] functions`. Executable comments are still refused on the raw text before
   any of this (`reject_mysql_executable_comments`).
+  SQL Server has its list: `agent_functions/sqlserver.txt`, written by hand from the T-SQL
+  reference (SQL Server lists its built-ins in no catalog; `sys.system_objects` holds only the
+  `sys` schema's functions) and reviewed by name, plus `SQLSERVER_SYNTAX` (`current_timestamp`,
+  `coalesce`, `rollup`, `contains`, table hints such as `index`). Its `NameRules::Sqlserver`: a
+  one-part name in lower case unless bracketed or quoted, which is never a built-in (`[len](…)`
+  is no function there); every part of a name with a schema as written, never a built-in (a
+  user's scalar function always carries its schema), no system schema (`sys.len` is no
+  function). The methods of `xml`, `hierarchyid`, `geography` and `geometry`
+  (`SQLSERVER_*_METHODS`, case sensitive as the server is) pass as the last part of a name of
+  two or more parts (`x.value(…)`, `FROM t.x.nodes(…)`); `::`, which sqlparser holds as a
+  `CastKind::DoubleColon`, passes only on those built-in types. A call chained after a value
+  (`Expr::CompoundFieldAccess`, `dbo.f(1).ToString()`) is checked when the walk meets the chain,
+  the first call with the name before it and the next ones as methods only, for every engine.
+  `tests/agents_engines.rs`'s `sqlserver_agent_function_list_exists_on_the_server` calls every
+  listed name (`select name()`, then `select * from name()`) and every method on a value of its
+  types, and fails on "not a recognized built-in function name", an unknown object or an
+  unknown method.
   `examples/replay_agent_functions.rs` replays the statements of `state.db` audit logs through
   the list and prints refusals by function, never a statement: run it before an engine's list
   is enforced (ADR-072, "What would change this"). Every other engine keeps today's check until
