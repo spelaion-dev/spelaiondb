@@ -125,9 +125,17 @@ pub async fn forget_recent_folder(path: String, state: State<'_, AppState>) -> C
         .map_err(|e| e.to_string())
 }
 
-/// Hands each later launch's request to the page, and brings the window forward.
-pub fn serve(server: spelaion_core::instance::InstanceServer, app: tauri::AppHandle) {
-    server.serve(move |args, cwd| deliver(&app, &parse(&args, &cwd)));
+/// Hands each later launch's request to the page, and brings the window forward. Agents'
+/// writes that ask for the person's approval wait in `approvals` (ADR-071).
+pub fn serve(
+    server: spelaion_core::instance::InstanceServer,
+    approvals: spelaion_core::approval::Approvals,
+    app: tauri::AppHandle,
+) {
+    server.serve_with_approvals(
+        move |args, cwd| deliver(&app, &parse(&args, &cwd)),
+        approvals,
+    );
 }
 
 /// Sends a request to the page (and shows the window), unless there is nothing in it.

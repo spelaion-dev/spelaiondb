@@ -2,6 +2,7 @@
 //! database or security logic here: only translation between UI commands and the core.
 
 mod app_lifecycle;
+mod approvals;
 mod backup;
 mod clipboard_text;
 mod connection_import;
@@ -114,6 +115,9 @@ struct AppState {
     dashboards: dashboard::Dashboards,
     /// The open windows and what each shows (SDB-30, ADR-083): views over this one state.
     windows: windows::Windows,
+    /// Agents' writes waiting for the person's approval (ADR-071), in memory only: the core's
+    /// board, served on this personal folder's instance port.
+    approvals: spelaion_core::approval::Approvals,
 }
 
 struct DesktopSession {
@@ -7150,6 +7154,12 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             mcp::audit_sessions,
             mcp::export_audit,
             mcp::clear_audit,
+            approvals::pending_approvals,
+            approvals::approval_state,
+            approvals::answer_approval,
+            approvals::announce_approval,
+            approvals::mcp_approval_settings,
+            approvals::set_mcp_approval_settings,
             import::import_preview,
             import::import_plan,
             import::run_import,
@@ -7525,6 +7535,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             plugins::PluginsChanged,
             preferences_sync::PreferencesChanged,
             launch::LaunchRequested,
+            approvals::ApprovalsChanged,
             update_state::UpdateChanged,
             windows::WindowCloseRequested,
             windows::ResultsWindowClosed
@@ -7803,6 +7814,7 @@ pub fn run() {
     let interface_size = tauri::async_runtime::block_on(history.interface_size())
         .unwrap_or(spelaion_core::DEFAULT_INTERFACE_SIZE);
     let tile_cache = Arc::new(tiles::cache(&user_dir));
+    let approvals = spelaion_core::approval::Approvals::new();
     let state = AppState {
         log: log.clone(),
         user_dir,
@@ -7828,6 +7840,7 @@ pub fn run() {
         comparisons: std::sync::Mutex::new(HashMap::new()),
         dashboards: dashboard::Dashboards::default(),
         windows: windows::Windows::new(),
+        approvals: approvals.clone(),
     };
 
     let typed = builder.invoke_handler();
@@ -7855,8 +7868,10 @@ pub fn run() {
             // when they cannot, there is no page to tell it in. An error returned from `setup`
             // would only be Tauri's panic.
             // Later launches of this personal folder's app hand their arguments to this one.
+            // Agents' writes that wait for the person arrive on the same port (ADR-071).
+            approvals::forward(&approvals, app.handle().clone());
             if let Some(server) = instance {
-                launch::serve(server, app.handle().clone());
+                launch::serve(server, approvals.clone(), app.handle().clone());
             }
             if let Err(e) = open_main_window(app, interface_size) {
                 startup::ask(&StartupFailure::window(&e), &setup_log);

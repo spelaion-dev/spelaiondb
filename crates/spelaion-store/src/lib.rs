@@ -385,6 +385,30 @@ const MIGRATIONS: &[&str] = &["create table audit (
 pub const DEFAULT_APPROVAL_WAIT: u32 = 120;
 pub const APPROVAL_WAIT_RANGE: std::ops::RangeInclusive<u32> = 10..=600;
 
+/// How the user asks to approve agents' writes (ADR-071, points 2, 6 and 10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct McpApprovalSettings {
+    /// `mcp.approval`: every agent's write waits for the user's approval. Off by default.
+    pub ask: bool,
+    /// `mcp.approval_wait`: how long the server waits, in seconds ([`APPROVAL_WAIT_RANGE`]).
+    pub wait_seconds: u32,
+    /// A system notification when a request arrives. On by default.
+    pub notify: bool,
+    /// Bring the window to the front when a request arrives. Off by default.
+    pub raise_window: bool,
+}
+
+impl Default for McpApprovalSettings {
+    fn default() -> Self {
+        Self {
+            ask: false,
+            wait_seconds: DEFAULT_APPROVAL_WAIT,
+            notify: true,
+            raise_window: false,
+        }
+    }
+}
+
 /// The longest name of an editor variable (SDB-383), in bytes.
 pub const MAX_VARIABLE_NAME: usize = 64;
 /// The longest value of an editor variable, in bytes.
@@ -2384,6 +2408,33 @@ impl Store {
         self.set_personal_setting("mcp.approval_wait", &seconds.to_string())
     }
 
+    /// How the user asks to approve agents' writes (ADR-071): the mode and the wait, which
+    /// `spelaiondb mcp` reads, and how the app tells a request arrived, which only the app
+    /// reads. A damaged mode reads as asking; the app's two never change what is approved.
+    pub fn mcp_approval_settings(&self) -> Result<McpApprovalSettings, StoreError> {
+        let defaults = McpApprovalSettings::default();
+        Ok(McpApprovalSettings {
+            ask: self.mcp_approval()?,
+            wait_seconds: self.mcp_approval_wait()?,
+            notify: self.get_flag("mcp.approval_notify", defaults.notify)?,
+            raise_window: self.get_flag("mcp.approval_raise", defaults.raise_window)?,
+        })
+    }
+
+    /// Saves all four together, or none: a wait out of range is refused.
+    pub fn set_mcp_approval_settings(
+        &self,
+        settings: &McpApprovalSettings,
+    ) -> Result<(), StoreError> {
+        let transaction = self.conn.unchecked_transaction()?;
+        self.set_mcp_approval(settings.ask)?;
+        self.set_mcp_approval_wait(settings.wait_seconds)?;
+        self.set_flag("mcp.approval_notify", settings.notify)?;
+        self.set_flag("mcp.approval_raise", settings.raise_window)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// A local restriction on one connection. Every read error is handled as read-only by
     /// the caller, and an absent row is the default for newly migrated stores.
     pub fn mcp_connection_read_only(
@@ -4251,6 +4302,43 @@ mod tests {
             assert!(store.set_mcp_approval_wait(seconds).is_err(), "{seconds}");
         }
         assert_eq!(store.mcp_approval_wait().unwrap(), 10);
+    }
+
+    /// ADR-071, point 10: the app's notification is on and bringing the window forward off until
+    /// changed; the four are saved together, or none when the wait is out of bounds.
+    #[test]
+    fn mcp_approval_settings_save_together_with_the_apps_preferences() {
+        let path = temp("mcp-approval-settings");
+        let store = Store::open(&path).unwrap();
+        assert_eq!(
+            store.mcp_approval_settings().unwrap(),
+            McpApprovalSettings {
+                ask: false,
+                wait_seconds: 120,
+                notify: true,
+                raise_window: false,
+            }
+        );
+        let chosen = McpApprovalSettings {
+            ask: true,
+            wait_seconds: 45,
+            notify: false,
+            raise_window: true,
+        };
+        store.set_mcp_approval_settings(&chosen).unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.mcp_approval_settings().unwrap(), chosen);
+        assert!(store.mcp_approval().unwrap());
+        assert_eq!(store.mcp_approval_wait().unwrap(), 45);
+        let refused = McpApprovalSettings {
+            ask: false,
+            wait_seconds: 5,
+            notify: true,
+            raise_window: false,
+        };
+        assert!(store.set_mcp_approval_settings(&refused).is_err());
+        assert_eq!(store.mcp_approval_settings().unwrap(), chosen);
     }
 
     #[test]

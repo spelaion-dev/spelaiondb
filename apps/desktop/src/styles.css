@@ -181,6 +181,9 @@
      on top of it. */
   --z-wizard: calc(var(--z-dialog) - 1);
   --z-dialog: 10;
+  /* An agent's write waiting for the person's approval (ADR-071) opens above any other
+     dialog, under the popovers. */
+  --z-approval: calc(var(--z-dialog) + 1);
   --z-popover: 20;
   --z-toast: 30;
   /* What is dragged under the pointer, above everything. */
@@ -7128,3 +7131,43 @@ textarea.tasks-sql { width: 100%; max-height: none; resize: vertical; background
 .tasks-path-field input { flex: 1; min-width: 0; font-family: var(--font-code); }
 .tasks-confirm, .tasks-edit { width: 560px; max-width: calc(100vw - var(--space-3xl)); }
 .modal.save-task-dialog { width: min(560px, 92vw); }
+
+/* An agent's write waiting for the person's approval (ADR-071, ApprovalDialog.tsx). */
+.modal-backdrop.approval-backdrop { z-index: var(--z-approval); }
+.modal.approval-dialog { width: min(760px, 94vw); }
+.modal.approval-ended { width: min(400px, 92vw); }
+.approval-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-xs) var(--space-lg); margin: 0 0 var(--space-lg); }
+.approval-facts dt { color: var(--muted); font-size: var(--text-sm); }
+.approval-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.approval-time { font-variant-numeric: tabular-nums; }
+.approval-connection { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-md); min-width: 0; }
+.approval-statement {
+  margin: 0;
+  padding: var(--space-md) var(--space-lg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  font-family: var(--font-code);
+  font-size: var(--text-md);
+  line-height: var(--leading-md);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  max-height: 280px;
+  /* Drawn left to right, as typed: a bidirectional control in it is an escape, never applied. */
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+.approval-escape { padding: 0 var(--space-2xs); border-radius: var(--radius-sm); background: var(--warning-soft); color: var(--warning-fg); font-size: var(--text-xs); }
+.approval-hidden { margin: var(--space-md) 0 0; color: var(--warning-fg); }
+.approval-note { display: flex; flex-direction: column; gap: var(--space-xs); margin-top: var(--space-lg); font-size: var(--text-sm); }
+.approval-later { margin: var(--space-md) 0 0; font-size: var(--text-sm); }
+.mcp-pending-list > li { display: flex; gap: var(--space-lg); align-items: flex-start; padding: var(--space-md) var(--space-lg); }
+.mcp-pending-text { display: flex; flex-direction: column; gap: var(--space-xs); flex: 1; min-width: 0; }
+.mcp-pending-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-lg); min-width: 0; }
+.mcp-pending-statement { max-height: 120px; font-size: var(--text-sm); line-height: var(--leading-sm); }
+.mcp-pending-actions { display: flex; gap: var(--space-xs); flex: none; }
+.mcp-approval-settings .mcp-switch + .mcp-switch { margin-top: var(--space-md); }
+.mcp-approval-wait { display: flex; align-items: center; gap: var(--space-md); margin-top: var(--space-md); }
+.mcp-approval-wait input { width: 88px; font-variant-numeric: tabular-nums; }
+.mcp-approval { font-size: var(--text-sm); margin-top: var(--space-2xs); }

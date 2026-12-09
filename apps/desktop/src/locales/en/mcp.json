@@ -118,7 +118,24 @@
     "database": "Database",
     "noDatabaseHint": "The engine has no database to tell apart from the connection, or the call was recorded before 0.18",
     "openInEditor": "Open in editor",
-    "action": { "read": "Read", "write": "Write", "catalog": "Catalog", "unknown": "Other" }
+    "action": {
+      "read": "Read",
+      "write": "Write",
+      "catalog": "Catalog",
+      "unknown": "Other"
+    },
+    "approval": {
+      "approved": "Approved by you",
+      "denied": "Denied by you",
+      "noApp": "Not asked: SpelaionDB was not open",
+      "refused": "Not asked: the app could not ask",
+      "tooManyWaiting": "Not asked: too many writes waiting",
+      "lost": "Not answered: SpelaionDB closed",
+      "unreadableAnswer": "Not answered: the answer was not for this statement",
+      "noAnswer": "Not answered in time",
+      "withdrawn": "Withdrawn by the agent",
+      "unknown": "Approval: unknown outcome"
+    }
   },
   "security": {
     "output": {
@@ -147,7 +164,6 @@
       "readOnly": "Read only",
       "readWrite": "Read and write",
       "writeAfterApproval": "Write after approval",
-      "approvalUnavailable": "Approval is not available in this version: writes are refused.",
       "notExposed": "Nothing: not exposed to agents",
       "untrusted": "Nothing: the project is not trusted",
       "noAgents": "Nothing: agents are not offered on this engine yet",
@@ -170,6 +186,53 @@
       "confirmAgentWrites": "approves agents' writes",
       "closeIdle": "closes after {{minutes}} min idle",
       "none": "no safeguards"
+    },
+    "approval": {
+      "title": "Approval of agents' writes",
+      "ask": "Ask me to approve every agent's write",
+      "askHint": "Turned on, a connection that lets agents write waits for you to approve each write in this app. A connection or its type can also ask on its own; this switch only adds to them. Reads are never asked about.",
+      "wait": "Wait for an answer",
+      "seconds": "seconds",
+      "waitHint": "How long an agent's write waits for your answer, from 10 to 600 seconds. Then it is withdrawn and nothing runs.",
+      "waitRange": "Type a whole number of seconds from 10 to 600.",
+      "notify": "Show a notification when a write waits",
+      "raise": "Bring the window to the front when a write waits",
+      "prefsHint": "These two only change how the app tells you: none of them changes what is approved."
     }
+  },
+  "approval": {
+    "title": "Approve this write by an agent?",
+    "description": "An AI client that calls itself {{client}} asks to run this statement. Nothing runs until you approve it.",
+    "connection": "Connection",
+    "folder": "Folder",
+    "noFolder": "None: personal connections only",
+    "statementKind": "Statement",
+    "unread": "The statement could not be read: check the text below",
+    "client": "AI client",
+    "clientSays": "(as the client calls itself)",
+    "timeLeft": "Time left",
+    "statement": "Statement to run",
+    "escapeHint": "A hidden character, shown as {{code}}",
+    "hidden_one": "The statement has {{count}} hidden character, shown as its code (U+…).",
+    "hidden_other": "The statement has {{count}} hidden characters, shown as their codes (U+…).",
+    "note": "Note for the agent if you deny it (optional)",
+    "later": "Closing this dialog puts the request aside: it keeps waiting in the MCP server page's Activity until its time runs out.",
+    "deny": "Deny",
+    "approve": "Approve",
+    "denyAndReadOnly": "Deny and make every agent read-only",
+    "couldNotAnswer": "Could not answer: {{error}}",
+    "stoppedTitle": "The agent stopped waiting",
+    "stoppedExpired": "Nobody answered in time, so the write on {{connection}} was withdrawn. Nothing ran.",
+    "stoppedWithdrawn": "The agent stopped waiting for the write on {{connection}}. Nothing ran.",
+    "halfDoneTitle": "Write denied",
+    "readOnlyFailed": "The write was denied, but every agent could not be made read-only: {{error}}",
+    "close": "Close",
+    "notificationTitle": "An agent asks to write",
+    "notificationBody": "{{client}} asks to change {{connection}}. Open SpelaionDB to approve or deny it.",
+    "pendingTitle_one": "{{count}} write waiting for your approval",
+    "pendingTitle_other": "{{count}} writes waiting for your approval",
+    "from": "from {{client}}",
+    "left": "{{time}} left",
+    "noLongerWaits": "The write on {{connection}} no longer waits for an answer: nothing ran."
   }
 }
