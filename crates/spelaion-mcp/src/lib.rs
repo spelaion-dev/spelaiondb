@@ -75,7 +75,7 @@ use spelaion_core::{
     permit_write, statement_database::statement_database, type_asks_approval,
 };
 use spelaion_ssh::{KnownHosts, NonInteractive};
-use spelaion_store::{AuditApproval, AuditEntry, Decision, Store};
+use spelaion_store::{AuditApproval, AuditEntry, Decision, Store, StoreError};
 
 /// Default rows if the connection does not set `mcp.max_rows`.
 pub const DEFAULT_MAX_ROWS: usize = 200;
@@ -907,6 +907,19 @@ impl SpelaionMcp {
         key.folder().map(|folder| folder.display().to_string())
     }
 
+    fn write_audit<T>(
+        &self,
+        append: impl FnOnce(&Store) -> Result<T, StoreError>,
+    ) -> Result<T, String> {
+        let guard = self
+            .state
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let store = guard.as_ref().ok_or("audit store unavailable")?;
+        append(store).map_err(|error| error.to_string())
+    }
+
     fn audit(
         &self,
         call: &Call,
@@ -1206,7 +1219,15 @@ impl SpelaionMcp {
         let limits = WriteLimits {
             timeout: self.state.options.timeout,
         };
-        let (result, lost, database) = {
+        let mut audit = AuditEntry::now(&client.client, connection, sql, Decision::Unknown);
+        audit.session = Some(self.state.audit_session.clone());
+        audit.tool = Some(client.tool.to_string());
+        audit.folder = ConnectionKey::of(&snapshot.config, &entry.id)
+            .folder()
+            .map(|p| p.display().to_string());
+        audit.detail = Some("Write intent recorded. The final outcome is unknown. Check the database before retrying.".into());
+        Asked::fill(asked, &mut audit);
+        let (intent, result, lost) = {
             let open = open.lock().await;
             // The user's settings may have changed while opening or waiting for this session.
             let permit =
@@ -1214,65 +1235,74 @@ impl SpelaionMcp {
                     Ok(permit) => permit,
                     Err(failure) => return refuse(failure),
                 };
+            // The intent names the database the session is in before the statement; the
+            // outcome names the one it ran in (SDB-32), read again below.
+            audit.database = statement_database(&open).await;
+            let intent = match self.write_audit(|store| store.begin_write(&audit)) {
+                Ok(intent) => intent,
+                Err(error) => {
+                    eprintln!("spelaiondb mcp: could not record write intent: {error}");
+                    return tool_error(
+                        AgentFailure::internal(),
+                        "The local audit log could not record this write. The statement was not dispatched.",
+                    );
+                }
+            };
             let result = open.session.run_write(&permit, &limits).await;
             // The database it ran in (SDB-32), read from the session without running SQL.
-            let database = statement_database(&open).await;
-            (result, lost(&open), database)
+            audit.database = statement_database(&open).await;
+            (intent, result, lost(&open))
         };
-        match result {
+        let response = match result {
             Ok(done) => {
-                self.audit(client, connection, sql, Decision::Executed, |e| {
-                    e.rows = done.rows_affected.map(|n| n as i64);
-                    e.duration_ms = Some(done.elapsed.as_millis() as i64);
-                    e.detail = Some("write".into());
-                    e.database = database.clone();
-                    Asked::fill(asked, e);
-                });
+                audit.decision = Decision::Executed;
+                audit.rows = done.rows_affected.map(|n| n as i64);
+                audit.duration_ms = Some(done.elapsed.as_millis() as i64);
+                audit.detail = Some("write".into());
                 text(match done.rows_affected {
                     Some(n) => format!("Done: {n} row(s) affected, committed."),
                     None => "Done, committed.".into(),
                 })
             }
             Err(error @ (WriteError::Rejected(_) | WriteError::FunctionNotListed(_))) => {
-                // As `refuse` records it, with the database it was refused in.
                 let failure = Failure::new(
                     AgentFailure::from_write(&error, false),
                     format!("Write {error}."),
                 );
-                self.audit(client, connection, sql, Decision::Rejected, |e| {
-                    e.code = Some(failure.failure.code());
-                    e.detail = Some(format!("write: {}", failure.message));
-                    e.database = database.clone();
-                    Asked::fill(asked, e);
-                });
+                audit.decision = Decision::Rejected;
+                audit.code = Some(failure.failure.code());
+                audit.detail = Some(format!("write: {}", failure.message));
                 Ok(failure.result())
             }
             Err(other) => {
                 let message = other.to_string();
                 let failure = AgentFailure::from_write(&other, lost.is_some());
-                self.audit(client, connection, sql, Decision::Failed, |e| {
-                    e.code = Some(failure.code());
-                    e.detail = Some(format!("write: {message}"));
-                    e.database = database.clone();
-                    Asked::fill(asked, e);
-                });
-                // Never retried: with the connection gone, the commit may or may not have
-                // reached the server, and the code says not to run it again.
+                audit.decision = Decision::Failed;
+                audit.code = Some(failure.code());
+                audit.detail = Some(format!("write: {message}"));
                 tool_error(
                     failure,
                     match lost {
-                        Some(reason) => format!(
+                        Some(ref reason) => format!(
                             "{message} (the connection was lost: {reason}. It is not known whether the write was committed: check before writing again. The next call opens a new session.)"
                         ),
-                        None => {
-                            format!(
-                                "{message} (nothing was changed: the transaction was rolled back)"
-                            )
-                        }
+                        None => format!(
+                            "{message} (nothing was changed: the transaction was rolled back)"
+                        ),
                     },
                 )
             }
+        };
+        if let Err(error) = self.write_audit(|store| store.finish_write(intent, &audit)) {
+            eprintln!("spelaiondb mcp: could not record write outcome: {error}");
+            if audit.decision == Decision::Executed {
+                return tool_error(
+                    AgentFailure::internal(),
+                    "The write committed. Its final outcome could not be saved in the local audit log. Do not retry this write.",
+                );
+            }
         }
+        response
     }
 
     async fn read(

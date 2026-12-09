@@ -378,6 +378,21 @@ const MIGRATIONS: &[&str] = &["create table audit (
           or (new.approval is null and (new.approval_asked_ms is not null
             or new.approval_answered_ms is not null))
         begin select raise(abort, 'unknown audit approval'); end;",
+    // An intent and its outcome are immutable. Until the outcome is recorded the activity
+    // view shows the intent as a call with unknown outcome. Clearing the log can race with
+    // completion, so correlation keys must stay unique even when SQLite row IDs are reused.
+    "alter table audit add column write_id text;
+    drop trigger audit_decision_insert;
+    create trigger audit_decision_insert before insert on audit
+        when new.decision not in ('executed', 'rejected', 'failed', 'cleared')
+          and not (new.decision = 'write_intent' and new.write_id is not null)
+        begin select raise(abort, 'unknown audit decision'); end;
+    create unique index audit_write_outcome on audit(write_id)
+        where write_id is not null and decision <> 'write_intent';
+    create unique index audit_write_intent on audit(write_id) where decision = 'write_intent';
+    create view audit_activity as select a.* from audit a where a.decision <> 'write_intent'
+        or not exists (select 1 from audit outcome where outcome.write_id = a.write_id
+                       and outcome.decision <> 'write_intent');",
 ];
 
 /// How long `spelaiondb mcp` waits for a person's approval when the user did not say, in
@@ -493,8 +508,8 @@ pub enum Decision {
     Failed,
     /// The user cleared the log: this record says when and how many entries went.
     Cleared,
-    /// A record whose decision this build does not know (written by a newer one, or by hand):
-    /// read as unknown, never as one of the others (SDB-376). Never written.
+    /// A write with no recorded outcome, or a decision this build does not recognize.
+    /// Never written as a final decision (SDB-376).
     Unknown,
 }
 
@@ -1391,6 +1406,10 @@ impl Default for ScriptPreferences {
     }
 }
 
+/// Correlates a durable MCP write intent with its one final audit record.
+#[derive(Debug)]
+pub struct WriteIntent(String);
+
 pub struct Store {
     conn: Connection,
 }
@@ -1456,11 +1475,41 @@ impl Store {
     }
 
     pub fn record(&self, entry: &AuditEntry) -> Result<(), StoreError> {
+        self.record_outcome(entry, None)
+    }
+
+    /// Sync the intent to disk before dispatch. An interrupted write stays visible with
+    /// unknown outcome until a matching completion arrives or the user clears the log.
+    pub fn begin_write(&self, entry: &AuditEntry) -> Result<WriteIntent, StoreError> {
+        self.conn.pragma_update(None, "synchronous", "FULL")?;
+        let id = self
+            .conn
+            .query_row("select lower(hex(randomblob(16)))", [], |row| {
+                row.get::<_, String>(0)
+            })?;
+        self.insert_audit(entry, "write_intent", Some(&id))?;
+        Ok(WriteIntent(id))
+    }
+
+    pub fn finish_write(&self, intent: WriteIntent, entry: &AuditEntry) -> Result<(), StoreError> {
+        self.record_outcome(entry, Some(&intent.0))
+    }
+
+    fn record_outcome(&self, entry: &AuditEntry, write_id: Option<&str>) -> Result<(), StoreError> {
         let Some(decision) = entry.decision.as_str() else {
             return Err(StoreError::new(
                 "an audit record needs a known decision".into(),
             ));
         };
+        self.insert_audit(entry, decision, write_id)
+    }
+
+    fn insert_audit(
+        &self,
+        entry: &AuditEntry,
+        decision: &str,
+        write_id: Option<&str>,
+    ) -> Result<(), StoreError> {
         let code = match entry.code {
             None => None,
             Some(code) => Some(code.as_str().ok_or_else(|| {
@@ -1474,8 +1523,8 @@ impl Store {
             })?),
         };
         self.conn.execute(
-            "insert into audit (at_ms, client, connection, statement, decision, rows, duration_ms, detail, session, tool, code, folder, database, approval, approval_asked_ms, approval_answered_ms)
-             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+            "insert into audit (at_ms, client, connection, statement, decision, rows, duration_ms, detail, session, tool, code, folder, database, approval, approval_asked_ms, approval_answered_ms, write_id)
+             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params![
                 entry.at_ms,
                 entry.client,
@@ -1492,7 +1541,8 @@ impl Store {
                 entry.database.as_deref().filter(|database| !database.is_empty()),
                 approval,
                 entry.approval_asked_ms,
-                entry.approval_answered_ms
+                entry.approval_answered_ms,
+                write_id
             ],
         )?;
         Ok(())
@@ -1519,7 +1569,7 @@ impl Store {
         params.push(offset.min(i64::MAX as usize).to_string());
         let sql = format!(
             "select id, at_ms, client, connection, statement, decision, rows, duration_ms, detail, session, tool, code, folder, database, approval, approval_asked_ms, approval_answered_ms
-             from audit {clause} order by id desc limit cast(?{} as integer) offset cast(?{} as integer)",
+             from audit_activity {clause} order by id desc limit cast(?{} as integer) offset cast(?{} as integer)",
             params.len() - 1,
             params.len()
         );
@@ -1532,7 +1582,7 @@ impl Store {
     pub fn audit_count(&self, filter: &AuditFilter) -> Result<i64, StoreError> {
         let (clause, params) = audit_where(filter);
         Ok(self.conn.query_row(
-            &format!("select count(*) from audit {clause}"),
+            &format!("select count(*) from audit_activity {clause}"),
             rusqlite::params_from_iter(params.iter()),
             |r| r.get(0),
         )?)
@@ -1540,9 +1590,9 @@ impl Store {
 
     /// The tools seen in the log, for the page's filter.
     pub fn audit_tools(&self) -> Result<Vec<String>, StoreError> {
-        let mut stmt = self
-            .conn
-            .prepare("select distinct tool from audit where tool is not null order by tool")?;
+        let mut stmt = self.conn.prepare(
+            "select distinct tool from audit_activity where tool is not null order by tool",
+        )?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -1551,7 +1601,7 @@ impl Store {
     /// in it.
     pub fn audit_folders(&self) -> Result<Vec<String>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "select distinct folder from audit where folder is not null order by folder",
+            "select distinct folder from audit_activity where folder is not null order by folder",
         )?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -1563,7 +1613,7 @@ impl Store {
         let mut stmt = self.conn.prepare(
             "select session, min(client), min(at_ms), max(at_ms), count(*),
                     sum(decision = ?2), sum(decision = ?3)
-             from audit where session is not null
+             from audit_activity where session is not null
              group by session order by max(id) desc limit ?1",
         )?;
         let limit = limit.min(i64::MAX as usize) as i64;
@@ -1590,7 +1640,7 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let removed: i64 = tx.query_row("select count(*) from audit", [], |r| r.get(0))?;
+        let removed: i64 = tx.query_row("select count(*) from audit_activity", [], |r| r.get(0))?;
         tx.execute_batch(
             "drop trigger audit_no_delete;
              delete from audit;
@@ -4662,6 +4712,27 @@ mod tests {
             (2, 1, 0)
         );
         assert!(sessions[1].started_ms <= sessions[1].ended_ms);
+    }
+
+    #[test]
+    fn clearing_an_inflight_write_does_not_link_its_outcome_to_a_later_call() {
+        let path = temp("audit-clear-during-write");
+        let store = Store::open(&path).unwrap();
+        let mut app = Store::open(&path).unwrap();
+        let mut entry = AuditEntry::now("client", "notes", "first", Decision::Unknown);
+        let first = store.begin_write(&entry).unwrap();
+        assert_eq!(app.clear_audit("desktop").unwrap(), 1);
+        entry.statement = "second".into();
+        let _still_open = store.begin_write(&entry).unwrap();
+        entry.statement = "first".into();
+        entry.decision = Decision::Executed;
+        store.finish_write(first, &entry).unwrap();
+        let entries = app.recent(3).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].decision, Decision::Executed);
+        assert_eq!(entries[1].statement, "second");
+        assert_eq!(entries[1].decision, Decision::Unknown);
+        assert_eq!(entries[2].decision, Decision::Cleared);
     }
 
     #[test]

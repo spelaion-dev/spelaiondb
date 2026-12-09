@@ -609,6 +609,60 @@ async fn server_plans_return_the_core_tree_and_never_analyze() {
 }
 
 #[tokio::test]
+async fn a_write_requires_a_durable_audit_intent() {
+    let p = personal(false);
+    let db = rusqlite::Connection::open(spelaion_config::state_db(&p.user_dir)).unwrap();
+    db.execute_batch(
+        "create trigger fail_intent before insert on audit
+        when new.decision = 'write_intent' begin select raise(abort, 'test store failure'); end;",
+    )
+    .unwrap();
+    let response = write(&p.server, "~/notes", INSERT).await;
+    assert_eq!(code(&response), ("internal".into(), false));
+    assert!(body(&response).contains("not dispatched"));
+    assert_eq!(rows(&p.db), 1);
+    assert!(app_store(&p.user_dir).recent(2).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_final_append_keeps_the_intent_and_reports_the_commit() {
+    let p = personal(false);
+    let db = rusqlite::Connection::open(spelaion_config::state_db(&p.user_dir)).unwrap();
+    db.execute_batch(
+        "create trigger fail_outcome before insert on audit
+        when new.decision = 'executed' begin select raise(abort, 'test store failure'); end;",
+    )
+    .unwrap();
+    let response = write(&p.server, "~/notes", INSERT).await;
+    assert_eq!(code(&response), ("internal".into(), false));
+    assert!(body(&response).contains("write committed"));
+    assert!(body(&response).contains("Do not retry"));
+    assert_eq!(rows(&p.db), 2);
+
+    let reopened = app_store(&p.user_dir);
+    let activity = reopened.recent(10).unwrap();
+    assert_eq!(activity.len(), 1);
+    assert_eq!(activity[0].decision, Decision::Unknown);
+    assert_eq!(activity[0].statement, INSERT);
+    assert_eq!(activity[0].tool.as_deref(), Some("execute_write"));
+    assert!(
+        activity[0]
+            .detail
+            .as_ref()
+            .unwrap()
+            .contains("outcome is unknown")
+    );
+    db.execute_batch("drop trigger fail_outcome").unwrap();
+    let later = write(&p.server, "~/notes", INSERT).await;
+    assert!(!refused(&later), "{}", body(&later));
+    let activity = reopened.recent(10).unwrap();
+    assert_eq!(activity.len(), 2);
+    assert_eq!(activity[0].decision, Decision::Executed);
+    assert_eq!(activity[1].decision, Decision::Unknown);
+    assert_eq!(reopened.audit_sessions(1).unwrap()[0].calls, 2);
+}
+
+#[tokio::test]
 async fn the_switch_takes_writes_away_from_a_running_server() {
     let p = personal(false);
     // As before ADR-033: the connection lets agents write.
