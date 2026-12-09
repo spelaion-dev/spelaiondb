@@ -20,6 +20,9 @@
   `forget_task_run`); later the schema cache). A new migration is appended to `MIGRATIONS` and its test finds it by its text,
   never by "the last one". `spelaion-core::QueryHistory` owns its desktop actor and wraps
   session execution to record each executed statement before its completion is delivered.
+  An MCP write syncs an immutable intent to the audit log before dispatch. The final row
+  carries the same write ID. Read audit activity through `audit_activity` so each call appears
+  once and an interrupted write remains visible with an unknown outcome.
   Which personal settings move to another computer with the settings file (SDB-31) is
   `portable.rs`: exact keys and key families that are preferences of the app, and the keys that
   name this computer's folders and programs (`recent_folders`, `backup.folder`, the backup tool
