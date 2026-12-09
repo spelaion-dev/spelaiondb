@@ -19,6 +19,24 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   connections asks the same. A pasted connection is always personal.
 - **Password:** saved in the system keychain, asked every time, or read from an environment
   variable. It is never written to the connection file.
+- **AI agents:** in the Options tab, **Expose to AI agents** lets `spelaiondb mcp` see the
+  connection, and **Agents can** says what they may do there (ADR-019, ADR-071):
+  - **Only read** (`[mcp] writes = "deny"`, the default, so the key is left out): agents read,
+    and every write is refused.
+  - **Write after I approve** (`writes = "confirm"`): each write an agent sends waits until you
+    approve it in SpelaionDB; you see the statement as it will run, and deny it or let it run.
+    With the app closed nobody can be asked, so agents' writes on the connection are refused at
+    once. See [Approving writes](mcp.md#approving-writes).
+  - **Read and write** (`writes = "allow"`): agents write without asking anyone. On a
+    connection whose type confirms data changes, such as Production, the form warns that
+    agents will change its data unattended and points at **Write after I approve**.
+
+  In every case the barriers decide which statements agents may write (one at a time; never
+  `DROP`, `TRUNCATE` or a change to every row), and a read-only connection never lets them
+  write. A connection type can also ask for your approval (**Approve each write from AI
+  agents** in Settings → Connection types): its connections then ask before each agent's write
+  even when they say **Read and write**, and the form says so. The built-in Production type
+  does not ask unless you or your team turn it on.
 - **SSH:** choose a tunnel, or create and edit one with **New tunnel…** / **Edit tunnel…**:
   the hops in order (the last one reaches the database), each with its host, user and
   authentication (SSH agent, including Pageant, a private key file, a password or
