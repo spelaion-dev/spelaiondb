@@ -4,9 +4,9 @@
 //!   user trusted it.
 //! - The configuration and the trust store are read again at the start of every tool call, so
 //!   a change the user makes (hiding a connection, denying writes, removing trust, fewer rows)
-//!   takes effect at the next call of a server that is already running, never in the middle of
-//!   one. A configuration with problems exposes nothing until it is fixed. A cached session is
-//!   reused only while its connection is exposed and defined as when it was opened.
+//!   takes effect at the next call of a server that is already running. A configuration with
+//!   problems exposes nothing until it is fixed. A cached session or plan can only be reused
+//!   while its connection remains exposed, trusted and defined as when it was made.
 //! - A lost session (the server ended it, a connection error, its tunnel went down) is never
 //!   used again: the call that found out fails and is never retried, and the next call opens a
 //!   new session through the same path as the first one (ADR-028).
@@ -63,9 +63,8 @@ use rmcp::{
 };
 use serde::Deserialize;
 use spelaion_config::{
-    Config, ConfigError, ConnectionEntry, ConnectionFile, ConnectionId, ConnectionKey,
-    ConnectionTypes, ConnectionTypesFile, Engine, Resolver, Source, SystemBackend, TrustStore,
-    TunnelFile, TypesLayer, UserFile, WritePolicy,
+    Config, ConfigError, ConnectionDefinition, ConnectionEntry, ConnectionId, ConnectionKey,
+    ConnectionTypes, Engine, Resolver, Source, SystemBackend, TrustStore, WritePolicy,
 };
 use spelaion_core::approval::{ApprovalOutcome, ApprovalRequest, WriteApproval, ask_approval};
 use spelaion_core::{
@@ -95,7 +94,7 @@ pub struct ServerOptions {
 
 struct State {
     /// What the latest call saw: read again at the start of every call (`SpelaionMcp::begin`).
-    current: Mutex<Access>,
+    current: Mutex<Current>,
     options: ServerOptions,
     engines: Engines,
     tunnels: Arc<TunnelPool>,
@@ -107,8 +106,23 @@ struct State {
     /// (each opens and closes its own transaction).
     sessions: tokio::sync::Mutex<HashMap<(String, Use), Cached>>,
     plans: spelaion_core::plan::PlanStore,
-    plan_connections: Mutex<HashMap<u32, String>>,
 }
+
+/// Cache ownership and the latest authorization are updated under one lock.
+struct Current {
+    access: Access,
+    plan_connections: HashMap<u32, (String, Definition)>,
+}
+
+impl Current {
+    fn allows(&self, id: &str, definition: &Definition) -> bool {
+        definition_in(&self.access, id).is_some_and(|latest| Arc::ptr_eq(latest, definition))
+    }
+}
+
+/// A connection's authorization revision. Each uninterrupted period of eligibility for this
+/// definition shares one Arc. An observed revocation always starts a new revision.
+type Definition = Arc<ConnectionDefinition>;
 
 /// An open connection, shared by the calls that use it one at a time.
 type Shared = Arc<tokio::sync::Mutex<OpenConnection>>;
@@ -141,13 +155,14 @@ impl Cached {
 }
 
 /// What agents may see and do during one call: the configuration and the trust store as they
-/// were when the call started. A call uses one snapshot from start to end, so a change takes
-/// effect between calls, never in the middle of one.
+/// were when the call started. Cached sessions and plans must also match the latest
+/// authorization revision when used.
 struct Snapshot {
     config: Config,
     trust: TrustStore,
     /// The workspace's repository is trusted (ADR-022).
     trusted: bool,
+    definitions: HashMap<String, Result<Definition, Failure>>,
 }
 
 /// A call's snapshot, or why nothing is exposed during it.
@@ -157,8 +172,8 @@ impl Snapshot {
     /// Reads the configuration and the trust store, as at start-up. A problem that may change
     /// what connections resolve to (a file that does not load, a value dropped) fails closed:
     /// no connection is exposed until the user fixes it. Notices that only inform do not.
-    fn load(options: &ServerOptions) -> Access {
-        let config = spelaion_config::load(options.workspace.as_deref(), &options.user_dir);
+    fn load(options: &ServerOptions, previous: Option<&Access>) -> Access {
+        let mut config = spelaion_config::load(options.workspace.as_deref(), &options.user_dir);
         let blocking: Vec<&ConfigError> = config.problems.iter().filter(|p| p.blocks()).collect();
         if !blocking.is_empty() {
             let files = blocking
@@ -181,11 +196,41 @@ impl Snapshot {
             .workspace_root
             .as_deref()
             .is_some_and(|root| trust.is_trusted(root));
-        Ok(Arc::new(Snapshot {
+        if trusted {
+            config.capture_team_known_hosts();
+        }
+        let mut snapshot = Snapshot {
             config,
             trust,
             trusted,
-        }))
+            definitions: HashMap::new(),
+        };
+        let resolver = Resolver::new(&snapshot.config, &snapshot.trust, &SystemBackend);
+        snapshot.definitions = snapshot
+            .exposed()
+            .into_iter()
+            .map(|entry| {
+                let id = entry.id.to_string();
+                let definition = snapshot
+                    .config
+                    .connection_definition(&entry.id, trusted)
+                    .expect("an exposed connection has a definition");
+                let authorized = resolver
+                    .check_saved_trust(&entry.id)
+                    .map(|()| {
+                        previous
+                            .and_then(|previous| definition_in(previous, &id))
+                            .filter(|previous| previous.as_ref() == &definition)
+                            .cloned()
+                            .unwrap_or_else(|| Arc::new(definition))
+                    })
+                    .map_err(|error| {
+                        Failure::new(AgentFailure::from_resolve(&error), error.to_string())
+                    });
+                (id, authorized)
+            })
+            .collect();
+        Ok(Arc::new(snapshot))
     }
 
     /// Connections visible to agents (ADR-008, ADR-022).
@@ -216,27 +261,8 @@ impl Snapshot {
             })
     }
 
-    /// Everything `entry` is resolved from, except its secrets.
-    fn definition(&self, entry: &ConnectionEntry) -> Definition {
-        let config = &self.config;
-        Definition {
-            file_path: entry.file_path.clone(),
-            file: entry.file.clone(),
-            tunnel: entry
-                .file
-                .tunnel
-                .as_deref()
-                .and_then(|name| config.tunnel_for(entry.id.source, name))
-                .map(|t| (t.file_path.clone(), t.file.clone())),
-            user: config.user.clone(),
-            user_unreadable: config.user_unreadable,
-            types: [
-                TypesKey::of(&config.team_types),
-                TypesKey::of(&config.user_types),
-            ],
-            workspace_root: config.workspace_root.clone(),
-            trusted: self.trusted,
-        }
+    fn definition(&self, entry: &ConnectionEntry) -> Result<Definition, Failure> {
+        self.definitions[&entry.id.to_string()].clone()
     }
 }
 
@@ -250,47 +276,9 @@ fn position(problem: &ConfigError) -> String {
     out
 }
 
-/// Everything a connection's session is opened from (what `Resolver` reads), except its
-/// secrets: reading them again could run a program or ask a password manager on every call.
-/// A cached session is reused only while this stays the same.
-#[derive(Debug, Clone, PartialEq)]
-struct Definition {
-    file_path: PathBuf,
-    file: ConnectionFile,
-    /// The network profile it names, as found.
-    tunnel: Option<(PathBuf, TunnelFile)>,
-    /// `user.toml`: variables, masking, tunnel ports.
-    user: UserFile,
-    user_unreadable: bool,
-    /// The repository's and the user's connection types (ADR-029).
-    types: [TypesKey; 2],
-    workspace_root: Option<PathBuf>,
-    trusted: bool,
-}
-
-/// A `TypesLayer` that can be compared.
-#[derive(Debug, Clone, PartialEq)]
-enum TypesKey {
-    Absent,
-    Loaded(PathBuf, ConnectionTypesFile),
-    Broken(ConfigError),
-}
-
-impl TypesKey {
-    fn of(layer: &TypesLayer) -> Self {
-        match layer {
-            TypesLayer::Absent => TypesKey::Absent,
-            TypesLayer::Loaded { path, file } => TypesKey::Loaded(path.clone(), file.clone()),
-            TypesLayer::Broken(e) => TypesKey::Broken(e.clone()),
-        }
-    }
-}
-
-/// The definition `id` has in `access`, if agents may use it there.
-fn definition_in(access: &Access, id: &str) -> Option<Definition> {
-    let snapshot = access.as_ref().ok()?;
-    let entry = snapshot.entry(id).ok()?;
-    Some(snapshot.definition(entry))
+/// The authorized revision of `id` in this view.
+fn definition_in<'a>(access: &'a Access, id: &str) -> Option<&'a Definition> {
+    access.as_ref().ok()?.definitions.get(id)?.as_ref().ok()
 }
 
 /// The exposed connection `id` of a call, or why the call cannot use it.
@@ -373,7 +361,7 @@ fn text(message: impl Into<String>) -> Result<CallToolResult, ErrorData> {
 
 /// Why a call did not do what it asked: the sentence the agent reads (as before SDB-374, since
 /// clients may match on it) and the core's code for it, with whether to run it again.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Failure {
     failure: AgentFailure,
     message: String,
@@ -609,7 +597,7 @@ impl SpelaionMcp {
             .map_err(|e| e.to_string())?;
         // Read again at the start of every call; a problem now only fails those calls closed,
         // so the server serves again once the user fixes it.
-        let current = Snapshot::load(&options);
+        let current = Snapshot::load(&options, None);
         if let Err(reason) = &current {
             eprintln!("spelaiondb mcp: {reason}");
         }
@@ -621,7 +609,10 @@ impl SpelaionMcp {
         );
         Ok(Self {
             state: Arc::new(State {
-                current: Mutex::new(current),
+                current: Mutex::new(Current {
+                    access: current,
+                    plan_connections: HashMap::new(),
+                }),
                 options,
                 engines,
                 tunnels: Arc::new(TunnelPool::new()),
@@ -629,7 +620,6 @@ impl SpelaionMcp {
                 audit_session: audit_session_id(),
                 sessions: tokio::sync::Mutex::new(HashMap::new()),
                 plans: spelaion_core::plan::PlanStore::new(),
-                plan_connections: Mutex::new(HashMap::new()),
             }),
             tool_router: with_plan_engines(Self::tool_router()),
         })
@@ -640,27 +630,42 @@ impl SpelaionMcp {
     /// longer allows (their connection hidden, or defined differently) and those whose
     /// connection was lost.
     async fn begin(&self) -> Access {
-        let access = Snapshot::load(&self.state.options);
-        *self
+        let mut sessions = self.state.sessions.lock().await;
+        let previous = self
             .state
             .current
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = access.clone();
-        let stale: Vec<Shared> = {
-            let mut sessions = self.state.sessions.lock().await;
-            let keys: Vec<(String, Use)> = sessions
-                .iter()
-                .filter(|((id, _), cached)| {
-                    !cached.usable()
-                        || definition_in(&access, id).as_ref() != Some(&cached.definition)
-                })
-                .map(|(key, _)| key.clone())
-                .collect();
-            keys.iter()
-                .filter_map(|key| sessions.remove(key))
-                .map(|cached| cached.open)
-                .collect()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .access
+            .clone();
+        let access = Snapshot::load(&self.state.options, Some(&previous));
+        let stale = {
+            let mut current = self
+                .state
+                .current
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            current.plan_connections.retain(|id, (connection, owner)| {
+                let allowed =
+                    definition_in(&access, connection).is_some_and(|d| Arc::ptr_eq(d, owner));
+                if !allowed {
+                    self.state.plans.release(*id);
+                }
+                allowed
+            });
+            current.access = access.clone();
+            let mut stale = Vec::new();
+            sessions.retain(|(id, _), cached| {
+                let valid = cached.usable() && current.allows(id, &cached.definition);
+                if !valid {
+                    stale.push(cached.open.clone());
+                }
+                valid
+            });
+            stale
         };
+        // Out of the map already: closing them waits on no one else's call.
+        drop(sessions);
         for open in stale {
             close(open).await;
         }
@@ -895,6 +900,7 @@ impl SpelaionMcp {
             .current
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .access
             .clone();
         let snapshot = current.ok()?;
         let key = ConnectionKey::of(&snapshot.config, &ConnectionId::parse(connection));
@@ -959,7 +965,7 @@ impl SpelaionMcp {
         purpose: Use,
     ) -> Result<(Shared, usize), Failure> {
         let (snapshot, entry) = exposed_entry(access, id)?;
-        let definition = snapshot.definition(entry);
+        let definition = snapshot.definition(entry)?;
         let max_rows = entry
             .file
             .mcp
@@ -967,8 +973,20 @@ impl SpelaionMcp {
             .map_or(DEFAULT_MAX_ROWS, |n| n as usize);
         let key = (id.to_string(), purpose);
         let mut sessions = self.state.sessions.lock().await;
+        if !self
+            .state
+            .current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .allows(id, &definition)
+        {
+            return Err(Failure::new(
+                AgentFailure::not_exposed(),
+                "connection authorization changed during this call",
+            ));
+        }
         if let Some(cached) = sessions.get(&key)
-            && cached.definition == definition
+            && Arc::ptr_eq(&cached.definition, &definition)
             && cached.usable()
         {
             return Ok((cached.open.clone(), max_rows));
@@ -1373,62 +1391,68 @@ impl SpelaionMcp {
         let invalid =
             |reason: &str| reject(Failure::new(AgentFailure::invalid_arguments(), reason));
         let access = self.begin().await;
-        if let Err(failure) = exposed_entry(&access, &args.connection) {
-            return reject(failure);
-        }
+        let definition = match exposed_entry(&access, &args.connection)
+            .and_then(|(snapshot, entry)| snapshot.definition(entry))
+        {
+            Ok(definition) => definition,
+            Err(failure) => return reject(failure),
+        };
+        let offset = args.offset.unwrap_or(0) as usize;
+        let limit = args.limit.unwrap_or(50) as usize;
         if let Some(id) = args.plan_id {
             if args.sql.is_some() {
                 return invalid(
                     "supply sql for a new plan or plan_id for a cached page, never both",
                 );
             }
-            let allowed = self
-                .state
-                .plan_connections
-                .lock()
-                .expect("plan owner lock poisoned")
-                .get(&id)
-                == Some(&args.connection);
-            if !allowed {
-                return invalid("no cached plan for this connection");
-            }
-            if args.release.unwrap_or(false) {
-                self.state.plans.release(id);
-                self.state
-                    .plan_connections
+            let answer = {
+                let mut current = self
+                    .state
+                    .current
                     .lock()
-                    .expect("plan owner lock poisoned")
-                    .remove(&id);
-                self.audit(
-                    client,
-                    &args.connection,
-                    statement,
-                    Decision::Executed,
-                    |e| {
-                        e.detail =
-                            Some("Released cached plan; no database statement executed".into())
-                    },
-                );
-                return text("Execution plan released");
-            }
-            return match self.state.plans.tool_json(
-                id,
-                args.offset.unwrap_or(0) as usize,
-                args.limit.unwrap_or(50) as usize,
-                format::MAX_RESPONSE,
-            ) {
-                Ok(json) => {
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let allowed = current.allows(&args.connection, &definition)
+                    && current
+                        .plan_connections
+                        .get(&id)
+                        .is_some_and(|(connection, owner)| {
+                            connection == &args.connection && Arc::ptr_eq(owner, &definition)
+                        });
+                if !allowed {
+                    drop(current);
+                    return invalid("no cached plan for this connection");
+                }
+                if args.release.unwrap_or(false) {
+                    self.state.plans.release(id);
+                    current.plan_connections.remove(&id);
+                    Ok((
+                        "Execution plan released".to_string(),
+                        "Released cached plan; no database statement executed",
+                    ))
+                } else {
+                    self.state
+                        .plans
+                        .tool_json(id, offset, limit, format::MAX_RESPONSE)
+                        .map(|json| {
+                            (
+                                json,
+                                "Read cached plan page; no database statement executed",
+                            )
+                        })
+                }
+            };
+            return match answer {
+                Ok((answer, detail)) => {
                     self.audit(
                         client,
                         &args.connection,
                         statement,
                         Decision::Executed,
                         |e| {
-                            e.detail =
-                                Some("Read cached plan page; no database statement executed".into())
+                            e.detail = Some(detail.into());
                         },
                     );
-                    text(json)
+                    text(answer)
                 }
                 Err(error) => reject(Failure::new(
                     AgentFailure::from_plan(&error, false),
@@ -1502,6 +1526,17 @@ impl SpelaionMcp {
                     e.rows = Some(1);
                     e.duration_ms = Some(started.elapsed().as_millis() as i64);
                 });
+                let mut current = self
+                    .state
+                    .current
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if !current.allows(&args.connection, &definition) {
+                    return tool_error(
+                        AgentFailure::not_exposed(),
+                        "connection authorization changed during this call",
+                    );
+                }
                 let summary = match self.state.plans.insert(document) {
                     Ok(summary) => summary,
                     Err(error) => {
@@ -1511,25 +1546,19 @@ impl SpelaionMcp {
                         );
                     }
                 };
-                self.state
-                    .plan_connections
-                    .lock()
-                    .expect("plan owner lock poisoned")
-                    .insert(summary.id, args.connection);
-                match self.state.plans.tool_json(
-                    summary.id,
-                    args.offset.unwrap_or(0) as usize,
-                    args.limit.unwrap_or(50) as usize,
-                    format::MAX_RESPONSE,
-                ) {
-                    Ok(json) => text(json),
+                match self
+                    .state
+                    .plans
+                    .tool_json(summary.id, offset, limit, format::MAX_RESPONSE)
+                {
+                    Ok(json) => {
+                        current
+                            .plan_connections
+                            .insert(summary.id, (args.connection, definition));
+                        text(json)
+                    }
                     Err(error) => {
                         self.state.plans.release(summary.id);
-                        self.state
-                            .plan_connections
-                            .lock()
-                            .expect("plan owner lock poisoned")
-                            .remove(&summary.id);
                         tool_error(AgentFailure::from_plan(&error, false), error.to_string())
                     }
                 }

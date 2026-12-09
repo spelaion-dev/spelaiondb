@@ -1239,7 +1239,14 @@ async fn the_teams_known_hosts_verifies_a_newcomers_first_connection() {
         .await
         .unwrap();
     assert_eq!(
-        conn.resolved.tunnel.as_ref().unwrap().known_hosts,
+        conn.resolved
+            .tunnel
+            .as_ref()
+            .unwrap()
+            .known_hosts
+            .iter()
+            .map(|file| file.path().to_path_buf())
+            .collect::<Vec<_>>(),
         vec![newcomer.base.join("repo/.spelaion/known_hosts")]
     );
     assert_eq!(first_value(&conn, "select 1").await, "1");

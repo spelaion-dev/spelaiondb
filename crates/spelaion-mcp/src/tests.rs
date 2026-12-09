@@ -249,6 +249,71 @@ async fn structured_plans_run_on_a_sqlite_connection() {
 }
 
 #[tokio::test]
+async fn cached_plans_follow_the_current_definition_and_exposure() {
+    let p = personal(false);
+    let path = p.user_dir.join("connections/notes.toml");
+    let original = writable_connection(&p.db, "");
+    let args = || ExplainArgs {
+        connection: "~/notes".into(),
+        sql: Some("select body from notes".into()),
+        structured: Some(true),
+        output_format: None,
+        plan_id: None,
+        offset: None,
+        limit: Some(1),
+        release: None,
+    };
+    let new_plan = || async {
+        let answer = p
+            .server
+            .explain(&call("explain_query"), args())
+            .await
+            .unwrap();
+        assert!(!refused(&answer), "{}", body(&answer));
+        let answer: serde_json::Value = serde_json::from_str(&body(&answer)).unwrap();
+        answer["summary"]["id"].as_u64().unwrap() as u32
+    };
+    let server = &p.server;
+    let page = |id| async move {
+        server
+            .explain(
+                &call("explain_query"),
+                ExplainArgs {
+                    sql: None,
+                    plan_id: Some(id),
+                    ..args()
+                },
+            )
+            .await
+            .unwrap()
+    };
+
+    let first = new_plan().await;
+    assert!(!refused(&page(first).await));
+    rewrite(
+        &path,
+        &original.replace("name = \"Notes\"", "name = \"Other notes\""),
+    );
+    assert!(refused(&page(first).await));
+    assert!(p.server.state.plans.summary(first).is_err());
+
+    rewrite(&path, &original);
+    let second = new_plan().await;
+    let old_call = p.server.begin().await;
+    rewrite(
+        &path,
+        &original.replace("exposed = true", "exposed = false"),
+    );
+    assert!(!listed(&p.server).await.contains("~/notes"));
+    rewrite(&path, &original);
+    assert!(refused(&page(second).await));
+    assert!(p.server.state.plans.summary(second).is_err());
+    assert!(p.server.session(&old_call, "~/notes").await.is_err());
+    let third = new_plan().await;
+    assert!(!refused(&page(third).await));
+}
+
+#[tokio::test]
 async fn plans_return_the_core_tree_and_cache_complete_pages_without_rerunning() {
     let Ok(address) = std::env::var("SPELAION_TEST_PG") else {
         eprintln!("SPELAION_TEST_PG not set: MCP plans not tested");
@@ -269,7 +334,7 @@ async fn plans_return_the_core_tree_and_cache_complete_pages_without_rerunning()
     // Keep the test password in the owned resolved session, without mutating process env.
     let access = server.begin().await;
     let (snapshot, entry) = exposed_entry(&access, "~/plans").unwrap();
-    let definition = snapshot.definition(entry);
+    let definition = snapshot.definition(entry).unwrap();
     let mut resolved = Resolver::new(&snapshot.config, &snapshot.trust, &SystemBackend)
         .resolve(&entry.id)
         .unwrap();
@@ -415,21 +480,30 @@ async fn plans_return_the_core_tree_and_cache_complete_pages_without_rerunning()
             .await
             .unwrap()
     ));
-    assert_eq!(server.state.plan_connections.lock().unwrap().len(), 32);
+    assert_eq!(
+        server.state.current.lock().unwrap().plan_connections.len(),
+        32
+    );
     let mut release = arguments(None, Some(cached[0]));
     release.release = Some(true);
     server
         .explain(&call("explain_query"), release)
         .await
         .unwrap();
-    assert_eq!(server.state.plan_connections.lock().unwrap().len(), 31);
+    assert_eq!(
+        server.state.current.lock().unwrap().plan_connections.len(),
+        31
+    );
     assert!(!refused(
         &server
             .explain(&call("explain_query"), arguments(Some("SELECT 1"), None))
             .await
             .unwrap()
     ));
-    assert_eq!(server.state.plan_connections.lock().unwrap().len(), 32);
+    assert_eq!(
+        server.state.current.lock().unwrap().plan_connections.len(),
+        32
+    );
 }
 
 #[tokio::test]
@@ -461,7 +535,7 @@ async fn server_plans_return_the_core_tree_and_never_analyze() {
         let server = server(None, &dir, true);
         let access = server.begin().await;
         let (snapshot, entry) = exposed_entry(&access, "~/plans").unwrap();
-        let definition = snapshot.definition(entry);
+        let definition = snapshot.definition(entry).unwrap();
         let mut resolved = Resolver::new(&snapshot.config, &snapshot.trust, &SystemBackend)
             .resolve(&entry.id)
             .unwrap();
@@ -1913,6 +1987,99 @@ async fn tunnelled_sessions_ended_by_the_server_are_replaced() {
     .await;
 }
 
+#[tokio::test]
+async fn cached_tunnelled_sessions_wait_for_review_of_team_pins() {
+    let Ok(ssh) = std::env::var("SPELAION_TEST_SSH") else {
+        eprintln!("SPELAION_TEST_SSH not set: MCP team pin session test skipped");
+        return;
+    };
+    let (ssh_host, ssh_port) = ssh.rsplit_once(':').unwrap();
+    let user = temp("team-pin-user");
+    let repo = temp("team-pin-repo");
+    let team = repo.join(".spelaion");
+    std::fs::create_dir_all(&team).unwrap();
+    let connections = user.join("connections");
+    let tunnels = user.join("tunnels");
+    std::fs::create_dir_all(&connections).unwrap();
+    std::fs::create_dir_all(&tunnels).unwrap();
+    let identity =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testing/docker/keys/id_ed25519");
+    std::fs::write(tunnels.join("bastion.toml"), format!(
+        "schema_version = 1\n[[hops]]\nhost = '{ssh_host}'\nport = {ssh_port}\nuser = 'spelaion'\nauth = ['key']\nidentity_file = '{identity}'\n[[hops]]\nhost = 'bastion2'\nuser = 'spelaion'\nauth = ['key']\nidentity_file = '{identity}'\n",
+        identity = identity.display()
+    )).unwrap();
+    std::fs::write(
+        connections.join("behind.toml"),
+        postgres_connection(
+            "postgres",
+            None,
+            "mcp-team-pins",
+            "tunnel = 'bastion'",
+            true,
+        ),
+    )
+    .unwrap();
+
+    let server = server(Some(&repo), &user, false);
+    let access = server.begin().await;
+    let (snapshot, entry) = exposed_entry(&access, "~/behind").unwrap();
+    let resolved = Resolver::new(&snapshot.config, &snapshot.trust, &SystemBackend)
+        .resolve(&entry.id)
+        .unwrap();
+    let learned = user.join("fixture-host-keys");
+    let opened = open_connection(
+        resolved,
+        &server.state.engines,
+        OpenOptions {
+            tunnels: Arc::new(TunnelPool::new()),
+            known_hosts: KnownHosts {
+                team_files: Vec::new(),
+                user_file: None,
+                app_file: learned.clone(),
+            },
+            interaction: Arc::new(AcceptHosts),
+            password: None,
+            read_only_session: true,
+        },
+        Arc::new(ResultStore::new()),
+    )
+    .await
+    .unwrap();
+    opened.close().await;
+
+    let team_pins = team.join("known_hosts");
+    let initial = std::fs::read_to_string(learned).unwrap();
+    std::fs::write(&team_pins, &initial).unwrap();
+    let config = spelaion_config::load(Some(&repo), &user);
+    let mut trust = TrustStore::load(&user).unwrap();
+    trust.trust(&config).unwrap();
+    let answer = query(&server, "~/behind", "select 1").await;
+    assert!(!refused(&answer), "{}", body(&answer));
+    let before = cached(&server, "~/behind", Use::Read).await;
+    let original_tunnel = before.lock().await.tunnel_state().unwrap();
+
+    // Adding a valid test pin needs review even though the established peer stays healthy.
+    std::fs::write(&team_pins, format!(
+        "{initial}another.invalid ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC0Cx5aAdFPmIIPx6ZxdIYFKbARZbBbB5NV0QIO3Qdp2\n"
+    )).unwrap();
+    let answer = query(&server, "~/behind", "select 1").await;
+    assert_eq!(code(&answer), ("not_trusted".into(), false));
+    assert!(server.state.sessions.lock().await.is_empty());
+
+    let change = trust
+        .changes(&config)
+        .into_iter()
+        .find(|change| change.item == spelaion_config::KNOWN_HOSTS_ITEM)
+        .unwrap();
+    trust.accept_reviewed(&config, &repo, &change).unwrap();
+    let answer = query(&server, "~/behind", "select 1").await;
+    assert!(!refused(&answer), "{}", body(&answer));
+    let after = cached(&server, "~/behind", Use::Read).await;
+    assert!(!Arc::ptr_eq(&before, &after));
+    let replacement_tunnel = after.lock().await.tunnel_state().unwrap();
+    assert!(!original_tunnel.same_channel(&replacement_tunnel));
+}
+
 /// Each refusal and failure an agent can meet on a local file carries its code and whether to
 /// run it again, as structured content beside the unchanged sentence, and the audit log records
 /// the same code (SDB-374). The codes that need a server, a tunnel or a plugin are in the tests
@@ -2470,7 +2637,7 @@ async fn oracle_agent_queries_pass_the_barrier_through_the_server() {
         let id = format!("~/{name}");
         let access = server.begin().await;
         let (snapshot, entry) = exposed_entry(&access, &id).unwrap();
-        let definition = snapshot.definition(entry);
+        let definition = snapshot.definition(entry).unwrap();
         let mut resolved = Resolver::new(&snapshot.config, &snapshot.trust, &SystemBackend)
             .resolve(&entry.id)
             .unwrap();

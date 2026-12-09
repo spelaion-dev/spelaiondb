@@ -127,6 +127,9 @@ pub struct Config {
     pub tunnels: Vec<TunnelEntry>,
     /// The repository's connection types (ADR-029): used only once it is trusted.
     pub team_types: TypesLayer,
+    /// When present, a call loaded these pins with its other configuration.
+    pub(crate) captured_known_hosts:
+        Option<Result<Option<spelaion_ssh::KnownHostsFile>, ConfigError>>,
     /// The user's connection types.
     pub user_types: TypesLayer,
     /// `user.toml` exists but does not load: its masking patterns are unknown, so every
@@ -137,6 +140,28 @@ pub struct Config {
 }
 
 impl Config {
+    /// Capture the team pins for a caller that uses one configuration view throughout a call.
+    pub fn capture_team_known_hosts(&mut self) {
+        self.captured_known_hosts = self
+            .workspace_root
+            .as_deref()
+            .map(crate::trust::read_known_hosts);
+    }
+
+    pub(crate) fn team_known_hosts(
+        &self,
+    ) -> Result<Option<spelaion_ssh::KnownHostsFile>, ConfigError> {
+        match &self.captured_known_hosts {
+            Some(captured) => captured.clone(),
+            None => self
+                .workspace_root
+                .as_deref()
+                .map(crate::trust::read_known_hosts)
+                .transpose()
+                .map(Option::flatten),
+        }
+    }
+
     pub fn connection(&self, id: &ConnectionId) -> Option<&ConnectionEntry> {
         self.connections.iter().find(|c| &c.id == id)
     }

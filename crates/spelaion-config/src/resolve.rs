@@ -197,7 +197,7 @@ pub struct ResolvedTunnel {
     /// only from a trusted repository and only as the user trusted it. A folder's connection
     /// gets its own folder's; a personal one every open, trusted folder's (ADR-075), and a
     /// key any of them pins differently blocks.
-    pub known_hosts: Vec<PathBuf>,
+    pub known_hosts: Vec<spelaion_ssh::KnownHostsFile>,
     /// The folder whose network profile it is (its root, as loaded); `None` for a personal
     /// one. Two folders' profiles of the same name and settings are two tunnels.
     pub folder: Option<PathBuf>,
@@ -360,18 +360,68 @@ impl<'a> Resolver<'a> {
     /// Resolves a connection. Repository connections require trusting the repository: even
     /// `${env:…}` in the host would be enough to leak a secret through DNS.
     pub fn resolve(&self, id: &ConnectionId) -> Result<ResolvedConnection, ResolveError> {
+        self.resolve_entry(self.saved_entry(id)?)
+    }
+
+    /// Recheck trust for a session or plan even when its configuration definition compares
+    /// equal. The user may have changed what the trust store approves without editing these
+    /// files. This check reads no secrets and runs no commands.
+    pub fn check_saved_trust(&self, id: &ConnectionId) -> Result<(), ResolveError> {
+        let entry = self.saved_entry(id)?;
+        self.connection_type(entry)?;
+        self.profile_host_keys(entry.id.source, self.checked_profile(entry)?)?;
+        Ok(())
+    }
+
+    fn saved_entry(&self, id: &ConnectionId) -> Result<&'a ConnectionEntry, ResolveError> {
         let entry = self.config.connection(id).ok_or_else(|| {
             ConfigError::new(Path::new(&id.to_string()), "the connection does not exist")
         })?;
-        // A saved repository connection must be as the user trusted it (ADR-022). Drafts are
-        // what the user is typing: theirs.
+        // Drafts are what the user is typing. Saved repository entries require review.
         if entry.id.source == Source::Workspace {
             let root = self.base_dir(Source::Workspace)?;
             self.trust
                 .check_connection(&root, entry)
                 .map_err(|change| ResolveError::Changed { root, change })?;
         }
-        self.resolve_entry(entry)
+        Ok(entry)
+    }
+
+    fn connection_type(
+        &self,
+        entry: &ConnectionEntry,
+    ) -> Result<Option<crate::ConnectionType>, ResolveError> {
+        ConnectionTypes::load_open(&self.folders_for(entry.id.source), self.config, self.trust)
+            .resolve(entry.file.env.as_deref())
+    }
+
+    fn checked_profile(
+        &self,
+        entry: &ConnectionEntry,
+    ) -> Result<Option<(&'a Config, &'a TunnelEntry)>, ResolveError> {
+        let Some(name) = &entry.file.tunnel else {
+            return Ok(None);
+        };
+        let (owner, tunnel) = self.network_profile(entry, name)?;
+        if tunnel.source == Source::Workspace {
+            let root = self.base_dir_in(owner, Source::Workspace)?;
+            self.trust
+                .check_tunnel(&root, tunnel)
+                .map_err(|change| ResolveError::Changed { root, change })?;
+        }
+        Ok(Some((owner, tunnel)))
+    }
+
+    fn profile_host_keys(
+        &self,
+        source: Source,
+        profile: Option<(&Config, &TunnelEntry)>,
+    ) -> Result<Vec<spelaion_ssh::KnownHostsFile>, ResolveError> {
+        if profile.is_some_and(|(_, tunnel)| tunnel.file.kubernetes.is_none()) {
+            self.team_known_hosts(source, true)
+        } else {
+            Ok(Vec::new())
+        }
     }
 
     /// Checks the provenance of a connection editor before using its command fields.
@@ -499,9 +549,7 @@ impl<'a> Resolver<'a> {
         // Before any secret is read: a type the team changed waits for the user's review, and
         // a file that does not load stops every typed connection (ADR-029).
         // A personal connection's type tightens with every open folder's (ADR-075).
-        let kind =
-            ConnectionTypes::load_open(&self.folders_for(entry.id.source), self.config, self.trust)
-                .resolve(file.env.as_deref())?;
+        let kind = self.connection_type(entry)?;
         let text = |value: &Option<String>| -> Result<Option<String>, ResolveError> {
             value
                 .as_deref()
@@ -512,19 +560,9 @@ impl<'a> Resolver<'a> {
         let database = text(&file.database)?.unwrap_or_default();
         // The network profile, before anything of it is used: a repository one must be as the
         // user trusted it, even under a draft (ADR-022).
-        let profile = match &file.tunnel {
-            None => None,
-            Some(name) => {
-                let (owner, tunnel) = self.network_profile(entry, name)?;
-                if tunnel.source == Source::Workspace {
-                    let root = self.base_dir_in(owner, Source::Workspace)?;
-                    self.trust
-                        .check_tunnel(&root, tunnel)
-                        .map_err(|change| ResolveError::Changed { root, change })?;
-                }
-                Some((owner, tunnel))
-            }
-        };
+        let profile = self.checked_profile(entry)?;
+        // Review the team pins before reading secrets, and keep the reviewed files for SSH.
+        let known_hosts = self.profile_host_keys(entry.id.source, profile)?;
         let kube_profile = profile.and_then(|(owner, t)| {
             t.file
                 .kubernetes
@@ -679,8 +717,7 @@ impl<'a> Resolver<'a> {
                     &tunnel_base,
                     &tunnel.file_path,
                 )?;
-                // A changed shared file stops the connection until it is reviewed.
-                resolved.known_hosts = self.team_known_hosts(entry.id.source, true)?;
+                resolved.known_hosts = known_hosts;
                 Some(resolved)
             }
         };
@@ -932,18 +969,22 @@ impl<'a> Resolver<'a> {
     /// against: each folder it reads (`folders_for`) that has one, is trusted and has it as
     /// the user trusted it. `strict`: a changed file is an error to review; otherwise it is
     /// just not used.
-    fn team_known_hosts(&self, source: Source, strict: bool) -> Result<Vec<PathBuf>, ResolveError> {
+    fn team_known_hosts(
+        &self,
+        source: Source,
+        strict: bool,
+    ) -> Result<Vec<spelaion_ssh::KnownHostsFile>, ResolveError> {
         let mut files = Vec::new();
         for config in self.folders_for(source) {
             let Some(root) = config.workspace_root.as_deref() else {
                 continue;
             };
-            let path = crate::trust::team_known_hosts(root);
-            if !path.is_file() || !self.trust.is_trusted(root) {
+            if !self.trust.is_trusted(root) {
                 continue;
             }
-            match self.trust.check_known_hosts(root) {
-                Ok(()) => files.push(path),
+            let file = config.team_known_hosts()?;
+            match self.trust.check_known_hosts(root, file.as_ref()) {
+                Ok(()) => files.extend(file),
                 Err(change) if strict => {
                     return Err(ResolveError::Changed {
                         root: root.to_path_buf(),

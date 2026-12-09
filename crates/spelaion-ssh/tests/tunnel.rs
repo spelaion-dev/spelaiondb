@@ -60,7 +60,7 @@ impl TempKnownHosts {
         let team = self.0.join("team_known_hosts");
         std::fs::write(&team, content).unwrap();
         KnownHosts {
-            team_files: vec![team],
+            team_files: vec![spelaion_ssh::KnownHostsFile::read(team).unwrap().unwrap()],
             ..self.known()
         }
     }

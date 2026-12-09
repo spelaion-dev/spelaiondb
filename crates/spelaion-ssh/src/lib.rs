@@ -24,7 +24,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use spelaion_driver_api::Secret;
 
-pub use hostkeys::KnownHosts;
+pub use hostkeys::{KnownHosts, KnownHostsFile};
 pub use ssm::{SsmTools, find_tools as find_ssm_tools, ssm_arguments};
 pub use tunnel::{RemoteExec, RemoteSignals, Tunnel, TunnelState};
 
