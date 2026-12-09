@@ -81,7 +81,6 @@ export function ResultsWindow({ context }: { context: ResultsContext }) {
           <div className="object-tools" role="toolbar" aria-label={t("detach.tools")} ref={setToolsSlot} />
           <button title={t("detach.reattachHint")} onClick={reattach}>{t("detach.reattach")}</button>
         </div>
-        <div className="object-edit-row" ref={setEditSlot} />
         <ScreenBoundary screen="results window" className="results-pane">
           <div className="results-pane">
             {mirror === null ? (
@@ -103,7 +102,7 @@ export function ResultsWindow({ context }: { context: ResultsContext }) {
                 refreshDisabled={mirror.refreshDisabled}
                 restoringView={mirror.restoringView}
                 rowOffset={0}
-                objectLayout={{ tools: toolsSlot, tabs: tabsSlot, editBar: editSlot, pager: null, editability: editabilityStatus(DETACHED, t) }}
+                objectLayout={{ tools: toolsSlot, tabs: tabsSlot, editBar: editSlot, editRow: { ref: setEditSlot, holding: false, height: 0 }, pager: null, editability: editabilityStatus(DETACHED, t) }}
                 onSelect={(id: number | null) => void owner.ask({ kind: "select", id })}
                 onSorted={(result: number, sort: SortState[]) => void owner.ask({ kind: "sorted", result, sort })}
                 onFiltered={(result: number, filter: string | undefined, rows: number, total: number) =>

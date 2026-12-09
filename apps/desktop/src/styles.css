@@ -4748,11 +4748,12 @@ span.pick-key {
 }
 /* The field draws the focus ring around the label and the text. */
 .table-clause input:focus-visible { outline: none; }
-/* The row edit bar, on the editor's quieter surface; not drawn (the row is empty) on rows the
+/* The row edit bar, below the grid as in a query's results (ADR-108), on the editor's quieter
+   surface; not drawn (the row is empty) on rows the
    core says cannot be edited. */
 .object-edit-row {
   flex: none;
-  border-bottom: 1px solid var(--line);
+  border-top: 1px solid var(--line);
   background: var(--editor-bg);
 }
 .object-edit-row:empty { display: none; }
