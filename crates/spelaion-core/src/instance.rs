@@ -201,7 +201,7 @@ impl InstanceServer {
 /// What a connection's first line asks, once its token was checked.
 enum Message {
     Launch(Handover),
-    Approval(crate::approval::WireRequest),
+    Approval(Box<crate::approval::WireRequest>),
 }
 
 /// Reads a first line: a handover names no kind, an approval names its kind and version.
@@ -223,7 +223,9 @@ fn read_message(line: &str, token: &str) -> Option<Message> {
             if value.get("version")?.as_u64()? != u64::from(crate::approval::PROTOCOL_VERSION) {
                 return None;
             }
-            serde_json::from_value(value).ok().map(Message::Approval)
+            serde_json::from_value(value)
+                .ok()
+                .map(|request| Message::Approval(Box::new(request)))
         }
         Some(_) => None,
     }
@@ -256,7 +258,7 @@ fn serve_connection(
             on_launch(handover.args, handover.cwd);
         }
         (Some(Message::Approval(request)), Some(approvals)) => {
-            crate::approval::serve_request(approvals, request, reader, &stream);
+            crate::approval::serve_request(approvals, *request, reader, &stream);
         }
         (Some(Message::Approval(_)), None) | (None, _) => {
             let _ = writer.write_all(b"no\n");
