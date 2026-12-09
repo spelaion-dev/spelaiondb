@@ -23,7 +23,7 @@
 //!   function's name without a schema in lower case when unquoted and never a built-in when
 //!   bracketed or quoted (`[len](…)` is not the built-in), and every part of a name with a schema
 //!   as written (`[dbo].[fn]` is `dbo.fn`; `dbo.FN` may be another function in a case-sensitive
-//!   database);
+//!   database); on SQLite every part in lower case, quoted or not, as SQLite looks names up;
 //! - on SQL Server, a method of a value (`x.value(…)`, `g.STDistance(…)`, `FROM x.nodes(…)`) is
 //!   allowed when its name, as written, is one of the methods of the built-in `xml`,
 //!   `hierarchyid`, `geography` and `geometry` types; a static method (`geography::Point(…)`)
@@ -84,6 +84,11 @@ pub(crate) enum NameRules {
     /// not: a user's scalar function is always called with its schema, and whether `dbo.FN` is
     /// `dbo.fn` depends on the database's collation.
     Sqlserver,
+    /// SQLite: every part in lower case, quoted or not. SQLite looks a function and a table-valued
+    /// function up by name in any letter case, and a quoted name is the same name:
+    /// `"LOWER"('A')` is `lower('A')`. No schema names a built-in (`main.lower(…)` does not parse
+    /// on SQLite).
+    Sqlite,
 }
 
 /// PostgreSQL's built-ins that only compute, generated from `pg_catalog` and reviewed
@@ -287,6 +292,37 @@ static SQLSERVER_METHODS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         .copied()
         .collect()
 });
+/// SQLite's built-ins that only compute, for local files and for files on a server (ADR-018),
+/// generated from the catalogs of the bundled SQLite and of the test server's `sqlite3` shell
+/// and reviewed (`scripts/agent-functions-sqlite.sh`, ADR-072, point 9): its functions and its
+/// table-valued functions (`json_each`, `pragma_table_info`…), marked `table`. A name only one
+/// of them has is marked `local` (the bundled SQLite) or `shell` (the server's shell: SQLite's
+/// math functions, which the bundled build leaves out, and `generate_series`). The shell's own
+/// functions (`readfile`, `writefile`, `edit`, `sha3_query`, `shell_*`…) are not on it. libSQL
+/// reads SQL as SQLite does and would use it too, but gets no agents yet (ADR-058).
+const SQLITE_LIST: &str = include_str!("agent_functions/sqlite.txt");
+
+/// A line of SQLite's list: its name, whether it is a table-valued function, and the one catalog
+/// that has it (`local` or `shell`), if only one does.
+fn sqlite_lines() -> impl Iterator<Item = (&'static str, bool, Option<&'static str>)> {
+    SQLITE_LIST
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let mut words = line.split_whitespace();
+            let name = words.next().unwrap_or(line);
+            let mut table = false;
+            let mut only = None;
+            for word in words {
+                match word {
+                    "table" => table = true,
+                    other => only = Some(other),
+                }
+            }
+            (name, table, only)
+        })
+}
 
 /// The lines of a list file: one name per line, maybe followed by the one server that has it;
 /// `#` starts a comment line.
@@ -315,6 +351,7 @@ pub fn generated_agent_functions(engine: &str) -> Vec<&'static str> {
         "postgres" => list_names(POSTGRES_LIST).collect(),
         "mysql" => list_names(MYSQL_LIST).collect(),
         "sqlserver" => list_names(SQLSERVER_LIST).collect(),
+        "sqlite" => sqlite_lines().map(|(name, _, _)| name).collect(),
         _ => Vec::new(),
     }
 }
@@ -326,6 +363,17 @@ pub fn generated_mysql_agent_functions(server: &str) -> Vec<&'static str> {
     list_lines(MYSQL_LIST)
         .filter(|(_, only)| only.is_none_or(|only| only == server))
         .map(|(name, _)| name)
+        .collect()
+}
+
+/// The names of SQLite's list that `catalog` (`local`, the bundled SQLite, or `shell`, the test
+/// server's `sqlite3` shell) has, each with whether it is a table-valued function, for the tests
+/// that ask each catalog for each of them.
+#[doc(hidden)]
+pub fn generated_sqlite_agent_functions(catalog: &str) -> Vec<(&'static str, bool)> {
+    sqlite_lines()
+        .filter(|(_, _, only)| only.is_none_or(|only| only == catalog))
+        .map(|(name, table, _)| (name, table))
         .collect()
 }
 
@@ -359,6 +407,13 @@ static SQLSERVER: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
     methods: SQLSERVER_METHODS.as_slice(),
 });
 
+static SQLITE: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
+    system_schemas: &[],
+    names: sqlite_lines().map(|(name, _, _)| name).collect(),
+    rules: NameRules::Sqlite,
+    methods: &[],
+});
+
 /// The engine's list, or `None` where the engine has none yet and keeps today's check.
 fn engine_functions(engine: &str) -> Option<&'static EngineFunctions> {
     #[cfg(test)]
@@ -372,6 +427,8 @@ fn engine_functions(engine: &str) -> Option<&'static EngineFunctions> {
         "mysql" | "mariadb" => Some(&MYSQL),
         // Babelfish gets no agents (ADR-020): only SQL Server's own sessions classify here.
         "sqlserver" => Some(&SQLSERVER),
+        // Local files and files on a server (the server's `sqlite3` shell) alike.
+        "sqlite" => Some(&SQLITE),
         _ => None,
     }
 }
@@ -589,6 +646,8 @@ fn read_part(rules: NameRules, ident: &Ident, last: bool, qualified: bool) -> (S
         NameRules::Sqlserver if qualified => (ident.value.clone(), false),
         NameRules::Sqlserver if quoted => (ident.value.clone(), false),
         NameRules::Sqlserver => (ident.value.to_ascii_lowercase(), true),
+        // ASCII, as SQLite folds names.
+        NameRules::Sqlite => (ident.value.to_ascii_lowercase(), true),
     }
 }
 
@@ -1032,16 +1091,10 @@ pub(crate) mod tests {
     fn an_engine_without_a_list_keeps_todays_check() {
         // No list: any function passes, the refused names still do not.
         let none = AgentFunctions::default();
-        for engine in ["sqlite", "duckdb"] {
-            assert!(
-                classify_agent_read(engine, "select my_func(1)", &none).is_ok(),
-                "{engine}"
-            );
-        }
-        assert!(classify_agent_read("sqlite", "select load_extension('x')", &none).is_err());
+        assert!(classify_agent_read("duckdb", "select my_func(1)", &none).is_ok());
+        assert!(classify_agent_read("duckdb", "select read_text('x')", &none).is_err());
         let _list = WithTestList::on();
         assert!(classify_agent_read("duckdb", "select my_func(1)", &none).is_ok());
-        assert!(classify_agent_read("sqlite", "select my_func(1)", &none).is_ok());
     }
 
     /// PostgreSQL's generated list, as agents get it (no test list on).
@@ -1053,7 +1106,7 @@ pub(crate) mod tests {
     fn postgres_has_its_list_and_ordinary_queries_pass() {
         let none = AgentFunctions::default();
         assert!(generated_agent_functions("postgres").len() > 1000);
-        assert!(generated_agent_functions("sqlite").is_empty());
+        assert!(generated_agent_functions("duckdb").is_empty());
         for sql in [
             "select lower(name), upper(name), length(name), count(*) from t group by 1, 2, 3",
             "select date_trunc('day', created_at), sum(total), avg(total) from orders group by 1",
@@ -1665,6 +1718,203 @@ pub(crate) mod tests {
         }
     }
 
+    /// SQLite's list, as agents get it, local files and files on a server alike.
+    fn sqlite(sql: &str, functions: &AgentFunctions) -> Result<ReadKind, ReadError> {
+        classify_agent_read("sqlite", sql, functions)
+    }
+
+    #[track_caller]
+    fn sqlite_not_listed(sql: &str, functions: &AgentFunctions, name: &str) {
+        match sqlite(sql, functions) {
+            Err(ReadError::FunctionNotListed(reason)) => {
+                assert!(reason.starts_with(&format!("{name}()")), "{sql}: {reason}")
+            }
+            other => panic!("{sql}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sqlite_has_its_list_and_ordinary_queries_pass() {
+        let none = AgentFunctions::default();
+        assert!(generated_agent_functions("sqlite").len() > 150);
+        let local = generated_sqlite_agent_functions("local");
+        let shell = generated_sqlite_agent_functions("shell");
+        // The math functions are the shell's; the bundled build leaves them out.
+        assert!(shell.contains(&("sqrt", false)) && !local.contains(&("sqrt", false)));
+        assert!(local.contains(&("json_each", true)) && shell.contains(&("json_each", true)));
+        assert!(local.contains(&("pragma_table_info", true)));
+        assert!(shell.contains(&("generate_series", true)));
+        for sql in [
+            "select lower(name), upper(name), length(name), count(*) from t group by 1, 2, 3",
+            "select LOWER(a), \"Upper\"(a), [lower](a), `upper`(a), substr(a, 1, 2) from t",
+            "select date('now'), datetime(d, '+1 day'), strftime('%Y', d), julianday(d), unixepoch() from t",
+            "select coalesce(a, b), ifnull(a, 1), nullif(a, 0), iif(a > 0, 'y', 'n'), max(a, b) from t",
+            "select group_concat(a, ','), string_agg(a, ','), total(a), avg(a), sum(a) from t",
+            "select row_number() over (order by a), rank() over (order by a), lag(a) over () from t",
+            "select json_extract(doc, '$.a'), doc -> '$.a', doc ->> '$.a', json_object('a', 1) from t",
+            "select key, value from json_each('[1, 2]'), json_tree('{}')",
+            "select name, type from pragma_table_info('t')",
+            "select * from pragma_index_list('t') join pragma_foreign_key_list('t')",
+            "select name from sqlite_schema where type = 'table'",
+            "select random(), randomblob(4), hex(a), quote(a), typeof(a), printf('%d', a) from t",
+            "select changes(), total_changes(), last_insert_rowid(), sqlite_version()",
+            "select sqrt(a), pow(a, 2), ln(a), floor(a), ceil(a), pi() from t",
+            "select value from generate_series(1, 3)",
+            "select a from t where a like 'x%' and b glob 'y*' and c regexp 'z'",
+            "select cast(a as text), a collate nocase from t",
+            "explain query plan select lower(a) from t",
+        ] {
+            if let Err(e) = sqlite(sql, &none) {
+                panic!("{sql}: {e}");
+            }
+        }
+        // Writes: a DEFAULT, an expression index, an upsert.
+        for sql in [
+            "insert into t (a, d) values (lower('X'), datetime('now')) on conflict (a) do update set d = excluded.d",
+            "update t set a = upper(a), d = date(d, '+1 day') where a = 'x'",
+            "create table u (id integer primary key, d text default (datetime('now')))",
+            "create index u_lower on t (lower(a))",
+            "delete from t where d < date('now', '-30 days')",
+        ] {
+            if let Err(e) = crate::check_agent_write(&spelaion_dialect::SqliteDialect, sql, &none) {
+                panic!("{sql}: {e}");
+            }
+        }
+    }
+
+    #[test]
+    fn sqlite_refuses_what_is_not_a_built_in_that_only_computes() {
+        let none = AgentFunctions::default();
+        for (sql, name) in [
+            // An extension's function (libSQL's vectors, SpatiaLite's) and a made-up one.
+            (
+                "select vector_distance_cos(a, b) from t",
+                "vector_distance_cos",
+            ),
+            ("select st_area(g) from t", "st_area"),
+            ("select my_func(1)", "my_func"),
+            // The shell's own, besides the file functions refused for everyone.
+            ("select sha3_query('select 1')", "sha3_query"),
+            (
+                "select shell_add_schema('x', 'main', 't')",
+                "shell_add_schema",
+            ),
+            ("select usleep(1000)", "usleep"),
+            ("select * from fsdir('/etc')", "fsdir"),
+            ("select * from zipfile('x.zip')", "zipfile"),
+            ("select sha3(a) from t", "sha3"),
+            // Built-ins that write, log or hand out pointers, and what reads raw pages or
+            // compiles SQL text.
+            ("select optimize(t) from t", "optimize"),
+            ("select * from pragma_optimize(65538)", "pragma_optimize"),
+            ("select sqlite_log(1, 'x')", "sqlite_log"),
+            ("select fts5(null)", "fts5"),
+            ("select * from sqlite_dbpage('main')", "sqlite_dbpage"),
+            ("select * from bytecode('select 1')", "bytecode"),
+            ("select * from fts3tokenize('simple', 'x')", "fts3tokenize"),
+            // No schema names a built-in, and quoting does not make another name.
+            ("select main.lower('a')", "main.lower"),
+            ("select * from main.json_each('[1]')", "main.json_each"),
+            ("select \"my_func\"(1)", "\"my_func\""),
+            // In a nested place.
+            (
+                "select a from t where a in (select my_func(b) from u)",
+                "my_func",
+            ),
+            (
+                "with x as (select sha3_query(a) v from t) select * from x",
+                "sha3_query",
+            ),
+        ] {
+            sqlite_not_listed(sql, &none, name);
+        }
+        // A virtual table read without arguments is a table to the list (ADR-072, point 6), as
+        // any relation is: the read barrier (`query_only`) is what stops `pragma_optimize`'s
+        // ANALYZE, and `sqlite_dbpage` (which the bundled SQLite leaves out) reads the file's
+        // own pages.
+        for sql in [
+            "select * from pragma_optimize",
+            "select * from sqlite_dbpage",
+        ] {
+            assert!(sqlite(sql, &none).is_ok(), "{sql}");
+        }
+        let sql = "insert into t (a) values (my_func(1))";
+        assert!(matches!(
+            crate::check_agent_write(&spelaion_dialect::SqliteDialect, sql, &none),
+            Err(crate::WriteError::FunctionNotListed(_))
+        ));
+        // The names refused for everyone keep their refusal, whatever the entries say.
+        let all = entries(&[
+            "load_extension",
+            "readfile",
+            "writefile",
+            "edit",
+            "fts3_tokenizer",
+        ]);
+        for sql in [
+            "select load_extension('/tmp/x.so')",
+            "select readfile('/etc/passwd')",
+            "select writefile('/tmp/x', 'y')",
+            "select edit('x', 'vi')",
+            "select fts3_tokenizer('simple')",
+            "select \"READFILE\"('/etc/passwd')",
+        ] {
+            for functions in [&none, &all] {
+                match sqlite(sql, functions) {
+                    Err(ReadError::Rejected(reason)) => {
+                        assert!(reason.contains("reaches outside"), "{sql}: {reason}")
+                    }
+                    other => panic!("{sql}: {other:?}"),
+                }
+            }
+        }
+        // A connection's entry allows an extension's functions, in any letter case.
+        let vectors = entries(&["vector*", "libsql_vector_idx"]);
+        assert!(
+            sqlite(
+                "select vector_distance_cos(a, vector32('[1]')) from t",
+                &vectors
+            )
+            .is_ok()
+        );
+        assert!(
+            sqlite(
+                "select VECTOR_EXTRACT(a), \"Vector32\"('[1]') from t",
+                &vectors
+            )
+            .is_ok()
+        );
+        sqlite_not_listed("select my_func(1)", &vectors, "my_func");
+        // The person's own reads keep today's check.
+        assert!(classify_read_only("sqlite", "select my_func(1), sha3(a) from t").is_ok());
+        assert!(classify_read_only("sqlite", "select readfile('x')").is_err());
+    }
+
+    #[test]
+    fn no_sqlite_listed_name_is_refused_today() {
+        for name in generated_agent_functions("sqlite") {
+            assert_eq!(name.to_ascii_lowercase(), name);
+            let sql = format!("select \"{name}\"(1)");
+            let statement =
+                sqlparser::parser::Parser::parse_sql(&sqlparser::dialect::SQLiteDialect {}, &sql)
+                    .unwrap_or_else(|e| panic!("{sql}: {e}"));
+            assert_eq!(
+                crate::classify::reaches_outside("sqlite", &statement),
+                None,
+                "{name}"
+            );
+        }
+        for line in SQLITE_LIST.lines().filter(|l| !l.starts_with('#')) {
+            let words: Vec<_> = line.split_whitespace().collect();
+            assert!(
+                matches!(
+                    words.as_slice(),
+                    [_] | [_, "table"] | [_, "local" | "shell"] | [_, "table", "local" | "shell"]
+                ),
+                "{line}"
+            );
+        }
+    }
     #[test]
     fn the_persons_own_statements_keep_todays_check() {
         let _list = WithTestList::on();
