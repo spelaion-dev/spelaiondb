@@ -462,10 +462,22 @@ const SETUP_EXAMPLES: Record<string, string> = {
   sqlite: "PRAGMA foreign_keys = ON;",
 };
 
-function Field({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
+/** `labelId` names the label's text, for a control that must take its name from it alone
+ *  (`aria-labelledby`): a label wrapping a text box otherwise adds the box's value to its name. */
+function Field({
+  label,
+  children,
+  className,
+  labelId,
+}: {
+  label: string;
+  children: React.ReactNode;
+  className?: string;
+  labelId?: string;
+}) {
   return (
     <label className={`field ${className ?? ""}`}>
-      <span>{label}</span>
+      <span id={labelId}>{label}</span>
       {children}
     </label>
   );
@@ -1706,8 +1718,9 @@ function ConnectionForm(props: {
             {agentWrites === "allow" && typeApproves && <p className="muted small">{t("fields.mcpTypeApproves")}</p>}
             {/* ADR-072, point 3: one entry per line, as typed; the core checks each one and
                 saves them. Nothing is added here but what the person types. */}
-            <Field label={t("fields.mcpFunctions")}>
+            <Field label={t("fields.mcpFunctions")} labelId="mcp-functions-label">
               <textarea
+                aria-labelledby="mcp-functions-label"
                 className="masking-patterns"
                 name="mcpFunctions"
                 rows={3}
@@ -1716,12 +1729,19 @@ function ConnectionForm(props: {
                 placeholder={t("fields.mcpFunctionsPlaceholder")}
                 disabled={fileFolder}
                 aria-invalid={functionProblems.length > 0}
-                aria-describedby="mcp-functions-hint"
+                aria-describedby={
+                  functionProblems.length > 0 ? "mcp-functions-problems mcp-functions-hint" : "mcp-functions-hint"
+                }
                 onChange={(e) => update({ mcpFunctions: e.target.value.split("\n") })}
               />
             </Field>
             {functionProblems.length > 0 && (
-              <ul className="error small function-problems" role="alert" aria-label={t("fields.mcpFunctionsProblems")}>
+              <ul
+                id="mcp-functions-problems"
+                className="error small function-problems"
+                role="alert"
+                aria-label={t("fields.mcpFunctionsProblems")}
+              >
                 {functionProblems.map((problem) => (
                   <li key={problem.line}>
                     <Icon name="warning" />
