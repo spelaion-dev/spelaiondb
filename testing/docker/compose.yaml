@@ -30,7 +30,7 @@
 # PgBouncer in transaction mode, in front of that PostgreSQL, is on 16432 (SDB-396).
 name: spelaion-test
 
-# The default phase's limits total 11,728 MiB; Trino/Presto/Hive run separately with bastions.
+# The default phase's limits total 11,760 MiB; Trino/Presto/Hive run separately with bastions.
 # check-memory.py enforces an 11.5 GiB ceiling for each active phase and
 # 4 GB left on the CI host for kind, the compiler/tests and the operating system.
 # Keep engine caches below their container limit: a cgroup cap alone just moves an OOM.
@@ -64,6 +64,21 @@ services:
     volumes:
       - ./keys/authorized_keys:/etc/ssh/authorized_keys/spelaion:ro
     networks: [mid, data]
+
+  # The same bastion on OpenSSH 10.6 (SDB-639), with a post-quantum hybrid host key
+  # (`ssh-mldsa44-ed25519`) beside the classical ones on 2231; 2232 is the same server with only
+  # its classical keys. Alone, reaching nothing: it tests host keys, not tunnels.
+  bastion-pq:
+    mem_limit: 32m
+    build:
+      context: ./bastion
+      dockerfile: Dockerfile.openssh-10.6
+    ports:
+      - "127.0.0.1:2231:22"
+      - "127.0.0.1:2232:2200"
+    volumes:
+      - ./keys/authorized_keys:/etc/ssh/authorized_keys/spelaion:ro
+    networks: [public]
 
   # PostgreSQL 17 with PostGIS available (the map view's tests, ADR-045). The image's own
   # init script is hidden by the mount below: only `spelaion_gis` has the extension, so the
