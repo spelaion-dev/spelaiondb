@@ -13611,6 +13611,13 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
 
   step("MCP server page, Security: a function added in the connection form shows in the connection's row (SDB-494)");
   {
+    // From the Connections page, wherever the app is: run alone, it opens on the MCP server
+    // page. Clicking the button when it is already pressed would close the sidebar.
+    const connectionsButton = page
+      .getByRole("navigation", { name: "Activity bar" })
+      .getByRole("button", { name: "Connections", exact: true });
+    if ((await connectionsButton.getAttribute("aria-pressed")) !== "true") await connectionsButton.click();
+    await mcp.waitFor({ state: "detached" });
     await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
     const form = page.locator(".modal.wizard");
     await form.locator(".engine-card", { hasText: "SQLite" }).click();
