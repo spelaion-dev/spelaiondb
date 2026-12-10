@@ -275,8 +275,9 @@ aggregates and window functions), with every aggregate also callable with the co
 suffixes (`countIf`, `sumArrayIf`, `uniqState`) and parameters (`quantile(0.5)(x)`). Left off:
 what only waits (`sleep`), dictionaries (`dictGet…`, whose source may be another server, a URL
 or a program) and the regions' dictionaries, what reads the server's files, disks, binary or
-certificate, `hasColumnInTable` (it can connect to another host), and what writes to the
-server's log or to Keeper. Its table functions: only those that read nothing outside the server,
+certificate, `hasColumnInTable` (it can connect to another host), `getClientHTTPHeader` (the
+request's headers may carry the connection's credentials), and what writes to the server's log or
+to Keeper. Its table functions: only those that read nothing outside the server,
 since a ClickHouse agent's barrier is the session's `readonly` setting, which stops writes and
 not reads: generators (`numbers`, `zeros`, `generateRandom`, `values`…) and the server's own
 tables (`merge`, `view`, `loop`, `mergeTreeIndex`…). `dictionary`, `format` and every table
