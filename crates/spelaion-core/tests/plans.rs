@@ -56,7 +56,12 @@ async fn open_with_setup(
         keepalive: None,
         statement_timeout: Some(Duration::from_secs(5)),
         session: setup,
-        mcp: Default::default(),
+        // Agents' plans of `pg_sleep(30)` show that an estimated plan runs nothing; agents may
+        // call it only where the connection lists it (ADR-072).
+        mcp: spelaion_config::McpConfig {
+            functions: vec!["pg_sleep".into()],
+            ..Default::default()
+        },
         masking: Default::default(),
     };
     Some(

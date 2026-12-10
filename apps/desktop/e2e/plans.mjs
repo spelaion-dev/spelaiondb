@@ -9,7 +9,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
-import { webviewPage } from "./cdpPage.mjs";
+import { ROWS, webviewPage } from "./cdpPage.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
 const checkout = spawnSync("git", ["rev-parse", "HEAD"], { cwd:root, encoding:"utf8", windowsHide:true });
@@ -104,7 +104,7 @@ async function ordinaryResult(panel) {
     await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("workspace_info"));
     assert.ok(calls.includes("workspace_info"), "the real native transport observation works before running SQL");
     await panel.locator(".cm-content").click(); await page.keyboard.press("Control+Shift+Enter");
-    await panel.locator(".statusline", { hasText: "8 rows" }).waitFor();
+    await panel.locator(ROWS, { hasText: "8 rows" }).waitFor();
     const id = await Promise.race([captured, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`ordinary result not observed; actual command names: ${calls.join(", ")}`)), 30_000); })]);
     console.log(`Observed ordinary result handle ${id} through real native calls.`);
     return id;
@@ -305,7 +305,7 @@ try {
     await page.locator(".connection-row").filter({ hasText: file.name }).locator(":scope > .label").dblclick();
     panel = page.locator(".tab-panel:not([hidden])"); await panel.locator(".status-connecting").waitFor({ state: "detached" });
     await replace(panel, fileSetup); await page.keyboard.press("Control+Shift+Enter");
-    await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+    await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
     await replace(panel, fileQuery);
     await panel.locator(".editor-actions").getByRole("button", { name: "Explain query", exact: true }).click();
     plan = panel.getByRole("region", { name: "Execution plan", exact: true });

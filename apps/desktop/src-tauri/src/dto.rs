@@ -1768,6 +1768,8 @@ pub struct SafeguardsItem {
     pub manual_commit: bool,
     /// The first write switches a tab to manual commit (ADR-031).
     pub smart_commit: bool,
+    /// A person approves each agent's write (ADR-071).
+    pub confirm_agent_writes: bool,
 }
 
 impl From<spelaion_config::Safeguards> for SafeguardsItem {
@@ -1779,6 +1781,7 @@ impl From<spelaion_config::Safeguards> for SafeguardsItem {
             close_idle_transaction_after: s.close_idle_transaction_after,
             manual_commit: s.manual_commit,
             smart_commit: s.smart_commit,
+            confirm_agent_writes: s.confirm_agent_writes,
         }
     }
 }
@@ -1837,6 +1840,8 @@ pub struct ConnectionTypeDraft {
     pub manual_commit: bool,
     #[serde(default)]
     pub smart_commit: bool,
+    #[serde(default)]
+    pub confirm_agent_writes: bool,
     /// Column patterns every connection of the type masks (ADR-051).
     #[serde(default)]
     pub mask_columns: Vec<String>,
@@ -1846,6 +1851,9 @@ pub struct ConnectionTypeDraft {
     /// This user is not asked before every run in the editor (ADR-098).
     #[serde(default)]
     pub waive_confirm_execution: bool,
+    /// This user's writes in the editor commit as they run: no smart commit (ADR-101).
+    #[serde(default)]
+    pub waive_smart_commit: bool,
 }
 
 impl From<&spelaion_config::ConnectionTypeConfig> for ConnectionTypeDraft {
@@ -1861,9 +1869,11 @@ impl From<&spelaion_config::ConnectionTypeConfig> for ConnectionTypeDraft {
             close_idle_transaction_after: c.close_idle_transaction_after,
             manual_commit: c.manual_commit,
             smart_commit: c.smart_commit,
+            confirm_agent_writes: c.confirm_agent_writes,
             mask_columns: c.mask_columns.clone(),
             waive_confirm_data_changes: c.waive_confirm_data_changes,
             waive_confirm_execution: c.waive_confirm_execution,
+            waive_smart_commit: c.waive_smart_commit,
         }
     }
 }
@@ -1881,9 +1891,11 @@ impl From<ConnectionTypeDraft> for spelaion_config::ConnectionTypeConfig {
             close_idle_transaction_after: d.close_idle_transaction_after,
             manual_commit: d.manual_commit,
             smart_commit: d.smart_commit,
+            confirm_agent_writes: d.confirm_agent_writes,
             mask_columns: d.mask_columns,
             waive_confirm_data_changes: d.waive_confirm_data_changes,
             waive_confirm_execution: d.waive_confirm_execution,
+            waive_smart_commit: d.waive_smart_commit,
         }
     }
 }
@@ -1914,26 +1926,30 @@ pub struct ConnectionTypeItem {
     /// What the editor asks before a run and before applying table edits: `safeguards` with
     /// this user's waivers taken off (ADR-098).
     pub editor: SafeguardsItem,
-    /// The editor's questions this user turned off for themselves (ADR-098).
+    /// The editor's questions (ADR-098) and smart commit (ADR-101) this user turned off for
+    /// themselves.
     pub waivers: WaiversItem,
-    /// This user may turn its questions off: no team defines it (ADR-098).
+    /// This user may turn its questions and smart commit off: no team defines it (ADR-098).
     pub waivable: bool,
 }
 
-/// The editor's questions a user turned off on a type (ADR-098).
+/// The editor's questions (ADR-098) and smart commit (ADR-101) a user turned off on a type.
 #[derive(Debug, Clone, Copy, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WaiversItem {
     pub data_changes: bool,
     pub execution: bool,
+    pub smart_commit: bool,
 }
 
-/// One of the editor's questions a user may turn off for themselves (ADR-098).
+/// One of the editor's questions (ADR-098), or smart commit (ADR-101), that a user may turn off
+/// for themselves.
 #[derive(Debug, Clone, Copy, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum WaivedQuestionItem {
     DataChanges,
     Execution,
+    SmartCommit,
 }
 
 impl From<WaivedQuestionItem> for spelaion_config::WaivedQuestion {
@@ -1941,6 +1957,7 @@ impl From<WaivedQuestionItem> for spelaion_config::WaivedQuestion {
         match q {
             WaivedQuestionItem::DataChanges => Self::DataChanges,
             WaivedQuestionItem::Execution => Self::Execution,
+            WaivedQuestionItem::SmartCommit => Self::SmartCommit,
         }
     }
 }
@@ -1964,6 +1981,7 @@ impl From<&spelaion_config::ConnectionType> for ConnectionTypeItem {
             waivers: WaiversItem {
                 data_changes: t.waivers.data_changes,
                 execution: t.waivers.execution,
+                smart_commit: t.waivers.smart_commit,
             },
             waivable: t.waivable(),
         }
@@ -2666,6 +2684,33 @@ pub struct ScriptSummaryItem {
     pub stop: Option<ScriptStopItem>,
     pub execution_ms: f64,
     pub fetch_ms: f64,
+    /// The statements that failed, in the order they ran (SDB-570): the first
+    /// [`spelaion_core::LISTED_FAILURES`]; `failed` counts them all.
+    pub failures: Vec<FailedStatementItem>,
+}
+
+/// A statement of a script that failed (SDB-570): where it is in the text that ran, in bytes,
+/// the line it starts on, from 1, and its error.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FailedStatementItem {
+    pub index: u32,
+    pub start: u32,
+    pub end: u32,
+    pub line: u32,
+    pub message: String,
+}
+
+impl From<spelaion_core::FailedStatement> for FailedStatementItem {
+    fn from(f: spelaion_core::FailedStatement) -> Self {
+        Self {
+            index: u32_of(f.index),
+            start: u32_of(f.start),
+            end: u32_of(f.end),
+            line: u32_of(f.line),
+            message: f.message,
+        }
+    }
 }
 
 impl From<spelaion_core::ScriptSummary> for ScriptSummaryItem {
@@ -2679,6 +2724,11 @@ impl From<spelaion_core::ScriptSummary> for ScriptSummaryItem {
             stop: s.stop.map(ScriptStopItem::from),
             execution_ms: millis(s.execution),
             fetch_ms: millis(s.fetch),
+            failures: s
+                .failures
+                .into_iter()
+                .map(FailedStatementItem::from)
+                .collect(),
         }
     }
 }
@@ -3741,7 +3791,72 @@ pub struct KeyTableItem {
     pub schema: String,
     pub name: String,
     pub primary_key: Vec<String>,
-    pub writable: bool,
+}
+
+/// A query result's table, if its rows are matched to one, and whether they can be edited
+/// (ADR-099, point 8): both from one catalog read.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryTableItem {
+    pub table: Option<KeyTableItem>,
+    pub editability: EditabilityItem,
+}
+
+/// Whether the page may offer to edit a result's rows, as the core decides it (ADR-099).
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum EditabilityItem {
+    Editable,
+    ReadOnly { reason: ReadOnlyReasonItem },
+}
+
+/// Why a result's rows cannot be edited: `spelaion_core::ReadOnlyReason`.
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ReadOnlyReasonItem {
+    ConnectionReadOnly,
+    SessionReadOnly,
+    StandardReading,
+    QueryOnEngine,
+    NotOneTable,
+    TableNotCertain,
+    NotATable,
+    NoPrimaryKey,
+    KeyNotInResult,
+    NotTableColumns,
+    OtherSource,
+    TableChanged,
+}
+
+impl From<spelaion_core::Editability> for EditabilityItem {
+    fn from(editability: spelaion_core::Editability) -> Self {
+        match editability {
+            spelaion_core::Editability::Editable => Self::Editable,
+            spelaion_core::Editability::ReadOnly(reason) => Self::ReadOnly {
+                reason: reason.into(),
+            },
+        }
+    }
+}
+
+impl From<spelaion_core::ReadOnlyReason> for ReadOnlyReasonItem {
+    fn from(reason: spelaion_core::ReadOnlyReason) -> Self {
+        use spelaion_core::ReadOnlyReason as R;
+        match reason {
+            R::ConnectionReadOnly => Self::ConnectionReadOnly,
+            R::SessionReadOnly => Self::SessionReadOnly,
+            R::StandardReading => Self::StandardReading,
+            R::QueryOnEngine => Self::QueryOnEngine,
+            R::NotOneTable => Self::NotOneTable,
+            R::TableNotCertain => Self::TableNotCertain,
+            R::NotATable => Self::NotATable,
+            R::NoPrimaryKey => Self::NoPrimaryKey,
+            R::KeyNotInResult => Self::KeyNotInResult,
+            R::NotTableColumns => Self::NotTableColumns,
+            R::OtherSource => Self::OtherSource,
+            R::TableChanged => Self::TableChanged,
+        }
+    }
 }
 
 /// Where rows copied as UPDATE statements come from (SDB-388): a table data tab's table, or
@@ -4382,6 +4497,38 @@ impl From<spelaion_config::TlsModeConfig> for TlsModeItem {
     }
 }
 
+/// What agents may do on a connection (`[mcp] writes`, ADR-019 and ADR-071).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentWritesItem {
+    /// Only read.
+    Deny,
+    /// Write once a person approves each write in the app.
+    Confirm,
+    /// Read and write, unattended.
+    Allow,
+}
+
+impl From<spelaion_config::WritePolicy> for AgentWritesItem {
+    fn from(policy: spelaion_config::WritePolicy) -> Self {
+        match policy {
+            spelaion_config::WritePolicy::Deny => Self::Deny,
+            spelaion_config::WritePolicy::Confirm => Self::Confirm,
+            spelaion_config::WritePolicy::Allow => Self::Allow,
+        }
+    }
+}
+
+impl From<AgentWritesItem> for spelaion_config::WritePolicy {
+    fn from(item: AgentWritesItem) -> Self {
+        match item {
+            AgentWritesItem::Deny => Self::Deny,
+            AgentWritesItem::Confirm => Self::Confirm,
+            AgentWritesItem::Allow => Self::Allow,
+        }
+    }
+}
+
 /// A PostgreSQL connection's pooler (SDB-396).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
@@ -4494,8 +4641,11 @@ pub struct ConnectionDraftItem {
     /// Seconds a statement may run from the editor (ADR-035); `None` or 0 for no limit.
     pub statement_timeout: Option<u32>,
     pub mcp_exposed: bool,
-    /// Agents may write (`[mcp] writes = "allow"`, ADR-019).
-    pub mcp_writes: bool,
+    /// What agents may do: only read, write after approval, or read and write.
+    pub mcp_writes: AgentWritesItem,
+    /// Functions agents may call besides the engine's own (ADR-072, `[mcp] functions`), one
+    /// entry per line as typed; the core trims, checks and saves them.
+    pub mcp_functions: Vec<String>,
     /// SQL run on every new session (ADR-037); empty for none.
     pub session_setup: String,
     /// A setup statement the database rejects is skipped.
@@ -4570,7 +4720,8 @@ impl TryFrom<ConnectionDraftItem> for spelaion_config::ConnectionDraft {
             connect_timeout: item.connect_timeout,
             statement_timeout: item.statement_timeout,
             mcp_exposed: item.mcp_exposed,
-            mcp_writes: item.mcp_writes,
+            mcp_writes: item.mcp_writes.into(),
+            mcp_functions: item.mcp_functions,
             session: spelaion_config::SessionDraft {
                 setup: item.session_setup,
                 ignore_setup_errors: item.ignore_setup_errors,
@@ -4644,7 +4795,8 @@ impl From<spelaion_config::ConnectionDraft> for ConnectionDraftItem {
             connect_timeout: draft.connect_timeout,
             statement_timeout: draft.statement_timeout,
             mcp_exposed: draft.mcp_exposed,
-            mcp_writes: draft.mcp_writes,
+            mcp_writes: draft.mcp_writes.into(),
+            mcp_functions: draft.mcp_functions,
             session_setup: draft.session.setup,
             ignore_setup_errors: draft.session.ignore_setup_errors,
             default_schema: draft.session.schema,
@@ -6658,6 +6810,46 @@ pub enum McpInstallStateItem {
     Unreadable,
 }
 
+/// The MCP page's state (ADR-104), as the core decides it: never "running", which nothing here
+/// can prove.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum McpServerStateItem {
+    NotSetUp,
+    SetUp {
+        clients: u32,
+    },
+    Called {
+        #[specta(type = specta_typescript::Number)]
+        at_ms: i64,
+        client: String,
+        clients: u32,
+    },
+}
+
+impl From<spelaion_core::McpServerState> for McpServerStateItem {
+    fn from(state: spelaion_core::McpServerState) -> Self {
+        use spelaion_core::McpServerState;
+        match state {
+            McpServerState::NotSetUp => Self::NotSetUp,
+            McpServerState::SetUp { clients } => Self::SetUp { clients },
+            McpServerState::Called {
+                at_ms,
+                client,
+                clients,
+            } => Self::Called {
+                at_ms,
+                client,
+                clients,
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum McpConfigLanguageItem {
@@ -6796,6 +6988,8 @@ pub enum McpVisibilityItem {
 pub enum McpAccessKindItem {
     ReadOnly,
     ReadWrite,
+    /// A person approves each write (ADR-071).
+    WriteAfterApproval,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Type)]
@@ -6805,7 +6999,6 @@ pub enum McpReadOnlyReasonItem {
     ConnectionOverride,
     Connection,
     WritesDenied,
-    ConfirmUnsupported,
     /// The engine cannot run agents' writes yet (`runs_agent_writes`).
     EngineWithoutWrites,
 }
@@ -6828,6 +7021,10 @@ pub struct McpAccessItem {
     pub restriction_workspace: Option<String>,
     pub read_only_override: Option<bool>,
     pub kind: Option<ConnectionTypeItem>,
+    /// The functions its file lets agents call besides the engine's own (ADR-072,
+    /// `[mcp] functions`), as written there. A repository's connection changes them in the
+    /// repository's file, never from this page.
+    pub functions: Vec<String>,
 }
 
 impl McpAccessItem {
@@ -6845,6 +7042,11 @@ impl McpAccessItem {
                 Some(McpAccessKindItem::ReadWrite),
                 None,
             ),
+            AgentView::Visible(AgentAccess::WriteAfterApproval) => (
+                McpVisibilityItem::Visible,
+                Some(McpAccessKindItem::WriteAfterApproval),
+                None,
+            ),
             AgentView::Visible(AgentAccess::ReadOnly(because)) => (
                 McpVisibilityItem::Visible,
                 Some(McpAccessKindItem::ReadOnly),
@@ -6855,9 +7057,6 @@ impl McpAccessItem {
                     }
                     ReadOnlyBecause::Connection => McpReadOnlyReasonItem::Connection,
                     ReadOnlyBecause::WritesDenied => McpReadOnlyReasonItem::WritesDenied,
-                    ReadOnlyBecause::ConfirmUnsupported => {
-                        McpReadOnlyReasonItem::ConfirmUnsupported
-                    }
                     ReadOnlyBecause::EngineWithoutWrites => {
                         McpReadOnlyReasonItem::EngineWithoutWrites
                     }
@@ -6879,6 +7078,7 @@ impl McpAccessItem {
             kind: connection.kind.as_ref().map(ConnectionTypeItem::from),
             restriction_workspace: connection.override_scope,
             read_only_override: connection.read_only_override,
+            functions: entry.file.mcp.functions.clone(),
         }
     }
 }
@@ -6978,6 +7178,8 @@ pub struct AuditFilterItem {
     pub session: Option<String>,
     /// Only one folder's entries, or only those with none (ADR-075).
     pub folder: Option<AuditFolderItem>,
+    /// Only the calls refused for this reason (ADR-072, point 7).
+    pub refusal: Option<AuditRefusalItem>,
 }
 
 /// The folder the Activity tab keeps (ADR-075).
@@ -7001,6 +7203,61 @@ impl From<AuditFilterItem> for spelaion_core::AuditFilter {
                 AuditFolderItem::Folder { root } => spelaion_core::AuditFolder::Folder(root),
                 AuditFolderItem::NoFolder => spelaion_core::AuditFolder::NoFolder,
             }),
+            code: f.refusal.map(|refusal| match refusal {
+                AuditRefusalItem::FunctionNotListed => {
+                    spelaion_core::FailureCode::FunctionNotListed
+                }
+            }),
+        }
+    }
+}
+
+/// Why a refused call was refused, for the Activity tab's filter (ADR-072, point 7).
+#[derive(Debug, Clone, Copy, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AuditRefusalItem {
+    /// It called a function that is not on the list of functions agents may call.
+    FunctionNotListed,
+}
+
+/// How many calls of one function agents were refused on one connection (ADR-072, point 7),
+/// as the core counts them. `function` is an agent's text: shown as text.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RefusedFunctionItem {
+    /// The connection's folder (ADR-075); null for a personal connection.
+    pub folder: Option<String>,
+    pub connection: String,
+    pub function: String,
+    #[specta(type = specta_typescript::Number)]
+    pub count: i64,
+}
+
+impl From<spelaion_core::RefusedFunctionCount> for RefusedFunctionItem {
+    fn from(count: spelaion_core::RefusedFunctionCount) -> Self {
+        Self {
+            folder: count.folder,
+            connection: count.connection,
+            function: count.function,
+            count: count.count,
+        }
+    }
+}
+
+/// An entry of the connection form's functions the core refuses (ADR-072, point 3).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FunctionEntryProblemItem {
+    /// Its line in the field, from 0.
+    pub line: u32,
+    pub message: String,
+}
+
+impl From<spelaion_config::FunctionEntryProblem> for FunctionEntryProblemItem {
+    fn from(problem: spelaion_config::FunctionEntryProblem) -> Self {
+        Self {
+            line: u32::try_from(problem.line).unwrap_or(u32::MAX),
+            message: problem.message,
         }
     }
 }
@@ -7032,6 +7289,44 @@ pub struct AuditEventItem {
     pub database: Option<String>,
     /// What kind of call it was, from its tool (SDB-32): read, write or catalog.
     pub action: AuditActionItem,
+    /// How asking the person to approve this write ended (ADR-071, point 12); none where no
+    /// approval was asked.
+    pub approval: Option<AuditApprovalItem>,
+}
+
+/// How asking a person to approve an agent's write ended, as the audit keeps it (ADR-071).
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AuditApprovalItem {
+    Approved,
+    Denied,
+    NoApp,
+    Refused,
+    TooManyWaiting,
+    Lost,
+    UnreadableAnswer,
+    NoAnswer,
+    Withdrawn,
+    /// Written by a newer version.
+    Unknown,
+}
+
+impl From<spelaion_core::AuditApproval> for AuditApprovalItem {
+    fn from(approval: spelaion_core::AuditApproval) -> Self {
+        use spelaion_core::AuditApproval;
+        match approval {
+            AuditApproval::Approved => Self::Approved,
+            AuditApproval::Denied => Self::Denied,
+            AuditApproval::NoApp => Self::NoApp,
+            AuditApproval::Refused => Self::Refused,
+            AuditApproval::TooManyWaiting => Self::TooManyWaiting,
+            AuditApproval::Lost => Self::Lost,
+            AuditApproval::UnreadableAnswer => Self::UnreadableAnswer,
+            AuditApproval::NoAnswer => Self::NoAnswer,
+            AuditApproval::Withdrawn => Self::Withdrawn,
+            AuditApproval::Unknown => Self::Unknown,
+        }
+    }
 }
 
 /// What kind of call an MCP entry records (SDB-32), as the core reads it from the tool.
@@ -7075,6 +7370,7 @@ impl From<spelaion_core::AuditRecord> for AuditEventItem {
             folder: e.folder,
             database: e.database,
             action,
+            approval: e.approval.map(AuditApprovalItem::from),
         }
     }
 }
@@ -7855,6 +8151,19 @@ pub struct RecentFileItem {
     pub name: String,
     /// Still on disk (checked when listed).
     pub exists: bool,
+}
+
+/// A connection the user used recently (SDB-603), as the core keeps it: its identity and when
+/// the app last opened a session on it. Nothing else: the page shows the connection as the
+/// explorer lists it now, and leaves out one it no longer lists (deleted, or its folder closed
+/// or not trusted).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentConnectionItem {
+    pub connection: ConnectionKeyItem,
+    /// Milliseconds since the Unix epoch.
+    #[specta(type = specta_typescript::Number)]
+    pub used_ms: i64,
 }
 
 /// The numbers about a grid selection (the calc panel), computed by the core over the stored

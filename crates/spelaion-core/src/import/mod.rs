@@ -1432,6 +1432,7 @@ mod tests {
             close_idle_transaction_after: None,
             manual_commit: false,
             smart_commit: false,
+            confirm_agent_writes: false,
         };
         let nothing = |_: ImportProgress| {};
         let outcome = tokio::time::timeout(

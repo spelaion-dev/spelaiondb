@@ -102,7 +102,8 @@ impl Store {
     /// Replaces every portable row with `rows`, in one transaction: a portable setting the rows
     /// leave out goes back to its default, and the rows of this computer stay. A row that is not
     /// portable, too long, or that a trigger refuses fails the whole replace and nothing changes.
-    /// The MCP read-only mode stays on when it is on here.
+    /// The MCP read-only mode, and asking to approve agents' writes (ADR-071), stay on when they
+    /// are on here.
     pub fn replace_portable_settings(
         &self,
         rows: &[(String, String)],
@@ -119,6 +120,7 @@ impl Store {
             return Err(StoreError::new(format!("the value of {key:?} is too long")));
         }
         let read_only_here = self.mcp_read_only()?;
+        let approval_here = self.mcp_approval()?;
         let transaction = self.conn.unchecked_transaction()?;
         let existing: Vec<String> = {
             let mut statement = transaction.prepare("select key from personal_settings")?;
@@ -146,6 +148,14 @@ impl Store {
                 "insert into personal_settings (key, value) values (?1, 'on')
                  on conflict (key) do update set value = excluded.value",
                 [MCP_READ_ONLY],
+            )?;
+        }
+        // An import never lets agents write without the approval asked for here.
+        if approval_here {
+            transaction.execute(
+                "insert into personal_settings (key, value) values ('mcp.approval', 'writes')
+                 on conflict (key) do update set value = excluded.value",
+                [],
             )?;
         }
         transaction.commit()?;
@@ -356,6 +366,27 @@ mod tests {
             .replace_portable_settings(&rows(&[("mcp.read_only", "on")]))
             .unwrap();
         assert!(store.mcp_read_only().unwrap());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_import_never_stops_asking_to_approve_agents_writes() {
+        let (store, dir) = store("mcp-approval");
+        store.set_mcp_approval(true).unwrap();
+        for file in [rows(&[("mcp.approval", "off")]), rows(&[])] {
+            store.replace_portable_settings(&file).unwrap();
+            assert!(store.mcp_approval().unwrap(), "{file:?}");
+        }
+        // Off here: the file may turn it on, and its wait moves too.
+        store.set_mcp_approval(false).unwrap();
+        store
+            .replace_portable_settings(&rows(&[
+                ("mcp.approval", "writes"),
+                ("mcp.approval_wait", "45"),
+            ]))
+            .unwrap();
+        assert!(store.mcp_approval().unwrap());
+        assert_eq!(store.mcp_approval_wait().unwrap(), 45);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

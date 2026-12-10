@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
-import { webviewPage } from "./cdpPage.mjs";
+import { ROWS, webviewPage } from "./cdpPage.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
 const profile = mkdtempSync(join(tmpdir(), "spelaion-completion-"));
@@ -39,7 +39,7 @@ try {
   const content = panel.locator(".cm-content");
   // New query opens a session but never runs SQL.
   await content.click(); await page.keyboard.insertText("SELECT 1;"); await page.keyboard.press("Control+Shift+Enter");
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   async function complete(text) {
     await content.click(); await page.keyboard.press("Control+A"); await page.keyboard.insertText(text); await page.keyboard.press("Control+Space"); await page.waitForTimeout(150);
   }

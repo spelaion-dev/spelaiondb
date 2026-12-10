@@ -3,11 +3,17 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { call, commands, type AuditEventItem, type AuditFolderItem, type AuditSessionItem, type AuditStatusItem } from "../api";
+import { call, commands, type AuditEventItem, type AuditFolderItem, type AuditSessionItem, type AuditStatusItem, type PendingApprovalItem, type RefusedFunctionItem } from "../api";
+import { answerApproval, useNow, usePendingApprovals } from "../approvals";
+import { secondsLeft, timeLeftText, visibleName } from "../approvalText";
+import { ApprovalConnection, StatementSummary, StatementText } from "./ApprovalDialog";
 import { chooseSavePath } from "../dialogs";
 import { folderLabels } from "../folderLabels";
 import { keyOf, listedConnection } from "../connectionIdentity";
 import { useApp } from "../store";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
+import { PagePanel } from "./FullPage";
+import { Segmented } from "./Segmented";
 
 /** The folder filter's value: every folder, one folder's root, or the entries with none. */
 type FolderChoice = { kind: "all" } | { kind: "folder"; root: string } | { kind: "noFolder" };
@@ -27,6 +33,10 @@ function folderFilter(choice: FolderChoice): AuditFolderItem | null {
   }
 }
 
+/** The status filter's value: every call, one status, or the calls refused because they call a
+ *  function that is not on the list (ADR-072, point 7). */
+type StatusChoice = AuditStatusItem | "" | "functionNotListed";
+
 const PAGE = 500;
 
 /** Puts a logged statement in a new editor tab on its own folder's connection (SDB-32), never
@@ -39,6 +49,7 @@ function openInEditor(event: AuditEventItem) {
   app.setSidebarSection("connections");
 }
 type Sub = "events" | "sessions";
+const SUBS: Sub[] = ["events", "sessions"];
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -49,32 +60,106 @@ export function ActivityTab() {
   const [sub, setSub] = useState<Sub>("events");
   const [session, setSession] = useState<AuditSessionItem | null>(null);
   return (
-    <div className="mcp-activity">
-      <div className="mcp-subtabs" role="tablist" aria-label={t("activity.views")}>
-        {(["events", "sessions"] as Sub[]).map((name) => (
-          <button
-            key={name}
-            role="tab"
-            aria-selected={sub === name}
-            onClick={() => {
-              setSub(name);
-              if (name === "sessions") setSession(null);
-            }}
-          >
-            {t(`activity.${name}`)}
-          </button>
-        ))}
-      </div>
-      {sub === "events" && <Events session={session} onLeaveSession={() => setSession(null)} />}
-      {sub === "sessions" && (
-        <Sessions
-          onOpen={(s) => {
-            setSession(s);
-            setSub("events");
+    <>
+    <PendingApprovals />
+    <PagePanel
+      title={t("activity.title")}
+      titleId="mcp-activity-title"
+      className="mcp-activity"
+      action={
+        <Segmented<Sub>
+          label={t("activity.views")}
+          value={sub}
+          options={SUBS.map((name) => ({ value: name, label: t(`activity.${name}`) }))}
+          onChange={(name) => {
+            setSub(name);
+            if (name === "sessions") setSession(null);
           }}
         />
-      )}
-    </div>
+      }
+    >
+      <div className="page-panel-body">
+        {sub === "events" && <Events session={session} onLeaveSession={() => setSession(null)} />}
+        {sub === "sessions" && (
+          <Sessions
+            onOpen={(s) => {
+              setSession(s);
+              setSub("events");
+            }}
+          />
+        )}
+      </div>
+    </PagePanel>
+    </>
+  );
+}
+
+/** Agents' writes waiting for the person's approval (ADR-071, point 12), at the top, from the
+ *  core's own list: not audit entries, which cannot change. The same Approve and Deny as the
+ *  dialog; the core says what an answer did. Nothing is drawn while none waits. */
+function PendingApprovals() {
+  const { t } = useTranslation("mcp");
+  const pending = usePendingApprovals();
+  const now = useNow((pending?.length ?? 0) > 0);
+  const [busy, setBusy] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (!pending || pending.length === 0) return null;
+
+  async function answer(request: PendingApprovalItem, approve: boolean) {
+    setBusy(request.id);
+    setError(null);
+    try {
+      const done = await answerApproval(request.id, approve ? { kind: "approve" } : { kind: "deny", note: null });
+      switch (done.kind) {
+        case "answered":
+          break;
+        case "expired":
+        case "notPending":
+          setError(t("approval.noLongerWaits", { connection: visibleName(request.connectionName) }));
+          break;
+        case "readOnlyFailed":
+          setError(t("approval.readOnlyFailed", { error: done.message }));
+          break;
+        default: {
+          const never: never = done;
+          return never;
+        }
+      }
+    } catch (e) {
+      setError(t("approval.couldNotAnswer", { error: message(e) }));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <PagePanel title={t("approval.pendingTitle", { count: pending.length })} titleId="mcp-pending-title" className="mcp-pending">
+      {error && <p className="error page-panel-note" role="alert">{error}</p>}
+      <ul className="page-list mcp-pending-list" aria-labelledby="mcp-pending-title">
+        {pending.map((request) => (
+          <li key={request.id} className="mcp-pending-row" data-approval={request.id}>
+            <div className="mcp-pending-text">
+              <div className="mcp-pending-head">
+                <ApprovalConnection request={request} />
+                <StatementSummary request={request} />
+                <span className="muted">
+                  {t("approval.from", { client: visibleName(request.clientName) })} · {t("approval.left", { time: timeLeftText(secondsLeft(request.deadlineMs, now)) })}
+                </span>
+              </div>
+              <StatementText statement={request.statement} label={t("approval.statement")} className="mcp-pending-statement" />
+            </div>
+            <div className="mcp-pending-actions">
+              <button type="button" disabled={busy !== null} onClick={() => void answer(request, false)}>
+                {t("approval.deny")}
+              </button>
+              <button type="button" disabled={busy !== null} onClick={() => void answer(request, true)}>
+                {t("approval.approve")}
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </PagePanel>
   );
 }
 
@@ -84,7 +169,7 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [tool, setTool] = useState("");
-  const [status, setStatus] = useState<AuditStatusItem | "">("");
+  const [status, setStatus] = useState<StatusChoice>("");
   const [folder, setFolder] = useState<FolderChoice>({ kind: "all" });
   /** The folders the log records (ADR-075), as the core lists them. */
   const [folders, setFolders] = useState<string[]>([]);
@@ -104,21 +189,37 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
   }, [search]);
 
   const filter = useMemo(
-    () => ({ search: query, tool: tool || null, status: status || null, session: session?.session ?? null, folder: folderFilter(folder) }),
+    () => ({
+      search: query,
+      tool: tool || null,
+      status: status === "functionNotListed" ? ("refused" as const) : status || null,
+      session: session?.session ?? null,
+      folder: folderFilter(folder),
+      refusal: status === "functionNotListed" ? ("functionNotListed" as const) : null,
+    }),
     [query, tool, status, session, folder],
   );
+  /** Per connection and function, the calls refused for a function not on the list, as the
+   *  core counts them among what the filter keeps; shown with that filter only. */
+  const [refusedFunctions, setRefusedFunctions] = useState<RefusedFunctionItem[]>([]);
 
   useEffect(() => {
     let current = true;
     setLoading(true);
     setError(null);
-    Promise.all([call(commands.auditEvents(filter, 0, PAGE)), call(commands.auditTools()), call(commands.auditFolders())])
-      .then(([page, toolNames, folderRoots]) => {
+    Promise.all([
+      call(commands.auditEvents(filter, 0, PAGE)),
+      call(commands.auditTools()),
+      call(commands.auditFolders()),
+      filter.refusal ? call(commands.auditRefusedFunctions(filter)) : Promise.resolve([]),
+    ])
+      .then(([page, toolNames, folderRoots, counts]) => {
         if (!current) return;
         setEvents(page.events);
         setTotal(page.total);
         setTools(toolNames);
         setFolders(folderRoots);
+        setRefusedFunctions(counts);
       })
       .catch((e: unknown) => current && setError(message(e)))
       .finally(() => current && setLoading(false));
@@ -180,11 +281,12 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
             <option key={name} value={name}>{name}</option>
           ))}
         </select>
-        <select aria-label={t("activity.status")} value={status} onChange={(e) => setStatus(e.currentTarget.value as AuditStatusItem | "")}>
+        <select aria-label={t("activity.status")} value={status} onChange={(e) => setStatus(e.currentTarget.value as StatusChoice)}>
           <option value="">{t("activity.allStatuses")}</option>
           {(["ok", "error", "refused", "cleared"] as AuditStatusItem[]).map((s) => (
             <option key={s} value={s}>{t(`activity.statusName.${s}`)}</option>
           ))}
+          <option value="functionNotListed">{t("activity.functionNotListed")}</option>
         </select>
         <select
           aria-label={t("activity.folder")}
@@ -219,6 +321,29 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
       )}
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p className="mcp-notice">{notice}</p>}
+      {status === "functionNotListed" && refusedFunctions.length > 0 && (
+        <table className="mcp-refused-functions" aria-label={t("activity.refusedFunctions")}>
+          <caption>{t("activity.refusedFunctions")}</caption>
+          <thead>
+            <tr>
+              <th>{t("activity.folder")}</th>
+              <th>{t("activity.connection")}</th>
+              <th>{t("activity.function")}</th>
+              <th className="count">{t("activity.calls")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {refusedFunctions.map((r) => (
+              <tr key={`${r.folder ?? ""}\u0000${r.connection}\u0000${r.function}`} data-connection={r.connection}>
+                <td title={r.folder ?? t("activity.noFolderHint")}>{r.folder === null ? <span className="muted">{t("activity.noFolder")}</span> : (folderNames.get(r.folder) ?? r.folder)}</td>
+                <td>{r.connection}</td>
+                <td><code>{r.function}</code></td>
+                <td className="count">{r.count}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       {!loading && events.length === 0 ? (
         <div className="mcp-empty">
           <p>{query || tool || status || session || folder.kind !== "all" ? t("activity.noMatch") : t("activity.empty")}</p>
@@ -257,6 +382,7 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
                 <td className="nowrap">
                   {e.action !== "unknown" && <span className={`mcp-action mcp-action-${e.action}`}>{t(`activity.action.${e.action}`)}</span>}{" "}
                   <span className={`badge mcp-status mcp-status-${e.status}`}>{t(`activity.statusName.${e.status}`)}</span>
+                  {e.approval !== null && <div className="muted mcp-approval">{t(`activity.approval.${e.approval}`)}</div>}
                 </td>
                 <td className="nowrap">{e.durationMs === null ? "—" : t("activity.ms", { ms: e.durationMs })}</td>
               </tr>
@@ -268,16 +394,21 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
         <button onClick={() => void loadMore()}>{t("activity.loadMore")}</button>
       )}
       {confirmClear && (
-        <div className="modal-backdrop">
-          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="mcp-clear-title">
-            <h2 id="mcp-clear-title">{t("activity.clearTitle")}</h2>
-            <p>{t("activity.clearBody")}</p>
-            <div className="modal-actions">
+        <DialogFrame
+          title={t("activity.clearTitle")}
+          onClose={() => setConfirmClear(false)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") { e.stopPropagation(); setConfirmClear(false); }
+          }}
+          footer={
+            <DialogFooter>
               <button onClick={() => setConfirmClear(false)}>{t("install.cancel")}</button>
               <button className="danger" onClick={() => void clear()}>{t("activity.clearConfirm")}</button>
-            </div>
-          </div>
-        </div>
+            </DialogFooter>
+          }
+        >
+          <p>{t("activity.clearBody")}</p>
+        </DialogFrame>
       )}
     </div>
   );

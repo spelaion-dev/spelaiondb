@@ -3,7 +3,7 @@
 - **Status:** Accepted (implemented; extended by ADR-071: one more safeguard,
   `confirm_agent_writes`; and by ADR-081: `close_idle_transaction_after`; point 5 superseded in
   part by ADR-098: a user may waive `confirm_data_changes` and `confirm_execution` for
-  themselves on types no team defines)
+  themselves on types no team defines, and by ADR-101: `smart_commit` too)
 - **Date:** 2026-11-07
 - **Builds on:** ADR-009 (configuration), ADR-022 (repository trust), ADR-028 (idle sessions)
 

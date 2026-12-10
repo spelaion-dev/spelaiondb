@@ -1,11 +1,20 @@
 {
   "title": "Servidor MCP",
-  "intro": "MCP (Model Context Protocol) permite a asistentes de IA como Claude, Codex o Cursor usar herramientas. El servidor de SpelaionDB, spelaiondb mcp, les da las conexiones que expones a los agentes: pueden listar y describir objetos y lanzar consultas de solo lectura, y solo escriben en las conexiones que lo permiten. Cada llamada queda registrada en este equipo.",
+  "intro": "Permite a asistentes de IA como Claude, Codex o Cursor usar las conexiones que expones a los agentes a través del servidor de SpelaionDB, spelaiondb mcp, y registra cada llamada en este equipo.",
   "sections": "Secciones del servidor MCP",
   "tabs": {
     "configuration": "Configuración",
     "activity": "Actividad",
     "security": "Seguridad"
+  },
+  "state": {
+    "notSetUp": "Sin configurar",
+    "notSetUpHint": "Ningún cliente de IA de este equipo tiene spelaiondb mcp en su configuración, y no hay ninguna llamada registrada.",
+    "setUp_one": "Configurado en {{count}} cliente de IA",
+    "setUp_other": "Configurado en {{count}} clientes de IA",
+    "setUpHint": "No hay ninguna llamada registrada. La aplicación no ejecuta el servidor: cada cliente de IA arranca el suyo cuando lo necesita.",
+    "called": "Última llamada {{time}}",
+    "calledHint": "{{client}} llamó por última vez a spelaiondb mcp el {{time}}. La aplicación no ejecuta el servidor: cada cliente de IA arranca el suyo cuando lo necesita."
   },
   "config": {
     "clients": "Clientes de IA",
@@ -50,6 +59,7 @@
     "doneBackup": "{{client}} está configurado; el archivo anterior se ha guardado como {{backup}}. Reinícialo para que cargue las herramientas de SpelaionDB."
   },
   "activity": {
+    "title": "Llamadas registradas",
     "views": "Vistas de la actividad",
     "events": "Eventos",
     "sessions": "Sesiones",
@@ -58,6 +68,10 @@
     "allTools": "Todas las herramientas",
     "status": "Estado",
     "allStatuses": "Todos los estados",
+    "functionNotListed": "Rechazada: función fuera de la lista",
+    "refusedFunctions": "Funciones rechazadas a los agentes, por conexión",
+    "function": "Función",
+    "calls": "Llamadas",
     "statusName": {
       "ok": "OK",
       "error": "Error",
@@ -108,7 +122,24 @@
     "database": "Base de datos",
     "noDatabaseHint": "El motor no tiene una base de datos distinta de la conexión, o la llamada se registró antes de la 0.18",
     "openInEditor": "Abrir en el editor",
-    "action": { "read": "Lectura", "write": "Escritura", "catalog": "Catálogo", "unknown": "Otra" }
+    "action": {
+      "read": "Lectura",
+      "write": "Escritura",
+      "catalog": "Catálogo",
+      "unknown": "Otra"
+    },
+    "approval": {
+      "approved": "Aprobada por ti",
+      "denied": "Denegada por ti",
+      "noApp": "Sin preguntar: SpelaionDB no estaba abierto",
+      "refused": "Sin preguntar: la app no podía preguntar",
+      "tooManyWaiting": "Sin preguntar: demasiadas escrituras esperando",
+      "lost": "Sin respuesta: SpelaionDB se cerró",
+      "unreadableAnswer": "Sin respuesta: la respuesta no era para esta sentencia",
+      "noAnswer": "Sin respuesta a tiempo",
+      "withdrawn": "Retirada por el agente",
+      "unknown": "Aprobación: resultado desconocido"
+    }
   },
   "security": {
     "output": {
@@ -136,28 +167,90 @@
       "noneInFolder": "No hay conexiones en esta carpeta.",
       "readOnly": "Solo leer",
       "readWrite": "Leer y escribir",
+      "writeAfterApproval": "Escribir tras aprobación",
       "notExposed": "Nada: no está expuesta a los agentes",
       "untrusted": "Nada: el proyecto no es de confianza",
       "noAgents": "Nada: este motor aún no admite agentes",
       "restriction": "Restricción local",
       "restrict": "Dar a los agentes acceso de solo lectura a {{name}}",
+      "functions": "Funciones que añade",
+      "noFunctions": "Ninguna",
+      "functionCount_one": "{{count}} función",
+      "functionCount_other": "{{count}} funciones",
+      "showFunctions_one": "Ver la {{count}} función que {{name}} deja llamar a los agentes",
+      "showFunctions_other": "Ver las {{count}} funciones que {{name}} deja llamar a los agentes",
       "because": {
         "connectionOverride": "Restricción local de MCP.",
         "allAgents": "El modo solo lectura está activado.",
         "connection": "La conexión es de solo lectura.",
         "writesDenied": "La conexión no deja escribir a los agentes.",
-        "confirmUnsupported": "La conexión pide confirmar cada escritura, y eso aún no está disponible.",
         "engineWithoutWrites": "Las escrituras de los agentes aún no están disponibles para este motor."
       },
       "change": "Para cambiar lo que pueden hacer los agentes en una conexión, edítala: «Exponer a agentes de IA» y «Los agentes pueden». Esta página solo puede hacer a los agentes más estrictos."
+    },
+    "functions": {
+      "title": "Funciones que pueden llamar los agentes en {{name}}",
+      "intro": "Además de las funciones propias de la base de datos que solo calculan, tal como las nombra el archivo de la conexión.",
+      "list": "Funciones",
+      "close": "Cerrar",
+      "changePersonal": "Para cambiarlas, edita la conexión: «Funciones que pueden llamar los agentes».",
+      "changeRepository": "Esta conexión es del repositorio: sus funciones cambian en el archivo del repositorio, que revisa el equipo. Nada personal las amplía."
     },
     "safeguards": {
       "confirmExecution": "pregunta antes de ejecutar SQL",
       "confirmDataChanges": "pregunta antes de cambiar datos",
       "manualCommit": "auto-commit desactivado",
       "smartCommit": "smart commit",
+      "confirmAgentWrites": "aprueba las escrituras de los agentes",
       "closeIdle": "se cierra tras {{minutes}} min inactiva",
       "none": "sin salvaguardas"
+    },
+    "approval": {
+      "title": "Aprobación de las escrituras de agentes",
+      "ask": "Pedirme que apruebe cada escritura de un agente",
+      "askHint": "Activado, una conexión que deja escribir a los agentes espera a que apruebes cada escritura en esta app. Una conexión o su tipo también pueden pedirlo por su cuenta; este interruptor solo se suma a ellos. Las lecturas nunca se preguntan.",
+      "wait": "Esperar una respuesta",
+      "seconds": "segundos",
+      "waitHint": "Cuánto espera tu respuesta la escritura de un agente, de 10 a 600 segundos. Después se retira y no se ejecuta nada.",
+      "waitRange": "Escribe un número entero de segundos de 10 a 600.",
+      "notify": "Mostrar una notificación cuando espera una escritura",
+      "raise": "Traer la ventana al frente cuando espera una escritura",
+      "prefsHint": "Estas dos solo cambian cómo te avisa la app: ninguna cambia lo que se aprueba."
     }
+  },
+  "approval": {
+    "title": "¿Aprobar esta escritura de un agente?",
+    "description": "Un cliente de IA que se llama a sí mismo {{client}} pide ejecutar esta sentencia. No se ejecuta nada hasta que la apruebes.",
+    "connection": "Conexión",
+    "folder": "Carpeta",
+    "noFolder": "Ninguna: solo conexiones personales",
+    "statementKind": "Sentencia",
+    "unread": "No se pudo leer la sentencia: revisa el texto de abajo",
+    "client": "Cliente de IA",
+    "clientSays": "(como se llama a sí mismo el cliente)",
+    "timeLeft": "Tiempo restante",
+    "statement": "Sentencia que se ejecutará",
+    "escapeHint": "Un carácter oculto, mostrado como {{code}}",
+    "hidden_one": "La sentencia tiene {{count}} carácter oculto, mostrado con su código (U+…).",
+    "hidden_other": "La sentencia tiene {{count}} caracteres ocultos, mostrados con sus códigos (U+…).",
+    "note": "Nota para el agente si la deniegas (opcional)",
+    "later": "Cerrar este diálogo aparta la petición: sigue esperando en Actividad de la página del servidor MCP hasta que se acabe su tiempo.",
+    "deny": "Denegar",
+    "approve": "Aprobar",
+    "denyAndReadOnly": "Denegar y dejar todos los agentes en solo lectura",
+    "couldNotAnswer": "No se pudo responder: {{error}}",
+    "stoppedTitle": "El agente dejó de esperar",
+    "stoppedExpired": "Nadie respondió a tiempo, así que se retiró la escritura en {{connection}}. No se ejecutó nada.",
+    "stoppedWithdrawn": "El agente dejó de esperar la escritura en {{connection}}. No se ejecutó nada.",
+    "halfDoneTitle": "Escritura denegada",
+    "readOnlyFailed": "Se denegó la escritura, pero no se pudo dejar todos los agentes en solo lectura: {{error}}",
+    "close": "Cerrar",
+    "notificationTitle": "Un agente pide escribir",
+    "notificationBody": "{{client}} pide cambiar {{connection}}. Abre SpelaionDB para aprobarlo o denegarlo.",
+    "pendingTitle_one": "{{count}} escritura esperando tu aprobación",
+    "pendingTitle_other": "{{count}} escrituras esperando tu aprobación",
+    "from": "de {{client}}",
+    "left": "quedan {{time}}",
+    "noLongerWaits": "La escritura en {{connection}} ya no espera respuesta: no se ejecutó nada."
   }
 }

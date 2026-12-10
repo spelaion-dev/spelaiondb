@@ -1,7 +1,7 @@
 //! SpelaionDB local storage (ADR-011): a SQLite database in the personal directory.
 //!
 //! Query history, saved queries (snippets), the MCP audit log, and the editor's open tabs and
-//! recent files (ADR-036). The schema cache will come here with its own migration.
+//! recent files (ADR-036), and the recently used connections (SDB-603). The schema cache will come here with its own migration.
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,9 +13,11 @@ mod backup;
 mod editor_snippets;
 mod er_diagrams;
 mod export;
+mod last_databases;
 mod library;
 mod map;
 mod portable;
+mod recent_connections;
 mod shortcuts;
 mod side_panel;
 mod table_filters;
@@ -45,6 +47,7 @@ pub use portable::{
     PORTABLE_KEY_MAX, PORTABLE_VALUE_MAX, PortableReplace, is_portable_setting,
     is_this_computer_setting,
 };
+pub use recent_connections::{MAX_RECENT_CONNECTIONS, RecentConnection};
 pub use shortcuts::{SHORTCUT_COMMAND_MAX, ShortcutOverride, is_command_id};
 pub use side_panel::{
     SIDE_PANEL_DEFAULT_WIDTH, SIDE_PANEL_MAX_WIDTH, SIDE_PANEL_MIN_WIDTH, SidePanelPreferences,
@@ -329,7 +332,97 @@ const MIGRATIONS: &[&str] = &["create table audit (
     // from the connection: the session's current database on engines that switch it, the
     // connection's own on PostgreSQL. Rows written before have none.
     "alter table audit add column database text check (length(database) > 0);",
+    // The connections the user used recently, for the welcome screen (SDB-603).
+    recent_connections::MIGRATION,
+    // Approval of agents' writes (ADR-071), read by `spelaiondb mcp` on every call. The wait is
+    // whole seconds, from 10 to 600.
+    "create trigger personal_settings_mcp_approval_insert before insert on personal_settings
+        when (new.key = 'mcp.approval' and new.value not in ('off', 'writes'))
+          or (new.key = 'mcp.approval_wait' and (new.value = '' or new.value glob '*[^0-9]*'
+              or cast(new.value as integer) not between 10 and 600))
+        begin select raise(abort, 'unsupported MCP setting'); end;
+    create trigger personal_settings_mcp_approval_update before update on personal_settings
+        when (new.key = 'mcp.approval' and new.value not in ('off', 'writes'))
+          or (new.key = 'mcp.approval_wait' and (new.value = '' or new.value glob '*[^0-9]*'
+              or cast(new.value as integer) not between 10 and 600))
+        begin select raise(abort, 'unsupported MCP setting'); end;",
+    // A call refused for a function that is not on the list agents may call (ADR-072): a code
+    // of its own, so the Activity tab can show which functions agents were refused.
+    "drop trigger audit_code_insert;
+    create trigger audit_code_insert before insert on audit
+        when new.code is not null and new.code not in ('session_lost', 'connection_unavailable',
+            'not_exposed', 'not_trusted', 'read_only', 'refused_by_guard', 'function_not_listed',
+            'engine_without_barrier', 'plugin_missing', 'cancelled', 'timed_out',
+            'statement_failed', 'invalid_arguments', 'internal')
+        begin select raise(abort, 'unknown audit code'); end;",
+    // The database a connection's new query tabs open on (SDB-636).
+    last_databases::MIGRATION,
+    // A person's approval of an agent's write (ADR-071, point 12): three codes of their own,
+    // and how the approval ended with when it was asked and when the wait ended. Rows written
+    // before have none.
+    "drop trigger audit_code_insert;
+    create trigger audit_code_insert before insert on audit
+        when new.code is not null and new.code not in ('session_lost', 'connection_unavailable',
+            'not_exposed', 'not_trusted', 'read_only', 'refused_by_guard', 'function_not_listed',
+            'engine_without_barrier', 'plugin_missing', 'cancelled', 'timed_out',
+            'statement_failed', 'invalid_arguments', 'internal', 'approval_denied',
+            'approval_unavailable', 'approval_timed_out')
+        begin select raise(abort, 'unknown audit code'); end;
+    alter table audit add column approval text;
+    alter table audit add column approval_asked_ms integer;
+    alter table audit add column approval_answered_ms integer;
+    create trigger audit_approval_insert before insert on audit
+        when (new.approval is not null and new.approval not in ('approved', 'denied', 'no_app',
+            'refused', 'too_many_waiting', 'lost', 'unreadable_answer', 'no_answer',
+            'withdrawn'))
+          or (new.approval is null and (new.approval_asked_ms is not null
+            or new.approval_answered_ms is not null))
+        begin select raise(abort, 'unknown audit approval'); end;",
+    // An intent and its outcome are immutable. Until the outcome is recorded the activity
+    // view shows the intent as a call with unknown outcome. Clearing the log can race with
+    // completion, so correlation keys must stay unique even when SQLite row IDs are reused.
+    "alter table audit add column write_id text;
+    drop trigger audit_decision_insert;
+    create trigger audit_decision_insert before insert on audit
+        when new.decision not in ('executed', 'rejected', 'failed', 'cleared')
+          and not (new.decision = 'write_intent' and new.write_id is not null)
+        begin select raise(abort, 'unknown audit decision'); end;
+    create unique index audit_write_outcome on audit(write_id)
+        where write_id is not null and decision <> 'write_intent';
+    create unique index audit_write_intent on audit(write_id) where decision = 'write_intent';
+    create view audit_activity as select a.* from audit a where a.decision <> 'write_intent'
+        or not exists (select 1 from audit outcome where outcome.write_id = a.write_id
+                       and outcome.decision <> 'write_intent');",
 ];
+
+/// How long `spelaiondb mcp` waits for a person's approval when the user did not say, in
+/// seconds, and the range the user may choose from (ADR-071, point 6).
+pub const DEFAULT_APPROVAL_WAIT: u32 = 120;
+pub const APPROVAL_WAIT_RANGE: std::ops::RangeInclusive<u32> = 10..=600;
+
+/// How the user asks to approve agents' writes (ADR-071, points 2, 6 and 10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct McpApprovalSettings {
+    /// `mcp.approval`: every agent's write waits for the user's approval. Off by default.
+    pub ask: bool,
+    /// `mcp.approval_wait`: how long the server waits, in seconds ([`APPROVAL_WAIT_RANGE`]).
+    pub wait_seconds: u32,
+    /// A system notification when a request arrives. On by default.
+    pub notify: bool,
+    /// Bring the window to the front when a request arrives. Off by default.
+    pub raise_window: bool,
+}
+
+impl Default for McpApprovalSettings {
+    fn default() -> Self {
+        Self {
+            ask: false,
+            wait_seconds: DEFAULT_APPROVAL_WAIT,
+            notify: true,
+            raise_window: false,
+        }
+    }
+}
 
 /// The longest name of an editor variable (SDB-383), in bytes.
 pub const MAX_VARIABLE_NAME: usize = 64;
@@ -415,8 +508,8 @@ pub enum Decision {
     Failed,
     /// The user cleared the log: this record says when and how many entries went.
     Cleared,
-    /// A record whose decision this build does not know (written by a newer one, or by hand):
-    /// read as unknown, never as one of the others (SDB-376). Never written.
+    /// A write with no recorded outcome, or a decision this build does not recognize.
+    /// Never written as a final decision (SDB-376).
     Unknown,
 }
 
@@ -475,6 +568,77 @@ pub struct AuditEntry {
     /// the connection; `None` otherwise, for a call that never reached a session, and for
     /// entries written before 0.18.
     pub database: Option<String>,
+    /// How a person's approval of this write ended (ADR-071); `None` where none was asked, and
+    /// for entries written before 0.19.
+    pub approval: Option<AuditApproval>,
+    /// When the approval was asked, in milliseconds since 1970 (UTC).
+    pub approval_asked_ms: Option<i64>,
+    /// When the wait for it ended: the answer, the refusal, the deadline or the withdrawal.
+    pub approval_answered_ms: Option<i64>,
+}
+
+/// How asking a person to approve an agent's write ended (ADR-071), as the audit keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AuditApproval {
+    /// A person approved this statement.
+    Approved,
+    /// A person denied it.
+    Denied,
+    /// No app was running to ask.
+    NoApp,
+    /// The app refused the request (another version, a wrong token, no approvals served).
+    Refused,
+    /// Too many requests already waited in the app.
+    TooManyWaiting,
+    /// The app closed, or its connection dropped, while the request waited.
+    Lost,
+    /// The app answered something that is not an answer for this request and statement.
+    UnreadableAnswer,
+    /// Nobody answered before the deadline; the request was withdrawn.
+    NoAnswer,
+    /// The AI client cancelled the call; the request was withdrawn.
+    Withdrawn,
+    /// A value this build does not know (written by a newer one). Never written.
+    Unknown,
+}
+
+impl AuditApproval {
+    /// Every value that is written.
+    pub const WRITTEN: [AuditApproval; 9] = [
+        AuditApproval::Approved,
+        AuditApproval::Denied,
+        AuditApproval::NoApp,
+        AuditApproval::Refused,
+        AuditApproval::TooManyWaiting,
+        AuditApproval::Lost,
+        AuditApproval::UnreadableAnswer,
+        AuditApproval::NoAnswer,
+        AuditApproval::Withdrawn,
+    ];
+
+    /// Its stable text; `None` for [`AuditApproval::Unknown`], which is never written.
+    pub fn as_str(self) -> Option<&'static str> {
+        Some(match self {
+            AuditApproval::Approved => "approved",
+            AuditApproval::Denied => "denied",
+            AuditApproval::NoApp => "no_app",
+            AuditApproval::Refused => "refused",
+            AuditApproval::TooManyWaiting => "too_many_waiting",
+            AuditApproval::Lost => "lost",
+            AuditApproval::UnreadableAnswer => "unreadable_answer",
+            AuditApproval::NoAnswer => "no_answer",
+            AuditApproval::Withdrawn => "withdrawn",
+            AuditApproval::Unknown => return None,
+        })
+    }
+
+    /// The value `s` names, or [`AuditApproval::Unknown`].
+    pub fn parse(s: &str) -> Self {
+        Self::WRITTEN
+            .into_iter()
+            .find(|value| value.as_str() == Some(s))
+            .unwrap_or(AuditApproval::Unknown)
+    }
 }
 
 /// Why an agent's call was refused or failed, as a stable code agents and the Activity tab can
@@ -496,6 +660,9 @@ pub enum FailureCode {
     ReadOnly,
     /// A barrier of SpelaionDB refused the statement before it was sent.
     RefusedByGuard,
+    /// The statement calls a function that is not on the list agents may call on the
+    /// connection (ADR-072); nothing was sent.
+    FunctionNotListed,
     /// The engine or server has no barrier agents can rely on.
     EngineWithoutBarrier,
     /// The engine's plugin is not installed.
@@ -510,6 +677,13 @@ pub enum FailureCode {
     InvalidArguments,
     /// Something went wrong inside SpelaionDB.
     Internal,
+    /// A person denied the write in the app (ADR-071); nothing ran.
+    ApprovalDenied,
+    /// The write needs a person's approval and nobody could be asked (no app open, too many
+    /// requests waiting, the app closed while it waited); nothing ran.
+    ApprovalUnavailable,
+    /// Nobody answered the request for approval in time; it was withdrawn and nothing ran.
+    ApprovalTimedOut,
     /// A code this build does not know (written by a newer one): read as unknown, never as one
     /// of the others (SDB-376). Never written.
     Unknown,
@@ -517,13 +691,14 @@ pub enum FailureCode {
 
 impl FailureCode {
     /// Every code that is written, as its text: the same words agents get.
-    pub const WRITTEN: [FailureCode; 13] = [
+    pub const WRITTEN: [FailureCode; 17] = [
         FailureCode::SessionLost,
         FailureCode::ConnectionUnavailable,
         FailureCode::NotExposed,
         FailureCode::NotTrusted,
         FailureCode::ReadOnly,
         FailureCode::RefusedByGuard,
+        FailureCode::FunctionNotListed,
         FailureCode::EngineWithoutBarrier,
         FailureCode::PluginMissing,
         FailureCode::Cancelled,
@@ -531,6 +706,9 @@ impl FailureCode {
         FailureCode::StatementFailed,
         FailureCode::InvalidArguments,
         FailureCode::Internal,
+        FailureCode::ApprovalDenied,
+        FailureCode::ApprovalUnavailable,
+        FailureCode::ApprovalTimedOut,
     ];
 
     /// Its stable text; `None` for [`FailureCode::Unknown`], which is never written.
@@ -542,6 +720,7 @@ impl FailureCode {
             FailureCode::NotTrusted => "not_trusted",
             FailureCode::ReadOnly => "read_only",
             FailureCode::RefusedByGuard => "refused_by_guard",
+            FailureCode::FunctionNotListed => "function_not_listed",
             FailureCode::EngineWithoutBarrier => "engine_without_barrier",
             FailureCode::PluginMissing => "plugin_missing",
             FailureCode::Cancelled => "cancelled",
@@ -549,6 +728,9 @@ impl FailureCode {
             FailureCode::StatementFailed => "statement_failed",
             FailureCode::InvalidArguments => "invalid_arguments",
             FailureCode::Internal => "internal",
+            FailureCode::ApprovalDenied => "approval_denied",
+            FailureCode::ApprovalUnavailable => "approval_unavailable",
+            FailureCode::ApprovalTimedOut => "approval_timed_out",
             FailureCode::Unknown => return None,
         })
     }
@@ -578,6 +760,9 @@ impl AuditEntry {
             code: None,
             folder: None,
             database: None,
+            approval: None,
+            approval_asked_ms: None,
+            approval_answered_ms: None,
         }
     }
 }
@@ -592,6 +777,19 @@ pub struct AuditFilter {
     pub session: Option<String>,
     /// Only the entries of one folder, or only those with none (ADR-075).
     pub folder: Option<AuditFolder>,
+    /// Only the entries that ended with this code (ADR-072, point 7: `function_not_listed`).
+    /// [`FailureCode::Unknown`] keeps the entries whose code this build does not know.
+    pub code: Option<FailureCode>,
+}
+
+/// How many entries of one connection share a refusal text (ADR-072, point 7), for the
+/// Activity tab's counts; the core reads the function's name from the text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditDetailCount {
+    pub folder: Option<String>,
+    pub connection: String,
+    pub detail: String,
+    pub count: i64,
 }
 
 /// The folder an audit filter keeps (ADR-075).
@@ -668,6 +866,28 @@ fn audit_where(filter: &AuditFilter) -> (String, Vec<String>) {
         Some(AuditFolder::NoFolder) => clauses.push("folder is null".into()),
         None => {}
     }
+    if let Some(code) = filter.code {
+        match code.as_str() {
+            Some(text) => {
+                params.push(text.into());
+                clauses.push(format!("code = ?{}", params.len()));
+            }
+            // Every record with a code none of the known ones.
+            None => {
+                let mut known = Vec::new();
+                for written in FailureCode::WRITTEN {
+                    if let Some(text) = written.as_str() {
+                        params.push(text.into());
+                        known.push(format!("?{}", params.len()));
+                    }
+                }
+                clauses.push(format!(
+                    "code is not null and code not in ({})",
+                    known.join(", ")
+                ));
+            }
+        }
+    }
     let clause = if clauses.is_empty() {
         String::new()
     } else {
@@ -679,6 +899,7 @@ fn audit_where(filter: &AuditFilter) -> (String, Vec<String>) {
 fn audit_row(r: &rusqlite::Row) -> rusqlite::Result<AuditRecord> {
     let decision: String = r.get(5)?;
     let code: Option<String> = r.get(11)?;
+    let approval: Option<String> = r.get(14)?;
     Ok(AuditRecord {
         id: r.get(0)?,
         entry: AuditEntry {
@@ -695,6 +916,9 @@ fn audit_row(r: &rusqlite::Row) -> rusqlite::Result<AuditRecord> {
             code: code.as_deref().map(FailureCode::parse),
             folder: r.get(12)?,
             database: r.get(13)?,
+            approval: approval.as_deref().map(AuditApproval::parse),
+            approval_asked_ms: r.get(15)?,
+            approval_answered_ms: r.get(16)?,
         },
     })
 }
@@ -1217,6 +1441,10 @@ impl Default for ScriptPreferences {
     }
 }
 
+/// Correlates a durable MCP write intent with its one final audit record.
+#[derive(Debug)]
+pub struct WriteIntent(String);
+
 pub struct Store {
     conn: Connection,
 }
@@ -1282,20 +1510,56 @@ impl Store {
     }
 
     pub fn record(&self, entry: &AuditEntry) -> Result<(), StoreError> {
+        self.record_outcome(entry, None)
+    }
+
+    /// Sync the intent to disk before dispatch. An interrupted write stays visible with
+    /// unknown outcome until a matching completion arrives or the user clears the log.
+    pub fn begin_write(&self, entry: &AuditEntry) -> Result<WriteIntent, StoreError> {
+        self.conn.pragma_update(None, "synchronous", "FULL")?;
+        let id = self
+            .conn
+            .query_row("select lower(hex(randomblob(16)))", [], |row| {
+                row.get::<_, String>(0)
+            })?;
+        self.insert_audit(entry, "write_intent", Some(&id))?;
+        Ok(WriteIntent(id))
+    }
+
+    pub fn finish_write(&self, intent: WriteIntent, entry: &AuditEntry) -> Result<(), StoreError> {
+        self.record_outcome(entry, Some(&intent.0))
+    }
+
+    fn record_outcome(&self, entry: &AuditEntry, write_id: Option<&str>) -> Result<(), StoreError> {
         let Some(decision) = entry.decision.as_str() else {
             return Err(StoreError::new(
                 "an audit record needs a known decision".into(),
             ));
         };
+        self.insert_audit(entry, decision, write_id)
+    }
+
+    fn insert_audit(
+        &self,
+        entry: &AuditEntry,
+        decision: &str,
+        write_id: Option<&str>,
+    ) -> Result<(), StoreError> {
         let code = match entry.code {
             None => None,
             Some(code) => Some(code.as_str().ok_or_else(|| {
                 StoreError::new("an audit record's code must be a known one".into())
             })?),
         };
+        let approval = match entry.approval {
+            None => None,
+            Some(approval) => Some(approval.as_str().ok_or_else(|| {
+                StoreError::new("an audit record's approval must be a known one".into())
+            })?),
+        };
         self.conn.execute(
-            "insert into audit (at_ms, client, connection, statement, decision, rows, duration_ms, detail, session, tool, code, folder, database)
-             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            "insert into audit (at_ms, client, connection, statement, decision, rows, duration_ms, detail, session, tool, code, folder, database, approval, approval_asked_ms, approval_answered_ms, write_id)
+             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params![
                 entry.at_ms,
                 entry.client,
@@ -1309,7 +1573,11 @@ impl Store {
                 entry.tool,
                 code,
                 entry.folder,
-                entry.database.as_deref().filter(|database| !database.is_empty())
+                entry.database.as_deref().filter(|database| !database.is_empty()),
+                approval,
+                entry.approval_asked_ms,
+                entry.approval_answered_ms,
+                write_id
             ],
         )?;
         Ok(())
@@ -1335,8 +1603,8 @@ impl Store {
         params.push(limit.min(i64::MAX as usize).to_string());
         params.push(offset.min(i64::MAX as usize).to_string());
         let sql = format!(
-            "select id, at_ms, client, connection, statement, decision, rows, duration_ms, detail, session, tool, code, folder, database
-             from audit {clause} order by id desc limit cast(?{} as integer) offset cast(?{} as integer)",
+            "select id, at_ms, client, connection, statement, decision, rows, duration_ms, detail, session, tool, code, folder, database, approval, approval_asked_ms, approval_answered_ms
+             from audit_activity {clause} order by id desc limit cast(?{} as integer) offset cast(?{} as integer)",
             params.len() - 1,
             params.len()
         );
@@ -1345,11 +1613,38 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// How many entries `filter` keeps per folder, connection and detail, most first. Entries
+    /// without a detail are left out.
+    pub fn audit_detail_counts(
+        &self,
+        filter: &AuditFilter,
+    ) -> Result<Vec<AuditDetailCount>, StoreError> {
+        let (clause, params) = audit_where(filter);
+        let clause = if clause.is_empty() {
+            "where detail is not null".to_string()
+        } else {
+            format!("{clause} and detail is not null")
+        };
+        let mut stmt = self.conn.prepare(&format!(
+            "select folder, connection, detail, count(*) from audit {clause}
+             group by folder, connection, detail order by count(*) desc, connection, detail"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |r| {
+            Ok(AuditDetailCount {
+                folder: r.get(0)?,
+                connection: r.get(1)?,
+                detail: r.get(2)?,
+                count: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// How many entries `filter` keeps.
     pub fn audit_count(&self, filter: &AuditFilter) -> Result<i64, StoreError> {
         let (clause, params) = audit_where(filter);
         Ok(self.conn.query_row(
-            &format!("select count(*) from audit {clause}"),
+            &format!("select count(*) from audit_activity {clause}"),
             rusqlite::params_from_iter(params.iter()),
             |r| r.get(0),
         )?)
@@ -1357,9 +1652,9 @@ impl Store {
 
     /// The tools seen in the log, for the page's filter.
     pub fn audit_tools(&self) -> Result<Vec<String>, StoreError> {
-        let mut stmt = self
-            .conn
-            .prepare("select distinct tool from audit where tool is not null order by tool")?;
+        let mut stmt = self.conn.prepare(
+            "select distinct tool from audit_activity where tool is not null order by tool",
+        )?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -1368,7 +1663,7 @@ impl Store {
     /// in it.
     pub fn audit_folders(&self) -> Result<Vec<String>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "select distinct folder from audit where folder is not null order by folder",
+            "select distinct folder from audit_activity where folder is not null order by folder",
         )?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -1380,7 +1675,7 @@ impl Store {
         let mut stmt = self.conn.prepare(
             "select session, min(client), min(at_ms), max(at_ms), count(*),
                     sum(decision = ?2), sum(decision = ?3)
-             from audit where session is not null
+             from audit_activity where session is not null
              group by session order by max(id) desc limit ?1",
         )?;
         let limit = limit.min(i64::MAX as usize) as i64;
@@ -1407,7 +1702,7 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let removed: i64 = tx.query_row("select count(*) from audit", [], |r| r.get(0))?;
+        let removed: i64 = tx.query_row("select count(*) from audit_activity", [], |r| r.get(0))?;
         tx.execute_batch(
             "drop trigger audit_no_delete;
              delete from audit;
@@ -1542,8 +1837,9 @@ impl Store {
         Ok(())
     }
 
-    /// A connection moved to another folder: its explorer filter, bookmarks, history setting
-    /// and the saved open tabs that use it follow its new identifier. Earlier history, saved
+    /// A connection moved to another folder: its explorer filter, bookmarks, history setting,
+    /// place among the recent connections, last database and the saved open tabs that use it follow its new
+    /// identifier. Earlier history, saved
     /// queries and the audit keep the identifier they were recorded with. `workspace` is the
     /// repository's for a repository connection, `None` for a personal one (every workspace
     /// shares it). What an older connection left under the new identifier is replaced, so a
@@ -1563,6 +1859,8 @@ impl Store {
             "table_filter_history",
             "table_filter_defaults",
             "er_diagrams",
+            "recent_connections",
+            "last_databases",
         ] {
             transaction.execute(
                 &format!(
@@ -2189,6 +2487,66 @@ impl Store {
         self.set_flag("mcp.read_only", read_only)
     }
 
+    /// Whether the user asks to approve every agent's write (ADR-071). Off until turned on; any
+    /// value other than `off` counts as asking.
+    pub fn mcp_approval(&self) -> Result<bool, StoreError> {
+        Ok(match self.personal_setting("mcp.approval")? {
+            None => false,
+            Some(value) => value != "off",
+        })
+    }
+
+    pub fn set_mcp_approval(&self, ask: bool) -> Result<(), StoreError> {
+        self.set_personal_setting("mcp.approval", if ask { "writes" } else { "off" })
+    }
+
+    /// The seconds the server waits for that approval; an unusable value is the default.
+    pub fn mcp_approval_wait(&self) -> Result<u32, StoreError> {
+        Ok(self
+            .personal_setting("mcp.approval_wait")?
+            .and_then(|v| v.parse().ok())
+            .filter(|seconds| APPROVAL_WAIT_RANGE.contains(seconds))
+            .unwrap_or(DEFAULT_APPROVAL_WAIT))
+    }
+
+    pub fn set_mcp_approval_wait(&self, seconds: u32) -> Result<(), StoreError> {
+        if !APPROVAL_WAIT_RANGE.contains(&seconds) {
+            return Err(StoreError::new(format!(
+                "the wait for an approval is in seconds, from {} to {}",
+                APPROVAL_WAIT_RANGE.start(),
+                APPROVAL_WAIT_RANGE.end()
+            )));
+        }
+        self.set_personal_setting("mcp.approval_wait", &seconds.to_string())
+    }
+
+    /// How the user asks to approve agents' writes (ADR-071): the mode and the wait, which
+    /// `spelaiondb mcp` reads, and how the app tells a request arrived, which only the app
+    /// reads. A damaged mode reads as asking; the app's two never change what is approved.
+    pub fn mcp_approval_settings(&self) -> Result<McpApprovalSettings, StoreError> {
+        let defaults = McpApprovalSettings::default();
+        Ok(McpApprovalSettings {
+            ask: self.mcp_approval()?,
+            wait_seconds: self.mcp_approval_wait()?,
+            notify: self.get_flag("mcp.approval_notify", defaults.notify)?,
+            raise_window: self.get_flag("mcp.approval_raise", defaults.raise_window)?,
+        })
+    }
+
+    /// Saves all four together, or none: a wait out of range is refused.
+    pub fn set_mcp_approval_settings(
+        &self,
+        settings: &McpApprovalSettings,
+    ) -> Result<(), StoreError> {
+        let transaction = self.conn.unchecked_transaction()?;
+        self.set_mcp_approval(settings.ask)?;
+        self.set_mcp_approval_wait(settings.wait_seconds)?;
+        self.set_flag("mcp.approval_notify", settings.notify)?;
+        self.set_flag("mcp.approval_raise", settings.raise_window)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// A local restriction on one connection. Every read error is handled as read-only by
     /// the caller, and an absent row is the default for newly migrated stores.
     pub fn mcp_connection_read_only(
@@ -2563,6 +2921,73 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(store.recent(1).unwrap()[0].code, None);
+    }
+
+    /// How a person's approval ended, and both times, are kept and read back (ADR-071, point
+    /// 12); a value the build does not know is refused when written and read as unknown when a
+    /// newer build wrote it, and times without an approval are refused.
+    #[test]
+    fn audit_approvals_are_kept_with_both_times() {
+        let path = temp("audit-approvals");
+        let store = Store::open(&path).unwrap();
+        for approval in AuditApproval::WRITTEN {
+            let mut entry = AuditEntry::now(
+                "agent",
+                "~/c",
+                "update t set a = 1 where b = 2",
+                Decision::Rejected,
+            );
+            entry.approval = Some(approval);
+            entry.approval_asked_ms = Some(10);
+            entry.approval_answered_ms = Some(20);
+            store.record(&entry).unwrap();
+            let read = &store.recent(1).unwrap()[0];
+            assert_eq!(read.approval, Some(approval));
+            assert_eq!(read.approval_asked_ms, Some(10));
+            assert_eq!(read.approval_answered_ms, Some(20));
+            assert_eq!(AuditApproval::parse(approval.as_str().unwrap()), approval);
+        }
+        // None asked: none recorded.
+        store
+            .record(&AuditEntry::now("a", "~/c", "select 1", Decision::Executed))
+            .unwrap();
+        let read = &store.recent(1).unwrap()[0];
+        assert_eq!(
+            (
+                read.approval,
+                read.approval_asked_ms,
+                read.approval_answered_ms
+            ),
+            (None, None, None)
+        );
+        let mut unknown = AuditEntry::now("agent", "~/c", "select 1", Decision::Rejected);
+        unknown.approval = Some(AuditApproval::Unknown);
+        assert!(store.record(&unknown).is_err());
+        let mut timeless = AuditEntry::now("agent", "~/c", "select 1", Decision::Rejected);
+        timeless.approval_asked_ms = Some(1);
+        assert!(store.record(&timeless).is_err());
+        assert!(
+            store
+                .conn
+                .execute(
+                    "insert into audit (at_ms, client, connection, statement, decision, approval)
+                     values (1, 'agent', '~/c', 'select 1', 'rejected', 'Approved')",
+                    [],
+                )
+                .is_err()
+        );
+        store
+            .conn
+            .execute_batch(
+                "drop trigger audit_approval_insert;
+                 insert into audit (at_ms, client, connection, statement, decision, approval)
+                 values (1, 'agent', '~/c', 'select 1', 'rejected', 'something_new');",
+            )
+            .unwrap();
+        assert_eq!(
+            store.recent(1).unwrap()[0].approval,
+            Some(AuditApproval::Unknown)
+        );
     }
 
     #[test]
@@ -3969,6 +4394,97 @@ mod tests {
         assert!(store.mcp_read_only().unwrap());
     }
 
+    /// ADR-071: nothing asks until the user says so, and the wait has a default and bounds.
+    #[test]
+    fn mcp_approval_starts_off_persists_and_keeps_its_wait_in_bounds() {
+        let path = temp("mcp-approval");
+        let store = Store::open(&path).unwrap();
+        assert!(!store.mcp_approval().unwrap());
+        assert_eq!(store.mcp_approval_wait().unwrap(), 120);
+        store.set_mcp_approval(true).unwrap();
+        store.set_mcp_approval_wait(600).unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert!(store.mcp_approval().unwrap());
+        assert_eq!(store.mcp_approval_wait().unwrap(), 600);
+        store.set_mcp_approval(false).unwrap();
+        assert!(!store.mcp_approval().unwrap());
+        store.set_mcp_approval_wait(10).unwrap();
+        for seconds in [0, 9, 601, u32::MAX] {
+            assert!(store.set_mcp_approval_wait(seconds).is_err(), "{seconds}");
+        }
+        assert_eq!(store.mcp_approval_wait().unwrap(), 10);
+    }
+
+    /// ADR-071, point 10: the app's notification is on and bringing the window forward off until
+    /// changed; the four are saved together, or none when the wait is out of bounds.
+    #[test]
+    fn mcp_approval_settings_save_together_with_the_apps_preferences() {
+        let path = temp("mcp-approval-settings");
+        let store = Store::open(&path).unwrap();
+        assert_eq!(
+            store.mcp_approval_settings().unwrap(),
+            McpApprovalSettings {
+                ask: false,
+                wait_seconds: 120,
+                notify: true,
+                raise_window: false,
+            }
+        );
+        let chosen = McpApprovalSettings {
+            ask: true,
+            wait_seconds: 45,
+            notify: false,
+            raise_window: true,
+        };
+        store.set_mcp_approval_settings(&chosen).unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.mcp_approval_settings().unwrap(), chosen);
+        assert!(store.mcp_approval().unwrap());
+        assert_eq!(store.mcp_approval_wait().unwrap(), 45);
+        let refused = McpApprovalSettings {
+            ask: false,
+            wait_seconds: 5,
+            notify: true,
+            raise_window: false,
+        };
+        assert!(store.set_mcp_approval_settings(&refused).is_err());
+        assert_eq!(store.mcp_approval_settings().unwrap(), chosen);
+    }
+
+    #[test]
+    fn mcp_approval_cannot_be_switched_off_by_a_strange_value() {
+        let path = temp("mcp-approval-values");
+        let store = Store::open(&path).unwrap();
+        store.set_mcp_approval(true).unwrap();
+        store.set_mcp_approval_wait(30).unwrap();
+        for sql in [
+            "update personal_settings set value = 'no' where key = 'mcp.approval'",
+            "update personal_settings set value = 'OFF' where key = 'mcp.approval'",
+            "update personal_settings set value = '' where key = 'mcp.approval'",
+            "insert or replace into personal_settings (key, value) values ('mcp.approval', 'on')",
+            "update personal_settings set value = '9' where key = 'mcp.approval_wait'",
+            "update personal_settings set value = '601' where key = 'mcp.approval_wait'",
+            "update personal_settings set value = '30s' where key = 'mcp.approval_wait'",
+            "update personal_settings set value = '' where key = 'mcp.approval_wait'",
+            "insert or replace into personal_settings (key, value) values ('mcp.approval_wait', '-30')",
+        ] {
+            assert!(store.conn.execute(sql, []).is_err(), "{sql}");
+        }
+        // Even if one got in, only `off` stops asking, and an unusable wait is the default.
+        store
+            .conn
+            .execute_batch(
+                "drop trigger personal_settings_mcp_approval_update;
+                 update personal_settings set value = 'never' where key = 'mcp.approval';
+                 update personal_settings set value = '99999' where key = 'mcp.approval_wait';",
+            )
+            .unwrap();
+        assert!(store.mcp_approval().unwrap());
+        assert_eq!(store.mcp_approval_wait().unwrap(), 120);
+    }
+
     /// SDB-32: an entry keeps the database its statement ran in; a store from before the column
     /// opens with its entries intact, without one, and an empty database is kept as none.
     #[test]
@@ -4258,6 +4774,27 @@ mod tests {
             (2, 1, 0)
         );
         assert!(sessions[1].started_ms <= sessions[1].ended_ms);
+    }
+
+    #[test]
+    fn clearing_an_inflight_write_does_not_link_its_outcome_to_a_later_call() {
+        let path = temp("audit-clear-during-write");
+        let store = Store::open(&path).unwrap();
+        let mut app = Store::open(&path).unwrap();
+        let mut entry = AuditEntry::now("client", "notes", "first", Decision::Unknown);
+        let first = store.begin_write(&entry).unwrap();
+        assert_eq!(app.clear_audit("desktop").unwrap(), 1);
+        entry.statement = "second".into();
+        let _still_open = store.begin_write(&entry).unwrap();
+        entry.statement = "first".into();
+        entry.decision = Decision::Executed;
+        store.finish_write(first, &entry).unwrap();
+        let entries = app.recent(3).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].decision, Decision::Executed);
+        assert_eq!(entries[1].statement, "second");
+        assert_eq!(entries[1].decision, Decision::Unknown);
+        assert_eq!(entries[2].decision, Decision::Cleared);
     }
 
     #[test]

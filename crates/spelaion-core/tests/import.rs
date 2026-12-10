@@ -153,6 +153,7 @@ const NONE: Safeguards = Safeguards {
     close_idle_transaction_after: None,
     manual_commit: false,
     smart_commit: false,
+    confirm_agent_writes: false,
 };
 
 async fn exercise(engine: Engine) {

@@ -1,7 +1,7 @@
 // Renaming or dropping an object of the explorer (ADR-026): the core writes the SQL, the
 // dialog shows it, and it runs only when the user confirms here (or opens it in the editor).
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { listedConnection, type ConnectionKey } from "../connectionKey";
 import { useTranslation } from "react-i18next";
 import { call, commands, type ObjectChangeItem } from "../api";
@@ -10,6 +10,7 @@ import { connectTabFromExplorer, explorerDatabase } from "../connect";
 import { scriptText } from "../dialogState";
 import { useApp } from "../store";
 import { usePreviewThenApply } from "../useDialogState";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 export function ObjectChangeDialog({
   session,
@@ -46,6 +47,8 @@ export function ObjectChangeDialog({
   /** "Cascade" is offered only where the core says the engine has it. */
   const [canCascade, setCanCascade] = useState(false);
   const nameBox = useRef<HTMLInputElement>(null);
+  // The footer's action submits the form from outside it.
+  const formId = useId();
   const latest = useRef(change);
   latest.current = change;
 
@@ -84,21 +87,45 @@ export function ObjectChangeDialog({
   // Decided by the core from the connection's type (ADR-029).
   const production = connection?.kind?.safeguards.confirmDataChanges ?? false;
   return (
-    <div className="modal-backdrop">
+    <DialogFrame
+      title={title}
+      className="object-change-dialog"
+      onClose={onClose}
+      closeDisabled={busy}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") { e.stopPropagation(); if (!busy) onClose(); }
+      }}
+      footer={
+        <DialogFooter
+          secondary={
+            <button type="button" className="ghost" onClick={openInEditor} disabled={!sql || busy}>
+              {t("objectChange.openInEditor")}
+            </button>
+          }
+        >
+          <button type="button" onClick={onClose} disabled={busy} autoFocus={danger && !rename}>
+            {t("cancel")}
+          </button>
+          <button
+            type="submit"
+            form={formId}
+            className={danger ? "danger" : "primary"}
+            disabled={!sql || readOnly || busy}
+            autoFocus={!rename && !danger}
+          >
+            {busy ? t("objectChange.running") : confirmLabel}
+          </button>
+        </DialogFooter>
+      }
+    >
       <form
-        className="modal object-change-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
+        id={formId}
+        className="dialog-form"
         onSubmit={(e) => {
           e.preventDefault();
           if (sql && !readOnly && !busy) void run();
         }}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") { e.stopPropagation(); if (!busy) onClose(); }
-        }}
       >
-        <h2>{title}</h2>
         {rename && (
           <label className="field">
             <span>{t("objectChange.newName")}</span>
@@ -136,24 +163,7 @@ export function ObjectChangeDialog({
             {error}
           </p>
         )}
-        <div className="modal-actions">
-          <button type="button" onClick={openInEditor} disabled={!sql || busy}>
-            {t("objectChange.openInEditor")}
-          </button>
-          <span className="spacer" />
-          <button type="button" onClick={onClose} disabled={busy} autoFocus={danger && !rename}>
-            {t("cancel")}
-          </button>
-          <button
-            type="submit"
-            className={danger ? "danger" : "primary"}
-            disabled={!sql || readOnly || busy}
-            autoFocus={!rename && !danger}
-          >
-            {busy ? t("objectChange.running") : confirmLabel}
-          </button>
-        </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }

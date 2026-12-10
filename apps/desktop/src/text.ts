@@ -14,6 +14,24 @@ export function byteToIndex(text: string, byteOffset: number): number {
   return index;
 }
 
+/** `byteToIndex` for many offsets at once, in one pass over `text`: the JS index of each, in
+ *  the order given. */
+export function byteIndexes(text: string, byteOffsets: readonly number[]): number[] {
+  const order = byteOffsets.map((offset, at) => ({ offset, at })).sort((a, b) => a.offset - b.offset);
+  const out = byteOffsets.map(() => 0);
+  let bytes = 0;
+  let index = 0;
+  let next = 0;
+  for (const ch of text) {
+    for (let wanted = order[next]; wanted && bytes >= wanted.offset; wanted = order[++next]) out[wanted.at] = index;
+    if (next === order.length) break;
+    bytes += encoder.encode(ch).length;
+    index += ch.length;
+  }
+  for (let wanted = order[next]; wanted; wanted = order[++next]) out[wanted.at] = index;
+  return out;
+}
+
 /** UTF-8 byte offset of the JS index `index` within `text` (the inverse of `byteToIndex`). */
 export function indexToByte(text: string, index: number): number {
   return encoder.encode(text.slice(0, index)).length;

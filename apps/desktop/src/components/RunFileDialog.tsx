@@ -10,11 +10,12 @@ import { useSaveTask } from "./SaveTaskDialog";
 import { create } from "zustand";
 import { call, commands } from "../api";
 import { startJob, type Job } from "../jobs";
-import type { BackupEventItem, FilePlanItem, OnErrorItem } from "../bindings";
+import type { BackupEventItem, FailedStatementItem, FilePlanItem, OnErrorItem } from "../bindings";
 import { chooseOpenFile, openFilters } from "../dialogs";
 import { errorText as message, loadedValue, type Loaded } from "../dialogState";
 import { useJobPhase } from "../useDialogState";
 import { formatBytes } from "./ServerObservation";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 export interface RunFileRequest {
   /** An open session of the connection (the explorer's): the run opens its own from it. */
@@ -52,7 +53,8 @@ function RunFileForm({ request }: { request: RunFileRequest }) {
   const [planned, setPlanned] = useState<Loaded<FilePlanItem>>({ kind: "idle" });
   const plan = loadedValue(planned);
   const [confirming, setConfirming] = useState(false);
-  const job = useJobPhase<Progress, { text: string }, { text: string }>();
+  // A run that went to the end lists the statements that failed, with their lines (SDB-570).
+  const job = useJobPhase<Progress, { text: string; failures: FailedStatementItem[]; failed: number }, { text: string }>();
   const { phase, running } = job;
   const [log, setLog] = useState<string[]>([]);
   const [now, setNow] = useState(Date.now());
@@ -147,6 +149,8 @@ function RunFileForm({ request }: { request: RunFileRequest }) {
                     seconds: seconds.format((ran.millis ?? 0) / 1000),
                   })
                 : t("runFile.done", { done: numbers.format(ran.done ?? 0), seconds: seconds.format((ran.millis ?? 0) / 1000) }),
+            failures: ran.failures,
+            failed: ran.failed ?? 0,
           });
           break;
         }
@@ -179,10 +183,47 @@ function RunFileForm({ request }: { request: RunFileRequest }) {
   const fileName = path.split(/[\\/]/).pop() ?? path;
 
   return (
-    <div className="modal-backdrop">
-      <div className="modal backup-dialog" role="dialog" aria-modal="true" aria-label={title}>
-        <h2>{title}</h2>
-        <p className="muted small">{t("runFile.intro")}</p>
+    <>
+      <DialogFrame
+        title={title}
+        description={t("runFile.intro")}
+        className="backup-dialog"
+        onClose={close}
+        closeDisabled={running}
+        footer={
+          running ? (
+            <DialogFooter>
+              <button disabled={runningId === null} onClick={() => runningId?.cancel()}>
+                {t("runFile.cancel")}
+              </button>
+            </DialogFooter>
+          ) : (
+            <DialogFooter
+              secondary={
+                <button
+                  className="ghost"
+                  disabled={!path.trim()}
+                  onClick={() =>
+                    useSaveTask.getState().open({
+                      session: request.session,
+                      name: fileName,
+                      needsFolder: false,
+                      request: () => ({ kind: "runFile", path: path.trim(), onError }),
+                    })
+                  }
+                >
+                  {ts("tasks.saveAs")}
+                </button>
+              }
+            >
+              <button onClick={close}>{t("backup.close")}</button>
+              <button className="primary" disabled={!plan || (plan.statements ?? 0) === 0} onClick={() => setConfirming(true)}>
+                {t("runFile.start")}
+              </button>
+            </DialogFooter>
+          )
+        }
+      >
         <fieldset disabled={running}>
           <legend>{t("runFile.file")}</legend>
           <div className="backup-row">
@@ -228,75 +269,65 @@ function RunFileForm({ request }: { request: RunFileRequest }) {
             {phase.text}
           </p>
         )}
+        {phase.kind === "done" && phase.failures.length > 0 && (
+          <div className="run-file-failures">
+            <p className="error small">{t("messages.failedList")}</p>
+            <ul aria-label={t("messages.failedList")}>
+              {phase.failures.map((failure) => (
+                <li key={failure.index} className="small">
+                  {t("messages.failedAt", { index: failure.index + 1, line: failure.line, reason: failure.message })}
+                </li>
+              ))}
+            </ul>
+            {phase.failed > phase.failures.length && (
+              <p className="muted small">{t("messages.moreFailed", { count: phase.failed - phase.failures.length })}</p>
+            )}
+          </div>
+        )}
         {phase.kind === "failed" && (
           <p role="alert" className="error backup-result">
             {phase.text}
           </p>
         )}
-
-        <div className="modal-actions">
-          {running ? (
-            <button disabled={runningId === null} onClick={() => runningId?.cancel()}>
-              {t("runFile.cancel")}
-            </button>
-          ) : (
-            <>
-              <button onClick={close}>{t("backup.close")}</button>
-              <button
-                disabled={!path.trim()}
-                onClick={() =>
-                  useSaveTask.getState().open({
-                    session: request.session,
-                    name: fileName,
-                    needsFolder: false,
-                    request: () => ({ kind: "runFile", path: path.trim(), onError }),
-                  })
-                }
-              >
-                {ts("tasks.saveAs")}
-              </button>
-              <button className="primary" disabled={!plan || (plan.statements ?? 0) === 0} onClick={() => setConfirming(true)}>
-                {t("runFile.start")}
-              </button>
-            </>
-          )}
-        </div>
-      </div>
+      </DialogFrame>
 
       {confirming && plan && (
-        <div className="modal-backdrop">
-          <div className="modal backup-confirm" role="dialog" aria-modal="true" aria-label={t("runFile.confirmTitle", { file: fileName })}>
-            <h2>{t("runFile.confirmTitle", { file: fileName })}</h2>
-            <p>
-              {t("runFile.confirmBody", {
-                count: plan.statements ?? 0,
-                formattedCount: numbers.format(plan.statements ?? 0),
-                connection: request.connectionName,
-              })}
-            </p>
-            {plan.risks.length > 0 && (
-              <ul className="banner" aria-label={t("runFile.risks")}>
-                {plan.risks.map((r) => (
-                  <li key={r.risk}>{t(`runFile.riskKinds.${r.risk}`, { count: r.count ?? 0, formattedCount: numbers.format(r.count ?? 0) })}</li>
-                ))}
-              </ul>
-            )}
-            {plan.readOnly && (
-              <p className="error small" role="alert">
-                {t("runFile.readOnly")}
-              </p>
-            )}
-            <div className="modal-actions">
+        <DialogFrame
+          title={t("runFile.confirmTitle", { file: fileName })}
+          className="backup-confirm"
+          onClose={() => setConfirming(false)}
+          footer={
+            <DialogFooter>
               <button ref={keepRef} autoFocus onClick={() => setConfirming(false)}>
                 {t("restoreDb.keep")}
               </button>
               <button className="danger" disabled={plan.readOnly} onClick={() => void run()}>
                 {t("runFile.confirm")}
               </button>
-            </div>
-          </div>
-        </div>
+            </DialogFooter>
+          }
+        >
+          <p>
+            {t("runFile.confirmBody", {
+              count: plan.statements ?? 0,
+              formattedCount: numbers.format(plan.statements ?? 0),
+              connection: request.connectionName,
+            })}
+          </p>
+          {plan.risks.length > 0 && (
+            <ul className="banner" aria-label={t("runFile.risks")}>
+              {plan.risks.map((r) => (
+                <li key={r.risk}>{t(`runFile.riskKinds.${r.risk}`, { count: r.count ?? 0, formattedCount: numbers.format(r.count ?? 0) })}</li>
+              ))}
+            </ul>
+          )}
+          {plan.readOnly && (
+            <p className="error small" role="alert">
+              {t("runFile.readOnly")}
+            </p>
+          )}
+        </DialogFrame>
       )}
-    </div>
+    </>
   );
 }

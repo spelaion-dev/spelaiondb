@@ -74,11 +74,17 @@ export const commands = {
 	planPage: (plan: number, view: PlanView, offset: number, limit: number) => typedError<PlanPage_Serialize, string>(__TAURI_INVOKE("plan_page", { plan, view, offset, limit })),
 	planStatistics: (plan: number, kind: PlanStatKind, offset: number, limit: number) => typedError<PlanStatsPage_Serialize, string>(__TAURI_INVOKE("plan_statistics", { plan, kind, offset, limit })),
 	planRawWindow: (plan: number, offset: number) => typedError<RawWindow_Serialize, string>(__TAURI_INVOKE("plan_raw_window", { plan, offset })),
+	planAssistantText: (plan: number, keepLiterals: boolean) => typedError<AssistantText, string>(__TAURI_INVOKE("plan_assistant_text", { plan, keepLiterals })),
 	releasePlan: (plan: number) => __TAURI_INVOKE<void>("release_plan", { plan }),
 	exportPlan: (job: Channel<JobTicket>, plan: number, view: PlanView, path: string, csv: boolean) => typedError<number, string>(__TAURI_INVOKE("export_plan", { job, plan, view, path, csv })),
 	workspaceInfo: () => typedError<WorkspaceInfo_Serialize, string>(__TAURI_INVOKE("workspace_info")),
 	/**  Every AI client: its file, whether our server is there, and its manual configuration. */
 	mcpClients: () => typedError<McpClientsItem_Serialize, string>(__TAURI_INVOKE("mcp_clients")),
+	/**
+	 *  The page's state at the right of its header (ADR-104): how many clients have the server and
+	 *  when one last called it, decided by the core.
+	 */
+	mcpServerState: () => typedError<McpServerStateItem, string>(__TAURI_INVOKE("mcp_server_state")),
 	/**  The change that installs our server in one client, to show before writing it. */
 	mcpPlanInstall: (clientId: string) => typedError<McpInstallPlanItem, string>(__TAURI_INVOKE("mcp_plan_install", { clientId })),
 	/**  Writes the change the user was shown, and nothing else (the core checks the fingerprint). */
@@ -102,6 +108,11 @@ export const commands = {
 	auditTools: () => typedError<string[], string>(__TAURI_INVOKE("audit_tools")),
 	/**  The folders the MCP activity records (ADR-075), for the Activity tab's filter. */
 	auditFolders: () => typedError<string[], string>(__TAURI_INVOKE("audit_folders")),
+	/**
+	 *  The functions agents were refused because they are not on the list (ADR-072, point 7),
+	 *  per connection and function, among the calls `filter` keeps: the core counts them.
+	 */
+	auditRefusedFunctions: (filter: AuditFilterItem_Deserialize) => typedError<RefusedFunctionItem_Serialize[], string>(__TAURI_INVOKE("audit_refused_functions", { filter })),
 	/**  The latest `spelaiondb mcp` processes and their calls. */
 	auditSessions: () => typedError<AuditSessionItem[], string>(__TAURI_INVOKE("audit_sessions")),
 	/**
@@ -111,6 +122,30 @@ export const commands = {
 	exportAudit: (filter: AuditFilterItem_Deserialize, format: AuditFormatItem, path: string) => typedError<number, string>(__TAURI_INVOKE("export_audit", { filter, format, path })),
 	/**  Empties the MCP activity log, leaving a record that it was cleared (done by the core). */
 	clearAudit: () => typedError<number, string>(__TAURI_INVOKE("clear_audit")),
+	/**  The requests waiting, oldest first. */
+	pendingApprovals: () => typedError<PendingApprovalItem_Serialize[], string>(__TAURI_INVOKE("pending_approvals")),
+	/**
+	 *  Where request `id` stands: pending, how it ended, or `None` for one the core no longer
+	 *  remembers.
+	 */
+	approvalState: (id: number) => __TAURI_INVOKE<ApprovalStateItem_Serialize | null>("approval_state", { id }),
+	/**
+	 *  A person's answer to request `id`. The core decides whether it still waits and what the
+	 *  answer means. "Deny and make every agent read-only" turns the switch on first, so another
+	 *  request that is approved meanwhile still runs nothing; the request is denied either way.
+	 */
+	answerApproval: (id: number, answer: ApprovalAnswerItem_Deserialize) => typedError<ApprovalAnsweredItem, string>(__TAURI_INVOKE("answer_approval", { id, answer })),
+	/**
+	 *  A request arrived: the system notification (when the user wants it and the window is not
+	 *  in front), a request for attention in the taskbar or dock, and the window brought forward
+	 *  when the user asked for it. The page gives the words, which never carry the statement.
+	 *  None of this changes what is approved.
+	 */
+	announceApproval: (title: string, body: string) => typedError<null, string>(__TAURI_INVOKE("announce_approval", { title, body })),
+	/**  The approval settings of the Security tab. */
+	mcpApprovalSettings: () => typedError<McpApprovalSettingsItem, string>(__TAURI_INVOKE("mcp_approval_settings")),
+	/**  Saves them together; the core refuses a wait out of bounds. */
+	setMcpApprovalSettings: (settings: McpApprovalSettingsItem) => typedError<null, string>(__TAURI_INVOKE("set_mcp_approval_settings", { settings })),
 	/**
 	 *  Reads the start of the source and detects its columns' types for the engine of `session`.
 	 *  `options: None` guesses them from the source.
@@ -356,6 +391,11 @@ export const commands = {
 	/**  The recent files, newest first, each saying whether it is still there. */
 	recentFiles: () => typedError<RecentFileItem[], string>(__TAURI_INVOKE("recent_files")),
 	forgetRecentFile: (path: string) => typedError<null, string>(__TAURI_INVOKE("forget_recent_file", { path })),
+	/**
+	 *  The connections the user used recently (SDB-603), newest first: the welcome screen's list.
+	 *  One kept under a folder that is not open is still given; the page shows only those it lists.
+	 */
+	recentConnections: () => typedError<RecentConnectionItem_Serialize[], string>(__TAURI_INVOKE("recent_connections")),
 	/**
 	 *  The kept tabs of the window and of every open folder (ADR-075), checked by the core: every
 	 *  one comes back disconnected, in the window's order, with its text and a note when its
@@ -1279,6 +1319,17 @@ export const commands = {
 	 *  that session). Answers the new session's server version.
 	 */
 	changeTabDatabase: (session: string, database: string) => typedError<string, string>(__TAURI_INVOKE("change_tab_database", { session, database })),
+	/**
+	 *  Keeps the database chosen in a tab's picker as the one the connection's new query tabs open
+	 *  on (SDB-636); `None`, its own, forgets it. Local data only, never in the connection's file.
+	 */
+	rememberTabDatabase: (connection: ConnectionKeyItem_Deserialize, database: string | null) => typedError<null, string>(__TAURI_INVOKE("remember_tab_database", { connection, database })),
+	/**
+	 *  The database a new query tab on the connection opens on (SDB-636). One its file no longer
+	 *  opens is the core's rule (`file_opens_database`, ADR-074) and is forgotten; under
+	 *  `all_databases` the server decides when the tab connects.
+	 */
+	lastTabDatabase: (connection: ConnectionKeyItem_Deserialize) => typedError<LastDatabaseItem, string>(__TAURI_INVOKE("last_tab_database", { connection })),
 	disconnect: (session: string) => typedError<null, string>(__TAURI_INVOKE("disconnect", { session })),
 	listProcesses: (session: string) => typedError<ProcessSnapshotItem_Serialize, string>(__TAURI_INVOKE("list_processes", { session })),
 	controlProcess: (session: string, target: ProcessTargetItem_Deserialize, terminate: boolean, confirmed: boolean) => typedError<null, string>(__TAURI_INVOKE("control_process", { session, target, terminate, confirmed })),
@@ -1337,6 +1388,12 @@ export const commands = {
 	 *  decides it from what is typed, and the network profile named.
 	 */
 	draftTlsWarning: (draft: ConnectionDraftItem_Deserialize) => typedError<TlsWarningItem | null, string>(__TAURI_INVOKE("draft_tls_warning", { draft })),
+	/**
+	 *  What the core refuses in the functions the connection form holds (ADR-072, point 3), one
+	 *  entry per line, with why: the form shows each message beside its entry. Saving checks the
+	 *  same again.
+	 */
+	connectionFunctionProblems: (lines: string[]) => __TAURI_INVOKE<FunctionEntryProblemItem[]>("connection_function_problems", { lines }),
 	/**
 	 *  "Read-only for this session" (SDB-395): the tab's session refuses every write, as a
 	 *  read-only connection's does, until it reconnects or this turns it off. Turning it off never
@@ -1432,9 +1489,17 @@ export const commands = {
 	/**
 	 *  The table whose foreign keys a query's result follows like a table data tab (SDB-93), or
 	 *  none: the core matches the rows to one table, on a read-only connection too. The same
-	 *  answer says whether the session permits editing, so both actions share the catalog read.
+	 *  answer says whether the result can be edited and why not (ADR-099, point 8), so both
+	 *  share the catalog read. `sql` is the statement that produced the result, or none when the
+	 *  page cannot name it alone (its run produced several results): the core still says why such
+	 *  a result is read-only, the session's reason first (SDB-600).
 	 */
-	queryKeyTable: (session: string, result: number, sql: string) => typedError<KeyTableItem | null, string>(__TAURI_INVOKE("query_key_table", { session, result, sql })),
+	queryKeyTable: (session: string, result: number, sql: string | null) => typedError<QueryTableItem_Serialize, string>(__TAURI_INVOKE("query_key_table", { session, result, sql })),
+	/**
+	 *  Whether a table data tab of `schema.name` can be edited and why not (ADR-099, point 8),
+	 *  with the table described again from the catalog.
+	 */
+	tableEditability: (session: string, schema: string, name: string) => typedError<EditabilityItem, string>(__TAURI_INVOKE("table_editability", { session, schema, name })),
 	/**  The UI's answer to a tunnel dialog (unknown host, passphrase…). */
 	answerInteraction: (id: number, accept: boolean, secret: string | null, remember: boolean) => typedError<null, string>(__TAURI_INVOKE("answer_interaction", { id, accept, secret, remember })),
 	/**
@@ -1516,6 +1581,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	approvalsChanged: makeEvent<ApprovalsChanged_Serialize, ApprovalsChanged_Deserialize>("approvals-changed"),
 	idleTransactionRolledBack: makeEvent<IdleTransactionRolledBack, IdleTransactionRolledBack>("idle-transaction-rolled-back"),
 	interactionClosed: makeEvent<InteractionClosed, InteractionClosed>("interaction-closed"),
 	interactionRequest: makeEvent<InteractionRequest, InteractionRequest>("interaction-request"),
@@ -1542,6 +1608,15 @@ export type AddedFolderItem = {
 	folders: OpenFolderItem[],
 };
 
+/**  What agents may do on a connection (`[mcp] writes`, ADR-019 and ADR-071). */
+export type AgentWritesItem = 
+/**  Only read. */
+"deny" | 
+/**  Write once a person approves each write in the app. */
+"confirm" | 
+/**  Read and write, unattended. */
+"allow";
+
 /**  A table column's alignment. */
 export type Align = "none" | "left" | "center" | "right";
 
@@ -1563,8 +1638,127 @@ export type AnalyzeUnavailable =
 /**  The engine has no ANALYZE that executes the query (SQLite). */
 "engine";
 
+/**  A person's answer, as the page passes on the click. */
+export type ApprovalAnswerItem = ApprovalAnswerItem_Serialize | ApprovalAnswerItem_Deserialize;
+
+/**  A person's answer, as the page passes on the click. */
+export type ApprovalAnswerItem_Deserialize = { kind: "approve" } | { kind: "deny"; note?: string | null } | 
+/**  Deny, and make every agent read-only (ADR-033's switch). */
+{ kind: "denyAndMakeReadOnly"; note?: string | null };
+
+/**  A person's answer, as the page passes on the click. */
+export type ApprovalAnswerItem_Serialize = { kind: "approve" } | { kind: "deny"; note: string | null } | 
+/**  Deny, and make every agent read-only (ADR-033's switch). */
+{ kind: "denyAndMakeReadOnly"; note: string | null };
+
+/**  What an answer did, as the core says. */
+export type ApprovalAnsweredItem = 
+/**  The answer was sent to the agent's server. */
+{ kind: "answered" } | 
+/**  The request no longer waits: answered elsewhere, or the agent stopped waiting. */
+{ kind: "notPending" } | 
+/**  Its time ran out before the answer. */
+{ kind: "expired" } | 
+/**  The request was denied, but every agent could not be made read-only. */
+{ kind: "readOnlyFailed"; message: string };
+
+/**  What changed on the core's board of requests. */
+export type ApprovalChangeItem = ApprovalChangeItem_Serialize | ApprovalChangeItem_Deserialize;
+
+/**  What changed on the core's board of requests. */
+export type ApprovalChangeItem_Deserialize = { kind: "arrived"; id: number } | { kind: "ended"; id: number; end: ApprovalEndItem_Deserialize } | 
+/**  Changes were missed: read the list again. */
+{ kind: "missed" };
+
+/**  What changed on the core's board of requests. */
+export type ApprovalChangeItem_Serialize = { kind: "arrived"; id: number } | { kind: "ended"; id: number; end: ApprovalEndItem_Serialize } | 
+/**  Changes were missed: read the list again. */
+{ kind: "missed" };
+
+/**  How a request stopped waiting (the core's `ApprovalEnd`). */
+export type ApprovalEndItem = ApprovalEndItem_Serialize | ApprovalEndItem_Deserialize;
+
+/**  How a request stopped waiting (the core's `ApprovalEnd`). */
+export type ApprovalEndItem_Deserialize = { kind: "approved" } | { kind: "denied"; note?: string | null } | 
+/**  Its time ran out: the agent stopped waiting, nothing ran. */
+{ kind: "expired" } | 
+/**  The agent stopped waiting (its call was cancelled, or its server ended): nothing ran. */
+{ kind: "withdrawn" };
+
+/**  How a request stopped waiting (the core's `ApprovalEnd`). */
+export type ApprovalEndItem_Serialize = { kind: "approved" } | { kind: "denied"; note: string | null } | 
+/**  Its time ran out: the agent stopped waiting, nothing ran. */
+{ kind: "expired" } | 
+/**  The agent stopped waiting (its call was cancelled, or its server ended): nothing ran. */
+{ kind: "withdrawn" };
+
+/**  Where a request stands, as the core says (ADR-060). */
+export type ApprovalStateItem = ApprovalStateItem_Serialize | ApprovalStateItem_Deserialize;
+
+/**  Where a request stands, as the core says (ADR-060). */
+export type ApprovalStateItem_Deserialize = { kind: "pending" } | { kind: "ended"; end: ApprovalEndItem_Deserialize };
+
+/**  Where a request stands, as the core says (ADR-060). */
+export type ApprovalStateItem_Serialize = { kind: "pending" } | { kind: "ended"; end: ApprovalEndItem_Serialize };
+
+/**  The badge of the connection's type, as this app's configuration knows a type of that name. */
+export type ApprovalTypeItem = ApprovalTypeItem_Serialize | ApprovalTypeItem_Deserialize;
+
+/**  The badge of the connection's type, as this app's configuration knows a type of that name. */
+export type ApprovalTypeItem_Deserialize = {
+	id: string,
+	name: string,
+	tone: ToneItem,
+	production: boolean,
+	description?: string | null,
+};
+
+/**  The badge of the connection's type, as this app's configuration knows a type of that name. */
+export type ApprovalTypeItem_Serialize = {
+	id: string,
+	name: string,
+	tone: ToneItem,
+	production: boolean,
+	description: string | null,
+};
+
+/**  A request arrived or stopped waiting; sent to the main window only. */
+export type ApprovalsChanged = ApprovalsChanged_Serialize | ApprovalsChanged_Deserialize;
+
+/**  A request arrived or stopped waiting; sent to the main window only. */
+export type ApprovalsChanged_Deserialize = {
+	change: ApprovalChangeItem_Deserialize,
+};
+
+/**  A request arrived or stopped waiting; sent to the main window only. */
+export type ApprovalsChanged_Serialize = {
+	change: ApprovalChangeItem_Serialize,
+};
+
+/**  What the plan view shows before anything is copied: the bounded text and what it left out. */
+export type AssistantText = {
+	text: string,
+	/**  The text's size in UTF-8 bytes. */
+	bytes: number,
+	literalsReplaced: boolean,
+	/**  The steps in the text, the first ones in tree order. */
+	steps: number,
+	/**  The steps the bound left out, after `steps`. */
+	stepsLeftOut: number,
+	/**
+	 *  Conditions and other engine texts left out because their literals could not be told
+	 *  apart. Always zero when literals are kept.
+	 */
+	conditionsLeftOut: number,
+};
+
 /**  What kind of call an MCP entry records (SDB-32), as the core reads it from the tool. */
 export type AuditActionItem = "read" | "write" | "catalog" | "unknown";
+
+/**  How asking a person to approve an agent's write ended, as the audit keeps it (ADR-071). */
+export type AuditApprovalItem = "approved" | "denied" | "noApp" | "refused" | "tooManyWaiting" | "lost" | "unreadableAnswer" | "noAnswer" | "withdrawn" | 
+/**  Written by a newer version. */
+"unknown";
 
 /**  One MCP call, with its secrets already masked by the core. */
 export type AuditEventItem = AuditEventItem_Serialize | AuditEventItem_Deserialize;
@@ -1594,6 +1788,11 @@ export type AuditEventItem_Deserialize = {
 	database?: string | null,
 	/**  What kind of call it was, from its tool (SDB-32): read, write or catalog. */
 	action: AuditActionItem,
+	/**
+	 *  How asking the person to approve this write ended (ADR-071, point 12); none where no
+	 *  approval was asked.
+	 */
+	approval?: AuditApprovalItem | null,
 };
 
 /**  One MCP call, with its secrets already masked by the core. */
@@ -1621,6 +1820,11 @@ export type AuditEventItem_Serialize = {
 	database: string | null,
 	/**  What kind of call it was, from its tool (SDB-32): read, write or catalog. */
 	action: AuditActionItem,
+	/**
+	 *  How asking the person to approve this write ended (ADR-071, point 12); none where no
+	 *  approval was asked.
+	 */
+	approval: AuditApprovalItem | null,
 };
 
 export type AuditFilterItem = AuditFilterItem_Serialize | AuditFilterItem_Deserialize;
@@ -1632,6 +1836,8 @@ export type AuditFilterItem_Deserialize = {
 	session?: string | null,
 	/**  Only one folder's entries, or only those with none (ADR-075). */
 	folder?: AuditFolderItem | null,
+	/**  Only the calls refused for this reason (ADR-072, point 7). */
+	refusal?: AuditRefusalItem | null,
 };
 
 export type AuditFilterItem_Serialize = {
@@ -1641,6 +1847,8 @@ export type AuditFilterItem_Serialize = {
 	session: string | null,
 	/**  Only one folder's entries, or only those with none (ADR-075). */
 	folder: AuditFolderItem | null,
+	/**  Only the calls refused for this reason (ADR-072, point 7). */
+	refusal: AuditRefusalItem | null,
 };
 
 /**  The folder the Activity tab keeps (ADR-075). */
@@ -1665,6 +1873,11 @@ export type AuditPageItem_Serialize = {
 	/**  How many the filter keeps in all. */
 	total: number,
 };
+
+/**  Why a refused call was refused, for the Activity tab's filter (ADR-072, point 7). */
+export type AuditRefusalItem = 
+/**  It called a function that is not on the list of functions agents may call. */
+"functionNotListed";
 
 export type AuditSessionItem = {
 	session: string,
@@ -2484,8 +2697,13 @@ export type ConnectionDraftItem_Deserialize = {
 	/**  Seconds a statement may run from the editor (ADR-035); `None` or 0 for no limit. */
 	statementTimeout?: number | null,
 	mcpExposed: boolean,
-	/**  Agents may write (`[mcp] writes = "allow"`, ADR-019). */
-	mcpWrites: boolean,
+	/**  What agents may do: only read, write after approval, or read and write. */
+	mcpWrites: AgentWritesItem,
+	/**
+	 *  Functions agents may call besides the engine's own (ADR-072, `[mcp] functions`), one
+	 *  entry per line as typed; the core trims, checks and saves them.
+	 */
+	mcpFunctions: string[],
 	/**  SQL run on every new session (ADR-037); empty for none. */
 	sessionSetup: string,
 	/**  A setup statement the database rejects is skipped. */
@@ -2561,8 +2779,13 @@ export type ConnectionDraftItem_Serialize = {
 	/**  Seconds a statement may run from the editor (ADR-035); `None` or 0 for no limit. */
 	statementTimeout: number | null,
 	mcpExposed: boolean,
-	/**  Agents may write (`[mcp] writes = "allow"`, ADR-019). */
-	mcpWrites: boolean,
+	/**  What agents may do: only read, write after approval, or read and write. */
+	mcpWrites: AgentWritesItem,
+	/**
+	 *  Functions agents may call besides the engine's own (ADR-072, `[mcp] functions`), one
+	 *  entry per line as typed; the core trims, checks and saves them.
+	 */
+	mcpFunctions: string[],
 	/**  SQL run on every new session (ADR-037); empty for none. */
 	sessionSetup: string,
 	/**  A setup statement the database rejects is skipped. */
@@ -2768,12 +2991,15 @@ export type ConnectionTypeDraft_Deserialize = {
 	closeIdleTransactionAfter?: number | null,
 	manualCommit?: boolean,
 	smartCommit?: boolean,
+	confirmAgentWrites?: boolean,
 	/**  Column patterns every connection of the type masks (ADR-051). */
 	maskColumns?: string[],
 	/**  This user is not asked before data changes in the editor (ADR-098). */
 	waiveConfirmDataChanges?: boolean,
 	/**  This user is not asked before every run in the editor (ADR-098). */
 	waiveConfirmExecution?: boolean,
+	/**  This user's writes in the editor commit as they run: no smart commit (ADR-101). */
+	waiveSmartCommit?: boolean,
 };
 
 /**
@@ -2791,12 +3017,15 @@ export type ConnectionTypeDraft_Serialize = {
 	closeIdleTransactionAfter: number | null,
 	manualCommit: boolean,
 	smartCommit: boolean,
+	confirmAgentWrites: boolean,
 	/**  Column patterns every connection of the type masks (ADR-051). */
 	maskColumns: string[],
 	/**  This user is not asked before data changes in the editor (ADR-098). */
 	waiveConfirmDataChanges: boolean,
 	/**  This user is not asked before every run in the editor (ADR-098). */
 	waiveConfirmExecution: boolean,
+	/**  This user's writes in the editor commit as they run: no smart commit (ADR-101). */
+	waiveSmartCommit: boolean,
 };
 
 /**
@@ -2833,9 +3062,12 @@ export type ConnectionTypeItem_Deserialize = {
 	 *  this user's waivers taken off (ADR-098).
 	 */
 	editor: SafeguardsItem_Deserialize,
-	/**  The editor's questions this user turned off for themselves (ADR-098). */
+	/**
+	 *  The editor's questions (ADR-098) and smart commit (ADR-101) this user turned off for
+	 *  themselves.
+	 */
 	waivers: WaiversItem,
-	/**  This user may turn its questions off: no team defines it (ADR-098). */
+	/**  This user may turn its questions and smart commit off: no team defines it (ADR-098). */
 	waivable: boolean,
 };
 
@@ -2867,9 +3099,12 @@ export type ConnectionTypeItem_Serialize = {
 	 *  this user's waivers taken off (ADR-098).
 	 */
 	editor: SafeguardsItem_Serialize,
-	/**  The editor's questions this user turned off for themselves (ADR-098). */
+	/**
+	 *  The editor's questions (ADR-098) and smart commit (ADR-101) this user turned off for
+	 *  themselves.
+	 */
 	waivers: WaiversItem,
-	/**  This user may turn its questions off: no team defines it (ADR-098). */
+	/**  This user may turn its questions and smart commit off: no team defines it (ADR-098). */
 	waivable: boolean,
 };
 
@@ -3498,6 +3733,9 @@ export type EchoLineItem =
 /**  An included file starts: its name. */
 { kind: "included"; file: string };
 
+/**  Whether the page may offer to edit a result's rows, as the core decides it (ADR-099). */
+export type EditabilityItem = { kind: "editable" } | { kind: "readOnly"; reason: ReadOnlyReasonItem };
+
 /**  A column as a structure form shows it (ADR-047): every field is SQL as the engine writes it. */
 export type EditableColumnItem = EditableColumnItem_Serialize | EditableColumnItem_Deserialize;
 
@@ -3969,6 +4207,18 @@ export type ExportedFileItem = {
 	summary: ExportSummaryItem,
 };
 
+/**
+ *  A statement of a script that failed (SDB-570): where it is in the text that ran, in bytes,
+ *  the line it starts on, from 1, and its error.
+ */
+export type FailedStatementItem = {
+	index: number,
+	start: number,
+	end: number,
+	line: number,
+	message: string,
+};
+
 export type FailureKindItem = "config" | "passwordRequired" | "keychainEmpty" | "cancelled" | "proxyAuth" | "sshAuth" | "hostUnreachable" | "hostKeyChanged" | "hostKeyRejected" | "dbAuth" | "dbNotFound" | "tls" | "timeout" | "kubernetes" | "ssm" | "oracleWritable" | "oracleNoReadOnlyUsers" | "oracleCommonUser" | "oracleMissingGrant" | "oracleLinks" | "oracleUserJava" | "oracleHostAces" | "oracleLibraries" | "oracleCheckFailed" | "other";
 
 /**
@@ -4034,6 +4284,8 @@ export type FileRunDoneItem = {
 	failed: number | null,
 	total: number | null,
 	millis: number | null,
+	/**  The statements that failed, where they are in the file and why (SDB-570). */
+	failures: FailedStatementItem[],
 };
 
 /**  What "Hide" and "Show only" in the explorer do with one name. */
@@ -4108,6 +4360,13 @@ export type FromSessionOutcome = { kind: "connected"; serverVersion: string } |
  *  the user (a password for another login, trust, variables): connect as a new tab does.
  */
 { kind: "connectAgain" };
+
+/**  An entry of the connection form's functions the core refuses (ADR-072, point 3). */
+export type FunctionEntryProblemItem = {
+	/**  Its line in the field, from 0. */
+	line: number,
+	message: string,
+};
 
 /**  How the stored value was written. */
 export type GeoFormat = 
@@ -4835,7 +5094,6 @@ export type KeyTableItem = {
 	schema: string,
 	name: string,
 	primaryKey: string[],
-	writable: boolean,
 };
 
 /**  Where a followed key leads: a table data tab of `schema.table` with the core's `filter`. */
@@ -4902,6 +5160,18 @@ export type KubernetesDraftItem = {
 	kubeconfig: string,
 	kubectl: string,
 };
+
+/**  The database a connection's new query tabs open on (SDB-636). */
+export type LastDatabaseItem = 
+/**  None chosen, or its own: the tab opens on the connection's own database. */
+{ kind: "own" } | 
+/**  The last one chosen in a tab's picker, which its file still opens. */
+{ kind: "database"; database: string } | 
+/**
+ *  The last one chosen, which its file no longer opens (ADR-074): forgotten, and the tab
+ *  opens on its own database with a note.
+ */
+{ kind: "missing"; database: string };
 
 /**  The last page of a table data tab, from its rows counted now (SDB-386). */
 export type LastPageItem = {
@@ -5239,6 +5509,12 @@ export type McpAccessItem_Deserialize = {
 	restrictionWorkspace?: string | null,
 	readOnlyOverride?: boolean | null,
 	kind?: ConnectionTypeItem_Deserialize | null,
+	/**
+	 *  The functions its file lets agents call besides the engine's own (ADR-072,
+	 *  `[mcp] functions`), as written there. A repository's connection changes them in the
+	 *  repository's file, never from this page.
+	 */
+	functions: string[],
 };
 
 /**  What agents can do on one connection, as the core decides it. */
@@ -5257,9 +5533,29 @@ export type McpAccessItem_Serialize = {
 	restrictionWorkspace: string | null,
 	readOnlyOverride: boolean | null,
 	kind: ConnectionTypeItem_Serialize | null,
+	/**
+	 *  The functions its file lets agents call besides the engine's own (ADR-072,
+	 *  `[mcp] functions`), as written there. A repository's connection changes them in the
+	 *  repository's file, never from this page.
+	 */
+	functions: string[],
 };
 
-export type McpAccessKindItem = "readOnly" | "readWrite";
+export type McpAccessKindItem = "readOnly" | "readWrite" | 
+/**  A person approves each write (ADR-071). */
+"writeAfterApproval";
+
+/**  The settings of the Security tab's approval panel (ADR-071, points 2, 6 and 10). */
+export type McpApprovalSettingsItem = {
+	/**  `mcp.approval`: every agent's write waits for the user's approval. */
+	ask: boolean,
+	/**  Seconds the server waits, from 10 to 600. */
+	waitSeconds: number,
+	/**  A system notification when a request arrives. */
+	notify: boolean,
+	/**  Bring the window to the front when a request arrives. */
+	raiseWindow: boolean,
+};
 
 export type McpCliItem = {
 	path: string,
@@ -5362,9 +5658,15 @@ export type McpInstallPlanItem = {
 
 export type McpInstallStateItem = "noFile" | "notInstalled" | "installed" | "different" | "unreadable";
 
-export type McpReadOnlyReasonItem = "allAgents" | "connectionOverride" | "connection" | "writesDenied" | "confirmUnsupported" | 
+export type McpReadOnlyReasonItem = "allAgents" | "connectionOverride" | "connection" | "writesDenied" | 
 /**  The engine cannot run agents' writes yet (`runs_agent_writes`). */
 "engineWithoutWrites";
+
+/**
+ *  The MCP page's state (ADR-104), as the core decides it: never "running", which nothing here
+ *  can prove.
+ */
+export type McpServerStateItem = { kind: "notSetUp" } | { kind: "setUp"; clients: number } | { kind: "called"; atMs: number; client: string; clients: number };
 
 export type McpSettingsItem = {
 	readOnly: boolean,
@@ -6006,6 +6308,59 @@ export type PathDialogRequest_Serialize = {
 	fileName: string | null,
 	/**  The file types, the first one chosen unless `file_name` has another's extension. */
 	filters: PathDialogFilter[],
+};
+
+/**  A request waiting for a person, as the dialog and the Activity tab show it. */
+export type PendingApprovalItem = PendingApprovalItem_Serialize | PendingApprovalItem_Deserialize;
+
+/**  A request waiting for a person, as the dialog and the Activity tab show it. */
+export type PendingApprovalItem_Deserialize = {
+	id: number,
+	/**  The whole statement, as it will run: an agent's text, drawn as text. */
+	statement: string,
+	connectionId: string,
+	connectionName: string,
+	/**  The connection type's name as the server sent it; empty when it has none. */
+	connectionTypeName: string,
+	/**  Its badge, when this app knows a type of that name. */
+	connectionType?: ApprovalTypeItem_Deserialize | null,
+	/**  The workspace folder the server runs for. */
+	workspace?: string | null,
+	/**  The client's name, as the client says it about itself. */
+	clientName: string,
+	/**
+	 *  The kind of statement and its target, as the core's parser read them; `None` when it
+	 *  could not read them.
+	 */
+	kind?: string | null,
+	target?: string | null,
+	/**  When the server stops waiting, in milliseconds since the Unix epoch. */
+	deadlineMs: number,
+};
+
+/**  A request waiting for a person, as the dialog and the Activity tab show it. */
+export type PendingApprovalItem_Serialize = {
+	id: number,
+	/**  The whole statement, as it will run: an agent's text, drawn as text. */
+	statement: string,
+	connectionId: string,
+	connectionName: string,
+	/**  The connection type's name as the server sent it; empty when it has none. */
+	connectionTypeName: string,
+	/**  Its badge, when this app knows a type of that name. */
+	connectionType: ApprovalTypeItem_Serialize | null,
+	/**  The workspace folder the server runs for. */
+	workspace: string | null,
+	/**  The client's name, as the client says it about itself. */
+	clientName: string,
+	/**
+	 *  The kind of statement and its target, as the core's parser read them; `None` when it
+	 *  could not read them.
+	 */
+	kind: string | null,
+	target: string | null,
+	/**  When the server stops waiting, in milliseconds since the Unix epoch. */
+	deadlineMs: number,
 };
 
 /**  A cell's new value; `null` takes it back to its value in the database. */
@@ -6910,6 +7265,30 @@ export type ProxyDraftItem_Serialize = {
 export type ProxyTypeItem = "socks5" | "http";
 
 /**
+ *  A query result's table, if its rows are matched to one, and whether they can be edited
+ *  (ADR-099, point 8): both from one catalog read.
+ */
+export type QueryTableItem = QueryTableItem_Serialize | QueryTableItem_Deserialize;
+
+/**
+ *  A query result's table, if its rows are matched to one, and whether they can be edited
+ *  (ADR-099, point 8): both from one catalog read.
+ */
+export type QueryTableItem_Deserialize = {
+	table?: KeyTableItem | null,
+	editability: EditabilityItem,
+};
+
+/**
+ *  A query result's table, if its rows are matched to one, and whether they can be edited
+ *  (ADR-099, point 8): both from one catalog read.
+ */
+export type QueryTableItem_Serialize = {
+	table: KeyTableItem | null,
+	editability: EditabilityItem,
+};
+
+/**
  *  The window was asked to close while sessions are open: the UI calls `quit_asking`, looks for
  *  work that quitting would lose and calls `quit_app` or `quit_cancelled` (ADR-031).
  */
@@ -6932,6 +7311,41 @@ export type RawWindow_Serialize = {
 	offset: number,
 	nextOffset: number | null,
 	total: number,
+};
+
+/**  Why a result's rows cannot be edited: `spelaion_core::ReadOnlyReason`. */
+export type ReadOnlyReasonItem = "connectionReadOnly" | "sessionReadOnly" | "standardReading" | "queryOnEngine" | "notOneTable" | "tableNotCertain" | "notATable" | "noPrimaryKey" | "keyNotInResult" | "notTableColumns" | "otherSource" | "tableChanged";
+
+/**
+ *  A connection the user used recently (SDB-603), as the core keeps it: its identity and when
+ *  the app last opened a session on it. Nothing else: the page shows the connection as the
+ *  explorer lists it now, and leaves out one it no longer lists (deleted, or its folder closed
+ *  or not trusted).
+ */
+export type RecentConnectionItem = RecentConnectionItem_Serialize | RecentConnectionItem_Deserialize;
+
+/**
+ *  A connection the user used recently (SDB-603), as the core keeps it: its identity and when
+ *  the app last opened a session on it. Nothing else: the page shows the connection as the
+ *  explorer lists it now, and leaves out one it no longer lists (deleted, or its folder closed
+ *  or not trusted).
+ */
+export type RecentConnectionItem_Deserialize = {
+	connection: ConnectionKeyItem_Deserialize,
+	/**  Milliseconds since the Unix epoch. */
+	usedMs: number,
+};
+
+/**
+ *  A connection the user used recently (SDB-603), as the core keeps it: its identity and when
+ *  the app last opened a session on it. Nothing else: the page shows the connection as the
+ *  explorer lists it now, and leaves out one it no longer lists (deleted, or its folder closed
+ *  or not trusted).
+ */
+export type RecentConnectionItem_Serialize = {
+	connection: ConnectionKeyItem_Serialize,
+	/**  Milliseconds since the Unix epoch. */
+	usedMs: number,
 };
 
 export type RecentFileItem = {
@@ -6966,6 +7380,36 @@ export type ReferencedRowsItem = {
 export type RefusedFilterItem = {
 	filter: string,
 	reason: string,
+};
+
+/**
+ *  How many calls of one function agents were refused on one connection (ADR-072, point 7),
+ *  as the core counts them. `function` is an agent's text: shown as text.
+ */
+export type RefusedFunctionItem = RefusedFunctionItem_Serialize | RefusedFunctionItem_Deserialize;
+
+/**
+ *  How many calls of one function agents were refused on one connection (ADR-072, point 7),
+ *  as the core counts them. `function` is an agent's text: shown as text.
+ */
+export type RefusedFunctionItem_Deserialize = {
+	/**  The connection's folder (ADR-075); null for a personal connection. */
+	folder?: string | null,
+	connection: string,
+	function: string,
+	count: number,
+};
+
+/**
+ *  How many calls of one function agents were refused on one connection (ADR-072, point 7),
+ *  as the core counts them. `function` is an agent's text: shown as text.
+ */
+export type RefusedFunctionItem_Serialize = {
+	/**  The connection's folder (ADR-075); null for a personal connection. */
+	folder: string | null,
+	connection: string,
+	function: string,
+	count: number,
 };
 
 /**  A table or view chosen in the explorer. */
@@ -7336,6 +7780,8 @@ export type SafeguardsItem_Deserialize = {
 	manualCommit: boolean,
 	/**  The first write switches a tab to manual commit (ADR-031). */
 	smartCommit: boolean,
+	/**  A person approves each agent's write (ADR-071). */
+	confirmAgentWrites: boolean,
 };
 
 /**  What a connection type asks for (ADR-029). */
@@ -7350,6 +7796,8 @@ export type SafeguardsItem_Serialize = {
 	manualCommit: boolean,
 	/**  The first write switches a tab to manual commit (ADR-031). */
 	smartCommit: boolean,
+	/**  A person approves each agent's write (ADR-071). */
+	confirmAgentWrites: boolean,
 };
 
 /**  What a save did. The conflicts are answers, not errors: the app asks the user. */
@@ -7628,6 +8076,11 @@ export type ScriptSummaryItem_Deserialize = {
 	stop?: ScriptStopItem | null,
 	executionMs: number | null,
 	fetchMs: number | null,
+	/**
+	 *  The statements that failed, in the order they ran (SDB-570): the first
+	 *  [`spelaion_core::LISTED_FAILURES`]; `failed` counts them all.
+	 */
+	failures: FailedStatementItem[],
 };
 
 /**  "N statements: X ok, Y failed", and where the time went (ADR-035). */
@@ -7640,6 +8093,11 @@ export type ScriptSummaryItem_Serialize = {
 	stop: ScriptStopItem | null,
 	executionMs: number | null,
 	fetchMs: number | null,
+	/**
+	 *  The statements that failed, in the order they ran (SDB-570): the first
+	 *  [`spelaion_core::LISTED_FAILURES`]; `failed` counts them all.
+	 */
+	failures: FailedStatementItem[],
 };
 
 /**  The variables a script uses, in order, and the ones that have no value yet. */
@@ -8943,13 +9401,17 @@ export type VariableItem = {
 	value: string,
 };
 
-/**  One of the editor's questions a user may turn off for themselves (ADR-098). */
-export type WaivedQuestionItem = "dataChanges" | "execution";
+/**
+ *  One of the editor's questions (ADR-098), or smart commit (ADR-101), that a user may turn off
+ *  for themselves.
+ */
+export type WaivedQuestionItem = "dataChanges" | "execution" | "smartCommit";
 
-/**  The editor's questions a user turned off on a type (ADR-098). */
+/**  The editor's questions (ADR-098) and smart commit (ADR-101) a user turned off on a type. */
 export type WaiversItem = {
 	dataChanges: boolean,
 	execution: boolean,
+	smartCommit: boolean,
 };
 
 /**

@@ -20,6 +20,15 @@ host ──127.0.0.1:2221──► bastion1 ──(mid network)──► bastion
   only `hmac-md5` (`spelaion-ssh`'s `a_server_that_offers_only_sha1_macs_is_reached` and
   `a_server_with_no_mac_in_common_names_both_sides`). An older `bastion2` lacks them: `… up -d
   --wait bastion2` recreates it.
+- `bastion-pq` (SDB-639) is the same bastion on OpenSSH 10.6, built from
+  `bastion/Dockerfile.openssh-10.6`: `alpine:edge` (no Alpine release has 10.6 yet) with
+  `openssh-server~10.6` pinned, so the build fails rather than move to another OpenSSH, and the
+  same `sshd_config`. Its `ssh-keygen -A` makes a post-quantum hybrid host key
+  (`ssh-mldsa44-ed25519`) beside the classical ones, at each start. `127.0.0.1:2231` offers them
+  all; `127.0.0.1:2232` is the same server with only its classical keys, a server that does not
+  present a pinned hybrid key. It reaches nothing behind it. Tests:
+  `SPELAION_TEST_SSH_PQ=127.0.0.1:2231` (`spelaion-ssh`'s `tests/tunnel.rs`, the hybrid tests).
+  An environment started before it lacks it: `… up -d --build --wait bastion-pq` adds it.
 - Postgres is also published on `127.0.0.1:15432`, MySQL on `127.0.0.1:13306`, MariaDB
   on `127.0.0.1:13307`, SQL Server on `127.0.0.1:11433`, ClickHouse (HTTP) on `127.0.0.1:18123`,
   Trino on `127.0.0.1:18080`, Presto on `127.0.0.1:18081` and GizmoSQL (Flight SQL) on

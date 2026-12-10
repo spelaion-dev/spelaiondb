@@ -82,6 +82,10 @@
           "description": "The first statement that is not a read switches an auto-commit tab to manual commit,\nuntil that transaction is committed or rolled back (ADR-031). On for Production.",
           "type": "boolean"
         },
+        "confirm_agent_writes": {
+          "description": "A person approves each agent's write in the app before it runs (ADR-071).",
+          "type": "boolean"
+        },
         "mask_columns": {
           "description": "Columns every connection of this type masks (ADR-051), as `[masking] always`\npatterns. They add up across layers, and no connection's `never` unmasks them.",
           "type": "array",
@@ -95,6 +99,10 @@
         },
         "waive_confirm_execution": {
           "description": "The personal file only (ADR-098): this user is not asked before every run in the editor\non this type, unless a team defines it. An error in a team's file.",
+          "type": "boolean"
+        },
+        "waive_smart_commit": {
+          "description": "The personal file only (ADR-101): this user's writes in the editor on this type commit\nas they run instead of switching the tab to manual commit, unless a team defines it.\n`manual_commit`, idle rollback and the questions stay. An error in a team's file.",
           "type": "boolean"
         }
       },

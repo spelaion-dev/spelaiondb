@@ -17,8 +17,11 @@ you ran is run again, and the rows on screen, read in the other database, can no
 edited. A tab opened from a database in the explorer is on that database. The tab remembers
 its database: restored after a restart it comes back disconnected, and connects to that
 database when run; if the connection no longer opens it, the tab comes back on the
-connection's own database with a note. Bookmarks and a table's saved filters are kept per
-database. On SQL Server a `USE` you type still runs, as the server allows, and the selector
+connection's own database with a note. A new query on the connection opens on the last
+database chosen in a tab's selector (choosing its own again forgets it); if the connection no
+longer opens that one, the query opens on its own database with a note. The choice is kept on
+this computer only, never in the connection's file. Bookmarks and a table's saved filters are
+kept per database. On SQL Server a `USE` you type still runs, as the server allows, and the selector
 shows the database the session is in; one the connection does not open shows there but cannot
 be chosen.
 
@@ -29,6 +32,21 @@ highlighted is exactly what runs. **Run** in the editor's side toolbar does the 
 **Ctrl+Shift+Enter** or **Run script** runs the whole script,
 statement by statement, stopping at the first error. **Shift+Alt+F** or **Format** formats
 the selection or the whole script in the connection's dialect (one undo step).
+
+What a script does when a statement fails is the tab's **Run options › When a statement
+fails**: stop (the default, set in Settings › Scripts), continue with the next one, or ask.
+When the run ends, the Messages tab sums it up ("10 statements: 8 OK, 2 failed, 0 not run")
+and lists the statements that failed, each with its line and its error. Each is marked in the
+editor, underlined with a dot in the gutter and its error in the tooltip, until you change the
+text or run again; click one in the list to go there. Statements that never ran are not
+marked. A script whose text was changed on its way (values written in, client commands,
+included files) is listed but not marked, and offers no rest. A run that stopped at a failed statement offers **Run the rest,
+continuing past errors**, which runs the statements after it as a new run that goes on past
+errors; like any run, it asks again before risky statements. It is not offered when the
+failure aborted or rolled back the transaction (any error in a PostgreSQL transaction):
+roll back first, then run what is left. **When a statement fails…** beside it opens the run
+options. **Run SQL file…** lists the statements of the file that failed, with their lines,
+when it ends.
 
 `:name` placeholders (like those in generated SQL) ask for their values before running; the
 same name gets the same value everywhere, and the tab remembers them for the next run. The
@@ -86,10 +104,16 @@ connections that must never change.
 The questions a connection type adds can be turned off for yourself: **Run, and don't ask again
 on Production** in that dialog, or **Don't ask me before data changes** and **Don't ask me before
 every run** in Settings → Connection types. They are saved in your own `connection-types.toml`
-and can be turned back on there. Dropping, truncating and changing every row still ask, writes
-still wait for Commit where smart commit is on, and a type your team defines in the repository's
-`.spelaion/connection-types.toml` keeps every question the team set. `spelaiondb check` reminds
-you of the Production types on which you turned them off.
+and can be turned back on there. Dropping, truncating and changing every row still ask, and a
+type your team defines in the repository's `.spelaion/connection-types.toml` keeps every question
+the team set. `spelaiondb check` reminds you of the Production types on which you turned them off.
+
+Smart commit, on for Production, makes your first write wait for Commit or Rollback. **Don't make
+my writes wait for Commit**, next to those questions in Settings → Connection types, turns it off
+for you on a built-in or personal type: each write then commits as it runs (`waive_smart_commit =
+true` in your own `connection-types.toml`; tabs connected from then on follow it). The questions
+still ask unless you turned them off too, a tab can still turn auto-commit off, and a type your
+team defines keeps its smart commit.
 
 ## Keyboard shortcuts
 

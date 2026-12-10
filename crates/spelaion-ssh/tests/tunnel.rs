@@ -60,7 +60,7 @@ impl TempKnownHosts {
         let team = self.0.join("team_known_hosts");
         std::fs::write(&team, content).unwrap();
         KnownHosts {
-            team_files: vec![team],
+            team_files: vec![spelaion_ssh::KnownHostsFile::read(team).unwrap().unwrap()],
             ..self.known()
         }
     }
@@ -1793,4 +1793,216 @@ async fn a_failing_hop_command_says_why() {
             other => panic!("expected a connection error at hop 1: {:?}", other.err()),
         }
     }
+}
+
+// --- Post-quantum hybrid host keys (SDB-639) -----------------------------------------------
+//
+// Against `bastion-pq` in `testing/docker` (OpenSSH 10.6): `SPELAION_TEST_SSH_PQ=127.0.0.1:2231`
+// is its port 22, which presents a `ssh-mldsa44-ed25519` host key beside the classical ones; the
+// next port (2232) is the same server with only its classical keys.
+
+fn pq_bastion() -> Option<(String, u16)> {
+    let Ok(addr) = std::env::var("SPELAION_TEST_SSH_PQ") else {
+        eprintln!("SPELAION_TEST_SSH_PQ not set: test skipped");
+        return None;
+    };
+    let (host, port) = addr.rsplit_once(':').expect("host:port");
+    Some((host.to_string(), port.parse().expect("port")))
+}
+
+fn one_hop(host: &str, port: u16) -> TunnelSpec {
+    TunnelSpec {
+        hops: vec![hop(host, port, "id_ed25519")],
+        ..Default::default()
+    }
+}
+
+/// The bastion's hybrid key and its Ed25519 one, as `known_hosts` lines for `[host]:port`.
+async fn pq_lines(host: &str, port: u16) -> (String, String) {
+    let hybrid = bastion_key(host, port, Algorithm::MlDsa44Ed25519).await;
+    assert!(hybrid.starts_with("ssh-mldsa44-ed25519 "), "{hybrid}");
+    let classical = bastion_key(host, port, Algorithm::Ed25519).await;
+    (
+        format!("[{host}]:{port} {hybrid}"),
+        format!("[{host}]:{port} {classical}"),
+    )
+}
+
+#[tokio::test]
+async fn a_pinned_hybrid_host_key_connects() {
+    let Some((host, port)) = pq_bastion() else {
+        return;
+    };
+    let (hybrid, classical) = pq_lines(&host, port).await;
+    // The hybrid line alone, and beside the classical line OpenSSH 10.6 leaves before it.
+    for content in [format!("{hybrid}\n"), format!("{classical}\n{hybrid}\n")] {
+        let known = TempKnownHosts::new("pq-pinned");
+        std::fs::write(&known.known().app_file, &content).unwrap();
+        let tunnel = Tunnel::connect(&one_hop(&host, port), &known.known(), Arc::new(NeverAsked))
+            .await
+            .unwrap_or_else(|e| panic!("{content}: {e}"));
+        tunnel.close().await;
+        assert_eq!(
+            std::fs::read_to_string(&known.known().app_file).unwrap(),
+            content
+        );
+    }
+    // In the team's file too.
+    let known = TempKnownHosts::new("pq-pinned-team");
+    let tunnel = Tunnel::connect(
+        &one_hop(&host, port),
+        &known.with_team(&format!("{classical}\n{hybrid}\n")),
+        Arc::new(NeverAsked),
+    )
+    .await
+    .unwrap();
+    tunnel.close().await;
+}
+
+#[tokio::test]
+async fn a_pinned_hybrid_key_the_server_does_not_present_blocks() {
+    let Some((host, port)) = pq_bastion() else {
+        return;
+    };
+    let (hybrid, classical) = pq_lines(&host, port).await;
+    // The same server on its classical-only port, with the lines `ssh` would have for it: it
+    // presents only classical keys, and the classical line beside the hybrid one no longer
+    // authenticates it. A changed key, at the hybrid line, and nothing asked.
+    let classical_port = port + 1;
+    let at = |line: &str| line.replace(&format!("]:{port} "), &format!("]:{classical_port} "));
+    let content = format!("{}\n{}\n", at(&classical), at(&hybrid));
+    for team in [false, true] {
+        let known = TempKnownHosts::new(&format!("pq-missing-{team}"));
+        let files = if team {
+            known.with_team(&content)
+        } else {
+            std::fs::write(&known.known().app_file, &content).unwrap();
+            known.known()
+        };
+        let ui = TestUi::accepting();
+        match Tunnel::connect(&one_hop(&host, classical_port), &files, ui.clone()).await {
+            Err(SshError::HostKeyChanged {
+                hop: 0,
+                line: 2,
+                file,
+                ..
+            }) => assert_eq!(
+                file,
+                known.0.join(if team {
+                    "team_known_hosts"
+                } else {
+                    "known_hosts"
+                })
+            ),
+            other => panic!("expected HostKeyChanged: {:?}", other.map(|_| ())),
+        }
+        assert_eq!(ui.hosts_asked.load(Ordering::SeqCst), 0);
+    }
+    // A pinned hybrid key that is another server's blocks as any changed key.
+    let other = include_str!("fixtures/hybrid_host_keys.pub")
+        .lines()
+        .next()
+        .unwrap();
+    let known = TempKnownHosts::new("pq-other");
+    std::fs::write(
+        &known.known().app_file,
+        format!("{classical}\n[{host}]:{port} {other}\n"),
+    )
+    .unwrap();
+    match Tunnel::connect(&one_hop(&host, port), &known.known(), Arc::new(NeverAsked)).await {
+        Err(SshError::HostKeyChanged {
+            hop: 0, line: 2, ..
+        }) => {}
+        other => panic!("expected HostKeyChanged: {:?}", other.map(|_| ())),
+    }
+}
+
+#[tokio::test]
+async fn a_host_with_only_classical_lines_still_connects() {
+    let Some((host, port)) = pq_bastion() else {
+        return;
+    };
+    let (_, classical) = pq_lines(&host, port).await;
+    let known = TempKnownHosts::new("pq-classical");
+    std::fs::write(&known.known().app_file, format!("{classical}\n")).unwrap();
+    let tunnel = Tunnel::connect(&one_hop(&host, port), &known.known(), Arc::new(NeverAsked))
+        .await
+        .unwrap();
+    tunnel.close().await;
+    // Unknown, it is asked about with a classical key (the hybrid type is asked for last),
+    // which is learnt: SpelaionDB never writes a hybrid line.
+    let known = TempKnownHosts::new("pq-unknown");
+    let ui = TestUi::accepting();
+    let tunnel = Tunnel::connect(&one_hop(&host, port), &known.known(), ui.clone())
+        .await
+        .unwrap();
+    tunnel.close().await;
+    assert_eq!(ui.hosts_asked.load(Ordering::SeqCst), 1);
+    let learnt = std::fs::read_to_string(&known.known().app_file).unwrap();
+    assert!(learnt.contains(" ssh-ed25519 "), "{learnt}");
+    assert!(!learnt.contains("mldsa"), "{learnt}");
+}
+
+#[tokio::test]
+async fn a_file_mixing_hybrid_classical_and_unknown_lines_is_kept_byte_for_byte() {
+    let Some((host, port)) = pq_bastion() else {
+        return;
+    };
+    let (hybrid, classical) = pq_lines(&host, port).await;
+    let other_hybrid = include_str!("fixtures/hybrid_host_keys.pub")
+        .lines()
+        .nth(1)
+        .unwrap();
+    // Comments, blank lines, a hashed line, markers, a hybrid authority, key types nobody
+    // reads yet and Windows line endings, ending without a newline.
+    let content = format!(
+        "# written by ssh 10.6\n\
+         {classical}\n\
+         \n\
+         {hybrid}\r\n\
+         @cert-authority *.example.com {other_hybrid}\n\
+         @revoked old.example.com {other_hybrid}\n\
+         |1|F1E1KeoE/eEWhi10WpGv4OdiO6Y=|3988QV0VE8wmZL7suNrYQLITLCg= ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ\n\
+         future.example.com ssh-mldsa87-p384 AAAAEHNzaC1tbGRzYTg3LXAzODQ=\n\
+         future.example.com sk-ssh-future@example.org AAAAGXNrLXNzaC1mdXR1cmVAZXhhbXBsZS5vcmc=\n\
+         *.internal,!bad.internal ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA6rWI3G1sz07DnfFlrouTcysQlj2P+jpNSOEWD9OJ3X  a comment"
+    );
+    // As the user's file (only read): it verifies the host, and stays as it was.
+    let known = TempKnownHosts::new("pq-mixed-user");
+    let user = known.0.join("user_known_hosts");
+    std::fs::write(&user, &content).unwrap();
+    let files = KnownHosts {
+        user_file: Some(user.clone()),
+        ..known.known()
+    };
+    let tunnel = Tunnel::connect(&one_hop(&host, port), &files, Arc::new(NeverAsked))
+        .await
+        .unwrap();
+    tunnel.close().await;
+    assert_eq!(std::fs::read(&user).unwrap(), content.as_bytes());
+    assert!(!known.known().app_file.exists(), "nothing was learnt");
+
+    // As SpelaionDB's own file, which a newly accepted host is added to: every line it held
+    // is kept as it was, and only the new host's line follows them.
+    let known = TempKnownHosts::new("pq-mixed-app");
+    std::fs::write(&known.known().app_file, &content).unwrap();
+    let ui = TestUi::accepting();
+    let tunnel = Tunnel::connect(&one_hop(&host, port + 1), &known.known(), ui.clone())
+        .await
+        .unwrap();
+    tunnel.close().await;
+    assert_eq!(ui.hosts_asked.load(Ordering::SeqCst), 1);
+    let after = std::fs::read(&known.known().app_file).unwrap();
+    assert!(
+        after.starts_with(content.as_bytes()),
+        "{}",
+        String::from_utf8_lossy(&after)
+    );
+    let added = String::from_utf8(after[content.len()..].to_vec()).unwrap();
+    let added: Vec<&str> = added.lines().filter(|l| !l.is_empty()).collect();
+    assert_eq!(added.len(), 1, "{added:?}");
+    assert!(
+        added[0].starts_with(&format!("[{host}]:{} ssh-ed25519 ", port + 1)),
+        "{added:?}"
+    );
 }

@@ -2,6 +2,7 @@
 //! (`SPELAION_TEST_PG`). What a test creates on the shared server is dropped even when one of
 //! its assertions fails (`support`).
 
+use crate::support::UnattendedWrite as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -105,7 +106,7 @@ async fn destructive_ddl_is_rejected_before_reaching_sqlite_or_postgres() {
         )
         .await;
             let result = session
-                .run_write(
+                .run_unattended_write(
                     &format!("alter table {table} drop column body"),
                     &WriteLimits::default(),
                 )
@@ -120,7 +121,7 @@ async fn destructive_ddl_is_rejected_before_reaching_sqlite_or_postgres() {
                 "1"
             );
             session
-                .run_write(
+                .run_unattended_write(
                     &format!("alter table {table} add column extra int"),
                     &WriteLimits::default(),
                 )
@@ -153,18 +154,18 @@ async fn writes_commit_with_their_row_count() {
     .await;
     let limits = WriteLimits::default();
     let done = session
-        .run_write("insert into notes (body) values ('a'), ('b');", &limits)
+        .run_unattended_write("insert into notes (body) values ('a'), ('b');", &limits)
         .await
         .unwrap();
     assert_eq!(done.rows_affected, Some(2));
     let done = session
-        .run_write("update notes set body = 'c' where id = 1", &limits)
+        .run_unattended_write("update notes set body = 'c' where id = 1", &limits)
         .await
         .unwrap();
     assert_eq!(done.rows_affected, Some(1));
     // DDL has no count, and is allowed.
     let done = session
-        .run_write("create index notes_body on notes (body)", &limits)
+        .run_unattended_write("create index notes_body on notes (body)", &limits)
         .await
         .unwrap();
     assert_eq!(done.rows_affected, None);
@@ -188,7 +189,10 @@ async fn refused_writes_never_reach_the_database() {
         "attach 'other.db' as other",
         "select * from notes",
     ] {
-        match session.run_write(sql, &WriteLimits::default()).await {
+        match session
+            .run_unattended_write(sql, &WriteLimits::default())
+            .await
+        {
             Err(WriteError::Rejected(_)) => {}
             other => panic!("{sql}: {other:?}"),
         }
@@ -206,7 +210,7 @@ async fn a_failed_write_leaves_nothing_behind() {
     )
     .await;
     let err = session
-        .run_write(
+        .run_unattended_write(
             "insert into notes (body) values ('a'), (null)",
             &WriteLimits::default(),
         )
@@ -216,7 +220,7 @@ async fn a_failed_write_leaves_nothing_behind() {
     // The first row was undone with the transaction, and the session is usable.
     assert_eq!(count(&session, "select count(*) from notes").await, "0");
     session
-        .run_write(
+        .run_unattended_write(
             "insert into notes (body) values ('ok')",
             &WriteLimits::default(),
         )
@@ -228,6 +232,10 @@ async fn a_failed_write_leaves_nothing_behind() {
 async fn postgres_writes_commit_roll_back_and_time_out() {
     let _turn = crate::serial::file_turn(module_path!());
     let Some(session) = pg().await else { return };
+    // The write that runs too long waits with `pg_sleep`, which agents may call only where
+    // the connection lists it (ADR-072).
+    let session =
+        session.with_agent_functions(spelaion_core::AgentFunctions::new(&["pg_sleep".into()]));
     // Its own name: another run on the shared server may be using the table at the same time.
     let t = format!("agent_notes_{}", std::process::id());
     let drops = [format!("drop table if exists {t}")];
@@ -241,7 +249,7 @@ async fn postgres_writes_commit_roll_back_and_time_out() {
             timeout: Duration::from_secs(2),
         };
         let done = session
-            .run_write(
+            .run_unattended_write(
                 &format!("insert into {t} values (1, 'a'), (2, 'b') returning id"),
                 &limits,
             )
@@ -249,7 +257,7 @@ async fn postgres_writes_commit_roll_back_and_time_out() {
             .unwrap();
         assert_eq!(done.rows_affected, Some(2));
         let err = session
-            .run_write(
+            .run_unattended_write(
                 &format!("insert into {t} values (3, 'c'), (1, 'duplicate')"),
                 &limits,
             )
@@ -263,7 +271,7 @@ async fn postgres_writes_commit_roll_back_and_time_out() {
         // A write that runs too long is stopped by statement_timeout and undone.
         let started = Instant::now();
         let err = session
-            .run_write(
+            .run_unattended_write(
                 &format!("update {t} set body = body || pg_sleep(10)::text where id = 1"),
                 &limits,
             )

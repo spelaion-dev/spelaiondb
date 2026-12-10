@@ -10,9 +10,9 @@ use futures_util::stream::BoxStream;
 use spelaion_store::{
     AuditEntry, AuditFilter, AuditRecord, AuditSession, Bookmark, EditorPreferences,
     ExplorerFilter, ExplorerPreferences, FilteredTable, GridPreferences, HistoryEntry,
-    HistoryFilter, HistoryPage, MapPreferences, NewHistoryEntry, RecentFile, SavedTabs,
-    ScriptPreferences, SidePanelPreferences, Snippet, SnippetFilter, SnippetFolder, Store,
-    StoreError, ToolOutput,
+    HistoryFilter, HistoryPage, MapPreferences, NewHistoryEntry, RecentConnection, RecentFile,
+    SavedTabs, ScriptPreferences, SidePanelPreferences, Snippet, SnippetFilter, SnippetFolder,
+    Store, StoreError, ToolOutput,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -291,6 +291,16 @@ enum Request {
     GetMcp {
         reply: Reply<(bool, ToolOutput)>,
     },
+    McpApproval {
+        reply: Reply<bool>,
+    },
+    GetMcpApprovalSettings {
+        reply: Reply<spelaion_store::McpApprovalSettings>,
+    },
+    SetMcpApprovalSettings {
+        settings: spelaion_store::McpApprovalSettings,
+        reply: Reply<()>,
+    },
     AuditEvents {
         filter: AuditFilter,
         limit: usize,
@@ -306,6 +316,10 @@ enum Request {
     },
     AuditFolders {
         reply: Reply<Vec<String>>,
+    },
+    AuditRefusedFunctions {
+        filter: AuditFilter,
+        reply: Reply<Vec<crate::RefusedFunctionCount>>,
     },
     AuditSessions {
         limit: usize,
@@ -448,6 +462,35 @@ enum Request {
     },
     RemoveRecentFile {
         path: String,
+        reply: Reply<bool>,
+    },
+    UseRecentConnection {
+        workspace: String,
+        connection: String,
+        reply: Reply<()>,
+    },
+    RecentConnections {
+        reply: Reply<Vec<RecentConnection>>,
+    },
+    ForgetRecentConnection {
+        workspace: String,
+        connection: String,
+        reply: Reply<bool>,
+    },
+    SetLastDatabase {
+        workspace: String,
+        connection: String,
+        database: Option<String>,
+        reply: Reply<()>,
+    },
+    LastDatabase {
+        workspace: String,
+        connection: String,
+        reply: Reply<Option<String>>,
+    },
+    ForgetLastDatabase {
+        workspace: String,
+        connection: String,
         reply: Reply<bool>,
     },
     GetReconnectOnStart {
@@ -607,6 +650,15 @@ impl QueryHistory {
                         Request::SetUpdateCheck { enabled, reply } => {
                             let _ = reply.send(store.set_update_check(enabled));
                         }
+                        Request::McpApproval { reply } => {
+                            let _ = reply.send(store.mcp_approval());
+                        }
+                        Request::GetMcpApprovalSettings { reply } => {
+                            let _ = reply.send(store.mcp_approval_settings());
+                        }
+                        Request::SetMcpApprovalSettings { settings, reply } => {
+                            let _ = reply.send(store.set_mcp_approval_settings(&settings));
+                        }
                         Request::GetMcp { reply } => {
                             let _ = reply.send(
                                 store
@@ -638,6 +690,14 @@ impl QueryHistory {
                         }
                         Request::AuditFolders { reply } => {
                             let _ = reply.send(store.audit_folders());
+                        }
+                        Request::AuditRefusedFunctions { filter, reply } => {
+                            let filter = crate::refused_functions::refused_functions_filter(filter);
+                            let _ = reply.send(
+                                store
+                                    .audit_detail_counts(&filter)
+                                    .map(crate::refused_functions::count_refused_functions),
+                            );
                         }
                         Request::AuditSessions { limit, reply } => {
                             let _ = reply.send(store.audit_sessions(limit));
@@ -933,6 +993,51 @@ impl QueryHistory {
                         }
                         Request::RemoveRecentFile { path, reply } => {
                             let _ = reply.send(store.remove_recent_file(&path));
+                        }
+                        Request::UseRecentConnection {
+                            workspace,
+                            connection,
+                            reply,
+                        } => {
+                            let _ =
+                                reply.send(store.use_recent_connection(&workspace, &connection));
+                        }
+                        Request::RecentConnections { reply } => {
+                            let _ = reply.send(store.recent_connections());
+                        }
+                        Request::ForgetRecentConnection {
+                            workspace,
+                            connection,
+                            reply,
+                        } => {
+                            let _ =
+                                reply.send(store.forget_recent_connection(&workspace, &connection));
+                        }
+                        Request::SetLastDatabase {
+                            workspace,
+                            connection,
+                            database,
+                            reply,
+                        } => {
+                            let _ = reply.send(store.set_last_database(
+                                &workspace,
+                                &connection,
+                                database.as_deref(),
+                            ));
+                        }
+                        Request::LastDatabase {
+                            workspace,
+                            connection,
+                            reply,
+                        } => {
+                            let _ = reply.send(store.last_database(&workspace, &connection));
+                        }
+                        Request::ForgetLastDatabase {
+                            workspace,
+                            connection,
+                            reply,
+                        } => {
+                            let _ = reply.send(store.forget_last_database(&workspace, &connection));
                         }
                         Request::GetReconnectOnStart { reply } => {
                             let _ = reply.send(store.reconnect_on_start());
@@ -1293,6 +1398,28 @@ impl QueryHistory {
         self.request(|reply| Request::GetMcp { reply }).await
     }
 
+    /// Whether the user asks to approve every agent's write (ADR-071).
+    pub async fn mcp_approval(&self) -> Result<bool, HistoryError> {
+        self.request(|reply| Request::McpApproval { reply }).await
+    }
+
+    /// How the user asks to approve agents' writes, and how the app tells a request arrived
+    /// (ADR-071).
+    pub async fn mcp_approval_settings(
+        &self,
+    ) -> Result<spelaion_store::McpApprovalSettings, HistoryError> {
+        self.request(|reply| Request::GetMcpApprovalSettings { reply })
+            .await
+    }
+
+    pub async fn set_mcp_approval_settings(
+        &self,
+        settings: spelaion_store::McpApprovalSettings,
+    ) -> Result<(), HistoryError> {
+        self.request(|reply| Request::SetMcpApprovalSettings { settings, reply })
+            .await
+    }
+
     /// The MCP activity `filter` keeps (ADR-033), newest first, with how many there are in all.
     /// Secrets are masked by the caller (`audit::redacted`) before anything is shown.
     pub async fn audit_events(
@@ -1323,6 +1450,16 @@ impl QueryHistory {
     /// The folders the MCP activity records (ADR-075), for the Activity tab's filter.
     pub async fn audit_folders(&self) -> Result<Vec<String>, HistoryError> {
         self.request(|reply| Request::AuditFolders { reply }).await
+    }
+
+    /// The functions agents were refused because they are not on the list (ADR-072, point 7),
+    /// counted per connection and function among the entries `filter` keeps, most first.
+    pub async fn audit_refused_functions(
+        &self,
+        filter: AuditFilter,
+    ) -> Result<Vec<crate::RefusedFunctionCount>, HistoryError> {
+        self.request(|reply| Request::AuditRefusedFunctions { filter, reply })
+            .await
     }
 
     pub async fn audit_sessions(&self, limit: usize) -> Result<Vec<AuditSession>, HistoryError> {
@@ -1680,6 +1817,86 @@ impl QueryHistory {
     pub async fn remove_recent_file(&self, path: String) -> Result<bool, HistoryError> {
         self.request(|reply| Request::RemoveRecentFile { path, reply })
             .await
+    }
+
+    /// Puts a connection first in the recent connections (SDB-603): the user opened a session on
+    /// it in the app. `workspace` is its store scope, empty for a personal connection.
+    pub async fn use_recent_connection(
+        &self,
+        workspace: String,
+        connection: String,
+    ) -> Result<(), HistoryError> {
+        self.request(|reply| Request::UseRecentConnection {
+            workspace,
+            connection,
+            reply,
+        })
+        .await
+    }
+
+    /// The recent connections, newest first: only their store keys and when they were used.
+    pub async fn recent_connections(&self) -> Result<Vec<RecentConnection>, HistoryError> {
+        self.request(|reply| Request::RecentConnections { reply })
+            .await
+    }
+
+    /// Takes a connection out of the recent ones (it was deleted).
+    pub async fn forget_recent_connection(
+        &self,
+        workspace: String,
+        connection: String,
+    ) -> Result<bool, HistoryError> {
+        self.request(|reply| Request::ForgetRecentConnection {
+            workspace,
+            connection,
+            reply,
+        })
+        .await
+    }
+
+    /// Keeps the database a connection's new query tabs open on (SDB-636): the last one chosen
+    /// in a tab's picker; `None`, its own database, forgets it. `workspace` is its store scope.
+    pub async fn set_last_database(
+        &self,
+        workspace: String,
+        connection: String,
+        database: Option<String>,
+    ) -> Result<(), HistoryError> {
+        self.request(|reply| Request::SetLastDatabase {
+            workspace,
+            connection,
+            database,
+            reply,
+        })
+        .await
+    }
+
+    /// The database a connection's new query tabs open on, if one was chosen (SDB-636).
+    pub async fn last_database(
+        &self,
+        workspace: String,
+        connection: String,
+    ) -> Result<Option<String>, HistoryError> {
+        self.request(|reply| Request::LastDatabase {
+            workspace,
+            connection,
+            reply,
+        })
+        .await
+    }
+
+    /// Forgets a connection's last database (it was deleted, or no longer opens it).
+    pub async fn forget_last_database(
+        &self,
+        workspace: String,
+        connection: String,
+    ) -> Result<bool, HistoryError> {
+        self.request(|reply| Request::ForgetLastDatabase {
+            workspace,
+            connection,
+            reply,
+        })
+        .await
     }
 
     /// Whether the app connects restored tabs at startup; off by default (ADR-036).
@@ -3050,7 +3267,10 @@ mod tests {
             cancelled: false,
         };
         history
-            .record(entry("/repo", "ALTER USER bob PASSWORD 'not-stored'"))
+            .record(entry(
+                "/repo",
+                "ALTER USER bob IDENTIFIED\r\nBY\n'not-stored'",
+            ))
             .await
             .unwrap();
         history

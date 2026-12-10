@@ -43,6 +43,7 @@
   "connections": "Conexiones",
   "processMonitor": {
     "title": "Procesos",
+    "tools": "Herramientas del monitor de procesos",
     "choose": "Selecciona una conexión para ver la actividad de su servidor.",
     "noConnections": "Añade una conexión para consultar sus procesos.",
     "unsupported": "El monitor de procesos está disponible para MySQL, MariaDB, PostgreSQL y SQL Server.",
@@ -128,6 +129,17 @@
   "toggleSchema": "Expandir o contraer el esquema {{name}}",
   "toggleObject": "Expandir o contraer {{name}}",
   "viewRowsHint": "Doble clic: ver filas. Clic derecho: generar SQL",
+  "connectionState": {
+    "connected": "Conectada",
+    "notConnected": "Sin conectar"
+  },
+  "explorerCount": {
+    "line": "{{connected}} · {{total}}",
+    "connected_one": "{{displayCount}} conectada",
+    "connected_other": "{{displayCount}} conectadas",
+    "total_one": "{{displayCount}} conexión",
+    "total_other": "{{displayCount}} conexiones"
+  },
   "toggleFolder": "Expandir o contraer {{name}}",
   "collapseAllFolders": "Contraer todas las carpetas de conexiones",
   "openObject": "{{name}}: abrir su definición",
@@ -200,6 +212,7 @@
   },
   "tableDetails": {
     "title": "{{section}} de {{table}}",
+    "tools": "Herramientas de {{section}}",
     "openHint": "Doble clic o {{shortcut}} para abrir la vista",
     "name": "Nombre",
     "type": "Tipo",
@@ -278,6 +291,7 @@
   "password": "Contraseña",
   "rememberPassword": "Recordar en el llavero del sistema",
   "cancel": "Cancelar",
+  "dialogClose": "Cerrar el diálogo",
   "deleting": "Borrando…",
   "connect": "Conectar",
   "trustRepository": "¿Confiar en este repositorio?",
@@ -875,6 +889,7 @@
     "menuTables_one": "Diagrama ER de {{formattedCount}} tabla",
     "menuTables_other": "Diagrama ER de {{formattedCount}} tablas",
     "toolbar": "Diagrama",
+    "options": "Opciones del diagrama",
     "columns": "Columnas que se muestran",
     "show": {
       "all": "Todas las columnas",
@@ -1165,13 +1180,13 @@
   },
   "tasks": {
     "title": "Tareas",
-    "intro": "Exportaciones, importaciones, copias de seguridad y ejecuciones de archivos SQL guardadas con sus opciones. Una tarea solo se ejecuta cuando pulsas Ejecutar, o cuando tu propio programador ejecuta spelaiondb task run NOMBRE: nada se ejecuta solo.",
+    "intro": "Exportaciones, importaciones, copias de seguridad y ejecuciones de archivos SQL guardadas con sus opciones, que solo se ejecutan cuando pulsas Ejecutar o tu propio programador ejecuta spelaiondb task run NOMBRE.",
     "listLabel": "Tareas guardadas",
     "loading": "Cargando tareas…",
     "loadFailed": "No se pudieron leer las tareas: {{reason}}",
     "retry": "Reintentar",
     "emptyTitle": "Aún no hay tareas guardadas.",
-    "emptyHint": "Guarda una desde un diálogo de exportación, importación, copia de seguridad o archivo SQL con Guardar como tarea….",
+    "emptyHint": "Usa Guardar como tarea… en un diálogo de exportación, importación, copia de seguridad o archivo SQL para guardar una.",
     "unreadableShort": "no se puede leer",
     "unreadable": "Esta tarea no se puede leer, así que no ejecuta nada: {{reason}}",
     "kind": "Tipo",

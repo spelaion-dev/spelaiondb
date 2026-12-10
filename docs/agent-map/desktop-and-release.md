@@ -17,9 +17,18 @@
   so a row position is always read with `contentTop` and set with `scrollToContent`, never with
   the container's `scrollTop`. App commands (name, shortcut, menus) are
   registered once in `src/commandRegistry.ts` and run through `src/commands.ts`: the tab and
-  file menus, the activity bar, the global shortcuts and the command palette
+  file menus, the activity bar, the welcome screen, the global shortcuts and the command palette
   (`CommandPalette.tsx`, Ctrl+Shift+P) all read it, and `scripts/commands.test.mjs` checks the
-  menus against it. The user can change a command's keys (SDB-447, ADR-064): read a command's
+  menus against it. The welcome screen (`components/WelcomeScreen.tsx`, ADR-100) writes its
+  actions only as `<WelcomeButton command="…">` (the test reads them there) and its keys with
+  `commandShortcut`; its recent lists are the core's recent connections (SDB-603:
+  `recent_connections`, joined with the explorer's list by `recentConnections.ts`, tested by
+  `scripts/recent-connections.test.mjs`; a row calls `newQueryOnConnection`, the explorer's path,
+  never a connect of its own) and the core's recent files (`recentFiles` in `sqlFiles.ts`), and
+  the smoke tests find it by `.welcome-panel`, `.welcome-actions button.primary` and the
+  "Recent connections" and "Recent files" lists. A connection is "used" when `connect` or
+  `connect_from_session` opens a session on it; agents, the CLI and connection tests do not
+  count. The user can change a command's keys (SDB-447, ADR-064): read a command's
   keys with `commandKeys` (the user's or the default), never its `shortcut` alone, and bind the
   SQL editor's keys through `editorKeyBindings` (`editorActions.ts`). The user's changes come
   from the core (`shortcutPreferences.ts`), which checks the keys; the registry judges clashes
@@ -82,7 +91,30 @@
   fail. In that case, move the step after the cut, or move the cut. Never skip the step. The
   job sets the runner's screen to 1920×1080 first: at its own 1024×768, Windows shrinks the
   app's 1400×900 window, and steps that measure room (the cell viewer's width) fail. The
-  steps after the cut are still run by hand (AGENTS.md). macOS has neither (no
+  steps after the cut are still run by hand (AGENTS.md), with `scripts/full-smoke.ps1`
+  (SDB-620, `CONTRIBUTING.md`): it builds, starts the services, runs the smoke and removes only
+  what that run created (containers by service name, never `down`; its `spelaion-e2e-*`
+  folders). Windows PowerShell 5.1 reads it, so it stays pure ASCII; it derives the profile
+  services from the host ports `smoke.mjs` names, so a step for a new profile service needs
+  its port written in `smoke.mjs`, and `-DryRun` shows the list. SDB-622 made it safe to
+  kill and to start twice: a named mutex (`Global\spelaion-full-smoke`) allows one run at a
+  time; `target/full-smoke/run.json` holds the run's before-snapshot until its cleanup ends,
+  and the next run finishes a killed run's cleanup from it (by the same rules, so anything
+  new it must remove belongs in that record too); `build.json` records the commit and tree
+  hash of the last build, which `-NoBuild` checks (`-AllowStaleBuild` overrides).
+  `-ManualHalf` is `--from "direct PostgreSQL"`: if the CI cut moves, move that name with it.
+  Step selection (SDB-618, `e2e/steps.mjs`, flags in `CONTRIBUTING.md`): `--list`, `--from`,
+  `--only` and `--skip` parse `smoke.mjs` with TypeScript and run a copy without the steps left
+  out. Without them nothing changes, and CI uses none (it keeps `SPELAION_E2E_UNTIL`). A step is
+  a top-level `step("…")` and the code up to the next one. When a step reads what an earlier
+  one leaves (a tab, a connection, a table, or a variable whose value comes from the page),
+  declare it: `step("…", { needs: ["<part of that step's name>"] })`. The start and the trust
+  are `{ setup: true }`. A statement labelled `shared:` at a step's top level runs even when
+  that step is left out (the clipboard capture). A top-level `class` in a step is refused.
+  `scripts/smoke-steps.test.mjs` (in `npm run build`) checks that every `needs` names one
+  earlier step. It checks that five steps run alone with no unmet variable: SDB-504's
+  databases, editing table data, SDB-109, SDB-386 and SDB-30's windows. It also checks that each
+  selection's copy parses. After renaming a step, fix the `needs` that name it. A step run alone meets tabs and tree nodes that a full run would have closed. Find a tab by its exact name (`activeTabNamed`), never by a part of it (`orders` also matches a `big_orders` tab). The test also checks that every step run alone reads no variable that only a left-out step sets. macOS has neither (no
   WebDriver for WKWebView). `e2e/processes.mjs` closes windows and lists processes for both.
   Automatic updates (ADR-021): `src-tauri/src/update.rs` (Tauri's updater plugin, reading
   `latest.json` from the latest GitHub release, so releases are never pre-releases;
@@ -149,6 +181,13 @@
   it shows), and the explorer reads `connectedConnections` and a string of the active tab. A run
   update then re-renders only that tab's panel: measure a change here by counting renders with
   several tabs open, as SDB-110's pull request did.
+  The explorer is one tree (ADR-099, SDB-579): `Sidebar`'s `connected` (the explorer's session
+  open, or a connected tab's connection) is the one rule behind a row's status dot (drawn only while true, ADR-106)
+  (`.connection-logo`, named "Connected" / "Not connected") and the count at the panel's bottom
+  (`explorerCount`); connection folders are `.connection-folder-row` rows that carry the drop
+  data (`data-drop-folder`, `data-drop-scope`). The quick filter is always in the header; it is
+  open while `explorerFilter` is not null (`.explorer-filter.open`, which the smoke waits on), and
+  its shortcut hint is the registry's keys for `view.explorerFilter`, never written by hand.
   An editor tab's run state reaches the page as the `runChanged` event (`RunStateItem`,
   forwarded by `forward_run` only while the session is the tab's, SDB-370) and is kept as the
   tab's `runState`: the status line says "Paused at statement 3" and "Cancelling…" from it
@@ -196,6 +235,36 @@
   `TasksPage.tsx` (a page like the MCP page: `isPage` in `store.ts`), the dialogs' button is
   `SaveTaskDialog.tsx` (`useSaveTask`); the Windows smoke test's "saved tasks" step saves an
   export, runs it from the view and from `spelaiondb task run`, and reads both runs back.
+- Full pages (ADR-100, point 5) are drawn by `FullPage.tsx`: `PageHeader` (the `h1`, one
+  sentence, an optional `state` at the right), `PageBanner` (`warning` or `danger`, its action a
+  text button) and `PagePanel` (a `--line` panel with a 40px header: an `h2` title and one
+  `action`; `as="aside"` or `"nav"` keeps a landmark, named by its title). The MCP page and Tasks
+  use them on `.full-page`; Settings stays the wizard-sized modal (`SettingsDialog`) with only
+  its padding aligned. The MCP page's sections and the activity's Events / Sessions are
+  `Segmented` (`Segmented.tsx`, a radio group, the same file as SDB-583's dialogs), so the smoke
+  test reaches them with `getByRole("radio", { name, exact: true })`, never `tab`; the MCP step
+  checks the header, the sections and a panel's 40px header and takes `sdb-584-mcp-page-light`
+  and `-dark`. Kept for the smoke test: `.mcp-page`, the "AI clients" list of `role="group"`
+  rows, `.mcp-state`, `.mcp-client-path`, `.mcp-cli code`, the "Manual configuration for …"
+  complementary, `tr[data-connection]`, `.tasks-page`, `.tasks-folder-name`, `[data-task]`, Run
+  (now the task panel's header action), `.tasks-result` and `.tasks-run[data-origin]`.
+  `contrast.test.mjs` checks the segmented control's pairs and that no full-page rule draws
+  `--accent` text on `--accent-soft` (SDB-594).
+- An agent's write waiting for the person's approval (ADR-071, SDB-482): `src-tauri/src/approvals.rs`
+  is a thin adapter over the core's `Approvals`, kept in `AppState` and served on the instance
+  port (`launch::serve` calls `serve_with_approvals`). `forward` sends `ApprovalsChanged` to the
+  main window; `pending_approvals`, `approval_state` and `answer_approval` (whose
+  `denyAndMakeReadOnly` turns read-only mode on first) only list and pass the click on;
+  `announce_approval` sends the notification, the request for attention and the raise the
+  user's settings ask for (nothing under `SPELAION_E2E_OFFSCREEN`). The page (`approvals.ts`'s
+  `usePendingApprovals`, `components/ApprovalDialog.tsx`, the Activity tab's pending panel)
+  keeps no request in the store and reads every state as its generated type. What is drawn of
+  the statement is `approvalText.ts` (`statementPieces`: escapes for control, bidirectional and
+  invisible characters, nothing cut), tested by `scripts/approval-text.test.mjs`, which also
+  checks that Approve is never primary, focused or keyed and that the focus starts on Deny.
+  Any change there keeps those tests and the smoke step "an agent's write waits for the
+  person's approval" (Enter and Space deny, Approve runs, Deny returns the note, the Activity's
+  Approve and Deny, Deny and make every agent read-only, the agent that stopped waiting).
 - Split view (SDB-30): the editor area's layout is `useApp`'s `layout`, a `SplitLayout` union
   (`src/splitView.ts`: one tab, or two in panes `first` / `second`, side by side or one above the
   other, with the first pane's share), changed only through its transitions (`split`, `show`,
@@ -242,6 +311,14 @@
   editor tab goes through `openTabSession` (`connect.ts`), which opens its connection then moves
   it to its database with `change_tab_database` (the core's `change_session_database`: refused
   mid-run, then `open_other_database`), or leaves it disconnected, never on another database.
+  A new query on a connection (`newQueryOnConnection`) opens on the last database chosen in a
+  tab's picker (SDB-636): `EditorTab` records the choice with `remember_tab_database` (its own
+  forgets it) into the store's `last_databases`; `last_tab_database` gives it back only while
+  the core's `file_opens_database` still says the file opens it, and otherwise forgets it and
+  answers `missing` (the tab gets the `databaseMissing` note). The tab connects to its own
+  database first and `moveToLastDatabase` moves it; a move that fails leaves it connected on its
+  own, with a notice, never disconnected. A tab from a database's row or a restored tab is not
+  affected. `last_databases` follows `move_connection_settings` and is forgotten on delete.
   `EditorTab`'s `TabDatabases` (`asking`, `none`, `several`) is the core's answer for PostgreSQL
   and SQL Server tabs; the `USE` picker (`usePicker`) shows only on MySQL, MariaDB and a SQL
   Server connection that answers `none`, so a SQL Server connection with other databases never
@@ -372,9 +449,130 @@
   `node scripts/check-ui-tokens.mjs --print-baseline` prints the current counts for comparison.
   Its only `!important` exemption is `[hidden] { display: none !important }`.
   Pull request CI compares the counts with the base commit so an entry can only decrease.
-  `scripts/contrast.test.mjs` checks text, icon and focus token pairs in both themes, and the
-  grid's translucent highlights blended over its rows.
+  `scripts/contrast.test.mjs` checks text, icon and focus token pairs in both themes, the
+  grid's translucent highlights blended over its rows, the soft selection (`--accent-soft`)
+  blended over each surface a selected item sits on, and each one-color engine mark's
+  `light` and `dark` color from `src/assets/engines/marks.json` at 3:1 on the surfaces marks
+  are drawn on (ADR-099; the rule is in that folder's README). `EngineIcon` draws those marks as
+  a CSS mask (`.engine-mark`, a `span`); a multicolored file (`colored`, ADR-103) replaces the
+  mask by CSS in the themes it lists (`.engine-mark-file-light`/`-dark`). An
+  engine in `without` (Oracle among them, ADR-105: its wordmark cannot be read at 18px) gets
+  the database or folder `Icon`; `engine-marks.test.mjs` caps that list and fails on a file of
+  `src/assets/engines/` that no engine shows.
+- Selection is a soft fill, never an edge or a shadow (ADR-099): a selected or active item gets
+  `--accent-soft` and `--radius-md`, inset from its region's edges by a margin (with the padding
+  reduced by as much, so its content does not move), and hover stays `--hover`. A new list,
+  tree or side panel follows that rule; a new surface under it gets a pair in the soft-selection
+  test. Editor tabs are chips (`.tab` reserves a transparent border; `.tab.active` fills it with
+  `--line`). The split's focused pane keeps its accent edge: it is focus, not selection.
 - The grid's canvas reads its colors and fonts through `currentGridTheme()` in
   `ResultGrid.tsx`: one computed style per theme and device pixel ratio, cached under that key,
   never one per frame. A new color or font the canvas draws with goes into that object, read
   from a token defined in both themes.
+- The result tabs (`ResultTabs.tsx`) are a segmented control (ADR-099): the name stays alone in
+  `.result-tab-name` (the smoke test matches it exactly) and the count goes in
+  `.result-tab-count`; the active segment is `.result-tab-item.active` (the name and its close
+  button) or `.messages-tab.active`. Each fact of a run is said once (SDB-591): the count is
+  `rowCountText` (`resultEnd.ts`: rows, "1 of 3 rows" when filtered, "(loading)"), and
+  `.result-run-meta` (time and connection) is drawn only once the run has ended; `Results` puts
+  the rows and the time in its `.statusline` only in `objectLayout` (the rows only when no result
+  picker is drawn), so a SQL tab's status line holds the partial words, the summary and the error.
+  The smoke tests wait for a run's end through `ROWS` and `RUN_TIME` in `e2e/cdpPage.mjs`
+  (`rowCount` in `smoke-linux.mjs`), never on `.statusline` text for rows or time; a change to
+  where those facts show changes those selectors. The grid outlines the active cell after its lines are drawn,
+  so no separator covers the accent.
+- The result's side panel (SDB-633): `.result-side-actions` in `ResultGrid.tsx` holds one
+  button, "Cell value panel", which closes the panel or opens it through `openCellViewer`
+  (always `viewerMode` "cell", as Enter does). Only an action that names a view sets another
+  mode: the cell menu's Show references and Selection numbers (`openCalc`), a header's Group by
+  this column and a header dropped on `.group-panel` (`openGroup`), and the panel's tabs. The
+  tabs are `ViewerModes` (`CellViewer.tsx`), drawn by every view (`CellViewer`, its no-selection
+  placeholder in `ResultGrid`, `ReferencesPanel`, `CalcPanel`, `GroupPanel`) in
+  `.cell-viewer-controls`, from the one `viewerModes` list; they are toggle buttons with
+  `.segment-control.viewer-tabs` classes, which the smoke test finds by role "button" in the
+  "View" group (`showSideView`, `referencesOffered` in `e2e/smoke.mjs`). The Cell view's value
+  toolbar is `.cell-viewer-toolbar`: the type's switches (or `.cell-viewer-label`) and
+  `.cell-viewer-actions`, whose icon buttons keep the accessible names "Wrap text", "Copy value"
+  and "Save to file…" the smoke tests click. The "cell viewer" smoke step checks the panel
+  reopens on Cell and that its header neither overlaps nor clips at its narrowest width.
+- A table data tab is the object tab archetype (ADR-100, point 2): `EditorTab` draws it without
+  the connection row, as one `.object-panel` whose children are, in order, `.object-bar` (logo,
+  connection, type badge, `schema.object`, the tab's status and chips, and `.object-tools`),
+  `.table-bar` (`TableDataBar`: WHERE, ORDER BY, Apply) and the
+  `.results-pane`. `Results` takes `objectLayout`: it draws no result tabs, portals its
+  `.result-tools` into `.object-tools`, and ends with `.object-status` (`TablePager` at the left;
+  `.object-status-end` at the right: `TableEditability`, the short label of `editabilityStatus`
+  with its full text as tooltip and `aria-describedby`, then the `.statusline` with the rows and
+  the time). The smoke test checks that line is one bar high at its window size (SDB-614).
+  `Results` draws `.object-edit-row` itself, between the grid and `.object-status` (ADR-108; the
+  tab gives it `objectLayout.editRow`: the ref, and the height to hold). `ResultGrid` portals the
+  row edit bar into it (`editBarTarget`) only when the
+  core says the rows can be edited, so the row is empty and hidden otherwise; while a page or a
+  refresh loads (the grid unmounts), `EditorTab` keeps the row at the bar's last measured height
+  (`.holding`, SDB-613), which decides nothing about editability, and `Results` draws the run's
+  `ResultRunProgress` inside `.result-run-overlay` (no height; the row laid over the grid's top)
+  instead of above the grid (before the tab has any result, `Results` draws `.result-loading` in the middle of the
+  panel instead: "Connecting…" without a run, then the same progress, `centered`); the smoke test samples the edit row's height, the pane's top and
+  `.grid-scroller`'s top every frame across Next page and Refresh. The query result's bar keeps its own place and order. The smoke test reads that order and the panel's border and
+  shadow, and the result's id from `.result-view[data-result]` (there is no result tab). Header
+  key marks come from the core: the primary key from `describe_table` (`primaryKey` prop), the
+  foreign keys from `table_keys` (`keyColumns`), drawn with `PATHS.key` and `PATHS.link`; the
+  active cell's accessible text adds `results.accessiblePrimaryKey` from the same `keyMarks`
+  and the foreign key's `references.accessibleKey` (SDB-612).
+- The other object tabs reuse those classes (SDB-611). `ObjectSource` (`ObjectBar.tsx`) draws
+  the left of every `.object-bar` (logo, connection, type badge, `.object-name` with
+  `title="schema.object"`); table data, `TableDetailsView` and `ResultsWindow` all use it.
+  `ResultsWindow` is a raised `.object-panel` whose children are `.object-bar`
+  and `.results-pane` (whose `.object-edit-row` stays empty: `editingState` is `detached`, ADR-083);
+  it passes `objectLayout` with `tabs` (`.object-result-tabs`, where `Results` portals
+  `ResultTabList` only when the run holds several results, or one result beside messages that
+  say more than its statement's own line, `messagesSayMore` in `scriptRun.ts`, or while the
+  messages are the active view), `tools`,
+  `editBar`, no pager and `editabilityStatus(detached)`. `TableDetailsView` is
+  `.object-panel.object-panel-plain` (`--line`, no shadow): `.object-bar` with `.object-section`
+  and its tools in `.object-tools`, then `.object-row`s (statistics and notes, the tab's state,
+  the selection's index actions) and `.table-details-scroll` last. The smoke test reads both
+  panels' order, border and shadow (`sdb-611-*` screenshots) and finds a details tab's object by
+  `.object-name[title="main.orders"]`.
+- `ErDiagramView`, `NotebookTab` and `ProcessMonitor` are plain object panels too (SDB-615), each
+  inside its `.object-panels` root (`.er-view`, `.notebook-tab`, `.process-monitor`, whose
+  classes the smoke test and the code still use). `ObjectSource` takes `picker` (a notebook's
+  connection `<select>`, drawn in place of `.object-connection`) and leaves out `name` when the
+  connection is the object (the monitor: `.object-source-only`, its name at 600); its logo is
+  the connection's `engineMark` with `engine` as the fallback, as the explorer draws it. The ER
+  diagram's children: `.object-bar` (`.object-tools.er-toolbar`, the toolbar "Diagram"),
+  `.er-options` (the toolbar "Diagram options"), `.er-status` (hidden while empty), the problem
+  and Reconnect `.object-row`s, `.er-canvas` last. A notebook's: `.object-bar`
+  (`.object-tools.notebook-actions`, "Notebook tools"), `.object-row`s for the notice, the
+  restore notes, the file's problem and `.notebook-summary`, `.notebook-cells` last. The
+  monitor's: `.object-bar` (the `Segmented` views, `.object-tools.process-tools`, "Process
+  monitor tools", only off the dashboard), the view's `.process-toolbar`, the problem and
+  limited-visibility `.object-row`s, then what the view draws (`LockView` and `SettingsView` in
+  `ServerObservation.tsx` return their filter bar, `.process-content` and `.process-footer`;
+  `ServerDashboard` is `.dashboard`, its status and failure `.object-row`s). Notices in these
+  panels are rows, never `.banner`s. The smoke test's `assertPlainObjectPanel` checks each one's
+  border, radius, shadow, first and last child and the absence of banners, and finds the
+  monitor's connection by `.object-bar .object-connection`.
+- Dialogs are drawn by `DialogFrame.tsx` (ADR-100, point 4): `DialogFrame` (title,
+  `description`, `onClose`, `closeDisabled`, `footer`, `onKeyDown`, the body as children),
+  `DialogFooter` (`secondary` at the left, the actions in `.modal-actions` at the right) and
+  `DialogGroup`. The frame only draws: a dialog keeps its own Escape, focus and phases, and
+  `onClose` is what its Escape does. The close button ("Close dialog") is the last element of the
+  dialog, so `modalFocus.ts` still focuses what it did, and a smoke selector for a footer button
+  named "Close" needs `exact: true`. A few exclusive options are `Segmented.tsx` (a radio group,
+  `.segment-control`), drawn like the result tabs; it is the only segmented control (SDB-605
+  moved the chart's kind, the process monitor's views, the ER diagram's columns and the search's
+  mode onto it and removed the old bordered `.segmented`). The smoke test reaches each with
+  `getByRole("radio", { name })` inside its `radiogroup`, and checks the arrows and Home on the
+  ER diagram's columns and the monitor's views. The export dialog's format is that control for
+  CSV, Excel, JSON and SQL plus "Other" with a select of the rest (`COMMON_FORMATS`); the smoke
+  test picks it with `chooseExportFormat` and reads it with `exportFormat`. A form dialog keeps
+  its `<form>` in the body (`.dialog-form`, with an id from `useId`) and the footer's submit
+  button points at it with `form`; a step dialog (Import, Copy to another connection) builds
+  its footer per step with an exhaustive `switch`. A confirmation over a dialog (restore, run a
+  file) is a sibling `DialogFrame` after it. A dialog's own class sets only its width (and its
+  body's gap through `.x .dialog-body`): padding, gap or overflow on `.modal.x` would undo the
+  frame's. `onBackdropClick` closes on a press outside the dialog (OpenObjectDialog), and
+  `describedBy` names a live part of the body as the description (ShortcutSettings' state,
+  TheirPlugins' add warning). Only the wizards (AddConnection, TunnelEditor, Settings) and the
+  command palette keep their own layout.

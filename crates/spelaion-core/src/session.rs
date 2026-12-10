@@ -18,7 +18,8 @@ use crate::results::{PartialReason, ResultEnd, ResultId, ResultSource, ResultSto
 pub use crate::run_state::RunState;
 use crate::run_state::Runs;
 pub use crate::script::{
-    AnswerError, ErrorAnswer, ErrorTicket, OnError, ScriptOptions, ScriptStop, ScriptSummary,
+    AnswerError, ErrorAnswer, ErrorTicket, FailedStatement, LISTED_FAILURES, OnError,
+    ScriptOptions, ScriptStop, ScriptSummary,
 };
 use crate::script::{Pause, Resume};
 use crate::transaction::{
@@ -266,6 +267,9 @@ pub struct Session {
     /// The connection's column masking (ADR-051), applied to every result this session stores
     /// from a run, and by the core's own reads that do not go through the result store.
     masking: Arc<MaskPolicy>,
+    /// The functions the connection lets agents call (`[mcp] functions`, ADR-072), read by
+    /// agents' reads and writes only.
+    agent_functions: Arc<crate::AgentFunctions>,
     /// The connection is read-only (ADR-053): a run refuses, before anything is sent, a script
     /// with a statement that is not a read, a session setting or transaction control.
     read_only: bool,
@@ -403,6 +407,7 @@ impl Session {
             pause: Arc::new(Pause::default()),
             cancel_gate: CancelGate::default(),
             masking: Arc::new(MaskPolicy::none()),
+            agent_functions: Arc::default(),
             read_only: false,
             standard_reading: None,
             session_read_only: AtomicBool::new(false),
@@ -528,6 +533,20 @@ impl Session {
         self.read_only || self.is_session_read_only()
     }
 
+    /// Why the session edits no rows, whatever the result (ADR-099, point 8): its connection is
+    /// read-only, the user made it read-only, or its engine is read as standard SQL.
+    pub fn read_only_reason(&self) -> Option<crate::ReadOnlyReason> {
+        if self.read_only {
+            Some(crate::ReadOnlyReason::ConnectionReadOnly)
+        } else if self.is_session_read_only() {
+            Some(crate::ReadOnlyReason::SessionReadOnly)
+        } else if self.standard_reading.is_some() {
+            Some(crate::ReadOnlyReason::StandardReading)
+        } else {
+            None
+        }
+    }
+
     /// The session's connection is read-only (ADR-053): nothing done to the session loosens it.
     pub fn is_connection_read_only(&self) -> bool {
         self.read_only
@@ -553,6 +572,17 @@ impl Session {
     /// The connection's column masking (ADR-051).
     pub fn masking(&self) -> &MaskPolicy {
         &self.masking
+    }
+
+    /// Lets agents call these functions besides the engine's list (ADR-072).
+    pub fn with_agent_functions(mut self, functions: crate::AgentFunctions) -> Self {
+        self.agent_functions = Arc::new(functions);
+        self
+    }
+
+    /// The functions the connection lets agents call (ADR-072).
+    pub fn agent_functions(&self) -> &crate::AgentFunctions {
+        &self.agent_functions
     }
 
     /// Whether the connection still works. Once lost it stays lost: reconnecting means a
@@ -1059,6 +1089,7 @@ impl Session {
         let losing = self.health.clone();
         let losing_in_run = self.health.clone();
         let total_statements = spans.len();
+        let ran_script = script.clone();
         // A run that rolls back only its failed statements (ADR-086): a user's run, asked for,
         // on an engine whose errors abort the whole transaction and that keeps savepoints in
         // it, reached on a server known to keep them too.
@@ -1076,17 +1107,19 @@ impl Session {
             if let Some(refusal) = refusal {
                 let index = refusal.index;
                 let total = spans.len();
+                let message = refusal.to_string();
+                let mut summary = ScriptSummary {
+                    statements: total,
+                    stop: Some(ScriptStop::Failed { index }),
+                    ..Default::default()
+                };
+                summary.fail(FailedStatement::new(index, refusal.span, &script, &message));
                 yield CoreEvent::StatementStarted { index, span: refusal.span };
                 yield CoreEvent::StatementFailed {
                     index,
-                    error: StatementError::failed(refusal.to_string(), Some(refusal.span.start)),
+                    error: StatementError::failed(message, Some(refusal.span.start)),
                 };
-                yield CoreEvent::finished(ScriptSummary {
-                    statements: total,
-                    failed: 1,
-                    stop: Some(ScriptStop::Failed { index }),
-                    ..Default::default()
-                });
+                yield CoreEvent::finished(summary);
                 return;
             }
             // A run the user sees makes Commit, Rollback and the toggle busy from now on, while
@@ -1146,7 +1179,7 @@ impl Session {
                             let mut error = StatementError::from_driver(e, &script, span);
                             error.message = format!("could not open a transaction: {}", error.message);
                             error.script_offset = None;
-                            summary.failed += 1;
+                            summary.fail(FailedStatement::new(index, span, &script, &error.message));
                             // The run stops here whatever its mode, also at its last statement.
                             summary.stop = Some(if cancelled() {
                                 error.ended(StatementEnd::Cancelled);
@@ -1489,7 +1522,7 @@ impl Session {
                     };
                     continue;
                 };
-                summary.failed += 1;
+                summary.fail(FailedStatement::new(index, span, &script, &error.message));
                 yield CoreEvent::StatementFailed { index, error };
                 // A cancel always ends the run, and says so even at the last statement.
                 if user_cancelled {
@@ -1508,12 +1541,10 @@ impl Session {
                     }
                     break;
                 }
-                if on_error == OnError::Stop {
-                    summary.stop = Some(ScriptStop::Failed { index });
-                    break;
-                }
-                // Going on must respect the transaction the statement ran in. A session that
-                // does not follow its transaction is still asked whether one was aborted.
+                // Going on must respect the transaction the statement ran in, and a stop says
+                // so in every mode (ADR-035): a run stopped at a plain failure may run its rest,
+                // one that aborted or rolled back its transaction may not (SDB-570). A session
+                // that does not follow its transaction is still asked whether one was aborted.
                 if after.is_none() && !follow {
                     after = connection.transaction_state().await.ok();
                 }
@@ -1526,6 +1557,10 @@ impl Session {
                     && kind != StatementKind::End
                 {
                     summary.stop = Some(ScriptStop::TransactionRolledBack { index });
+                    break;
+                }
+                if on_error == OnError::Stop {
+                    summary.stop = Some(ScriptStop::Failed { index });
                     break;
                 }
                 if on_error == OnError::Ask {
@@ -1576,7 +1611,13 @@ impl Session {
             drop(seen);
             yield CoreEvent::finished(summary);
         });
-        end_on_panic(run, losing, total_statements, self.results.clone())
+        end_on_panic(
+            run,
+            losing,
+            ran_script,
+            total_statements,
+            self.results.clone(),
+        )
     }
 }
 
@@ -1628,6 +1669,7 @@ fn internal_statement_error(what: &str) -> StatementError {
 fn end_on_panic(
     run: BoxStream<'static, CoreEvent>,
     health: Health,
+    script: String,
     statements: usize,
     results: Arc<ResultStore>,
 ) -> BoxStream<'static, CoreEvent> {
@@ -1635,6 +1677,8 @@ fn end_on_panic(
         let mut run = std::panic::AssertUnwindSafe(run).catch_unwind();
         let mut summary = ScriptSummary { statements, ..Default::default() };
         let mut running = None;
+        // Where the running statement is, to list it if it fails.
+        let mut running_span = None;
         // The last statement that started: a panic between statements stops the run there.
         let mut last = None;
         let mut loading: Option<(usize, ResultId)> = None;
@@ -1643,17 +1687,19 @@ fn end_on_panic(
             match event {
                 Ok(event) => {
                     match &event {
-                        CoreEvent::StatementStarted { index, .. } => {
+                        CoreEvent::StatementStarted { index, span } => {
                             summary.executed += 1;
                             running = Some(*index);
+                            running_span = Some(*span);
                             last = Some(*index);
                         }
                         CoreEvent::StatementFinished { .. } => {
                             summary.succeeded += 1;
                             running = None;
                         }
-                        CoreEvent::StatementFailed { .. } => {
-                            summary.failed += 1;
+                        CoreEvent::StatementFailed { index, error } => {
+                            let span = running_span.unwrap_or(StatementSpan { start: 0, end: 0 });
+                            summary.fail(FailedStatement::new(*index, span, &script, &error.message));
                             running = None;
                         }
                         CoreEvent::ScriptFinished { .. } => running = None,
@@ -1680,11 +1726,10 @@ fn end_on_panic(
                     }
                     // The run stops in every mode, as any failure that stops it does.
                     if let Some(index) = running {
-                        summary.failed += 1;
-                        yield CoreEvent::StatementFailed {
-                            index,
-                            error: internal_statement_error("the statement did not finish"),
-                        };
+                        let error = internal_statement_error("the statement did not finish");
+                        let span = running_span.unwrap_or(StatementSpan { start: 0, end: 0 });
+                        summary.fail(FailedStatement::new(index, span, &script, &error.message));
+                        yield CoreEvent::StatementFailed { index, error };
                     }
                     summary.stop = Some(ScriptStop::Failed { index: last.unwrap_or(0) });
                     yield CoreEvent::finished(summary);

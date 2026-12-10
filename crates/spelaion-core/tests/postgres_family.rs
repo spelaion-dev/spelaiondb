@@ -4,6 +4,8 @@
 //! - CockroachDB (`SPELAION_TEST_COCKROACH`), YugabyteDB (`SPELAION_TEST_YUGABYTE`) and
 //!   TimescaleDB (`SPELAION_TEST_TIMESCALE`) connect, browse, run transactions and cancels, and
 //!   keep read-only connections and agents' reads from writing with their own barriers;
+//! - CockroachDB's and YugabyteDB's agents call only PostgreSQL's listed functions: the
+//!   server's own and a user's are refused until the connection names them (ADR-072);
 //! - RisingWave (`SPELAION_TEST_RISINGWAVE`) browses, and gets no agents nor read-only
 //!   connections: a view hides its table functions that reach other servers (SDB-302);
 //! - Materialize (`SPELAION_TEST_MATERIALIZE`) browses, and its read-only transaction is
@@ -18,6 +20,7 @@
 mod engines;
 mod support;
 
+use crate::support::UnattendedWrite as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock};
@@ -422,6 +425,136 @@ async fn checked_servers_keep_reads_from_writing() {
     }
 }
 
+/// The servers of PostgreSQL's protocol use its list of the functions agents may call
+/// (ADR-072, point 8): listed built-ins pass; the server's own functions and a user's are
+/// refused until the connection names them; a name refused for everyone stays refused.
+#[tokio::test]
+async fn agents_on_cockroach_and_yugabyte_call_only_listed_functions() {
+    // The server's own function, as a call and in a read that returns one row.
+    for (server, own, own_read) in [
+        (&COCKROACH, "unique_rowid", "select unique_rowid() > 0"),
+        (
+            &YUGABYTE,
+            "yb_servers",
+            "select count(*) > 0 from yb_servers()",
+        ),
+    ] {
+        let Some(file) = server.file(false) else {
+            continue;
+        };
+        let label = server.label;
+        let ws = Workspace::new();
+        let open = ws
+            .open(&file, false)
+            .await
+            .unwrap_or_else(|e| panic!("{label}: {e}"));
+        let listed = ws
+            .open(
+                &format!(
+                    "{file}
+[mcp]
+exposed = true
+writes = \"allow\"
+functions = [\"{own}\", \"pg_read_file\"]
+"
+                ),
+                false,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{label}: {e}"));
+        let table = unique("sdb_agent_fn");
+        let function = unique("sdb_agent_fn_f");
+        run(
+            &open,
+            &format!(
+                "create table {table} (id int primary key, v text);
+                 create function {function}(x int) returns int language sql as 'select x + 1'"
+            ),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{label}: {e}"));
+        let agent = &open.session;
+
+        // Listed built-ins pass, in a read and in a write.
+        let read = format!("select lower('A'), count(*), coalesce(max(id), 0) from {table}");
+        agent
+            .run_read_only(&read, &ReadLimits::default())
+            .await
+            .unwrap_or_else(|e| panic!("{label}: {read}: {e}"));
+        let write = format!("insert into {table} values (1, upper('x'))");
+        agent
+            .run_unattended_write(&write, &WriteLimits::default())
+            .await
+            .unwrap_or_else(|e| panic!("{label}: {write}: {e}"));
+
+        // The server's own function and a user's are refused, as reads and as writes.
+        for (sql, name) in [
+            (own_read.to_string(), own.to_string()),
+            (format!("select {function}(1)"), function.clone()),
+        ] {
+            match agent.run_read_only(&sql, &ReadLimits::default()).await {
+                Err(ReadError::FunctionNotListed(reason)) => {
+                    assert!(
+                        reason.starts_with(&format!("{name}()")),
+                        "{label}: {reason}"
+                    )
+                }
+                other => panic!("{label}: {sql}: {other:?}"),
+            }
+        }
+        let write = format!("insert into {table} values (2, {function}(1)::text)");
+        match agent
+            .run_unattended_write(&write, &WriteLimits::default())
+            .await
+        {
+            Err(WriteError::FunctionNotListed(reason)) => {
+                assert!(
+                    reason.starts_with(&format!("{function}()")),
+                    "{label}: {reason}"
+                )
+            }
+            other => panic!("{label}: {write}: {other:?}"),
+        }
+        // A refused name keeps today's refusal.
+        assert!(
+            matches!(
+                agent
+                    .run_read_only("select pg_read_file('x')", &ReadLimits::default())
+                    .await,
+                Err(ReadError::Rejected(_))
+            ),
+            "{label}"
+        );
+
+        // The connection's entry allows the server's own function, and never a refused name.
+        let result = listed
+            .session
+            .run_read_only(own_read, &ReadLimits::default())
+            .await
+            .unwrap_or_else(|e| panic!("{label}: {own_read}: {e}"));
+        assert_eq!(result.rows.len(), 1, "{label}");
+        assert!(
+            matches!(
+                listed
+                    .session
+                    .run_read_only("select pg_read_file('x')", &ReadLimits::default())
+                    .await,
+                Err(ReadError::Rejected(_))
+            ),
+            "{label}"
+        );
+        listed.close().await;
+
+        run(
+            &open,
+            &format!("drop table {table}; drop function {function}(int)"),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{label}: {e}"));
+        open.close().await;
+    }
+}
+
 /// Transactions are followed from the server, and a cancel stops a running statement.
 #[tokio::test]
 async fn checked_servers_follow_transactions_and_cancel() {
@@ -724,7 +857,7 @@ async fn risingwave_gets_no_agents_because_views_hide_calls_outside() {
             // An agent's write: its transaction would not hold.
             let write = owner
                 .session
-                .run_write(
+                .run_unattended_write(
                     &format!("insert into {table} values (1)"),
                     &WriteLimits::default(),
                 )

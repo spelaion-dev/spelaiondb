@@ -16,6 +16,7 @@ import { engineCatalog } from "../engines";
 import { startJob } from "../jobs";
 import { byteSize, installable, installText, needsInstalling, usePlugins } from "../plugins";
 import { useApp } from "../store";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { TheirPlugins } from "./TheirPlugins";
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -407,41 +408,39 @@ function RemoveDialog({
   }
 
   return (
-    <div className="modal-backdrop">
-      <div
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="plugin-remove-title"
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            if (!busy) onCancel();
-          }
-        }}
-      >
-        <h2 id="plugin-remove-title">{t("plugins.removeTitle", { name: plugin.name, version })}</h2>
-        <p>
-          {openSessions > 0
-            ? t("plugins.removeSessions", { count: openSessions, engines })
-            : t("plugins.removeRunning", { engines })}
-        </p>
-        <p className="muted small">{t("plugins.removeHint")}</p>
-        {error && (
-          <p className="error small" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="modal-actions">
+    <DialogFrame
+      title={t("plugins.removeTitle", { name: plugin.name, version })}
+      onClose={onCancel}
+      closeDisabled={busy}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          if (!busy) onCancel();
+        }
+      }}
+      footer={
+        <DialogFooter>
           <button ref={cancel} onClick={onCancel} disabled={busy}>
             {t("plugins.cancel")}
           </button>
           <button className="danger" onClick={() => void confirm()} disabled={busy}>
             {busy ? t("plugins.removing") : t("plugins.removeConfirm")}
           </button>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      }
+    >
+      <p>
+        {openSessions > 0
+          ? t("plugins.removeSessions", { count: openSessions, engines })
+          : t("plugins.removeRunning", { engines })}
+      </p>
+      <p className="muted small">{t("plugins.removeHint")}</p>
+      {error && (
+        <p className="error small" role="alert">
+          {error}
+        </p>
+      )}
+    </DialogFrame>
   );
 }
 
@@ -478,41 +477,39 @@ function RestartDialog({
   }
 
   return (
-    <div className="modal-backdrop">
-      <div
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="plugin-restart-title"
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            if (!busy) onCancel();
-          }
-        }}
-      >
-        <h2 id="plugin-restart-title">{t("plugins.restartTitle", { name: plugin.name })}</h2>
-        <p>{t("plugins.restartTransactions", { count: names.length })}</p>
-        <ul className="unsaved-edits-list">
-          {names.map((name) => (
-            <li key={name}>{name}</li>
-          ))}
-        </ul>
-        <p className="muted small">{t("plugins.restartAvoid")}</p>
-        {error && (
-          <p className="error small" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="modal-actions">
+    <DialogFrame
+      title={t("plugins.restartTitle", { name: plugin.name })}
+      onClose={onCancel}
+      closeDisabled={busy}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          if (!busy) onCancel();
+        }
+      }}
+      footer={
+        <DialogFooter>
           <button ref={cancel} onClick={onCancel} disabled={busy}>
             {t("plugins.cancel")}
           </button>
           <button className="danger" onClick={() => void confirm()} disabled={busy}>
             {busy ? t("plugins.restarting") : t("plugins.restartConfirm")}
           </button>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      }
+    >
+      <p>{t("plugins.restartTransactions", { count: names.length })}</p>
+      <ul className="unsaved-edits-list">
+        {names.map((name) => (
+          <li key={name}>{name}</li>
+        ))}
+      </ul>
+      <p className="muted small">{t("plugins.restartAvoid")}</p>
+      {error && (
+        <p className="error small" role="alert">
+          {error}
+        </p>
+      )}
+    </DialogFrame>
   );
 }

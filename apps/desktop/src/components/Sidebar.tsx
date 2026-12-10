@@ -54,6 +54,7 @@ import { connectedConnections, explorerSessionOpen, isConnected, isRunning, stat
 import { backupFamily, familyRestores, useBackup } from "./BackupDialog";
 import { useRunFile } from "./RunFileDialog";
 import { ConnectionMenu } from "./ConnectionMenu";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { copyConnection, duplicateConnection, pasteConnection, pasteFromClipboard } from "../connectionCopies";
 import { isTextField, useFocusedPaste } from "../focusedPaste";
 import { topDialog } from "../modalFocus";
@@ -79,7 +80,7 @@ import { FolderMenuButton } from "./FolderMenu";
 import { HideSidePanelButton } from "./SidePanelButtons";
 import { addFolder, closeFolder, folderNames, folderSwitchBlocked } from "../folders";
 import { ariaKeyShortcuts, commandShortcut, keyText, shortcutText } from "../shortcuts";
-import { matchesShortcut } from "../commandRegistry";
+import { commandKeys, commandSpec, matchesShortcut } from "../commandRegistry";
 import {
   canEditRoutineSource,
   canGenerateCall,
@@ -238,7 +239,7 @@ function AddConnectionButton() {
   return (
     <span className="split-button">
       <button
-        className="ghost add-connection"
+        className="primary add-connection"
         onClick={() => useApp.getState().setConnectionDialog({ kind: "add" })}
         aria-label={t("connections:add")}
         title={t("connections:add")}
@@ -247,7 +248,7 @@ function AddConnectionButton() {
       </button>
       <button
         ref={arrow}
-        className="ghost split-button-arrow"
+        className="primary split-button-arrow"
         aria-label={t("connections:moreWaysToAdd")}
         title={t("connections:moreWaysToAdd")}
         aria-haspopup="menu"
@@ -436,19 +437,22 @@ function GeneratedSqlDialog({ initialSql, onClose }: { initialSql: string; onClo
     }
   }
   return (
-    <div className="modal-backdrop">
-      <section className="modal generated-sql-dialog" role="dialog" aria-modal="true" aria-label={t("generatedSql.title")}
-        onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
-        <h2>{t("generatedSql.title")}</h2>
-        <textarea autoFocus spellCheck={false} aria-label={t("generatedSql.editor")} value={sql}
-          onChange={(e) => { setSql(e.target.value); setCopied(false); }} />
-        {error && <p className="error small" role="alert">{error}</p>}
-        <div className="modal-actions">
+    <DialogFrame
+      title={t("generatedSql.title")}
+      className="generated-sql-dialog"
+      onClose={onClose}
+      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}
+      footer={
+        <DialogFooter>
           <button type="button" onClick={() => void copy()}>{t(copied ? "generatedSql.copied" : "generatedSql.copy")}</button>
           <button type="button" onClick={onClose}>{t("generatedSql.close")}</button>
-        </div>
-      </section>
-    </div>
+        </DialogFooter>
+      }
+    >
+      <textarea autoFocus spellCheck={false} aria-label={t("generatedSql.editor")} value={sql}
+        onChange={(e) => { setSql(e.target.value); setCopied(false); }} />
+      {error && <p className="error small" role="alert">{error}</p>}
+    </DialogFrame>
   );
 }
 
@@ -1522,6 +1526,8 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     return () => window.removeEventListener(FOCUS_EXPLORER_FILTER_EVENT, focus);
   }, []);
   const filterText = filter ?? "";
+  /** The quick filter's keys from the registry (the user's or the default), if it has any. */
+  const filterKeys = commandKeys(commandSpec("view.explorerFilter"));
   const explorerTags = useApp((s) => s.explorerTags);
   /** Tags a connection must have to be shown: only while the quick filter is open. */
   const activeTags = filter === null ? [] : explorerTags;
@@ -1585,6 +1591,7 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
       current = false;
     };
   }, [explorer.linkWithEditor, linked]);
+  const connectedCount = connections.filter(connected).length;
   /** With a filter, connections it finds (by name, tags, type, host or description) and those
    * already expanded; with tags, only connections that have them all (tags describe
    * connections, not what is inside). */
@@ -1702,6 +1709,9 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     folder.items.push(c);
   }
 
+  /** The connections a folder holds, its subfolders' included, as a schema's folder counts. */
+  const folderCount = (folder: ConnectionFolder): number =>
+    folder.items.length + [...folder.children.values()].reduce((sum, child) => sum + folderCount(child), 0);
   const allFolderKeys = (folder: ConnectionFolder): string[] => [
     connectionFolderKey(folder.scope, folder.path),
     ...[...folder.children.values()].flatMap(allFolderKeys),
@@ -1720,6 +1730,7 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     <ConnectionNode
       key={`${connectionTag(keyOf(c))}:${c.engine}`}
       connection={c}
+      connected={connected(c)}
       filter={filterText}
       onPasteError={setPasteError}
       dragSupport={dragSupport}
@@ -1731,9 +1742,16 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     // Filtering reveals matches temporarily without changing the user's folded state.
     const filtered = filtering || explorer.connectedOnly;
     const expanded = !(filtered ? closedFilteredFolders : closedFolders).has(key);
+    // A folder of the same tree as a schema's (ADR-099): its row, chevron and indentation. The
+    // whole row is where a dragged connection drops.
     return (
       <div key={key} className="connection-folder">
-        <div className="group-title">
+        <div
+          className={`row folder-row connection-folder-row${dropClass(folder.scope, folder.path)}`}
+          data-drop-folder={folder.path}
+          data-drop-personal={String(folder.personal)}
+          data-drop-scope={folder.scope}
+        >
           <button
             type="button"
             className="connection-folder-toggle"
@@ -1745,14 +1763,12 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
               return next;
             })}
           >
-            <Icon name={expanded ? "chevronDown" : "chevronRight"} />
-            <Icon name="folder" className="connection-folder-icon" />
-            <span
-              className={`group-segment${dropClass(folder.scope, folder.path)}`}
-              data-drop-folder={folder.path}
-              data-drop-personal={String(folder.personal)}
-              data-drop-scope={folder.scope}
-            >{folder.name}</span>
+            <span className="twisty">
+              <Icon name={expanded ? "chevronDown" : "chevronRight"} />
+            </span>
+            <TreeIcon kind="folder" />
+            <span className="label">{folder.name}</span>
+            <span className="muted small">{folderCount(folder).toLocaleString(i18n.language)}</span>
           </button>
         </div>
         <div className="connection-folder-children" hidden={!expanded}>
@@ -1895,41 +1911,45 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
           >
             <Icon name="plug" />
           </button>
-          <button
-            className={`ghost icon-button${filter !== null ? " active" : ""}`}
-            onClick={() => {
-              const app = useApp.getState();
-              if (app.explorerFilter === null) {
-                app.setExplorerFilter("");
-                window.dispatchEvent(new Event(FOCUS_EXPLORER_FILTER_EVENT));
-              } else app.setExplorerFilter(null);
-            }}
-            aria-label={t("quickFilter")}
-            aria-pressed={filter !== null}
-            title={t("quickFilterHint", { shortcut: commandShortcut("view.explorerFilter") })}
-          >
-            <Icon name="search" />
-          </button>
           <AddConnectionButton />
         </div>
-      </div>
-      {filter !== null && (
-        <div className="explorer-filter">
-          <input
-            ref={filterBox}
-            type="search"
-            value={filter}
-            placeholder={t("quickFilterPlaceholder")}
-            aria-label={t("quickFilter")}
-            onChange={(e) => useApp.getState().setExplorerFilter(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.preventDefault();
-                useApp.getState().setExplorerFilter(filter === "" ? null : "");
-              }
-            }}
-          />
-          {filterTags.length > 0 && (
+        {/* The quick filter, always there under the tools (ADR-099), with its shortcut inside it
+            while it is empty. Focusing it opens it (its tags show); Escape clears it, then closes
+            it, and leaving it empty with no tag closes it too. */}
+        <div
+          className={`explorer-filter${filter !== null ? " open" : ""}`}
+          onBlur={(e) => {
+            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+            const app = useApp.getState();
+            if (app.explorerFilter === "" && app.explorerTags.length === 0) app.setExplorerFilter(null);
+          }}
+        >
+          <div className="explorer-filter-field">
+            <Icon name="search" className="explorer-filter-icon" />
+            <input
+              ref={filterBox}
+              type="search"
+              value={filterText}
+              placeholder={t("quickFilterPlaceholder")}
+              aria-label={t("quickFilter")}
+              aria-keyshortcuts={filterKeys ? ariaKeyShortcuts(filterKeys) : undefined}
+              title={t("quickFilterHint", { shortcut: commandShortcut("view.explorerFilter") })}
+              onFocus={() => {
+                if (useApp.getState().explorerFilter === null) useApp.getState().setExplorerFilter("");
+              }}
+              onChange={(e) => useApp.getState().setExplorerFilter(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  useApp.getState().setExplorerFilter(filter === "" || filter === null ? null : "");
+                }
+              }}
+            />
+            {filterText === "" && filterKeys && (
+              <kbd className="explorer-filter-key" aria-hidden="true">{shortcutText(filterKeys)}</kbd>
+            )}
+          </div>
+          {filter !== null && filterTags.length > 0 && (
             <div className="tag-filter" role="group" aria-label={t("tagFilter")}>
               {filterTags.map((tag) => {
                 const active = activeTags.some((other) => sameTag(other, tag));
@@ -1949,7 +1969,7 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
             </div>
           )}
         </div>
-      )}
+      </div>
       {folderError && (
         <div className="banner" role="alert">
           {folderError}
@@ -2033,18 +2053,30 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
         ))}
         {(personal.items.length > 0 || personal.children.size > 0) && renderFolder(personal)}
       </div>
+      {connections.length > 0 && (
+        // How many are connected of all the window lists (ADR-099), whatever the filter shows.
+        <div className="explorer-count">
+          {t("explorerCount.line", {
+            connected: t("explorerCount.connected", { count: connectedCount, displayCount: connectedCount.toLocaleString(i18n.language) }),
+            total: t("explorerCount.total", { count: connections.length, displayCount: connections.length.toLocaleString(i18n.language) }),
+          })}
+        </div>
+      )}
     </aside>
   );
 }
 
 function ConnectionNode({
   connection,
+  connected,
   filter,
   onPasteError,
   dragSupport,
   dropClass,
 }: {
   connection: ConnectionItem;
+  /** Open in the explorer or used by a connected tab: its logo's status dot (ADR-099). */
+  connected: boolean;
   filter: string;
   onPasteError(message: string | null): void;
   /** Dragging this row to another folder. */
@@ -2310,6 +2342,7 @@ function ConnectionNode({
   ));
   // The type comes from the core (ADR-029).
   const kind = connection.kind;
+  const stateText = t(connected ? "connectionState.connected" : "connectionState.notConnected");
   return (
     <div
       className="node"
@@ -2355,11 +2388,17 @@ function ConnectionNode({
         >
           <Icon name={open ? "chevronDown" : "chevronRight"} />
         </button>
-        <EngineIcon engine={connection.engineMark} fallback={connection.engine} />
+        {/* Its logo, with a dot on the corner while it is connected (ADR-106); the state is also
+            said by the logo's name and the name's tooltip. */}
+        <span className="connection-logo" role="img" aria-label={stateText} title={stateText}>
+          <EngineIcon engine={connection.engineMark} fallback={connection.engine} />
+          {connected && <span className="status-dot" />}
+        </span>
         <span
           className="label"
-          // The description, then the marks after the name, which may not fit.
+          // The description, then the state and the marks after the name, which may not fit.
           title={connectionTooltip(connection, [
+            stateText,
             kind ? t("typeTooltip", { name: kind.name }) : null,
             connection.externalEngine ? t("notOursMarkHint", { engine: connection.externalEngine }) : null,
             connection.tlsWarning ? tlsWarningText(t, connection.tlsWarning) : null,

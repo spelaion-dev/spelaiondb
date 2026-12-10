@@ -346,7 +346,8 @@ async fn an_error_in_statement_3_of_5_in_every_mode_on_every_engine() {
                         assert_eq!(out.finished, [0, 1], "{case}");
                         assert_eq!((summary.executed, summary.succeeded), (3, 2), "{case}");
                         assert_eq!(summary.not_run(), 2, "{case}");
-                        let expected = if aborted && mode != Mode::Stop {
+                        // Every mode says the transaction was aborted (ADR-035, SDB-570).
+                        let expected = if aborted {
                             ScriptStop::TransactionAborted { index: 2 }
                         } else {
                             ScriptStop::Failed { index: 2 }
@@ -416,6 +417,124 @@ async fn skip_all_does_not_ask_again() {
             assert_eq!(out.finished, [0, 3, 4], "{name}");
             assert_eq!(out.summary.stop, None, "{name}");
             assert_eq!(count(&engine, &table).await, "3", "{name}");
+        };
+        cleaning_up(body, |panicked| {
+            drop_tables(&engine, vec![table.clone()], panicked)
+        })
+        .await;
+    }
+}
+
+/// Ten statements, the fourth over two lines, after a comment line; the third and the seventh
+/// repeat a key and fail. Statement `n` starts on line `n + 1`, from the fifth on `n + 2`.
+fn ten_with_two_failures(table: &str) -> String {
+    let mut lines = vec!["-- ten statements".to_string()];
+    for (n, id) in [1, 2, 1, 3, 4, 5, 2, 6, 7, 8].into_iter().enumerate() {
+        lines.push(if n == 3 {
+            format!("insert into {table}\n  values ({id});")
+        } else {
+            format!("insert into {table} values ({id});")
+        });
+    }
+    lines.join("\n")
+}
+
+#[tokio::test]
+async fn failed_statements_are_listed_with_where_they_are() {
+    let _turn = crate::serial::file_turn(module_path!());
+    for engine in engines().await {
+        let name = engine.name;
+        let table = unique("runs_listed");
+        let body = async {
+            run(
+                &engine.b,
+                &format!("create table {table} (id int primary key)"),
+                ScriptOptions::default(),
+                &[],
+            )
+            .await;
+            let script = ten_with_two_failures(&table);
+            let text = |failure: &spelaion_core::FailedStatement| {
+                script[failure.start..failure.end]
+                    .trim_end_matches(';')
+                    .to_string()
+            };
+
+            // Going on past errors: both failures are listed, with their lines and errors.
+            let out = run(&engine.a, &script, options(OnError::Continue), &[]).await;
+            let summary = &out.summary;
+            assert_eq!(
+                (summary.statements, summary.succeeded, summary.failed),
+                (10, 8, 2),
+                "{name}"
+            );
+            assert_eq!(summary.not_run(), 0, "{name}");
+            let listed: Vec<(usize, usize)> =
+                summary.failures.iter().map(|f| (f.index, f.line)).collect();
+            assert_eq!(listed, [(2, 4), (6, 9)], "{name}");
+            assert_eq!(
+                text(&summary.failures[0]),
+                format!("insert into {table} values (1)"),
+                "{name}"
+            );
+            assert_eq!(
+                text(&summary.failures[1]),
+                format!("insert into {table} values (2)"),
+                "{name}"
+            );
+            assert!(
+                summary.failures.iter().all(|f| !f.message.is_empty()),
+                "{name}: {:?}",
+                summary.failures
+            );
+            assert_eq!(count(&engine, &table).await, "8", "{name}");
+
+            // Stopping at the first error lists it alone; the rest, picked as the editor picks
+            // it, runs on past the next one and lists it where it is in the script.
+            run(
+                &engine.b,
+                &format!("delete from {table}"),
+                ScriptOptions::default(),
+                &[],
+            )
+            .await;
+            let out = run(&engine.a, &script, options(OnError::Stop), &[]).await;
+            assert_eq!(
+                out.summary.stop,
+                Some(ScriptStop::Failed { index: 2 }),
+                "{name}"
+            );
+            let listed: Vec<(usize, usize)> = out
+                .summary
+                .failures
+                .iter()
+                .map(|f| (f.index, f.line))
+                .collect();
+            assert_eq!(listed, [(2, 4)], "{name}");
+            let rest = spelaion_core::pick_statements(
+                engine.a.dialect().as_ref(),
+                &script,
+                &(3..10).collect::<Vec<_>>(),
+            )
+            .expect("the rest runs on its own");
+            assert_eq!(rest.statements, 7, "{name}");
+            let out = run(&engine.a, &rest.text, options(OnError::Continue), &[]).await;
+            assert_eq!(
+                (out.summary.succeeded, out.summary.failed),
+                (6, 1),
+                "{name}"
+            );
+            let [failure] = out.summary.failures.as_slice() else {
+                panic!("{name}: one failure: {:?}", out.summary.failures);
+            };
+            assert_eq!(failure.index, 3, "{name}");
+            let (start, end) = (rest.start + failure.start, rest.start + failure.end);
+            assert_eq!(
+                script[start..end].trim_end_matches(';'),
+                format!("insert into {table} values (2)"),
+                "{name}"
+            );
+            assert_eq!(count(&engine, &table).await, "8", "{name}");
         };
         cleaning_up(body, |panicked| {
             drop_tables(&engine, vec![table.clone()], panicked)
@@ -610,6 +729,7 @@ async fn continue_after_a_failed_write_under_smart_commit() {
         close_idle_transaction_after: None,
         manual_commit: false,
         smart_commit: true,
+        confirm_agent_writes: false,
     };
     for engine in engines().await {
         let name = engine.name;

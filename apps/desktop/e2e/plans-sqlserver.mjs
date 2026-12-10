@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
-import { webviewPage } from "./cdpPage.mjs";
+import { ROWS, webviewPage } from "./cdpPage.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
 const executable = process.env.SPELAION_E2E_EXE ?? join(root, "target/debug/spelaion-desktop.exe");
@@ -56,7 +56,7 @@ try {
   await live.getByRole("button", { name: "Back to results", exact: true }).click();
   await panel.locator(".cm-content").click(); await page.keyboard.press("Control+A"); await page.keyboard.insertText("SELECT 42");
   await page.keyboard.press("Control+Shift+Enter");
-  await panel.locator(".statusline", { hasText: "1 row" }).waitFor();
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   await panel.locator('[role="grid"]').focus();
   await page.waitForFunction(() => document.querySelector('.tab-panel:not([hidden]) [role="gridcell"]')?.textContent?.includes("42"));
   console.log("SQL Server fixture captured; estimated, analyzed and ordinary SQL succeeded on one session");

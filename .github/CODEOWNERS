@@ -8,6 +8,22 @@
 /crates/spelaion-core/src/readonly.rs           @petilolz @frglez
 /crates/spelaion-core/src/write.rs              @petilolz @frglez
 /crates/spelaion-core/src/guard.rs              @petilolz @frglez
+# The functions agents may call (ADR-072): the check, the connection's entries, each engine's
+# reviewed list and the script that generates and reviews it.
+/crates/spelaion-core/src/agent_functions.rs    @petilolz @frglez
+/crates/spelaion-config/src/agent_functions.rs  @petilolz @frglez
+/crates/spelaion-core/src/agent_functions/      @petilolz @frglez
+/scripts/agent-functions-postgres.sh            @petilolz @frglez
+/scripts/agent-functions-mysql.sh               @petilolz @frglez
+/scripts/agent-functions-clickhouse.sh          @petilolz @frglez
+/scripts/agent-functions-trino.sh               @petilolz @frglez
+/crates/spelaion-core/src/agent_functions/clickhouse.txt         @petilolz @frglez
+/crates/spelaion-core/src/agent_functions/clickhouse-tables.txt  @petilolz @frglez
+/crates/spelaion-core/src/agent_functions/trino.txt              @petilolz @frglez
+/crates/spelaion-core/src/agent_functions/presto.txt             @petilolz @frglez
+/crates/spelaion-core/src/agent_functions/sqlserver.txt  @petilolz @frglez
+/scripts/agent-functions-sqlite.sh              @petilolz @frglez
+/crates/spelaion-core/examples/sqlite_functions.rs @petilolz @frglez
 
 # Generated reads, session setup and import execution (ADR-034, ADR-037, ADR-038).
 /crates/spelaion-core/src/export_stream.rs             @petilolz @frglez
@@ -15,6 +31,12 @@
 /crates/spelaion-core/src/import/mod.rs                @petilolz @frglez
 /crates/spelaion-core/src/import/source.rs             @petilolz @frglez
 /crates/spelaion-core/src/import/xlsx.rs               @petilolz @frglez
+
+# The local channel to the running app: a second launch's handover and the approval of an
+# agent's write by a person (SDB-397, ADR-071).
+/crates/spelaion-core/src/instance.rs           @petilolz @frglez
+/crates/spelaion-core/src/approval.rs           @petilolz @frglez
+/crates/spelaion-core/src/approval/             @petilolz @frglez
 
 # Which files a script's `@include` may read, and how much (ADR-078, point 7).
 /crates/spelaion-core/src/include.rs            @petilolz @frglez

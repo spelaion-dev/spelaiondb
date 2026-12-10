@@ -28,7 +28,8 @@ pub struct Finding {
 
 /// What `spelaiondb check` tells this user, apart from the repository's findings (ADR-098):
 /// each type that confirms data changes (Production, or one like it) on which this user turned
-/// a question off for themselves, so a waiver is never forgotten. `config` is loaded with the
+/// a question off for themselves, and each type with smart commit (Production, or one like it)
+/// on which they turned it off (ADR-101), so a waiver is never forgotten. `config` is loaded with the
 /// user's directory; only waivers that apply are told (none on a type a trusted folder
 /// defines). A note never fails the check.
 pub fn personal_waiver_notes(config: &Config, trust: &crate::trust::TrustStore) -> Vec<String> {
@@ -38,11 +39,9 @@ pub fn personal_waiver_notes(config: &Config, trust: &crate::trust::TrustStore) 
             return Vec::new();
         }
     };
-    ConnectionTypes::load(config, trust)
-        .all()
-        .iter()
-        .filter(|kind| kind.safeguards.confirm_data_changes)
-        .filter_map(|kind| {
+    let mut notes = Vec::new();
+    for kind in ConnectionTypes::load(config, trust).all() {
+        if kind.safeguards.confirm_data_changes {
             let off: Vec<&str> = [
                 (kind.waivers.data_changes, "before data changes"),
                 (kind.waivers.execution, "before every run"),
@@ -50,16 +49,24 @@ pub fn personal_waiver_notes(config: &Config, trust: &crate::trust::TrustStore) 
             .into_iter()
             .filter_map(|(waived, what)| waived.then_some(what))
             .collect();
-            (!off.is_empty()).then(|| {
-                format!(
+            if !off.is_empty() {
+                notes.push(format!(
                     "you are not asked {} on {} ({}) connections: you turned it off in {file}; dropping, truncating and changing every row still ask",
                     off.join(" nor "),
                     kind.name,
                     kind.id
-                )
-            })
-        })
-        .collect()
+                ));
+            }
+        }
+        // ADR-101: a type whose writes would wait for Commit, where this user's do not.
+        if kind.safeguards.smart_commit && kind.waivers.smart_commit {
+            notes.push(format!(
+                "your writes on {} ({}) connections commit as they run, without waiting for Commit: you turned smart commit off in {file}",
+                kind.name, kind.id
+            ));
+        }
+    }
+    notes
 }
 
 /// Checks the repository whose root (the folder holding `.spelaion/`) is `root`.
@@ -138,10 +145,9 @@ fn check_connection(config: &Config, root: &Path, entry: &ConnectionEntry, add: 
     }
     // Production, or a team type that confirms data changes like it (ADR-029).
     let types = ConnectionTypes::of_repository(config);
-    let protected = file
-        .env
-        .as_deref()
-        .and_then(|env| types.get(env))
+    let kind = file.env.as_deref().and_then(|env| types.get(env));
+    let asks_approval = kind.is_some_and(|kind| kind.safeguards.confirm_agent_writes);
+    let protected = kind
         .filter(|kind| kind.safeguards.confirm_data_changes)
         .map(|kind| {
             if kind.is_production() {
@@ -156,6 +162,7 @@ fn check_connection(config: &Config, root: &Path, entry: &ConnectionEntry, add: 
     if let Some(what) = &protected
         && file.mcp.exposed
         && file.mcp.writes == WritePolicy::Allow
+        && !asks_approval
     {
         add(
             path,
@@ -163,11 +170,17 @@ fn check_connection(config: &Config, root: &Path, entry: &ConnectionEntry, add: 
             format!("{what} lets AI agents write (mcp.writes = \"allow\")"),
         );
     }
-    if file.mcp.writes == WritePolicy::Confirm {
+    // ADR-072, point 3: functions a connection lets agents call are a grant, like writes.
+    if let Some(what) = &protected
+        && file.mcp.exposed
+        && !file.mcp.functions.is_empty()
+    {
         add(
             path,
             Severity::Warning,
-            "mcp.writes = \"confirm\" is not supported yet: agents only read".into(),
+            format!(
+                "{what} lets AI agents call functions besides the engine's built-ins (mcp.functions)"
+            ),
         );
     }
     let direct = file.tunnel.is_none() && file.kubernetes.is_none();
@@ -326,26 +339,15 @@ fn inside_repository(path: &str, root: &Path) -> bool {
 
 fn check_known_hosts(root: &Path, add: &mut Add<'_>) {
     let path = team_known_hosts(root);
-    let Ok(content) = std::fs::read_to_string(&path) else {
-        return;
-    };
-    for (n, line) in content.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        let needed = if fields[0].starts_with('@') { 4 } else { 3 };
-        if fields.len() < needed {
-            add(
-                &path,
-                Severity::Warning,
-                format!(
-                    "line {}: expected \"<hosts> <key type> <key>\", it will be ignored",
-                    n + 1
-                ),
-            );
-        }
+    if let Err(error) = spelaion_ssh::KnownHostsFile::read(path.clone()) {
+        // ADR-022 makes broken lines warnings for the CI check. Opening a connection
+        // still requires a successfully parsed and reviewed file.
+        let severity = if error.kind() == std::io::ErrorKind::InvalidData {
+            Severity::Warning
+        } else {
+            Severity::Error
+        };
+        add(&path, severity, error.to_string());
     }
 }
 

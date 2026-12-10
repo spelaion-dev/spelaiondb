@@ -106,6 +106,21 @@ pub async fn mcp_clients() -> CmdResult<McpClientsItem> {
     .await
 }
 
+/// The page's state at the right of its header (ADR-104): how many clients have the server and
+/// when one last called it, decided by the core.
+#[command]
+pub async fn mcp_server_state(state: State<'_, AppState>) -> CmdResult<McpServerStateItem> {
+    let env = env()?;
+    let command = cli().map_or_else(
+        || ServerCommand::new(std::path::Path::new("spelaiondb")),
+        |(path, _)| ServerCommand::new(&path),
+    );
+    spelaion_core::mcp_server_state(env, command, &state.history)
+        .await
+        .map(McpServerStateItem::from)
+        .map_err(|e| e.to_string())
+}
+
 /// The change that installs our server in one client, to show before writing it.
 #[command]
 pub async fn mcp_plan_install(client_id: String) -> CmdResult<McpInstallPlanItem> {
@@ -270,6 +285,21 @@ pub async fn audit_folders(state: State<'_, AppState>) -> CmdResult<Vec<String>>
         .history
         .audit_folders()
         .await
+        .map_err(|e| e.to_string())
+}
+
+/// The functions agents were refused because they are not on the list (ADR-072, point 7),
+/// per connection and function, among the calls `filter` keeps: the core counts them.
+#[command]
+pub async fn audit_refused_functions(
+    filter: AuditFilterItem,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<RefusedFunctionItem>> {
+    state
+        .history
+        .audit_refused_functions(filter.into())
+        .await
+        .map(|counts| counts.into_iter().map(RefusedFunctionItem::from).collect())
         .map_err(|e| e.to_string())
 }
 

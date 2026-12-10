@@ -2,12 +2,13 @@
 // layer applied, as the core resolved them. Saving writes only the user's own definition; the
 // core keeps every safeguard another layer turns on, so the form shows those as fixed.
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { call, commands, type ConnectionTypeDraft, type ConnectionTypeItem } from "../api";
 import type { ToneItem } from "../bindings";
 import { useApp } from "../store";
 import { ConfirmDelete } from "./ConfirmDelete";
+import { DialogFooter, DialogFrame, DialogGroup } from "./DialogFrame";
 import { refreshConnections } from "./Sidebar";
 import { TypeBadge } from "./TypeBadge";
 
@@ -32,9 +33,11 @@ const EMPTY: ConnectionTypeDraft = {
   closeIdleTransactionAfter: null,
   manualCommit: false,
   smartCommit: false,
+  confirmAgentWrites: false,
   maskColumns: [],
   waiveConfirmDataChanges: false,
   waiveConfirmExecution: false,
+  waiveSmartCommit: false,
 };
 
 function message(e: unknown): string {
@@ -148,12 +151,15 @@ function safeguardsText(type: ConnectionTypeItem, t: (key: string, options?: Rec
     s.confirmDataChanges ? t("types.confirmDataChanges") : null,
     s.manualCommit ? t("types.manualCommit") : null,
     s.smartCommit ? t("types.smartCommit") : null,
+    s.confirmAgentWrites ? t("types.confirmAgentWrites") : null,
     s.closeIdleAfter ? t("types.closesAfter", { minutes: Math.max(1, Math.round(s.closeIdleAfter / 60)) }) : null,
     s.closeIdleTransactionAfter ? t("types.rollsBackAfter", { minutes: Math.max(1, Math.round(s.closeIdleTransactionAfter / 60)) }) : null,
     type.maskColumns.length > 0 ? t("types.masks", { patterns: type.maskColumns.join(", ") }) : null,
     // ADR-098: the questions this user turned off still show, so none is forgotten.
     type.waivers.dataChanges && s.confirmDataChanges ? t("types.waivedDataChanges") : null,
     type.waivers.execution && s.confirmExecution ? t("types.waivedExecution") : null,
+    // ADR-101: smart commit turned off for this user still shows, so it is not forgotten.
+    type.waivers.smartCommit && s.smartCommit ? t("types.waivedSmartCommit") : null,
   ].filter((p): p is string => p !== null);
   return parts.length > 0 ? parts.join(" · ") : t("types.noSafeguards");
 }
@@ -164,6 +170,7 @@ function TypeEditor({ editing, onCancel, onSaved }: { editing: Editing; onCancel
   const [draft, setDraft] = useState<ConnectionTypeDraft>(editing.draft);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const formId = useId();
   const base = editing.base;
   const inherited = base?.inherited;
   const update = (patch: Partial<ConnectionTypeDraft>) => setDraft((d) => ({ ...d, ...patch }));
@@ -175,6 +182,7 @@ function TypeEditor({ editing, onCancel, onSaved }: { editing: Editing; onCancel
   // core says a team type is not waivable.
   const asksDataChanges = draft.confirmDataChanges || Boolean(inherited?.confirmDataChanges);
   const asksExecution = draft.confirmExecution || Boolean(inherited?.confirmExecution);
+  const holdsWrites = draft.smartCommit || Boolean(inherited?.smartCommit);
   const waivable = base?.waivable ?? true;
 
   async function save() {
@@ -191,60 +199,73 @@ function TypeEditor({ editing, onCancel, onSaved }: { editing: Editing; onCancel
   }
 
   return (
-    <div className="modal-backdrop">
+    <DialogFrame
+      title={editing.isNew ? t("types.newTitle") : t("types.editTitle", { name: base?.name ?? id })}
+      description={!editing.isNew && (base?.builtIn || base?.team) ? t("types.overrideHint") : undefined}
+      className="type-editor"
+      onClose={onCancel}
+      closeDisabled={saving}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          if (!saving) onCancel();
+        }
+      }}
+      footer={
+        <DialogFooter>
+          <button type="button" onClick={onCancel}>
+            {t("types.cancel")}
+          </button>
+          <button type="submit" form={formId} className="primary" disabled={saving || (editing.isNew && id.trim() === "")}>
+            {t("types.save")}
+          </button>
+        </DialogFooter>
+      }
+    >
       <form
-        className="modal type-editor"
-        role="dialog"
-        aria-modal="true"
-        aria-label={editing.isNew ? t("types.newTitle") : t("types.editTitle", { name: base?.name ?? id })}
+        id={formId}
+        className="dialog-form"
         onSubmit={(e) => {
           e.preventDefault();
           if (!saving) void save();
         }}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            if (!saving) onCancel();
-          }
-        }}
       >
-        <h3>{editing.isNew ? t("types.newTitle") : t("types.editTitle", { name: base?.name ?? id })}</h3>
-        {!editing.isNew && (base?.builtIn || base?.team) && <p className="muted small">{t("types.overrideHint")}</p>}
-        <div className="form-pair">
-          <label className="field grow">
-            <span>{t("types.id")}</span>
-            <input type="text" value={id} disabled={!editing.isNew} placeholder="staging" onChange={(e) => setId(e.target.value.toLowerCase())} autoFocus={editing.isNew} />
-          </label>
-          <label className="field grow">
-            <span>{t("types.name")}</span>
-            <input type="text" value={draft.name} placeholder={base?.name ?? ""} maxLength={40} onChange={(e) => update({ name: e.target.value })} autoFocus={!editing.isNew} />
-          </label>
-        </div>
-        <div className="form-pair">
-          <label className="field grow">
-            <span>{t("types.tone")}</span>
-            <select aria-label={t("types.tone")} value={draft.tone ?? ""} onChange={(e) => update({ tone: e.target.value === "" ? null : (e.target.value as ToneItem) })}>
-              {!editing.isNew && <option value="">{t("types.toneDefault", { tone: t(`types.tones.${base?.tone ?? "neutral"}`) })}</option>}
-              {TONES.map((tone) => (
-                <option key={tone} value={tone}>
-                  {t(`types.tones.${tone}`)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="field grow">
-            <span>{t("types.preview")}</span>
-            <div className="form-row">
-              <TypeBadge type={{ id: id || "new", name: draft.name.trim() || base?.name || id || "…", tone: shownTone, production: false, description: null }} />
+        <DialogGroup>
+          <div className="form-pair">
+            <label className="field grow">
+              <span>{t("types.id")}</span>
+              <input type="text" value={id} disabled={!editing.isNew} placeholder="staging" onChange={(e) => setId(e.target.value.toLowerCase())} autoFocus={editing.isNew} />
+            </label>
+            <label className="field grow">
+              <span>{t("types.name")}</span>
+              <input type="text" value={draft.name} placeholder={base?.name ?? ""} maxLength={40} onChange={(e) => update({ name: e.target.value })} autoFocus={!editing.isNew} />
+            </label>
+          </div>
+          <div className="form-pair">
+            <label className="field grow">
+              <span>{t("types.tone")}</span>
+              <select aria-label={t("types.tone")} value={draft.tone ?? ""} onChange={(e) => update({ tone: e.target.value === "" ? null : (e.target.value as ToneItem) })}>
+                {!editing.isNew && <option value="">{t("types.toneDefault", { tone: t(`types.tones.${base?.tone ?? "neutral"}`) })}</option>}
+                {TONES.map((tone) => (
+                  <option key={tone} value={tone}>
+                    {t(`types.tones.${tone}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="field grow">
+              <span>{t("types.preview")}</span>
+              <div className="form-row">
+                <TypeBadge type={{ id: id || "new", name: draft.name.trim() || base?.name || id || "…", tone: shownTone, production: false, description: null }} />
+              </div>
             </div>
           </div>
-        </div>
-        <label className="field">
-          <span>{t("types.description")}</span>
-          <input type="text" value={draft.description} placeholder={base?.description ?? ""} maxLength={200} onChange={(e) => update({ description: e.target.value })} />
-        </label>
-        <fieldset>
-          <legend>{t("types.safeguards")}</legend>
+          <label className="field">
+            <span>{t("types.description")}</span>
+            <input type="text" value={draft.description} placeholder={base?.description ?? ""} maxLength={200} onChange={(e) => update({ description: e.target.value })} />
+          </label>
+        </DialogGroup>
+        <DialogGroup legend={t("types.safeguards")}>
           <label className="check">
             <input
               type="checkbox"
@@ -281,6 +302,18 @@ function TypeEditor({ editing, onCancel, onSaved }: { editing: Editing; onCancel
             />
             {t("types.smartCommit")}
           </label>
+          {/* ADR-071: one more safeguard that only adds up; a team's stays on here. */}
+          <label className="check">
+            <input
+              type="checkbox"
+              name="confirmAgentWrites"
+              checked={draft.confirmAgentWrites || Boolean(inherited?.confirmAgentWrites)}
+              disabled={Boolean(inherited?.confirmAgentWrites)}
+              onChange={(e) => update({ confirmAgentWrites: e.target.checked })}
+            />
+            {t("types.confirmAgentWrites")}
+          </label>
+          <p className="muted small">{t("types.confirmAgentWritesHint")}</p>
           <label className="field port">
             <span>{t("types.closeIdle")}</span>
             <input
@@ -307,15 +340,15 @@ function TypeEditor({ editing, onCancel, onSaved }: { editing: Editing; onCancel
             />
           </label>
           <p className="muted small">{t("types.closeIdleTransactionHint")}</p>
-          {(inherited?.confirmExecution || inherited?.confirmDataChanges || inherited?.closeIdleAfter || inherited?.closeIdleTransactionAfter || inherited?.manualCommit || inherited?.smartCommit) && (
+          {(inherited?.confirmExecution || inherited?.confirmDataChanges || inherited?.closeIdleAfter || inherited?.closeIdleTransactionAfter || inherited?.manualCommit || inherited?.smartCommit || inherited?.confirmAgentWrites) && (
             <p className="muted small">{t("types.inheritedHint")}</p>
           )}
-        </fieldset>
+        </DialogGroup>
         {/* ADR-098: the editor's questions this user turns off for themselves; the core
-            ignores them on a type the team defines, and the destructive risks always ask. */}
-        {(asksDataChanges || asksExecution) && (
-          <fieldset>
-            <legend>{t("types.yourQuestions")}</legend>
+            ignores them on a type the team defines, and the destructive risks always ask.
+            ADR-101: smart commit, turned off the same way, next to them. */}
+        {(asksDataChanges || asksExecution || holdsWrites) && (
+          <DialogGroup legend={t("types.yourQuestions")}>
             {asksDataChanges && (
               <label className="check">
                 <input
@@ -340,11 +373,23 @@ function TypeEditor({ editing, onCancel, onSaved }: { editing: Editing; onCancel
                 {t("types.waiveExecution")}
               </label>
             )}
+            {holdsWrites && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  name="waiveSmartCommit"
+                  checked={waivable && draft.waiveSmartCommit}
+                  disabled={!waivable}
+                  onChange={(e) => update({ waiveSmartCommit: e.target.checked })}
+                />
+                {t("types.waiveSmartCommit")}
+              </label>
+            )}
+            {holdsWrites && <p className="muted small">{t("types.waiveSmartCommitHint")}</p>}
             <p className="muted small">{waivable ? t("types.waiveHint") : t("types.waiveTeam")}</p>
-          </fieldset>
+          </DialogGroup>
         )}
-        <fieldset>
-          <legend>{t("types.masking")}</legend>
+        <DialogGroup legend={t("types.masking")}>
           {/* ADR-051: one pattern per line; every layer's patterns add up. */}
           <label className="field">
             <span>{t("types.maskColumns")}</span>
@@ -362,17 +407,9 @@ function TypeEditor({ editing, onCancel, onSaved }: { editing: Editing; onCancel
             <p className="muted small">{t("types.maskInherited", { patterns: base?.inheritedMaskColumns.join(", ") ?? "" })}</p>
           )}
           <p className="muted small">{t("types.maskHint")}</p>
-        </fieldset>
+        </DialogGroup>
         {error && <p className="error small" role="alert">{error}</p>}
-        <div className="modal-actions">
-          <button type="button" onClick={onCancel}>
-            {t("types.cancel")}
-          </button>
-          <button type="submit" className="primary" disabled={saving || (editing.isNew && id.trim() === "")}>
-            {t("types.save")}
-          </button>
-        </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }

@@ -10,6 +10,7 @@
 //! anything is resolved ([`TrustStore`]).
 
 mod accounts;
+mod agent_functions;
 pub mod atomic_file;
 mod beekeeper;
 mod check;
@@ -52,6 +53,9 @@ mod vars;
 mod workbench;
 
 pub use accounts::{connection_account, key_passphrase_account, proxy_account, tunnel_account};
+pub use agent_functions::{
+    FunctionEntry, MAX_AGENT_FUNCTION, MAX_AGENT_FUNCTIONS, check_agent_functions,
+};
 pub use beekeeper::{BeekeeperError, beekeeper_dir, read_beekeeper};
 pub use check::{Finding, Severity, check_workspace, personal_waiver_notes};
 pub use conn_url::{UrlConnection, UrlError, parse_connection_url};
@@ -70,16 +74,17 @@ pub use datagrip::{DatagripError, datagrip_dirs, jetbrains_dir, read_datagrip};
 pub use dbeaver::{DbeaverError, dbeaver_workspace, read_dbeaver};
 pub use definition::ConnectionDefinition;
 pub use draft::{
-    CloudToken, ConnectionDraft, KubernetesDraft, PasswordChoice, SessionDraft, add_connection,
-    connection_password_stored, connection_revision, connections_dir, delete_connection,
-    normalize_tags, slug, update_connection, update_connection_at_revision,
+    CloudToken, ConnectionDraft, FunctionEntryProblem, KubernetesDraft, PasswordChoice,
+    SessionDraft, add_connection, connection_password_stored, connection_revision, connections_dir,
+    delete_connection, function_entry_problems, normalize_tags, slug, update_connection,
+    update_connection_at_revision,
 };
 pub use edit::{
     CONNECTION_SCHEMA_URL, create_connection, remove_value, set_tunnel_ports, set_user_masking,
     set_user_vars, set_value,
 };
 pub use engine_change::EngineChange;
-pub use error::{ConfigError, ProblemKind, ResolveError};
+pub use error::{ConfigError, ProblemKind, ResolveError, SecretProviderKind};
 pub(crate) use google::check_firestore;
 pub use google::{FIRESTORE_HOST, GOOGLE_PORT, firestore_database_ok};
 pub use heidisql::{HeidiSqlError, heidisql_has_registry, read_heidisql, read_heidisql_registry};

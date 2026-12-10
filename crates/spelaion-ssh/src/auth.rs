@@ -281,13 +281,23 @@ async fn with_key(
 ) -> Result<bool, SshError> {
     for path in key_candidates(spec) {
         let key = Arc::new(load_key(&path, hop, spec, ui).await?);
+        // The signature hash an RSA key signs with, for its certificate and for the key alone.
+        let hash = session
+            .best_supported_rsa_hash()
+            .await
+            .map_err(|e| hop_error(hop, spec, e))?
+            .flatten();
 
         // User certificate next to the key (`id_ed25519-cert.pub`), like OpenSSH.
         let mut cert_path = path.as_os_str().to_owned();
         cert_path.push("-cert.pub");
         if let Ok(cert) = russh::keys::load_openssh_certificate(PathBuf::from(cert_path)) {
             let result = session
-                .authenticate_openssh_cert(&spec.user, key.clone(), cert)
+                .authenticate_openssh_cert(
+                    &spec.user,
+                    PrivateKeyWithHashAlg::new(key.clone(), hash),
+                    cert,
+                )
                 .await
                 .map_err(|e| hop_error(hop, spec, e))?;
             if accepted(&result) {
@@ -295,11 +305,6 @@ async fn with_key(
             }
         }
 
-        let hash = session
-            .best_supported_rsa_hash()
-            .await
-            .map_err(|e| hop_error(hop, spec, e))?
-            .flatten();
         let result = session
             .authenticate_publickey(&spec.user, PrivateKeyWithHashAlg::new(key, hash))
             .await

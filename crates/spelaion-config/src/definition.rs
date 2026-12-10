@@ -47,10 +47,14 @@ pub struct ConnectionDefinition {
     /// A personal connection with several folders open (ADR-075): what it reads of each, in
     /// the order they were opened. Empty for a folder's connection, and with one folder open.
     open_folders: Vec<FolderKey>,
-    /// The team's `known_hosts` a tunnelled connection is checked against when it reads one
-    /// folder (SDB-527): its bytes, or `None` when there is no tunnel, no folder or no file.
-    /// With several folders, `open_folders` holds each one's.
-    known_hosts: Option<Vec<u8>>,
+    /// The team files a tunnel is checked against, as read for this definition.
+    team_hosts: Vec<TeamHosts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TeamHosts {
+    root: PathBuf,
+    file: Result<Option<spelaion_ssh::KnownHostsFile>, ConfigError>,
 }
 
 /// What a personal connection reads of one open folder (ADR-075): whether it is trusted, its
@@ -61,9 +65,6 @@ struct FolderKey {
     root: Option<PathBuf>,
     trusted: bool,
     types: TypesKey,
-    /// The file's bytes; `None` when there is none (or it cannot be read, which the resolver
-    /// reports when it opens a session).
-    known_hosts: Option<Vec<u8>>,
 }
 
 /// A `TypesLayer` that can be compared.
@@ -126,10 +127,6 @@ impl Config {
                     root: folder.workspace_root.clone(),
                     trusted: is_trusted(folder),
                     types: TypesKey::of(&folder.team_types),
-                    known_hosts: folder
-                        .workspace_root
-                        .as_deref()
-                        .and_then(|root| std::fs::read(crate::trust::team_known_hosts(root)).ok()),
                 })
                 .collect()
         } else {
@@ -147,13 +144,16 @@ impl Config {
         let ssh = tunnel
             .as_ref()
             .is_some_and(|(_, file)| file.kubernetes.is_none());
-        let known_hosts = match (ssh, folders.as_slice()) {
-            (true, [folder]) => folder
-                .workspace_root
-                .as_deref()
-                .and_then(|root| std::fs::read(crate::trust::team_known_hosts(root)).ok()),
-            _ => None,
-        };
+        let team_hosts = folders
+            .into_iter()
+            .filter(|folder| ssh && is_trusted(folder))
+            .filter_map(|folder| {
+                Some(TeamHosts {
+                    root: folder.workspace_root.clone()?,
+                    file: folder.team_known_hosts(),
+                })
+            })
+            .collect();
         Some(ConnectionDefinition {
             file_path: entry.file_path.clone(),
             file: entry.file.clone(),
@@ -167,7 +167,7 @@ impl Config {
             workspace_root: self.workspace_root.clone(),
             trusted,
             open_folders,
-            known_hosts,
+            team_hosts,
         })
     }
 }

@@ -5,10 +5,10 @@
 use std::path::PathBuf;
 
 use spelaion_config::{
-    ConnectionDraft, ConnectionId, ConnectionTypeConfig, Engine, NamePattern, NameValues,
-    ResolveError, ResolvedConnection, Resolver, SecretBackend, Severity, Source, Tone, TrustStore,
-    check_workspace, connection_clipboard_text, duplicate_connection, load, paste_connection,
-    remove_personal_type, set_personal_type,
+    ConnectionDraft, ConnectionId, ConnectionTypeConfig, ConnectionTypes, Engine, NamePattern,
+    NameValues, ResolveError, ResolvedConnection, Resolver, SecretBackend, Severity, Source, Tone,
+    TrustStore, check_workspace, connection_clipboard_text, duplicate_connection, load,
+    paste_connection, remove_personal_type, set_personal_type,
 };
 
 struct Fixture {
@@ -402,6 +402,7 @@ fn personal_types_are_saved_keeping_the_rest_of_the_file() {
         tone: Some(Tone::Blue),
         description: Some("".into()),
         confirm_data_changes: true,
+        confirm_agent_writes: true,
         close_idle_after: Some(0),
         ..Default::default()
     };
@@ -428,6 +429,7 @@ fn personal_types_are_saved_keeping_the_rest_of_the_file() {
     assert_eq!(saved.description, None);
     assert_eq!(saved.close_idle_after, None);
     assert!(saved.confirm_data_changes);
+    assert!(saved.confirm_agent_writes);
 
     // Invalid ones never reach the file.
     for (id, kind) in [
@@ -810,4 +812,148 @@ fn idle_transaction_times_are_validated_and_reviewed() {
     )
     .unwrap();
     changed(fx.resolve(&trust, &ws("l")));
+}
+
+#[test]
+fn approving_agents_writes_only_adds_up_and_no_built_in_type_asks() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("agent-approval");
+    // The team asks for it on its own type; the user's file tries to switch it off there, and
+    // asks for it on Development for themselves (ADR-071, points 2 and 3).
+    fx.write(
+        "repo/.spelaion/connection-types.toml",
+        "schema_version = 1\n[types.ledger]\nconfirm_agent_writes = true\n",
+    );
+    fx.write(
+        "user/connection-types.toml",
+        "schema_version = 1\n[types.ledger]\nconfirm_agent_writes = false\n[types.dev]\nconfirm_agent_writes = true\n",
+    );
+    for env in ["prod", "ledger", "dev", "test"] {
+        fx.write(
+            &format!("repo/.spelaion/connections/{env}.toml"),
+            &sqlite(env),
+        );
+    }
+    let trust = fx.trusted();
+    let asks = |env: &str| {
+        fx.resolve(&trust, &ws(env))
+            .unwrap()
+            .safeguards()
+            .confirm_agent_writes
+    };
+    assert!(asks("ledger"));
+    assert!(asks("dev"));
+    assert!(!asks("prod"), "the built-in Production type does not ask");
+    assert!(!asks("test"));
+}
+
+#[test]
+fn a_team_agent_approval_is_shown_on_and_locked_in_the_personal_form() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("agent-approval-form");
+    fx.write(
+        "repo/.spelaion/connection-types.toml",
+        "schema_version = 1\n[types.ledger]\nname = \"Ledger\"\nconfirm_agent_writes = true\n",
+    );
+    // The user's own changes to the team's type, saved from Settings with the box unticked.
+    set_personal_type(
+        &fx.user(),
+        "ledger",
+        &ConnectionTypeConfig {
+            tone: Some(Tone::Amber),
+            confirm_agent_writes: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let trust = fx.trusted();
+    let config = load(Some(&fx.repo()), &fx.user());
+    let types = ConnectionTypes::load(&config, &trust);
+    let ledger = types.get("ledger").unwrap();
+    // What the form ticks and locks (`inherited`), what the type does, and what the user's
+    // layer says: the team's safeguard stays on whatever the personal file says (ADR-029).
+    assert!(ledger.inherited.confirm_agent_writes);
+    assert!(ledger.safeguards.confirm_agent_writes);
+    assert!(
+        !ledger
+            .personal
+            .as_ref()
+            .is_some_and(|p| p.confirm_agent_writes)
+    );
+    // No built-in type has it, so nothing is locked on Production (ADR-071, point 3).
+    let prod = types.get("prod").unwrap();
+    assert!(!prod.inherited.confirm_agent_writes);
+    assert!(!prod.safeguards.confirm_agent_writes);
+}
+
+#[test]
+fn switching_a_team_agent_approval_off_or_on_is_reviewed() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("agent-approval-review");
+    let with =
+        "schema_version = 1\n[types.ledger]\nname = \"Ledger\"\nconfirm_agent_writes = true\n";
+    let team = fx.write("repo/.spelaion/connection-types.toml", with);
+    fx.write("repo/.spelaion/connections/l.toml", &sqlite("ledger"));
+    let trust = fx.trusted();
+    assert!(fx.resolve(&trust, &ws("l")).is_ok());
+    for edited in [
+        with.replace("confirm_agent_writes = true", ""),
+        with.replace(
+            "confirm_agent_writes = true",
+            "confirm_agent_writes = false",
+        ),
+    ] {
+        std::fs::write(&team, &edited).unwrap();
+        let change = changed(fx.resolve(&trust, &ws("l")));
+        assert!(
+            change
+                .fields
+                .iter()
+                .any(|f| f.field == "types.ledger.confirm_agent_writes"),
+            "{change:?}"
+        );
+    }
+    // Off is what a snapshot trusted before this setting says: writing it out changes nothing.
+    let without = "schema_version = 1\n[types.ledger]\nname = \"Ledger\"\n";
+    std::fs::write(&team, without).unwrap();
+    let trust = fx.trusted();
+    std::fs::write(&team, format!("{without}confirm_agent_writes = false\n")).unwrap();
+    assert!(fx.resolve(&trust, &ws("l")).is_ok());
+}
+
+#[test]
+fn check_counts_approval_as_not_unattended_and_no_longer_warns_about_it() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("check-approval");
+    fx.write(
+        "repo/.spelaion/connection-types.toml",
+        "schema_version = 1\n[types.critical]\nconfirm_data_changes = true\nconfirm_agent_writes = true\n",
+    );
+    fx.write(
+        "repo/.spelaion/connections/asks.toml",
+        &format!(
+            "{}\n[mcp]\nexposed = true\nwrites = \"allow\"\n",
+            sqlite("critical")
+        ),
+    );
+    fx.write(
+        "repo/.spelaion/connections/confirm.toml",
+        &format!(
+            "{}\n[mcp]\nexposed = true\nwrites = \"confirm\"\n",
+            sqlite("dev")
+        ),
+    );
+    let findings = check_workspace(&fx.repo());
+    let said = |file: &str, words: &str| {
+        findings
+            .iter()
+            .any(|f| f.path.ends_with(file) && f.message.contains(words))
+    };
+    // Agents do not write there unattended.
+    assert!(!said("asks.toml", "lets AI agents write"), "{findings:?}");
+    // `writes = "confirm"` asks a person (SDB-481): nothing to warn about.
+    assert!(
+        !findings.iter().any(|f| f.path.ends_with("confirm.toml")),
+        "{findings:?}"
+    );
 }

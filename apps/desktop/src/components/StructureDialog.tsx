@@ -2,7 +2,7 @@
 // constraint SQLite drops by rebuilding the table. The core writes the script from the
 // catalog, the dialog shows it as it follows the form, and Apply runs exactly that script.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { listedConnection, type ConnectionKey } from "../connectionKey";
 import { useTranslation } from "react-i18next";
 import { call, commands } from "../api";
@@ -11,6 +11,7 @@ import { connectTabFromExplorer, explorerDatabase } from "../connect";
 import { errorText, loadedValue, scriptText } from "../dialogState";
 import { useApp } from "../store";
 import { confirmShown, usePreviewThenApply } from "../useDialogState";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 export function StructureDialog({
   session,
@@ -35,6 +36,8 @@ export function StructureDialog({
   onDone(): void;
 }) {
   const { t } = useTranslation("shell");
+  // The footer's submit button submits the form from outside it.
+  const formId = useId();
   const connection = useApp((s) => listedConnection(s.connections, identity));
   const [structure, setStructure] = useState<TableStructureItem | null>(null);
   const [edits, setEdits] = useState<ColumnEditItem[]>([]);
@@ -118,16 +121,30 @@ export function StructureDialog({
   const transactional = last?.transactional ?? structure?.transactional ?? true;
   const rebuilds = last?.rebuilds ?? structure?.rebuilds ?? false;
   return (
-    <div className="modal-backdrop">
+    <DialogFrame
+      title={title}
+      className="structure-dialog"
+      onClose={onClose}
+      closeDisabled={busy}
+      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!busy) onClose(); } }}
+      footer={
+        <DialogFooter
+          secondary={
+            <button className="ghost" type="button" onClick={openInEditor} disabled={!ready || busy}>{t("objectChange.openInEditor")}</button>
+          }
+        >
+          <button type="button" onClick={onClose} disabled={busy} autoFocus={!!drop}>{t("cancel")}</button>
+          <button type="submit" form={formId} className={drop ? "danger" : "primary"} disabled={!ready || readOnly || busy}>
+            {busy ? t("structure.applying") : drop ? t("objectChange.drop") : t("structure.apply")}
+          </button>
+        </DialogFooter>
+      }
+    >
       <form
-        className="modal structure-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
+        id={formId}
+        className="dialog-form"
         onSubmit={(e) => { e.preventDefault(); if (!readOnly && !busy) void apply(); }}
-        onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!busy) onClose(); } }}
       >
-        <h2>{title}</h2>
         <p className="muted small structure-hint">
           {drop ? t("structure.dropHint") : rebuilds ? t("structure.rebuildHint") : transactional ? t("structure.hint") : t("structure.notTransactional")}
         </p>
@@ -202,15 +219,7 @@ export function StructureDialog({
         {production && <p className="warn small">{t("objectChange.production")}</p>}
         {readOnly && <p className="warn small">{t("objectChange.readOnly")}</p>}
         {error && <p className="error small" role="alert">{error}</p>}
-        <div className="modal-actions">
-          <button type="button" onClick={openInEditor} disabled={!ready || busy}>{t("objectChange.openInEditor")}</button>
-          <span className="spacer" />
-          <button type="button" onClick={onClose} disabled={busy} autoFocus={!!drop}>{t("cancel")}</button>
-          <button type="submit" className={drop ? "danger" : "primary"} disabled={!ready || readOnly || busy}>
-            {busy ? t("structure.applying") : drop ? t("objectChange.drop") : t("structure.apply")}
-          </button>
-        </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }

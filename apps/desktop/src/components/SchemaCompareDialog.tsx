@@ -5,7 +5,7 @@
 // on the target's connection, never run from here (ADR-026, ADR-053).
 
 import { useConnectionName } from "../folders";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Channel } from "@tauri-apps/api/core";
@@ -27,6 +27,7 @@ import { explorerSessionOpen } from "../tabState";
 import { connectionOfTag, connectionTag, keyOf, listedConnection } from "../connectionKey";
 import type { CompareSource } from "../schemaCompare";
 import { useJobPhase } from "../useDialogState";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 type Report = SchemaComparisonItem_Serialize;
 type Done = { report: Report } | { cancelled: true };
@@ -40,6 +41,8 @@ export function SchemaCompareDialog() {
 
 function CompareDialog({ source, onClose }: { source: CompareSource; onClose(): void }) {
   const { t } = useTranslation("shell");
+  // The footer's submit button submits the form from outside it.
+  const formId = useId();
   const shownName = useConnectionName();
   const connections = useApp((s) => s.connections);
   const connected = useApp((s) => s.explorerConnected);
@@ -154,22 +157,57 @@ function CompareDialog({ source, onClose }: { source: CompareSource; onClose(): 
   const title = t("compare.title");
   const object = report?.objects[selected] ?? null;
   return (
-    <div className="modal-backdrop">
+    <DialogFrame
+      title={title}
+      className="schema-compare-dialog"
+      onClose={onClose}
+      closeDisabled={running}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !running) { e.stopPropagation(); onClose(); }
+      }}
+      footer={
+        <DialogFooter
+          secondary={
+            <>
+              {running && (
+                <button className="ghost" type="button" onClick={() => job.phase.kind === "running" && job.phase.id?.cancel()}>
+                  {t("compare.cancel")}
+                </button>
+              )}
+              {report && (
+                <button className="ghost" type="button" onClick={() => void compare()}>
+                  {t("compare.again")}
+                </button>
+              )}
+            </>
+          }
+        >
+          <button type="button" onClick={onClose} disabled={running}>
+            {t("cancel")}
+          </button>
+          {report && report.objects.length > 0 ? (
+            <button type="submit" form={formId} className="primary">
+              {t("compare.openScript")}
+            </button>
+          ) : (
+            !report && (
+              <button type="submit" form={formId} className="primary" disabled={running || !!unavailable || !targetSchema}>
+                {t("compare.run")}
+              </button>
+            )
+          )}
+        </DialogFooter>
+      }
+    >
       <form
-        className="modal schema-compare-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
+        id={formId}
+        className="dialog-form"
         onSubmit={(e) => {
           e.preventDefault();
           if (report) void openScript();
           else void compare();
         }}
-        onKeyDown={(e) => {
-          if (e.key === "Escape" && !running) { e.stopPropagation(); onClose(); }
-        }}
       >
-        <h2>{title}</h2>
         <p className="muted small">{t("compare.source", { connection: sourceConnection?.name ?? source.connection.id, schema: source.schema })}</p>
         <div className="form-pair">
           <label className="field grow">
@@ -255,36 +293,8 @@ function CompareDialog({ source, onClose }: { source: CompareSource; onClose(): 
         )}
         {!report && !running && targets.length < 2 && schemas?.length === 1 && <p className="muted small">{t("compare.noTarget")}</p>}
         {error && <p className="error small" role="alert">{error}</p>}
-
-        <div className="modal-actions">
-          {running && (
-            <button type="button" onClick={() => job.phase.kind === "running" && job.phase.id?.cancel()}>
-              {t("compare.cancel")}
-            </button>
-          )}
-          {report && (
-            <button type="button" onClick={() => void compare()}>
-              {t("compare.again")}
-            </button>
-          )}
-          <span className="spacer" />
-          <button type="button" onClick={onClose} disabled={running}>
-            {t("cancel")}
-          </button>
-          {report && report.objects.length > 0 ? (
-            <button type="submit" className="primary">
-              {t("compare.openScript")}
-            </button>
-          ) : (
-            !report && (
-              <button type="submit" className="primary" disabled={running || !!unavailable || !targetSchema}>
-                {t("compare.run")}
-              </button>
-            )
-          )}
-        </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }
 

@@ -1,15 +1,14 @@
 {
   "marks": {
-    "postgres": "postgresql-original.svg",
+    "postgres": "postgresql-plain.svg",
     "sqlite": "sqlite.svg",
     "mysql": "mysql-original.svg",
     "mariadb": "mariadb.svg",
     "tidb": "tidb.svg",
     "singlestore": "singlestore.svg",
     "greptimedb": "greptimedb.svg",
-    "sqlserver": "microsoftsqlserver.svg",
-    "oracle": "oracle.svg",
-    "firebird": "firebird-original.svg",
+    "sqlserver": "microsoftsqlserver-plain.svg",
+    "firebird": "firebird-plain.svg",
     "libsql": "turso.svg",
     "cockroachdb": "cockroachlabs.svg",
     "yugabytedb": "yugabytedb-plain.svg",
@@ -40,7 +39,49 @@
     "meilisearch": "meilisearch.svg",
     "couchdb": "apachecouchdb.svg"
   },
-  "colored": ["sqlserver", "oracle"],
+  "colored": {
+    "postgres": { "file": "postgresql-original.svg", "themes": ["light"], "edge": ["#000000", "#336791"] }
+  },
+  "tints": {
+    "postgres": { "brand": "#336791", "light": "#336791", "dark": "#668dad" },
+    "sqlserver": { "brand": "#ee352c", "light": "#e2322a", "dark": "#f04941" },
+    "firebird": { "brand": "#f4790e", "light": "#b75b0b", "dark": "#f4790e" },
+    "sqlite": { "brand": "#003b57", "light": "#003b57", "dark": "#66899a" },
+    "mysql": { "brand": "#00618a", "light": "#00618a", "dark": "#4d90ad" },
+    "mariadb": { "brand": "#003545", "light": "#003545", "dark": "#739099" },
+    "tidb": { "brand": "#dc150b", "light": "#dc150b", "dark": "#e55048" },
+    "singlestore": { "brand": "#aa00ff", "light": "#aa00ff", "dark": "#c44dff" },
+    "greptimedb": { "brand": "#8322ff", "light": "#8322ff", "dark": "#a864ff" },
+    "libsql": { "brand": "#4ff8d2", "light": "#2b8874", "dark": "#4ff8d2" },
+    "cockroachdb": { "brand": "#6933ff", "light": "#6933ff", "dark": "#9670ff" },
+    "yugabytedb": { "brand": "#ff5f3b", "light": "#cc4c2f", "dark": "#ff5f3b" },
+    "timescaledb": { "brand": "#fdb515", "light": "#986d0d", "dark": "#fdb515" },
+    "cratedb": { "brand": "#009dc7", "light": "#0085a9", "dark": "#009dc7" },
+    "duckdb": { "brand": "#fff000", "light": "#807800", "dark": "#fff000" },
+    "h2": { "brand": "#09476b", "light": "#09476b", "dark": "#6b91a6" },
+    "clickhouse": { "brand": "#ffcc01", "light": "#8c7001", "dark": "#ffcc01" },
+    "trino": { "brand": "#dd00a1", "light": "#dd00a1", "dark": "#e640b9" },
+    "presto": { "brand": "#5890ff", "light": "#4673cc", "dark": "#5890ff" },
+    "spanner": { "brand": "#4285f4", "light": "#3b78dc", "dark": "#4285f4" },
+    "flightsql": { "brand": "#000000", "light": "#000000", "dark": "#8c8c8c" },
+    "influxdb": { "brand": "#22adf6", "light": "#1a82b9", "dark": "#22adf6" },
+    "hive": { "brand": "#fdee21", "light": "#7f7711", "dark": "#fdee21" },
+    "spark": { "brand": "#e25a1c", "light": "#cb5119", "dark": "#e25a1c" },
+    "snowflake": { "brand": "#29b5e8", "light": "#1d7fa2", "dark": "#29b5e8" },
+    "bigquery": { "brand": "#669df6", "light": "#4d76b9", "dark": "#669df6" },
+    "mongodb": { "brand": "#47a248", "light": "#3c8a3d", "dark": "#47a248" },
+    "redis": { "brand": "#ff4438", "light": "#d93a30", "dark": "#ff4438" },
+    "cassandra": { "brand": "#1287b1", "light": "#1180a8", "dark": "#1e8db5" },
+    "scylladb": { "brand": "#6cd5e7", "light": "#41808b", "dark": "#6cd5e7" },
+    "neo4j": { "brand": "#4581c3", "light": "#427bb9", "dark": "#4e87c6" },
+    "couchbase": { "brand": "#ea2328", "light": "#ea2328", "dark": "#ed4448" },
+    "surrealdb": { "brand": "#ff00a0", "light": "#e60090", "dark": "#ff00a0" },
+    "elasticsearch": { "brand": "#005571", "light": "#005571", "dark": "#5991a3" },
+    "opensearch": { "brand": "#005eb8", "light": "#005eb8", "dark": "#4d8ecd" },
+    "solr": { "brand": "#d9411e", "light": "#d9411e", "dark": "#df5e40" },
+    "meilisearch": { "brand": "#ff5caa", "light": "#cc4a88", "dark": "#ff5caa" },
+    "couchdb": { "brand": "#e42528", "light": "#e42528", "dark": "#e95153" }
+  },
   "without": {
     "file-folder": { "shows": "folder", "why": "not a server: a folder of CSV, TSV and Parquet files read through DuckDB" },
     "oceanbase": { "shows": "base", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0: MySQL's, whose protocol it speaks" },
@@ -57,6 +98,7 @@
     "hsqldb": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" },
     "firestore": { "shows": "database", "why": "no Firestore mark in Simple Icons 16.36.0 or Devicon 2.18.0; Firebase's is another product's" },
     "orientdb": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" },
-    "harper": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" }
+    "harper": { "shows": "database", "why": "no mark in Simple Icons 16.36.0 or Devicon 2.18.0" },
+    "oracle": { "shows": "database", "why": "Devicon 2.18.0's mark is a wordmark about 2px tall at 18px, and Simple Icons 16.36.0 has none (ADR-105)" }
   }
 }

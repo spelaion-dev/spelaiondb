@@ -20,6 +20,7 @@ import { explorerSession } from "../explorerActions";
 import { startJob } from "../jobs";
 import { useApp, useDialogs } from "../store";
 import { confirmShown, useJobPhase } from "../useDialogState";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 /** The table the dialog copies. */
 export interface CopyRequest {
@@ -279,229 +280,242 @@ function CopyForm({ request }: { request: CopyRequest }) {
     }
   };
 
-  return (
-    <div className="modal-backdrop">
-      <div className="modal import-dialog" role="dialog" aria-modal="true" aria-label={title}>
-        <h2>{title}</h2>
-        <ol className="import-steps" aria-label={t("copy.steps")}>
-          {(["target", "review"] as const).map((s) => (
-            <li key={s} aria-current={step === s ? "step" : undefined}>
-              {t(`copy.step.${s}`)}
-            </li>
-          ))}
-        </ol>
+  // The footer of each step: its way back or out at the right before its action.
+  let footer: React.ReactNode;
+  switch (step) {
+    case "target":
+      footer = (
+        <DialogFooter>
+          <button onClick={close}>{t("import.close")}</button>
+          <button className="primary" disabled={!copyRequest()} onClick={() => void review()}>
+            {t("import.next")}
+          </button>
+        </DialogFooter>
+      );
+      break;
+    case "review":
+      footer =
+        phase.kind === "running" ? (
+          <DialogFooter>
+            <button disabled={copyId === null} onClick={() => copyId?.cancel()}>
+              {t("copy.cancel")}
+            </button>
+          </DialogFooter>
+        ) : phase.kind === "done" ? (
+          <DialogFooter>
+            <button onClick={close}>{t("import.close")}</button>
+            <button className="primary" onClick={() => openTable(phase)}>
+              {t("import.openTable")}
+            </button>
+          </DialogFooter>
+        ) : (
+          <DialogFooter>
+            <button
+              onClick={() => {
+                job.reset();
+                setStep("target");
+              }}
+            >
+              {t("import.back")}
+            </button>
+            <button className="primary" disabled={!plan || blocked.length > 0} onClick={() => void start(false)}>
+              {phase.kind === "failed" ? t("copy.again") : t("copy.start")}
+            </button>
+          </DialogFooter>
+        );
+      break;
+    default: {
+      const unexpected: never = step;
+      return unexpected;
+    }
+  }
 
-        {step === "target" && (
-          <>
-            <fieldset className="import-target">
-              <legend>{t("copy.target")}</legend>
-              <label className="field">
-                {t("copy.connection")}
-                <select value={targetTag} disabled={target.kind === "connecting"} onChange={(e) => void chooseTarget(e.target.value)}>
-                  <option value="">{t("copy.chooseConnection")}</option>
-                  {targetChoices.map((c) => (
-                    <option key={connectionTag(keyOf(c))} value={connectionTag(keyOf(c))}>
-                      {shownName(c)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {target.kind === "connecting" && <p className="muted" role="status">{t("copy.connecting")}</p>}
-              {target.kind === "failed" && (
-                <p className="error" role="alert">
-                  {target.message}
-                </p>
-              )}
-              {targetSession && (
-                <>
+  return (
+    <DialogFrame title={title} className="import-dialog" onClose={close} closeDisabled={running} footer={footer}>
+      <ol className="import-steps" aria-label={t("copy.steps")}>
+        {(["target", "review"] as const).map((s) => (
+          <li key={s} aria-current={step === s ? "step" : undefined}>
+            {t(`copy.step.${s}`)}
+          </li>
+        ))}
+      </ol>
+
+      {step === "target" && (
+        <>
+          <fieldset className="import-target">
+            <legend>{t("copy.target")}</legend>
+            <label className="field">
+              {t("copy.connection")}
+              <select value={targetTag} disabled={target.kind === "connecting"} onChange={(e) => void chooseTarget(e.target.value)}>
+                <option value="">{t("copy.chooseConnection")}</option>
+                {targetChoices.map((c) => (
+                  <option key={connectionTag(keyOf(c))} value={connectionTag(keyOf(c))}>
+                    {shownName(c)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {target.kind === "connecting" && <p className="muted" role="status">{t("copy.connecting")}</p>}
+            {target.kind === "failed" && (
+              <p className="error" role="alert">
+                {target.message}
+              </p>
+            )}
+            {targetSession && (
+              <>
+                <label className="field">
+                  {t("copy.schema")}
+                  <select value={schema} onChange={(e) => setSchema(e.target.value)}>
+                    {schemas.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  {t("copy.what")}
+                  <select value={how} onChange={(e) => setHow(e.target.value as CopyHowItem)}>
+                    <option value="structureAndData">{t("copy.how.structureAndData")}</option>
+                    <option value="structureOnly">{t("copy.how.structureOnly")}</option>
+                    <option value="dataOnly">{t("copy.how.dataOnly")}</option>
+                  </select>
+                </label>
+                {how === "dataOnly" ? (
                   <label className="field">
-                    {t("copy.schema")}
-                    <select value={schema} onChange={(e) => setSchema(e.target.value)}>
-                      {schemas.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
+                    {t("copy.existingTable")}
+                    <select value={existing} onChange={(e) => setExisting(e.target.value)}>
+                      <option value="">{t("copy.chooseTable")}</option>
+                      {tables.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
                         </option>
                       ))}
                     </select>
                   </label>
-                  <label className="field">
-                    {t("copy.what")}
-                    <select value={how} onChange={(e) => setHow(e.target.value as CopyHowItem)}>
-                      <option value="structureAndData">{t("copy.how.structureAndData")}</option>
-                      <option value="structureOnly">{t("copy.how.structureOnly")}</option>
-                      <option value="dataOnly">{t("copy.how.dataOnly")}</option>
-                    </select>
-                  </label>
-                  {how === "dataOnly" ? (
+                ) : (
+                  <>
                     <label className="field">
-                      {t("copy.existingTable")}
-                      <select value={existing} onChange={(e) => setExisting(e.target.value)}>
-                        <option value="">{t("copy.chooseTable")}</option>
-                        {tables.map((name) => (
-                          <option key={name} value={name}>
-                            {name}
-                          </option>
-                        ))}
+                      {t("copy.tableName")}
+                      <input type="text" value={tableName} onChange={(e) => setTableName(e.target.value)} />
+                    </label>
+                    <label className="field">
+                      {t("copy.ifExists")}
+                      <select value={ifExists} onChange={(e) => setIfExists(e.target.value as IfExistsItem)}>
+                        <option value="fail">{t("import.ifExistsFail")}</option>
+                        <option value="replace">{t("import.ifExistsReplace")}</option>
+                        <option value="append">{t("import.ifExistsAppend")}</option>
                       </select>
                     </label>
-                  ) : (
-                    <>
-                      <label className="field">
-                        {t("copy.tableName")}
-                        <input type="text" value={tableName} onChange={(e) => setTableName(e.target.value)} />
-                      </label>
-                      <label className="field">
-                        {t("copy.ifExists")}
-                        <select value={ifExists} onChange={(e) => setIfExists(e.target.value as IfExistsItem)}>
-                          <option value="fail">{t("import.ifExistsFail")}</option>
-                          <option value="replace">{t("import.ifExistsReplace")}</option>
-                          <option value="append">{t("import.ifExistsAppend")}</option>
-                        </select>
-                      </label>
-                    </>
-                  )}
-                  {how !== "structureOnly" && (
-                    <label className="field">
-                      {t("import.commitEvery")}
-                      <input type="text" inputMode="numeric" value={commitEvery} onChange={(e) => setCommitEvery(e.target.value.replace(/[^0-9]/g, ""))} />
-                    </label>
-                  )}
-                </>
-              )}
-            </fieldset>
-            <div className="modal-actions">
-              <button onClick={close}>{t("import.close")}</button>
-              <button className="primary" disabled={!copyRequest()} onClick={() => void review()}>
-                {t("import.next")}
-              </button>
-            </div>
-          </>
-        )}
-
-        {step === "review" && (
-          <>
-            {planned.kind === "loading" && <p className="muted" role="status">{t("copy.planning")}</p>}
-            {planned.kind === "failed" && (
-              <p className="error" role="alert">
-                {t("copy.couldNotPlan", { reason: planned.message })}
-              </p>
-            )}
-            {plan && (
-              <>
-                <div className="import-mapping" role="region" aria-label={t("copy.columns")}>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>{t("copy.copyColumn")}</th>
-                        <th>{t("import.sourceColumn")}</th>
-                        <th>{t("copy.sourceType")}</th>
-                        <th>{t("copy.targetType")}</th>
-                        <th>{t("copy.losses")}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {plan.columns.map((c) => (
-                        <tr key={c.name}>
-                          <td>
-                            <input
-                              type="checkbox"
-                              aria-label={t("copy.include", { name: c.name })}
-                              checked={!c.skipped}
-                              disabled={running}
-                              onChange={(e) => setSkip((now) => (e.target.checked ? now.filter((n) => n !== c.name) : [...now, c.name]))}
-                            />
-                          </td>
-                          <td className="import-column-name">{c.name}</td>
-                          <td className="muted code">{c.sourceType}</td>
-                          <td>
-                            {how === "dataOnly" ? (
-                              <span className="muted">{t("copy.existingColumn")}</span>
-                            ) : (
-                              <input
-                                type="text"
-                                className="code"
-                                aria-label={t("import.typeFor", { name: c.name })}
-                                defaultValue={types[c.name] ?? c.targetType}
-                                disabled={c.skipped || running}
-                                onBlur={(e) => {
-                                  const value = e.target.value.trim();
-                                  if (value && value !== c.targetType) setTypes((now) => ({ ...now, [c.name]: value }));
-                                }}
-                              />
-                            )}
-                          </td>
-                          <td>
-                            {c.blocked && !c.skipped ? (
-                              <span className="error">{t(`copy.blocked.${c.blocked}`)}</span>
-                            ) : (
-                              <span className="muted">{c.losses.map(lossText).join(" ")}</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <p className="muted small">
-                  {t("copy.notCopied", {
-                    indexes: plan.notCopied.indexes,
-                    foreignKeys: plan.notCopied.foreignKeys,
-                    constraints: plan.notCopied.constraints,
-                    defaults: plan.notCopied.defaults,
-                  })}
-                  {plan.notCopied.primaryKey ? ` ${t("copy.primaryKeyNotCopied")}` : ""}
-                </p>
-                <pre className="import-sql">{[...plan.target.statements, plan.target.insert].join(";\n\n")}</pre>
-                {plan.target.finish.length > 0 && <pre className="import-sql">{plan.target.finish.join(";\n\n")}</pre>}
-                <p className="muted small">{t("import.bound")}</p>
+                  </>
+                )}
+                {how !== "structureOnly" && (
+                  <label className="field">
+                    {t("import.commitEvery")}
+                    <input type="text" inputMode="numeric" value={commitEvery} onChange={(e) => setCommitEvery(e.target.value.replace(/[^0-9]/g, ""))} />
+                  </label>
+                )}
               </>
             )}
-            {phase.kind === "running" && (
-              <p role="status" className="import-progress">
-                {t("import.progress", { count: phase.progress.read, formattedCount: numbers.format(phase.progress.read), committed: numbers.format(phase.progress.committed) })}
+          </fieldset>
+        </>
+      )}
+
+      {step === "review" && (
+        <>
+          {planned.kind === "loading" && <p className="muted" role="status">{t("copy.planning")}</p>}
+          {planned.kind === "failed" && (
+            <p className="error" role="alert">
+              {t("copy.couldNotPlan", { reason: planned.message })}
+            </p>
+          )}
+          {plan && (
+            <>
+              <div className="import-mapping" role="region" aria-label={t("copy.columns")}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{t("copy.copyColumn")}</th>
+                      <th>{t("import.sourceColumn")}</th>
+                      <th>{t("copy.sourceType")}</th>
+                      <th>{t("copy.targetType")}</th>
+                      <th>{t("copy.losses")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {plan.columns.map((c) => (
+                      <tr key={c.name}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            aria-label={t("copy.include", { name: c.name })}
+                            checked={!c.skipped}
+                            disabled={running}
+                            onChange={(e) => setSkip((now) => (e.target.checked ? now.filter((n) => n !== c.name) : [...now, c.name]))}
+                          />
+                        </td>
+                        <td className="import-column-name">{c.name}</td>
+                        <td className="muted code">{c.sourceType}</td>
+                        <td>
+                          {how === "dataOnly" ? (
+                            <span className="muted">{t("copy.existingColumn")}</span>
+                          ) : (
+                            <input
+                              type="text"
+                              className="code"
+                              aria-label={t("import.typeFor", { name: c.name })}
+                              defaultValue={types[c.name] ?? c.targetType}
+                              disabled={c.skipped || running}
+                              onBlur={(e) => {
+                                const value = e.target.value.trim();
+                                if (value && value !== c.targetType) setTypes((now) => ({ ...now, [c.name]: value }));
+                              }}
+                            />
+                          )}
+                        </td>
+                        <td>
+                          {c.blocked && !c.skipped ? (
+                            <span className="error">{t(`copy.blocked.${c.blocked}`)}</span>
+                          ) : (
+                            <span className="muted">{c.losses.map(lossText).join(" ")}</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="muted small">
+                {t("copy.notCopied", {
+                  indexes: plan.notCopied.indexes,
+                  foreignKeys: plan.notCopied.foreignKeys,
+                  constraints: plan.notCopied.constraints,
+                  defaults: plan.notCopied.defaults,
+                })}
+                {plan.notCopied.primaryKey ? ` ${t("copy.primaryKeyNotCopied")}` : ""}
               </p>
-            )}
-            {phase.kind === "done" && (
-              <p role="status" className="import-result">
-                {phase.text}
-              </p>
-            )}
-            {phase.kind === "failed" && (
-              <p role="alert" className="error import-result">
-                {phase.text}
-              </p>
-            )}
-            <div className="modal-actions">
-              {phase.kind === "running" ? (
-                <button disabled={copyId === null} onClick={() => copyId?.cancel()}>
-                  {t("copy.cancel")}
-                </button>
-              ) : phase.kind === "done" ? (
-                <>
-                  <button onClick={close}>{t("import.close")}</button>
-                  <button className="primary" onClick={() => openTable(phase)}>
-                    {t("import.openTable")}
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    onClick={() => {
-                      job.reset();
-                      setStep("target");
-                    }}
-                  >
-                    {t("import.back")}
-                  </button>
-                  <button className="primary" disabled={!plan || blocked.length > 0} onClick={() => void start(false)}>
-                    {phase.kind === "failed" ? t("copy.again") : t("copy.start")}
-                  </button>
-                </>
-              )}
-            </div>
-          </>
-        )}
-      </div>
-    </div>
+              <pre className="import-sql">{[...plan.target.statements, plan.target.insert].join(";\n\n")}</pre>
+              {plan.target.finish.length > 0 && <pre className="import-sql">{plan.target.finish.join(";\n\n")}</pre>}
+              <p className="muted small">{t("import.bound")}</p>
+            </>
+          )}
+          {phase.kind === "running" && (
+            <p role="status" className="import-progress">
+              {t("import.progress", { count: phase.progress.read, formattedCount: numbers.format(phase.progress.read), committed: numbers.format(phase.progress.committed) })}
+            </p>
+          )}
+          {phase.kind === "done" && (
+            <p role="status" className="import-result">
+              {phase.text}
+            </p>
+          )}
+          {phase.kind === "failed" && (
+            <p role="alert" className="error import-result">
+              {phase.text}
+            </p>
+          )}
+        </>
+      )}
+    </DialogFrame>
   );
 }

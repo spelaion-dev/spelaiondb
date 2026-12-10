@@ -16,6 +16,7 @@ import { disconnectAll, hasSessions } from "./connectionControl";
 import { openFileDialog, reloadTab, saveTab, saveTabAs } from "./sqlFiles";
 import { newNotebook } from "./notebook";
 import { openSavedPlan } from "./planFiles";
+import { PLAN_ASSISTANT_EVENT, showsPlan } from "./planAssistant";
 import { SAVE_DIAGRAM_EVENT, openDiagram } from "./diagramTabs";
 import { usePreferences } from "./preferences";
 import { copyDiagnostics, openIssuePage } from "./diagnostics";
@@ -348,6 +349,10 @@ const BINDINGS: Record<CommandId, CommandBinding> = {
   },
   "file.open": { run: () => openFileDialog() },
   "file.openPlan": { run: () => openSavedPlan() },
+  "plan.copyForAssistant": {
+    enabled: (c) => c.tab !== null && showsPlan(c.tab),
+    run: (c) => { if (c.tab && showsPlan(c.tab)) window.dispatchEvent(new CustomEvent(PLAN_ASSISTANT_EVENT, { detail: { tab: c.tab } })); },
+  },
   // A new notebook on the active tab's connection; it connects and runs only on a click (ADR-087).
   "file.newNotebook": {
     // The active tab's, whatever the command came from: the file menu runs its items without a

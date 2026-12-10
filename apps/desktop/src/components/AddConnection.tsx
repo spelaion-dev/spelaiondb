@@ -20,7 +20,7 @@ import {
 } from "../api";
 import { tagsInUse } from "../connectionInfo";
 import { tlsWarningText } from "../tlsWarning";
-import type { TlsWarningItem } from "../bindings";
+import type { AgentWritesItem, FunctionEntryProblemItem, TlsWarningItem } from "../bindings";
 import { Icon } from "./Icons";
 import { type ConnectionDialog, useApp, useDialogs } from "../store";
 import { DISCONNECTED, questionOpen } from "../tabState";
@@ -419,6 +419,23 @@ function otherDatabasesLabel(choice: OtherDatabasesChoice, database: string, sql
 const LOCALDB_PREFIX = "(localdb)\\";
 /** The instance every LocalDB installation has. */
 const LOCALDB_DEFAULT = "MSSQLLocalDB";
+/** What agents can do on the connection with the form's choice (ADR-019, ADR-071). */
+function agentWritesHint(choice: AgentWritesItem, engineWrites: boolean, t: (key: string) => string): string {
+  if (!engineWrites) return t("fields.mcpWritesUnavailable");
+  switch (choice) {
+    case "deny":
+      return t("fields.mcpHint");
+    case "confirm":
+      return t("fields.mcpConfirmHint");
+    case "allow":
+      return t("fields.mcpWriteHint");
+    default: {
+      const unknown: never = choice;
+      return unknown;
+    }
+  }
+}
+
 /** The instance's name in a LocalDB host, or the host as it is when it names none. */
 function localdbName(host: string): string {
   return host.slice(0, LOCALDB_PREFIX.length).toLowerCase() === LOCALDB_PREFIX ? host.slice(LOCALDB_PREFIX.length) : host;
@@ -445,10 +462,22 @@ const SETUP_EXAMPLES: Record<string, string> = {
   sqlite: "PRAGMA foreign_keys = ON;",
 };
 
-function Field({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
+/** `labelId` names the label's text, for a control that must take its name from it alone
+ *  (`aria-labelledby`): a label wrapping a text box otherwise adds the box's value to its name. */
+function Field({
+  label,
+  children,
+  className,
+  labelId,
+}: {
+  label: string;
+  children: React.ReactNode;
+  className?: string;
+  labelId?: string;
+}) {
   return (
     <label className={`field ${className ?? ""}`}>
-      <span>{label}</span>
+      <span id={labelId}>{label}</span>
       {children}
     </label>
   );
@@ -565,7 +594,7 @@ function ConnectionForm(props: {
   const [kubeProfile, setKubeProfile] = useState("");
   const initialProfileSeen = useRef(false);
   const [password, setPassword] = useState(prefill?.password ?? props.initialPassword ?? "");
-  /** The user typed a name: the pattern stops filling it (until the field is emptied). */
+  /** The user typed a name: the pattern stops filling it (for a new connection, until the field is emptied). */
   const [nameTyped, setNameTyped] = useState(Boolean(editing));
   const [engineError, setEngineError] = useState<string | null>(null);
   // The step-by-step test (ADR-032); `testError` is a failure before any step could run.
@@ -604,7 +633,7 @@ function ConnectionForm(props: {
     tlsKey: "",
     readOnly: fileFolder,
     mcpExposed: false,
-    mcpWrites: false,
+    mcpWrites: "deny",
     sqlite3: "",
     localPort: null,
     // New connections keep idle sessions alive (ADR-028); 0 or empty turns it off.
@@ -617,6 +646,7 @@ function ConnectionForm(props: {
     isolation: null,
     maskAlways: [],
     maskNever: [],
+    mcpFunctions: [],
   });
   const [tunnel, setTunnel] = useState(initial?.tunnel ?? "");
   // Types and what they do come from the core (ADR-029).
@@ -697,9 +727,11 @@ function ConnectionForm(props: {
   // hops; a profile with only a proxy or SSM is refused there).
   const cleartextSafeRoute = draft.tlsMode === "verify-ca" || draft.tlsMode === "verify-full" || (useTunnel && !useKubernetes);
   // Agents write only on an exposed connection that is not read-only (ADR-019), on an engine
-  // whose writes the core can run (SDB-325).
-  const agentsWrite = draft.mcpWrites && draft.mcpExposed && !draft.readOnly && engine.agentWrites;
+  // whose writes the core can run (SDB-325); unattended or after a person approves (ADR-071).
+  const agentWrites: AgentWritesItem = draft.mcpExposed && !draft.readOnly && engine.agentWrites ? draft.mcpWrites : "deny";
   const selectedType = pickedType(connectionTypes, draft.env, savedType);
+  // The type may ask for approval itself: the core then asks whatever the connection says.
+  const typeApproves = Boolean(selectedType?.safeguards.confirmAgentWrites);
   const firestoreEmulator = firestore && draft.host.trim() !== "";
   // What the core receives: the form's choices mapped to the configuration format.
   const passwordMode: PasswordMode =
@@ -720,7 +752,7 @@ function ConnectionForm(props: {
     // file says so too, so what is written is what happens.
     readOnly: draft.readOnly || fileFolder,
     mcpExposed: draft.mcpExposed && !fileFolder,
-    mcpWrites: agentsWrite && !fileFolder,
+    mcpWrites: fileFolder ? "deny" : agentWrites,
     passwordMode,
     tunnel: tunnelsAllowed && network && useKubernetes ? kubeProfile : tunnelsAllowed && useTunnel ? tunnel : "",
     sqlite3: remoteFile && useTunnel ? draft.sqlite3 : "",
@@ -745,9 +777,9 @@ function ConnectionForm(props: {
     // a connection whose engine was changed may still carry it).
     ...(engine.sql
       ? {}
-      : { readOnly: false, mcpExposed: false, mcpWrites: false, sessionSetup: "", ignoreSetupErrors: false, defaultSchema: "", isolation: null }),
+      : { readOnly: false, mcpExposed: false, mcpWrites: "deny" as AgentWritesItem, sessionSetup: "", ignoreSetupErrors: false, defaultSchema: "", isolation: null }),
     // Neither is offered where the core has no read barrier (Oracle, libSQL, Flight SQL).
-    ...(engine.readBarrier ? {} : { readOnly: false, mcpExposed: false, mcpWrites: false }),
+    ...(engine.readBarrier ? {} : { readOnly: false, mcpExposed: false, mcpWrites: "deny" as AgentWritesItem }),
     // SDB-396: each only on the engine that has it, as the core checks.
     pooler: pooler ? draft.pooler : null,
     cleartextPassword: cleartext && draft.cleartextPassword,
@@ -777,6 +809,21 @@ function ConnectionForm(props: {
     // Only what the rule reads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tlsKey]);
+  // The entries of `[mcp] functions` the core refuses, with its reason (ADR-072, point 3): asked
+  // while the field is typed in; saving checks the same again.
+  const [functionProblems, setFunctionProblems] = useState<FunctionEntryProblemItem[]>([]);
+  const functionsKey = JSON.stringify(draft.mcpFunctions);
+  useEffect(() => {
+    let current = true;
+    const timer = window.setTimeout(() => {
+      commands.connectionFunctionProblems(draft.mcpFunctions)
+        .then((problems) => { if (current) setFunctionProblems(problems); })
+        .catch(() => { if (current) setFunctionProblems([]); });
+    }, 250);
+    return () => { current = false; window.clearTimeout(timer); };
+    // Only the entries.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [functionsKey]);
   const tlsNote = (warning: TlsWarningItem | null, className = "") =>
     warning && (
       <p className={`tls-warning small${className}`} role="status">
@@ -788,7 +835,8 @@ function ConnectionForm(props: {
   // A new connection is named by the personal pattern (ADR-030) until the user types a name.
   const suggestKey = JSON.stringify([request.engine, request.host, request.port, request.database, request.user, request.env]);
   useEffect(() => {
-    if (nameTyped) return;
+    // An existing connection keeps its name: emptying the field while renaming must not refill it.
+    if (nameTyped || editing) return;
     let current = true;
     call(commands.suggestConnectionName(request))
       .then((name) => {
@@ -798,7 +846,7 @@ function ConnectionForm(props: {
     return () => {
       current = false;
     };
-  }, [suggestKey, nameTyped]);
+  }, [suggestKey, nameTyped, editing]);
 
   async function trustForKubernetes(): Promise<boolean> {
     if (useApp.getState().workspace?.trusted) return true;
@@ -1652,20 +1700,59 @@ function ConnectionForm(props: {
             <Field label={t("fields.mcpAccess")}>
               <select
                 aria-label={t("fields.mcpAccess")}
-                value={agentsWrite ? "write" : "read"}
+                value={agentWrites}
                 disabled={!draft.mcpExposed || draft.readOnly || fileFolder || !engine.agentWrites}
-                onChange={(e) => update({ mcpWrites: e.target.value === "write" })}
+                onChange={(e) => update({ mcpWrites: e.target.value as AgentWritesItem })}
               >
-                <option value="read">{t("fields.mcpRead")}</option>
-                <option value="write">{t("fields.mcpWrite")}</option>
+                <option value="deny">{t("fields.mcpRead")}</option>
+                <option value="confirm">{t("fields.mcpConfirm")}</option>
+                <option value="allow">{t("fields.mcpWrite")}</option>
               </select>
             </Field>
-            {agentsWrite && selectedType?.safeguards.confirmDataChanges && (
+            {/* ADR-071, point 3: unattended writes on a production-like type still only warn,
+                and the warning points at the choice that asks first. */}
+            {agentWrites === "allow" && !typeApproves && selectedType?.safeguards.confirmDataChanges && (
               <p className="banner" role="alert">{t("fields.mcpProdWarning")}</p>
             )}
-            <p className="muted small">
-              {agentsWrite ? t("fields.mcpWriteHint") : engine.agentWrites ? t("fields.mcpHint") : t("fields.mcpWritesUnavailable")}
-            </p>
+            <p className="muted small">{agentWritesHint(agentWrites, engine.agentWrites, t)}</p>
+            {agentWrites === "allow" && typeApproves && <p className="muted small">{t("fields.mcpTypeApproves")}</p>}
+            {/* ADR-072, point 3: one entry per line, as typed; the core checks each one and
+                saves them. Nothing is added here but what the person types. */}
+            <Field label={t("fields.mcpFunctions")} labelId="mcp-functions-label">
+              <textarea
+                aria-labelledby="mcp-functions-label"
+                className="masking-patterns"
+                name="mcpFunctions"
+                rows={3}
+                spellCheck={false}
+                value={draft.mcpFunctions.join("\n")}
+                placeholder={t("fields.mcpFunctionsPlaceholder")}
+                disabled={fileFolder}
+                aria-invalid={functionProblems.length > 0}
+                aria-describedby={
+                  functionProblems.length > 0 ? "mcp-functions-problems mcp-functions-hint" : "mcp-functions-hint"
+                }
+                onChange={(e) => update({ mcpFunctions: e.target.value.split("\n") })}
+              />
+            </Field>
+            {functionProblems.length > 0 && (
+              <ul
+                id="mcp-functions-problems"
+                className="error small function-problems"
+                role="alert"
+                aria-label={t("fields.mcpFunctionsProblems")}
+              >
+                {functionProblems.map((problem) => (
+                  <li key={problem.line}>
+                    <Icon name="warning" />
+                    <span>
+                      <code>{draft.mcpFunctions[problem.line]?.trim() ?? ""}</code> {problem.message}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="muted small" id="mcp-functions-hint">{t("fields.mcpFunctionsHint")}</p>
             {/* What the engine's read barrier lets through, where it lets something (SDB-319). */}
             {t(`fields.barrierNotes.${engine.engine ?? engine.id}`, { defaultValue: "" }) && (
               <p className="muted small">{t(`fields.barrierNotes.${engine.engine ?? engine.id}`)}</p>

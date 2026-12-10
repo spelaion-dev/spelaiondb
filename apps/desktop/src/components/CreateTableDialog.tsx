@@ -2,7 +2,7 @@
 // writes the script, the dialog shows it as it follows the form, and Create runs exactly that
 // script (or it opens in the editor).
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { listedConnection, type ConnectionKey } from "../connectionKey";
 import { useTranslation } from "react-i18next";
 import { call, commands } from "../api";
@@ -12,6 +12,7 @@ import { scriptText } from "../dialogState";
 import { useApp } from "../store";
 import { confirmShown, usePreviewThenApply } from "../useDialogState";
 import { Icon } from "./Icons";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 type Column = { id: number; name: string; dataType: string; nullable: boolean; default: string; comment: string; primary: boolean };
 type ForeignKey = { id: number; name: string; columns: string; referencedTable: string; referencedColumns: string };
@@ -41,6 +42,8 @@ export function CreateTableDialog({ session, identity, schema, onClose, onDone }
   onDone(table: string): void;
 }) {
   const { t } = useTranslation("shell");
+  // The footer's submit button submits the form from outside it.
+  const formId = useId();
   const connection = useApp((s) => listedConnection(s.connections, identity));
   const types = FIRST[connection?.engine ?? ""] ?? { key: "INTEGER", text: "VARCHAR(255)" };
   const [name, setName] = useState("");
@@ -101,11 +104,28 @@ export function CreateTableDialog({ session, identity, schema, onClose, onDone }
 
   const title = t("createTable.title", { schema });
   return (
-    <div className="modal-backdrop">
-      <form className="modal structure-dialog create-table-dialog" role="dialog" aria-modal="true" aria-label={title}
+    <DialogFrame
+      title={title}
+      className="structure-dialog create-table-dialog"
+      onClose={onClose}
+      closeDisabled={busy}
+      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!busy) onClose(); } }}
+      footer={
+        <DialogFooter
+          secondary={
+            <button className="ghost" type="button" onClick={openInEditor} disabled={!ready || busy}>{t("objectChange.openInEditor")}</button>
+          }
+        >
+          <button type="button" onClick={onClose} disabled={busy}>{t("cancel")}</button>
+          <button type="submit" form={formId} className="primary" disabled={!ready || readOnly || busy}>{busy ? t("structure.applying") : t("createTable.create")}</button>
+        </DialogFooter>
+      }
+    >
+      <form
+        id={formId}
+        className="dialog-form"
         onSubmit={(e) => { e.preventDefault(); if (!readOnly && !busy) void create(); }}
-        onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!busy) onClose(); } }}>
-        <h2>{title}</h2>
+      >
         <label className="field">
           <span>{t("createTable.name")}</span>
           <input type="text" className="mono" value={name} autoFocus spellCheck={false} onChange={(e) => setName(e.target.value)} />
@@ -183,13 +203,7 @@ export function CreateTableDialog({ session, identity, schema, onClose, onDone }
         {production && <p className="warn small">{t("objectChange.production")}</p>}
         {readOnly && <p className="warn small">{t("objectChange.readOnly")}</p>}
         {error && <p className="error small" role="alert">{error}</p>}
-        <div className="modal-actions">
-          <button type="button" onClick={openInEditor} disabled={!ready || busy}>{t("objectChange.openInEditor")}</button>
-          <span className="spacer" />
-          <button type="button" onClick={onClose} disabled={busy}>{t("cancel")}</button>
-          <button type="submit" className="primary" disabled={!ready || readOnly || busy}>{busy ? t("structure.applying") : t("createTable.create")}</button>
-        </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }

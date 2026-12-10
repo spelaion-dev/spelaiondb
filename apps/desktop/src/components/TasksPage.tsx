@@ -16,6 +16,8 @@ import { useApp } from "../store";
 import { connectionTag, listedConnection } from "../connectionKey";
 import { startJob, type Job } from "../jobs";
 import { ConfirmDelete } from "./ConfirmDelete";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
+import { PageBanner, PageHeader, PagePanel } from "./FullPage";
 import { formatBytes } from "./ServerObservation";
 
 /** Lines of a running task's log kept on screen (the store keeps the whole run's). */
@@ -138,16 +140,12 @@ export function TasksPage() {
   const running = run.kind === "running";
 
   return (
-    <section className="tasks-page" aria-labelledby="tasks-title">
-      <header className="tasks-header">
-        <h1 id="tasks-title">{t("tasks.title")}</h1>
-        <p>{t("tasks.intro")}</p>
-      </header>
+    <section className="full-page tasks-page" aria-labelledby="tasks-title">
+      <PageHeader titleId="tasks-title" title={t("tasks.title")} description={t("tasks.intro")} />
       {tasks.kind === "failed" && (
-        <div className="banner" role="alert">
+        <PageBanner tone="danger" role="alert" action={{ label: t("tasks.retry"), run: load }}>
           {t("tasks.loadFailed", { reason: tasks.message })}
-          <button onClick={load}>{t("tasks.retry")}</button>
-        </div>
+        </PageBanner>
       )}
       {tasks.kind === "loading" && <p className="empty">{t("tasks.loading")}</p>}
       {tasks.kind === "ready" && list.length === 0 && (
@@ -158,11 +156,11 @@ export function TasksPage() {
       )}
       {list.length > 0 && (
         <div className="tasks-body">
-          <nav className="tasks-list" aria-label={t("tasks.listLabel")}>
+          <PagePanel as="nav" title={t("tasks.listLabel")} titleId="tasks-list-title" className="tasks-list">
             {folders.map(([folder, items]) => (
               <div key={folder} className="tasks-folder">
-                {folder && <h2 className="tasks-folder-name">{folder}</h2>}
-                <ul>
+                {folder && <h3 className="tasks-folder-name">{folder}</h3>}
+                <ul className="page-list page-list-select">
                   {items.map((item) => (
                     <li key={item.id}>
                       <button
@@ -187,7 +185,7 @@ export function TasksPage() {
                 </ul>
               </div>
             ))}
-          </nav>
+          </PagePanel>
           {task && (
             <TaskDetail
               key={task.id}
@@ -321,105 +319,114 @@ function TaskDetail(props: {
 
   return (
     <div className="tasks-detail">
-      <h2>{task.name}</h2>
-      {task.unreadable ? (
-        <p className="error" role="alert">
-          {t("tasks.unreadable", { reason: task.unreadable })}
-        </p>
-      ) : (
-        <dl className="tasks-facts">
-          <dt>{t("tasks.kind")}</dt>
-          <dd>{task.kind ? t(`tasks.kinds.${task.kind}`) : ""}</dd>
-          <dt>{t("tasks.connection")}</dt>
-          <dd>{props.connection}</dd>
-          {task.path && (
-            <>
-              <dt>{t(task.kind && READS.includes(task.kind) ? "tasks.readsFrom" : "tasks.writesTo")}</dt>
-              <dd className="tasks-path">{task.path}</dd>
-            </>
-          )}
-          {task.sql && (
-            <>
-              <dt>{t("tasks.query")}</dt>
-              <dd>
-                <pre className="tasks-sql">{task.sql}</pre>
-              </dd>
-            </>
-          )}
-        </dl>
-      )}
-      <div className="tasks-actions">
-        {running ? (
-          <button onClick={props.onCancel}>{t("tasks.cancelRun")}</button>
-        ) : (
-          <button className="primary" disabled={!!task.unreadable} onClick={props.onRun}>
-            {t("tasks.run")}
-          </button>
-        )}
-        <button disabled={running || !!task.unreadable} onClick={props.onEdit}>
-          {t("tasks.edit")}
-        </button>
-        <button disabled={running || !!task.unreadable} onClick={props.onDuplicate}>
-          {t("tasks.duplicate")}
-        </button>
-        <button disabled={running} onClick={props.onDelete}>
-          {t("tasks.delete")}
-        </button>
-      </div>
-      <p className="muted small">{t("tasks.cliHint", { name: task.name })}</p>
-      {run.kind === "running" && (
-        <div className="tasks-live">
-          <p role="status">{run.status}</p>
-          {run.lines.length > 0 && <pre className="tasks-log">{run.lines.join("\n")}</pre>}
-        </div>
-      )}
-      {run.kind === "ended" && (
-        <p role="status" className={run.state === "succeeded" ? "tasks-result" : "error"}>
-          {run.text}
-        </p>
-      )}
-      {run.kind === "failed" && (
-        <p role="alert" className="error">
-          {run.text}
-        </p>
-      )}
-      <h3 className="tasks-history-title">{t("tasks.history")}</h3>
-      {props.runs.kind === "loading" && <p className="muted">{t("tasks.historyLoading")}</p>}
-      {props.runs.kind === "failed" && (
-        <p className="error" role="alert">
-          {props.runs.message}
-        </p>
-      )}
-      {props.runs.kind === "ready" && props.runs.value.length === 0 && <p className="muted">{t("tasks.historyEmpty")}</p>}
-      {props.runs.kind === "ready" && props.runs.value.length > 0 && (
-        <ul className="tasks-runs">
-          {props.runs.value.map((item) => (
-            <li key={item.id} className="tasks-run" data-origin={item.origin} data-state={item.state}>
-              <div className="tasks-run-head">
-                <span className="tasks-run-time">{dates.format(new Date(item.startedMs ?? 0))}</span>
-                <span>{t(`tasks.origins.${item.origin}`)}</span>
-                <span className={`tasks-run-state state-${item.state}`}>{t(`tasks.states.${item.state}`)}</span>
-                <button className="ghost" aria-expanded={shownLog?.run === item.id} onClick={() => toggleLog(item.id ?? 0)}>
-                  {shownLog?.run === item.id ? t("tasks.hideLog") : t("tasks.showLog")}
-                </button>
-              </div>
-              {item.summary && <p className="tasks-run-summary">{item.summary}</p>}
-              {shownLog?.run === item.id && (
+      <PagePanel
+        title={task.name}
+        titleId="tasks-detail-title"
+        action={
+          running ? (
+            <button onClick={props.onCancel}>{t("tasks.cancelRun")}</button>
+          ) : (
+            <button className="primary" disabled={!!task.unreadable} onClick={props.onRun}>
+              {t("tasks.run")}
+            </button>
+          )
+        }
+      >
+        <div className="page-panel-body">
+          {task.unreadable ? (
+            <p className="error" role="alert">
+              {t("tasks.unreadable", { reason: task.unreadable })}
+            </p>
+          ) : (
+            <dl className="tasks-facts">
+              <dt>{t("tasks.kind")}</dt>
+              <dd>{task.kind ? t(`tasks.kinds.${task.kind}`) : ""}</dd>
+              <dt>{t("tasks.connection")}</dt>
+              <dd>{props.connection}</dd>
+              {task.path && (
                 <>
-                  {shownLog.log.kind === "loading" && <p className="muted">{t("tasks.logLoading")}</p>}
-                  {shownLog.log.kind === "failed" && <p className="error">{shownLog.log.message}</p>}
-                  {shownLog.log.kind === "ready" && (
-                    <pre className="tasks-log">
-                      {shownLog.log.value.log}
-                      {(shownLog.log.value.omitted ?? 0) > 0 ? `\n${t("tasks.logOmitted", { count: shownLog.log.value.omitted ?? 0 })}` : ""}
-                    </pre>
-                  )}
+                  <dt>{t(task.kind && READS.includes(task.kind) ? "tasks.readsFrom" : "tasks.writesTo")}</dt>
+                  <dd className="tasks-path">{task.path}</dd>
                 </>
               )}
-            </li>
-          ))}
-        </ul>
-      )}
+              {task.sql && (
+                <>
+                  <dt>{t("tasks.query")}</dt>
+                  <dd>
+                    <pre className="tasks-sql">{task.sql}</pre>
+                  </dd>
+                </>
+              )}
+            </dl>
+          )}
+          <div className="tasks-actions">
+            <button disabled={running || !!task.unreadable} onClick={props.onEdit}>
+              {t("tasks.edit")}
+            </button>
+            <button disabled={running || !!task.unreadable} onClick={props.onDuplicate}>
+              {t("tasks.duplicate")}
+            </button>
+            <button disabled={running} onClick={props.onDelete}>
+              {t("tasks.delete")}
+            </button>
+          </div>
+          <p className="muted small">{t("tasks.cliHint", { name: task.name })}</p>
+          {run.kind === "running" && (
+            <div className="tasks-live">
+              <p role="status">{run.status}</p>
+              {run.lines.length > 0 && <pre className="tasks-log">{run.lines.join("\n")}</pre>}
+            </div>
+          )}
+          {run.kind === "ended" && (
+            <p role="status" className={run.state === "succeeded" ? "tasks-result" : "error"}>
+              {run.text}
+            </p>
+          )}
+          {run.kind === "failed" && (
+            <p role="alert" className="error">
+              {run.text}
+            </p>
+          )}
+        </div>
+      </PagePanel>
+      <PagePanel title={t("tasks.history")} titleId="tasks-history-title">
+        {props.runs.kind === "loading" && <p className="muted page-panel-note">{t("tasks.historyLoading")}</p>}
+        {props.runs.kind === "failed" && (
+          <p className="error page-panel-note" role="alert">
+            {props.runs.message}
+          </p>
+        )}
+        {props.runs.kind === "ready" && props.runs.value.length === 0 && <p className="muted page-panel-note">{t("tasks.historyEmpty")}</p>}
+        {props.runs.kind === "ready" && props.runs.value.length > 0 && (
+          <ul className="page-list tasks-runs">
+            {props.runs.value.map((item) => (
+              <li key={item.id} className="tasks-run" data-origin={item.origin} data-state={item.state}>
+                <div className="tasks-run-head">
+                  <span className="tasks-run-time">{dates.format(new Date(item.startedMs ?? 0))}</span>
+                  <span>{t(`tasks.origins.${item.origin}`)}</span>
+                  <span className={`tasks-run-state state-${item.state}`}>{t(`tasks.states.${item.state}`)}</span>
+                  <button className="ghost" aria-expanded={shownLog?.run === item.id} onClick={() => toggleLog(item.id ?? 0)}>
+                    {shownLog?.run === item.id ? t("tasks.hideLog") : t("tasks.showLog")}
+                  </button>
+                </div>
+                {item.summary && <p className="tasks-run-summary">{item.summary}</p>}
+                {shownLog?.run === item.id && (
+                  <>
+                    {shownLog.log.kind === "loading" && <p className="muted">{t("tasks.logLoading")}</p>}
+                    {shownLog.log.kind === "failed" && <p className="error">{shownLog.log.message}</p>}
+                    {shownLog.log.kind === "ready" && (
+                      <pre className="tasks-log">
+                        {shownLog.log.value.log}
+                        {(shownLog.log.value.omitted ?? 0) > 0 ? `\n${t("tasks.logOmitted", { count: shownLog.log.value.omitted ?? 0 })}` : ""}
+                      </pre>
+                    )}
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </PagePanel>
     </div>
   );
 }
@@ -443,43 +450,46 @@ function ConfirmRun({ task, plan, onCancel, onRun }: { task: TaskItem; plan: Tas
     return () => window.removeEventListener("keydown", onKey);
   }, [destructive, onCancel]);
   return (
-    <div className="modal-backdrop">
-      <div className="modal tasks-confirm" role="dialog" aria-modal="true" aria-labelledby="tasks-confirm-title">
-        <h2 id="tasks-confirm-title">{t("tasks.confirmTitle", { name: task.name })}</h2>
-        <p>{t("tasks.confirmBody", { connection: plan.connection })}</p>
-        <ul className="tasks-plan">
-          {plan.steps.map((step, i) => (
-            <li key={i}>
-              <code>{step}</code>
-            </li>
-          ))}
-        </ul>
-        {plan.risks.length > 0 && (
-          <>
-            <p className="tasks-plan-label">{t("tasks.confirmRisks")}</p>
-            <ul className="tasks-plan warning">
-              {plan.risks.map((risk, i) => (
-                <li key={i}>{risk}</li>
-              ))}
-            </ul>
-          </>
-        )}
-        {plan.notes.map((note, i) => (
-          <p key={i} className="muted small">
-            {note}
-          </p>
-        ))}
-        <p className="muted small">{t("tasks.confirmNothingYet")}</p>
-        <div className="modal-actions">
+    <DialogFrame
+      title={t("tasks.confirmTitle", { name: task.name })}
+      className="tasks-confirm"
+      onClose={onCancel}
+      footer={
+        <DialogFooter>
           <button ref={cancel} onClick={onCancel}>
             {t("tasks.cancel")}
           </button>
           <button ref={runButton} className={destructive ? "danger" : ""} onClick={onRun}>
             {t("tasks.runAnyway")}
           </button>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      }
+    >
+      <p>{t("tasks.confirmBody", { connection: plan.connection })}</p>
+      <ul className="tasks-plan">
+        {plan.steps.map((step, i) => (
+          <li key={i}>
+            <code>{step}</code>
+          </li>
+        ))}
+      </ul>
+      {plan.risks.length > 0 && (
+        <>
+          <p className="tasks-plan-label">{t("tasks.confirmRisks")}</p>
+          <ul className="tasks-plan warning">
+            {plan.risks.map((risk, i) => (
+              <li key={i}>{risk}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      {plan.notes.map((note, i) => (
+        <p key={i} className="muted small">
+          {note}
+        </p>
+      ))}
+      <p className="muted small">{t("tasks.confirmNothingYet")}</p>
+    </DialogFrame>
   );
 }
 
@@ -535,60 +545,64 @@ function EditTask({ task, onClose }: { task: TaskItem; onClose(saved: boolean): 
   }
 
   return (
-    <div className="modal-backdrop">
-      <div className="modal tasks-edit" role="dialog" aria-modal="true" aria-labelledby="tasks-edit-title">
-        <h2 id="tasks-edit-title">{t("tasks.editTitle")}</h2>
-        <label className="field">
-          {t("tasks.name")}
-          <input ref={first} name="task-name" value={name} disabled={saving} onChange={(e) => setName(e.target.value)} />
-        </label>
-        <label className="field">
-          {t("tasks.folder")}
-          <input name="task-folder" value={folder} placeholder={t("tasks.folderPlaceholder")} disabled={saving} onChange={(e) => setFolder(e.target.value)} />
-        </label>
-        <label className="field">
-          {t("tasks.connection")}
-          <select value={connection} disabled={saving} onChange={(e) => setConnection(e.target.value)}>
-            {!listedOriginal && task.connection && <option value={original}>{task.connection.id}</option>}
-            {choices.map((c) => (
-              <option key={c.tag} value={c.tag}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {task.path && (
-          <div className="field">
-            <label htmlFor="task-path">{t(reads ? "tasks.readsFrom" : "tasks.writesTo")}</label>
-            <div className="tasks-path-field">
-              <input id="task-path" value={path} spellCheck={false} disabled={saving} onChange={(e) => setPath(e.target.value)} />
-              <button disabled={saving} onClick={() => void choosePath()}>
-                {t("tasks.choose")}
-              </button>
-            </div>
-          </div>
-        )}
-        {task.sql !== null && task.sql !== undefined && (
-          <label className="field">
-            {t("tasks.query")}
-            <textarea className="tasks-sql" value={sql} rows={6} spellCheck={false} disabled={saving} onChange={(e) => setSql(e.target.value)} />
-          </label>
-        )}
-        <p className="muted small">{t("tasks.editHint")}</p>
-        {phase.kind === "failed" && (
-          <p className="error" role="alert">
-            {t("tasks.couldNotSave", { reason: phase.message })}
-          </p>
-        )}
-        <div className="modal-actions">
+    <DialogFrame
+      title={t("tasks.editTitle")}
+      className="tasks-edit"
+      onClose={() => onClose(false)}
+      closeDisabled={saving}
+      footer={
+        <DialogFooter>
           <button disabled={saving} onClick={() => onClose(false)}>
             {t("tasks.cancel")}
           </button>
           <button className="primary" disabled={saving || !name.trim()} onClick={() => void save()}>
             {saving ? t("tasks.saving") : t("tasks.saveChanges")}
           </button>
+        </DialogFooter>
+      }
+    >
+      <label className="field">
+        {t("tasks.name")}
+        <input ref={first} name="task-name" value={name} disabled={saving} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <label className="field">
+        {t("tasks.folder")}
+        <input name="task-folder" value={folder} placeholder={t("tasks.folderPlaceholder")} disabled={saving} onChange={(e) => setFolder(e.target.value)} />
+      </label>
+      <label className="field">
+        {t("tasks.connection")}
+        <select value={connection} disabled={saving} onChange={(e) => setConnection(e.target.value)}>
+          {!listedOriginal && task.connection && <option value={original}>{task.connection.id}</option>}
+          {choices.map((c) => (
+            <option key={c.tag} value={c.tag}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {task.path && (
+        <div className="field">
+          <label htmlFor="task-path">{t(reads ? "tasks.readsFrom" : "tasks.writesTo")}</label>
+          <div className="tasks-path-field">
+            <input id="task-path" value={path} spellCheck={false} disabled={saving} onChange={(e) => setPath(e.target.value)} />
+            <button disabled={saving} onClick={() => void choosePath()}>
+              {t("tasks.choose")}
+            </button>
+          </div>
         </div>
-      </div>
-    </div>
+      )}
+      {task.sql !== null && task.sql !== undefined && (
+        <label className="field">
+          {t("tasks.query")}
+          <textarea className="tasks-sql" value={sql} rows={6} spellCheck={false} disabled={saving} onChange={(e) => setSql(e.target.value)} />
+        </label>
+      )}
+      <p className="muted small">{t("tasks.editHint")}</p>
+      {phase.kind === "failed" && (
+        <p className="error" role="alert">
+          {t("tasks.couldNotSave", { reason: phase.message })}
+        </p>
+      )}
+    </DialogFrame>
   );
 }

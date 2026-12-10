@@ -2,8 +2,14 @@
   "retryConnections": "Retry loading connections",
   "closeTab": "Close {{name}}",
   "newQueryShortcut": "New query ({{shortcut}})",
-  "welcomeEyebrow": "Database workspace",
   "welcome": "Pick a connection on the left or open a new query.",
+  "welcomeScreen": {
+    "paletteKeys": "{{shortcut}} all commands",
+    "openObjectKeys": "{{shortcut}} open an object by name",
+    "recentConnections": "Recent connections",
+    "openRecentConnection": "New query on {{name}}",
+    "usedAt": "Last used {{when}}"
+  },
   "newQuery": "New query",
   "resizeSidebar": "Resize the connections panel",
   "resizeSidebarHint": "Drag to resize the connections panel. Double-click to reset.",
@@ -101,7 +107,6 @@
       "data": "Table data"
     },
     "palette": "Show all commands",
-    "paletteHint": "{{shortcut}} lists every command.",
     "openObject": "Open object by name…",
     "nextTab": "Next tab",
     "previousTab": "Previous tab",

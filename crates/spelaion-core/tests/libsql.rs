@@ -14,8 +14,8 @@ use std::sync::Arc;
 use futures_util::StreamExt;
 use spelaion_config::{ConnectionId, Resolver, Source, SystemBackend, TrustStore, load};
 use spelaion_core::{
-    AgentView, CoreEvent, Engines, OpenConnection, OpenOptions, ResultStore, TunnelPool,
-    agent_view, open_connection,
+    AgentRules, AgentView, CoreEvent, Engines, OpenConnection, OpenOptions, ResultStore,
+    TunnelPool, agent_view, open_connection,
 };
 use spelaion_driver_api::{Secret, TransactionState, Value};
 use spelaion_ssh::KnownHosts;
@@ -214,7 +214,7 @@ fn libsql_has_no_read_only_mode_nor_agents_yet() {
     let config = ws.config();
     assert!(config.problems.is_empty(), "{:?}", config.problems);
     assert_eq!(
-        agent_view(&config.connections[0], true, false),
+        agent_view(&config.connections[0], true, AgentRules::NONE),
         AgentView::EngineWithoutBarrier
     );
 }

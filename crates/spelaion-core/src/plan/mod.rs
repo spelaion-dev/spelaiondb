@@ -1,6 +1,9 @@
 //! Execution plans: bounded source documents and engine-independent analysis.
 //! Raw database rows stay in the core. Adapters receive a summary or a bounded projection.
 
+mod assistant;
+#[cfg(test)]
+mod assistant_tests;
 mod clickhouse;
 #[cfg(test)]
 mod clickhouse_tests;
@@ -20,6 +23,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 
+pub use assistant::{AssistantText, MAX_ASSISTANT_TEXT};
 pub(crate) use mysql::Flavor;
 pub(crate) use run::PreparedPlan;
 pub use run::{
@@ -48,6 +52,9 @@ pub enum PlanError {
     Missing,
     #[error("{0}")]
     Execution(String),
+    /// The statement calls a function agents may not call on this connection (ADR-072).
+    #[error("{0}")]
+    FunctionNotListed(String),
     #[error("{0}")]
     Io(#[from] std::io::Error),
 }
@@ -284,6 +291,11 @@ pub struct PlanDocument {
     pub(crate) nodes: Vec<PlanNode>,
     pub(crate) summary: PlanSummary,
     pub(crate) raw_utf16: Option<bool>,
+    /// The statement the app explained, when it did: a saved plan has none.
+    pub(crate) statement: Option<assistant::PlanStatement>,
+    /// The engine wrote this plan's texts with literals it did not quote (DuckDB before 1.1):
+    /// the copy for an assistant without literals leaves them out.
+    pub(crate) unquoted_literals: bool,
 }
 
 /// Reads a PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, DuckDB or ClickHouse plan,
@@ -508,6 +520,8 @@ pub(super) fn document(
         },
         nodes,
         raw_utf16: None,
+        statement: None,
+        unquoted_literals: false,
     };
     doc.analyze();
     doc

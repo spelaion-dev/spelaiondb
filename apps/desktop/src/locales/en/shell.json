@@ -43,6 +43,7 @@
   "connections": "Connections",
   "processMonitor": {
     "title": "Processes",
+    "tools": "Process monitor tools",
     "choose": "Select a connection to see its server activity.",
     "noConnections": "Add a connection to monitor its processes.",
     "unsupported": "Process monitoring is available for MySQL, MariaDB, PostgreSQL and SQL Server.",
@@ -128,6 +129,17 @@
   "toggleSchema": "Expand or collapse schema {{name}}",
   "toggleObject": "Expand or collapse {{name}}",
   "viewRowsHint": "Double-click: view rows. Right-click: generate SQL",
+  "connectionState": {
+    "connected": "Connected",
+    "notConnected": "Not connected"
+  },
+  "explorerCount": {
+    "line": "{{connected}} · {{total}}",
+    "connected_one": "{{displayCount}} connected",
+    "connected_other": "{{displayCount}} connected",
+    "total_one": "{{displayCount}} connection",
+    "total_other": "{{displayCount}} connections"
+  },
   "toggleFolder": "Expand or collapse {{name}}",
   "collapseAllFolders": "Collapse all connection folders",
   "openObject": "{{name}}: open its definition",
@@ -200,6 +212,7 @@
   },
   "tableDetails": {
     "title": "{{section}} of {{table}}",
+    "tools": "{{section}} tools",
     "openHint": "Double-click or {{shortcut}} to open the overview",
     "name": "Name",
     "type": "Type",
@@ -278,6 +291,7 @@
   "password": "Password",
   "rememberPassword": "Remember in the system keychain",
   "cancel": "Cancel",
+  "dialogClose": "Close dialog",
   "deleting": "Deleting…",
   "connect": "Connect",
   "trustRepository": "Trust this repository?",
@@ -875,6 +889,7 @@
     "menuTables_one": "ER diagram of {{formattedCount}} table",
     "menuTables_other": "ER diagram of {{formattedCount}} tables",
     "toolbar": "Diagram",
+    "options": "Diagram options",
     "columns": "Columns shown",
     "show": {
       "all": "All columns",
@@ -1165,13 +1180,13 @@
   },
   "tasks": {
     "title": "Tasks",
-    "intro": "Exports, imports, backups and SQL file runs saved with their options. A task runs only when you click Run, or when your own scheduler runs spelaiondb task run NAME: nothing runs on its own.",
+    "intro": "Exports, imports, backups and SQL file runs saved with their options, which run only when you click Run or your own scheduler runs spelaiondb task run NAME.",
     "listLabel": "Saved tasks",
     "loading": "Loading tasks…",
     "loadFailed": "Could not read the tasks: {{reason}}",
     "retry": "Retry",
     "emptyTitle": "No saved tasks yet.",
-    "emptyHint": "Save one from an export, import, backup or SQL file dialog with Save as task….",
+    "emptyHint": "Use Save as task… in an export, import, backup or SQL file dialog to save one.",
     "unreadableShort": "cannot be read",
     "unreadable": "This task cannot be read, so it runs nothing: {{reason}}",
     "kind": "Kind",

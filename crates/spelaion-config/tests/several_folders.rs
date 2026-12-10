@@ -275,6 +275,9 @@ fn several_folders_every_folders_known_hosts_checks_a_personal_tunnel_and_a_fold
             .tunnel
             .unwrap()
             .known_hosts
+            .into_iter()
+            .map(|file| file.path().to_path_buf())
+            .collect::<Vec<_>>()
     };
 
     // One folder open: its file, as before.
@@ -318,7 +321,14 @@ fn several_folders_every_folders_known_hosts_checks_a_personal_tunnel_and_a_fold
         .unwrap()
         .tunnel
         .unwrap();
-    assert_eq!(tunnel.known_hosts, [a_hosts]);
+    assert_eq!(
+        tunnel
+            .known_hosts
+            .iter()
+            .map(|file| file.path().to_path_buf())
+            .collect::<Vec<_>>(),
+        [a_hosts]
+    );
 }
 
 #[test]
@@ -408,7 +418,14 @@ fn several_folders_the_same_folder_twice_is_one_folder() {
         .tunnel
         .unwrap();
     assert_eq!(tunnel.hops[0].host, "jump.a.internal");
-    assert_eq!(tunnel.known_hosts, [a_hosts]);
+    assert_eq!(
+        tunnel
+            .known_hosts
+            .iter()
+            .map(|file| file.path().to_path_buf())
+            .collect::<Vec<_>>(),
+        [a_hosts]
+    );
 }
 
 /// SDB-526: a session is made from an open one only while its definition stays the same

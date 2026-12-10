@@ -1,11 +1,20 @@
 {
   "title": "MCP server",
-  "intro": "MCP (Model Context Protocol) lets AI assistants such as Claude, Codex or Cursor use tools. SpelaionDB's server, spelaiondb mcp, gives them the connections you expose to agents: they can list and describe objects and run read-only queries, and write only on connections you allow. Every call is recorded on this computer.",
+  "intro": "Lets AI assistants such as Claude, Codex or Cursor use the connections you expose to agents through SpelaionDB's server, spelaiondb mcp, and records every call on this computer.",
   "sections": "MCP server sections",
   "tabs": {
     "configuration": "Configuration",
     "activity": "Activity",
     "security": "Security"
+  },
+  "state": {
+    "notSetUp": "Not set up",
+    "notSetUpHint": "No AI client on this computer has spelaiondb mcp in its configuration, and no call is recorded.",
+    "setUp_one": "Set up in {{count}} AI client",
+    "setUp_other": "Set up in {{count}} AI clients",
+    "setUpHint": "No call is recorded. The app does not run the server: each AI client starts its own when it needs it.",
+    "called": "Last call {{time}}",
+    "calledHint": "{{client}} last called spelaiondb mcp at {{time}}. The app does not run the server: each AI client starts its own when it needs it."
   },
   "config": {
     "clients": "AI clients",
@@ -50,6 +59,7 @@
     "doneBackup": "{{client}} is set up; the previous file was kept as {{backup}}. Restart it to load SpelaionDB's tools."
   },
   "activity": {
+    "title": "Recorded calls",
     "views": "Activity views",
     "events": "Events",
     "sessions": "Sessions",
@@ -58,6 +68,10 @@
     "allTools": "All tools",
     "status": "Status",
     "allStatuses": "All statuses",
+    "functionNotListed": "Refused: function not on the list",
+    "refusedFunctions": "Functions agents were refused, per connection",
+    "function": "Function",
+    "calls": "Calls",
     "statusName": {
       "ok": "OK",
       "error": "Error",
@@ -108,7 +122,24 @@
     "database": "Database",
     "noDatabaseHint": "The engine has no database to tell apart from the connection, or the call was recorded before 0.18",
     "openInEditor": "Open in editor",
-    "action": { "read": "Read", "write": "Write", "catalog": "Catalog", "unknown": "Other" }
+    "action": {
+      "read": "Read",
+      "write": "Write",
+      "catalog": "Catalog",
+      "unknown": "Other"
+    },
+    "approval": {
+      "approved": "Approved by you",
+      "denied": "Denied by you",
+      "noApp": "Not asked: SpelaionDB was not open",
+      "refused": "Not asked: the app could not ask",
+      "tooManyWaiting": "Not asked: too many writes waiting",
+      "lost": "Not answered: SpelaionDB closed",
+      "unreadableAnswer": "Not answered: the answer was not for this statement",
+      "noAnswer": "Not answered in time",
+      "withdrawn": "Withdrawn by the agent",
+      "unknown": "Approval: unknown outcome"
+    }
   },
   "security": {
     "output": {
@@ -136,28 +167,90 @@
       "noneInFolder": "No connections in this folder.",
       "readOnly": "Read only",
       "readWrite": "Read and write",
+      "writeAfterApproval": "Write after approval",
       "notExposed": "Nothing: not exposed to agents",
       "untrusted": "Nothing: the project is not trusted",
       "noAgents": "Nothing: agents are not offered on this engine yet",
       "restriction": "Local restriction",
       "restrict": "Make agents read-only on {{name}}",
+      "functions": "Functions it adds",
+      "noFunctions": "None",
+      "functionCount_one": "{{count}} function",
+      "functionCount_other": "{{count}} functions",
+      "showFunctions_one": "Show the {{count}} function {{name}} lets agents call",
+      "showFunctions_other": "Show the {{count}} functions {{name}} lets agents call",
       "because": {
         "connectionOverride": "Local MCP restriction.",
         "allAgents": "Read-only mode is on.",
         "connection": "The connection is read-only.",
         "writesDenied": "The connection does not let agents write.",
-        "confirmUnsupported": "The connection asks to confirm each write, which is not supported yet.",
         "engineWithoutWrites": "Writes from agents are not available for this engine yet."
       },
       "change": "To change what agents can do on one connection, edit it: “Expose to AI agents” and “Agents can”. This page can only make agents stricter."
+    },
+    "functions": {
+      "title": "Functions agents may call on {{name}}",
+      "intro": "Besides the database's own functions that only compute, as the connection's file names them.",
+      "list": "Functions",
+      "close": "Close",
+      "changePersonal": "To change them, edit the connection: “Functions agents may call”.",
+      "changeRepository": "This connection is the repository's: its functions change in the repository's file, which the team reviews. Nothing personal adds to them."
     },
     "safeguards": {
       "confirmExecution": "asks before running SQL",
       "confirmDataChanges": "asks before changing data",
       "manualCommit": "auto-commit off",
       "smartCommit": "smart commit",
+      "confirmAgentWrites": "approves agents' writes",
       "closeIdle": "closes after {{minutes}} min idle",
       "none": "no safeguards"
+    },
+    "approval": {
+      "title": "Approval of agents' writes",
+      "ask": "Ask me to approve every agent's write",
+      "askHint": "Turned on, a connection that lets agents write waits for you to approve each write in this app. A connection or its type can also ask on its own; this switch only adds to them. Reads are never asked about.",
+      "wait": "Wait for an answer",
+      "seconds": "seconds",
+      "waitHint": "How long an agent's write waits for your answer, from 10 to 600 seconds. Then it is withdrawn and nothing runs.",
+      "waitRange": "Type a whole number of seconds from 10 to 600.",
+      "notify": "Show a notification when a write waits",
+      "raise": "Bring the window to the front when a write waits",
+      "prefsHint": "These two only change how the app tells you: none of them changes what is approved."
     }
+  },
+  "approval": {
+    "title": "Approve this write by an agent?",
+    "description": "An AI client that calls itself {{client}} asks to run this statement. Nothing runs until you approve it.",
+    "connection": "Connection",
+    "folder": "Folder",
+    "noFolder": "None: personal connections only",
+    "statementKind": "Statement",
+    "unread": "The statement could not be read: check the text below",
+    "client": "AI client",
+    "clientSays": "(as the client calls itself)",
+    "timeLeft": "Time left",
+    "statement": "Statement to run",
+    "escapeHint": "A hidden character, shown as {{code}}",
+    "hidden_one": "The statement has {{count}} hidden character, shown as its code (U+…).",
+    "hidden_other": "The statement has {{count}} hidden characters, shown as their codes (U+…).",
+    "note": "Note for the agent if you deny it (optional)",
+    "later": "Closing this dialog puts the request aside: it keeps waiting in the MCP server page's Activity until its time runs out.",
+    "deny": "Deny",
+    "approve": "Approve",
+    "denyAndReadOnly": "Deny and make every agent read-only",
+    "couldNotAnswer": "Could not answer: {{error}}",
+    "stoppedTitle": "The agent stopped waiting",
+    "stoppedExpired": "Nobody answered in time, so the write on {{connection}} was withdrawn. Nothing ran.",
+    "stoppedWithdrawn": "The agent stopped waiting for the write on {{connection}}. Nothing ran.",
+    "halfDoneTitle": "Write denied",
+    "readOnlyFailed": "The write was denied, but every agent could not be made read-only: {{error}}",
+    "close": "Close",
+    "notificationTitle": "An agent asks to write",
+    "notificationBody": "{{client}} asks to change {{connection}}. Open SpelaionDB to approve or deny it.",
+    "pendingTitle_one": "{{count}} write waiting for your approval",
+    "pendingTitle_other": "{{count}} writes waiting for your approval",
+    "from": "from {{client}}",
+    "left": "{{time}} left",
+    "noLongerWaits": "The write on {{connection}} no longer waits for an answer: nothing ran."
   }
 }

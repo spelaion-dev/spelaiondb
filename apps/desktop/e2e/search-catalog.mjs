@@ -12,7 +12,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
-import { webviewPage } from "./cdpPage.mjs";
+import { ROWS, webviewPage } from "./cdpPage.mjs";
 import { requestClose } from "./processes.mjs";
 
 if (process.platform !== "win32") {
@@ -73,7 +73,7 @@ try {
   for (const [width, height] of [[1280, 800], [900, 600]]) {
     await page.setViewportSize({ width, height });
     for (const theme of ["light", "dark"]) {
-      await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+      await page.evaluate((value) => { document.documentElement.dataset.theme = value; window.dispatchEvent(new Event("spelaion-themechange")); }, theme);
       for (const name of ["Elasticsearch", "OpenSearch", "Solr", "Meilisearch"]) {
         const card = category.locator(".engine-card", { hasText: name });
         assert.ok(!(await card.isDisabled()), `${name} has a verified official plugin pin`);
@@ -104,7 +104,7 @@ try {
       await panel.locator(".cm-content").click();
       await page.keyboard.insertText(request);
       await page.keyboard.press("Control+Shift+Enter");
-      await panel.locator(".statusline", {hasText:/[1-9]\d* rows?/}).waitFor();
+      await panel.locator(ROWS, {hasText:/[1-9]\d* rows?/}).waitFor();
       await panel.locator(".cm-content .sql-keyword").first().waitFor();
       if (engine === "elasticsearch") {
         await page.keyboard.press("Shift+Alt+F");

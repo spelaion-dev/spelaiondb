@@ -9,11 +9,11 @@ policy](https://www.apache.org/foundation/marks).
 
 | File | Engine | Source | Licence |
 |---|---|---|---|
-| `postgresql-original.svg` | PostgreSQL | devicon@2.18.0 `icons/postgresql/postgresql-original.svg` | MIT (Devicon, notice below) |
+| `postgresql-original.svg` | PostgreSQL (light theme) | devicon@2.18.0 `icons/postgresql/postgresql-original.svg` | MIT (Devicon, notice below) |
+| `postgresql-plain.svg` | PostgreSQL | devicon@2.18.0 `icons/postgresql/postgresql-plain.svg` | MIT (Devicon) |
 | `mysql-original.svg` | MySQL | devicon@2.18.0 `icons/mysql/mysql-original.svg` | MIT (Devicon) |
-| `microsoftsqlserver.svg` | SQL Server | devicon@2.18.0 `icons/microsoftsqlserver/microsoftsqlserver-original.svg` | MIT (Devicon) |
-| `oracle.svg` | Oracle | devicon@2.18.0 `icons/oracle/oracle-original.svg` | MIT (Devicon) |
-| `firebird-original.svg` | Firebird | devicon@2.18.0 `icons/firebird/firebird-original.svg` | MIT (Devicon) |
+| `microsoftsqlserver-plain.svg` | SQL Server | devicon@2.18.0 `icons/microsoftsqlserver/microsoftsqlserver-plain.svg` | MIT (Devicon) |
+| `firebird-plain.svg` | Firebird | devicon@2.18.0 `icons/firebird/firebird-plain.svg` | MIT (Devicon) |
 | `yugabytedb-plain.svg` | YugabyteDB | devicon@2.18.0 `icons/yugabytedb/yugabytedb-plain.svg` | MIT (Devicon) |
 | `sqlite.svg` | SQLite | simple-icons@16.36.0 `icons/sqlite.svg` | CC0-1.0 |
 | `mariadb.svg` | MariaDB | simple-icons@16.36.0 `icons/mariadb.svg` | CC0-1.0 |
@@ -49,18 +49,43 @@ policy](https://www.apache.org/foundation/marks).
 | `meilisearch.svg` | Meilisearch | simple-icons@16.36.0 `icons/meilisearch.svg` | CC0-1.0 |
 | `apachecouchdb.svg` | CouchDB | simple-icons@16.36.0 `icons/apachecouchdb.svg` | Apache-2.0 (as Simple Icons lists it) |
 
-The marks of the files above that are one colour are drawn in the interface's text colour in
-the dark theme (`.engine-icon` in `styles.css`); the Devicon originals of SQL Server and
-Oracle keep their colours.
+## How marks are drawn
+
+The files are never edited; `marks.json` says how each is drawn (ADR-099, ADR-103):
+
+- `colored`: a multicolored file beside an engine's one-color one (today only PostgreSQL's), drawn
+  as it is in the `themes` where every color of its `edge` reaches 3:1 on the surfaces below; in
+  the other theme the one-color mark shows. A new one writes its edge colors down; a source with
+  no one-color version and an edge that fails is not added.
+- `tints`: every engine's mark in `marks` is one color (the Simple Icons files have no fill;
+  Devicon's `plain` files and its MySQL one are one color too). Its shape is used as a CSS mask (`.engine-mark` in
+  `styles.css`) and painted in its entry's `light` or `dark` color. `brand` is the color its
+  source gives it: Simple Icons' `hex`, Devicon's `color`, or the fill the file names.
+- The rule for `light` and `dark`: the brand color, or the first step of 5% toward black (light
+  theme) or white (dark theme) that reaches 3:1 against every surface a mark is drawn on:
+  `--sidebar`, `--panel`, `--bg`, `--accent-soft` over `--sidebar` and over `--panel` (a
+  selected or hovered row or card) and `--hover` over `--sidebar`.
+  `scripts/contrast.test.mjs` checks each value against the theme tokens and that it is what the
+  rule gives, and `scripts/engine-marks.test.mjs` that every mark has its tint and names no color
+  but its brand.
+
+A new one-color mark gets its brand color and the two values the rule gives (the test's failure
+message says them); a change of a surface token that breaks a mark fails the test the same way.
+
+An engine whose only mark cannot be read at the explorer's 18px goes to `without`, as an engine
+with no mark does (ADR-105).
 
 ## Engines without a mark
 
 Simple Icons 16.36.0 and Devicon 2.18.0 have none for Databend, Dremio, GizmoSQL, Apache
 Kyuubi, Apache Impala, TDengine, OrientDB and Harper: they show the interface's own database icon (Lucide's
-shape, `components/Icons.tsx`), never a made-up logo. OceanBase and Valkey have none either and
+shape, `components/Icons.tsx`), never a made-up logo. Oracle shows it too (ADR-105): Devicon's
+only Oracle mark is the wordmark, about 2px tall at the explorer's 18px, too small to read, and
+Simple Icons has none; its file left this folder. OceanBase and Valkey have none either and
 show the mark of the engine whose protocol they speak (MySQL, Redis). The CSV / Parquet folder
-is not a server and shows a folder. When one of these marks reaches either project, add the
-file here and move the engine to `marks` in `marks.json`.
+is not a server and shows a folder. When one of these marks reaches either project (for Oracle,
+a mark that can be read at 18px), add the file here and move the engine to `marks` in
+`marks.json`. MySQL's dolphin is thin at 18px but recognisable, and stays (ADR-105).
 
 ## Devicon licence
 

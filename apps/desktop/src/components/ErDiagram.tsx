@@ -36,8 +36,11 @@ import { useApp, useDialogs, type Tab } from "../store";
 import { tabConnection, tabConnectionOf, tabOnConnection } from "../connectionKey";
 import { CONNECTING, DISCONNECTED, connectedWith, lostSession, statusName } from "../tabState";
 import { ConfirmDelete } from "./ConfirmDelete";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { Icon } from "./Icons";
+import { ObjectSource } from "./ObjectBar";
 import { ObjectMenu } from "./ObjectMenu";
+import { Segmented } from "./Segmented";
 
 /** Ids the core keeps each tab's model under. */
 let nextDiagram = 1;
@@ -411,71 +414,68 @@ function DiagramEditorDialog({ editor, onCancel, onDone }: { editor: Editor; onC
   };
   const title = editor.kind === "note" ? t("diagram.noteTitle") : t("diagram.groupTitle");
   return (
-    <div className="modal-backdrop">
-      <div
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            e.stopPropagation();
-            onCancel();
-          }
-        }}
-      >
-        <h2>{title}</h2>
-        <label className="field">
-          <span>{editor.kind === "note" ? t("diagram.noteText") : t("diagram.groupName")}</span>
-          {editor.kind === "note" ? (
-            <textarea
-              ref={field}
-              className="er-note-text"
-              value={value}
-              maxLength={MAX_NOTE_CHARS}
-              onChange={(e) => setValue(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) done();
-              }}
-            />
-          ) : (
-            <input
-              ref={field}
-              value={value}
-              maxLength={MAX_NAME_CHARS}
-              onChange={(e) => setValue(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") done();
-              }}
-            />
-          )}
-        </label>
-        <div className="field">
-          <span id="er-color-label">{t("diagram.color")}</span>
-          <div className="er-swatches" role="radiogroup" aria-labelledby="er-color-label">
-            {COLORS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                role="radio"
-                aria-checked={color === c}
-                className={`er-swatch er-color-${c}`}
-                onClick={() => setColor(c)}
-              >
-                {t(`diagram.colors.${c}`)}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="modal-actions">
+    <DialogFrame
+      title={title}
+      onClose={onCancel}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          onCancel();
+        }
+      }}
+      footer={
+        <DialogFooter>
           <button type="button" onClick={onCancel}>{t("diagram.cancel")}</button>
           <button type="button" className="primary" disabled={!value.trim()} onClick={done}>
             {editor.kind === "note" ? t("diagram.noteConfirm") : t("diagram.groupConfirm")}
           </button>
+        </DialogFooter>
+      }
+    >
+      <label className="field">
+        <span>{editor.kind === "note" ? t("diagram.noteText") : t("diagram.groupName")}</span>
+        {editor.kind === "note" ? (
+          <textarea
+            ref={field}
+            className="er-note-text"
+            value={value}
+            maxLength={MAX_NOTE_CHARS}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) done();
+            }}
+          />
+        ) : (
+          <input
+            ref={field}
+            value={value}
+            maxLength={MAX_NAME_CHARS}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") done();
+            }}
+          />
+        )}
+      </label>
+      <div className="field">
+        <span id="er-color-label">{t("diagram.color")}</span>
+        <div className="er-swatches" role="radiogroup" aria-labelledby="er-color-label">
+          {COLORS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              role="radio"
+              aria-checked={color === c}
+              className={`er-swatch er-color-${c}`}
+              onClick={() => setColor(c)}
+            >
+              {t(`diagram.colors.${c}`)}
+            </button>
+          ))}
         </div>
       </div>
-    </div>
+    </DialogFrame>
   );
 }
 
@@ -1059,236 +1059,243 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
   }
 
   return (
-    <div className="er-view">
-      <div className="er-toolbar" role="toolbar" aria-label={t("diagram.toolbar")}>
-        <div className="segmented" role="radiogroup" aria-label={t("diagram.columns")}>
-          {(["all", "keys", "none"] as const).map((columns) => (
-            <button
-              key={columns}
-              type="button"
-              role="radio"
-              aria-checked={options.columns === columns}
-              className={options.columns === columns ? "active" : ""}
-              onClick={() => { setOptions((o) => ({ ...o, columns })); if (savedDiagram) markModified(); }}
-            >
-              {t(`diagram.show.${columns}`)}
+    // One plain object panel (ADR-100, point 2): the object bar (the connection, the diagram and
+    // its tools at the right), then rows divided by a line: the diagram's options and zoom, what
+    // it shows and its notes, the problems and the tab's state, and the canvas filling the rest.
+    <div className="er-view object-panels">
+      <div className="object-panel object-panel-plain">
+        <div className="object-bar">
+          <ObjectSource connection={tabConnection(tab)} name={title} />
+          <div className="object-tools er-toolbar" role="toolbar" aria-label={t("diagram.toolbar")}>
+            <button type="button" className="ghost icon-button" onClick={refresh} disabled={busy} title={t("diagram.refresh")} aria-label={t("diagram.refresh")}>
+              <Icon name="refresh" />
             </button>
-          ))}
-        </div>
-        <label className="check">
-          <input type="checkbox" checked={options.types} disabled={options.columns === "none"} onChange={(e) => { setOptions((o) => ({ ...o, types: e.target.checked })); if (savedDiagram) markModified(); }} />
-          {t("diagram.types")}
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={options.comments} onChange={(e) => { setOptions((o) => ({ ...o, comments: e.target.checked })); if (savedDiagram) markModified(); }} />
-          {t("diagram.comments")}
-        </label>
-        <button type="button" onClick={addNote} disabled={!layout}>{t("diagram.addNote")}</button>
-        <span className="er-toolbar-gap" />
-        <button type="button" className="ghost icon-button" onClick={() => zoomAt(1 / 1.25)} disabled={!layout} title={`${t("diagram.zoomOut")} (-)`} aria-label={t("diagram.zoomOut")}>
-          <Icon name="minus" />
-        </button>
-        <span className="er-zoom muted small" aria-live="polite">{Math.round(view.k * 100)}%</span>
-        <button type="button" className="ghost icon-button" onClick={() => zoomAt(1.25)} disabled={!layout} title={`${t("diagram.zoomIn")} (+)`} aria-label={t("diagram.zoomIn")}>
-          <Icon name="plus" />
-        </button>
-        <button type="button" className="ghost icon-button" onClick={fit} disabled={!layout} title={`${t("diagram.fit")} (0)`} aria-label={t("diagram.fit")}>
-          <Icon name="scan" />
-        </button>
-        <button type="button" className="ghost icon-button" onClick={refresh} disabled={busy} title={t("diagram.refresh")} aria-label={t("diagram.refresh")}>
-          <Icon name="refresh" />
-        </button>
-        <div className="er-export">
-          <button type="button" onClick={() => setExportMenu((open) => !open)} disabled={!layout} aria-haspopup="menu" aria-expanded={exportMenu}>
-            {t("diagram.export")}
-          </button>
-          {exportMenu && (
-            <div className="grid-menu object-menu er-export-menu" role="menu">
-              <button role="menuitem" onClick={() => void exportAs("png")}>{t("diagram.exportPng")}</button>
-              <button role="menuitem" onClick={() => void exportAs("svg")}>{t("diagram.exportSvg")}</button>
-              <hr />
-              <button role="menuitem" onClick={() => void exportAs("mermaid")}>{t("diagram.exportMermaid")}</button>
-              <button role="menuitem" onClick={() => void exportAs("dbml")}>{t("diagram.exportDbml")}</button>
+            <div className="er-export">
+              <button type="button" onClick={() => setExportMenu((open) => !open)} disabled={!layout} aria-haspopup="menu" aria-expanded={exportMenu}>
+                {t("diagram.export")}
+              </button>
+              {exportMenu && (
+                <div className="grid-menu object-menu er-export-menu" role="menu">
+                  <button role="menuitem" onClick={() => void exportAs("png")}>{t("diagram.exportPng")}</button>
+                  <button role="menuitem" onClick={() => void exportAs("svg")}>{t("diagram.exportSvg")}</button>
+                  <hr />
+                  <button role="menuitem" onClick={() => void exportAs("mermaid")}>{t("diagram.exportMermaid")}</button>
+                  <button role="menuitem" onClick={() => void exportAs("dbml")}>{t("diagram.exportDbml")}</button>
+                </div>
+              )}
             </div>
+            <button type="button" className="primary" onClick={() => void save()} disabled={!layout} title={t("diagram.save")}>
+              {t("diagram.save")}
+            </button>
+            <div className="er-export">
+              <button type="button" className="ghost icon-button" onClick={() => setMoreMenu((open) => !open)} disabled={!layout} aria-haspopup="menu" aria-expanded={moreMenu} title={t("diagram.more")} aria-label={t("diagram.more")}>
+                <Icon name="chevronDown" />
+              </button>
+              {moreMenu && (
+                <div className="grid-menu object-menu er-export-menu" role="menu">
+                  <button role="menuitem" onClick={() => void save(true)}>{t("diagram.saveAs")}</button>
+                  <button role="menuitem" onClick={() => void rename()} disabled={!savedDiagram}>{t("diagram.rename")}</button>
+                  <button role="menuitem" onClick={layOutAgain} disabled={arrangement.positions.length === 0}>{t("diagram.layOutAgain")}</button>
+                  <hr />
+                  <button role="menuitem" className="danger" onClick={() => { setMoreMenu(false); setDeleting(true); }} disabled={!savedDiagram}>{t("diagram.delete")}</button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+        <div className="object-row er-options" role="toolbar" aria-label={t("diagram.options")}>
+          <Segmented<DiagramColumnsItem>
+            label={t("diagram.columns")}
+            value={options.columns}
+            options={(["all", "keys", "none"] as const).map((columns) => ({ value: columns, label: t(`diagram.show.${columns}`) }))}
+            onChange={(columns) => { setOptions((o) => ({ ...o, columns })); if (savedDiagram) markModified(); }}
+          />
+          <label className="check">
+            <input type="checkbox" checked={options.types} disabled={options.columns === "none"} onChange={(e) => { setOptions((o) => ({ ...o, types: e.target.checked })); if (savedDiagram) markModified(); }} />
+            {t("diagram.types")}
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={options.comments} onChange={(e) => { setOptions((o) => ({ ...o, comments: e.target.checked })); if (savedDiagram) markModified(); }} />
+            {t("diagram.comments")}
+          </label>
+          <button type="button" onClick={addNote} disabled={!layout}>{t("diagram.addNote")}</button>
+          <span className="er-zoom-tools">
+            <button type="button" className="ghost icon-button" onClick={() => zoomAt(1 / 1.25)} disabled={!layout} title={`${t("diagram.zoomOut")} (-)`} aria-label={t("diagram.zoomOut")}>
+              <Icon name="minus" />
+            </button>
+            <span className="er-zoom" aria-live="polite">{Math.round(view.k * 100)}%</span>
+            <button type="button" className="ghost icon-button" onClick={() => zoomAt(1.25)} disabled={!layout} title={`${t("diagram.zoomIn")} (+)`} aria-label={t("diagram.zoomIn")}>
+              <Icon name="plus" />
+            </button>
+            <button type="button" className="ghost icon-button" onClick={fit} disabled={!layout} title={`${t("diagram.fit")} (0)`} aria-label={t("diagram.fit")}>
+              <Icon name="scan" />
+            </button>
+          </span>
+        </div>
+        <div className="object-row er-status" role="status">
+          {status === "connecting" && <span>{t("diagram.connecting")}</span>}
+          {load.kind === "reading" && (
+            <span>
+              {load.progress && load.progress.total > 0
+                ? t("diagram.reading", { read: number(load.progress.read), total: number(load.progress.total) })
+                : t("diagram.readingStart")}
+            </span>
+          )}
+          {summary && (
+            <span className="er-summary">
+              {title}: {countText(summary)}
+            </span>
+          )}
+          {modified && <span className="er-unsaved">{t("diagram.unsaved")}</span>}
+          {summary && summary.leftOut > 0 && <span className="er-warning">{t("diagram.leftOut", { max: number(summary.maxTables), count: summary.leftOut, formattedCount: number(summary.leftOut) })}</span>}
+          {summary && summary.outsideKeys > 0 && <span>{t("diagram.outsideKeys", { count: summary.outsideKeys, formattedCount: number(summary.outsideKeys) })}</span>}
+          {newCount > 0 && <span>{t("diagram.newCount", { count: newCount, formattedCount: number(newCount) })}</span>}
+          {goneCount > 0 && <span className="er-warning">{t("diagram.goneCount", { count: goneCount, formattedCount: number(goneCount) })}</span>}
+          {note && <span className={note.error ? "error" : undefined} role={note.error ? "alert" : undefined}>{note.text}</span>}
+        </div>
+        {summary && summary.unreadable > 0 && (
+          <div className="object-row">
+            <span className="er-warning" role="alert">{t("diagram.unreadable", { count: summary.unreadable, formattedCount: number(summary.unreadable), detail: summary.firstError ?? "" })}</span>
+          </div>
+        )}
+        {(load.kind === "error" || layoutError || lost || savedLoad.kind === "error") && (
+          <div className="object-row">
+            <span className="error" role="alert">
+              {savedLoad.kind === "error"
+                ? t("diagram.openFailed", { detail: savedLoad.message })
+                : load.kind === "error"
+                  ? t("diagram.readFailed", { detail: load.message })
+                  : layoutError
+                    ? t("diagram.layoutFailed", { detail: layoutError })
+                    : lost?.reason}
+            </span>
+          </div>
+        )}
+        {status === "disconnected" && (
+          <div className="object-row er-actions">
+            <button type="button" onClick={() => void reconnect()} disabled={!tab.connectionId}>{t("tableDetails.reconnect")}</button>
+          </div>
+        )}
+        {status === "connected" && needsRefresh && (
+          <div className="object-row er-actions">
+            <span>{t("diagram.refreshAfterReconnect")}</span>
+            <button type="button" onClick={refresh}>{t("diagram.refresh")}</button>
+          </div>
+        )}
+        <div
+          ref={host}
+          className={`er-canvas${drag.current?.moved && !drag.current.items ? " panning" : ""}`}
+          tabIndex={0}
+          role="img"
+          aria-label={summary ? `${title}: ${countText(summary)}` : title}
+          data-layouts={layouts.current}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            const target = targetAt(e.target);
+            drag.current = {
+              x: e.clientX,
+              y: e.clientY,
+              view,
+              moved: false,
+              target,
+              items: target ? itemsFor(target) : null,
+              additive: e.ctrlKey || e.metaKey || e.shiftKey,
+            };
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            const start = drag.current;
+            if (!start) return;
+            const dx = e.clientX - start.x;
+            const dy = e.clientY - start.y;
+            if (!start.moved && Math.hypot(dx, dy) < 3) return;
+            start.moved = true;
+            if (start.items) {
+              setMoving({ ...start.items, dx: dx / view.k, dy: dy / view.k });
+            } else {
+              setView({ ...start.view, x: start.view.x + dx, y: start.view.y + dy });
+            }
+          }}
+          onPointerUp={(e) => {
+            const start = drag.current;
+            drag.current = null;
+            if (!start) return;
+            if (start.moved && start.items) {
+              const dx = (e.clientX - start.x) / view.k;
+              const dy = (e.clientY - start.y) / view.k;
+              // Kept on screen where it was dropped until the core's layout comes back.
+              setMoving({ ...start.items, dx, dy });
+              commitMove(start.items, dx, dy);
+              return;
+            }
+            if (start.moved) return;
+            // A click: a table is selected (Ctrl, Shift or Cmd adds or takes it out).
+            const node = start.target?.kind === "node" ? start.target.index : null;
+            if (node === null) {
+              if (!start.additive) setSelection([]);
+            } else if (start.additive) {
+              setSelection((s) => (s.includes(node) ? s.filter((i) => i !== node) : [...s, node]));
+            } else {
+              setSelection([node]);
+            }
+          }}
+          onDoubleClick={(e) => {
+            const target = targetAt(e.target);
+            if (target && (target.kind === "note" || target.kind === "group")) editTarget(target);
+          }}
+          onContextMenu={(e) => {
+            const target = targetAt(e.target);
+            if (target === null) return;
+            e.preventDefault();
+            if (target.kind === "node" && !selection.includes(target.index)) setSelection([target.index]);
+            setMenu({ x: e.clientX, y: e.clientY, target });
+          }}
+          onKeyDown={(e) => {
+            if (!layout || e.ctrlKey || e.metaKey || e.altKey) return;
+            const step = e.shiftKey ? PAN_STEP * 4 : PAN_STEP;
+            const pan = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[e.key];
+            if (pan) {
+              e.preventDefault();
+              const [dx = 0, dy = 0] = pan;
+              setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
+            } else if (ZOOM_IN_KEYS.includes(e.key)) {
+              e.preventDefault();
+              zoomAt(1.25);
+            } else if (ZOOM_OUT_KEYS.includes(e.key)) {
+              e.preventDefault();
+              zoomAt(1 / 1.25);
+            } else if (e.key === FIT_KEY) {
+              e.preventDefault();
+              fit();
+            } else if (e.key === ACTUAL_SIZE_KEY) {
+              e.preventDefault();
+              zoomAt(1 / view.k);
+            } else if (e.key === "Escape") {
+              setSelection([]);
+            }
+          }}
+        >
+          {layout && (
+            <svg className="er-svg">
+              <g ref={content} transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
+                <DiagramContent
+                  layout={layout}
+                  selection={selection}
+                  newTables={newTables}
+                  moving={moving}
+                  relationLabel={relationLabel}
+                  goneLabel={t("diagram.gone")}
+                  goneTip={goneTip}
+                  newLabel={t("diagram.new")}
+                  newTip={t("diagram.newTip")}
+                />
+              </g>
+            </svg>
+          )}
+          {summary && summary.tables === 0 && layout && layout.gone.length === 0 && (
+            <div className="empty">{scope.kind === "schema" ? t("diagram.emptySchema") : t("diagram.empty")}</div>
           )}
         </div>
-        <button type="button" className="primary" onClick={() => void save()} disabled={!layout} title={t("diagram.save")}>
-          {t("diagram.save")}
-        </button>
-        <div className="er-export">
-          <button type="button" className="ghost icon-button" onClick={() => setMoreMenu((open) => !open)} disabled={!layout} aria-haspopup="menu" aria-expanded={moreMenu} title={t("diagram.more")} aria-label={t("diagram.more")}>
-            <Icon name="chevronDown" />
-          </button>
-          {moreMenu && (
-            <div className="grid-menu object-menu er-export-menu" role="menu">
-              <button role="menuitem" onClick={() => void save(true)}>{t("diagram.saveAs")}</button>
-              <button role="menuitem" onClick={() => void rename()} disabled={!savedDiagram}>{t("diagram.rename")}</button>
-              <button role="menuitem" onClick={layOutAgain} disabled={arrangement.positions.length === 0}>{t("diagram.layOutAgain")}</button>
-              <hr />
-              <button role="menuitem" className="danger" onClick={() => { setMoreMenu(false); setDeleting(true); }} disabled={!savedDiagram}>{t("diagram.delete")}</button>
-            </div>
-          )}
-        </div>
-      </div>
-      <div className="er-status" role="status">
-        {status === "connecting" && <span className="muted">{t("diagram.connecting")}</span>}
-        {load.kind === "reading" && (
-          <span className="muted">
-            {load.progress && load.progress.total > 0
-              ? t("diagram.reading", { read: number(load.progress.read), total: number(load.progress.total) })
-              : t("diagram.readingStart")}
-          </span>
-        )}
-        {summary && (
-          <span>
-            {title}: {countText(summary)}
-          </span>
-        )}
-        {modified && <span className="er-unsaved">{t("diagram.unsaved")}</span>}
-        {summary && summary.leftOut > 0 && <span className="er-warning">{t("diagram.leftOut", { max: number(summary.maxTables), count: summary.leftOut, formattedCount: number(summary.leftOut) })}</span>}
-        {summary && summary.outsideKeys > 0 && <span className="muted">{t("diagram.outsideKeys", { count: summary.outsideKeys, formattedCount: number(summary.outsideKeys) })}</span>}
-        {newCount > 0 && <span className="muted">{t("diagram.newCount", { count: newCount, formattedCount: number(newCount) })}</span>}
-        {goneCount > 0 && <span className="er-warning">{t("diagram.goneCount", { count: goneCount, formattedCount: number(goneCount) })}</span>}
-        {note && <span className={note.error ? "error" : "muted"} role={note.error ? "alert" : undefined}>{note.text}</span>}
-      </div>
-      {summary && summary.unreadable > 0 && (
-        <p className="banner" role="alert">{t("diagram.unreadable", { count: summary.unreadable, formattedCount: number(summary.unreadable), detail: summary.firstError ?? "" })}</p>
-      )}
-      {(load.kind === "error" || layoutError || lost || savedLoad.kind === "error") && (
-        <p className="banner error" role="alert">
-          {savedLoad.kind === "error"
-            ? t("diagram.openFailed", { detail: savedLoad.message })
-            : load.kind === "error"
-              ? t("diagram.readFailed", { detail: load.message })
-              : layoutError
-                ? t("diagram.layoutFailed", { detail: layoutError })
-                : lost?.reason}
-        </p>
-      )}
-      {status === "disconnected" && (
-        <div className="er-actions">
-          <button type="button" onClick={() => void reconnect()} disabled={!tab.connectionId}>{t("tableDetails.reconnect")}</button>
-        </div>
-      )}
-      {status === "connected" && needsRefresh && (
-        <div className="er-actions">
-          <span className="muted">{t("diagram.refreshAfterReconnect")}</span>
-          <button type="button" onClick={refresh}>{t("diagram.refresh")}</button>
-        </div>
-      )}
-      <div
-        ref={host}
-        className={`er-canvas${drag.current?.moved && !drag.current.items ? " panning" : ""}`}
-        tabIndex={0}
-        role="img"
-        aria-label={summary ? `${title}: ${countText(summary)}` : title}
-        data-layouts={layouts.current}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return;
-          const target = targetAt(e.target);
-          drag.current = {
-            x: e.clientX,
-            y: e.clientY,
-            view,
-            moved: false,
-            target,
-            items: target ? itemsFor(target) : null,
-            additive: e.ctrlKey || e.metaKey || e.shiftKey,
-          };
-          e.currentTarget.setPointerCapture(e.pointerId);
-        }}
-        onPointerMove={(e) => {
-          const start = drag.current;
-          if (!start) return;
-          const dx = e.clientX - start.x;
-          const dy = e.clientY - start.y;
-          if (!start.moved && Math.hypot(dx, dy) < 3) return;
-          start.moved = true;
-          if (start.items) {
-            setMoving({ ...start.items, dx: dx / view.k, dy: dy / view.k });
-          } else {
-            setView({ ...start.view, x: start.view.x + dx, y: start.view.y + dy });
-          }
-        }}
-        onPointerUp={(e) => {
-          const start = drag.current;
-          drag.current = null;
-          if (!start) return;
-          if (start.moved && start.items) {
-            const dx = (e.clientX - start.x) / view.k;
-            const dy = (e.clientY - start.y) / view.k;
-            // Kept on screen where it was dropped until the core's layout comes back.
-            setMoving({ ...start.items, dx, dy });
-            commitMove(start.items, dx, dy);
-            return;
-          }
-          if (start.moved) return;
-          // A click: a table is selected (Ctrl, Shift or Cmd adds or takes it out).
-          const node = start.target?.kind === "node" ? start.target.index : null;
-          if (node === null) {
-            if (!start.additive) setSelection([]);
-          } else if (start.additive) {
-            setSelection((s) => (s.includes(node) ? s.filter((i) => i !== node) : [...s, node]));
-          } else {
-            setSelection([node]);
-          }
-        }}
-        onDoubleClick={(e) => {
-          const target = targetAt(e.target);
-          if (target && (target.kind === "note" || target.kind === "group")) editTarget(target);
-        }}
-        onContextMenu={(e) => {
-          const target = targetAt(e.target);
-          if (target === null) return;
-          e.preventDefault();
-          if (target.kind === "node" && !selection.includes(target.index)) setSelection([target.index]);
-          setMenu({ x: e.clientX, y: e.clientY, target });
-        }}
-        onKeyDown={(e) => {
-          if (!layout || e.ctrlKey || e.metaKey || e.altKey) return;
-          const step = e.shiftKey ? PAN_STEP * 4 : PAN_STEP;
-          const pan = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[e.key];
-          if (pan) {
-            e.preventDefault();
-            const [dx = 0, dy = 0] = pan;
-            setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
-          } else if (ZOOM_IN_KEYS.includes(e.key)) {
-            e.preventDefault();
-            zoomAt(1.25);
-          } else if (ZOOM_OUT_KEYS.includes(e.key)) {
-            e.preventDefault();
-            zoomAt(1 / 1.25);
-          } else if (e.key === FIT_KEY) {
-            e.preventDefault();
-            fit();
-          } else if (e.key === ACTUAL_SIZE_KEY) {
-            e.preventDefault();
-            zoomAt(1 / view.k);
-          } else if (e.key === "Escape") {
-            setSelection([]);
-          }
-        }}
-      >
-        {layout && (
-          <svg className="er-svg">
-            <g ref={content} transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-              <DiagramContent
-                layout={layout}
-                selection={selection}
-                newTables={newTables}
-                moving={moving}
-                relationLabel={relationLabel}
-                goneLabel={t("diagram.gone")}
-                goneTip={goneTip}
-                newLabel={t("diagram.new")}
-                newTip={t("diagram.newTip")}
-              />
-            </g>
-          </svg>
-        )}
-        {summary && summary.tables === 0 && layout && layout.gone.length === 0 && (
-          <div className="empty">{scope.kind === "schema" ? t("diagram.emptySchema") : t("diagram.empty")}</div>
-        )}
       </div>
       {menu && (
         // A table near the bottom or the right edge opens it inside the window too (SDB-255).

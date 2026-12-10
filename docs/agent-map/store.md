@@ -8,7 +8,9 @@
   the export dialog's last choices in `export.rs` (SDB-66: each value checked against its
   known values and bounds when saved and when read, an unusable one read as its default),
   the explorer's filters and bookmarks, the editor's open tabs per workspace and recent files in
-  `tabs.rs`, each table's filter history and default filter in `table_filters.rs`, saved ER
+  `tabs.rs`, the recently used connections in `recent_connections.rs` (SDB-603: only a
+  connection's store scope and id and when, the newest 20; `move_connection_settings` moves
+  them, a deleted connection is forgotten, and the app shows only those it lists now), each table's filter history and default filter in `table_filters.rs`, saved ER
   diagrams in `er_diagrams.rs` (ADR-084: a name and a document per workspace and connection,
   never interpreted here; `spelaion-core`'s `er/saved.rs` writes and checks the document; a
   moved connection keeps them), saved tasks and their runs in `tasks.rs` (ADR-089: a name unique
@@ -18,6 +20,9 @@
   `forget_task_run`); later the schema cache). A new migration is appended to `MIGRATIONS` and its test finds it by its text,
   never by "the last one". `spelaion-core::QueryHistory` owns its desktop actor and wraps
   session execution to record each executed statement before its completion is delivered.
+  An MCP write syncs an immutable intent to the audit log before dispatch. The final row
+  carries the same write ID. Read audit activity through `audit_activity` so each call appears
+  once and an interrupted write remains visible with an unknown outcome.
   Which personal settings move to another computer with the settings file (SDB-31) is
   `portable.rs`: exact keys and key families that are preferences of the app, and the keys that
   name this computer's folders and programs (`recent_folders`, `backup.folder`, the backup tool

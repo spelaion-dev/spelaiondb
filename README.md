@@ -78,6 +78,22 @@ claude mcp add spelaiondb -- spelaiondb mcp
 
 What agents may and may not do is in the [guide](docs/guide/mcp.md).
 
+### No assistant inside, by design
+
+There is no AI assistant inside SpelaionDB, by design: the app has no chat, makes no call to a
+model, sends nothing to a model provider and holds no provider's key. You bring your own agent,
+and the app's **MCP server** page sets it up in one click.
+
+Through the MCP tools your agent can explore the schema, query behind the read-only barriers
+and read a query's estimated plan with `explain_query`; with `structured: true` (PostgreSQL,
+MySQL, MariaDB, SQL Server, SQLite and DuckDB) it gets the same tree, metrics and findings as the
+app's plan viewer. Those findings, such as a large sequential scan or a sort that spills to disk,
+are rules the app computes itself, so the viewer explains what stands out in a plan with no model.
+What your agent reads through the tools goes wherever your agent sends it.
+
+The reasons, and what would reopen the decision, are in
+[ADR-073](docs/adr/0073-no-built-in-ai-assistant.md).
+
 ## Documentation
 
 - **[User guide](docs/guide/README.md):** [connections](docs/guide/connections.md),

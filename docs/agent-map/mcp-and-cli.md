@@ -6,14 +6,38 @@
   run's cancel, everything else is `spelaion-core::task`; it never asks: `NonInteractive`
   dialogs, `Questions::Refuse`, a yes only from `--yes`; its tests are `apps/cli/tests/task.rs`,
   with PostgreSQL). In `spelaiondb mcp`, stdout is the protocol: no `println!`. Reads and writes
-  (`execute_write`, only with `[mcp] writes = "allow"`) use separate sessions. What agents may
-  do on a connection is `spelaion-core::agent_access` (`write.rs`): the user's read-only mode
-  for every agent (ADR-033, `mcp.read_only` in the store, read on every call, failing closed)
-  only takes writes away. Every tool call starts by reading the configuration and the trust
-  store again (`Snapshot` in `lib.rs`): a change the user makes applies at the next call of a
-  running server, never in the middle of one; a configuration with any problem exposes nothing;
-  a cached session is reused only while its connection is exposed and its `Definition` (what it
-  is resolved from, secrets aside) is unchanged, and only while it is not lost (the core's
+  (`execute_write`, only with `[mcp] writes = "allow"` or `"confirm"`) use separate sessions. What agents may
+  do on a connection is `spelaion-core::agent_access` (`write.rs`), from the connection's file
+  and `AgentRules`: read and write, write after approval, or read only with its reason. The
+  user's read-only mode for every agent (ADR-033, `mcp.read_only` in the store, read on every
+  call, failing closed) and the other read-only reasons only take writes away, and win over an
+  approval. Approval (ADR-071) is asked by `writes = "confirm"`, the type's
+  `confirm_agent_writes` (`type_asks_approval`) or `mcp.approval` (`agents_ask_approval`), the
+  last two failing closed. `SpelaionMcp::write` (`lib.rs`) then asks a person (SDB-481):
+  `write_gate` says run, ask or refuse; `ask_person` first runs every barrier that needs no
+  server (`check_write_before_approval`), so a refused statement never reaches the app, then
+  `approval::ask_approval` over the instance channel, raced against the client's cancel
+  (`RequestContext::ct`: dropping the ask withdraws it), waiting at most `mcp.approval_wait`.
+  After an approval the call reads the configuration, the trust store and `agent_access` again
+  (`begin`), opens the write session only then, and `Session::run_write` takes a
+  `WritePermit` that only `permit_write` makes: where approval is asked, only with the
+  `WriteApproval` made for that statement (`covers`, byte for byte), so no path skips the
+  question. Denied, nobody to ask and no answer in time are `approval_denied`,
+  `approval_unavailable` and `approval_timed_out` (`AgentFailure::from_approval`, never
+  `retry`); the refusal's sentence is `ApprovalOutcome::refusal` (a denial's note is in it). The
+  audit entry records `approval` (`AuditApproval`: `ApprovalOutcome::audit`, or `withdrawn`),
+  `approval_asked_ms` and `approval_answered_ms` (when the wait ended); the request carries the
+  connection's `engine`, which the app reads the statement's summary with. Its tests,
+  `src/tests/approval.rs`, use a real `Approvals` app and a fake one (`fake_app`) that answers
+  another statement's fingerprint or closes; any change there keeps the tests that try to get
+  around it: a refused statement, another fingerprint, the app closing, read-only mode, hiding
+  and `writes = "deny"` while pending, a cancelled call. Every tool call starts by reading the configuration and the trust
+  store again (`Snapshot` in `lib.rs`). A configuration with any problem exposes nothing.
+  The server compares the core's `ConnectionDefinition` and rechecks trust, including the
+  parsed team pins, before retaining a connection's authorization revision. Cached sessions
+  and plans belong to that revision. Observed revocation or a changed definition evicts both.
+  Plan paging and publication check ownership under the same lock as eviction. A session is
+  reused only while it is still live (the core's
   `Liveness`, `open.rs`: its health, its tunnel, its connection, asked by both `Cached::usable`
   and a call that fails); the call that meets a lost session fails and is never
   retried, and the next call opens a new one. Query rows go out as JSON or TOON (`format.rs`); any change there
@@ -38,6 +62,19 @@
   (`plan::agent_plan_engines`: the plan reader's engines that agents see), filled in at start
   in place of `{engines}` in its description and its `structured` argument (SDB-103); a test
   fails if one is missing. Never write engine names there by hand.
+  The prompts (ADR-073: `explain_plan`, `find_slow_query`, `table_overview`) live in
+  `crates/spelaion-mcp/src/prompts.rs`, one `Kind` variant each; `list_prompts` and
+  `get_prompt` in `lib.rs`'s `ServerHandler` only call it, and `get_info` declares the prompts
+  capability. A prompt is text only: building one reads no configuration, opens no session and
+  writes no audit entry, and it never checks or names a connection (the one in its text is the
+  user's argument, so it reveals nothing about hidden ones). Arguments are optional (Cursor may
+  not ask for them), go in fenced as data (`fenced_value`: a fence longer than any backtick run
+  in the value), and an unknown prompt or argument is `invalid_params` without echoing it. The
+  structured-plan engines come from `plan_engine_names` (the core's `agent_plan_engines`). Its
+  tests are at the end of `tests.rs`, over the protocol itself (`over_the_protocol`: a duplex
+  pipe, no client crate); one checks that the plan fields a prompt names are in
+  `explain_query`'s structured answer, so renaming one there fails it. The clients that show
+  prompts are listed in `docs/guide/mcp.md`.
   `spelaion-config::mcp_clients` finds each AI client's file and writes our entry there for the
   app's MCP page (ADR-033): only our entry changes, JSON edited as text at the spans it finds,
   Codex's TOML with `toml_edit`, a backup first, and only the change the user saw (its
@@ -50,7 +87,11 @@
   of the folder the server serves for a repository connection, none for a personal one or for
   entries from before 0.17; `audit_folder` takes it from the call's snapshot through
   `ConnectionKey`); the app's Activity tab reads it through `spelaion-core::audit`, which masks
-  secrets (`redact_secrets`) before anything is shown or exported. The Activity tab filters by
+  secrets (`redact_secrets`) before anything is shown or exported. Its SQL marker scanner treats
+  SQL whitespace (including CRLF/LF between `IDENTIFIED` and `BY`) consistently for history and
+  CSV/JSON exports. A resolver failure from a secret provider is a safe core error containing
+  only the provider kind; references, commands and helper stderr never enter MCP results or
+  audit details. The Activity tab filters by
   folder (`AuditFilter.folder`: `AuditFolder::Folder(root)` or `NoFolder`, a store query) and
   lists the recorded folders (`audit_folders`); both exports end with a `folder` column, then a
   `database` one. A read or write records the database it ran in (`audit.database`, SDB-32):
@@ -65,3 +106,24 @@
   and override scope, then the personal ones; `set_mcp_connection_read_only` finds the
   connection's own folder by its key. The server itself never reads the open folders. Clearing (`clear_audit`) is
   the only delete and leaves a record.
+  A connection's `[mcp] functions` (ADR-072, SDB-494) is shown on three surfaces, none of
+  which adds an entry by itself. The connection form edits it through the draft
+  (`ConnectionDraft::mcp_functions`, trimmed and once by `tidy_patterns`, written by
+  `update_connection` only when it changed, removed when empty, kept while the connection is not
+  exposed); `function_entry_problems` (`spelaion-config`'s `draft.rs`, behind the
+  `connection_function_problems` command) gives the form each refused line with
+  `FunctionEntry::parse`'s own words, and saving validates again in `validate_connection`. The
+  Security tab reads it from `McpAccessItem.functions` (the file as read), read-only for every
+  connection. The Activity tab filters by `AuditFilter.code` (`function_not_listed`, the UI's
+  `refusal`) and counts per folder, connection and function with
+  `QueryHistory::audit_refused_functions`: a store query groups the entries by detail
+  (`audit_detail_counts`) and `spelaion-core`'s `refused_functions.rs` reads the function back
+  from the refusal text with `AgentFunctionRefusal::NotListed`'s own wording (so a changed
+  message changes the reader too; its unit test goes through the read, write and plan texts).
+  The name is an agent's text: shown as text, never interpreted.
+  The MCP page's header state is `spelaion_core::McpServerState` (`mcp_server_state.rs`,
+  ADR-104): not set up, set up in N AI clients' files (`mcp_clients::install_state`,
+  `Installed` or `Different`), or the latest recorded call (`audit_sessions(1)`, which a
+  clearing's record without a session never is). It never claims the server runs: the app
+  does not run it. Its tests are in the module; the smoke step is "the header says what this
+  computer proves".

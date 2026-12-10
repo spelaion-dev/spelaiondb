@@ -30,7 +30,9 @@ impl PlanStore {
     pub fn insert(&self, mut plan: PlanDocument) -> Result<PlanSummary, PlanError> {
         let mut plans = self.plans.lock().expect("plan lock poisoned");
         let weight = |p: &PlanDocument| {
-            p.raw.len().saturating_mul(4) + p.nodes.len() * std::mem::size_of::<PlanNode>()
+            p.raw.len().saturating_mul(4)
+                + p.nodes.len() * std::mem::size_of::<PlanNode>()
+                + p.statement.as_ref().map_or(0, |s| s.weight())
         };
         let held: usize = plans.values().map(|p| weight(p)).sum();
         if plans.len() >= 32 || held.saturating_add(weight(&plan)) > 64 * 1024 * 1024 {
@@ -87,6 +89,10 @@ impl PlanStore {
         limit: usize,
     ) -> Result<PlanStatsPage, PlanError> {
         Ok(self.get(id)?.statistics(kind, offset, limit))
+    }
+    /// The plan as bounded text for an assistant, with literals replaced unless kept.
+    pub fn assistant_text(&self, id: u32, keep_literals: bool) -> Result<AssistantText, PlanError> {
+        Ok(self.get(id)?.assistant_text(keep_literals))
     }
     pub fn raw_window(&self, id: u32, offset: usize) -> Result<RawWindow, PlanError> {
         let plan = self.get(id)?;

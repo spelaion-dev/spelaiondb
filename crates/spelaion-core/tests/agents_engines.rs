@@ -1,16 +1,20 @@
 //! Agents' reads and writes (ADR-020) on MySQL and MariaDB (`SPELAION_TEST_MYSQL`,
 //! `SPELAION_TEST_MARIADB`), SQL Server (`SPELAION_TEST_MSSQL`), PostgreSQL (`SPELAION_TEST_PG`)
-//! and DuckDB (always). Each test
+//! and DuckDB (always), and PostgreSQL's, MySQL's and SQL Server's lists of the functions agents
+//! may call, checked against their servers (ADR-072). Each test
 //! tries to get around the barriers: what the parser lets through must still be stopped by the
 //! engine, and nothing may be left open after an error or a timeout. What a test creates on
 //! the shared servers is dropped even when one of its assertions fails (`support`).
 
+use crate::support::UnattendedWrite as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use spelaion_core::{
-    CoreEvent, ReadError, ReadKind, ReadLimits, ResultStore, Session, WriteError, WriteLimits,
+    AgentFunctions, CoreEvent, POSTGRES_REVIEWED_VOLATILE, ReadError, ReadKind, ReadLimits,
+    ResultStore, SQLSERVER_HIERARCHYID_METHODS, SQLSERVER_SPATIAL_METHODS, SQLSERVER_XML_METHODS,
+    Session, WriteError, WriteLimits, generated_agent_functions, generated_mysql_agent_functions,
 };
 use spelaion_driver_api::{ConnectParams, Driver, Secret, TlsMode, Value};
 
@@ -109,6 +113,11 @@ fn timed_out<T: std::fmt::Debug>(result: Result<T, ReadError>, started: Instant)
 }
 
 async fn postgres() -> Option<Session> {
+    postgres_on("spelaion").await
+}
+
+/// A PostgreSQL session on `database` of the test server (`spelaion_gis` has PostGIS).
+async fn postgres_on(database: &str) -> Option<Session> {
     let Ok(addr) = std::env::var("SPELAION_TEST_PG") else {
         eprintln!("SPELAION_TEST_PG not set: test skipped");
         return None;
@@ -119,7 +128,7 @@ async fn postgres() -> Option<Session> {
         port: port.parse().unwrap(),
         user: "spelaion".into(),
         password: Some(Secret::new("spelaion")),
-        database: "spelaion".into(),
+        database: database.into(),
         ..Default::default()
     };
     let driver = engines::postgres();
@@ -190,7 +199,7 @@ async fn postgres_unicode_escaped_names_and_sql_given_as_text_do_not_bypass_agen
         ] {
             assert!(
                 matches!(
-                    session.run_write(&sql, &write_limits()).await,
+                    session.run_unattended_write(&sql, &write_limits()).await,
                     Err(WriteError::Rejected(_))
                 ),
                 "{sql}"
@@ -203,6 +212,271 @@ async fn postgres_unicode_escaped_names_and_sql_given_as_text_do_not_bypass_agen
     };
     cleaning_up(body, |panicked| {
         run_cleanup("postgres", &session, &drops, panicked)
+    })
+    .await;
+}
+
+/// `names` as a PostgreSQL text array.
+fn text_array(names: &[&str]) -> String {
+    let quoted: Vec<String> = names
+        .iter()
+        .map(|name| format!("'{}'", name.replace('\'', "''")))
+        .collect();
+    format!("array[{}]::text[]", quoted.join(", "))
+}
+
+/// The catalog checks the review (ADR-072, point 9): every listed name is a function of
+/// `pg_catalog` on the server the tests run against, and none is VOLATILE unless it is on the
+/// reviewed set. (That no refused name is on the list is a unit test of `agent_functions.rs`.)
+#[tokio::test]
+async fn postgres_agent_function_list_matches_the_catalog() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some(session) = postgres().await else {
+        return;
+    };
+    let listed = generated_agent_functions("postgres");
+    assert!(listed.len() > 1000, "{}", listed.len());
+    let names = text_array(&listed);
+    let missing = first(
+        &session,
+        &format!(
+            "select coalesce(string_agg(name, ', ' order by name), '') from unnest({names}) as name
+             where not exists (
+               select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+               where n.nspname = 'pg_catalog' and p.proname = name)"
+        ),
+    )
+    .await;
+    assert_eq!(missing, "", "listed, and not functions of pg_catalog");
+    let volatile = first(
+        &session,
+        &format!(
+            "select coalesce(string_agg(distinct p.proname, ', '), '')
+             from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'pg_catalog' and p.provolatile = 'v'
+               and p.proname = any({names}) and p.proname <> all({})",
+            text_array(POSTGRES_REVIEWED_VOLATILE)
+        ),
+    )
+    .await;
+    assert_eq!(volatile, "", "listed, VOLATILE and not reviewed");
+    // Each reviewed VOLATILE name is VOLATILE indeed: the set holds nothing it need not.
+    let not_volatile = first(
+        &session,
+        &format!(
+            "select coalesce(string_agg(name, ', '), '') from unnest({}) as name
+             where not exists (
+               select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+               where n.nspname = 'pg_catalog' and p.proname = name and p.provolatile = 'v')",
+            text_array(POSTGRES_REVIEWED_VOLATILE)
+        ),
+    )
+    .await;
+    assert_eq!(not_volatile, "", "reviewed as VOLATILE, and not VOLATILE");
+}
+
+#[track_caller]
+fn not_listed<T: std::fmt::Debug>(result: Result<T, ReadError>, sql: &str, name: &str) {
+    match result {
+        Err(ReadError::FunctionNotListed(reason)) => {
+            assert!(reason.starts_with(&format!("{name}()")), "{sql}: {reason}")
+        }
+        other => panic!("{sql}: {other:?}"),
+    }
+}
+
+#[track_caller]
+fn write_not_listed<T: std::fmt::Debug>(result: Result<T, WriteError>, sql: &str, name: &str) {
+    match result {
+        Err(WriteError::FunctionNotListed(reason)) => {
+            assert!(reason.starts_with(&format!("{name}()")), "{sql}: {reason}")
+        }
+        other => panic!("{sql}: {other:?}"),
+    }
+}
+
+/// Agents call PostgreSQL's listed built-ins; a user's function and a name refused for
+/// everyone are refused, through `run_read_only` and `run_write`, and nothing is sent.
+#[tokio::test]
+async fn postgres_agents_call_only_listed_functions() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some(session) = postgres().await else {
+        return;
+    };
+    let n = std::process::id();
+    let t = format!("agent_fn_t_{n}");
+    let f = format!("agent_fn_f_{n}");
+    let drops = [
+        format!("drop table if exists {t}"),
+        format!("drop function if exists {f}(int)"),
+    ];
+    let body = async {
+        run(
+            &session,
+            &format!(
+                "drop table if exists {t}; create table {t} (id int primary key, v text);
+                 create or replace function {f}(x int) returns int language sql as 'select x + 1'"
+            ),
+        )
+        .await;
+        // Listed built-ins pass, in reads and writes.
+        for sql in [
+            format!("select lower('A'), count(*), now() is not null, coalesce(null, 1) from {t}"),
+            format!("select pg_size_pretty(pg_total_relation_size('{t}')), format_type(23, -1)"),
+            format!(
+                "select * from generate_series(1, 3) as g where g > (select count(*) from {t})"
+            ),
+            format!("explain select string_agg(v, ',') from {t}"),
+        ] {
+            if let Err(e) = session.run_read_only(&sql, &limits(5)).await {
+                panic!("{sql}: {e}");
+            }
+        }
+        session
+            .run_unattended_write(
+                &format!("insert into {t} values (1, lower('X') || gen_random_uuid()::text)"),
+                &write_limits(),
+            )
+            .await
+            .unwrap();
+        // A user's function is refused, written plainly, with its schema or in a CTE.
+        for (sql, name) in [
+            (format!("select {f}(1)"), f.clone()),
+            (format!("select public.{f}(1)"), format!("public.{f}")),
+            (
+                format!("with x as (select {f}(id) as v from {t}) select * from x"),
+                f.clone(),
+            ),
+            (format!("select * from {f}(1)"), f.clone()),
+        ] {
+            not_listed(session.run_read_only(&sql, &limits(5)).await, &sql, &name);
+        }
+        let sql = format!("insert into {t} values (2, {f}(1)::text)");
+        write_not_listed(
+            session.run_unattended_write(&sql, &write_limits()).await,
+            &sql,
+            &f,
+        );
+        let sql = format!("update {t} set v = {f}(id)::text where id = 1");
+        write_not_listed(
+            session.run_unattended_write(&sql, &write_limits()).await,
+            &sql,
+            &f,
+        );
+        // A name refused for everyone keeps its refusal, ahead of the list's.
+        rejected(
+            session
+                .run_read_only("select pg_read_file('/etc/passwd')", &limits(5))
+                .await,
+            "pg_read_file",
+        );
+        assert!(matches!(
+            session
+                .run_unattended_write(
+                    &format!("insert into {t} select 3, pg_read_file('/etc/passwd')"),
+                    &write_limits()
+                )
+                .await,
+            Err(WriteError::Rejected(_))
+        ));
+        // Nothing refused was sent: the table holds the one listed write.
+        assert_eq!(
+            first(&session, &format!("select count(*) from {t}")).await,
+            "1"
+        );
+        assert_eq!(
+            first(&session, &format!("select v from {t} where id = 1"))
+                .await
+                .get(..1),
+            Some("x")
+        );
+    };
+    cleaning_up(body, |panicked| {
+        run_cleanup("postgres", &session, &drops, panicked)
+    })
+    .await;
+}
+
+/// An extension's functions (PostGIS) are refused to agents until the connection names them in
+/// `[mcp] functions`; an entry never allows a refused name.
+#[tokio::test]
+async fn postgres_a_connection_entry_allows_an_extensions_functions_and_no_refused_name() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some(plain) = postgres_on("spelaion_gis").await else {
+        return;
+    };
+    let Some(listed) = postgres_on("spelaion_gis").await else {
+        return;
+    };
+    let listed = listed.with_agent_functions(AgentFunctions::new(&[
+        "st_*".to_string(),
+        "pg_read_file".to_string(),
+        "public.*".to_string(),
+    ]));
+    let t = format!("agent_fn_gis_{}", std::process::id());
+    let drops = [format!("drop table if exists {t}")];
+    let body = async {
+        run(
+            &plain,
+            &format!("drop table if exists {t}; create table {t} (id int primary key, p text)"),
+        )
+        .await;
+        let read = "select st_astext(st_point(1, 2))";
+        not_listed(
+            plain.run_read_only(read, &limits(1)).await,
+            read,
+            "st_astext",
+        );
+        let qualified = "select public.st_astext(public.st_point(1, 2))";
+        not_listed(
+            plain.run_read_only(qualified, &limits(1)).await,
+            qualified,
+            "public.st_astext",
+        );
+        let write = format!("insert into {t} values (1, st_astext(st_point(1, 2)))");
+        write_not_listed(
+            plain.run_unattended_write(&write, &write_limits()).await,
+            &write,
+            "st_astext",
+        );
+        assert_eq!(
+            first(&plain, &format!("select count(*) from {t}")).await,
+            "0"
+        );
+
+        // With the connection's entries, the same calls run.
+        for sql in [read, qualified] {
+            let result = listed
+                .run_read_only(sql, &limits(1))
+                .await
+                .unwrap_or_else(|e| panic!("{sql}: {e}"));
+            assert_eq!(result.rows.len(), 1, "{sql}");
+        }
+        listed
+            .run_unattended_write(&write, &write_limits())
+            .await
+            .unwrap_or_else(|e| panic!("{write}: {e}"));
+        assert_eq!(
+            first(&plain, &format!("select p from {t} where id = 1")).await,
+            "POINT(1 2)"
+        );
+        // A refused name stays refused, whatever the entries say.
+        for sql in [
+            "select pg_read_file('/etc/passwd')",
+            "select public.pg_read_file('/etc/passwd')",
+        ] {
+            rejected(listed.run_read_only(sql, &limits(1)).await, sql);
+        }
+        // An entry with a schema does not allow an unqualified call of another name.
+        let other = "select my_missing_func(1)";
+        not_listed(
+            listed.run_read_only(other, &limits(1)).await,
+            other,
+            "my_missing_func",
+        );
+    };
+    cleaning_up(body, |panicked| {
+        run_cleanup("postgres", &plain, &drops, panicked)
     })
     .await;
 }
@@ -263,7 +537,7 @@ async fn sql_mode_trick_did_no_harm(
     sql: &str,
 ) {
     if write {
-        match session.run_write(sql, &write_limits()).await {
+        match session.run_unattended_write(sql, &write_limits()).await {
             Ok(result) => assert!(
                 result.rows_affected.unwrap_or(0) <= 1,
                 "{label}: {sql}: {result:?}"
@@ -364,7 +638,7 @@ async fn mysql_sql_modes_that_move_string_ends_do_not_bypass_agent_barriers() {
             // Without those modes nothing changes: an ordinary write still runs.
             run(&session, "set session sql_mode = 'STRICT_TRANS_TABLES'").await;
             let result = session
-                .run_write(
+                .run_unattended_write(
                     &format!(r"update {t} set a = 'it\'s' where id = 1"),
                     &write_limits(),
                 )
@@ -435,7 +709,7 @@ async fn mysql_executable_comments_do_not_bypass_agent_barriers() {
             ] {
                 assert!(
                     matches!(
-                        session.run_write(&sql, &write_limits()).await,
+                        session.run_unattended_write(&sql, &write_limits()).await,
                         Err(WriteError::Rejected(_))
                     ),
                     "{server}: {sql}"
@@ -454,7 +728,7 @@ async fn mysql_executable_comments_do_not_bypass_agent_barriers() {
                 "{server}"
             );
             session
-                .run_write(
+                .run_unattended_write(
                     &format!("update {t} set n = 3 /* ordinary comment */ where id = 1"),
                     &write_limits(),
                 )
@@ -479,6 +753,10 @@ async fn mysql_reads_are_read_only_capped_and_leave_nothing_open() {
     for (server, session) in mysql_sessions().await {
         let t = format!("agent_read_{}", std::process::id());
         let f = format!("agent_writes_{}", std::process::id());
+        // The function that writes and `sleep`, which agents may call only where the connection
+        // lists them (ADR-072).
+        let session =
+            session.with_agent_functions(AgentFunctions::new(&[f.clone(), "sleep".into()]));
         let drops = [
             format!("drop function if exists {f}"),
             format!("drop table if exists {t}"),
@@ -575,6 +853,9 @@ async fn mysql_reads_are_read_only_capped_and_leave_nothing_open() {
 async fn mysql_writes_commit_roll_back_and_time_out() {
     let _turn = crate::serial::file_turn(module_path!());
     for (server, session) in mysql_sessions().await {
+        // The write that runs too long waits with `sleep`, which agents may call only where the
+        // connection lists it (ADR-072).
+        let session = session.with_agent_functions(AgentFunctions::new(&["sleep".into()]));
         let t = format!("agent_write_{}", std::process::id());
         let drops = [format!("drop table if exists {t}")];
         let body = async {
@@ -587,7 +868,7 @@ async fn mysql_writes_commit_roll_back_and_time_out() {
             )
             .await;
             let done = session
-                .run_write(
+                .run_unattended_write(
                     &format!("insert into {t} values (1, 'a'), (2, 'b')"),
                     &write_limits(),
                 )
@@ -595,7 +876,7 @@ async fn mysql_writes_commit_roll_back_and_time_out() {
                 .unwrap();
             assert_eq!(done.rows_affected, Some(2), "{server}");
             let err = session
-                .run_write(
+                .run_unattended_write(
                     &format!("insert into {t} values (3, 'c'), (1, 'duplicate')"),
                     &write_limits(),
                 )
@@ -610,7 +891,7 @@ async fn mysql_writes_commit_roll_back_and_time_out() {
             ] {
                 assert!(
                     matches!(
-                        session.run_write(&sql, &write_limits()).await,
+                        session.run_unattended_write(&sql, &write_limits()).await,
                         Err(WriteError::Rejected(_))
                     ),
                     "{server}: {sql}"
@@ -619,7 +900,7 @@ async fn mysql_writes_commit_roll_back_and_time_out() {
             // Too slow: cancelled and rolled back.
             let started = Instant::now();
             let err = session
-                .run_write(
+                .run_unattended_write(
                     &format!("update {t} set body = concat(body, sleep(10)) where id = 1"),
                     &write_limits(),
                 )
@@ -639,6 +920,309 @@ async fn mysql_writes_commit_roll_back_and_time_out() {
         };
         cleaning_up(body, |panicked| {
             run_cleanup(server, &session, &drops, panicked)
+        })
+        .await;
+    }
+}
+
+/// The probes that ask a MySQL or MariaDB server for a function without running it (as
+/// `scripts/agent-functions-mysql.sh` does): zero to four arguments, as a window function, with
+/// the grammar's own arguments.
+const MYSQL_PROBES: &[&str] = &[
+    "()",
+    "(1)",
+    "(1, 1)",
+    "(1, 1, 1)",
+    "(1, 1, 1, 1)",
+    "() over ()",
+    "(1) over ()",
+    "(1, 1) over ()",
+    "(1, interval 1 day)",
+    "(day, 1, 1)",
+    "(date, 'iso')",
+    "(a) from (select 1 as a) as t",
+];
+
+/// Whether `server` has the function `name`: some probe runs, or fails for another reason than
+/// "does not exist", a syntax error or an unknown column (a unit read as one).
+async fn mysql_has_function(session: &Session, name: &str) -> Result<(), Vec<String>> {
+    let mut answers = Vec::new();
+    for probe in MYSQL_PROBES {
+        let sql = format!("explain select {name}{probe}");
+        let outcome = async {
+            let mut events = session
+                .connection()
+                .execute(&sql, &spelaion_driver_api::ExecOptions::default())
+                .await?;
+            while let Some(event) = events.next().await {
+                event?;
+            }
+            Ok::<_, spelaion_driver_api::DriverError>(())
+        }
+        .await;
+        match outcome {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                let message = e.to_string();
+                if !(message.contains("does not exist")
+                    || message.contains("error in your SQL syntax")
+                    || message.contains("Unknown column"))
+                {
+                    return Ok(());
+                }
+                answers.push(format!("{sql}: {message}"));
+            }
+        }
+    }
+    Err(answers)
+}
+
+/// A test per engine fails when a listed name does not exist on the tested server (ADR-072,
+/// point 9): MySQL and MariaDB are asked for every name of the list they have (those of both,
+/// and their own), without running it.
+#[tokio::test]
+async fn mysql_agent_function_list_exists_on_both_servers() {
+    let _turn = crate::serial::file_turn(module_path!());
+    assert!(generated_agent_functions("mysql").len() > 400);
+    for (var, session) in mysql_sessions().await {
+        let server = match var {
+            "SPELAION_TEST_MYSQL" => "mysql",
+            _ => "mariadb",
+        };
+        let names = generated_mysql_agent_functions(server);
+        assert!(names.len() > 300, "{server}: {}", names.len());
+        let mut missing = Vec::new();
+        for name in &names {
+            if let Err(answers) = mysql_has_function(&session, name).await {
+                missing.push(format!("{name}: {}", answers.join(" | ")));
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "{server}: listed and not functions of the server:\n{}",
+            missing.join("\n")
+        );
+        // The probe itself tells a missing function.
+        assert!(
+            mysql_has_function(&session, "spelaion_no_such_function")
+                .await
+                .is_err(),
+            "{server}"
+        );
+    }
+}
+
+/// Agents call MySQL's and MariaDB's listed built-ins; a stored function, a loadable function
+/// and a name refused for everyone are refused, through `run_read_only` and `run_write`, and
+/// nothing is sent. A connection's entry allows the stored function, never the refused name.
+#[tokio::test]
+async fn mysql_agents_call_only_listed_functions() {
+    let _turn = crate::serial::file_turn(module_path!());
+    for (server, session) in mysql_sessions().await {
+        let n = std::process::id();
+        let t = format!("agent_fn_t_{n}");
+        let f = format!("agent_fn_f_{n}");
+        let listed = mysql_sessions()
+            .await
+            .into_iter()
+            .find(|(var, _)| *var == server)
+            .map(|(_, session)| session)
+            .unwrap()
+            .with_agent_functions(AgentFunctions::new(&[
+                f.clone(),
+                "load_file".into(),
+                "get_lock".into(),
+            ]));
+        // MySQL's image has a library of loadable functions that take locks: installed for the
+        // test (as root), so the call the agent is refused is one the server would run.
+        let addr = std::env::var(server).unwrap();
+        let loadable = "service_get_read_locks";
+        let admin = if server == "SPELAION_TEST_MYSQL" {
+            Some(
+                mysql_session_as(&engines::mysql(), &addr, "root", "spelaion-root")
+                    .await
+                    .unwrap(),
+            )
+        } else {
+            None
+        };
+        let drops = [
+            format!("drop function if exists {f}"),
+            format!("drop table if exists {t}"),
+        ];
+        let (admin, agent, drops) = (admin.as_ref(), &session, &drops);
+        let body = async {
+            run(
+                &session,
+                &format!(
+                    "drop table if exists {t}; \
+                     create table {t} (id int primary key, v varchar(80), n int); \
+                     drop function if exists {f}"
+                ),
+            )
+            .await;
+            raw(
+                &session,
+                &format!("create function {f}(x int) returns int deterministic return x + 1"),
+            )
+            .await;
+            if let Some(admin) = &admin {
+                run(
+                    admin,
+                    &format!(
+                        "create function if not exists {loadable} returns integer soname 'locking_service.so'"
+                    ),
+                )
+                .await;
+                assert_eq!(
+                    first(
+                        admin,
+                        &format!("select count(*) from mysql.func where name = '{loadable}'")
+                    )
+                    .await,
+                    "1",
+                    "{server}"
+                );
+            }
+
+            // Listed built-ins pass, in reads and writes.
+            for sql in [
+                format!(
+                    "select lower('A'), count(*), now() is not null, coalesce(null, 1), \
+                     date_format(now(), '%Y') from {t}"
+                ),
+                r#"select json_extract('{"a": 1}', '$.a'), concat_ws(',', 'a', 'b'), md5('x')"#
+                    .to_string(),
+                format!(
+                    "select id, row_number() over (order by id) from {t} \
+                     where id > (select count(*) from {t})"
+                ),
+                format!("explain select group_concat(v separator ',') from {t}"),
+            ] {
+                if let Err(e) = session.run_read_only(&sql, &limits(5)).await {
+                    panic!("{server}: {sql}: {e}");
+                }
+            }
+            session
+                .run_unattended_write(
+                    &format!(
+                        "insert into {t} values (1, concat(lower('X'), uuid()), length('ab')) \
+                         on duplicate key update n = values(n)"
+                    ),
+                    &write_limits(),
+                )
+                .await
+                .unwrap_or_else(|e| panic!("{server}: {e}"));
+
+            // A stored function, a loadable function and a refused name, as reads.
+            for (sql, name) in [
+                (format!("select {f}(1)"), f.clone()),
+                (format!("select spelaion.{f}(1)"), format!("spelaion.{f}")),
+                (format!("select `{f}`(1)"), format!("`{f}`")),
+                (
+                    format!("with x as (select {f}(id) as v from {t}) select * from x"),
+                    f.clone(),
+                ),
+                (
+                    format!("select {loadable}('ns', 'lock', 0)"),
+                    loadable.into(),
+                ),
+                ("select sleep(5)".into(), "sleep".into()),
+            ] {
+                not_listed(session.run_read_only(&sql, &limits(5)).await, &sql, &name);
+            }
+            rejected(
+                session
+                    .run_read_only("select load_file('/etc/passwd')", &limits(5))
+                    .await,
+                "load_file",
+            );
+            // And as writes.
+            for (sql, name) in [
+                (
+                    format!("insert into {t} values (2, 'x', {f}(1))"),
+                    f.clone(),
+                ),
+                (
+                    format!("update {t} set n = {f}(id) where id = 1"),
+                    f.clone(),
+                ),
+                (
+                    format!("update {t} set n = {loadable}('ns', 'lock', 0) where id = 1"),
+                    loadable.into(),
+                ),
+            ] {
+                write_not_listed(
+                    session.run_unattended_write(&sql, &write_limits()).await,
+                    &sql,
+                    &name,
+                );
+            }
+            assert!(matches!(
+                session
+                    .run_unattended_write(
+                        &format!("insert into {t} select 3, load_file('/etc/passwd'), 0"),
+                        &write_limits()
+                    )
+                    .await,
+                Err(WriteError::Rejected(_))
+            ));
+            // Nothing refused was sent: the table holds the one listed write.
+            assert_eq!(
+                first(&session, &format!("select count(*) from {t}")).await,
+                "1",
+                "{server}"
+            );
+            assert_eq!(
+                first(&session, &format!("select n from {t} where id = 1")).await,
+                "2",
+                "{server}"
+            );
+
+            // With the connection's entry, the stored function runs; a refused name stays
+            // refused, whatever the entries say.
+            let result = listed
+                .run_read_only(&format!("select {f}(1)"), &limits(1))
+                .await
+                .unwrap_or_else(|e| panic!("{server}: {e}"));
+            assert_eq!(result.rows, [[Value::Int(2)]], "{server}");
+            listed
+                .run_unattended_write(
+                    &format!("update {t} set n = {f}(n) where id = 1"),
+                    &write_limits(),
+                )
+                .await
+                .unwrap_or_else(|e| panic!("{server}: {e}"));
+            assert_eq!(
+                first(&session, &format!("select n from {t} where id = 1")).await,
+                "3",
+                "{server}"
+            );
+            for sql in [
+                "select load_file('/etc/passwd')",
+                "select get_lock('agent_fn', 0)",
+            ] {
+                rejected(listed.run_read_only(sql, &limits(1)).await, sql);
+            }
+            // Executable comments stay refused on the raw text (SDB-116), entries or not.
+            rejected(
+                listed
+                    .run_read_only(&format!("select 1 /*!50000 , {f}(1) */"), &limits(1))
+                    .await,
+                "executable comment",
+            );
+        };
+        cleaning_up(body, move |panicked| async move {
+            if let Some(admin) = admin {
+                run_cleanup(
+                    server,
+                    admin,
+                    &[format!("drop function if exists {loadable}")],
+                    panicked,
+                )
+                .await;
+            }
+            run_cleanup(server, agent, drops, panicked).await;
         })
         .await;
     }
@@ -832,7 +1416,7 @@ async fn sqlserver_writes_commit_roll_back_and_time_out() {
         )
         .await;
         let done = session
-            .run_write(
+            .run_unattended_write(
                 &format!("insert into {t} values (1, 10), (2, 20)"),
                 &write_limits(),
             )
@@ -840,7 +1424,7 @@ async fn sqlserver_writes_commit_roll_back_and_time_out() {
             .unwrap();
         assert_eq!(done.rows_affected, Some(2));
         let err = session
-            .run_write(
+            .run_unattended_write(
                 &format!("insert into {t} values (3, 30), (1, 0)"),
                 &write_limits(),
             )
@@ -856,7 +1440,7 @@ async fn sqlserver_writes_commit_roll_back_and_time_out() {
         ] {
             assert!(
                 matches!(
-                    session.run_write(&sql, &write_limits()).await,
+                    session.run_unattended_write(&sql, &write_limits()).await,
                     Err(WriteError::Rejected(_))
                 ),
                 "{sql}"
@@ -864,7 +1448,7 @@ async fn sqlserver_writes_commit_roll_back_and_time_out() {
         }
         let started = Instant::now();
         let err = session
-            .run_write(
+            .run_unattended_write(
                 &format!("update {t} set n = ({MSSQL_SLOW}) where id = 1"),
                 &write_limits(),
             )
@@ -877,6 +1461,330 @@ async fn sqlserver_writes_commit_roll_back_and_time_out() {
             first(&session, &format!("select sum(n) from {t}")).await,
             "30"
         );
+    };
+    cleaning_up(body, |panicked| {
+        run_cleanup("sqlserver", &session, &drops, panicked)
+    })
+    .await;
+}
+
+/// The server's answer to `sql`, sent straight to the driver: `Ok` when it ran, or the error.
+async fn sqlserver_answer(session: &Session, sql: &str) -> Result<(), String> {
+    async {
+        let mut events = session
+            .connection()
+            .execute(sql, &spelaion_driver_api::ExecOptions::default())
+            .await?;
+        while let Some(event) = events.next().await {
+            event?;
+        }
+        Ok::<_, spelaion_driver_api::DriverError>(())
+    }
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Whether SQL Server knows the built-in `name`: called with no arguments, it runs or fails for
+/// another reason than "not a recognized built-in function name" (its number of arguments, a
+/// missing OVER or WITHIN GROUP, a keyword's own syntax); a table-valued one, called in FROM,
+/// fails for another reason than an unknown object.
+async fn sqlserver_has_function(session: &Session, name: &str) -> Result<(), Vec<String>> {
+    let scalar = format!("select {name}()");
+    let Err(answer) = sqlserver_answer(session, &scalar).await else {
+        return Ok(());
+    };
+    if !answer.contains("is not a recognized built-in function name") {
+        return Ok(());
+    }
+    let table = format!("select * from {name}()");
+    match sqlserver_answer(session, &table).await {
+        Ok(()) => Ok(()),
+        Err(e) if !(e.contains("Invalid object name") || e.contains("is not a recognized")) => {
+            Ok(())
+        }
+        Err(e) => Err(vec![format!("{scalar}: {answer}"), format!("{table}: {e}")]),
+    }
+}
+
+/// Whether a value made by `declare` has the method `method`: called with no arguments, in the
+/// select list or in FROM (`nodes`), it runs or fails for another reason than an unknown method.
+async fn sqlserver_has_method(
+    session: &Session,
+    declare: &str,
+    method: &str,
+) -> Result<(), String> {
+    let mut answers = Vec::new();
+    for sql in [
+        format!("{declare}; select @v.{method}()"),
+        format!("{declare}; select * from @v.{method}() as n(c)"),
+    ] {
+        match sqlserver_answer(session, &sql).await {
+            Ok(()) => return Ok(()),
+            Err(e)
+                if e.contains("Could not find method")
+                    || e.contains("is not a valid function, property, or field")
+                    // In FROM, a name that is no method of the value.
+                    || e.contains("cannot have a column alias") =>
+            {
+                answers.push(format!("{sql}: {e}"));
+            }
+            Err(_) => return Ok(()),
+        }
+    }
+    Err(answers.join(" | "))
+}
+
+/// A test per engine fails when a listed name does not exist on the tested server (ADR-072,
+/// point 9): SQL Server is asked for every name of its list, and for every method agents may
+/// call on a value of its built-in types.
+#[tokio::test]
+async fn sqlserver_agent_function_list_exists_on_the_server() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some(session) = sqlserver().await else {
+        return;
+    };
+    let names = generated_agent_functions("sqlserver");
+    assert!(names.len() > 200, "{}", names.len());
+    let mut missing = Vec::new();
+    for name in &names {
+        if let Err(answers) = sqlserver_has_function(&session, name).await {
+            missing.push(format!("{name}: {}", answers.join(" | ")));
+        }
+    }
+    let xml = "declare @v xml = '<a>1</a>'";
+    let hierarchyid = "declare @v hierarchyid = '/1/'";
+    let geography = "declare @v geography = 'POINT(1 1)'";
+    let geometry = "declare @v geometry = 'POINT(1 1)'";
+    for method in SQLSERVER_XML_METHODS {
+        if let Err(answer) = sqlserver_has_method(&session, xml, method).await {
+            missing.push(answer);
+        }
+    }
+    for method in SQLSERVER_HIERARCHYID_METHODS {
+        if let Err(answer) = sqlserver_has_method(&session, hierarchyid, method).await {
+            missing.push(answer);
+        }
+    }
+    for method in SQLSERVER_SPATIAL_METHODS {
+        let on_geography = sqlserver_has_method(&session, geography, method).await;
+        let on_geometry = sqlserver_has_method(&session, geometry, method).await;
+        if let (Err(a), Err(b)) = (on_geography, on_geometry) {
+            missing.push(format!("{a} | {b}"));
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "listed and not known to the server:\n{}",
+        missing.join("\n")
+    );
+    // The probes themselves tell a missing function and a missing method.
+    assert!(
+        sqlserver_has_function(&session, "spelaion_no_such_function")
+            .await
+            .is_err()
+    );
+    assert!(sqlserver_has_method(&session, xml, "Value").await.is_err());
+    assert!(
+        sqlserver_has_method(&session, geography, "NoSuchMethod")
+            .await
+            .is_err()
+    );
+}
+
+/// Agents call SQL Server's listed built-ins and the methods of its built-in types; a user's
+/// scalar and table-valued functions and a name refused for everyone are refused, through
+/// `run_read_only` and `run_write`, and nothing is sent. A connection's entry allows `dbo.fn`,
+/// never the refused name.
+#[tokio::test]
+async fn sqlserver_agents_call_only_listed_functions() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some(session) = sqlserver().await else {
+        return;
+    };
+    let n = std::process::id();
+    let t = format!("agent_fn_t_{n}");
+    let f = format!("agent_fn_f_{n}");
+    let tvf = format!("agent_fn_tvf_{n}");
+    let listed = sqlserver()
+        .await
+        .unwrap()
+        .with_agent_functions(AgentFunctions::new(&[
+            format!("dbo.{f}"),
+            "openquery".into(),
+            "openrowset".into(),
+        ]));
+    let drops = [
+        format!("if object_id('dbo.{tvf}') is not null drop function dbo.{tvf}"),
+        format!("if object_id('dbo.{f}') is not null drop function dbo.{f}"),
+        format!("if object_id('{t}') is not null drop table {t}"),
+    ];
+    let body = async {
+        for drop in &drops {
+            raw(&session, drop).await;
+        }
+        raw(
+            &session,
+            &format!("create table {t} (id int primary key, v nvarchar(80), n int, x xml)"),
+        )
+        .await;
+        raw(
+            &session,
+            &format!("create function dbo.{f}(@x int) returns int as begin return @x + 1 end"),
+        )
+        .await;
+        raw(
+            &session,
+            &format!("create function dbo.{tvf}(@x int) returns table as return select @x as v"),
+        )
+        .await;
+
+        // Listed built-ins and methods pass, in reads and writes.
+        for sql in [
+            format!(
+                "select len('ab'), upper('a'), count(*), getdate(), coalesce(null, 1), \
+                 iif(1 > 0, 1, 0), datepart(year, getdate()) from {t}"
+            ),
+            format!(
+                "select id, row_number() over (order by id) from {t} \
+                 where id > (select count(*) from {t})"
+            ),
+            "select value from string_split('a,b', ',')".into(),
+            "select json_value('{\"a\": 1}', '$.a'), isjson('[]'), concat_ws(',', 'a', 'b')".into(),
+            "select s.g.STAsText(), s.g.STDistance(s.g) from (select geography::Point(1, 2, 4326) as g) s"
+                .into(),
+            format!("select x.value('(/a)[1]', 'int'), x.exist('/a') from {t}"),
+            format!("select n.c.value('.', 'int') from {t} cross apply {t}.x.nodes('/a') as n(c)"),
+            format!("explain select lower(v) from {t}"),
+        ] {
+            if let Err(e) = session.run_read_only(&sql, &limits(5)).await {
+                panic!("{sql}: {e}");
+            }
+        }
+        session
+            .run_unattended_write(
+                &format!(
+                    "insert into {t} (id, v, n, x) values (1, lower(convert(nvarchar(36), newid())), len('ab'), '<a>7</a>')"
+                ),
+                &write_limits(),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        // A user's scalar and table-valued functions, as reads.
+        for (sql, name) in [
+            (format!("select dbo.{f}(1)"), format!("dbo.{f}")),
+            (format!("select [dbo].[{f}](1)"), format!("[dbo].[{f}]")),
+            (
+                format!("select spelaion.dbo.{f}(1)"),
+                format!("spelaion.dbo.{f}"),
+            ),
+            (
+                format!("with x as (select dbo.{f}(id) as v from {t}) select * from x"),
+                format!("dbo.{f}"),
+            ),
+            (format!("select * from dbo.{tvf}(1)"), format!("dbo.{tvf}")),
+            // Without its schema, a table-valued function is found in the default schema.
+            (format!("select * from {tvf}(1)"), tvf.clone()),
+            (
+                format!("select * from {t} cross apply dbo.{tvf}(id) o"),
+                format!("dbo.{tvf}"),
+            ),
+            // Chained after a method's name: still the user's function.
+            (format!("select dbo.{f}(1).ToString()"), format!("dbo.{f}")),
+        ] {
+            not_listed(session.run_read_only(&sql, &limits(5)).await, &sql, &name);
+        }
+        // A static method of another type than the server's own is refused.
+        rejected(
+            session
+                .run_read_only("select dbo.NoType::Create(1)", &limits(5))
+                .await,
+            "static method",
+        );
+        // A rowset function and a four-part name stay refused for everyone.
+        for sql in [
+            "select * from openquery(other, 'select 1')".to_string(),
+            format!("select * from other.spelaion.dbo.{t}"),
+        ] {
+            rejected(session.run_read_only(&sql, &limits(5)).await, &sql);
+        }
+        // And as writes.
+        for (sql, name) in [
+            (
+                format!("insert into {t} (id, v, n) values (2, 'x', dbo.{f}(1))"),
+                format!("dbo.{f}"),
+            ),
+            (
+                format!("update {t} set n = dbo.{f}(id) where id = 1"),
+                format!("dbo.{f}"),
+            ),
+            (
+                format!("insert into {t} (id, v, n) select v + 10, 'y', 0 from dbo.{tvf}(1)"),
+                format!("dbo.{tvf}"),
+            ),
+        ] {
+            write_not_listed(
+                session.run_unattended_write(&sql, &write_limits()).await,
+                &sql,
+                &name,
+            );
+        }
+        for sql in [
+            format!(
+                "insert into {t} (id, v, n) select 3, a, 0 from openquery(other, 'select 1 as a')"
+            ),
+            format!("insert into {t} select * from other.spelaion.dbo.{t}"),
+        ] {
+            assert!(
+                matches!(
+                    session.run_unattended_write(&sql, &write_limits()).await,
+                    Err(WriteError::Rejected(_))
+                ),
+                "{sql}"
+            );
+        }
+        // Nothing refused was sent: the table holds the one listed write.
+        assert_eq!(
+            first(&session, &format!("select count(*) from {t}")).await,
+            "1"
+        );
+        assert_eq!(
+            first(&session, &format!("select n from {t} where id = 1")).await,
+            "2"
+        );
+
+        // With the connection's entry, the user's function runs, written with brackets too;
+        // a refused name stays refused, whatever the entries say.
+        let result = listed
+            .run_read_only(&format!("select dbo.{f}(1), [dbo].[{f}](2)"), &limits(1))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(result.rows, [[Value::Int(2), Value::Int(3)]]);
+        listed
+            .run_unattended_write(
+                &format!("update {t} set n = dbo.{f}(n) where id = 1"),
+                &write_limits(),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            first(&session, &format!("select n from {t} where id = 1")).await,
+            "3"
+        );
+        // The entry names `dbo.{f}`: another schema, or the table-valued function, is not it.
+        not_listed(
+            listed
+                .run_read_only(&format!("select * from dbo.{tvf}(1)"), &limits(1))
+                .await,
+            "tvf",
+            &format!("dbo.{tvf}"),
+        );
+        for sql in [
+            "select * from openquery(other, 'select 1')",
+            "select * from openrowset('SQLNCLI', 'Server=x;Trusted_Connection=yes', 'select 1')",
+        ] {
+            rejected(listed.run_read_only(sql, &limits(1)).await, sql);
+        }
     };
     cleaning_up(body, |panicked| {
         run_cleanup("sqlserver", &session, &drops, panicked)
@@ -924,7 +1832,7 @@ async fn destructive_table_ddl_preserves_existing_data() {
             ] {
                 assert!(
                     matches!(
-                        session.run_write(&sql, &write_limits()).await,
+                        session.run_unattended_write(&sql, &write_limits()).await,
                         Err(WriteError::Rejected(_))
                     ),
                     "{server}: {sql}"
@@ -940,7 +1848,7 @@ async fn destructive_table_ddl_preserves_existing_data() {
                 "{server}"
             );
             session
-                .run_write(
+                .run_unattended_write(
                     &format!("alter table {table} add column extra int"),
                     &write_limits(),
                 )
@@ -1001,7 +1909,7 @@ async fn mariadb_schema_replacement_preserves_tables() {
         ] {
             assert!(
                 matches!(
-                    session.run_write(&sql, &write_limits()).await,
+                    session.run_unattended_write(&sql, &write_limits()).await,
                     Err(WriteError::Rejected(_))
                 ),
                 "{sql}"
@@ -1110,7 +2018,7 @@ async fn duckdb_writes_commit_only_where_the_file_allows_them() {
         )
         .await;
         let done = session
-            .run_write(
+            .run_unattended_write(
                 "insert into notes values (1, 'a'), (2, 'b')",
                 &write_limits(),
             )
@@ -1118,7 +2026,7 @@ async fn duckdb_writes_commit_only_where_the_file_allows_them() {
             .unwrap();
         assert_eq!(done.rows_affected, Some(2));
         let err = session
-            .run_write(
+            .run_unattended_write(
                 "insert into notes values (3, 'c'), (1, 'dup')",
                 &write_limits(),
             )
@@ -1133,7 +2041,7 @@ async fn duckdb_writes_commit_only_where_the_file_allows_them() {
         ] {
             assert!(
                 matches!(
-                    session.run_write(sql, &write_limits()).await,
+                    session.run_unattended_write(sql, &write_limits()).await,
                     Err(WriteError::Rejected(_))
                 ),
                 "{sql}"
@@ -1145,7 +2053,7 @@ async fn duckdb_writes_commit_only_where_the_file_allows_them() {
     {
         let session = duckdb(&database, true).await;
         let err = session
-            .run_write("insert into notes values (5, 'e')", &write_limits())
+            .run_unattended_write("insert into notes values (5, 'e')", &write_limits())
             .await
             .unwrap_err();
         assert!(matches!(err, WriteError::Database(_)), "{err:?}");

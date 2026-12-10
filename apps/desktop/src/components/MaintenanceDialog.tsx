@@ -4,13 +4,14 @@
 // connection refuses it, its output lands in that tab's results and Messages, and VACUUM runs
 // outside any transaction (a new tab has none open).
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { type ConnectionKey } from "../connectionKey";
 import { useTranslation } from "react-i18next";
 import { call, commands } from "../api";
 import type { MaintenanceKindItem, MaintenanceOptionsItem_Deserialize as MaintenanceOptionsItem, MaintenancePlanItem, ObjectTargetItem_Deserialize as ObjectTargetItem } from "../bindings";
 import { connectTabFromExplorer, explorerDatabase } from "../connect";
 import { useApp } from "../store";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 const NO_OPTIONS: MaintenanceOptionsItem = {
   full: false,
@@ -91,6 +92,8 @@ export function MaintenanceDialog({
   onClose(): void;
 }) {
   const { t } = useTranslation("shell");
+  // The footer's submit button submits the form from outside it.
+  const formId = useId();
   const [options, setOptions] = useState<MaintenanceOptionsItem>(NO_OPTIONS);
   const [plan, setPlan] = useState<MaintenancePlanItem | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -127,21 +130,38 @@ export function MaintenanceDialog({
   }
 
   return (
-    <div className="modal-backdrop">
+    <DialogFrame
+      title={t("maintenance.title", { action, name })}
+      className="object-change-dialog maintenance-dialog"
+      onClose={onClose}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") { e.stopPropagation(); onClose(); }
+      }}
+      footer={
+        <DialogFooter
+          secondary={
+            <button className="ghost" type="button" onClick={() => openTab(false)} disabled={!plan}>
+              {t("objectChange.openInEditor")}
+            </button>
+          }
+        >
+          <button type="button" onClick={onClose}>
+            {t("cancel")}
+          </button>
+          <button type="submit" form={formId} className="primary" disabled={!plan} autoFocus>
+            {t("maintenance.run")}
+          </button>
+        </DialogFooter>
+      }
+    >
       <form
-        className="modal object-change-dialog maintenance-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("maintenance.title", { action, name })}
+        id={formId}
+        className="dialog-form"
         onSubmit={(e) => {
           e.preventDefault();
           openTab(true);
         }}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") { e.stopPropagation(); onClose(); }
-        }}
       >
-        <h2>{t("maintenance.title", { action, name })}</h2>
         {(shown.flags.length > 0 || shown.indexCleanup || shown.truncatePages || shown.checkMode) && (
           <fieldset className="maintenance-options">
             <legend className="muted small">{t("maintenance.options")}</legend>
@@ -201,19 +221,7 @@ export function MaintenanceDialog({
             {t("maintenance.failed", { detail: error })}
           </p>
         )}
-        <div className="modal-actions">
-          <button type="button" onClick={() => openTab(false)} disabled={!plan}>
-            {t("objectChange.openInEditor")}
-          </button>
-          <span className="spacer" />
-          <button type="button" onClick={onClose}>
-            {t("cancel")}
-          </button>
-          <button type="submit" className="primary" disabled={!plan} autoFocus>
-            {t("maintenance.run")}
-          </button>
-        </div>
       </form>
-    </div>
+    </DialogFrame>
   );
 }

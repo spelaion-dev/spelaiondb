@@ -127,6 +127,9 @@ pub struct Config {
     pub tunnels: Vec<TunnelEntry>,
     /// The repository's connection types (ADR-029): used only once it is trusted.
     pub team_types: TypesLayer,
+    /// When present, a call loaded these pins with its other configuration.
+    pub(crate) captured_known_hosts:
+        Option<Result<Option<spelaion_ssh::KnownHostsFile>, ConfigError>>,
     /// The user's connection types.
     pub user_types: TypesLayer,
     /// `user.toml` exists but does not load: its masking patterns are unknown, so every
@@ -137,6 +140,28 @@ pub struct Config {
 }
 
 impl Config {
+    /// Capture the team pins for a caller that uses one configuration view throughout a call.
+    pub fn capture_team_known_hosts(&mut self) {
+        self.captured_known_hosts = self
+            .workspace_root
+            .as_deref()
+            .map(crate::trust::read_known_hosts);
+    }
+
+    pub(crate) fn team_known_hosts(
+        &self,
+    ) -> Result<Option<spelaion_ssh::KnownHostsFile>, ConfigError> {
+        match &self.captured_known_hosts {
+            Some(captured) => captured.clone(),
+            None => self
+                .workspace_root
+                .as_deref()
+                .map(crate::trust::read_known_hosts)
+                .transpose()
+                .map(Option::flatten),
+        }
+    }
+
     pub fn connection(&self, id: &ConnectionId) -> Option<&ConnectionEntry> {
         self.connections.iter().find(|c| &c.id == id)
     }
@@ -360,18 +385,22 @@ pub(crate) fn validate_types(
     Ok(file)
 }
 
-/// A team's `connection-types.toml` may not waive a question (ADR-098): only a user may, for
-/// themselves, in the personal file. A repository can never loosen anyone.
+/// A team's `connection-types.toml` may not waive a question (ADR-098) or smart commit
+/// (ADR-101): only a user may, for themselves, in the personal file. A repository can never
+/// loosen anyone.
 fn refuse_team_waivers(
     path: &Path,
     file: ConnectionTypesFile,
 ) -> Result<ConnectionTypesFile, ConfigError> {
     for (id, kind) in &file.types {
-        if kind.waive_confirm_data_changes || kind.waive_confirm_execution {
+        if kind.waive_confirm_data_changes
+            || kind.waive_confirm_execution
+            || kind.waive_smart_commit
+        {
             return Err(ConfigError::new(
                 path,
                 format!(
-                    "connection type {id:?}: waive_confirm_data_changes and waive_confirm_execution belong in a user's own connection-types.toml, never in a team's"
+                    "connection type {id:?}: waive_confirm_data_changes, waive_confirm_execution and waive_smart_commit belong in a user's own connection-types.toml, never in a team's"
                 ),
             ));
         }
@@ -519,6 +548,10 @@ pub(crate) fn validate_connection(
     file: ConnectionFile,
 ) -> Result<ConnectionFile, ConfigError> {
     check_version(path, file.schema_version)?;
+    // ADR-072, point 3: a bare `*`, which would switch agents' function list off, and any
+    // entry that cannot be read are refused here, before anything uses the file.
+    crate::agent_functions::check_agent_functions(&file.mcp.functions)
+        .map_err(|e| ConfigError::new(path, e))?;
     if let Some(kind) = file.engine_kind.as_deref()
         && crate::engine_kind_base(kind) != Some(file.engine)
     {

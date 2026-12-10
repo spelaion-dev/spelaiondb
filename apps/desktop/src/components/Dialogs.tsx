@@ -1,13 +1,14 @@
 // Modal dialogs: password, repository trust, changes to trusted repository items, query
 // parameters, risky statements, a script paused after an error and SSH tunnel questions.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { call, commands } from "../api";
 import { usePreferences } from "../preferences";
 import { tabLabel } from "../connect";
 import { useApp, useDialogs } from "../store";
 import { refreshConnections } from "./Sidebar";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 export function Dialogs() {
   const password = useDialogs((s) => s.password);
@@ -38,16 +39,21 @@ export function Dialogs() {
   return null;
 }
 
-function Modal({ title, children, onCancel }: { title: string; children: React.ReactNode; onCancel(): void }) {
+/** These dialogs on the shared frame (ADR-100): Escape and the close button are `onCancel`, the
+ *  safe answer; `footer` is their actions, as they were. */
+function Modal({ title, children, footer, onCancel, closeDisabled }: { title: string; children: React.ReactNode; footer: React.ReactNode; onCancel(): void; closeDisabled?: boolean }) {
   return (
-    <div className="modal-backdrop">
-      <div className="modal" role="dialog" aria-modal="true" aria-label={title} onKeyDown={(e) => {
+    <DialogFrame
+      title={title}
+      footer={footer}
+      onClose={onCancel}
+      closeDisabled={closeDisabled}
+      onKeyDown={(e) => {
         if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onCancel(); }
-      }}>
-        <h2>{title}</h2>
-        {children}
-      </div>
-    </div>
+      }}
+    >
+      {children}
+    </DialogFrame>
   );
 }
 
@@ -61,7 +67,14 @@ function PasswordDialog() {
   if (!request) return null;
   const submit = () => request.resolve({ password: value, remember });
   return (
-    <Modal title={t("passwordFor", { connection: request.connectionName })} onCancel={() => request.resolve(null)}>
+    <Modal title={t("passwordFor", { connection: request.connectionName })} onCancel={() => request.resolve(null)} footer={
+      <DialogFooter>
+        <button onClick={() => request.resolve(null)}>{t("cancel")}</button>
+        <button className="primary" onClick={submit}>
+          {t("connect")}
+        </button>
+      </DialogFooter>
+    }>
       {request.error && <p className="error">{request.error}</p>}
       <label className="modal-field">
         <span>{t("password")}</span>
@@ -82,12 +95,6 @@ function PasswordDialog() {
           {t("rememberPassword")}
         </label>
       )}
-      <div className="modal-actions">
-        <button onClick={() => request.resolve(null)}>{t("cancel")}</button>
-        <button className="primary" onClick={submit}>
-          {t("connect")}
-        </button>
-      </div>
     </Modal>
   );
 }
@@ -97,18 +104,19 @@ function TrustDialog() {
   const request = useDialogs((s) => s.trust);
   if (!request) return null;
   return (
-    <Modal title={t("trustRepository")} onCancel={() => request.resolve(false)}>
+    <Modal title={t("trustRepository")} onCancel={() => request.resolve(false)} footer={
+      <DialogFooter>
+        <button onClick={() => request.resolve(false)}>{t("dontTrust")}</button>
+        <button className="primary" onClick={() => request.resolve(true)}>
+          {t("trust")}
+        </button>
+      </DialogFooter>
+    }>
       <p className="mono small">{request.workspace ?? t("thisRepository")}</p>
       <p>
         {t("trustExplanation")}
       </p>
       <p className="muted small">{t("trustAdvice")}</p>
-      <div className="modal-actions">
-        <button onClick={() => request.resolve(false)}>{t("dontTrust")}</button>
-        <button className="primary" onClick={() => request.resolve(true)}>
-          {t("trust")}
-        </button>
-      </div>
     </Modal>
   );
 }
@@ -120,6 +128,8 @@ function VariablesDialog() {
   const request = useDialogs((s) => s.variables);
   const [values, setValues] = useState<Record<string, string>>({});
   const first = useRef<HTMLInputElement>(null);
+  // The footer's Save submits the form from outside it.
+  const formId = useId();
   useEffect(() => first.current?.focus(), []);
   if (!request) return null;
   const complete = request.names.every((name) => (values[name] ?? "").trim() !== "");
@@ -127,9 +137,19 @@ function VariablesDialog() {
     if (complete) request.resolve(Object.fromEntries(request.names.map((name) => [name, (values[name] ?? "").trim()])));
   };
   return (
-    <Modal title={t("variables.title")} onCancel={() => request.resolve(null)}>
+    <Modal title={t("variables.title")} onCancel={() => request.resolve(null)} footer={
+      <DialogFooter>
+        <button type="button" onClick={() => request.resolve(null)}>
+          {t("cancel")}
+        </button>
+        <button type="submit" form={formId} className="primary" disabled={!complete}>
+          {t("variables.save")}
+        </button>
+      </DialogFooter>
+    }>
       <p>{t("variables.explanation")}</p>
       <form
+        id={formId}
         className="variables-form"
         onSubmit={(e) => {
           e.preventDefault();
@@ -150,14 +170,6 @@ function VariablesDialog() {
           </label>
         ))}
         <p className="muted small">{t("variables.advice")}</p>
-        <div className="modal-actions">
-          <button type="button" onClick={() => request.resolve(null)}>
-            {t("cancel")}
-          </button>
-          <button type="submit" className="primary" disabled={!complete}>
-            {t("variables.save")}
-          </button>
-        </div>
       </form>
     </Modal>
   );
@@ -177,7 +189,14 @@ function ChangeDialog() {
         ? t("change.knownHosts")
         : t("change.connection", { name });
   return (
-    <Modal title={request.isNew ? t("change.newTitle") : t("change.title")} onCancel={() => request.resolve(false)}>
+    <Modal title={request.isNew ? t("change.newTitle") : t("change.title")} onCancel={() => request.resolve(false)} footer={
+      <DialogFooter>
+        <button onClick={() => request.resolve(false)}>{t("change.reject")}</button>
+        <button className="primary" onClick={() => request.resolve(true)}>
+          {t("change.accept")}
+        </button>
+      </DialogFooter>
+    }>
       <p>{request.isNew ? t("change.newExplanation", { what }) : t("change.explanation", { what })}</p>
       <div className="change-table-wrap">
         <table className="change-table">
@@ -200,12 +219,6 @@ function ChangeDialog() {
         </table>
       </div>
       <p className="muted small">{t("change.advice")}</p>
-      <div className="modal-actions">
-        <button onClick={() => request.resolve(false)}>{t("change.reject")}</button>
-        <button className="primary" onClick={() => request.resolve(true)}>
-          {t("change.accept")}
-        </button>
-      </div>
     </Modal>
   );
 }
@@ -217,7 +230,14 @@ function TextDialog() {
   if (!request) return null;
   const submit = () => value.trim() && request.resolve(value.trim());
   return (
-    <Modal title={request.title} onCancel={() => request.resolve(null)}>
+    <Modal title={request.title} onCancel={() => request.resolve(null)} footer={
+      <DialogFooter>
+        <button onClick={() => request.resolve(null)}>{t("params.cancel")}</button>
+        <button className="primary" disabled={!value.trim()} onClick={submit}>
+          {request.confirm}
+        </button>
+      </DialogFooter>
+    }>
       <label className="field">
         <span>{request.label}</span>
         <input
@@ -231,12 +251,6 @@ function TextDialog() {
           maxLength={200}
         />
       </label>
-      <div className="modal-actions">
-        <button onClick={() => request.resolve(null)}>{t("params.cancel")}</button>
-        <button className="primary" disabled={!value.trim()} onClick={submit}>
-          {request.confirm}
-        </button>
-      </div>
     </Modal>
   );
 }
@@ -250,7 +264,14 @@ function ParamsDialog() {
   if (!request) return null;
   const submit = () => request.resolve(values);
   return (
-    <Modal title={t(request.variables ? "params.variablesTitle" : "params.title")} onCancel={() => request.resolve(null)}>
+    <Modal title={t(request.variables ? "params.variablesTitle" : "params.title")} onCancel={() => request.resolve(null)} footer={
+      <DialogFooter>
+        <button onClick={() => request.resolve(null)}>{t("params.cancel")}</button>
+        <button className="primary" onClick={submit}>
+          {t("params.run")}
+        </button>
+      </DialogFooter>
+    }>
       <p className="muted small">{t(request.variables ? "params.variablesExplanation" : "params.explanation")}</p>
       <div
         className="params-list"
@@ -270,12 +291,6 @@ function ParamsDialog() {
             />
           </label>
         ))}
-      </div>
-      <div className="modal-actions">
-        <button onClick={() => request.resolve(null)}>{t("params.cancel")}</button>
-        <button className="primary" onClick={submit}>
-          {t("params.run")}
-        </button>
       </div>
     </Modal>
   );
@@ -305,7 +320,17 @@ function StatementsDialog() {
     return next;
   });
   return (
-    <Modal title={t("pick.title")} onCancel={() => request.resolve(null)}>
+    <Modal title={t("pick.title")} onCancel={() => request.resolve(null)} footer={
+      <DialogFooter>
+        <button onClick={() => request.resolve(null)}>{t("pick.cancel")}</button>
+        <button disabled={checked.size === 0} onClick={() => request.resolve([...checked].sort((a, b) => a - b))}>
+          {t("pick.runChecked", { count: checked.size })}
+        </button>
+        <button ref={all} className="primary" onClick={() => request.resolve("all")}>
+          {t("pick.runAll", { count })}
+        </button>
+      </DialogFooter>
+    }>
       <p>{t("pick.explanation", { count })}</p>
       <ol
         className="pick-list"
@@ -322,15 +347,6 @@ function StatementsDialog() {
         ))}
       </ol>
       {count > shown.length && <p className="muted small">{t("pick.more", { count: count - shown.length })}</p>}
-      <div className="modal-actions">
-        <button onClick={() => request.resolve(null)}>{t("pick.cancel")}</button>
-        <button disabled={checked.size === 0} onClick={() => request.resolve([...checked].sort((a, b) => a - b))}>
-          {t("pick.runChecked", { count: checked.size })}
-        </button>
-        <button ref={all} className="primary" onClick={() => request.resolve("all")}>
-          {t("pick.runAll", { count })}
-        </button>
-      </div>
       <PickKeys count={Math.min(count, 9)} onPick={(index) => request.resolve([index])} />
     </Modal>
   );
@@ -417,7 +433,26 @@ function RiskDialog() {
     }
   })();
   return (
-    <Modal title={t("risk.title")} onCancel={() => !busy && request.resolve(false)}>
+    <Modal title={t("risk.title")} onCancel={() => !busy && request.resolve(false)} closeDisabled={busy} footer={
+      <DialogFooter>
+        <button ref={cancel} disabled={busy} onClick={() => request.resolve(false)}>
+          {t("risk.cancel")}
+        </button>
+        {waiver && (
+          <button disabled={wait > 0 || busy} onClick={() => void waiveAndRun(waiver.typeId)}>
+            {busy ? t("risk.waiving") : t("risk.waiveAndRun", { type: waiver.typeName })}
+          </button>
+        )}
+        <button
+          className={onlyExecution ? undefined : "danger"}
+          disabled={wait > 0 || busy}
+          title={wait > 0 ? t("risk.runInHint") : undefined}
+          onClick={() => request.resolve(true)}
+        >
+          {onlyExecution ? t("risk.runConfirmed") : wait > 0 ? t("risk.runIn", { seconds: wait }) : t("risk.run")}
+        </button>
+      </DialogFooter>
+    }>
       <p>
         {t(onlyExecution ? "risk.executionExplanation" : onlyOtherReading ? "risk.otherReadingExplanation" : "risk.explanation", {
           connection: request.connection,
@@ -439,24 +474,6 @@ function RiskDialog() {
           {t("risk.waiveFailed", { detail: waiveError })}
         </p>
       )}
-      <div className="modal-actions">
-        <button ref={cancel} disabled={busy} onClick={() => request.resolve(false)}>
-          {t("risk.cancel")}
-        </button>
-        {waiver && (
-          <button disabled={wait > 0 || busy} onClick={() => void waiveAndRun(waiver.typeId)}>
-            {busy ? t("risk.waiving") : t("risk.waiveAndRun", { type: waiver.typeName })}
-          </button>
-        )}
-        <button
-          className={onlyExecution ? undefined : "danger"}
-          disabled={wait > 0 || busy}
-          title={wait > 0 ? t("risk.runInHint") : undefined}
-          onClick={() => request.resolve(true)}
-        >
-          {onlyExecution ? t("risk.runConfirmed") : wait > 0 ? t("risk.runIn", { seconds: wait }) : t("risk.run")}
-        </button>
-      </div>
     </Modal>
   );
 }
@@ -475,17 +492,18 @@ function ScriptErrorDialog() {
     ? t("scriptError.titleInTab", { index: request.statement, tab: tabLabel(tab) })
     : t("scriptError.title", { index: request.statement });
   return (
-    <Modal title={title} onCancel={() => request.resolve("stop")}>
-      <pre className="error-box">{request.message}</pre>
-      <p>{t("scriptError.remaining", { count: request.remaining })}</p>
-      <p className="muted small">{t("scriptError.hint")}</p>
-      <div className="modal-actions">
+    <Modal title={title} onCancel={() => request.resolve("stop")} footer={
+      <DialogFooter>
         <button ref={stop} onClick={() => request.resolve("stop")}>
           {t("scriptError.stop")}
         </button>
         <button onClick={() => request.resolve("skip")}>{t("scriptError.skip")}</button>
         <button onClick={() => request.resolve("skipAll")}>{t("scriptError.skipAll")}</button>
-      </div>
+      </DialogFooter>
+    }>
+      <pre className="error-box">{request.message}</pre>
+      <p>{t("scriptError.remaining", { count: request.remaining })}</p>
+      <p className="muted small">{t("scriptError.hint")}</p>
     </Modal>
   );
 }
@@ -498,9 +516,8 @@ function ChoiceDialog() {
   if (!request) return null;
   const primary = request.choices.findIndex((c) => c.primary);
   return (
-    <Modal title={request.title} onCancel={() => request.resolve(null)}>
-      <p className="choice-message">{request.message}</p>
-      <div className="modal-actions">
+    <Modal title={request.title} onCancel={() => request.resolve(null)} footer={
+      <DialogFooter>
         {request.choices.map((c, i) => (
           <button
             key={c.id}
@@ -511,7 +528,9 @@ function ChoiceDialog() {
             {c.label}
           </button>
         ))}
-      </div>
+      </DialogFooter>
+    }>
+      <p className="choice-message">{request.message}</p>
     </Modal>
   );
 }
@@ -532,7 +551,16 @@ function OpenTransactionsDialog() {
   const title = t(`openTransactions.title${kind}.${request.action}`);
   const proceed = t(`openTransactions.proceed${kind}.${request.action}`);
   return (
-    <Modal title={title} onCancel={() => request.resolve(false)}>
+    <Modal title={title} onCancel={() => request.resolve(false)} footer={
+      <DialogFooter>
+        <button ref={cancel} onClick={() => request.resolve(false)}>
+          {t("openTransactions.cancel")}
+        </button>
+        <button className="danger" onClick={() => request.resolve(true)}>
+          {proceed}
+        </button>
+      </DialogFooter>
+    }>
       {transactions && (
         <>
           <p>{t("openTransactions.explanation", { count: request.tabs.length })}</p>
@@ -568,14 +596,6 @@ function OpenTransactionsDialog() {
       {transactions && <p className="muted small">{t("openTransactions.hint")}</p>}
       {request.unsaved.length > 0 && <p className="muted small">{t("openTransactions.unsavedHint")}</p>}
       {request.unkept.length > 0 && <p className="muted small">{t("openTransactions.unkeptHint")}</p>}
-      <div className="modal-actions">
-        <button ref={cancel} onClick={() => request.resolve(false)}>
-          {t("openTransactions.cancel")}
-        </button>
-        <button className="danger" onClick={() => request.resolve(true)}>
-          {proceed}
-        </button>
-      </div>
     </Modal>
   );
 }
@@ -596,19 +616,20 @@ function InteractionDialog() {
   const r = item.request;
   if (r.kind === "unknownHost") {
     return (
-      <Modal title={t("unknownSshServer")} onCancel={() => answer(false)}>
+      <Modal title={t("unknownSshServer")} onCancel={() => answer(false)} footer={
+        <DialogFooter>
+          <button onClick={() => answer(false)}>{t("cancel")}</button>
+          <button className="primary" onClick={() => answer(true)}>
+            {t("trustAndRemember")}
+          </button>
+        </DialogFooter>
+      }>
         <p>
           <Trans t={t} i18nKey="unknownHostPrompt" values={{ host: r.host, port: r.port, hop: r.hop }} components={{ strong: <strong /> }} />
         </p>
         <p className="mono fingerprint">
           {r.algorithm} {r.fingerprint}
         </p>
-        <div className="modal-actions">
-          <button onClick={() => answer(false)}>{t("cancel")}</button>
-          <button className="primary" onClick={() => answer(true)}>
-            {t("trustAndRemember")}
-          </button>
-        </div>
       </Modal>
     );
   }
@@ -640,7 +661,14 @@ function InteractionDialog() {
       break;
   }
   return (
-    <Modal title={title} onCancel={() => answer(false)}>
+    <Modal title={title} onCancel={() => answer(false)} footer={
+      <DialogFooter>
+        <button onClick={() => answer(false)}>{t("cancel")}</button>
+        <button className="primary" onClick={() => answer(true)}>
+          {action}
+        </button>
+      </DialogFooter>
+    }>
       <p className="mono small">{prompt}</p>
       <input
         autoFocus
@@ -659,12 +687,6 @@ function InteractionDialog() {
           {t("rememberPassphrase")}
         </label>
       )}
-      <div className="modal-actions">
-        <button onClick={() => answer(false)}>{t("cancel")}</button>
-        <button className="primary" onClick={() => answer(true)}>
-          {action}
-        </button>
-      </div>
     </Modal>
   );
 }

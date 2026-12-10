@@ -4,8 +4,10 @@
 //! adapters over this crate. Everything that has to be the same for all of them lives here.
 
 mod agent_folders;
+mod agent_functions;
 pub mod agent_state;
 mod app_log;
+pub mod approval;
 pub mod audit;
 pub mod backup;
 mod catalog;
@@ -21,6 +23,7 @@ mod data_search;
 pub mod diagnostics;
 mod display;
 mod edit;
+mod editability;
 mod editor_snippets;
 mod er;
 mod export;
@@ -50,6 +53,7 @@ pub mod launch;
 mod load_rows;
 mod locks;
 pub mod masking;
+mod mcp_server_state;
 mod mongodb_srv;
 pub mod notebook;
 pub(crate) mod objects;
@@ -67,6 +71,7 @@ mod progress;
 mod query_page;
 mod readonly;
 mod references;
+mod refused_functions;
 mod resolve;
 #[cfg(test)]
 mod result_end_tests;
@@ -113,7 +118,18 @@ mod variables;
 mod write;
 
 pub use agent_folders::{AgentFolder, ConnectionAgents, FolderAgents, agents_by_folder};
-pub use agent_state::{AgentFailure, FailureCode, access_code, all_agents_read_only};
+pub use agent_functions::{
+    AgentFunctionRefusal, AgentFunctions, POSTGRES_REVIEWED_VOLATILE,
+    SQLSERVER_HIERARCHYID_METHODS, SQLSERVER_SPATIAL_METHODS, SQLSERVER_XML_METHODS,
+    classify_agent_read, generated_agent_functions, generated_mysql_agent_functions,
+    generated_sqlite_agent_functions,
+};
+pub use agent_functions::{
+    generated_clickhouse_agent_functions, generated_clickhouse_table_functions,
+};
+pub use agent_state::{
+    AgentFailure, FailureCode, access_code, agents_ask_approval, all_agents_read_only,
+};
 pub use app_log::{
     AppLog, LogEntry, LogLevel, LogPage, MAX_LOG_BYTES, MAX_LOG_ENTRIES, scrub as scrub_log,
 };
@@ -160,6 +176,9 @@ pub use edit::{
     CellInput, EditError, EditTarget, RowChange, UpdateCopyError, UpdateSource, UpdateTable,
     apply_edits, check_edit_policy, edit_statements, editable_query_source, editable_query_table,
     result_edit_table, update_copy_table,
+};
+pub use editability::{
+    Editability, QueryEditability, ReadOnlyReason, query_editability, table_editability,
 };
 pub use editor_snippets::{
     MAX_SCRIPT_TEMPLATE, MAX_SNIPPET_BODY, MAX_SNIPPET_DESCRIPTION, MAX_SNIPPET_NAME, MAX_SNIPPETS,
@@ -230,6 +249,7 @@ pub use load_rows::{
 };
 pub use locks::{BlockingNode, Lock, LockSnapshot, LockWait, blocking_tree, list_locks};
 pub use masking::{MASK, MaskPolicy};
+pub use mcp_server_state::{McpServerState, mcp_clients_set_up, mcp_server_state};
 pub use objects::{
     AlterationPlan, ColumnEdit, CreateKind, DroppedConstraint, EditableColumn, FoundObject,
     GrantedPrivilege, NewColumn, NewForeignKey, NewIndex, NewIndexKind, NewPrincipal, NewTable,
@@ -282,6 +302,7 @@ pub use references::{
     ReferenceOutcome, RowReference, TableKey, check_key_table, find_key, follow, key_rows,
     query_key_table, read_references, reference_targets, table_keys,
 };
+pub use refused_functions::{RefusedFunctionCount, refused_function};
 pub use resolve::{
     EchoLine, ResolvedScript, ScriptEcho, StatementOrigin, missing_variables, resolve_script,
 };
@@ -309,8 +330,8 @@ pub use selection_stats::{
 pub use server_family::ServerFamily;
 pub use server_settings::{ServerSetting, SettingKind, server_settings};
 pub use session::{
-    AnswerError, CoreEvent, ErrorAnswer, ErrorTicket, OnError, RunState, ScriptOptions, ScriptStop,
-    ScriptSummary, Session, StatementEnd, StatementError,
+    AnswerError, CoreEvent, ErrorAnswer, ErrorTicket, FailedStatement, LISTED_FAILURES, OnError,
+    RunState, ScriptOptions, ScriptStop, ScriptSummary, Session, StatementEnd, StatementError,
 };
 pub use session_read_only::{SessionReadOnlyError, set_session_read_only};
 pub use session_setup::{
@@ -324,6 +345,7 @@ pub use settings_transfer::{
 pub use shortcuts::{MAX_SHORTCUT_LENGTH, MAX_SHORTCUT_OVERRIDES, ShortcutError, check_shortcut};
 pub use sort::{MAX_SORT_KEYS, SortKey, ViewError};
 pub use spelaion_store::ShortcutOverride;
+pub use spelaion_store::{AuditApproval, McpApprovalSettings};
 pub use spelaion_store::{
     AuditFilter, AuditFolder, AuditRecord, AuditSession, Decision as AuditDecision, HistoryEntry,
     HistoryFilter, HistoryOutcome, HistoryPage, HistoryStatus, Snippet, SnippetFilter,
@@ -332,10 +354,11 @@ pub use spelaion_store::{
 pub use spelaion_store::{
     BackupPreferences, Bookmark, BookmarkKind, DEFAULT_EDITOR_ZOOM, DEFAULT_INTERFACE_SIZE,
     EDITOR_ZOOMS, EditorPreferences, EditorSnippet, ExplorerFilter, ExplorerPreferences,
-    FilterKind, FilteredTable, GridPreferences, INTERFACE_SIZES, MapPreferences, RecentFile,
-    SIDE_PANEL_DEFAULT_WIDTH, SIDE_PANEL_MAX_WIDTH, SIDE_PANEL_MIN_WIDTH, SavedFile, SavedTab,
-    SavedTabs, ScriptErrorMode, ScriptPreferences, SidePanelPreferences, TILE_ATTRIBUTION_MAX,
-    TILE_NAME_MAX, TILE_URL_MAX, TileServerError, check_attribution_link, check_tile_server,
+    FilterKind, FilteredTable, GridPreferences, INTERFACE_SIZES, MapPreferences, RecentConnection,
+    RecentFile, SIDE_PANEL_DEFAULT_WIDTH, SIDE_PANEL_MAX_WIDTH, SIDE_PANEL_MIN_WIDTH, SavedFile,
+    SavedTab, SavedTabs, ScriptErrorMode, ScriptPreferences, SidePanelPreferences,
+    TILE_ATTRIBUTION_MAX, TILE_NAME_MAX, TILE_URL_MAX, TileServerError, check_attribution_link,
+    check_tile_server,
 };
 pub use sql_file::{
     FileEncoding, FileError, FileFormat, LineEnding, MAX_FILE_BYTES, SaveCheck, SqlFile,
@@ -375,7 +398,8 @@ pub use variables::{
     script_variables, substitute_variables,
 };
 pub use write::{
-    AgentAccess, AgentView, ReadOnlyBecause, WriteError, WriteLimits, WriteResult, agent_access,
-    agent_access_with_override, agent_view, agent_view_with_override, agent_workspace, check_write,
-    has_read_barrier, runs_agent_writes,
+    AgentAccess, AgentRules, AgentView, PermitRefusal, ReadOnlyBecause, WriteError, WriteLimits,
+    WritePermit, WriteResult, agent_access, agent_view, agent_workspace, check_agent_write,
+    check_write, check_write_before_approval, has_read_barrier, permit_write, runs_agent_writes,
+    type_asks_approval,
 };

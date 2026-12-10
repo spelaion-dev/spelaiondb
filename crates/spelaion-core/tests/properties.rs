@@ -1010,6 +1010,7 @@ const ASKS_FOR_NOTHING: Safeguards = Safeguards {
     close_idle_transaction_after: None,
     manual_commit: false,
     smart_commit: false,
+    confirm_agent_writes: false,
 };
 
 /// Whether each byte of `script` is code for the dialect's `code_ranges`.

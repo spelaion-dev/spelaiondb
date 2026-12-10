@@ -11,7 +11,10 @@ use spelaion_driver_api::{
     Dialect, LogicalType, NameFilter, ObjectKind, TableInfo, TransactionState, Value,
     literal_pattern,
 };
-use sqlparser::ast::{Expr, GroupByExpr, SelectItem, SetExpr, Statement, TableFactor};
+use sqlparser::ast::{
+    Expr, GroupByExpr, Ident, SelectItem, SelectItemQualifiedWildcardKind, SetExpr, Statement,
+    TableFactor, WildcardAdditionalOptions,
+};
 use sqlparser::parser::Parser;
 
 use crate::export::sql_literal;
@@ -23,6 +26,12 @@ use crate::session::{CoreEvent, Session};
 
 /// Identify only direct columns from one real table. Complex projections, joins and
 /// derived tables are deliberately excluded: their result columns may not identify rows.
+///
+/// A column or wildcard may be qualified by the table (SDB-630, ADR-061 point 2): by its alias
+/// when the query gives one (`c.name`, `c.*`), else by the end of its name as the query writes
+/// it (`customers.name`, `shop.customers.name` for `FROM shop.customers`). A qualifier that
+/// names anything else, or has more parts than the table's name in the query, leaves the
+/// result read-only. An alias that renames the table's columns (`FROM t c(a, b)`) does too.
 pub fn editable_query_source(dialect: &dyn Dialect, sql: &str) -> Option<(Option<String>, String)> {
     if dialect.split_statements(sql).len() != 1 {
         return None;
@@ -34,20 +43,80 @@ pub fn editable_query_source(dialect: &dyn Dialect, sql: &str) -> Option<(Option
     let SetExpr::Select(select) = query.body.as_ref() else {
         return None;
     };
+    let [from] = select.from.as_slice() else {
+        return None;
+    };
+    if !from.joins.is_empty() {
+        return None;
+    }
+    let TableFactor::Table {
+        name,
+        alias,
+        args: None,
+        version: None,
+        ..
+    } = &from.relation
+    else {
+        return None;
+    };
+    if alias
+        .as_ref()
+        .is_some_and(|alias| !alias.columns.is_empty())
+    {
+        return None;
+    }
+    let table_parts: Vec<&Ident> = name
+        .0
+        .iter()
+        .map(|part| part.as_ident())
+        .collect::<Option<_>>()?;
+    // What a column may be qualified by: the alias alone when there is one (the engines refuse
+    // the table's name then), else the end of the table's name as written.
+    let names_table = |qualifier: &[Ident]| match alias {
+        Some(alias) => matches!(qualifier, [only] if same_ident(only, &alias.name)),
+        None => {
+            !qualifier.is_empty()
+                && qualifier.len() <= table_parts.len()
+                && qualifier
+                    .iter()
+                    .rev()
+                    .zip(table_parts.iter().rev())
+                    .all(|(q, t)| same_ident(q, t))
+        }
+    };
+    let plain_wildcard = |options: &WildcardAdditionalOptions| {
+        options.opt_ilike.is_none()
+            && options.opt_exclude.is_none()
+            && options.opt_except.is_none()
+            && options.opt_replace.is_none()
+            && options.opt_rename.is_none()
+            && options.opt_alias.is_none()
+    };
     let projection_is_plain = match select.projection.as_slice() {
-        [SelectItem::Wildcard(options)] => {
-            options.opt_ilike.is_none()
-                && options.opt_exclude.is_none()
-                && options.opt_except.is_none()
-                && options.opt_replace.is_none()
-                && options.opt_rename.is_none()
-                && options.opt_alias.is_none()
+        [SelectItem::Wildcard(options)] => plain_wildcard(options),
+        [
+            SelectItem::QualifiedWildcard(
+                SelectItemQualifiedWildcardKind::ObjectName(qualifier),
+                options,
+            ),
+        ] => {
+            plain_wildcard(options)
+                && qualifier
+                    .0
+                    .iter()
+                    .map(|part| part.as_ident().cloned())
+                    .collect::<Option<Vec<_>>>()
+                    .is_some_and(|qualifier| names_table(&qualifier))
         }
         items => {
             !items.is_empty()
-                && items
-                    .iter()
-                    .all(|item| matches!(item, SelectItem::UnnamedExpr(Expr::Identifier(_))))
+                && items.iter().all(|item| match item {
+                    SelectItem::UnnamedExpr(Expr::Identifier(_)) => true,
+                    SelectItem::UnnamedExpr(Expr::CompoundIdentifier(parts)) => {
+                        matches!(parts.split_last(), Some((_, qualifier)) if names_table(qualifier))
+                    }
+                    _ => false,
+                })
         }
     };
     if !projection_is_plain
@@ -63,31 +132,21 @@ pub fn editable_query_source(dialect: &dyn Dialect, sql: &str) -> Option<(Option
     {
         return None;
     }
-    let [from] = select.from.as_slice() else {
-        return None;
-    };
-    if !from.joins.is_empty() {
-        return None;
-    }
-    let TableFactor::Table {
-        name,
-        args: None,
-        version: None,
-        ..
-    } = &from.relation
-    else {
-        return None;
-    };
-    let parts: Vec<_> = name
-        .0
-        .iter()
-        .map(|part| part.as_ident().map(|id| id.value.clone()))
-        .collect::<Option<_>>()?;
-    match parts.as_slice() {
-        [name] => Some((None, name.clone())),
-        [schema, name] => Some((Some(schema.clone()), name.clone())),
+    match table_parts.as_slice() {
+        [name] => Some((None, name.value.clone())),
+        [schema, name] => Some((Some(schema.value.clone()), name.value.clone())),
         _ => None,
     }
+}
+
+/// Whether a qualifier's part names the same thing as the table's: equal, or equal but for
+/// ASCII case when either is unquoted (the engines fold or ignore an unquoted name's case). The
+/// engine that ran the query already resolved it to the one table in its FROM; this only keeps
+/// a qualifier that plainly names something else read-only.
+fn same_ident(qualifier: &Ident, table: &Ident) -> bool {
+    qualifier.value == table.value
+        || ((qualifier.quote_style.is_none() || table.quote_style.is_none())
+            && qualifier.value.eq_ignore_ascii_case(&table.value))
 }
 
 /// The table whose rows a query's `result` shows, so it can be edited like a table data tab
@@ -125,10 +184,21 @@ pub(crate) async fn query_table(
 /// Engines whose query results [`query_table_schema`] can match to the table the engine read.
 const QUERY_TABLE_ENGINES: [&str; 5] = ["postgres", "mysql", "sqlserver", "sqlite", "duckdb"];
 
+/// Why a result whose statement is not named alone is not matched to a table: by
+/// [`query_result_table`]'s rule, whose first check is the engine and whose second finds no
+/// one statement.
+pub(crate) fn unnamed_statement(session: &Session) -> UpdateCopyError {
+    if QUERY_TABLE_ENGINES.contains(&session.dialect().name()) {
+        UpdateCopyError::NotOneTable
+    } else {
+        UpdateCopyError::QueryOnEngine
+    }
+}
+
 /// The table a query's `result` shows, with the target its statements are written through,
 /// or why its rows cannot be matched to that table's rows: the rule of
 /// [`editable_query_table`], with its reasons (SDB-388).
-async fn query_result_table(
+pub(crate) async fn query_result_table(
     session: &Session,
     result: ResultId,
     sql: &str,
@@ -1172,6 +1242,56 @@ mod tests {
             "select * from orders union select * from other",
             "select * from orders; select * from other",
             "delete from orders",
+        ] {
+            assert_eq!(editable_query_source(&dialect, sql), None, "{sql}");
+        }
+    }
+
+    /// SDB-630: a column or wildcard qualified by the table's alias or name is as plain as a
+    /// bare one; a qualifier naming anything else is not.
+    #[test]
+    fn editable_query_accepts_columns_qualified_by_the_table() {
+        let dialect = spelaion_dialect::PostgresDialect;
+        for (sql, schema) in [
+            (
+                "select c.id, c.name from customers c where c.country = 'ES'",
+                None,
+            ),
+            ("select c.* from customers c where c.id > 2", None),
+            ("select C.id, c.name from customers AS c", None),
+            ("select customers.id, name from customers", None),
+            ("select customers.* from shop.customers", Some("shop")),
+            ("select shop.customers.id from shop.customers", Some("shop")),
+            ("select \"c\".id from customers c", None),
+            ("select c.id from customers \"c\"", None),
+        ] {
+            assert_eq!(
+                editable_query_source(&dialect, sql),
+                Some((schema.map(String::from), "customers".into())),
+                "{sql}"
+            );
+        }
+        for sql in [
+            // Another table's alias or name.
+            "select x.id from customers c",
+            "select customers.id from customers c",
+            "select orders.id from customers",
+            "select other.customers.id from shop.customers",
+            // More parts than the table's name in the query: not known to be the same table.
+            "select shop.customers.id from customers",
+            // A quoted qualifier whose case differs from a quoted alias.
+            "select \"C\".id from customers \"c\"",
+            // The alias renames the table's columns.
+            "select c.* from customers c(name, id)",
+            "select * from customers c(name, id)",
+            // Joins, expressions and aliases stay read-only, qualified or not.
+            "select c.id, o.id from customers c join orders o on o.customer = c.id",
+            "select c.*, o.* from customers c, orders o",
+            "select c.id as key from customers c",
+            "select c.id + 1 from customers c",
+            "select c.*, c.id from customers c",
+            "select distinct c.* from customers c",
+            "select c.id from customers c group by c.id",
         ] {
             assert_eq!(editable_query_source(&dialect, sql), None, "{sql}");
         }

@@ -1,5 +1,5 @@
 // One SQL-filtered page at a time. Opening a saved query never connects or executes.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { call, commands, type SnippetItem } from "../api";
 import type { SnippetFolderItem } from "../bindings";
@@ -7,6 +7,7 @@ import { keyOf, listedConnection } from "../connectionKey";
 import { useApp } from "../store";
 import { commandShortcut } from "../shortcuts";
 import { ConfirmDelete } from "./ConfirmDelete";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { Icon } from "./Icons";
 
 const PAGE_SIZE = 50;
@@ -24,7 +25,7 @@ export function SnippetsPanel() {
   const [loading, setLoading] = useState(true); const [error, setError] = useState<string | null>(null); const [refresh, setRefresh] = useState(0);
   const [moving, setMoving] = useState<number | null>(null); const [dialog, setDialog] = useState(false); const [deleting, setDeleting] = useState<SnippetItem | null>(null);
   const [name, setName] = useState(""); const [saving, setSaving] = useState(false); const [dialogError, setDialogError] = useState<string | null>(null);
-  const folderName = useRef<HTMLInputElement>(null);
+  const folderName = useRef<HTMLInputElement>(null); const formId = useId();
   const generation = useRef(0); const busy = loading || search.trim() !== query;
   useEffect(() => {
     // Disabling the focused control while saving sends focus to the document body.
@@ -72,11 +73,18 @@ export function SnippetsPanel() {
       </div>
       <div className="library-paging"><button disabled={busy || offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>{t("history.previous")}</button><span className="muted small">{t("history.page", { page: Math.floor(offset / PAGE_SIZE) + 1 })}</span><button disabled={busy || !more} onClick={() => setOffset(offset + PAGE_SIZE)}>{t("history.next")}</button></div>
     </aside>
-    {dialog && <div className="modal-backdrop library-backdrop" onKeyDown={(event) => { if (event.key === "Escape" && !saving) { event.stopPropagation(); setDialog(false); } }}><form className="modal library-dialog" role="dialog" aria-modal="true" aria-labelledby="library-dialog-title" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-      <h2 id="library-dialog-title">{t("snippets.newFolderTitle")}</h2>
+    {dialog && <DialogFrame
+      title={t("snippets.newFolderTitle")}
+      className="library-dialog"
+      backdropClassName="library-backdrop"
+      onClose={() => setDialog(false)}
+      closeDisabled={saving}
+      onKeyDown={(event) => { if (event.key === "Escape" && !saving) { event.stopPropagation(); setDialog(false); } }}
+      footer={<DialogFooter><button type="button" onClick={() => setDialog(false)} disabled={saving}>{t("files.cancel")}</button><button className="primary" type="submit" form={formId} disabled={saving || !name.trim()}>{t(saving ? "snippets.saving" : "snippets.createFolder")}</button></DialogFooter>}
+    ><form id={formId} className="dialog-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       <label>{t("snippets.folderName")}<input ref={folderName} autoFocus value={name} maxLength={200} onChange={(event) => { setName(event.target.value); setDialogError(null); }} disabled={saving} /></label>
-      {dialogError && <p role="alert" className="error">{dialogError}</p>}<div className="dialog-actions"><button type="button" onClick={() => setDialog(false)} disabled={saving}>{t("files.cancel")}</button><button className="primary" type="submit" disabled={saving || !name.trim()}>{t(saving ? "snippets.saving" : "snippets.createFolder")}</button></div>
-    </form></div>}
+      {dialogError && <p role="alert" className="error">{dialogError}</p>}
+    </form></DialogFrame>}
     {deleting && <ConfirmDelete title={t("snippets.deleteTitle")} action={t("snippets.deleteAction")} onConfirm={() => remove(deleting)} onCancel={() => setDeleting(null)}>
       <p><Trans t={t} i18nKey="snippets.deleteMessage" values={{ name: deleting.name }} components={{ strong: <strong /> }} /></p>
     </ConfirmDelete>}

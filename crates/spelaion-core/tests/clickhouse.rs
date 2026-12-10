@@ -8,6 +8,7 @@
 //! them the tests are skipped, which does not count as tested. What a test creates on the
 //! shared server is dropped even when one of its assertions fails (`support`).
 
+use crate::support::UnattendedWrite as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -15,6 +16,9 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 use spelaion_config::{
     ConnectionId, Resolver, Safeguards, Source, SystemBackend, TrustStore, load,
+};
+use spelaion_core::{
+    AgentFunctions, generated_clickhouse_agent_functions, generated_clickhouse_table_functions,
 };
 use spelaion_core::{
     CoreEvent, CsvOptions, DEFAULT_BATCH_ROWS, Engines, ExportError, ExportFormat, JobCancel,
@@ -301,7 +305,7 @@ async fn agents_reads_make_the_session_read_only_in_the_engine() {
         // Agents' writes run in a transaction of their own: ClickHouse has none.
         assert!(matches!(
             session
-                .run_write(
+                .run_unattended_write(
                     &format!("insert into {t} values (6)"),
                     &WriteLimits {
                         timeout: Duration::from_secs(2)
@@ -432,6 +436,234 @@ async fn agents_read_as_a_user_the_server_keeps_read_only() {
                 .as_deref(),
             Some("164")
         );
+    };
+    cleaning_up(body, |panicked| {
+        run_cleanup("clickhouse", &admin, &drops, panicked)
+    })
+    .await;
+}
+
+/// The names of `listed` the server does not answer to `query`, which selects the rows of
+/// one of its catalogs (`… as (n, a, c)`), as text (`[]` when there are none).
+async fn not_on_the_server(session: &Session, listed: &[String], catalog: &str) -> String {
+    value(
+        session,
+        &format!(
+            "select toString(groupArray(tupleElement(t, 1))) from (select arrayJoin([{}]) as t) \
+             where t not in ({catalog})",
+            listed.join(", ")
+        ),
+    )
+    .await
+}
+
+/// A test per engine fails when a listed name does not exist on the tested server (ADR-072,
+/// point 9): every function of ClickHouse's list is one of the server's own, with the same
+/// marks (aggregate, case-insensitive); every combinator and every table function too.
+#[tokio::test]
+async fn agent_function_lists_exist_on_the_server() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some(session) = session_as("spelaion", "spelaion").await else {
+        return;
+    };
+    let lines = generated_clickhouse_agent_functions();
+    assert!(lines.len() > 1500);
+    let functions: Vec<String> = lines
+        .iter()
+        .filter(|(_, marks)| !marks.contains(&"combinator"))
+        .map(|(name, marks)| {
+            format!(
+                "('{name}', {}, {})",
+                u8::from(marks.contains(&"aggregate")),
+                u8::from(marks.contains(&"case-insensitive"))
+            )
+        })
+        .collect();
+    let catalog = "select name, is_aggregate, case_insensitive from system.functions \
+                   where origin = 'System'";
+    assert_eq!(
+        not_on_the_server(&session, &functions, catalog).await,
+        "[]",
+        "listed and not functions of the server, or with other marks"
+    );
+    // The probe itself tells a missing function and a wrong mark.
+    let wrong = [
+        "('spelaion_no_such_function', 0, 0)".to_string(),
+        "('lower', 1, 1)".to_string(),
+    ];
+    assert_eq!(
+        not_on_the_server(&session, &wrong, catalog).await,
+        "['spelaion_no_such_function','lower']"
+    );
+
+    let combinators: Vec<String> = lines
+        .iter()
+        .filter(|(_, marks)| marks.contains(&"combinator"))
+        .map(|(name, _)| format!("tuple('{name}')"))
+        .collect();
+    assert!(combinators.len() > 10);
+    assert_eq!(
+        not_on_the_server(
+            &session,
+            &combinators,
+            "select tuple(name) from system.aggregate_function_combinators where not is_internal"
+        )
+        .await,
+        "[]"
+    );
+    let tables: Vec<String> = generated_clickhouse_table_functions()
+        .iter()
+        .map(|name| format!("tuple('{name}')"))
+        .collect();
+    assert!(tables.len() > 10);
+    assert_eq!(
+        not_on_the_server(
+            &session,
+            &tables,
+            "select tuple(name) from system.table_functions"
+        )
+        .await,
+        "[]"
+    );
+}
+
+#[track_caller]
+fn not_listed<T: std::fmt::Debug>(result: Result<T, ReadError>, sql: &str, name: &str) {
+    match result {
+        Err(ReadError::FunctionNotListed(reason)) => {
+            assert!(reason.starts_with(&format!("{name}()")), "{sql}: {reason}")
+        }
+        other => panic!("{sql}: {other:?}"),
+    }
+}
+
+/// Agents call ClickHouse's listed functions and table functions, in any form the server reads
+/// as one of them (a case-insensitive name in capitals, an aggregate with combinators, a
+/// parametric aggregate). A user's SQL function, a function or table function off the list and
+/// a name refused for everyone are refused, and nothing is sent. A connection's entry allows the
+/// user's function, never the refused name.
+#[tokio::test]
+async fn agents_call_only_listed_functions() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some(admin) = session_as("spelaion", "spelaion").await else {
+        return;
+    };
+    let f = format!("agent_fn_{}", std::process::id());
+    let agent = session_as("spelaion", "spelaion").await.unwrap();
+    let listed = session_as("spelaion", "spelaion")
+        .await
+        .unwrap()
+        .with_agent_functions(AgentFunctions::new(&[
+            f.clone(),
+            "url".into(),
+            "file".into(),
+            "executable".into(),
+        ]));
+    let drops = [format!("drop function if exists {f}")];
+    let body = async {
+        must(&admin, &format!("drop function if exists {f}")).await;
+        must(&admin, &format!("create function {f} as (x) -> x + 1")).await;
+        assert_eq!(
+            value(
+                &admin,
+                &format!("select toString(origin) from system.functions where name = '{f}'")
+            )
+            .await,
+            "SQLUserDefined"
+        );
+
+        // Listed functions pass, as the server reads them.
+        for sql in [
+            "select lower('A'), LOWER('B'), Upper('c'), count(), COUNT(*), countIf(number > 1), \
+             sumArrayIf([number], number > 0), quantile(0.5)(number), uniqExact(number), \
+             avgOrNull(number) from numbers(5)",
+            "select arrayMap(x -> x * 2, [1, 2]), toString(now()) != '', \
+             JSONExtractString('{\"a\": \"b\"}', 'a'), if(1 > 0, 'y', 'n')",
+            "select a from generateRandom('a UInt8') limit 3",
+            "select number from numbers(3) where number in (select zero from zeros(1))",
+            "select number from system.numbers limit 2",
+            "explain select countIf(number > 1) from numbers(3)",
+        ] {
+            if let Err(e) = agent.run_read_only(sql, &limits(5)).await {
+                panic!("{sql}: {e}");
+            }
+        }
+        let r = agent
+            .run_read_only(
+                "select countIf(number > 1), COUNT() from numbers(5)",
+                &limits(1),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            r.rows[0]
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            ["3", "5"]
+        );
+
+        // A user's SQL function, however it is written, and what the list leaves off.
+        for (sql, name) in [
+            (format!("select {f}(1)"), f.clone()),
+            (format!("select `{f}`(1)"), format!("`{f}`")),
+            (
+                format!("select number from numbers(3) where number in (select {f}(1))"),
+                f.clone(),
+            ),
+            (format!("select arrayMap(x -> {f}(x), [1])"), f.clone()),
+            (
+                format!("select countIf({f}(number) > 1) from numbers(3)"),
+                f.clone(),
+            ),
+            (format!("select {f}If(1, 1)"), format!("{f}If")),
+            ("select sleep(1)".into(), "sleep".into()),
+            ("select SLEEP(1)".into(), "SLEEP".into()),
+            (
+                "select dictGet('spelaion_no_dict', 'a', toUInt64(1))".into(),
+                "dictGet".into(),
+            ),
+            (
+                "select * from dictionary('spelaion_no_dict')".into(),
+                "dictionary".into(),
+            ),
+            ("select * from Numbers(3)".into(), "Numbers".into()),
+            (
+                "select * from (select * from dictionary('spelaion_no_dict'))".into(),
+                "dictionary".into(),
+            ),
+        ] {
+            not_listed(agent.run_read_only(&sql, &limits(5)).await, &sql, &name);
+        }
+        for sql in [
+            "select * from url('http://example.com/data.csv', CSV, 'a String')",
+            "select file('data.csv')",
+            "select * from executable('script.sh', CSV, 'a String')",
+        ] {
+            rejected(agent.run_read_only(sql, &limits(5)).await, sql);
+        }
+
+        // With the connection's entry, the user's function runs; a refused name stays refused,
+        // whatever the entries say.
+        let r = listed
+            .run_read_only(&format!("select {f}(1)"), &limits(1))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(r.rows[0][0].to_string(), "2");
+        not_listed(
+            listed
+                .run_read_only(&format!("select {}(1)", f.to_uppercase()), &limits(1))
+                .await,
+            "a name in other letters",
+            &f.to_uppercase(),
+        );
+        for sql in [
+            "select * from url('http://example.com/data.csv', CSV, 'a String')",
+            "select file('data.csv')",
+            "select * from executable('script.sh', CSV, 'a String')",
+        ] {
+            rejected(listed.run_read_only(sql, &limits(5)).await, sql);
+        }
     };
     cleaning_up(body, |panicked| {
         run_cleanup("clickhouse", &admin, &drops, panicked)

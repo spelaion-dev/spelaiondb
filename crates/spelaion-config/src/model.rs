@@ -1179,10 +1179,19 @@ pub struct McpConfig {
     /// Maximum rows per response.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_rows: Option<u32>,
-    /// What agents may do (ADR-019): `deny` (read only, the default) or `allow` (writes
-    /// through `execute_write`). `confirm` is not supported yet.
+    /// What agents may do (ADR-019, ADR-071): `deny` (read only, the default), `confirm`
+    /// (writes through `execute_write` once a person approves each one in the app; refused
+    /// while the app is closed) or `allow` (writes through `execute_write` unattended).
     #[serde(default)]
     pub writes: WritePolicy,
+    /// Functions agents may call on this connection besides the engine's own harmless
+    /// built-ins (ADR-072, point 3): a name (`order_total`), a schema and a name
+    /// (`reporting.order_total`), a name prefix (`st_*`) or every function of one schema
+    /// (`analytics.*`). An entry without a schema allows calls written without one; one with a
+    /// schema allows calls written with it. A bare `*` is refused. It never allows a function
+    /// that reaches outside the database.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub functions: Vec<String>,
 }
 
 impl McpConfig {
@@ -1416,6 +1425,9 @@ pub struct ConnectionTypeConfig {
     /// until that transaction is committed or rolled back (ADR-031). On for Production.
     #[serde(default, skip_serializing_if = "is_false")]
     pub smart_commit: bool,
+    /// A person approves each agent's write in the app before it runs (ADR-071).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub confirm_agent_writes: bool,
     /// Columns every connection of this type masks (ADR-051), as `[masking] always`
     /// patterns. They add up across layers, and no connection's `never` unmasks them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1429,6 +1441,11 @@ pub struct ConnectionTypeConfig {
     /// on this type, unless a team defines it. An error in a team's file.
     #[serde(default, skip_serializing_if = "is_false")]
     pub waive_confirm_execution: bool,
+    /// The personal file only (ADR-101): this user's writes in the editor on this type commit
+    /// as they run instead of switching the tab to manual commit, unless a team defines it.
+    /// `manual_commit`, idle rollback and the questions stay. An error in a team's file.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub waive_smart_commit: bool,
 }
 
 /// The tones a connection type's badge can have: a fixed palette the app draws for the light

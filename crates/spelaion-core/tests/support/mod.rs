@@ -81,3 +81,27 @@ pub fn run_dir(prefix: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
+
+/// Runs an agent's write as on a connection whose user lets agents write unattended: the
+/// permit `permit_write` gives where no approval is asked (ADR-071).
+// The test binaries of their own include this module; not all of them write.
+#[allow(dead_code)]
+pub trait UnattendedWrite {
+    fn run_unattended_write(
+        &self,
+        sql: &str,
+        limits: &spelaion_core::WriteLimits,
+    ) -> impl Future<Output = Result<spelaion_core::WriteResult, spelaion_core::WriteError>>;
+}
+
+impl UnattendedWrite for Session {
+    async fn run_unattended_write(
+        &self,
+        sql: &str,
+        limits: &spelaion_core::WriteLimits,
+    ) -> Result<spelaion_core::WriteResult, spelaion_core::WriteError> {
+        let permit = spelaion_core::permit_write(spelaion_core::AgentAccess::ReadWrite, sql, None)
+            .expect("a connection agents may write lets a write start");
+        self.run_write(&permit, limits).await
+    }
+}

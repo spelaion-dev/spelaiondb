@@ -4,16 +4,18 @@
 //!   user trusted it.
 //! - The configuration and the trust store are read again at the start of every tool call, so
 //!   a change the user makes (hiding a connection, denying writes, removing trust, fewer rows)
-//!   takes effect at the next call of a server that is already running, never in the middle of
-//!   one. A configuration with problems exposes nothing until it is fixed. A cached session is
-//!   reused only while its connection is exposed and defined as when it was opened.
+//!   takes effect at the next call of a server that is already running. A configuration with
+//!   problems exposes nothing until it is fixed. A cached session or plan can only be reused
+//!   while its connection remains exposed, trusted and defined as when it was made.
 //! - A lost session (the server ended it, a connection error, its tunnel went down) is never
 //!   used again: the call that found out fails and is never retried, and the next call opens a
 //!   new session through the same path as the first one (ADR-028).
 //! - Every query goes through the core's read-only mode (classifier, read-only transaction,
 //!   limits) and is recorded in the audit log.
-//! - Writes only through `execute_write`, on connections with `mcp.writes = "allow"`, through
-//!   the core's write barriers (`Session::run_write`), in a session of their own.
+//! - Writes only through `execute_write`, on connections whose user allows them, through the
+//!   core's write barriers (`Session::run_write`), in a session of their own. Where a person
+//!   approves each write (ADR-071), the app the user has open is asked first, over its local
+//!   channel, and the write runs only with the approval made for that statement.
 //! - The user's read-only mode for every agent (ADR-033), read from the local store on every
 //!   call, takes writes away from every connection; it never adds any.
 //! - Query rows come as JSON or TOON (ADR-033): the user's default, or `output_format`.
@@ -21,16 +23,19 @@
 //!   stable code for it and whether running it again makes sense (`AgentFailure`, SDB-374);
 //!   the audit log records the same code.
 //! - Headless: unknown SSH hosts and `prompt` passwords are rejected.
+//! - Prompts (`prompts.rs`, ADR-073) are text only: getting one opens nothing and runs
+//!   nothing.
 //! - stdout is the protocol channel: nothing else is ever written to it.
 
 mod catalog;
 mod format;
+mod prompts;
 
 /// What every tool's description says about failures (SDB-374), as one literal so `concat!`
 /// can add it. A test checks it names every code the core has.
 macro_rules! failure_codes {
     () => {
-        " On a refusal or failure the result is an error whose structuredContent is {\"code\", \"retry\"}: code is one of session_lost, connection_unavailable, not_exposed, not_trusted, read_only, refused_by_guard, engine_without_barrier, plugin_missing, cancelled, timed_out, statement_failed, invalid_arguments, internal; retry says whether running the same call again, unchanged, may work. The server never retries."
+        " On a refusal or failure the result is an error whose structuredContent is {\"code\", \"retry\"}: code is one of session_lost, connection_unavailable, not_exposed, not_trusted, read_only, refused_by_guard, function_not_listed, engine_without_barrier, plugin_missing, cancelled, timed_out, statement_failed, invalid_arguments, internal, approval_denied, approval_unavailable, approval_timed_out; retry says whether running the same call again, unchanged, may work. The server never retries."
     };
 }
 
@@ -48,25 +53,29 @@ use std::time::Duration;
 
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig};
+use rmcp::model::{
+    CallToolResult, ContentBlock, GetPromptRequestParams, GetPromptResponse, ListPromptsResult,
+    PaginatedRequestParams, ServerCapabilities, ServerConfig,
+};
 use rmcp::{
     ErrorData, Peer, RoleServer, ServerHandler, ServiceExt, schemars, tool, tool_handler,
     tool_router,
 };
 use serde::Deserialize;
 use spelaion_config::{
-    Config, ConfigError, ConnectionEntry, ConnectionFile, ConnectionId, ConnectionKey,
-    ConnectionTypesFile, Engine, Resolver, Source, SystemBackend, TrustStore, TunnelFile,
-    TypesLayer, UserFile, WritePolicy,
+    Config, ConfigError, ConnectionDefinition, ConnectionEntry, ConnectionId, ConnectionKey,
+    ConnectionTypes, Engine, Resolver, Source, SystemBackend, TrustStore, WritePolicy,
 };
+use spelaion_core::approval::{ApprovalOutcome, ApprovalRequest, WriteApproval, ask_approval};
 use spelaion_core::{
-    AgentAccess, AgentFailure, AgentView, Engines, Liveness, OpenConnection, OpenError,
-    OpenOptions, ReadError, ReadLimits, ResultStore, ToolOutput, TunnelPool, WriteError,
-    WriteLimits, access_code, agent_access_with_override, agent_view, agent_workspace,
-    all_agents_read_only, open_connection, statement_database::statement_database,
+    AgentAccess, AgentFailure, AgentRules, AgentView, Engines, Liveness, OpenConnection, OpenError,
+    OpenOptions, PermitRefusal, ReadError, ReadLimits, ResultStore, ToolOutput, TunnelPool,
+    WriteError, WriteLimits, WritePermit, access_code, agent_access, agent_view, agent_workspace,
+    agents_ask_approval, all_agents_read_only, check_write_before_approval, open_connection,
+    permit_write, statement_database::statement_database, type_asks_approval,
 };
 use spelaion_ssh::{KnownHosts, NonInteractive};
-use spelaion_store::{AuditEntry, Decision, Store};
+use spelaion_store::{AuditApproval, AuditEntry, Decision, Store, StoreError};
 
 /// Default rows if the connection does not set `mcp.max_rows`.
 pub const DEFAULT_MAX_ROWS: usize = 200;
@@ -85,7 +94,7 @@ pub struct ServerOptions {
 
 struct State {
     /// What the latest call saw: read again at the start of every call (`SpelaionMcp::begin`).
-    current: Mutex<Access>,
+    current: Mutex<Current>,
     options: ServerOptions,
     engines: Engines,
     tunnels: Arc<TunnelPool>,
@@ -97,8 +106,23 @@ struct State {
     /// (each opens and closes its own transaction).
     sessions: tokio::sync::Mutex<HashMap<(String, Use), Cached>>,
     plans: spelaion_core::plan::PlanStore,
-    plan_connections: Mutex<HashMap<u32, String>>,
 }
+
+/// Cache ownership and the latest authorization are updated under one lock.
+struct Current {
+    access: Access,
+    plan_connections: HashMap<u32, (String, Definition)>,
+}
+
+impl Current {
+    fn allows(&self, id: &str, definition: &Definition) -> bool {
+        definition_in(&self.access, id).is_some_and(|latest| Arc::ptr_eq(latest, definition))
+    }
+}
+
+/// A connection's authorization revision. Each uninterrupted period of eligibility for this
+/// definition shares one Arc. An observed revocation always starts a new revision.
+type Definition = Arc<ConnectionDefinition>;
 
 /// An open connection, shared by the calls that use it one at a time.
 type Shared = Arc<tokio::sync::Mutex<OpenConnection>>;
@@ -131,13 +155,14 @@ impl Cached {
 }
 
 /// What agents may see and do during one call: the configuration and the trust store as they
-/// were when the call started. A call uses one snapshot from start to end, so a change takes
-/// effect between calls, never in the middle of one.
+/// were when the call started. Cached sessions and plans must also match the latest
+/// authorization revision when used.
 struct Snapshot {
     config: Config,
     trust: TrustStore,
     /// The workspace's repository is trusted (ADR-022).
     trusted: bool,
+    definitions: HashMap<String, Result<Definition, Failure>>,
 }
 
 /// A call's snapshot, or why nothing is exposed during it.
@@ -147,8 +172,8 @@ impl Snapshot {
     /// Reads the configuration and the trust store, as at start-up. A problem that may change
     /// what connections resolve to (a file that does not load, a value dropped) fails closed:
     /// no connection is exposed until the user fixes it. Notices that only inform do not.
-    fn load(options: &ServerOptions) -> Access {
-        let config = spelaion_config::load(options.workspace.as_deref(), &options.user_dir);
+    fn load(options: &ServerOptions, previous: Option<&Access>) -> Access {
+        let mut config = spelaion_config::load(options.workspace.as_deref(), &options.user_dir);
         let blocking: Vec<&ConfigError> = config.problems.iter().filter(|p| p.blocks()).collect();
         if !blocking.is_empty() {
             let files = blocking
@@ -171,11 +196,41 @@ impl Snapshot {
             .workspace_root
             .as_deref()
             .is_some_and(|root| trust.is_trusted(root));
-        Ok(Arc::new(Snapshot {
+        if trusted {
+            config.capture_team_known_hosts();
+        }
+        let mut snapshot = Snapshot {
             config,
             trust,
             trusted,
-        }))
+            definitions: HashMap::new(),
+        };
+        let resolver = Resolver::new(&snapshot.config, &snapshot.trust, &SystemBackend);
+        snapshot.definitions = snapshot
+            .exposed()
+            .into_iter()
+            .map(|entry| {
+                let id = entry.id.to_string();
+                let definition = snapshot
+                    .config
+                    .connection_definition(&entry.id, trusted)
+                    .expect("an exposed connection has a definition");
+                let authorized = resolver
+                    .check_saved_trust(&entry.id)
+                    .map(|()| {
+                        previous
+                            .and_then(|previous| definition_in(previous, &id))
+                            .filter(|previous| previous.as_ref() == &definition)
+                            .cloned()
+                            .unwrap_or_else(|| Arc::new(definition))
+                    })
+                    .map_err(|error| {
+                        Failure::new(AgentFailure::from_resolve(&error), error.to_string())
+                    });
+                (id, authorized)
+            })
+            .collect();
+        Ok(Arc::new(snapshot))
     }
 
     /// Connections visible to agents (ADR-008, ADR-022).
@@ -183,7 +238,12 @@ impl Snapshot {
         self.config
             .connections
             .iter()
-            .filter(|c| matches!(agent_view(c, self.trusted, false), AgentView::Visible(_)))
+            .filter(|c| {
+                matches!(
+                    agent_view(c, self.trusted, AgentRules::NONE),
+                    AgentView::Visible(_)
+                )
+            })
             .collect()
     }
 
@@ -201,27 +261,8 @@ impl Snapshot {
             })
     }
 
-    /// Everything `entry` is resolved from, except its secrets.
-    fn definition(&self, entry: &ConnectionEntry) -> Definition {
-        let config = &self.config;
-        Definition {
-            file_path: entry.file_path.clone(),
-            file: entry.file.clone(),
-            tunnel: entry
-                .file
-                .tunnel
-                .as_deref()
-                .and_then(|name| config.tunnel_for(entry.id.source, name))
-                .map(|t| (t.file_path.clone(), t.file.clone())),
-            user: config.user.clone(),
-            user_unreadable: config.user_unreadable,
-            types: [
-                TypesKey::of(&config.team_types),
-                TypesKey::of(&config.user_types),
-            ],
-            workspace_root: config.workspace_root.clone(),
-            trusted: self.trusted,
-        }
+    fn definition(&self, entry: &ConnectionEntry) -> Result<Definition, Failure> {
+        self.definitions[&entry.id.to_string()].clone()
     }
 }
 
@@ -235,47 +276,9 @@ fn position(problem: &ConfigError) -> String {
     out
 }
 
-/// Everything a connection's session is opened from (what `Resolver` reads), except its
-/// secrets: reading them again could run a program or ask a password manager on every call.
-/// A cached session is reused only while this stays the same.
-#[derive(Debug, Clone, PartialEq)]
-struct Definition {
-    file_path: PathBuf,
-    file: ConnectionFile,
-    /// The network profile it names, as found.
-    tunnel: Option<(PathBuf, TunnelFile)>,
-    /// `user.toml`: variables, masking, tunnel ports.
-    user: UserFile,
-    user_unreadable: bool,
-    /// The repository's and the user's connection types (ADR-029).
-    types: [TypesKey; 2],
-    workspace_root: Option<PathBuf>,
-    trusted: bool,
-}
-
-/// A `TypesLayer` that can be compared.
-#[derive(Debug, Clone, PartialEq)]
-enum TypesKey {
-    Absent,
-    Loaded(PathBuf, ConnectionTypesFile),
-    Broken(ConfigError),
-}
-
-impl TypesKey {
-    fn of(layer: &TypesLayer) -> Self {
-        match layer {
-            TypesLayer::Absent => TypesKey::Absent,
-            TypesLayer::Loaded { path, file } => TypesKey::Loaded(path.clone(), file.clone()),
-            TypesLayer::Broken(e) => TypesKey::Broken(e.clone()),
-        }
-    }
-}
-
-/// The definition `id` has in `access`, if agents may use it there.
-fn definition_in(access: &Access, id: &str) -> Option<Definition> {
-    let snapshot = access.as_ref().ok()?;
-    let entry = snapshot.entry(id).ok()?;
-    Some(snapshot.definition(entry))
+/// The authorized revision of `id` in this view.
+fn definition_in<'a>(access: &'a Access, id: &str) -> Option<&'a Definition> {
+    access.as_ref().ok()?.definitions.get(id)?.as_ref().ok()
 }
 
 /// The exposed connection `id` of a call, or why the call cannot use it.
@@ -358,7 +361,7 @@ fn text(message: impl Into<String>) -> Result<CallToolResult, ErrorData> {
 
 /// Why a call did not do what it asked: the sentence the agent reads (as before SDB-374, since
 /// clients may match on it) and the core's code for it, with whether to run it again.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Failure {
     failure: AgentFailure,
     message: String,
@@ -415,6 +418,34 @@ fn driver_failure(open: &OpenConnection, error: &spelaion_driver_api::DriverErro
         AgentFailure::from_driver(error, lost(open).is_some()),
         error.to_string(),
     )
+}
+
+/// How asking a person to approve a write went (ADR-071, point 12), for its audit entry.
+#[derive(Debug, Clone, Copy)]
+struct Asked {
+    approval: AuditApproval,
+    asked_ms: i64,
+    /// When the wait ended: the answer, the refusal, the deadline or the withdrawal.
+    answered_ms: i64,
+}
+
+impl Asked {
+    /// Writes `asked`, if approval was asked, into an audit entry.
+    fn fill(asked: Option<Asked>, entry: &mut AuditEntry) {
+        if let Some(asked) = asked {
+            entry.approval = Some(asked.approval);
+            entry.approval_asked_ms = Some(asked.asked_ms);
+            entry.approval_answered_ms = Some(asked.answered_ms);
+        }
+    }
+}
+
+/// Milliseconds since 1970 (UTC), as the audit keeps times; 0 if the clock is before it.
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
 }
 
 /// Who called which tool, for the audit log.
@@ -566,7 +597,7 @@ impl SpelaionMcp {
             .map_err(|e| e.to_string())?;
         // Read again at the start of every call; a problem now only fails those calls closed,
         // so the server serves again once the user fixes it.
-        let current = Snapshot::load(&options);
+        let current = Snapshot::load(&options, None);
         if let Err(reason) = &current {
             eprintln!("spelaiondb mcp: {reason}");
         }
@@ -578,7 +609,10 @@ impl SpelaionMcp {
         );
         Ok(Self {
             state: Arc::new(State {
-                current: Mutex::new(current),
+                current: Mutex::new(Current {
+                    access: current,
+                    plan_connections: HashMap::new(),
+                }),
                 options,
                 engines,
                 tunnels: Arc::new(TunnelPool::new()),
@@ -586,7 +620,6 @@ impl SpelaionMcp {
                 audit_session: audit_session_id(),
                 sessions: tokio::sync::Mutex::new(HashMap::new()),
                 plans: spelaion_core::plan::PlanStore::new(),
-                plan_connections: Mutex::new(HashMap::new()),
             }),
             tool_router: with_plan_engines(Self::tool_router()),
         })
@@ -597,27 +630,42 @@ impl SpelaionMcp {
     /// longer allows (their connection hidden, or defined differently) and those whose
     /// connection was lost.
     async fn begin(&self) -> Access {
-        let access = Snapshot::load(&self.state.options);
-        *self
+        let mut sessions = self.state.sessions.lock().await;
+        let previous = self
             .state
             .current
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = access.clone();
-        let stale: Vec<Shared> = {
-            let mut sessions = self.state.sessions.lock().await;
-            let keys: Vec<(String, Use)> = sessions
-                .iter()
-                .filter(|((id, _), cached)| {
-                    !cached.usable()
-                        || definition_in(&access, id).as_ref() != Some(&cached.definition)
-                })
-                .map(|(key, _)| key.clone())
-                .collect();
-            keys.iter()
-                .filter_map(|key| sessions.remove(key))
-                .map(|cached| cached.open)
-                .collect()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .access
+            .clone();
+        let access = Snapshot::load(&self.state.options, Some(&previous));
+        let stale = {
+            let mut current = self
+                .state
+                .current
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            current.plan_connections.retain(|id, (connection, owner)| {
+                let allowed =
+                    definition_in(&access, connection).is_some_and(|d| Arc::ptr_eq(d, owner));
+                if !allowed {
+                    self.state.plans.release(*id);
+                }
+                allowed
+            });
+            current.access = access.clone();
+            let mut stale = Vec::new();
+            sessions.retain(|(id, _), cached| {
+                let valid = cached.usable() && current.allows(id, &cached.definition);
+                if !valid {
+                    stale.push(cached.open.clone());
+                }
+                valid
+            });
+            stale
         };
+        // Out of the map already: closing them waits on no one else's call.
+        drop(sessions);
         for open in stale {
             close(open).await;
         }
@@ -652,17 +700,184 @@ impl SpelaionMcp {
         }
     }
 
+    /// Whether the user asks to approve agents' writes (ADR-071), read on every call like the
+    /// read-only mode. If it cannot be read, approval is asked.
+    fn user_asks_approval(&self) -> bool {
+        let setting = match self.state.store.lock() {
+            Ok(store) => store
+                .as_ref()
+                .ok_or(())
+                .and_then(|store| store.mcp_approval().map_err(|_| ())),
+            Err(_) => Err(()),
+        };
+        agents_ask_approval(setting)
+    }
+
     fn write_access(
         &self,
         snapshot: &Snapshot,
         entry: &ConnectionEntry,
         all_read_only: bool,
     ) -> AgentAccess {
-        agent_access_with_override(
+        let types = ConnectionTypes::load(&snapshot.config, &snapshot.trust);
+        agent_access(
             &entry.file,
-            all_read_only,
-            self.connection_read_only(&snapshot.config, entry),
+            AgentRules {
+                all_read_only,
+                connection_read_only: self.connection_read_only(&snapshot.config, entry),
+                type_asks_approval: type_asks_approval(&types, &entry.file),
+                user_asks_approval: self.user_asks_approval(),
+            },
         )
+    }
+
+    /// Whether `execute_write` may run on `entry` now ([`AgentAccess::ReadWrite`]), may run
+    /// once a person approves it ([`AgentAccess::WriteAfterApproval`]), or why it may not.
+    fn write_gate(
+        &self,
+        snapshot: &Snapshot,
+        entry: &ConnectionEntry,
+        connection: &str,
+    ) -> Result<AgentAccess, Failure> {
+        match self.write_access(snapshot, entry, self.all_read_only()) {
+            AgentAccess::ReadWrite => Ok(AgentAccess::ReadWrite),
+            // Nobody is asked about a connection whose type cannot be resolved: that is what
+            // the agent is told.
+            AgentAccess::WriteAfterApproval => {
+                match ConnectionTypes::load(&snapshot.config, &snapshot.trust)
+                    .resolve(entry.file.env.as_deref())
+                {
+                    Ok(_) => Ok(AgentAccess::WriteAfterApproval),
+                    Err(e) => Err(Failure::new(AgentFailure::from_resolve(&e), e.to_string())),
+                }
+            }
+            AgentAccess::ReadOnly(because) => Err(Failure::new(
+                AgentFailure::read_only(because),
+                because.refusal(connection),
+            )),
+        }
+    }
+
+    /// What lets the write of `sql` on `entry` start now, as the core decides it from what
+    /// agents may do there and the approval this call got, if any (ADR-071, point 7).
+    fn write_permit(
+        &self,
+        snapshot: &Snapshot,
+        entry: &ConnectionEntry,
+        connection: &str,
+        sql: &str,
+        approval: Option<&WriteApproval>,
+    ) -> Result<WritePermit, Failure> {
+        let access = self.write_access(snapshot, entry, self.all_read_only());
+        permit_write(access, sql, approval).map_err(|refusal| {
+            Failure::new(
+                AgentFailure::from_permit(refusal),
+                match refusal {
+                    PermitRefusal::ReadOnly(because) => because.refusal(connection),
+                    PermitRefusal::NeedsApproval => format!(
+                        "connection {connection:?} started asking a person to approve each write while this call ran: nothing ran. Calling execute_write again asks for the approval"
+                    ),
+                },
+            )
+        })
+    }
+
+    /// How long a write waits for a person's approval (ADR-071, point 6): the user's setting,
+    /// or the default if it cannot be read.
+    fn approval_wait(&self) -> Duration {
+        let seconds = match self.state.store.lock() {
+            Ok(store) => store
+                .as_ref()
+                .and_then(|store| store.mcp_approval_wait().ok())
+                .unwrap_or(spelaion_store::DEFAULT_APPROVAL_WAIT),
+            Err(_) => spelaion_store::DEFAULT_APPROVAL_WAIT,
+        };
+        Duration::from_secs(u64::from(seconds))
+    }
+
+    /// Asks the app to have a person approve `sql` on `entry`, after every barrier that needs
+    /// no server: a statement a barrier refuses never reaches the app (ADR-071, point 4). Ends
+    /// with the approval, or with why the write is refused and how the asking went. If the
+    /// client cancels the call (`cancelled`), the request is withdrawn.
+    async fn ask_person(
+        &self,
+        client: &Call,
+        snapshot: &Snapshot,
+        entry: &ConnectionEntry,
+        sql: &str,
+        cancelled: impl std::future::Future<Output = ()>,
+    ) -> Result<(WriteApproval, Asked), (Failure, Option<Asked>)> {
+        let connection = entry.id.to_string();
+        if let Err(error) =
+            check_write_before_approval(entry.file.engine, sql, &entry.file.mcp.functions)
+        {
+            return Err((
+                Failure::new(
+                    AgentFailure::from_write(&error, false),
+                    format!("Write {error}."),
+                ),
+                None,
+            ));
+        }
+        let connection_type = ConnectionTypes::load(&snapshot.config, &snapshot.trust)
+            .resolve(entry.file.env.as_deref())
+            .ok()
+            .flatten()
+            .map(|kind| kind.name)
+            .unwrap_or_default();
+        let request = ApprovalRequest {
+            statement: sql.to_string(),
+            connection_id: connection.clone(),
+            connection_name: entry.name().to_string(),
+            connection_type,
+            engine: entry.file.engine.as_str().to_string(),
+            workspace: snapshot
+                .config
+                .workspace_root
+                .as_ref()
+                .map(|root| root.display().to_string()),
+            client_name: client.client.clone(),
+            audit_session: self.state.audit_session.clone(),
+        };
+        let asked_ms = now_ms();
+        let outcome = tokio::select! {
+            outcome = ask_approval(&self.state.options.user_dir, request, self.approval_wait()) => Some(outcome),
+            () = cancelled => None,
+        };
+        let asked = |approval| Asked {
+            approval,
+            asked_ms,
+            answered_ms: now_ms(),
+        };
+        match outcome {
+            // Dropping the request's future closed its connection: the app took it away.
+            None => Err((
+                Failure::new(
+                    AgentFailure::cancelled_before_running(),
+                    "the call was cancelled while it waited for the user's approval: the request was withdrawn and nothing ran",
+                ),
+                Some(asked(AuditApproval::Withdrawn)),
+            )),
+            Some(ApprovalOutcome::Approved(approval)) => {
+                Ok((approval, asked(AuditApproval::Approved)))
+            }
+            Some(other) => {
+                let refused = asked(other.audit());
+                match (
+                    AgentFailure::from_approval(&other),
+                    other.refusal(&connection),
+                ) {
+                    (Some(failure), Some(message)) => {
+                        Err((Failure::new(failure, message), Some(refused)))
+                    }
+                    // Only an approval has neither: never reached.
+                    _ => Err((
+                        Failure::new(AgentFailure::internal(), "the approval ended unread"),
+                        Some(refused),
+                    )),
+                }
+            }
+        }
     }
 
     /// The user's default for a query's rows; JSON if it cannot be read.
@@ -685,10 +900,24 @@ impl SpelaionMcp {
             .current
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .access
             .clone();
         let snapshot = current.ok()?;
         let key = ConnectionKey::of(&snapshot.config, &ConnectionId::parse(connection));
         key.folder().map(|folder| folder.display().to_string())
+    }
+
+    fn write_audit<T>(
+        &self,
+        append: impl FnOnce(&Store) -> Result<T, StoreError>,
+    ) -> Result<T, String> {
+        let guard = self
+            .state
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let store = guard.as_ref().ok_or("audit store unavailable")?;
+        append(store).map_err(|error| error.to_string())
     }
 
     fn audit(
@@ -749,7 +978,7 @@ impl SpelaionMcp {
         purpose: Use,
     ) -> Result<(Shared, usize), Failure> {
         let (snapshot, entry) = exposed_entry(access, id)?;
-        let definition = snapshot.definition(entry);
+        let definition = snapshot.definition(entry)?;
         let max_rows = entry
             .file
             .mcp
@@ -757,8 +986,20 @@ impl SpelaionMcp {
             .map_or(DEFAULT_MAX_ROWS, |n| n as usize);
         let key = (id.to_string(), purpose);
         let mut sessions = self.state.sessions.lock().await;
+        if !self
+            .state
+            .current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .allows(id, &definition)
+        {
+            return Err(Failure::new(
+                AgentFailure::not_exposed(),
+                "connection authorization changed during this call",
+            ));
+        }
         if let Some(cached) = sessions.get(&key)
-            && cached.definition == definition
+            && Arc::ptr_eq(&cached.definition, &definition)
             && cached.usable()
         {
             return Ok((cached.open.clone(), max_rows));
@@ -891,32 +1132,86 @@ impl SpelaionMcp {
         }
     }
 
+    /// Records a refused write with its code, its sentence and how asking for approval went,
+    /// and answers it.
+    fn refuse_write(
+        &self,
+        client: &Call,
+        connection: &str,
+        sql: &str,
+        failure: Failure,
+        asked: Option<Asked>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.audit(client, connection, sql, Decision::Rejected, |e| {
+            e.code = Some(failure.failure.code());
+            e.detail = Some(format!("write: {}", failure.message));
+            Asked::fill(asked, e);
+        });
+        Ok(failure.result())
+    }
+
+    /// `execute_write`. Where a person approves each write (ADR-071), the statement goes
+    /// through every barrier that needs no server, then the app is asked and the call waits;
+    /// after an approval the configuration, the trust store and what agents may do are read
+    /// again, the write session is opened, and the core lets the write start only with the
+    /// approval made for this statement. `cancelled` ends when the client cancels the call.
     async fn write(
         &self,
         client: &Call,
         connection: &str,
         sql: &str,
+        cancelled: impl std::future::Future<Output = ()>,
     ) -> Result<CallToolResult, ErrorData> {
-        let refuse = |failure: Failure| {
-            self.audit(client, connection, sql, Decision::Rejected, |e| {
-                e.code = Some(failure.failure.code());
-                e.detail = Some(format!("write: {}", failure.message))
-            });
-            Ok(failure.result())
+        let first = self.begin().await;
+        let asked = {
+            let (snapshot, entry) = match exposed_entry(&first, connection) {
+                Ok(found) => found,
+                Err(failure) => return self.refuse_write(client, connection, sql, failure, None),
+            };
+            match self.write_gate(snapshot, entry, connection) {
+                Ok(AgentAccess::ReadWrite) => None,
+                Ok(AgentAccess::WriteAfterApproval) => {
+                    match self
+                        .ask_person(client, snapshot, entry, sql, cancelled)
+                        .await
+                    {
+                        Ok(approved) => Some(approved),
+                        Err((failure, asked)) => {
+                            return self.refuse_write(client, connection, sql, failure, asked);
+                        }
+                    }
+                }
+                // `write_gate` never says read-only without a refusal.
+                Ok(AgentAccess::ReadOnly(because)) => {
+                    let failure = Failure::new(
+                        AgentFailure::read_only(because),
+                        because.refusal(connection),
+                    );
+                    return self.refuse_write(client, connection, sql, failure, None);
+                }
+                Err(failure) => return self.refuse_write(client, connection, sql, failure, None),
+            }
         };
-        let view = self.begin().await;
+        let (approval, asked) = match asked {
+            Some((approval, asked)) => (Some(approval), Some(asked)),
+            None => (None, None),
+        };
+        // Every check runs again after the click (ADR-071, point 7): what the user changed
+        // while the person decided wins.
+        let view = match approval {
+            Some(_) => self.begin().await,
+            None => first,
+        };
+        let refuse = |failure: Failure| self.refuse_write(client, connection, sql, failure, asked);
         let (snapshot, entry) = match exposed_entry(&view, connection) {
             Ok(found) => found,
             Err(failure) => return refuse(failure),
         };
-        if let AgentAccess::ReadOnly(because) =
-            self.write_access(snapshot, entry, self.all_read_only())
+        if let Err(failure) = self.write_permit(snapshot, entry, connection, sql, approval.as_ref())
         {
-            return refuse(Failure::new(
-                AgentFailure::read_only(because),
-                because.refusal(connection),
-            ));
+            return refuse(failure);
         }
+        // Opened only now: no transaction waits on a person (ADR-071, point 9).
         let (open, _) = match self.session_for(&view, connection, Use::Write).await {
             Ok(found) => found,
             Err(failure) => return refuse(failure),
@@ -924,73 +1219,90 @@ impl SpelaionMcp {
         let limits = WriteLimits {
             timeout: self.state.options.timeout,
         };
-        let (result, lost, database) = {
+        let mut audit = AuditEntry::now(&client.client, connection, sql, Decision::Unknown);
+        audit.session = Some(self.state.audit_session.clone());
+        audit.tool = Some(client.tool.to_string());
+        audit.folder = ConnectionKey::of(&snapshot.config, &entry.id)
+            .folder()
+            .map(|p| p.display().to_string());
+        audit.detail = Some("Write intent recorded. The final outcome is unknown. Check the database before retrying.".into());
+        Asked::fill(asked, &mut audit);
+        let (intent, result, lost) = {
             let open = open.lock().await;
-            // The override may have changed while opening or waiting for this session.
-            if let AgentAccess::ReadOnly(because) =
-                self.write_access(snapshot, entry, self.all_read_only())
-            {
-                return refuse(Failure::new(
-                    AgentFailure::read_only(because),
-                    because.refusal(connection),
-                ));
-            }
-            let result = open.session.run_write(sql, &limits).await;
+            // The user's settings may have changed while opening or waiting for this session.
+            let permit =
+                match self.write_permit(snapshot, entry, connection, sql, approval.as_ref()) {
+                    Ok(permit) => permit,
+                    Err(failure) => return refuse(failure),
+                };
+            // The intent names the database the session is in before the statement; the
+            // outcome names the one it ran in (SDB-32), read again below.
+            audit.database = statement_database(&open).await;
+            let intent = match self.write_audit(|store| store.begin_write(&audit)) {
+                Ok(intent) => intent,
+                Err(error) => {
+                    eprintln!("spelaiondb mcp: could not record write intent: {error}");
+                    return tool_error(
+                        AgentFailure::internal(),
+                        "The local audit log could not record this write. The statement was not dispatched.",
+                    );
+                }
+            };
+            let result = open.session.run_write(&permit, &limits).await;
             // The database it ran in (SDB-32), read from the session without running SQL.
-            let database = statement_database(&open).await;
-            (result, lost(&open), database)
+            audit.database = statement_database(&open).await;
+            (intent, result, lost(&open))
         };
-        match result {
+        let response = match result {
             Ok(done) => {
-                self.audit(client, connection, sql, Decision::Executed, |e| {
-                    e.rows = done.rows_affected.map(|n| n as i64);
-                    e.duration_ms = Some(done.elapsed.as_millis() as i64);
-                    e.detail = Some("write".into());
-                    e.database = database.clone();
-                });
+                audit.decision = Decision::Executed;
+                audit.rows = done.rows_affected.map(|n| n as i64);
+                audit.duration_ms = Some(done.elapsed.as_millis() as i64);
+                audit.detail = Some("write".into());
                 text(match done.rows_affected {
                     Some(n) => format!("Done: {n} row(s) affected, committed."),
                     None => "Done, committed.".into(),
                 })
             }
-            Err(WriteError::Rejected(reason)) => {
-                // As `refuse` records it, with the database it was refused in.
+            Err(error @ (WriteError::Rejected(_) | WriteError::FunctionNotListed(_))) => {
                 let failure = Failure::new(
-                    AgentFailure::from_write(&WriteError::Rejected(reason.clone()), false),
-                    format!("Write rejected: {reason}."),
+                    AgentFailure::from_write(&error, false),
+                    format!("Write {error}."),
                 );
-                self.audit(client, connection, sql, Decision::Rejected, |e| {
-                    e.code = Some(failure.failure.code());
-                    e.detail = Some(format!("write: {}", failure.message));
-                    e.database = database.clone();
-                });
+                audit.decision = Decision::Rejected;
+                audit.code = Some(failure.failure.code());
+                audit.detail = Some(format!("write: {}", failure.message));
                 Ok(failure.result())
             }
             Err(other) => {
                 let message = other.to_string();
                 let failure = AgentFailure::from_write(&other, lost.is_some());
-                self.audit(client, connection, sql, Decision::Failed, |e| {
-                    e.code = Some(failure.code());
-                    e.detail = Some(format!("write: {message}"));
-                    e.database = database.clone();
-                });
-                // Never retried: with the connection gone, the commit may or may not have
-                // reached the server, and the code says not to run it again.
+                audit.decision = Decision::Failed;
+                audit.code = Some(failure.code());
+                audit.detail = Some(format!("write: {message}"));
                 tool_error(
                     failure,
                     match lost {
-                        Some(reason) => format!(
+                        Some(ref reason) => format!(
                             "{message} (the connection was lost: {reason}. It is not known whether the write was committed: check before writing again. The next call opens a new session.)"
                         ),
-                        None => {
-                            format!(
-                                "{message} (nothing was changed: the transaction was rolled back)"
-                            )
-                        }
+                        None => format!(
+                            "{message} (nothing was changed: the transaction was rolled back)"
+                        ),
                     },
                 )
             }
+        };
+        if let Err(error) = self.write_audit(|store| store.finish_write(intent, &audit)) {
+            eprintln!("spelaiondb mcp: could not record write outcome: {error}");
+            if audit.decision == Decision::Executed {
+                return tool_error(
+                    AgentFailure::internal(),
+                    "The write committed. Its final outcome could not be saved in the local audit log. Do not retry this write.",
+                );
+            }
         }
+        response
     }
 
     async fn read(
@@ -1046,6 +1358,18 @@ impl SpelaionMcp {
                 });
                 text(format::result(&result, format))
             }
+            // A function agents may not call (ADR-072): refused like any barrier, with its own
+            // code, and nothing about the read-only mode to add.
+            Err(error @ ReadError::FunctionNotListed(_)) => {
+                let failure = AgentFailure::from_read(&error, false);
+                let reason = error.to_string();
+                self.audit(client, connection, sql, Decision::Rejected, |e| {
+                    e.code = Some(failure.code());
+                    e.detail = Some(reason.clone());
+                    e.database = database.clone();
+                });
+                tool_error(failure, format!("Query {reason}."))
+            }
             Err(ReadError::Rejected(reason)) => {
                 let failure = AgentFailure::from_read(&ReadError::Rejected(reason.clone()), false);
                 self.audit(client, connection, sql, Decision::Rejected, |e| {
@@ -1097,62 +1421,68 @@ impl SpelaionMcp {
         let invalid =
             |reason: &str| reject(Failure::new(AgentFailure::invalid_arguments(), reason));
         let access = self.begin().await;
-        if let Err(failure) = exposed_entry(&access, &args.connection) {
-            return reject(failure);
-        }
+        let definition = match exposed_entry(&access, &args.connection)
+            .and_then(|(snapshot, entry)| snapshot.definition(entry))
+        {
+            Ok(definition) => definition,
+            Err(failure) => return reject(failure),
+        };
+        let offset = args.offset.unwrap_or(0) as usize;
+        let limit = args.limit.unwrap_or(50) as usize;
         if let Some(id) = args.plan_id {
             if args.sql.is_some() {
                 return invalid(
                     "supply sql for a new plan or plan_id for a cached page, never both",
                 );
             }
-            let allowed = self
-                .state
-                .plan_connections
-                .lock()
-                .expect("plan owner lock poisoned")
-                .get(&id)
-                == Some(&args.connection);
-            if !allowed {
-                return invalid("no cached plan for this connection");
-            }
-            if args.release.unwrap_or(false) {
-                self.state.plans.release(id);
-                self.state
-                    .plan_connections
+            let answer = {
+                let mut current = self
+                    .state
+                    .current
                     .lock()
-                    .expect("plan owner lock poisoned")
-                    .remove(&id);
-                self.audit(
-                    client,
-                    &args.connection,
-                    statement,
-                    Decision::Executed,
-                    |e| {
-                        e.detail =
-                            Some("Released cached plan; no database statement executed".into())
-                    },
-                );
-                return text("Execution plan released");
-            }
-            return match self.state.plans.tool_json(
-                id,
-                args.offset.unwrap_or(0) as usize,
-                args.limit.unwrap_or(50) as usize,
-                format::MAX_RESPONSE,
-            ) {
-                Ok(json) => {
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let allowed = current.allows(&args.connection, &definition)
+                    && current
+                        .plan_connections
+                        .get(&id)
+                        .is_some_and(|(connection, owner)| {
+                            connection == &args.connection && Arc::ptr_eq(owner, &definition)
+                        });
+                if !allowed {
+                    drop(current);
+                    return invalid("no cached plan for this connection");
+                }
+                if args.release.unwrap_or(false) {
+                    self.state.plans.release(id);
+                    current.plan_connections.remove(&id);
+                    Ok((
+                        "Execution plan released".to_string(),
+                        "Released cached plan; no database statement executed",
+                    ))
+                } else {
+                    self.state
+                        .plans
+                        .tool_json(id, offset, limit, format::MAX_RESPONSE)
+                        .map(|json| {
+                            (
+                                json,
+                                "Read cached plan page; no database statement executed",
+                            )
+                        })
+                }
+            };
+            return match answer {
+                Ok((answer, detail)) => {
                     self.audit(
                         client,
                         &args.connection,
                         statement,
                         Decision::Executed,
                         |e| {
-                            e.detail =
-                                Some("Read cached plan page; no database statement executed".into())
+                            e.detail = Some(detail.into());
                         },
                     );
-                    text(json)
+                    text(answer)
                 }
                 Err(error) => reject(Failure::new(
                     AgentFailure::from_plan(&error, false),
@@ -1226,6 +1556,17 @@ impl SpelaionMcp {
                     e.rows = Some(1);
                     e.duration_ms = Some(started.elapsed().as_millis() as i64);
                 });
+                let mut current = self
+                    .state
+                    .current
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if !current.allows(&args.connection, &definition) {
+                    return tool_error(
+                        AgentFailure::not_exposed(),
+                        "connection authorization changed during this call",
+                    );
+                }
                 let summary = match self.state.plans.insert(document) {
                     Ok(summary) => summary,
                     Err(error) => {
@@ -1235,36 +1576,35 @@ impl SpelaionMcp {
                         );
                     }
                 };
-                self.state
-                    .plan_connections
-                    .lock()
-                    .expect("plan owner lock poisoned")
-                    .insert(summary.id, args.connection);
-                match self.state.plans.tool_json(
-                    summary.id,
-                    args.offset.unwrap_or(0) as usize,
-                    args.limit.unwrap_or(50) as usize,
-                    format::MAX_RESPONSE,
-                ) {
-                    Ok(json) => text(json),
+                match self
+                    .state
+                    .plans
+                    .tool_json(summary.id, offset, limit, format::MAX_RESPONSE)
+                {
+                    Ok(json) => {
+                        current
+                            .plan_connections
+                            .insert(summary.id, (args.connection, definition));
+                        text(json)
+                    }
                     Err(error) => {
                         self.state.plans.release(summary.id);
-                        self.state
-                            .plan_connections
-                            .lock()
-                            .expect("plan owner lock poisoned")
-                            .remove(&summary.id);
                         tool_error(AgentFailure::from_plan(&error, false), error.to_string())
                     }
                 }
             }
             Err(error) => {
                 let failure = AgentFailure::from_plan(&error, lost.is_some());
+                // A function agents may not call was refused before anything was sent.
+                let decision = match error {
+                    plan::PlanError::FunctionNotListed(_) => Decision::Rejected,
+                    _ => Decision::Failed,
+                };
                 self.fail(
                     client,
                     &args.connection,
                     sql,
-                    Decision::Failed,
+                    decision,
                     &Failure::new(failure, error.to_string()),
                     |e| e.duration_ms = Some(started.elapsed().as_millis() as i64),
                 )
@@ -1273,7 +1613,7 @@ impl SpelaionMcp {
     }
 
     #[tool(
-        description = concat!("Lists the available database connections (only those exposed to the MCP). Its structuredContent gives each one's state: {\"all_agents_read_only\", \"repository_not_trusted\", \"connections\": [{\"id\", \"engine\", \"access\": \"read_write\" or \"read_only\", \"read_only_because\"}]}.", failure_codes!()),
+        description = concat!("Lists the available database connections (only those exposed to the MCP). Its structuredContent gives each one's state: {\"all_agents_read_only\", \"repository_not_trusted\", \"connections\": [{\"id\", \"engine\", \"access\": \"read_write\", \"write_after_approval\" (each execute_write waits for the user to approve it in SpelaionDB) or \"read_only\", \"read_only_because\"}]}.", failure_codes!()),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_connections(&self, peer: Peer<RoleServer>) -> Result<CallToolResult, ErrorData> {
@@ -1515,7 +1855,7 @@ impl SpelaionMcp {
     }
 
     #[tool(
-        description = concat!("Runs ONE write statement (INSERT, UPDATE or DELETE with WHERE, CREATE, ALTER…) in a transaction of its own, on a connection whose user allowed writes (see list_connections). DROP, TRUNCATE, DELETE/UPDATE without WHERE, transaction control and statements that reach other files are refused. Returns the rows affected. A failed write says retry true only when it is known to be rolled back; after session_lost or connection_unavailable it may have been committed: check before writing again.", failure_codes!()),
+        description = concat!("Runs ONE write statement (INSERT, UPDATE or DELETE with WHERE, CREATE, ALTER…) in a transaction of its own, on a connection whose user allowed writes (see list_connections). DROP, TRUNCATE, DELETE/UPDATE without WHERE, transaction control and statements that reach other files are refused. On a connection whose access is write_after_approval the call waits, up to a few minutes, for the user to approve this exact statement in SpelaionDB; a denial is final for that statement (its note, if any, is in the refusal), and a corrected statement asks again. Returns the rows affected. A failed write says retry true only when it is known to be rolled back; after session_lost or connection_unavailable it may have been committed: check before writing again.", failure_codes!()),
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -1524,13 +1864,16 @@ impl SpelaionMcp {
     )]
     async fn execute_write(
         &self,
-        peer: Peer<RoleServer>,
+        context: rmcp::service::RequestContext<RoleServer>,
         Parameters(args): Parameters<WriteArgs>,
     ) -> Result<CallToolResult, ErrorData> {
+        // The client cancelling the call withdraws a request for approval (ADR-071, point 6).
+        let cancel = context.ct.clone();
         self.write(
-            &Call::new(&peer, "execute_write"),
+            &Call::new(&context.peer, "execute_write"),
             &args.connection,
             &args.sql,
+            cancel.cancelled(),
         )
         .await
     }
@@ -1576,8 +1919,33 @@ impl ServerHandler for SpelaionMcp {
             .await
     }
 
+    /// The prompts (`prompts.rs`): the same list whatever the configuration says, read from
+    /// nothing.
+    async fn list_prompts(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: rmcp::service::RequestContext<RoleServer>,
+    ) -> Result<ListPromptsResult, ErrorData> {
+        Ok(ListPromptsResult::with_all_items(prompts::list()))
+    }
+
+    /// A prompt's text: built from its arguments alone, with no session, no configuration and
+    /// no audit entry.
+    async fn get_prompt(
+        &self,
+        request: GetPromptRequestParams,
+        _context: rmcp::service::RequestContext<RoleServer>,
+    ) -> Result<GetPromptResponse, ErrorData> {
+        prompts::get(&request.name, request.arguments.as_ref()).map(Into::into)
+    }
+
     fn get_info(&self) -> ServerConfig {
-        let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build());
+        let mut info = ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_prompts()
+                .enable_tools()
+                .build(),
+        );
         info.server_info.name = "spelaiondb".into();
         info.server_info.version = env!("CARGO_PKG_VERSION").into();
         info.instructions = Some(

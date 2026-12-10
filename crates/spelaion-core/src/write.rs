@@ -10,12 +10,15 @@ use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
-use spelaion_config::{Config, ConnectionEntry, ConnectionFile, Engine, Source, WritePolicy};
+use spelaion_config::{
+    Config, ConnectionEntry, ConnectionFile, ConnectionTypes, Engine, Source, WritePolicy,
+};
 use spelaion_driver_api::{Dialect, DriverError, ExecEvent, ExecOptions};
 use sqlparser::ast::{AlterTableOperation, Statement, visit_statements};
 use sqlparser::parser::Parser;
 
 use crate::Session;
+use crate::agent_functions::{AgentFunctionRefusal, AgentFunctions, check_agent_calls};
 use crate::classify::{
     classify_read_only, reaches_outside, reject_client_command, reject_mysql_executable_comments,
     reject_unicode_escapes,
@@ -48,6 +51,10 @@ pub enum WriteError {
     /// A barrier refused it: nothing was sent to the server.
     #[error("rejected: {0}")]
     Rejected(String),
+    /// It calls a function that is not on the list agents may call on this connection
+    /// (ADR-072): nothing was sent to the server.
+    #[error("rejected: {0}")]
+    FunctionNotListed(String),
     #[error("exceeded the time limit of {} s", .0.as_secs())]
     Timeout(Duration),
     #[error("{0}")]
@@ -63,6 +70,9 @@ pub enum WriteError {
 pub enum AgentAccess {
     /// `execute_write` may run, through the barriers of [`check_write`].
     ReadWrite,
+    /// A person approves each write before it runs (ADR-071). The barriers come first, as with
+    /// [`AgentAccess::ReadWrite`]: an approval never widens what may run.
+    WriteAfterApproval,
     ReadOnly(ReadOnlyBecause),
 }
 
@@ -78,30 +88,51 @@ pub enum ReadOnlyBecause {
     Connection,
     /// `[mcp] writes = "deny"`, the default.
     WritesDenied,
-    /// `[mcp] writes = "confirm"`, which is not supported yet (ADR-019).
-    ConfirmUnsupported,
     /// The engine cannot run agents' writes yet: each runs in a transaction of its own, and the
     /// engine has none [`Session::run_write`] can open (ClickHouse, Trino, Presto).
     EngineWithoutWrites,
 }
 
-/// What agents may do on the connection in `file`. `all_read_only` is the user's read-only
-/// mode for every agent (or `spelaiondb mcp --read-only`); it can only take writes away.
-pub fn agent_access(file: &ConnectionFile, all_read_only: bool) -> AgentAccess {
-    agent_access_with_override(file, all_read_only, false)
+/// What limits agents on one connection beyond its own file. Each can only take away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentRules {
+    /// The user's read-only mode for every agent, or `spelaiondb mcp --read-only` (ADR-033).
+    pub all_read_only: bool,
+    /// The user's local restriction on this connection. One that cannot be read is `true`.
+    pub connection_read_only: bool,
+    /// Its type's `confirm_agent_writes` safeguard ([`type_asks_approval`]).
+    pub type_asks_approval: bool,
+    /// The user's `mcp.approval` setting. One that cannot be read is `true`.
+    pub user_asks_approval: bool,
 }
 
-/// The same policy with a local connection restriction. An unreadable override must be
-/// passed as read-only by the caller.
-pub fn agent_access_with_override(
-    file: &ConnectionFile,
-    all_read_only: bool,
-    connection_read_only: bool,
-) -> AgentAccess {
-    if all_read_only {
+impl AgentRules {
+    /// Nothing limits agents but the connection's own file.
+    pub const NONE: Self = Self {
+        all_read_only: false,
+        connection_read_only: false,
+        type_asks_approval: false,
+        user_asks_approval: false,
+    };
+}
+
+/// Whether the type of the connection in `file` requires a person's approval of agents' writes
+/// (ADR-071). A type that cannot be resolved, because its file does not load or a team's change
+/// waits for review, counts as requiring it.
+pub fn type_asks_approval(types: &ConnectionTypes, file: &ConnectionFile) -> bool {
+    match types.resolve(file.env.as_deref()) {
+        Ok(kind) => kind.is_some_and(|kind| kind.safeguards.confirm_agent_writes),
+        Err(_) => true,
+    }
+}
+
+/// What agents may do on the connection in `file`. Every read-only reason wins over an
+/// approval, and an approval never gives writes the connection does not.
+pub fn agent_access(file: &ConnectionFile, rules: AgentRules) -> AgentAccess {
+    if rules.all_read_only {
         return AgentAccess::ReadOnly(ReadOnlyBecause::AllAgents);
     }
-    if connection_read_only {
+    if rules.connection_read_only {
         return AgentAccess::ReadOnly(ReadOnlyBecause::ConnectionOverride);
     }
     if file.read_only {
@@ -111,9 +142,12 @@ pub fn agent_access_with_override(
         return AgentAccess::ReadOnly(ReadOnlyBecause::EngineWithoutWrites);
     }
     match file.mcp.writes {
+        WritePolicy::Allow if rules.type_asks_approval || rules.user_asks_approval => {
+            AgentAccess::WriteAfterApproval
+        }
         WritePolicy::Allow => AgentAccess::ReadWrite,
+        WritePolicy::Confirm => AgentAccess::WriteAfterApproval,
         WritePolicy::Deny => AgentAccess::ReadOnly(ReadOnlyBecause::WritesDenied),
-        WritePolicy::Confirm => AgentAccess::ReadOnly(ReadOnlyBecause::ConfirmUnsupported),
     }
 }
 
@@ -176,21 +210,11 @@ fn write_begin(dialect: &str) -> Option<&'static str> {
     }
 }
 
-/// What agents see of `entry` (ADR-008, ADR-022) and may do on it (ADR-019, ADR-033).
+/// What agents see of `entry` (ADR-008, ADR-022) and may do on it (ADR-019, ADR-033, ADR-071).
 pub fn agent_view(
     entry: &ConnectionEntry,
     repository_trusted: bool,
-    all_read_only: bool,
-) -> AgentView {
-    agent_view_with_override(entry, repository_trusted, all_read_only, false)
-}
-
-/// What agents see and may do, including a local connection restriction.
-pub fn agent_view_with_override(
-    entry: &ConnectionEntry,
-    repository_trusted: bool,
-    all_read_only: bool,
-    connection_read_only: bool,
+    rules: AgentRules,
 ) -> AgentView {
     if !has_read_barrier(entry.file.engine) {
         return AgentView::EngineWithoutBarrier;
@@ -203,12 +227,70 @@ pub fn agent_view_with_override(
     }
     match entry.id.source {
         Source::Workspace if !repository_trusted => AgentView::UntrustedRepository,
-        Source::Workspace | Source::User => AgentView::Visible(agent_access_with_override(
-            &entry.file,
-            all_read_only,
-            connection_read_only,
-        )),
+        Source::Workspace | Source::User => AgentView::Visible(agent_access(&entry.file, rules)),
     }
+}
+
+/// What lets one agent's write start (ADR-071, point 7): made only by [`permit_write`], for one
+/// statement, which is what [`Session::run_write`] runs.
+#[derive(Debug)]
+pub struct WritePermit {
+    statement: String,
+}
+
+impl WritePermit {
+    /// The statement it lets run, byte for byte as the agent sent it.
+    pub fn statement(&self) -> &str {
+        &self.statement
+    }
+}
+
+/// Why a write may not start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermitRefusal {
+    /// Agents may only read the connection.
+    ReadOnly(ReadOnlyBecause),
+    /// The connection asks a person to approve each write, and there is no approval for this
+    /// statement.
+    NeedsApproval,
+}
+
+/// Whether a write of `statement` may start where agents have `access`. Where approval is
+/// asked, only with the [`WriteApproval`](crate::approval::WriteApproval) the exchange with
+/// the app made for this very statement: no code path can skip the question (ADR-071, point 7).
+/// The barriers still run when it runs: an approval never widens what may run.
+pub fn permit_write(
+    access: AgentAccess,
+    statement: &str,
+    approval: Option<&crate::approval::WriteApproval>,
+) -> Result<WritePermit, PermitRefusal> {
+    let permit = || WritePermit {
+        statement: statement.to_string(),
+    };
+    match access {
+        AgentAccess::ReadWrite => Ok(permit()),
+        AgentAccess::WriteAfterApproval => match approval {
+            Some(approval) if approval.covers(statement) => Ok(permit()),
+            Some(_) | None => Err(PermitRefusal::NeedsApproval),
+        },
+        AgentAccess::ReadOnly(because) => Err(PermitRefusal::ReadOnly(because)),
+    }
+}
+
+/// Every barrier of an agent's write on `engine` that needs no server, for a connection that
+/// lets agents call `functions` (ADR-072): what is checked before a person is asked, so a
+/// statement a barrier refuses never reaches the app (ADR-071, point 4). [`Session::run_write`]
+/// checks again, with the session's dialect, when it runs.
+pub fn check_write_before_approval(
+    engine: Engine,
+    sql: &str,
+    functions: &[String],
+) -> Result<(), WriteError> {
+    let Some(dialect) = crate::dialect_of(engine).filter(|_| runs_agent_writes(engine)) else {
+        return Err(WriteError::Unsupported(engine.as_str().into()));
+    };
+    let sql = sql.trim().trim_end_matches(';').trim();
+    check_agent_write(dialect.as_ref(), sql, &AgentFunctions::new(functions))
 }
 
 impl ReadOnlyBecause {
@@ -227,9 +309,6 @@ impl ReadOnlyBecause {
             ReadOnlyBecause::WritesDenied => format!(
                 "connection {connection:?} is read-only for agents; the user can allow writes in its settings"
             ),
-            ReadOnlyBecause::ConfirmUnsupported => format!(
-                "connection {connection:?} asks to confirm each write, which is not supported yet; the user can set writes to allow or deny"
-            ),
             ReadOnlyBecause::EngineWithoutWrites => format!(
                 "connection {connection:?} is read-only for agents: writes from agents are not available for its engine yet"
             ),
@@ -240,8 +319,35 @@ impl ReadOnlyBecause {
 /// Margin of the client timer over `statement_timeout` in PostgreSQL (as for reads).
 const CLIENT_GRACE: Duration = Duration::from_secs(2);
 
-/// Can an agent run `sql` as a write? `Err` says why not, in words for the agent.
+/// Can an agent run `sql` as a write, on a connection that names no function of its own?
+/// `Err` says why not, in words for the agent. [`check_agent_write`] with no `[mcp] functions`.
 pub fn check_write(dialect: &dyn Dialect, sql: &str) -> Result<(), String> {
+    check_agent_write(dialect, sql, &AgentFunctions::default()).map_err(|error| match error {
+        WriteError::Rejected(reason) | WriteError::FunctionNotListed(reason) => reason,
+        other => other.to_string(),
+    })
+}
+
+/// Can an agent run `sql` as a write on a connection that lets agents call `functions`
+/// (ADR-072)? `Err` is [`WriteError::Rejected`] or [`WriteError::FunctionNotListed`], in words
+/// for the agent.
+pub fn check_agent_write(
+    dialect: &dyn Dialect,
+    sql: &str,
+    functions: &AgentFunctions,
+) -> Result<(), WriteError> {
+    let statements = write_statements(dialect, sql).map_err(WriteError::Rejected)?;
+    // The functions agents may call, after the names refused for everyone (ADR-072, point 4),
+    // on the statement and every statement nested in it.
+    check_agent_calls(dialect.name(), &statements, functions).map_err(|refusal| match refusal {
+        AgentFunctionRefusal::NotListed(_) => WriteError::FunctionNotListed(refusal.to_string()),
+        AgentFunctionRefusal::Unreadable(reason)
+        | AgentFunctionRefusal::RefusedRelation(reason) => WriteError::Rejected(reason),
+    })
+}
+
+/// The statement of an agent's write, once it passed every barrier but the function list.
+fn write_statements(dialect: &dyn Dialect, sql: &str) -> Result<Vec<Statement>, String> {
     let engine = dialect.name();
     reject_mysql_executable_comments(engine, sql)?;
     reject_unicode_escapes(engine, sql)?;
@@ -280,7 +386,7 @@ pub fn check_write(dialect: &dyn Dialect, sql: &str) -> Result<(), String> {
     }
     match reaches_outside(engine, &statements) {
         Some(reason) => Err(reason),
-        None => Ok(()),
+        None => Ok(statements),
     }
 }
 
@@ -354,18 +460,20 @@ fn allowed(statement: &Statement) -> Result<(), String> {
 }
 
 impl Session {
-    /// Runs one write statement from an agent in a transaction of its own (ADR-019).
+    /// Runs the one write statement `permit` lets run, from an agent, in a transaction of its
+    /// own (ADR-019). Every barrier is checked here again, whatever let it start.
     pub async fn run_write(
         &self,
-        sql: &str,
+        permit: &WritePermit,
         limits: &WriteLimits,
     ) -> Result<WriteResult, WriteError> {
+        let sql = permit.statement();
         let engine = self.dialect().name();
         let Some(begin) = write_begin(engine) else {
             return Err(WriteError::Unsupported(engine.into()));
         };
         let sql = sql.trim().trim_end_matches(';').trim();
-        check_write(self.dialect().as_ref(), sql).map_err(WriteError::Rejected)?;
+        check_agent_write(self.dialect().as_ref(), sql, self.agent_functions())?;
         // ADR-019's transaction of its own must hold: not on a server that accepts `BEGIN` and
         // ignores it (RisingWave, SDB-302), where a failed write could stay half applied.
         if let Some(reason) = self.atomic_writes_refusal() {
@@ -459,6 +567,132 @@ mod tests {
     use spelaion_dialect::PostgresDialect;
     use spelaion_dialect::SqlServerDialect;
     use spelaion_dialect::SqliteDialect;
+
+    /// No restriction but the read-only mode for every agent, as `all_read_only` says.
+    fn mode(all_read_only: bool) -> AgentRules {
+        AgentRules {
+            all_read_only,
+            ..AgentRules::NONE
+        }
+    }
+
+    /// ADR-071, point 2: the connection, its type and the user can each ask, any one of them
+    /// is enough, and none of them gives an agent a write it did not have.
+    #[test]
+    fn any_one_source_asks_for_approval_and_none_adds_writes() {
+        let file = |writes: &str| -> ConnectionFile {
+            toml::from_str(&format!(
+                "schema_version = 1\nengine = \"sqlite\"\ndatabase = \"a.db\"\n[mcp]\nwrites = \"{writes}\"\n"
+            ))
+            .unwrap()
+        };
+        for type_asks_approval in [false, true] {
+            for user_asks_approval in [false, true] {
+                let rules = AgentRules {
+                    type_asks_approval,
+                    user_asks_approval,
+                    ..AgentRules::NONE
+                };
+                let asked = type_asks_approval || user_asks_approval;
+                assert_eq!(
+                    agent_access(&file("allow"), rules),
+                    if asked {
+                        AgentAccess::WriteAfterApproval
+                    } else {
+                        AgentAccess::ReadWrite
+                    },
+                    "{rules:?}"
+                );
+                assert_eq!(
+                    agent_access(&file("confirm"), rules),
+                    AgentAccess::WriteAfterApproval,
+                    "{rules:?}"
+                );
+                assert_eq!(
+                    agent_access(&file("deny"), rules),
+                    AgentAccess::ReadOnly(ReadOnlyBecause::WritesDenied),
+                    "{rules:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_read_only_reason_wins_over_an_approval() {
+        let connection = |engine: &str, extra: &str| -> ConnectionFile {
+            toml::from_str(&format!(
+                "schema_version = 1\nengine = \"{engine}\"\ndatabase = \"a\"\n{extra}\n[mcp]\nwrites = \"confirm\"\n"
+            ))
+            .unwrap()
+        };
+        let asked = AgentRules {
+            type_asks_approval: true,
+            user_asks_approval: true,
+            ..AgentRules::NONE
+        };
+        let every_agent = AgentRules {
+            all_read_only: true,
+            ..asked
+        };
+        let restricted = AgentRules {
+            connection_read_only: true,
+            ..asked
+        };
+        for (file, rules, because) in [
+            (
+                connection("sqlite", ""),
+                every_agent,
+                ReadOnlyBecause::AllAgents,
+            ),
+            (
+                connection("sqlite", ""),
+                restricted,
+                ReadOnlyBecause::ConnectionOverride,
+            ),
+            (
+                connection("sqlite", "read_only = true"),
+                asked,
+                ReadOnlyBecause::Connection,
+            ),
+            (
+                connection("clickhouse", ""),
+                asked,
+                ReadOnlyBecause::EngineWithoutWrites,
+            ),
+        ] {
+            assert_eq!(agent_access(&file, rules), AgentAccess::ReadOnly(because));
+        }
+    }
+
+    /// A type that cannot be resolved (its file does not load, or a team change waits for
+    /// review) asks: it may be the type that requires it.
+    #[test]
+    fn a_type_that_cannot_be_read_asks_for_approval() {
+        let root =
+            std::env::temp_dir().join(format!("spelaion-approval-type-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let file = |env: &str| -> ConnectionFile {
+            toml::from_str(&format!(
+                "schema_version = 1\nengine = \"sqlite\"\ndatabase = \"a.db\"\nenv = \"{env}\"\n"
+            ))
+            .unwrap()
+        };
+        let load = |content: &str| {
+            std::fs::write(root.join("connection-types.toml"), content).unwrap();
+            let config = spelaion_config::load(None, &root);
+            let trust = spelaion_config::TrustStore::load(&root).unwrap();
+            ConnectionTypes::load(&config, &trust)
+        };
+        let types = load("schema_version = 1\n[types.ledger]\nconfirm_agent_writes = true\n");
+        assert!(type_asks_approval(&types, &file("ledger")));
+        assert!(!type_asks_approval(&types, &file("prod")));
+        assert!(!type_asks_approval(&types, &file("just-a-label")));
+        let types = load("not toml [");
+        assert!(type_asks_approval(&types, &file("ledger")));
+        assert!(type_asks_approval(&types, &file("prod")));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn postgres_writes_refuse_unicode_escapes_and_sql_given_as_text() {
@@ -696,9 +930,9 @@ mod tests {
         // A connection that lets agents write, Production included (ADR-019): the user's
         // read-only mode takes the writes away, and nothing in the file brings them back.
         let writable = connection("[mcp]\nexposed = true\nwrites = \"allow\"\n");
-        assert_eq!(agent_access(&writable, false), AgentAccess::ReadWrite);
+        assert_eq!(agent_access(&writable, mode(false)), AgentAccess::ReadWrite);
         assert_eq!(
-            agent_access(&writable, true),
+            agent_access(&writable, mode(true)),
             AgentAccess::ReadOnly(ReadOnlyBecause::AllAgents)
         );
         for extra in [
@@ -708,7 +942,7 @@ mod tests {
             "[mcp]\nwrites = \"deny\"\n",
         ] {
             assert_eq!(
-                agent_access(&connection(extra), true),
+                agent_access(&connection(extra), mode(true)),
                 AgentAccess::ReadOnly(ReadOnlyBecause::AllAgents),
                 "{extra}"
             );
@@ -723,19 +957,19 @@ mod tests {
     #[test]
     fn without_the_switch_each_connection_decides_as_before() {
         assert_eq!(
-            agent_access(&connection(""), false),
+            agent_access(&connection(""), mode(false)),
             AgentAccess::ReadOnly(ReadOnlyBecause::WritesDenied)
         );
         assert_eq!(
             agent_access(
                 &connection("read_only = true\n[mcp]\nwrites = \"allow\"\n"),
-                false
+                mode(false)
             ),
             AgentAccess::ReadOnly(ReadOnlyBecause::Connection)
         );
         assert_eq!(
-            agent_access(&connection("[mcp]\nwrites = \"confirm\"\n"), false),
-            AgentAccess::ReadOnly(ReadOnlyBecause::ConfirmUnsupported)
+            agent_access(&connection("[mcp]\nwrites = \"confirm\"\n"), mode(false)),
+            AgentAccess::WriteAfterApproval
         );
     }
 
@@ -758,24 +992,27 @@ mod tests {
                 "[mcp]\nwrites = \"confirm\"\n",
             ] {
                 assert_eq!(
-                    agent_access(&on(engine, extra), false),
+                    agent_access(&on(engine, extra), mode(false)),
                     AgentAccess::ReadOnly(ReadOnlyBecause::EngineWithoutWrites),
                     "{engine}: {extra}"
                 );
             }
             // The user's switch and the connection's own read-only mode still come first.
             assert_eq!(
-                agent_access(&on(engine, allow), true),
+                agent_access(&on(engine, allow), mode(true)),
                 AgentAccess::ReadOnly(ReadOnlyBecause::AllAgents)
             );
             assert_eq!(
-                agent_access(&on(engine, &format!("read_only = true\n{allow}")), false),
+                agent_access(
+                    &on(engine, &format!("read_only = true\n{allow}")),
+                    mode(false)
+                ),
                 AgentAccess::ReadOnly(ReadOnlyBecause::Connection)
             );
         }
         for engine in ["postgres", "mysql", "mariadb", "sqlserver"] {
             assert_eq!(
-                agent_access(&on(engine, allow), false),
+                agent_access(&on(engine, allow), mode(false)),
                 AgentAccess::ReadWrite,
                 "{engine}"
             );
@@ -826,24 +1063,24 @@ mod tests {
         };
         let writable = "[mcp]\nexposed = true\nwrites = \"allow\"\n";
         assert_eq!(
-            agent_view(&entry(Source::Workspace, ""), true, false),
+            agent_view(&entry(Source::Workspace, ""), true, mode(false)),
             AgentView::NotExposed
         );
         assert_eq!(
-            agent_view(&entry(Source::Workspace, writable), false, false),
+            agent_view(&entry(Source::Workspace, writable), false, mode(false)),
             AgentView::UntrustedRepository
         );
         assert_eq!(
-            agent_view(&entry(Source::Workspace, writable), true, false),
+            agent_view(&entry(Source::Workspace, writable), true, mode(false)),
             AgentView::Visible(AgentAccess::ReadWrite)
         );
         assert_eq!(
-            agent_view(&entry(Source::Workspace, writable), true, true),
+            agent_view(&entry(Source::Workspace, writable), true, mode(true)),
             AgentView::Visible(AgentAccess::ReadOnly(ReadOnlyBecause::AllAgents))
         );
         // A personal connection needs no trust.
         assert_eq!(
-            agent_view(&entry(Source::User, writable), false, false),
+            agent_view(&entry(Source::User, writable), false, mode(false)),
             AgentView::Visible(AgentAccess::ReadWrite)
         );
     }
@@ -889,7 +1126,7 @@ mod tests {
             ] {
                 for all_read_only in [false, true] {
                     assert_eq!(
-                        agent_view(&connection(extra), true, all_read_only),
+                        agent_view(&connection(extra), true, mode(all_read_only)),
                         AgentView::EngineWithoutBarrier,
                         "{engine}: {extra}"
                     );
@@ -922,11 +1159,267 @@ mod tests {
         ] {
             for all_read_only in [false, true] {
                 assert_eq!(
-                    agent_view(&folder(extra), true, all_read_only),
+                    agent_view(&folder(extra), true, mode(all_read_only)),
                     AgentView::FileFolder,
                     "{extra}"
                 );
             }
         }
+    }
+
+    /// Agents' writes call only listed functions (ADR-072), wherever a statement holds a call:
+    /// a view's query, a column's DEFAULT, CHECK and generated value, an index's expression,
+    /// ON CONFLICT, RETURNING, MERGE. Checked with the test list, so the rule's tests do not
+    /// depend on PostgreSQL's generated list.
+    #[test]
+    fn writes_call_only_listed_functions() {
+        let _list = crate::agent_functions::tests::WithTestList::on();
+        let none = AgentFunctions::default();
+        let write = |sql: &str, functions: &AgentFunctions| {
+            check_agent_write(&PostgresDialect, sql, functions)
+        };
+        for (allowed, refused) in [
+            (
+                "create view v as select lower(a) from t",
+                "create view v as select my_func(a) from t",
+            ),
+            (
+                "create view v as with x as (select upper(a) as a from t) select * from x",
+                "create view v as with x as (select my_func(a) as a from t) select * from x",
+            ),
+            (
+                "create view v as select * from t where a in (select count(*) from u)",
+                "create view v as select * from t where a in (select my_func(b) from u)",
+            ),
+            (
+                "create view v as select * from generate_series(1, 3)",
+                "create view v as select * from my_func(1, 3)",
+            ),
+            (
+                "insert into t (a) values (lower('x'))",
+                "insert into t (a) values (my_func('x'))",
+            ),
+            (
+                "insert into t (a) select upper(b) from u",
+                "insert into t (a) select b from my_func(1)",
+            ),
+            (
+                "insert into t (a) values (1) on conflict (a) do update set b = lower(excluded.b)",
+                "insert into t (a) values (1) on conflict (a) do update set b = my_func(excluded.b)",
+            ),
+            (
+                "insert into t (a) values (1) returning lower(a)",
+                "insert into t (a) values (1) returning my_func(a)",
+            ),
+            (
+                "update t set a = lower(a) where id = 1",
+                "update t set a = my_func(a) where id = 1",
+            ),
+            (
+                "update t set a = 1 where lower(b) = 'x'",
+                "update t set a = 1 where my_func(b) = 'x'",
+            ),
+            (
+                "delete from t where lower(a) = 'x'",
+                "delete from t where my_func(a) = 'x'",
+            ),
+            (
+                "merge into t using u on t.a = u.a when matched then update set b = lower(u.b)",
+                "merge into t using u on t.a = u.a when matched then update set b = my_func(u.b)",
+            ),
+            (
+                "merge into t using (select lower(a) as a from u) s on t.a = s.a when not matched then insert (a) values (s.a)",
+                "merge into t using (select my_func(a) as a from u) s on t.a = s.a when not matched then insert (a) values (s.a)",
+            ),
+            (
+                "create table t2 (a timestamp default now())",
+                "create table t2 (a timestamp default my_func())",
+            ),
+            (
+                "create table t2 (a int check (coalesce(a, 0) > 0))",
+                "create table t2 (a int check (my_func(a) > 0))",
+            ),
+            (
+                "create table t2 (a int, b text generated always as (lower(c)) stored)",
+                "create table t2 (a int, b text generated always as (my_func(c)) stored)",
+            ),
+            (
+                "create table t2 (a bigint default nextval('s'))",
+                "create table t2 (a bigint default public.nextval('s'))",
+            ),
+            (
+                "create table t2 as select lower(a) from t",
+                "create table t2 as select my_func(a) from t",
+            ),
+            (
+                "create index i on t (lower(a))",
+                "create index i on t (my_func(a))",
+            ),
+            (
+                "create index i on t (a) where lower(b) = 'x'",
+                "create index i on t (a) where my_func(b) = 'x'",
+            ),
+            (
+                "alter table t add column c timestamp default now()",
+                "alter table t add column c timestamp default my_func()",
+            ),
+        ] {
+            assert_eq!(
+                write(allowed, &none).map_err(|e| e.to_string()),
+                Ok(()),
+                "{allowed}"
+            );
+            match write(refused, &none) {
+                Err(WriteError::FunctionNotListed(reason)) => {
+                    assert!(
+                        reason.contains("my_func()") || reason.contains("public.nextval()"),
+                        "{refused}: {reason}"
+                    )
+                }
+                other => panic!("{refused}: {other:?}"),
+            }
+            // `check_write` names no function of a connection: as strict.
+            assert!(check_write(&PostgresDialect, refused).is_err(), "{refused}");
+        }
+        // A connection's entry allows its functions in a write too.
+        let shapes = AgentFunctions::new(&["st_*".to_string()]);
+        assert!(write("create view v as select st_area(g) from t", &shapes).is_ok());
+        assert!(write("create view v as select st_area(g) from t", &none).is_err());
+        // An entry never allows a name refused for everyone: that refusal comes first.
+        let wide = AgentFunctions::new(&["dblink*".to_string(), "public.*".to_string()]);
+        for sql in [
+            "insert into t (a) select a from dblink('host=x', 'select 1') as d",
+            "create view v as select public.dblink_exec('x')",
+        ] {
+            match write(sql, &wide) {
+                Err(WriteError::Rejected(reason)) => {
+                    assert!(reason.contains("reaches outside"), "{sql}: {reason}")
+                }
+                other => panic!("{sql}: {other:?}"),
+            }
+        }
+    }
+
+    /// With no engine's list, agents' writes are checked as before: any function passes.
+    /// PostgreSQL and SQLite have their lists.
+    #[test]
+    fn writes_on_an_engine_without_a_list_keep_todays_check() {
+        let none = AgentFunctions::default();
+        assert!(
+            check_agent_write(
+                &DuckdbDialect,
+                "insert into t (a) values (my_func(1))",
+                &none
+            )
+            .is_ok()
+        );
+        for listed in [&SqliteDialect as &dyn Dialect, &PostgresDialect] {
+            assert!(
+                matches!(
+                    check_agent_write(listed, "insert into t (a) values (my_func(1))", &none),
+                    Err(WriteError::FunctionNotListed(_))
+                ),
+                "{}",
+                listed.name()
+            );
+        }
+        assert!(
+            check_agent_write(
+                &SqliteDialect,
+                "insert into t (a, b) values (lower('x'), json_object('k', 1))",
+                &none
+            )
+            .is_ok()
+        );
+        assert!(
+            check_agent_write(
+                &PostgresDialect,
+                "insert into t (a, b) values (lower('x'), nextval('s'))",
+                &none
+            )
+            .is_ok()
+        );
+        let _list = crate::agent_functions::tests::WithTestList::on();
+        assert!(
+            check_agent_write(
+                &DuckdbDialect,
+                "insert into t (a) values (my_func(1))",
+                &none
+            )
+            .is_ok()
+        );
+    }
+
+    /// ADR-071, point 7: where approval is asked, a write starts only with the approval made
+    /// for its very statement; a read-only reason wins over any approval.
+    #[test]
+    fn a_write_that_asks_starts_only_with_its_own_approval() {
+        use crate::approval::WriteApproval;
+        let sql = "update orders set total = 0 where id = 1";
+        let approved = WriteApproval::for_tests(sql);
+        let permit = permit_write(AgentAccess::ReadWrite, sql, None).unwrap();
+        assert_eq!(permit.statement(), sql);
+        assert_eq!(
+            permit_write(AgentAccess::WriteAfterApproval, sql, None).unwrap_err(),
+            PermitRefusal::NeedsApproval
+        );
+        assert_eq!(
+            permit_write(AgentAccess::WriteAfterApproval, sql, Some(&approved))
+                .unwrap()
+                .statement(),
+            sql
+        );
+        // Another statement, even one byte apart, is not approved.
+        for other in [
+            "update orders set total = 0 where id = 2",
+            "update orders set total = 0 where id = 1 ",
+            "UPDATE orders set total = 0 where id = 1",
+        ] {
+            assert_eq!(
+                permit_write(AgentAccess::WriteAfterApproval, other, Some(&approved)).unwrap_err(),
+                PermitRefusal::NeedsApproval,
+                "{other}"
+            );
+        }
+        for because in [
+            ReadOnlyBecause::AllAgents,
+            ReadOnlyBecause::ConnectionOverride,
+            ReadOnlyBecause::Connection,
+            ReadOnlyBecause::WritesDenied,
+            ReadOnlyBecause::EngineWithoutWrites,
+        ] {
+            assert_eq!(
+                permit_write(AgentAccess::ReadOnly(because), sql, Some(&approved)).unwrap_err(),
+                PermitRefusal::ReadOnly(because)
+            );
+        }
+    }
+
+    /// ADR-071, point 4: the barriers that need no server refuse before a person is asked, as
+    /// `run_write` would; an engine without agents' writes is refused too.
+    #[test]
+    fn the_barriers_run_before_a_person_is_asked() {
+        assert!(
+            check_write_before_approval(Engine::Postgres, "insert into t values (1);", &[]).is_ok()
+        );
+        for sql in [
+            "drop table orders",
+            "delete from orders",
+            "insert into t values (1); insert into t values (2)",
+            "begin",
+            "select 1",
+        ] {
+            assert!(
+                matches!(
+                    check_write_before_approval(Engine::Postgres, sql, &[]),
+                    Err(WriteError::Rejected(_))
+                ),
+                "{sql}"
+            );
+        }
+        assert!(matches!(
+            check_write_before_approval(Engine::Clickhouse, "insert into t values (1)", &[]),
+            Err(WriteError::Unsupported(_))
+        ));
     }
 }

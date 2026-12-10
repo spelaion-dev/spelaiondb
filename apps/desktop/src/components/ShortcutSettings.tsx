@@ -27,6 +27,7 @@ import {
 import { useDialogs } from "../dialogStore";
 import { useShortcuts } from "../shortcutPreferences";
 import { keyText, shortcutText } from "../shortcuts";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 interface Row {
   command: CommandSpec;
@@ -264,21 +265,15 @@ function KeysDialog({ command, name, onClose }: { command: CommandSpec; name: st
 
   const keys = capture.kind === "waiting" ? null : capture.keys;
   return (
-    <div className="modal-backdrop" onKeyDown={onKeyDown}>
-      <div className="modal shortcut-dialog" role="dialog" aria-modal="true" aria-labelledby="shortcut-dialog-title" aria-describedby="shortcut-dialog-state">
-        <h2 id="shortcut-dialog-title">{t("shortcuts.dialogTitle", { name })}</h2>
-        <p>{t("shortcuts.press", { cancel: keyText("close") })}</p>
-        <div className="shortcut-pressed" tabIndex={0} aria-live="polite" aria-label={t("shortcuts.pressedLabel")} ref={box}>
-          {keys ? shortcutText(keys) : <span className="muted">{t("shortcuts.waiting")}</span>}
-        </div>
-        <div id="shortcut-dialog-state">
-          {capture.kind === "refused" && <p className="error" role="alert">{capture.reason}</p>}
-          {capture.kind === "clash" && (
-            <p role="status">{t("shortcuts.clash", { keys: shortcutText(capture.keys), other: t(capture.other.label), name })}</p>
-          )}
-          {capture.kind === "failed" && <p className="error" role="alert">{capture.message}</p>}
-        </div>
-        <div className="dialog-actions">
+    <DialogFrame
+      title={t("shortcuts.dialogTitle", { name })}
+      describedBy="shortcut-dialog-state"
+      className="shortcut-dialog"
+      onClose={onClose}
+      closeDisabled={saving}
+      onKeyDown={onKeyDown}
+      footer={
+        <DialogFooter>
           <button type="button" onClick={onClose} disabled={saving}>{t("shortcuts.cancel")}</button>
           {capture.kind === "clash" ? (
             <button type="button" className="primary" onClick={() => void save(capture.keys, capture.other)}>{t("shortcuts.move")}</button>
@@ -295,8 +290,20 @@ function KeysDialog({ command, name, onClose }: { command: CommandSpec; name: st
               {t(saving ? "shortcuts.saving" : "shortcuts.save")}
             </button>
           )}
-        </div>
+        </DialogFooter>
+      }
+    >
+      <p>{t("shortcuts.press", { cancel: keyText("close") })}</p>
+      <div className="shortcut-pressed" tabIndex={0} aria-live="polite" aria-label={t("shortcuts.pressedLabel")} ref={box}>
+        {keys ? shortcutText(keys) : <span className="muted">{t("shortcuts.waiting")}</span>}
       </div>
-    </div>
+      <div id="shortcut-dialog-state">
+        {capture.kind === "refused" && <p className="error" role="alert">{capture.reason}</p>}
+        {capture.kind === "clash" && (
+          <p role="status">{t("shortcuts.clash", { keys: shortcutText(capture.keys), other: t(capture.other.label), name })}</p>
+        )}
+        {capture.kind === "failed" && <p className="error" role="alert">{capture.message}</p>}
+      </div>
+    </DialogFrame>
   );
 }

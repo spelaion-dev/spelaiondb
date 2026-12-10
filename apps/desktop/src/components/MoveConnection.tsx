@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import type { ConnectionItem } from "../api";
 import { folderOf, foldersOf, moveBlocked, moveConnection } from "../connectionMoves";
 import { useApp } from "../store";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 
 export function MoveConnection({ connection }: { connection: ConnectionItem }) {
   const { t } = useTranslation("connections");
@@ -39,21 +40,29 @@ export function MoveConnection({ connection }: { connection: ConnectionItem }) {
 
   const listId = `move-folders-${connection.id}`;
   return (
-    <div className="modal-backdrop">
-      <div
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("move.title", { name: connection.name })}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            if (!moving) close();
-          }
-        }}
-      >
-        <h2>{t("move.title", { name: connection.name })}</h2>
-        <p className="muted small">{connection.personal ? t("move.personalHint") : t("move.projectHint")}</p>
+    <DialogFrame
+      title={t("move.title", { name: connection.name })}
+      description={connection.personal ? t("move.personalHint") : t("move.projectHint")}
+      className="dialog-short"
+      onClose={close}
+      closeDisabled={moving}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          if (!moving) close();
+        }
+      }}
+      footer={
+        <DialogFooter>
+          <button onClick={close} disabled={moving}>
+            {t("cancel")}
+          </button>
+          <button className="primary" onClick={() => void move(folder)} disabled={moving || unchanged}>
+            {moving ? t("move.moving") : t("move.confirm")}
+          </button>
+        </DialogFooter>
+      }
+    >
         <label className="modal-field">
           <span>{t("fields.folder")}</span>
           <input
@@ -81,15 +90,6 @@ export function MoveConnection({ connection }: { connection: ConnectionItem }) {
             {error}
           </p>
         )}
-        <div className="modal-actions">
-          <button onClick={close} disabled={moving}>
-            {t("cancel")}
-          </button>
-          <button className="primary" onClick={() => void move(folder)} disabled={moving || unchanged}>
-            {moving ? t("move.moving") : t("move.confirm")}
-          </button>
-        </div>
-      </div>
-    </div>
+    </DialogFrame>
   );
 }

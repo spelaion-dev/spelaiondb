@@ -42,7 +42,7 @@ docker compose -f testing/docker/compose.yaml up -d --build --wait
 ```
 
 ```bash
-SPELAION_TEST_PG=127.0.0.1:15432 SPELAION_TEST_MYSQL=127.0.0.1:13306 SPELAION_TEST_MARIADB=127.0.0.1:13307 SPELAION_TEST_MSSQL=127.0.0.1:11433 SPELAION_TEST_CLICKHOUSE=127.0.0.1:18123 SPELAION_TEST_ORACLE=127.0.0.1:11521 SPELAION_TEST_LIBSQL=127.0.0.1:18095 SPELAION_TEST_NEO4J=127.0.0.1:17474 SPELAION_TEST_DATABEND=127.0.0.1:18320 SPELAION_TEST_SPANNER=127.0.0.1:19021 SPELAION_TEST_GIZMOSQL=127.0.0.1:31337 SPELAION_TEST_GIZMOSQL_SQLITE=127.0.0.1:31338 SPELAION_TEST_SSH=127.0.0.1:2221 SPELAION_TEST_MONGO=127.0.0.1:27017 SPELAION_TEST_REDIS=127.0.0.1:16379 SPELAION_TEST_CASSANDRA=127.0.0.1:19142 SPELAION_TEST_TDENGINE=127.0.0.1:16141 SPELAION_TEST_FIREBIRD=127.0.0.1:13150 cargo test --workspace
+SPELAION_TEST_PG=127.0.0.1:15432 SPELAION_TEST_MYSQL=127.0.0.1:13306 SPELAION_TEST_MARIADB=127.0.0.1:13307 SPELAION_TEST_MSSQL=127.0.0.1:11433 SPELAION_TEST_CLICKHOUSE=127.0.0.1:18123 SPELAION_TEST_ORACLE=127.0.0.1:11521 SPELAION_TEST_LIBSQL=127.0.0.1:18095 SPELAION_TEST_NEO4J=127.0.0.1:17474 SPELAION_TEST_DATABEND=127.0.0.1:18320 SPELAION_TEST_SPANNER=127.0.0.1:19021 SPELAION_TEST_GIZMOSQL=127.0.0.1:31337 SPELAION_TEST_GIZMOSQL_SQLITE=127.0.0.1:31338 SPELAION_TEST_SSH=127.0.0.1:2221 SPELAION_TEST_SSH_PQ=127.0.0.1:2231 SPELAION_TEST_MONGO=127.0.0.1:27017 SPELAION_TEST_REDIS=127.0.0.1:16379 SPELAION_TEST_CASSANDRA=127.0.0.1:19142 SPELAION_TEST_TDENGINE=127.0.0.1:16141 SPELAION_TEST_FIREBIRD=127.0.0.1:13150 cargo test --workspace
 ```
 
 Hive, Trino, Presto, InfluxDB, OrientDB and Couchbase run in a separate phase to leave memory for the compiler. After the
@@ -129,6 +129,48 @@ every run, since the run changes that database) and the Docker services up
 CouchDB and SurrealDB steps also need their servers, which are started by name
 (`… up -d --wait firestore couchdb surrealdb`).
 
+**The manual Windows smoke in one command** (SDB-620): from the repository's root, in Windows
+PowerShell,
+
+```powershell
+powershell -NoProfile -File scripts\full-smoke.ps1 -SkipH2WithoutJava17
+```
+
+builds the frontend and the release e2e build (`CARGO_BUILD_JOBS=4` unless `-BuildJobs` or
+`CARGO_BUILD_JOBS` says otherwise), fetches the plugins, starts `testing/docker`'s default
+services and the profile services the smoke reaches (OrientDB, Couchbase, Harper, Firestore,
+CouchDB, SurrealDB: found from the ports `smoke.mjs` names), runs `node e2e/smoke.mjs`, and
+then cleans up after itself, also after a failure or Ctrl+C. It removes only what the run
+created: the containers that did not exist before it started (by service name, with
+`docker compose … rm -s -f -v`; never `down`, and it refuses when a named service has a
+container it did not create), the project networks it created, and the
+`%TEMP%\spelaion-e2e-*` folders that appeared during the run, the screenshots it wrote in
+`e2e/screenshots` (`failure.png` stays when the smoke did not pass) and all but the last 10
+build and smoke logs. Containers that were there but stopped are stopped again. It ends with a
+summary, also written to `target/full-smoke/last-summary.txt`: build times, steps passed, the
+failing step with its error and line, the logs (`target/full-smoke/`) and what it removed.
+- One run at a time: it holds a lock (the mutex `Global\spelaion-full-smoke`) until its
+  cleanup ends, and a second run stops at once.
+- A killed run (closed window, `Stop-Process`, an agent's time limit) never reaches its
+  cleanup. What existed before it is in `target/full-smoke/run.json`, so the next run (or
+  `-RemoveKeptContainers`) first finishes that cleanup, by the same rules, and says so.
+- Arguments it does not know go to `smoke.mjs` as they are: `--from`, `--only`, `--skip`,
+  `--list` (below), e.g. `scripts\full-smoke.ps1 -NoBuild --from "direct PostgreSQL"`. They
+  are checked with `smoke.mjs --list` before the build.
+- `-ManualHalf` adds `--from "direct PostgreSQL"`: only the steps the pull request's Windows
+  CI smoke does not run, once that job is green. It refuses `--from` and `--only`.
+- `-NoBuild` reuses `target/release`. Each build records the commit and the working tree it
+  built in `target/full-smoke/build.json`; `-NoBuild` refuses a build of another commit or
+  tree unless `-AllowStaleBuild` (the summary then warns), and warns without that record.
+- `-SkipH2WithoutJava17` adds `--skip "H2 through the JDBC bridge"` when `java -version` is
+  missing or older than 17, and says so.
+- `-KeepContainers` leaves the containers it created up for the next run (recorded in
+  `target/full-smoke/kept.json`); the next run without it removes them too, and
+  `-RemoveKeptContainers` removes them and does nothing else. `-KeepArtifacts` keeps the
+  run's screenshots and every log.
+- `-DryRun` prints the plan (builds, services, removal rules, the smoke's command line and, through
+  `smoke.mjs --list`, the steps it would run) and changes nothing.
+
 - **Windows**: `node e2e/smoke.mjs` (from `apps/desktop`). The whole test: Playwright over
   WebView2's debugging port. It stays out of your way, so you can keep using the computer: the
   app's window never takes the foreground and is moved left of every monitor as it opens, at its usual size
@@ -146,6 +188,40 @@ CouchDB and SurrealDB steps also need their servers, which are started by name
   `e2e/screenshots/failure.png`. `SPELAION_E2E_UNTIL=<the start of a step's text>` ends the run
   as a pass after that step. CI's Windows job uses it to stop before the steps that need
   `testing/docker` (`.github/workflows/smoke-windows.yml`), so run the rest yourself.
+
+  To check one step again without the whole run (40–50 minutes), select steps
+  (`e2e/steps.mjs`, SDB-618). Without these flags the run is the same as before:
+  - `node e2e/smoke.mjs --list` prints every step with its number and exits, without starting
+    the app. With the flags below as well, it prints what would run and exits.
+  - `--from "<step>"` starts at that step and runs every step after it.
+  - `--only "<step>"` runs only that step. Repeat it for more steps.
+  - `--skip "<step>"` leaves a step out, for example one this machine cannot run:
+    `--skip "H2 through the JDBC bridge"` without Java 17. Repeat it for more steps.
+
+  `<step>` is a case-insensitive part of a step's name, or a `/regular expression/` (from
+  PowerShell or cmd: Git Bash turns a leading `/` into a path, so there put
+  `MSYS_NO_PATHCONV=1` first). A name that matches no step stops the run at once and lists the
+  closest names. `--from` must match exactly one step. With `--from` and `--only` together, both
+  sets run. The code before the first step (starting the app, the fixtures) always runs, and so
+  do the setup steps (`step("…", { setup: true })`: the start and the trust), which `--skip`
+  refuses. A step that reads what an earlier one leaves declares it
+  (`step("…", { needs: ["<part of its name>"] })`), and the steps it needs run with it. The run
+  prints which steps were selected, added for a need or skipped, at the start and again at the
+  end. It also warns about a selected step that reads a variable a left-out step sets, which
+  may need a `needs`. The run executes `e2e/smoke.selected.mjs`, a copy of `smoke.mjs` without
+  the left-out steps, with every line where it was, so stack traces keep `smoke.mjs`'s line
+  numbers. `SPELAION_E2E_UNTIL` still works with a selection. For example:
+  `node e2e/smoke.mjs --only "five million rows"` (runs the DuckDB step it needs first), or
+  `node e2e/smoke.mjs --from "direct PostgreSQL" --skip "H2 through the JDBC bridge"` (the steps
+  CI does not run).
+
+  A step run alone is best effort, and the full run is the reference. `needs` cover what the code
+  shows a step starts from: tabs, explorer nodes, connections, sessions and settings. Some state
+  is still missed, such as a setting an earlier step switches off, rows it inserts or deletes, or
+  a count it builds up. When a step fails only when run alone, run it with `--from` an earlier
+  step, or run it in a full run, before you treat it as a regression. Then add the missing `needs`.
+  A selected run sets `SPELAION_E2E_SELECTED=1` for the test. One step uses it: the history step
+  counts the history from what it finds.
 - **Linux**: `node e2e/smoke-linux.mjs` (from `apps/desktop`). WebKitGTK has no debugging port,
   so this pass speaks WebDriver to `tauri-driver` (which it starts itself), in front of
   WebKitWebDriver. It is shorter: start, repository trust, a query on SQLite, DuckDB, PostgreSQL,

@@ -55,6 +55,12 @@ const textPairs = [
   ["--muted", "--bg"],
   ["--fg", "--sidebar"],
   ["--fg", "--panel"],
+  // A hovered result tab on the segmented control's track (ADR-099).
+  ["--fg", "--bg"],
+  // A table data tab's row edit bar (ADR-100): its buttons and "No pending changes" on the
+  // editor's quieter surface.
+  ["--fg", "--editor-bg"],
+  ["--muted", "--editor-bg"],
   // Values colored by their type in the grid (SDB-385), on its rows and its striped rows.
   ["--value-number", "--grid-bg"],
   ["--value-number", "--grid-stripe"],
@@ -134,11 +140,221 @@ for (const [name, theme] of [["light", light], ["dark", dark]]) {
   });
 }
 
+// The soft selection (ADR-099): `--accent-soft` laid over each surface a selected row or item
+// sits on (the explorer and side panels, the activity bar, pages and panels, the Settings
+// sections). Its text is --fg, and the icons in it (the activity bar's, the explorer's muted
+// ones) stay at 3:1.
+const selectionSurfaces = ["--sidebar", "--activity-bg", "--panel", "--bg"];
+for (const [name, theme] of [["light", light], ["dark", dark]]) {
+  test(`the soft selection keeps its text at 4.5:1 and its icons at 3:1 in the ${name} theme`, () => {
+    for (const surface of selectionSurfaces) {
+      const bg = blended(theme, "--accent-soft", surface);
+      for (const [foreground, minimum] of [["--fg", 4.5], ["--muted", 3]]) {
+        const fg = tokenColor(theme, foreground);
+        const ratio = contrast(fg, bg);
+        assert.ok(ratio >= minimum, `${foreground} ${fg} on --accent-soft over ${surface} (${bg}) is ${ratio.toFixed(2)}:1`);
+      }
+    }
+  });
+}
+
+// Every toggle that draws a color on the soft accent fill when it is on (SDB-610: `.active`,
+// `[aria-pressed="true"]`, `-on`): one with text needs 4.5:1 on every surface the fill sits on,
+// an icon-only one 3:1. The icon-only toggles are named here; any other is read as text, so a
+// new text toggle in --accent fails until it uses --fg.
+const iconOnlySoftRules = new Set([
+  ".sidebar-header .icon-button.active",
+  ".editor-actions .editor-action-on",
+  ".result-chart-toggle.active",
+  ".result-transpose-toggle.active",
+]);
+const softRules = [];
+postcss.parse(css).walkRules((rule) => {
+  if (rule.parent?.type === "atrule") return;
+  const decls = rule.nodes.filter((node) => node.type === "decl");
+  const background = decls.find((decl) => decl.prop === "background")?.value;
+  const color = decls.find((decl) => decl.prop === "color")?.value;
+  if (background !== "var(--accent-soft)" || color === undefined) return;
+  const token = /^var\((--[\w-]+)\)$/.exec(color)?.[1];
+  for (const selector of rule.selectors) {
+    if (/\.active\b|\[aria-pressed="true"\]|-on\b/.test(selector)) softRules.push({ selector, token: token ?? color });
+  }
+});
+test("the soft accent fill's toggles are found", () => {
+  const selectors = softRules.map((rule) => rule.selector);
+  for (const selector of [".grid-find-case.active", ...iconOnlySoftRules]) assert.ok(selectors.includes(selector), selector);
+});
+for (const [name, theme] of [["light", light], ["dark", dark]]) {
+  test(`toggles on the soft accent fill keep their text at 4.5:1 and their icons at 3:1 in the ${name} theme`, () => {
+    const failures = [];
+    for (const { selector, token } of softRules) {
+      assert.match(token, /^--[\w-]+$/, `${selector} draws a token, not ${token}`);
+      const minimum = iconOnlySoftRules.has(selector) ? 3 : 4.5;
+      const fg = tokenColor(theme, token);
+      for (const surface of selectionSurfaces) {
+        const bg = blended(theme, "--accent-soft", surface);
+        const ratio = contrast(fg, bg);
+        if (ratio < minimum) failures.push(`${selector}: ${token} ${fg} on --accent-soft over ${surface} (${bg}) is ${ratio.toFixed(2)}:1, under ${minimum}:1`);
+      }
+    }
+    assert.deepEqual(failures, []);
+  });
+}
+
+// One-color engine marks (ADR-099), drawn in each theme on the explorer (`--sidebar`, its hovered
+// row and its selected row's `--accent-soft`), the "add connection" picker's cards (`--panel`
+// and their hovered `--accent-soft`), the import preview and the process monitor (`--panel`,
+// `--bg`). The rule: the brand color, or the first step of 5% toward black (light theme) or
+// white (dark theme) that reaches 3:1 on all of them. marks.json keeps the result, so a
+// change of theme tokens fails here with the values to write.
+const markSurfaces = (theme) => [
+  ["--sidebar", tokenColor(theme, "--sidebar")],
+  ["--panel", tokenColor(theme, "--panel")],
+  ["--bg", tokenColor(theme, "--bg")],
+  ["--accent-soft over --sidebar", blended(theme, "--accent-soft", "--sidebar")],
+  ["--accent-soft over --panel", blended(theme, "--accent-soft", "--panel")],
+  ["--hover over --sidebar", blended(theme, "--hover", "--sidebar")],
+];
+
+/** `hex` moved `share` of the way to `target` (sRGB channels, rounded). */
+function mixed(hex, target, share) {
+  return "#" + [0, 1, 2].map((i) => {
+    const from = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+    return Math.round(from + (target - from) * share).toString(16).padStart(2, "0");
+  }).join("");
+}
+
+function markColor(brand, surfaces, target) {
+  for (let step = 0; step <= 20; step++) {
+    const color = mixed(brand.toLowerCase(), target, step / 20);
+    if (surfaces.every(([, surface]) => contrast(color, surface) >= 3)) return color;
+  }
+  assert.fail(`${brand} reaches 3:1 on no step`);
+}
+
+const marks = JSON.parse(readFileSync(resolve(import.meta.dirname, "../src/assets/engines/marks.json"), "utf8"));
+for (const [name, theme, target] of [["light", light, 0], ["dark", dark, 255]]) {
+  test(`one-color engine marks reach 3:1 on their surfaces in the ${name} theme`, () => {
+    const surfaces = markSurfaces(theme);
+    assert.ok(Object.keys(marks.tints).length > 30);
+    for (const [engine, tint] of Object.entries(marks.tints)) {
+      const color = tint[name];
+      assert.match(color, /^#[\da-f]{6}$/, `${engine}: ${color}`);
+      for (const [surfaceName, surface] of surfaces) {
+        const ratio = contrast(color, surface);
+        assert.ok(ratio >= 3, `${engine} ${color} on ${surfaceName} ${surface} is ${ratio.toFixed(2)}:1`);
+      }
+      assert.equal(color, markColor(tint.brand, surfaces, target), `${engine}'s ${name} color follows the rule`);
+    }
+  });
+}
+
+// A multicolored mark is drawn as its file only where every color on its edge reaches 3:1 on
+// those surfaces (ADR-103); in the other theme some edge color fails and the one-color mark shows.
+for (const [name, theme] of [["light", light], ["dark", dark]]) {
+  test(`multicolored engine marks are drawn only where their edge reaches 3:1, ${name} theme`, () => {
+    for (const [engine, entry] of Object.entries(marks.colored)) {
+      const readable = entry.edge.every((color) => markSurfaces(theme).every(([, surface]) => contrast(color, surface) >= 3));
+      assert.equal(entry.themes.includes(name), readable, `${engine}: its file ${readable ? "reads" : "fades"} in the ${name} theme`);
+    }
+  });
+}
+
 test("the connected status and the test's ok marks use --success, not a literal green", () => {
   for (const selector of [".status-connected", ".test-result .ok", ".test-log header .ok", ".test-log .step.ok .icon"]) {
     const start = css.indexOf(`\n${selector} {`);
     assert.ok(start >= 0, selector);
     const rule = css.slice(start, css.indexOf("}", start));
     assert.match(rule, /color:\s*var\(--success\)/, `${selector}: ${rule.trim()}`);
+  }
+});
+
+// A connected connection's dot on its logo (ADR-106; none when it is not connected): green,
+// at 3:1 on every surface its row can have in the explorer: the panel, a hovered row and the
+// selected row's soft fill.
+for (const [name, theme] of [["light", light], ["dark", dark]]) {
+  test(`the explorer's connected dot stays at 3:1 on its surfaces in the ${name} theme`, () => {
+    const surfaces = [
+      ["--sidebar", tokenColor(theme, "--sidebar")],
+      ["--hover over --sidebar", blended(theme, "--hover", "--sidebar")],
+      ["--accent-soft over --sidebar", blended(theme, "--accent-soft", "--sidebar")],
+    ];
+    const fg = tokenColor(theme, "--success");
+    for (const [surface, bg] of surfaces) {
+      const ratio = contrast(fg, bg);
+      assert.ok(ratio >= 3, `--success ${fg} on ${surface} (${bg}) is ${ratio.toFixed(2)}:1`);
+    }
+  });
+}
+
+test("the connected dot is drawn from --success, not a literal color", () => {
+  const start = css.indexOf("\n.status-dot::after {");
+  assert.ok(start >= 0, ".status-dot::after");
+  const rule = css.slice(start, css.indexOf("}", start));
+  assert.match(rule, /background:\s*var\(--success\)/, rule.trim());
+});
+
+/** The declarations of the rule written exactly as `selector`, by property. */
+function declarations(selector) {
+  const found = {};
+  postcss.parse(css).walkRules((rule) => {
+    if (rule.selector === selector) for (const decl of rule.nodes.filter((node) => node.type === "decl")) found[decl.prop] = decl.value.trim();
+  });
+  return found;
+}
+
+// A segmented control (the full pages' sections, the MCP activity's views, a dialog's choice,
+// the chart's kind, the process monitor's views, the ER diagram's columns, the search's mode;
+// SDB-594, SDB-605): the chosen option's text is --fg on --panel, the others --muted on the --bg track,
+// and both pairs reach 4.5:1. The MCP page's sections once drew --accent on --accent-soft,
+// about 3.6:1 in the light theme.
+test("a segmented control's options keep their text at 4.5:1 in both themes", () => {
+  const track = declarations(".segment-control");
+  const option = declarations(".segment-control .segment");
+  const chosen = declarations(".segment-control .segment.active");
+  assert.equal(track.background, "var(--bg)");
+  assert.equal(option.color, "var(--muted)");
+  assert.equal(chosen.background, "var(--panel)");
+  assert.equal(chosen.color, "var(--fg)");
+  for (const theme of [light, dark]) {
+    for (const [foreground, surface] of [["--fg", "--panel"], ["--muted", "--bg"], ["--fg", "--bg"]]) {
+      const ratio = contrast(tokenColor(theme, foreground), tokenColor(theme, surface));
+      assert.ok(ratio >= 4.5, `${foreground} on ${surface} is ${ratio.toFixed(2)}:1`);
+    }
+  }
+});
+
+// One segmented control (SDB-605): the old bordered `.segmented`, its chosen option --fg on
+// --accent-soft and no arrow keys, does not come back beside `.segment-control`.
+test("the only segmented control is .segment-control", () => {
+  const old = [];
+  postcss.parse(css).walkRules((rule) => {
+    if (/\.segmented/.test(rule.selector)) old.push(rule.selector);
+  });
+  assert.deepEqual(old, []);
+});
+
+test("no rule of the full pages draws --accent text on the soft fill", () => {
+  const offenders = [];
+  postcss.parse(css).walkRules((rule) => {
+    if (!/\.(?:mcp|tasks|page|segment)-/.test(rule.selector)) return;
+    const decls = rule.nodes.filter((node) => node.type === "decl");
+    const soft = decls.some((decl) => /^background(?:-color)?$/.test(decl.prop) && decl.value.includes("var(--accent-soft)"));
+    const accentText = decls.some((decl) => decl.prop === "color" && decl.value.trim() === "var(--accent)");
+    if (soft && accentText) offenders.push(rule.selector);
+  });
+  assert.deepEqual(offenders, []);
+});
+
+// The error box (a query's error, a script's error dialog, a failed notebook cell) is the status
+// pair, as the danger banner: --danger-fg on the opaque --danger-soft, so it reads at 4.5:1 on
+// every surface it sits on. It once drew --danger on --accent-soft, as low as 3.62:1 (SDB-617).
+test("the error box draws its text on the danger pair at 4.5:1 in both themes", () => {
+  const box = declarations(".error-box");
+  assert.equal(box.color, "var(--danger-fg)");
+  assert.equal(box.background, "var(--danger-soft)");
+  for (const theme of [light, dark]) {
+    const ratio = contrast(tokenColor(theme, "--danger-fg"), tokenColor(theme, "--danger-soft"));
+    assert.ok(ratio >= 4.5, `--danger-fg on --danger-soft is ${ratio.toFixed(2)}:1`);
   }
 });

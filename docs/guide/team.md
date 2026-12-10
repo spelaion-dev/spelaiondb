@@ -29,12 +29,36 @@ first time a connection needs one you have not defined, SpelaionDB asks for ever
 value at once and saves it in the `[vars]` section of your `user.toml`, outside the
 repository; `spelaiondb mcp` says which ones to add instead.
 
+A connection lets agents call only its engine's harmless built-in functions plus the ones its
+file names in `[mcp] functions` (ADR-072; see [Functions agents may call](mcp.md#functions-agents-may-call)).
+That list is how a team extends what agents may call without loosening Production: it lives in
+the connection's file, so it is reviewed in pull requests and pinned by trust like any other
+field. Nothing personal can add to a repository's connection, and no connection type can add
+names.
+
+A team can also require a person's approval of every agent's write on its connections
+(ADR-071): `confirm_agent_writes = true` on a type in `.spelaion/connection-types.toml`
+(**Approve each write from AI agents** in Settings → Connection types). Like the type's other
+safeguards it only adds up: in each person's Settings it shows ticked and cannot be unticked,
+and no personal file switches it off. Its connections then ask before each agent's write even
+when they say `writes = "allow"`, and with SpelaionDB closed those writes are refused. The
+built-in Production type does not ask by default, so a team that wants it on Production sets it
+on `[types.prod]`. A change to the setting in the team's file is reviewed, like any change to a
+type, before it applies. Each connection can also ask on its own with `[mcp] writes =
+"confirm"` (**Agents can: Write after I approve** in the form).
+
 Commit the team's SSH server keys as `.spelaion/known_hosts` (the usual `known_hosts`
 format; copy the lines from your own `~/.ssh/known_hosts` or SpelaionDB's after checking each
 server once). They are checked before anyone's own files, so a newcomer's first connection
 through a bastion is already verified instead of asking them to accept a fingerprint, and a
 server that shows another key is refused. A change to that file is reviewed like a change to
 a connection before it is used.
+
+Post-quantum hybrid host keys (`ssh-mldsa44-ed25519`, which OpenSSH 10.6 servers offer) are read
+there and in `~/.ssh/known_hosts`. Once a file pins one for a server, only that key verifies it:
+its classical lines stay but no longer count, and a server that does not present the hybrid key
+is refused as a changed key. SpelaionDB never adds a hybrid line itself; pin it by copying the
+line `ssh` wrote.
 
 To log in without any password:
 
@@ -51,9 +75,9 @@ Check the team repository before a change is merged with `spelaiondb check` (it 
 repository, nothing personal, so it runs in CI). It fails on files that do not load,
 references to tunnels that do not exist, malformed `${…}` variables, passwords written
 inside a `cmd:` (`--password`, `PGPASSWORD=`, `user:pass@` in a URL…) and private keys in
-the repository; it warns about production connections that let agents write or do not
-verify the server's certificate, SSH keys inside the repository and broken
-`.spelaion/known_hosts` lines (`--strict` fails on warnings too). In GitHub Actions, with the
+the repository; it warns about production connections that let agents write, name functions
+agents may call (`[mcp] functions`) or do not verify the server's certificate, SSH keys inside
+the repository and broken `.spelaion/known_hosts` lines (`--strict` fails on warnings too). In GitHub Actions, with the
 `spelaiondb` binary from a release archive on the `PATH`:
 
 ```yaml

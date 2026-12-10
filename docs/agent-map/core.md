@@ -8,10 +8,15 @@
   PostgreSQL rolls back only a failed one, ADR-086: never around transaction control, never in
   the history, `transaction::statement_savepoint` says which engines, `tests/script_runs.rs`)
   and `ResultStore` (results in the core, served in Arrow IPC windows).
+  A run's `ScriptSummary::failures` lists its failed statements (`FailedStatement`: index, byte
+  range and line in the text that ran, error; the first `LISTED_FAILURES`, SDB-570): every
+  place that counts a failure goes through `ScriptSummary::fail`, `end_on_panic` included. The
+  editor marks and lists them, and offers the rest only after a plain `ScriptStop::Failed`, so
+  a stop says whether the transaction was aborted or rolled back in every mode, Stop included
+  (ADR-035); `run_file.rs` returns the same list, its errors redacted.
   The `TunnelPool` shares one SSH chain between connections only when `tunnel_pool_key`
   (`open.rs`) is the same: the connection's layer, the folder whose profile it is, the teams'
-  `known_hosts` it is checked against (ADR-075: two folders' profiles of the same name and
-  settings, or one profile checked against different folders' host keys, are never one chain),
+  `known_hosts` snapshots used to verify it, including their entries and paths (ADR-075),
   its name, settings, proxy, SSM and hops. A new field of `ResolvedTunnel` that changes what
   the chain is or how it is verified goes into that key.
   A stored result's end is one type, `ResultEnd` (SDB-367, ADR-060): `Loading`, `Whole`, or
@@ -238,6 +243,19 @@
   before anything else, refuses another table's keys or a table replaced since (its identity,
   SDB-433); a table data page is bound to its table too (SDB-440). A result with no table bound
   (a view's page) is read as a page of the table named, as before.
+  `editability.rs` (ADR-099, point 8) tells the page whether a result's rows can be edited and,
+  if not, why (`ReadOnlyReason`: the session's own reasons first, `Session::read_only_reason`,
+  then the query rule's, mapped from `UpdateCopyError` with an exhaustive match). The app's
+  `query_key_table` returns it with the matched table from one catalog read, and
+  `table_editability` answers for a table data tab; the page draws the row edit bar only on
+  `Editable`. The page asks for every ended query result, also one whose statement it cannot
+  name alone (its run produced several results, or it kept no text): it sends no statement,
+  and the core answers with the session's reason first, then the engine's or "not one table"
+  (SDB-600); the page never words a reason itself. It decides nothing the edit itself does
+  not check again. A new reason is a new
+  variant in both the core's enum and the app's `ReadOnlyReasonItem`, with its words in the
+  grid; tests: `tests/references.rs`, `tests/edit_source.rs`, `tests/read_only_connection.rs`
+  and `tests/session_read_only.rs`.
   `data_search.rs` (ADR-043) searches a value in the tables the user chose: one `SELECT` per
   table written from the catalog and the columns' types, the value always bound as a parameter
   (`Connection::execute_bound`), each a read in the engine's read-only transaction in a session
@@ -361,6 +379,12 @@
   prints it and, next to it, as it is shown, and the grid draws the second; copies, exports,
   filters, value pickers, edits and Ctrl+F keep the database's text (`displayed_text` is the
   one copy of what is shown, asked for explicitly). A masked column is never formatted.
+  `window_ipc` also carries a third set of columns, the hover text of a time value (SDB-632):
+  `Display::tip` writes `how|date` (`utc` for a timestamp with a zone or an offset, `none` for
+  one without a zone, `seconds` or `millis` for an `Int` in a column whose name says a time,
+  between 1980 and 2100); always UTC, never the display zone, in the user's timestamp pattern;
+  `RowCache.tip` reads it and the grid sets it as the `title` of `.grid-scroller` on mouse move
+  (`results.timeTip.*`). The window is three equal parts: stored, shown, tips.
   `tests/value_display.rs` formats every engine's types and writes a filter from a formatted
   cell.
   `export.rs` formats copies and exports (HTML, IN lists, column names); `tests/grid_engines.rs`
@@ -431,13 +455,21 @@
   run (`run.rs`) is serialized and cancellable; `ANALYZE`, which runs the statement, needs a
   confirmation of its own and is off on a read-only connection; explicit runs are recorded in
   history; raw plan rows stay in the core, the page receives a bounded projection
-  (`tests/plans*.rs`).
+  (`tests/plans*.rs`). `assistant.rs` builds "Copy for an assistant": a run plan keeps its
+  statement (`with_statement`, never a saved one); literals are replaced fail-closed, with the
+  dialect's own scanner for the statement and a strict reader for engine texts, which leaves
+  out what it cannot tell apart; the text is bounded at whole steps. A new engine reader, or a
+  new engine text on a node, needs a case in `assistant_tests.rs` with its literals
+  (docs/execution-plans.md).
   `edit.rs` writes and applies the edits of a table data tab (ADR-014: primary key from the
   database, one transaction, one row per statement). Each stored result remembers the session
   that read it and that session's database (`ResultSource`; a statement that changed database
   leaves none), and edit statements are written only through an `EditTarget` from
   `Session::edit_target`, which refuses rows read through another session (another connection,
   a reconnected tab) or in another database; `tests/edit_source.rs` tries it on every engine.
+  `editable_query_source` accepts columns and a wildcard qualified by the one table in FROM
+  (its alias, else the end of its name as written; ADR-107, SDB-630) and refuses any other
+  qualifier and an alias that renames columns: its unit tests list both sides.
   An editable query result also keeps the table it was matched to (`ResultTable`, SDB-433,
   ADR-061): the desktop's edit commands get their target and table only from
   `result_edit_table`, which refuses another table's name and an identity (`table_identity`)
@@ -584,6 +616,21 @@
   connects or runs. `instance.rs` keeps one app per personal folder: a later launch hands its
   arguments to the running one over a local port, with a token from an owner-only file in the
   personal folder; any change there needs tests that try to hand over without it.
+  `approval.rs` is the second kind of message on that port (ADR-071): `ask_approval` (the
+  server's side) ends in exactly one `ApprovalOutcome` (approved with a `WriteApproval` made
+  for that statement's fingerprint, denied with a note, nobody to ask, no answer in time), and
+  dropping its future withdraws the request. `Approvals` (the app's side, given to
+  `InstanceServer::serve_with_approvals`; plain `serve` answers approvals `no`) holds pending
+  requests in memory, oldest first, at most `MAX_PENDING`; its `end` is the one transition of
+  `ApprovalState`. The answer never carries SQL, and anything that is not a well-formed answer
+  for this request and statement is never a yes. Changes need tests that forge an answer, a
+  token or a version, and the handover test while a request waits.
+  `approval/summary.rs` (`summarize`) is what the dialog says beside the statement: its kind
+  and target as the parser reads it with the request's `engine`, computed by the app's own core
+  when a request is admitted (`PendingApproval::summary`), never from the statement's comments.
+  The user's approval settings are `spelaion_store::McpApprovalSettings` (`mcp.approval`,
+  `mcp.approval_wait`, and the app's `mcp.approval_notify` and `mcp.approval_raise`), saved
+  together by `QueryHistory::set_mcp_approval_settings`.
   `startup.rs` is what the desktop app says when it cannot start (SDB-283): no personal folder,
   a local store it cannot open (a newer version's is never started over: it says to update) or
   no window; the app shows it in a native dialog (`apps/desktop/src-tauri/src/startup.rs`, never
@@ -617,7 +664,10 @@
   existed after the others, folder by folder), each connection looked up only in the folder it
   was kept under. History and saved queries list every open folder's and the personal ones
   (`history_page`, `snippet_page` and the rest take the open folders' keys; each entry has its
-  `workspace`).
+  `workspace`). History records and reads go through `audit::redact_secrets`; its SQL marker
+  scan includes all six ASCII SQL whitespace characters and flexible whitespace in
+  `IDENTIFIED BY`, preserving the
+  SQL string prefix (`N` or `E`). History exports use that same core masker.
   `notebook/` (ADR-087, SDB-36) reads and writes SQL notebooks: `format.rs` is the file format
   (a front matter block, `sql cell=<name>` fences, `<!-- cell -->` between two Markdown cells)
   and its round trip, which the tests hold (`write(parse(write(x))) == write(x)`); files go
@@ -655,6 +705,109 @@
   statement, never destructive, only the kinds on its allow list). Each engine's read barrier
   is in `readonly.rs` (ADR-020) and is tested in `tests/agents_engines.rs`; like
   `classify.rs`, any change there needs tests that try to get around it.
+  `tests/write_estimates.rs` keeps what an estimated plan of a write does inside each engine's
+  read barrier and what row figure it carries (SDB-484, ADR-071 point 9's note): PostgreSQL and
+  SQL Server let it through, MySQL, MariaDB and DuckDB refuse it, SQLite's has no numbers. A
+  change that shows an estimate in the approval dialog starts from those tests.
+  `agent_functions.rs` is the agents' function list (ADR-072): what an agent sends
+  (`Session::run_read_only`, so `run_query` and `explain_query`, and `run_write` through
+  `check_agent_write`) may call only the engine's listed built-ins and the connection's
+  `[mcp] functions` (`spelaion-config`'s `agent_functions.rs` reads and validates an entry; a
+  bare `*` and `*` before the end of a name are refused when the file loads). It runs after
+  `classify_read_only` and `reaches_outside`, so the names refused for everyone win over any
+  entry. It is never called for the person's statements nor for session setup: `classify_read_only`
+  itself is unchanged (exports, data search, statistics, plans, the guard and read-only
+  connections call it). PostgreSQL has its list (the servers of its protocol use it too):
+  `agent_functions/postgres.txt`, generated by `scripts/agent-functions-postgres.sh` from the
+  test image's `pg_catalog` with the review applied (never edited by hand; rerun the script and
+  review the diff), plus `POSTGRES_SYNTAX` (built-in syntax the parser reads as a call, such as
+  `coalesce` and `current_timestamp`). The VOLATILE names on it are `POSTGRES_REVIEWED_VOLATILE`,
+  which repeats the script's `VOLATILE_ON`; `tests/agents_engines.rs` checks the list against
+  the catalog (every name in `pg_catalog`, none VOLATILE unless reviewed) and a unit test that
+  no listed name is refused today. The list file and the script are CODEOWNERS files.
+  MySQL and MariaDB share one list (`engine_functions` maps both, and MariaDB's sessions
+  classify as `mysql`): `agent_functions/mysql.txt`, generated by
+  `scripts/agent-functions-mysql.sh` from both servers' help tables (`mysql.help_topic`),
+  MariaDB's `information_schema.SQL_FUNCTIONS` and a few names of the manuals' indexes, each
+  asked of both servers with `EXPLAIN SELECT name(…)` (nothing runs), with the review's `OFF`
+  applied; a name only one server has carries that server's name on its line
+  (`generated_mysql_agent_functions`). `MYSQL_SYNTAX` holds the grammar's forms the parser reads
+  as calls (`percentile_cont`). Its `NameRules::Mysql`: a function's name in lower case, a quoted
+  one never a built-in (`` `count`(1) `` is looked up as a stored function), a database's name
+  as written, no system schema. `tests/agents_engines.rs`'s
+  `mysql_agent_function_list_exists_on_both_servers` asks each server for its names with the
+  script's probes; agents' MySQL tests that wait with `sleep` or call their own stored function
+  list it in `[mcp] functions`. Executable comments are still refused on the raw text before
+  any of this (`reject_mysql_executable_comments`).
+  ClickHouse has two lists, generated by `scripts/agent-functions-clickhouse.sh` from the test
+  image: `agent_functions/clickhouse.txt` (`system.functions`, `origin = 'System'` only, each name
+  as written with its marks `aggregate` and `case-insensitive`, plus the combinators' suffixes as
+  `If combinator` lines) and `agent_functions/clickhouse-tables.txt` (the script's reviewed
+  `TABLES_ON`, intersected with `system.table_functions`). `NameRules::Clickhouse` reads a part
+  as written, quoted or not; `clickhouse_listed` matches an exact name, a case-insensitive one
+  in lower case, or an aggregate followed by combinators' suffixes (as written, recursively:
+  `sumArrayIf`). `Calls::table_call` matches a relation with arguments against the table list
+  only, exactly as written (the server finds table functions case-sensitively), so a scalar
+  name in `FROM` is refused. `IN f(…)` is a scalar call on ClickHouse 25.8 (checked). Trino and
+  Presto have a list each (`agent_functions/trino.txt`, `presto.txt`, from each server's `SHOW
+  FUNCTIONS` by `scripts/agent-functions-trino.sh`), joined for the `trino` dialect both
+  sessions classify as, plus `TRINO_SYNTAX` (`if`, `try`, `coalesce`, `current_user`, the SQL/JSON
+  forms…); `NameRules::Trino` reads every part in lower case, quoted or not, as both servers do.
+  The catalog tests are `tests/clickhouse.rs`'s `agent_function_lists_exist_on_the_server`
+  (names, marks, combinators and table functions against the server's catalogs) and
+  `tests/trino.rs`'s `agent_function_lists_exist_on_the_servers` (the separate `--test trino`
+  binary, run in the memory-bounded phase). A user's SQL function on ClickHouse may take a
+  case-insensitive built-in's name in other letters or an aggregate's name with a combinator and
+  win over it (checked on 25.8): what the list cannot see, as in ADR-072.
+  SQL Server has its list: `agent_functions/sqlserver.txt`, written by hand from the T-SQL
+  reference (SQL Server lists its built-ins in no catalog; `sys.system_objects` holds only the
+  `sys` schema's functions) and reviewed by name, plus `SQLSERVER_SYNTAX` (`current_timestamp`,
+  `coalesce`, `rollup`, `contains`, table hints such as `index`). Its `NameRules::Sqlserver`: a
+  one-part name in lower case unless bracketed or quoted, which is never a built-in (`[len](…)`
+  is no function there); every part of a name with a schema as written, never a built-in (a
+  user's scalar function always carries its schema), no system schema (`sys.len` is no
+  function). The methods of `xml`, `hierarchyid`, `geography` and `geometry`
+  (`SQLSERVER_*_METHODS`, case sensitive as the server is) pass as the last part of a name of
+  two or more parts (`x.value(…)`, `FROM t.x.nodes(…)`); `::`, which sqlparser holds as a
+  `CastKind::DoubleColon`, passes only on those built-in types. A call chained after a value
+  (`Expr::CompoundFieldAccess`, `dbo.f(1).ToString()`) is checked when the walk meets the chain,
+  the first call with the name before it and the next ones as methods only, for every engine.
+  `tests/agents_engines.rs`'s `sqlserver_agent_function_list_exists_on_the_server` calls every
+  listed name (`select name()`, then `select * from name()`) and every method on a value of its
+  types, and fails on "not a recognized built-in function name", an unknown object or an
+  unknown method.
+  SQLite has one list for local files and files on a server (ADR-018): `agent_functions/sqlite.txt`,
+  generated by `scripts/agent-functions-sqlite.sh` from the bundled SQLite's catalog
+  (`examples/sqlite_functions.rs`: `pragma function_list`, and the table-valued functions found
+  by preparing `select * from name` and `name(1)`) and from `sqlitehost`'s `sqlite3 -safe`, with
+  the review's `OFF` and `SHELL_ON` applied. A line is a name, then `table` for a table-valued
+  function, then `local` or `shell` when only the bundled SQLite or only the server's shell has
+  it (`generated_sqlite_agent_functions`); the shell's own functions are off until reviewed into
+  `SHELL_ON` (today SQLite's math functions, which the bundled build leaves out, and
+  `generate_series`). Its `NameRules::Sqlite`: every part in lower case, quoted or not, no
+  system schema. A virtual table read without arguments is a table, as ADR-072 point 6 says
+  (`pragma_optimize` is stopped by `query_only`, not by the list). The exception is
+  `EngineFunctions::refused_relations` (SQLite's `sqlite_dbpage`, the file's raw pages, by
+  Pablo's decision): `Calls::relation` refuses the name wherever a relation goes
+  (`pre_visit_relation`: `FROM`, joins, CTEs, subqueries, a write's target) and before the call
+  check where it has arguments, comparing the last part as the engine reads it, so a schema or
+  quotes change nothing; it is `AgentFunctionRefusal::RefusedRelation`, a `Rejected` read or
+  write that no entry lifts. libSQL's dialect is SQLite's,
+  so it would use the list, but it gets no agents (ADR-058). `tests/agent_functions_sqlite.rs`
+  checks the list against both catalogs (the shell's with `SPELAION_TEST_SSH`) and agents'
+  reads and writes on a local file and on the server's file. DuckDB gets no list (ADR-072,
+  point 8).
+  `examples/replay_agent_functions.rs` replays the statements of `state.db` audit logs through
+  the list and prints refusals by function, never a statement: run it before an engine's list
+  is enforced (ADR-072, "What would change this"). Every other engine keeps today's check until
+  its card lands: `engine_functions` returns `None`. The rule's unit tests use a small list of
+  their own (`WithTestList`). The walk is sqlparser's visitor (`Expr::Function`, relations with
+  arguments, `TableFactor::Function`, `|> CALL`, `CALL`), and it fails closed: the parser's tree,
+  as `Debug` writes it (literals skipped), must hold no more `Function` nodes and relations with
+  arguments than the walk checked, so a call kept somewhere new by a parser upgrade is refused.
+  The refusal is `ReadError`/`WriteError`/`PlanError::FunctionNotListed`, audit code
+  `function_not_listed`. Like `classify.rs`, any change there needs tests that try to get around
+  it.
 - Lifecycles (ADR-060): a state the core has (a session's health, run and transaction, a
   tunnel, a stored result's end, a job's cancel and ending) is one enum with its transitions in
   the type or actor that owns it, published on a watch when something follows it, and passed

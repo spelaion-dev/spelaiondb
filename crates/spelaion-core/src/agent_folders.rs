@@ -16,7 +16,8 @@ use spelaion_config::{
 };
 
 use crate::{
-    AgentView, QueryHistory, agent_view_with_override, agent_workspace, all_agents_read_only,
+    AgentRules, AgentView, QueryHistory, agent_view, agent_workspace, agents_ask_approval,
+    all_agents_read_only, type_asks_approval,
 };
 
 /// Whose connections a group holds.
@@ -71,6 +72,11 @@ pub async fn agents_by_folder(
     // Asked as the server asks it: a setting that cannot be read makes every agent read-only,
     // so the page shows what a running server decides instead of an error.
     let all_read_only = all_agents_read_only(false, history.mcp_settings().await.map(|(on, _)| on));
+    let everywhere = AgentRules {
+        all_read_only,
+        user_asks_approval: agents_ask_approval(history.mcp_approval().await),
+        ..AgentRules::NONE
+    };
     let mut groups = Vec::with_capacity(open.len() + 1);
     for config in open {
         let Some(root) = config.workspace_root.as_deref() else {
@@ -81,7 +87,7 @@ pub async fn agents_by_folder(
             config,
             Source::Workspace,
             trusted,
-            all_read_only,
+            everywhere,
             trust,
             history,
         )
@@ -98,7 +104,7 @@ pub async fn agents_by_folder(
     groups.push(FolderAgents {
         folder: AgentFolder::Personal,
         // Trust is a repository's: it does not apply to personal connections.
-        connections: connections_of(shown, Source::User, true, all_read_only, trust, history).await,
+        connections: connections_of(shown, Source::User, true, everywhere, trust, history).await,
     });
     groups
 }
@@ -107,7 +113,7 @@ async fn connections_of(
     config: &Config,
     source: Source,
     trusted: bool,
-    all_read_only: bool,
+    everywhere: AgentRules,
     trust: &TrustStore,
     history: &QueryHistory,
 ) -> Vec<ConnectionAgents> {
@@ -122,11 +128,14 @@ async fn connections_of(
                 .ok(),
             None => None,
         };
-        let view = agent_view_with_override(
+        let view = agent_view(
             entry,
             trusted,
-            all_read_only,
-            read_only_override.unwrap_or(true),
+            AgentRules {
+                connection_read_only: read_only_override.unwrap_or(true),
+                type_asks_approval: type_asks_approval(&types, &entry.file),
+                ..everywhere
+            },
         );
         connections.push(ConnectionAgents {
             key: ConnectionKey::of(config, &entry.id),

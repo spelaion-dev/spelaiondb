@@ -2,6 +2,7 @@
 //! database or security logic here: only translation between UI commands and the core.
 
 mod app_lifecycle;
+mod approvals;
 mod backup;
 mod clipboard_text;
 mod connection_import;
@@ -114,6 +115,9 @@ struct AppState {
     dashboards: dashboard::Dashboards,
     /// The open windows and what each shows (SDB-30, ADR-083): views over this one state.
     windows: windows::Windows,
+    /// Agents' writes waiting for the person's approval (ADR-071), in memory only: the core's
+    /// board, served on this personal folder's instance port.
+    approvals: spelaion_core::approval::Approvals,
 }
 
 struct DesktopSession {
@@ -1278,6 +1282,26 @@ async fn list_connections(state: State<'_, AppState>) -> CmdResult<Vec<Connectio
     Ok(items)
 }
 
+/// The connections the user used recently (SDB-603), newest first: the welcome screen's list.
+/// One kept under a folder that is not open is still given; the page shows only those it lists.
+#[command]
+async fn recent_connections(state: State<'_, AppState>) -> CmdResult<Vec<RecentConnectionItem>> {
+    let recent = state
+        .history
+        .recent_connections()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(recent
+        .into_iter()
+        .filter_map(|r| {
+            Some(RecentConnectionItem {
+                connection: ConnectionKeyItem::stored(&r.workspace, &r.connection)?,
+                used_ms: r.used_ms,
+            })
+        })
+        .collect())
+}
+
 #[command]
 async fn list_history(
     search: String,
@@ -1644,6 +1668,17 @@ async fn draft_tls_warning(
     let draft = ConnectionDraft::try_from(draft)?;
     let config = state.config().await;
     Ok(spelaion_core::connection_draft_tls_warning(&config, &draft).map(TlsWarningItem::from))
+}
+
+/// What the core refuses in the functions the connection form holds (ADR-072, point 3), one
+/// entry per line, with why: the form shows each message beside its entry. Saving checks the
+/// same again.
+#[command]
+fn connection_function_problems(lines: Vec<String>) -> Vec<FunctionEntryProblemItem> {
+    spelaion_config::function_entry_problems(&lines)
+        .into_iter()
+        .map(FunctionEntryProblemItem::from)
+        .collect()
 }
 
 /// Saves a new connection file (and, for `keychain`, its password) and reloads the
@@ -2034,11 +2069,21 @@ async fn delete_connection(
     connection: ConnectionKeyItem,
     state: State<'_, AppState>,
 ) -> CmdResult<()> {
-    {
+    let (scope, id) = {
         let (config, id) = state.connection_config(&connection).await?;
         spelaion_config::delete_connection(&config, &id, &SystemBackend)
             .map_err(|e| e.to_string())?;
-    }
+        (
+            spelaion_config::ConnectionKey::of(&config, &id).store_scope(),
+            id.to_string(),
+        )
+    };
+    // It is no longer a recent connection; a new one with its id starts without its past.
+    let _ = state
+        .history
+        .forget_last_database(scope.clone(), id.clone())
+        .await;
+    let _ = state.history.forget_recent_connection(scope, id).await;
     state.reload().await;
     Ok(())
 }
@@ -2490,12 +2535,12 @@ async fn connect(
         .cloned()
         .map(SkippedSetupItem::from)
         .collect();
-    // Editor tabs follow their transaction under their type's safeguards (ADR-031); the
+    // Editor tabs follow their transaction under their type's safeguards (ADR-031), with
+    // smart commit as this user's waiver leaves it (ADR-101): the editor's own safeguards. The
     // explorer's and table data tabs' sessions stay in auto-commit.
     if editor {
-        open.session
-            .follow_transactions(&open.resolved.safeguards())
-            .await;
+        let safeguards = open.resolved.editor_safeguards(&*state.config().await);
+        open.session.follow_transactions(&safeguards).await;
     }
     let mut sessions = state.sessions.lock().await;
     if !state.folder.still(folder) {
@@ -2512,7 +2557,7 @@ async fn connect(
             window: window.label().to_owned(),
             open,
             password,
-            history_workspace,
+            history_workspace: history_workspace.clone(),
             folder: connection_folder,
             definition,
             other_database: false,
@@ -2523,6 +2568,12 @@ async fn connect(
     if let Some(old) = old.and_then(|o| Arc::try_unwrap(o.open).ok()) {
         old.close().await;
     }
+    // The user opened a session on it: it goes first in the recent connections (SDB-603). A
+    // list that cannot be written now does not undo a connection that worked.
+    let _ = state
+        .history
+        .use_recent_connection(history_workspace, id.to_string())
+        .await;
     state.log(LogLevel::Info, &format!("connected to {id}"));
     Ok(ConnectOutcome::Connected {
         server_version,
@@ -2639,9 +2690,9 @@ async fn connect_from_session(
         }
     };
     if editor {
-        open.session
-            .follow_transactions(&open.resolved.safeguards())
-            .await;
+        // The editor's safeguards, with this user's smart commit waiver (ADR-101).
+        let safeguards = open.resolved.editor_safeguards(&*state.config().await);
+        open.session.follow_transactions(&safeguards).await;
     }
     let mut sessions = state.sessions.lock().await;
     if !state.folder.still(folder)
@@ -2655,6 +2706,7 @@ async fn connect_from_session(
         return Err("the source connection or folder changed while connecting".into());
     }
     let open = Arc::new(open);
+    let used = open.resolved.id.to_string();
     watch_session(&app, session.clone(), &open);
     sessions.insert(
         session,
@@ -2662,13 +2714,19 @@ async fn connect_from_session(
             window: window.label().to_owned(),
             open,
             password,
-            history_workspace,
+            history_workspace: history_workspace.clone(),
             folder: connection_folder,
             definition,
             other_database,
             explorer_parent: None,
         },
     );
+    drop(sessions);
+    // A tab opened from the explorer's session uses the connection too (SDB-603).
+    let _ = state
+        .history
+        .use_recent_connection(history_workspace, used)
+        .await;
     Ok(FromSessionOutcome::Connected { server_version })
 }
 
@@ -5841,23 +5899,48 @@ async fn server_object_definition(
 
 /// The table whose foreign keys a query's result follows like a table data tab (SDB-93), or
 /// none: the core matches the rows to one table, on a read-only connection too. The same
-/// answer says whether the session permits editing, so both actions share the catalog read.
+/// answer says whether the result can be edited and why not (ADR-099, point 8), so both
+/// share the catalog read. `sql` is the statement that produced the result, or none when the
+/// page cannot name it alone (its run produced several results): the core still says why such
+/// a result is read-only, the session's reason first (SDB-600).
 #[command]
 async fn query_key_table(
     session: String,
     result: u32,
-    sql: String,
+    sql: Option<String>,
     state: State<'_, AppState>,
-) -> CmdResult<Option<KeyTableItem>> {
+) -> CmdResult<QueryTableItem> {
     let open = state.session(&session).await?;
-    let table =
-        spelaion_core::query_key_table(&open.session, ResultId(result.into()), &sql).await?;
-    Ok(table.map(|table| KeyTableItem {
-        schema: table.object.schema,
-        name: table.object.name,
-        primary_key: table.primary_key,
-        writable: !open.session.is_read_only(),
-    }))
+    let matched =
+        spelaion_core::query_editability(&open.session, ResultId(result.into()), sql.as_deref())
+            .await?;
+    Ok(QueryTableItem {
+        table: matched.table.map(|table| KeyTableItem {
+            schema: table.object.schema,
+            name: table.object.name,
+            primary_key: table.primary_key,
+        }),
+        editability: matched.editability.into(),
+    })
+}
+
+/// Whether a table data tab of `schema.name` can be edited and why not (ADR-099, point 8),
+/// with the table described again from the catalog.
+#[command]
+async fn table_editability(
+    session: String,
+    schema: String,
+    name: String,
+    state: State<'_, AppState>,
+) -> CmdResult<EditabilityItem> {
+    let open = state.session(&session).await?;
+    let table = open
+        .session
+        .connection()
+        .describe_table(&schema, &name)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(spelaion_core::table_editability(&open.session, &table).into())
 }
 
 /// SQL for a table written by the core with the engine's quoting (preview, SELECT, INSERT,
@@ -7063,10 +7146,12 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             plans::plan_page,
             plans::plan_statistics,
             plans::plan_raw_window,
+            plans::plan_assistant_text,
             plans::release_plan,
             plans::export_plan,
             workspace_info,
             mcp::mcp_clients,
+            mcp::mcp_server_state,
             mcp::mcp_plan_install,
             mcp::mcp_apply_install,
             mcp::mcp_settings,
@@ -7077,9 +7162,16 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             mcp::audit_events,
             mcp::audit_tools,
             mcp::audit_folders,
+            mcp::audit_refused_functions,
             mcp::audit_sessions,
             mcp::export_audit,
             mcp::clear_audit,
+            approvals::pending_approvals,
+            approvals::approval_state,
+            approvals::answer_approval,
+            approvals::announce_approval,
+            approvals::mcp_approval_settings,
+            approvals::set_mcp_approval_settings,
             import::import_preview,
             import::import_plan,
             import::run_import,
@@ -7159,6 +7251,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             files::save_sql_file,
             files::recent_files,
             files::forget_recent_file,
+            recent_connections,
             files::restore_tabs_for_workspace,
             files::save_tabs,
             files::flush_tabs,
@@ -7370,6 +7463,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             explorer_databases::connection_databases,
             explorer_databases::connect_database,
             explorer_databases::change_tab_database,
+            explorer_databases::remember_tab_database,
+            explorer_databases::last_tab_database,
             disconnect,
             list_processes,
             control_process,
@@ -7387,6 +7482,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             count_query_rows,
             transpose_rows,
             draft_tls_warning,
+            connection_function_problems,
             set_session_read_only,
             load_estimate,
             load_query_rows,
@@ -7418,6 +7514,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             table_templates,
             join_sql,
             query_key_table,
+            table_editability,
             answer_interaction,
             key_passphrase_remembered,
             forget_key_passphrase,
@@ -7451,6 +7548,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             plugins::PluginsChanged,
             preferences_sync::PreferencesChanged,
             launch::LaunchRequested,
+            approvals::ApprovalsChanged,
             update_state::UpdateChanged,
             windows::WindowCloseRequested,
             windows::ResultsWindowClosed
@@ -7729,6 +7827,7 @@ pub fn run() {
     let interface_size = tauri::async_runtime::block_on(history.interface_size())
         .unwrap_or(spelaion_core::DEFAULT_INTERFACE_SIZE);
     let tile_cache = Arc::new(tiles::cache(&user_dir));
+    let approvals = spelaion_core::approval::Approvals::new();
     let state = AppState {
         log: log.clone(),
         user_dir,
@@ -7754,6 +7853,7 @@ pub fn run() {
         comparisons: std::sync::Mutex::new(HashMap::new()),
         dashboards: dashboard::Dashboards::default(),
         windows: windows::Windows::new(),
+        approvals: approvals.clone(),
     };
 
     let typed = builder.invoke_handler();
@@ -7781,8 +7881,10 @@ pub fn run() {
             // when they cannot, there is no page to tell it in. An error returned from `setup`
             // would only be Tauri's panic.
             // Later launches of this personal folder's app hand their arguments to this one.
+            // Agents' writes that wait for the person arrive on the same port (ADR-071).
+            approvals::forward(&approvals, app.handle().clone());
             if let Some(server) = instance {
-                launch::serve(server, app.handle().clone());
+                launch::serve(server, approvals.clone(), app.handle().clone());
             }
             if let Err(e) = open_main_window(app, interface_size) {
                 startup::ask(&StartupFailure::window(&e), &setup_log);

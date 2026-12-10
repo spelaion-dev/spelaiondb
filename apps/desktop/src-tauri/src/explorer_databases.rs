@@ -217,9 +217,10 @@ pub async fn change_tab_database(
             return Err(error.to_string());
         }
     };
+    // The editor's safeguards, with this user's smart commit waiver (ADR-101).
     opened
         .session
-        .follow_transactions(&opened.resolved.safeguards())
+        .follow_transactions(&opened.resolved.editor_safeguards(&config))
         .await;
     // Whether it is on another database than the connection's own, as its saved file says.
     let other_database = config
@@ -358,4 +359,73 @@ pub async fn connect_database(
         },
     );
     Ok(())
+}
+
+/// The database a connection's new query tabs open on (SDB-636).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum LastDatabaseItem {
+    /// None chosen, or its own: the tab opens on the connection's own database.
+    Own,
+    /// The last one chosen in a tab's picker, which its file still opens.
+    Database { database: String },
+    /// The last one chosen, which its file no longer opens (ADR-074): forgotten, and the tab
+    /// opens on its own database with a note.
+    Missing { database: String },
+}
+
+/// Keeps the database chosen in a tab's picker as the one the connection's new query tabs open
+/// on (SDB-636); `None`, its own, forgets it. Local data only, never in the connection's file.
+#[command]
+pub async fn remember_tab_database(
+    connection: ConnectionKeyItem,
+    database: Option<String>,
+    state: State<'_, AppState>,
+) -> CmdResult<()> {
+    let (config, id) = state.connection_config(&connection).await?;
+    let own = config
+        .connection(&id)
+        .and_then(|entry| entry.file.database.clone());
+    let database = database.filter(|name| Some(name) != own.as_ref());
+    state
+        .history
+        .set_last_database(
+            ConnectionKey::of(&config, &id).store_scope(),
+            id.to_string(),
+            database,
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The database a new query tab on the connection opens on (SDB-636). One its file no longer
+/// opens is the core's rule (`file_opens_database`, ADR-074) and is forgotten; under
+/// `all_databases` the server decides when the tab connects.
+#[command]
+pub async fn last_tab_database(
+    connection: ConnectionKeyItem,
+    state: State<'_, AppState>,
+) -> CmdResult<LastDatabaseItem> {
+    let (config, id) = state.connection_config(&connection).await?;
+    let scope = ConnectionKey::of(&config, &id).store_scope();
+    let Some(database) = state
+        .history
+        .last_database(scope.clone(), id.to_string())
+        .await
+        .map_err(|e| e.to_string())?
+    else {
+        return Ok(LastDatabaseItem::Own);
+    };
+    let file = config.connection(&id).map(|entry| &entry.file);
+    if file.is_some_and(|file| file.database.as_deref() == Some(database.as_str())) {
+        return Ok(LastDatabaseItem::Own);
+    }
+    if file.is_some_and(|file| spelaion_core::file_opens_database(file, &database)) {
+        return Ok(LastDatabaseItem::Database { database });
+    }
+    let _ = state
+        .history
+        .forget_last_database(scope, id.to_string())
+        .await;
+    Ok(LastDatabaseItem::Missing { database })
 }

@@ -17,9 +17,12 @@ use spelaion_ssh::{ProxyFailure, SshError, SsmFailure};
 
 pub use spelaion_store::FailureCode;
 
+use crate::approval::ApprovalOutcome;
 use crate::kube::KubeError;
 use crate::plan::PlanError;
-use crate::{AgentAccess, OpenError, ReadError, ReadOnlyBecause, SetupError, WriteError};
+use crate::{
+    AgentAccess, OpenError, PermitRefusal, ReadError, ReadOnlyBecause, SetupError, WriteError,
+};
 
 /// Why a call failed, and whether running it again as it is may work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +59,34 @@ impl AgentFailure {
         Self::new(FailureCode::ReadOnly, false)
     }
 
+    /// A write that needed a person's approval and did not get it (ADR-071): denied, nobody
+    /// to ask, or no answer in time. A person has to act first, so never to be run again as it
+    /// is. `None` when it was approved.
+    pub fn from_approval(outcome: &ApprovalOutcome) -> Option<Self> {
+        Some(match outcome {
+            ApprovalOutcome::Approved(_) => return None,
+            ApprovalOutcome::Denied { .. } => Self::new(FailureCode::ApprovalDenied, false),
+            ApprovalOutcome::NobodyToAsk(_) => Self::new(FailureCode::ApprovalUnavailable, false),
+            ApprovalOutcome::NoAnswerInTime => Self::new(FailureCode::ApprovalTimedOut, false),
+        })
+    }
+
+    /// The AI client cancelled the call before it ran (a request for approval it withdrew):
+    /// nothing ran, so the same call may be sent again.
+    pub const fn cancelled_before_running() -> Self {
+        Self::new(FailureCode::Cancelled, true)
+    }
+
+    /// A write that may not start (`permit_write`). A connection that started asking for
+    /// approval while the call ran says so with [`FailureCode::Cancelled`]: nothing ran, and
+    /// calling again asks the person.
+    pub fn from_permit(refusal: PermitRefusal) -> Self {
+        match refusal {
+            PermitRefusal::ReadOnly(because) => Self::read_only(because),
+            PermitRefusal::NeedsApproval => Self::cancelled_before_running(),
+        }
+    }
+
     /// The server accepts a read-only transaction without enforcing it (SDB-169).
     pub const fn engine_without_barrier() -> Self {
         Self::new(FailureCode::EngineWithoutBarrier, false)
@@ -80,7 +111,10 @@ impl AgentFailure {
             }
             ResolveError::MissingVariables { .. }
             | ResolveError::Config(_)
-            | ResolveError::Secret { .. } => Self::new(FailureCode::ConnectionUnavailable, false),
+            | ResolveError::Secret { .. }
+            | ResolveError::SecretProvider { .. } => {
+                Self::new(FailureCode::ConnectionUnavailable, false)
+            }
         }
     }
 
@@ -166,6 +200,8 @@ impl AgentFailure {
     pub fn from_read(error: &ReadError, lost: bool) -> Self {
         match error {
             ReadError::Rejected(_) => Self::new(FailureCode::RefusedByGuard, false),
+            // The same statement calls the same function: it has to be written without it.
+            ReadError::FunctionNotListed(_) => Self::new(FailureCode::FunctionNotListed, false),
             ReadError::Unsupported(_) => Self::engine_without_barrier(),
             ReadError::Timeout(_) | ReadError::Database(_) if lost => {
                 Self::new(FailureCode::SessionLost, true)
@@ -196,6 +232,7 @@ impl AgentFailure {
     pub fn from_write(error: &WriteError, lost: bool) -> Self {
         match error {
             WriteError::Rejected(_) => Self::new(FailureCode::RefusedByGuard, false),
+            WriteError::FunctionNotListed(_) => Self::new(FailureCode::FunctionNotListed, false),
             WriteError::Unsupported(_) => Self::engine_without_barrier(),
             WriteError::Timeout(_) | WriteError::Database(_) if lost => {
                 Self::new(FailureCode::SessionLost, false)
@@ -226,6 +263,7 @@ impl AgentFailure {
                 Self::new(FailureCode::RefusedByGuard, false)
             }
             // Not on this engine, or a plan no longer cached: a different call is needed.
+            PlanError::FunctionNotListed(_) => Self::new(FailureCode::FunctionNotListed, false),
             PlanError::Unsupported(_) | PlanError::Missing => Self::invalid_arguments(),
             PlanError::Execution(_) => Self::new(FailureCode::StatementFailed, false),
             PlanError::Io(_) => Self::internal(),
@@ -233,11 +271,12 @@ impl AgentFailure {
     }
 }
 
-/// What agents may do on a visible connection, as stable words: `("read_write", None)` or
-/// `("read_only", Some(why))`.
+/// What agents may do on a visible connection, as stable words: `("read_write", None)`,
+/// `("write_after_approval", None)` or `("read_only", Some(why))`.
 pub fn access_code(access: AgentAccess) -> (&'static str, Option<&'static str>) {
     match access {
         AgentAccess::ReadWrite => ("read_write", None),
+        AgentAccess::WriteAfterApproval => ("write_after_approval", None),
         AgentAccess::ReadOnly(because) => (
             "read_only",
             Some(match because {
@@ -245,7 +284,6 @@ pub fn access_code(access: AgentAccess) -> (&'static str, Option<&'static str>) 
                 ReadOnlyBecause::ConnectionOverride => "connection_override",
                 ReadOnlyBecause::Connection => "connection",
                 ReadOnlyBecause::WritesDenied => "writes_denied",
-                ReadOnlyBecause::ConfirmUnsupported => "confirm_unsupported",
                 ReadOnlyBecause::EngineWithoutWrites => "engine_without_writes",
             }),
         ),
@@ -258,6 +296,12 @@ pub fn access_code(access: AgentAccess) -> (&'static str, Option<&'static str>) 
 /// never has a server's flag) so that both show the same answer.
 pub fn all_agents_read_only<E>(flag: bool, setting: Result<bool, E>) -> bool {
     flag || setting.unwrap_or(true)
+}
+
+/// Whether the user asks to approve agents' writes (ADR-071). A setting that cannot be read
+/// asks. Asked by the MCP server on every call and by the app's MCP page.
+pub fn agents_ask_approval<E>(setting: Result<bool, E>) -> bool {
+    setting.unwrap_or(true)
 }
 
 #[cfg(test)]
@@ -318,6 +362,11 @@ mod tests {
                 false,
             ),
             (
+                AgentFailure::from_read(&ReadError::FunctionNotListed("f()".into()), false),
+                C::FunctionNotListed,
+                false,
+            ),
+            (
                 AgentFailure::from_open(&OpenError::NoReadOnlyBarrier("RisingWave".into()), false),
                 C::EngineWithoutBarrier,
                 false,
@@ -348,6 +397,24 @@ mod tests {
                 false,
             ),
             (AgentFailure::internal(), C::Internal, false),
+            (
+                AgentFailure::from_approval(&ApprovalOutcome::Denied { note: None }).unwrap(),
+                C::ApprovalDenied,
+                false,
+            ),
+            (
+                AgentFailure::from_approval(&ApprovalOutcome::NobodyToAsk(
+                    crate::approval::NobodyToAsk::NoApp,
+                ))
+                .unwrap(),
+                C::ApprovalUnavailable,
+                false,
+            ),
+            (
+                AgentFailure::from_approval(&ApprovalOutcome::NoAnswerInTime).unwrap(),
+                C::ApprovalTimedOut,
+                false,
+            ),
         ];
         for (failure, code, retry) in &cases {
             assert_eq!(failure.code(), *code, "{failure:?}");
@@ -389,6 +456,13 @@ mod tests {
         let rejected = AgentFailure::from_write(&WriteError::Rejected("DROP".into()), false);
         assert_eq!(rejected.code(), FailureCode::RefusedByGuard);
         assert!(!rejected.retry());
+        let not_listed =
+            AgentFailure::from_write(&WriteError::FunctionNotListed("f()".into()), false);
+        assert_eq!(not_listed.code(), FailureCode::FunctionNotListed);
+        assert!(!not_listed.retry());
+        let plan = AgentFailure::from_plan(&PlanError::FunctionNotListed("f()".into()), false);
+        assert_eq!(plan.code(), FailureCode::FunctionNotListed);
+        assert!(!plan.retry());
     }
 
     /// What needs the user is never retried; what may answer next time is.
@@ -422,6 +496,11 @@ mod tests {
             root: "/repo".into(),
         });
         assert_eq!(untrusted.code(), FailureCode::NotTrusted);
+        let provider = AgentFailure::from_resolve(&ResolveError::SecretProvider {
+            provider: spelaion_config::SecretProviderKind::Command,
+        });
+        assert_eq!(provider.code(), FailureCode::ConnectionUnavailable);
+        assert!(!provider.retry());
     }
 
     #[test]

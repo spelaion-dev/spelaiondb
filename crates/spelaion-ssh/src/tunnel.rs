@@ -521,16 +521,18 @@ impl Tunnel {
                 .ok_or(SshError::Cancelled)?,
             );
         }
-        // Each hop asks its server for the key types `known_hosts` pins for it first.
+        // Each hop asks its server for the key types `known_hosts` pins for it first (only the
+        // hybrid one, where one is pinned: then where it is pinned comes along too).
         let hop_config = |hop_spec: &HopSpec| {
-            let pinned = hostkeys::pinned_algorithms(known_hosts, &hop_spec.host, hop_spec.port);
-            Arc::new(client::Config {
+            let pinned = hostkeys::pinned(known_hosts, &hop_spec.host, hop_spec.port);
+            let config = Arc::new(client::Config {
                 keepalive_interval: spec.options.keepalive_interval,
                 keepalive_max: usize::try_from(spec.options.keepalive_count).unwrap_or(usize::MAX),
                 nodelay: true,
-                preferred: preferred(&pinned),
+                preferred: preferred(&pinned.algorithms),
                 ..Default::default()
-            })
+            });
+            (config, pinned.hybrid)
         };
         let known = Arc::new(known_hosts.clone());
         let lifecycle = Lifecycle::new();
@@ -563,7 +565,7 @@ impl Tunnel {
             if hop > 0 || proxy.is_none() || ssm_first.is_some() {
                 observe(TunnelStage::Hop(hop));
             }
-            let config = hop_config(hop_spec);
+            let (config, hybrid_pin) = hop_config(hop_spec);
             let outcome = Arc::new(Mutex::new(None));
             // The questions of this hop's handshake (the unknown-host one) wait for the person:
             // their time is not counted against the connect timeout (ADR-007).
@@ -596,11 +598,12 @@ impl Tunnel {
                                 // is still on its way. Stop it and wait (briefly) for the rest.
                                 let _ = process.start_kill();
                                 let said = stderr.collect(COMMAND_STDERR_WAIT).await;
-                                Ok(Err(if said.is_empty() {
-                                    e.to_string()
-                                } else {
-                                    format!("{e} — the command said: {said}")
-                                }))
+                                let mut failed = HandshakeFailed::of(&e);
+                                if !said.is_empty() {
+                                    failed.message =
+                                        format!("{} — the command said: {said}", failed.message);
+                                }
+                                Ok(Err(failed))
                             }
                         }
                     }
@@ -618,21 +621,21 @@ impl Tunnel {
                             observe(TunnelStage::Hop(hop));
                             Ok(client::connect_stream(config.clone(), stream, handler)
                                 .await
-                                .map_err(|e| e.to_string()))
+                                .map_err(|e| HandshakeFailed::of(&e)))
                         }
                         None => match ssm_first {
                             // Through the AWS SSM session's local end; the host key is still
                             // checked against the hop's own name (ADR-050).
                             Some(local) => Ok(client::connect(config.clone(), local, handler)
                                 .await
-                                .map_err(|e| e.to_string())),
+                                .map_err(|e| HandshakeFailed::of(&e))),
                             None => Ok(client::connect(
                                 config.clone(),
                                 (hop_spec.host.as_str(), hop_spec.port),
                                 handler,
                             )
                             .await
-                            .map_err(|e| e.to_string())),
+                            .map_err(|e| HandshakeFailed::of(&e))),
                         },
                     },
                     (Some(previous), _) => Ok(
@@ -651,10 +654,10 @@ impl Tunnel {
                                 handler,
                             )
                             .await
-                            .map_err(|e| e.to_string()),
-                            Err(e) => {
-                                Err(format!("the previous hop could not open the channel: {e}"))
-                            }
+                            .map_err(|e| HandshakeFailed::of(&e)),
+                            Err(e) => Err(HandshakeFailed::other(format!(
+                                "the previous hop could not open the channel: {e}"
+                            ))),
                         },
                     ),
                 }
@@ -672,14 +675,28 @@ impl Tunnel {
                 };
                 let mut session = match connected {
                     Ok(session) => session,
-                    Err(message) => {
+                    Err(failed) => {
                         // The detailed reason (changed key, rejected…) is left by the handler.
-                        let detailed = outcome.lock().expect("lock poisoned").take();
-                        return Err(detailed.unwrap_or(SshError::Connect {
+                        if let Some(detailed) = outcome.lock().expect("lock poisoned").take() {
+                            return Err(detailed);
+                        }
+                        // A pinned hybrid key the server does not have: it was asked for alone,
+                        // and this is a changed key, never a way round it (SDB-639).
+                        if failed.no_host_key_type
+                            && let Some((file, line)) = &hybrid_pin
+                        {
+                            return Err(SshError::HostKeyChanged {
+                                hop,
+                                host: hop_spec.host.clone(),
+                                file: file.clone(),
+                                line: *line,
+                            });
+                        }
+                        return Err(SshError::Connect {
                             hop,
                             host: hop_spec.host.clone(),
-                            message,
-                        }));
+                            message: failed.message,
+                        });
                     }
                 };
                 authenticate(&mut session, hop, hop_spec, &ui).await?;
@@ -1206,7 +1223,23 @@ fn preferred(pinned: &[Algorithm]) -> Preferred {
 /// first). The pinned types keep the defaults' order among themselves, so the server presents
 /// the same key as with the defaults whenever that type is pinned. A pinned `ssh-rsa` key is
 /// asked with its SHA-2 signatures first. The check itself does not change.
+///
+/// A pinned post-quantum hybrid type is asked alone (SDB-639; `hostkeys::pinned` then passes
+/// only it): a server without that key fails the negotiation, which the hop reports as a
+/// changed key. `ssh-mldsa87-p384`, in russh's defaults, is never asked: it stays off until an
+/// OpenSSH release has it.
 fn preferred_key_types(pinned: &[Algorithm], defaults: &[Algorithm]) -> Vec<Algorithm> {
+    let defaults: Vec<&Algorithm> = defaults
+        .iter()
+        .filter(|algorithm| **algorithm != Algorithm::MlDsa87P384)
+        .collect();
+    if pinned.iter().any(hostkeys::is_hybrid) {
+        return defaults
+            .into_iter()
+            .filter(|algorithm| pinned.contains(algorithm) && hostkeys::is_hybrid(algorithm))
+            .cloned()
+            .collect();
+    }
     let is_pinned = |candidate: &&Algorithm| {
         pinned.iter().any(|p| {
             p == *candidate
@@ -1216,8 +1249,38 @@ fn preferred_key_types(pinned: &[Algorithm], defaults: &[Algorithm]) -> Vec<Algo
                 )
         })
     };
-    let (first, rest): (Vec<&Algorithm>, Vec<&Algorithm>) = defaults.iter().partition(is_pinned);
+    let (first, rest): (Vec<&Algorithm>, Vec<&Algorithm>) =
+        defaults.into_iter().partition(is_pinned);
     first.into_iter().chain(rest).cloned().collect()
+}
+
+/// Why a hop's SSH handshake failed: what russh (or the step before it) said, and whether the
+/// server has none of the host key types the hop asked for.
+struct HandshakeFailed {
+    message: String,
+    no_host_key_type: bool,
+}
+
+impl HandshakeFailed {
+    fn of(error: &russh::Error) -> Self {
+        Self {
+            message: error.to_string(),
+            no_host_key_type: matches!(
+                error,
+                russh::Error::NoCommonAlgo {
+                    kind: russh::AlgorithmKind::Key,
+                    ..
+                }
+            ),
+        }
+    }
+
+    fn other(message: String) -> Self {
+        Self {
+            message,
+            no_host_key_type: false,
+        }
+    }
 }
 
 type CommandStream = tokio::io::Join<tokio::process::ChildStdout, tokio::process::ChildStdin>;
@@ -1326,9 +1389,20 @@ mod tests {
 
     #[test]
     fn pinned_key_types_come_first_in_the_default_order() {
-        let defaults = &Preferred::DEFAULT.key;
-        // Nothing pinned (an unknown host): the defaults, as they are.
+        // russh's defaults, without `ssh-mldsa87-p384`, which no OpenSSH release has yet.
+        let defaults: &Vec<Algorithm> = &Preferred::DEFAULT
+            .key
+            .iter()
+            .filter(|algorithm| **algorithm != Algorithm::MlDsa87P384)
+            .cloned()
+            .collect();
+        assert!(Preferred::DEFAULT.key.contains(&Algorithm::MlDsa87P384));
+        assert!(
+            !preferred_key_types(&[], &Preferred::DEFAULT.key).contains(&Algorithm::MlDsa87P384)
+        );
+        // Nothing pinned (an unknown host): the defaults, as they are, the hybrid type last.
         assert_eq!(preferred_key_types(&[], defaults), defaults.to_vec());
+        assert_eq!(defaults.last(), Some(&Algorithm::MlDsa44Ed25519));
         // Only ECDSA pinned: asked first; nothing is left out.
         let ecdsa = preferred_key_types(&[P256], defaults);
         assert_eq!(ecdsa[0], P256);
@@ -1354,6 +1428,15 @@ mod tests {
         // A pinned type russh does not offer is not added.
         let dsa = preferred_key_types(&[Algorithm::Dsa], defaults);
         assert_eq!(dsa, defaults.to_vec());
+        // A pinned hybrid key is asked for alone, whatever else the file pins (SDB-639).
+        assert_eq!(
+            preferred_key_types(&[Algorithm::MlDsa44Ed25519], defaults),
+            [Algorithm::MlDsa44Ed25519]
+        );
+        assert_eq!(
+            preferred_key_types(&[P256, Algorithm::MlDsa44Ed25519], &Preferred::DEFAULT.key),
+            [Algorithm::MlDsa44Ed25519]
+        );
     }
 
     /// OpenSSH 10.0's client defaults (`ssh -G host`), the reference ADR-097 compares with.
@@ -1483,8 +1566,16 @@ mod tests {
             assert!(!name.ends_with("-cbc"), "{name} is offered");
             assert!(!matches!(name, "none" | "clear"), "{name} is offered");
         }
-        // Host key types and compression are russh's, as before.
-        assert_eq!(offered.key, defaults.key);
+        // Host key types and compression are russh's, as before, without `ssh-mldsa87-p384`,
+        // which no OpenSSH release has yet (SDB-639); the hybrid `ssh-mldsa44-ed25519` comes
+        // last, so a host no file names presents a classical key.
+        let russh_keys: Vec<&Algorithm> = defaults
+            .key
+            .iter()
+            .filter(|algorithm| **algorithm != Algorithm::MlDsa87P384)
+            .collect();
+        assert_eq!(offered.key.iter().collect::<Vec<_>>(), russh_keys);
+        assert_eq!(offered.key.last(), Some(&Algorithm::MlDsa44Ed25519));
         assert_eq!(
             strings(&offered.compression),
             strings(&defaults.compression)

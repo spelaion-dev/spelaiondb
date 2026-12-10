@@ -119,9 +119,18 @@ import {
   type McpSettingsItem,
   type ToolOutputItem,
   type AuditEventItem_Serialize,
+  type AuditApprovalItem,
+  type PendingApprovalItem_Serialize,
+  type ApprovalStateItem_Serialize,
+  type ApprovalEndItem_Deserialize,
+  type ApprovalChangeItem_Deserialize,
+  type ApprovalAnswerItem_Serialize,
+  type ApprovalAnsweredItem,
+  type McpApprovalSettingsItem,
   type AuditSessionItem,
   type AuditStatusItem,
   type AuditFolderItem,
+  type RefusedFunctionItem_Serialize,
   type ErrorAnswerItem,
   type OnErrorItem,
   type RunOptionsItem_Deserialize,
@@ -219,7 +228,15 @@ export type McpClientItem = McpClientItem_Serialize;
 export type McpClientsItem = McpClientsItem_Serialize;
 export type { McpInstallPlanItem, McpSettingsItem, ToolOutputItem };
 export type AuditEventItem = AuditEventItem_Serialize;
-export type { AuditFolderItem, AuditSessionItem, AuditStatusItem };
+export type { AuditApprovalItem, AuditFolderItem, AuditSessionItem, AuditStatusItem };
+export type RefusedFunctionItem = RefusedFunctionItem_Serialize;
+// A person approves an agent's write (ADR-071): the core's requests and how they end.
+export type PendingApprovalItem = PendingApprovalItem_Serialize;
+export type ApprovalStateItem = ApprovalStateItem_Serialize;
+export type ApprovalEndItem = ApprovalEndItem_Deserialize;
+export type ApprovalChangeItem = ApprovalChangeItem_Deserialize;
+export type ApprovalAnswerItem = ApprovalAnswerItem_Serialize;
+export type { ApprovalAnsweredItem, McpApprovalSettingsItem };
 export type UpdateStatus = UpdateStatus_Serialize;
 export type InstallStatus = InstallStatus_Serialize;
 /** How this copy of the app gets a new version: only `inApp` may offer "Install and restart". */

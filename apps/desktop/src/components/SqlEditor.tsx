@@ -12,9 +12,9 @@ import { sql } from "@codemirror/lang-sql";
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, HighlightStyle, indentOnInput, syntaxHighlighting, foldCode, unfoldCode, indentUnit } from "@codemirror/language";
 import { defaultKeymap, history, historyKeymap, toggleLineComment, toggleBlockComment, cursorMatchingBracket, indentMore, indentLess, selectAll } from "@codemirror/commands";
 import { tags } from "@lezer/highlight";
-import { closeLintPanel, lintKeymap, openLintPanel, setDiagnostics } from "@codemirror/lint";
+import { closeLintPanel, diagnosticCount, lintGutter, lintKeymap, openLintPanel, setDiagnostics } from "@codemirror/lint";
 import { closeSearchPanel, gotoLine, highlightSelectionMatches, openSearchPanel, searchKeymap, searchPanelOpen } from "@codemirror/search";
-import { autocompletion, closeBrackets, closeBracketsKeymap, closeCompletion, completionKeymap, completionStatus, startCompletion, snippet, snippetCompletion, nextSnippetField, prevSnippetField, acceptCompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
+import { autocompletion, closeBrackets, closeBracketsKeymap, closeCompletion, completionKeymap, completionStatus, startCompletion, snippet, snippetCompletion, nextSnippetField, prevSnippetField, acceptCompletion, type CompletionContext, type CompletionResult, type CompletionSource } from "@codemirror/autocomplete";
 import { occurrenceOrigin, selectAllOccurrences, selectNextOccurrence } from "../editorOccurrences";
 import { editorKey, editorKeyBindings, SNIPPET_COMMANDS, quotedLines, type EditorActionId } from "../editorActions";
 import { commandKeys, commandSpec, KEYS } from "../commandRegistry";
@@ -30,6 +30,7 @@ import { useDialogs } from "../dialogStore";
 import { EditorMenu } from "./EditorMenu";
 import { call, commands } from "../api";
 import { byteToIndex, indexToByte, wordEnd } from "../text";
+import type { FailureMark } from "../store";
 import { readClipboardText } from "../clipboardText";
 import type { ClipboardCommand } from "../store";
 import { commandShortcut, keyText } from "../shortcuts";
@@ -94,6 +95,10 @@ interface Props {
   onOutline(): void;
   /** Error to underline, with its JS index in the document. */
   error: { index: number; message: string; source: object } | null;
+  /** The statements a script run's failures mark (SDB-570), JS indices in the document, with
+   *  their errors: marked in the text and the gutter until the text changes or the next run.
+   *  When there are any, they stand for `error` too. */
+  marks: readonly FailureMark[];
   /** The editor opens with its cursor after the text instead of before it. */
   cursorAtEnd?: boolean;
   /** Run's name, as the action column says it ("Run statement"), for the editor's menu. */
@@ -116,6 +121,8 @@ const theme = EditorView.theme({
   ".cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--accent-soft)", color: "var(--fg)" },
   ".cm-completionDetail": { color: "var(--muted)" },
   ".cm-tooltip-hover": { boxShadow: "var(--shadow-popover)", borderRadius: "var(--radius-md)" },
+  // A failed statement's mark in the gutter (SDB-570): a dot, its error in the tooltip.
+  ".cm-lint-marker-error": { content: "normal", width: "0.5em", height: "0.5em", margin: "0.25em", borderRadius: "var(--radius-round)", backgroundColor: "var(--danger)" },
   ".cm-tooltip-autocomplete > ul > li[aria-selected] .cm-completionDetail": { color: "var(--fg)" },
 });
 
@@ -178,7 +185,7 @@ const editorSetup = [
   highlightActiveLineGutter(), highlightSpecialChars(), history(), foldGutter(),
   drawSelection(), dropCursor(), EditorState.allowMultipleSelections.of(true), indentOnInput(),
   syntaxHighlighting(defaultHighlightStyle, { fallback: true }), bracketMatching(), closeBrackets(),
-  rectangleGesture, occurrenceOrigin,
+  rectangleGesture, occurrenceOrigin, lintGutter(),
   EditorView.clickAddsSelectionRange.of((event) => (event.altKey && !event.shiftKey) || event.ctrlKey || event.metaKey),
   highlightActiveLine(), highlightSelectionMatches({ highlightWordAroundCursor: true }),
   keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, ...lintKeymap]),
@@ -319,9 +326,12 @@ function snippetCompletionSource(describe: (snippet: EditorSnippet) => string) {
   };
 }
 
-function language(engine: string | null, catalog: CompletionCatalog, keywordCase: KeywordCase, describe: (snippet: EditorSnippet) => string) {
+/** `source` is read at every completion, so the catalog can grow while an open list stays: a
+ * reconfigured `autocompletion` starts its list over and refuses Enter and Tab until it is
+ * read again (SDB-635). */
+function language(engine: string | null, catalog: CompletionCatalog, source: { current: CompletionSource | null }, describe: (snippet: EditorSnippet) => string) {
   if (engine && isHttpLanguage(engine)) return httpLanguage(engine, catalog);
-  return [sql({ dialect: sqlDialect(engine) }), autocompletion({ override: [sqlCompletionSource(catalog, engine, keywordCase), snippetCompletionSource(describe)] })];
+  return [sql({ dialect: sqlDialect(engine) }), autocompletion({ override: [(context: CompletionContext) => source.current?.(context) ?? null, snippetCompletionSource(describe)] })];
 }
 
 function editorPreferences(p: EditorPreferencesItem) {
@@ -333,7 +343,7 @@ function editorPreferences(p: EditorPreferencesItem) {
   ];
 }
 
-export function SqlEditor({ handle, onFormatError, onActionError, value, revision, onChange, engine, catalog, onRun, onRunLabel, onName, onOutline, error, cursorAtEnd, runName }: Props) {
+export function SqlEditor({ handle, onFormatError, onActionError, value, revision, onChange, engine, catalog, onRun, onRunLabel, onName, onOutline, error, marks, cursorAtEnd, runName }: Props) {
   const { t } = useTranslation("editor");
   const preferences = usePreferences((s) => s.editor);
   const settings = useRef(new Compartment());
@@ -341,6 +351,8 @@ export function SqlEditor({ handle, onFormatError, onActionError, value, revisio
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const lang = useRef(new Compartment());
+  const completionSource = useRef<CompletionSource | null>(null);
+  const languageKey = useRef(`${engine ?? ""}|${preferences.keywordCase as KeywordCase}`);
   const locale = useRef(new Compartment());
   // The registry's commands' keys, rebuilt when the user changes one (SDB-447).
   const commandKeymap = useRef(new Compartment());
@@ -652,7 +664,7 @@ export function SqlEditor({ handle, onFormatError, onActionError, value, revisio
           editorSetup,
           syntaxHighlighting(defaultHighlightStyle),
           syntaxHighlighting(sqlColors),
-          lang.current.of(language(engine, catalog, preferences.keywordCase as KeywordCase, describeSnippet)),
+          lang.current.of(language(engine, catalog, completionSource, describeSnippet)),
           locale.current.of([
             EditorState.phrases.of(t("codeMirror", { returnObjects: true }) as Record<string, string>),
             EditorView.contentAttributes.of({ "aria-label": t("sqlEditor") }),
@@ -660,6 +672,10 @@ export function SqlEditor({ handle, onFormatError, onActionError, value, revisio
           theme,
           EditorView.updateListener.of((u) => {
             if (u.docChanged) callbacks.current.onChange(u.state.doc.toString());
+            // A run's marks say where its statements were: edited, they no longer do (SDB-570).
+            if (u.docChanged && diagnosticCount(u.state) > 0) {
+              queueMicrotask(() => u.view.dispatch(setDiagnostics(u.view.state, [])));
+            }
             if (u.docChanged || u.selectionSet) askRunLabel(u.view);
             // Completions arrive asynchronously: one that lands after the editor lost focus
             // (a dialog opened meanwhile) would stay open on top of it.
@@ -711,7 +727,16 @@ export function SqlEditor({ handle, onFormatError, onActionError, value, revisio
   }, []);
 
   useEffect(() => {
-    view.current?.dispatch({ effects: lang.current.reconfigure(language(engine, catalog, preferences.keywordCase as KeywordCase, describeSnippet)) });
+    const keywordCase = preferences.keywordCase as KeywordCase;
+    completionSource.current = sqlCompletionSource(catalog, engine, keywordCase);
+    // Only a new engine or keyword case reconfigures the language. The catalog loads in steps,
+    // and each step would close the list the user is choosing from (SDB-635); the HTTP
+    // languages read the catalog when they are built.
+    const key = `${engine ?? ""}|${keywordCase}`;
+    if ((engine && isHttpLanguage(engine)) || languageKey.current !== key) {
+      languageKey.current = key;
+      view.current?.dispatch({ effects: lang.current.reconfigure(language(engine, catalog, completionSource, describeSnippet)) });
+    }
   }, [engine, catalog, preferences.keywordCase]);
 
   // Asked at once when the editor opens and when its engine changes: another engine reads the
@@ -833,12 +858,21 @@ export function SqlEditor({ handle, onFormatError, onActionError, value, revisio
     const editor = view.current;
     if (!editor) return;
     const doc = editor.state.doc.toString();
-    const diagnostics =
-      error && error.index <= doc.length
+    // A statement whose error says where in it the engine stopped is underlined there, as a
+    // run's last error always was; the others whole.
+    const at = error && error.index <= doc.length ? error.index : null;
+    const marked = marks
+      .filter((mark) => mark.from <= mark.to && mark.to <= doc.length)
+      .map((mark) => at !== null && mark.from <= at && at < mark.to
+        ? { from: at, to: Math.min(mark.to, wordEnd(doc, at)), severity: "error" as const, message: error!.message }
+        : { from: mark.from, to: mark.to, severity: "error" as const, message: mark.message });
+    const diagnostics = marked.length > 0
+      ? marked
+      : error && error.index <= doc.length
         ? [{ from: error.index, to: Math.min(doc.length, wordEnd(doc, error.index)), severity: "error" as const, message: error.message }]
         : [];
     editor.dispatch(setDiagnostics(editor.state, diagnostics));
-  }, [error]);
+  }, [error, marks]);
 
   useEffect(() => {
     const editor = view.current;

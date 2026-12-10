@@ -71,6 +71,8 @@ struct FakeBackend {
     no_keychain: bool,
     /// The keychain is there, but reading fails (locked, refused).
     locked_read: bool,
+    /// Simulates a helper failing with private command output.
+    run_error: Option<String>,
     /// Writes answer `Ok` and keep nothing, as a Secret Service that accepts an item and
     /// loses it.
     drops_writes: bool,
@@ -133,6 +135,9 @@ impl SecretBackend for FakeBackend {
 
     fn run_shell(&self, command: &str) -> Result<String, String> {
         self.runs.lock().unwrap().push(format!("shell {command}"));
+        if let Some(error) = &self.run_error {
+            return Err(error.clone());
+        }
         Ok("output-of-shell".into())
     }
 }
@@ -440,8 +445,31 @@ fn secrets_resolve_from_each_source() {
     );
     assert!(matches!(
         password("env:MISSING"),
-        Err(ResolveError::Secret { .. })
+        Err(ResolveError::SecretProvider {
+            provider: spelaion_config::SecretProviderKind::Environment
+        })
     ));
+    let failing_helper = FakeBackend {
+        run_error: Some("stderr PRIVATE_DIAGNOSTIC cmd:private-command".into()),
+        ..FakeBackend::default()
+    };
+    let error = Resolver::new(
+        &with_password(&fx, "cmd:private-command"),
+        &fx.trusted(),
+        &failing_helper,
+    )
+    .resolve(&ws("db"))
+    .unwrap_err();
+    assert!(matches!(
+        &error,
+        ResolveError::SecretProvider {
+            provider: spelaion_config::SecretProviderKind::Command
+        }
+    ));
+    let public = error.to_string();
+    assert!(public.contains("command"), "{public}");
+    assert!(!public.contains("private-command"), "{public}");
+    assert!(!public.contains("PRIVATE_DIAGNOSTIC"), "{public}");
     assert!(matches!(
         password("vault://x"),
         Err(ResolveError::Config(_))
@@ -674,7 +702,8 @@ fn postgres_draft() -> ConnectionDraft {
         connect_timeout: None,
         statement_timeout: None,
         mcp_exposed: true,
-        mcp_writes: false,
+        mcp_writes: WritePolicy::Deny,
+        mcp_functions: Vec::new(),
         session: Default::default(),
         masking: Default::default(),
     }
@@ -758,7 +787,7 @@ fn sqlite_drafts_keep_repository_paths_portable_and_drop_network_fields() {
         tunnel: String::new(),
         password: PasswordChoice::Prompt,
         mcp_exposed: false,
-        mcp_writes: false,
+        mcp_writes: WritePolicy::Deny,
         ..postgres_draft()
     };
     let file = draft.to_file(&config).unwrap();
@@ -1229,39 +1258,61 @@ fn tags_are_normalised_validated_and_edited() {
 }
 
 #[test]
-fn the_form_lets_agents_write_or_only_read() {
+fn the_form_lets_agents_read_write_after_approval_or_write() {
     let _turn = crate::serial::file_turn(module_path!());
     let fx = Fixture::new("draft-mcp-writes");
-    let path = fx.write("repo/.spelaion/connections/orders.toml", HAND_WRITTEN);
     let id = ws("orders");
     let backend = FakeBackend::default();
-    let config = load(Some(&fx.repo()), &fx.user());
-    let draft = ConnectionDraft::from_entry(config.connection(&id).unwrap());
-    assert!(!draft.mcp_writes);
+    let choices = [
+        (WritePolicy::Deny, "deny"),
+        (WritePolicy::Confirm, "confirm"),
+        (WritePolicy::Allow, "allow"),
+    ];
+    // ADR-071: every choice from every other, starting from a file that says it by hand.
+    for (before, before_text) in choices {
+        for (after, after_text) in choices {
+            let path = fx.write(
+                "repo/.spelaion/connections/orders.toml",
+                &HAND_WRITTEN.replace("writes = \"deny\"", &format!("writes = \"{before_text}\"")),
+            );
+            let config = load(Some(&fx.repo()), &fx.user());
+            let draft = ConnectionDraft::from_entry(config.connection(&id).unwrap());
+            // Opening the file shows its choice.
+            assert_eq!(draft.mcp_writes, before, "{before_text}");
 
-    let allow = ConnectionDraft {
-        mcp_writes: true,
-        ..draft.clone()
-    };
-    spelaion_config::update_connection(&config, &id, &allow, None, &backend).unwrap();
-    let content = std::fs::read_to_string(&path).unwrap();
-    assert!(content.contains("writes = \"allow\""), "{content}");
-    assert!(
-        content.contains("max_rows = 50 # agents get few rows"),
-        "{content}"
-    );
-    let config = load(Some(&fx.repo()), &fx.user());
-    let entry = config.connection(&id).unwrap();
-    assert_eq!(entry.file.mcp.writes, WritePolicy::Allow);
-    assert!(ConnectionDraft::from_entry(entry).mcp_writes);
+            let chosen = ConnectionDraft {
+                mcp_writes: after,
+                ..draft
+            };
+            spelaion_config::update_connection(&config, &id, &chosen, None, &backend).unwrap();
+            let content = std::fs::read_to_string(&path).unwrap();
+            if before == after {
+                assert!(
+                    content.contains(&format!("writes = \"{before_text}\"")),
+                    "an unchanged choice keeps its line: {content}"
+                );
+            } else if after == WritePolicy::Deny {
+                // Reading only is the default, so the key goes away.
+                assert!(!content.contains("writes"), "{content}");
+            } else {
+                assert!(
+                    content.contains(&format!("writes = \"{after_text}\"")),
+                    "{before_text} → {after_text}: {content}"
+                );
+            }
+            assert!(
+                content.contains("max_rows = 50 # agents get few rows"),
+                "{content}"
+            );
+            let config = load(Some(&fx.repo()), &fx.user());
+            let entry = config.connection(&id).unwrap();
+            assert_eq!(entry.file.mcp.writes, after, "{before_text} → {after_text}");
+            assert_eq!(ConnectionDraft::from_entry(entry).mcp_writes, after);
+        }
+    }
 
-    // Back to reading only: the default, so the key goes away.
-    spelaion_config::update_connection(&config, &id, &draft, None, &backend).unwrap();
-    let content = std::fs::read_to_string(&path).unwrap();
-    assert!(!content.contains("writes"), "{content}");
-
-    // A hand-written `confirm` the form cannot show is kept by unrelated edits.
-    fx.write(
+    // A choice nobody touches is kept by unrelated edits.
+    let path = fx.write(
         "repo/.spelaion/connections/orders.toml",
         &HAND_WRITTEN.replace("writes = \"deny\"", "writes = \"confirm\""),
     );
@@ -1274,14 +1325,16 @@ fn the_form_lets_agents_write_or_only_read() {
     let content = std::fs::read_to_string(&path).unwrap();
     assert!(content.contains("writes = \"confirm\""), "{content}");
 
-    // New connections that allow writes say so in their file.
-    let file = ConnectionDraft {
-        mcp_writes: true,
-        ..postgres_draft()
+    // New connections say their choice in their file.
+    for (choice, _) in choices {
+        let file = ConnectionDraft {
+            mcp_writes: choice,
+            ..postgres_draft()
+        }
+        .to_file(&config)
+        .unwrap();
+        assert_eq!(file.mcp.writes, choice);
     }
-    .to_file(&config)
-    .unwrap();
-    assert_eq!(file.mcp.writes, WritePolicy::Allow);
 }
 
 #[test]
@@ -1524,7 +1577,8 @@ fn kubernetes_connection(resource: &str) -> ConnectionDraft {
         connect_timeout: None,
         statement_timeout: None,
         mcp_exposed: false,
-        mcp_writes: false,
+        mcp_writes: WritePolicy::Deny,
+        mcp_functions: Vec::new(),
         session: Default::default(),
         masking: Default::default(),
     }
@@ -3032,14 +3086,21 @@ fn stale_reviews_of_tunnels_and_server_keys_are_rejected() {
     let _turn = crate::serial::file_turn(module_path!());
     let fx = Fixture::new("review-tunnel-keys");
     let tunnel = fx.write("repo/.spelaion/tunnels/bastion.toml", PINNED_TUNNEL);
-    let hosts = fx.write("repo/.spelaion/known_hosts", "server ssh-ed25519 key-one\n");
+    let hosts = fx.write(
+        "repo/.spelaion/known_hosts",
+        "server ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC0Cx5aAdFPmIIPx6ZxdIYFKbARZbBbB5NV0QIO3Qdp2\n",
+    );
     let mut trust = fx.trusted();
     std::fs::write(
         &tunnel,
         PINNED_TUNNEL.replace("bastion.internal", "first.example"),
     )
     .unwrap();
-    std::fs::write(&hosts, "server ssh-ed25519 key-two\n").unwrap();
+    std::fs::write(
+        &hosts,
+        "server ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA6rWI3G1sz07DnfFlrouTcysQlj2P+jpNSOEWD9OJ3X\n",
+    )
+    .unwrap();
     let first = load(Some(&fx.repo()), &fx.user());
     let changes = trust.changes(&first);
     let reviewed_tunnel = changes
@@ -3057,7 +3118,7 @@ fn stale_reviews_of_tunnels_and_server_keys_are_rejected() {
         PINNED_TUNNEL.replace("bastion.internal", "second.example"),
     )
     .unwrap();
-    std::fs::write(&hosts, "server ssh-ed25519 key-three\n").unwrap();
+    std::fs::write(&hosts, "another.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA6rWI3G1sz07DnfFlrouTcysQlj2P+jpNSOEWD9OJ3X\n").unwrap();
     let latest = load(Some(&fx.repo()), &fx.user());
     assert!(
         trust
@@ -3582,7 +3643,14 @@ fn the_teams_known_hosts_is_used_only_as_trusted() {
         let config = load(Some(&fx.repo()), &fx.user());
         Resolver::new(&config, trust, &backend)
             .resolve(&ws("orders"))
-            .map(|r| r.tunnel.unwrap().known_hosts)
+            .map(|r| {
+                r.tunnel
+                    .unwrap()
+                    .known_hosts
+                    .into_iter()
+                    .map(|file| file.path().to_path_buf())
+                    .collect::<Vec<_>>()
+            })
     };
     assert_eq!(known(&trust).unwrap(), vec![hosts.clone()]);
 
@@ -3622,13 +3690,84 @@ fn the_teams_known_hosts_is_used_only_as_trusted() {
 
     // Added after trusting: new, so reviewed before it is used.
     std::fs::remove_file(&hosts).unwrap();
+    let change = changed(known(&trust).map(|_| ()));
     let config = load(Some(&fx.repo()), &fx.user());
-    trust
-        .accept(&config, spelaion_config::KNOWN_HOSTS_ITEM)
-        .unwrap();
+    assert!(trust.changes(&config).contains(&change));
+    trust.accept_reviewed(&config, &fx.repo(), &change).unwrap();
     assert!(known(&trust).unwrap().is_empty());
     std::fs::write(&hosts, TEAM_HOSTS).unwrap();
     assert!(changed(known(&trust).map(|_| ())).new);
+}
+
+#[test]
+fn unavailable_team_host_keys_are_not_an_empty_file() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("unavailable-team-hosts");
+    fx.write("repo/.spelaion/connections/orders.toml", PINNED_DB);
+    fx.write("repo/.spelaion/tunnels/bastion.toml", PINNED_TUNNEL);
+    let hosts = fx.write("repo/.spelaion/known_hosts", "# no pins yet\n");
+    let mut trust = fx.trusted();
+    let config = load(Some(&fx.repo()), &fx.user());
+    let backend = FakeBackend::default();
+    let resolve =
+        |trust: &TrustStore| Resolver::new(&config, trust, &backend).resolve(&ws("orders"));
+    assert!(resolve(&trust).is_ok());
+
+    // A formerly empty file still needs a review when removed.
+    std::fs::remove_file(&hosts).unwrap();
+    let removed = changed(resolve(&trust).map(|_| ()));
+    assert!(trust.changes(&config).contains(&removed));
+
+    // An unreadable or malformed file cannot be approved as a valid empty file.
+    std::fs::create_dir(&hosts).unwrap();
+    assert!(matches!(resolve(&trust), Err(ResolveError::Config(_))));
+    assert!(
+        trust
+            .accept(&config, spelaion_config::KNOWN_HOSTS_ITEM)
+            .is_err()
+    );
+    std::fs::remove_dir(&hosts).unwrap();
+    std::fs::write(&hosts, "server.invalid ssh-ed25519 invalid\n").unwrap();
+    assert!(matches!(resolve(&trust), Err(ResolveError::Config(_))));
+    assert!(
+        trust
+            .accept(&config, spelaion_config::KNOWN_HOSTS_ITEM)
+            .is_err()
+    );
+
+    std::fs::write(&hosts, "# no pins yet\n").unwrap();
+    assert!(resolve(&trust).is_ok());
+}
+
+/// A malformed team file does not stop the repository from being trusted (broken lines are
+/// warnings, ADR-022), pins nothing, and its tunnels open only once the file parses and is
+/// reviewed.
+#[test]
+fn a_malformed_team_file_is_trusted_without_its_pins() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("malformed-team-hosts");
+    fx.write("repo/.spelaion/connections/orders.toml", PINNED_DB);
+    fx.write("repo/.spelaion/tunnels/bastion.toml", PINNED_TUNNEL);
+    let hosts = fx.write(
+        "repo/.spelaion/known_hosts",
+        "bastion.internal ssh-ed25519 not-a-key\n",
+    );
+    let trust = fx.trusted();
+    assert!(trust.is_trusted(&fx.repo()));
+    let config = load(Some(&fx.repo()), &fx.user());
+    let backend = FakeBackend::default();
+    let resolve = |config: &spelaion_config::Config, trust: &TrustStore| {
+        Resolver::new(config, trust, &backend)
+            .resolve(&ws("orders"))
+            .map(|_| ())
+    };
+    assert!(matches!(
+        resolve(&config, &trust),
+        Err(ResolveError::Config(_))
+    ));
+    std::fs::write(&hosts, TEAM_HOSTS).unwrap();
+    let config = load(Some(&fx.repo()), &fx.user());
+    assert!(changed(resolve(&config, &trust)).new);
 }
 
 #[test]
@@ -4100,7 +4239,15 @@ fn a_keychain_that_fails_is_still_an_error() {
     let err = Resolver::new(&config, &trust, &backend)
         .resolve(&ws("db"))
         .unwrap_err();
-    assert!(matches!(err, ResolveError::Secret { .. }), "{err}");
+    assert!(
+        matches!(
+            err,
+            ResolveError::SecretProvider {
+                provider: spelaion_config::SecretProviderKind::Keychain
+            }
+        ),
+        "{err}"
+    );
 }
 
 #[test]

@@ -17,6 +17,7 @@ mod serial;
 mod support;
 
 mod agent_folders;
+mod agent_functions_sqlite;
 mod agents_engines;
 mod babelfish;
 mod backup;
@@ -84,6 +85,7 @@ mod read_only_connection;
 mod readonly;
 mod redis;
 mod references;
+mod refused_functions;
 mod result_jumps;
 mod run_from_cursor;
 mod schema_compare;
@@ -113,6 +115,7 @@ mod value_files;
 mod value_pickers;
 mod variables;
 mod write;
+mod write_estimates;
 mod xlsx;
 
 /// Every test of this binary takes its file's turn, so no file's tests overlap another's.

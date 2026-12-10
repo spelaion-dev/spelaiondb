@@ -46,6 +46,8 @@ pub struct Safeguards {
     /// The first write switches an auto-commit session to manual commit until that
     /// transaction ends (ADR-031).
     pub smart_commit: bool,
+    /// A person approves each agent's write in the app before it runs (ADR-071).
+    pub confirm_agent_writes: bool,
 }
 
 impl Safeguards {
@@ -65,15 +67,18 @@ impl Safeguards {
             ),
             manual_commit: self.manual_commit || other.manual_commit,
             smart_commit: self.smart_commit || other.smart_commit,
+            confirm_agent_writes: self.confirm_agent_writes || other.confirm_agent_writes,
         }
     }
 
-    /// These safeguards with the editor's questions `waivers` turns off taken off (ADR-098);
-    /// every other safeguard stays.
+    /// These safeguards with what `waivers` turns off taken off: the editor's questions
+    /// (ADR-098) and smart commit (ADR-101); every other safeguard stays, `manual_commit`
+    /// and idle rollback included.
     pub fn without(self, waivers: Waivers) -> Safeguards {
         Safeguards {
             confirm_data_changes: self.confirm_data_changes && !waivers.data_changes,
             confirm_execution: self.confirm_execution && !waivers.execution,
+            smart_commit: self.smart_commit && !waivers.smart_commit,
             ..self
         }
     }
@@ -86,6 +91,7 @@ impl Safeguards {
             close_idle_transaction_after: config.close_idle_transaction_after.filter(|s| *s > 0),
             manual_commit: config.manual_commit,
             smart_commit: config.smart_commit,
+            confirm_agent_writes: config.confirm_agent_writes,
         }
     }
 }
@@ -117,13 +123,17 @@ pub struct ConnectionType {
     pub waivers: Waivers,
 }
 
-/// The editor's questions a user turned off for themselves on a type (ADR-098).
+/// What a user turned off for themselves on a type: the editor's questions (ADR-098) and smart
+/// commit (ADR-101).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Waivers {
     /// Not asked before data changes in the editor, nor before applying table edits.
     pub data_changes: bool,
     /// Not asked before every run in the editor.
     pub execution: bool,
+    /// The editor's writes commit as they run: a write does not switch an auto-commit tab to
+    /// manual commit.
+    pub smart_commit: bool,
 }
 
 impl ConnectionType {
@@ -149,6 +159,9 @@ struct BuiltIn {
     name: &'static str,
     tone: Tone,
     description: &'static str,
+    /// Its description for a user who waived its smart commit (ADR-101), when the description
+    /// says that writes wait for Commit.
+    description_without_smart_commit: Option<&'static str>,
     safeguards: Safeguards,
 }
 
@@ -158,6 +171,7 @@ const BUILT_IN: [BuiltIn; 3] = [
         name: "Development",
         tone: Tone::Green,
         description: "Development database",
+        description_without_smart_commit: None,
         safeguards: Safeguards {
             confirm_execution: false,
             confirm_data_changes: false,
@@ -165,6 +179,7 @@ const BUILT_IN: [BuiltIn; 3] = [
             close_idle_transaction_after: None,
             manual_commit: false,
             smart_commit: false,
+            confirm_agent_writes: false,
         },
     },
     BuiltIn {
@@ -172,6 +187,7 @@ const BUILT_IN: [BuiltIn; 3] = [
         name: "Test",
         tone: Tone::Amber,
         description: "Test (QA) database",
+        description_without_smart_commit: None,
         safeguards: Safeguards {
             confirm_execution: false,
             confirm_data_changes: false,
@@ -179,6 +195,7 @@ const BUILT_IN: [BuiltIn; 3] = [
             close_idle_transaction_after: None,
             manual_commit: false,
             smart_commit: false,
+            confirm_agent_writes: false,
         },
     },
     BuiltIn {
@@ -186,6 +203,7 @@ const BUILT_IN: [BuiltIn; 3] = [
         name: "Production",
         tone: Tone::Red,
         description: "Production database: every change is confirmed, and writes wait for Commit",
+        description_without_smart_commit: Some("Production database: every change is confirmed"),
         safeguards: Safeguards {
             confirm_execution: false,
             confirm_data_changes: true,
@@ -193,6 +211,8 @@ const BUILT_IN: [BuiltIn; 3] = [
             close_idle_transaction_after: None,
             manual_commit: false,
             smart_commit: true,
+            // Not by default (ADR-071, point 3): a team turns it on for its own Production.
+            confirm_agent_writes: false,
         },
     },
 ];
@@ -392,6 +412,7 @@ fn merge(layers: &[(Layer, &ConnectionTypesFile)]) -> Vec<ConnectionType> {
                 (None, Some(p)) => Waivers {
                     data_changes: p.waive_confirm_data_changes,
                     execution: p.waive_confirm_execution,
+                    smart_commit: p.waive_smart_commit,
                 },
                 _ => Waivers::default(),
             };
@@ -406,8 +427,17 @@ fn merge(layers: &[(Layer, &ConnectionTypesFile)]) -> Vec<ConnectionType> {
                     .or_else(|| team.and_then(|t| t.tone))
                     .or_else(|| built_in.map(|b| b.tone))
                     .unwrap_or_default(),
-                description: pick(|c| &c.description)
-                    .or_else(|| built_in.map(|b| b.description.to_string())),
+                // A built-in description that says writes wait for Commit does not say so to a
+                // user who waived smart commit (ADR-101).
+                description: pick(|c| &c.description).or_else(|| {
+                    built_in.map(|b| {
+                        match b.description_without_smart_commit {
+                            Some(without) if waivers.smart_commit => without,
+                            Some(_) | None => b.description,
+                        }
+                        .to_string()
+                    })
+                }),
                 built_in: built_in.is_some(),
                 team: team.is_some(),
                 personal: personal.cloned(),

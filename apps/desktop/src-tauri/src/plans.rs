@@ -7,8 +7,8 @@ use crate::{
     dto::{RiskyItem, RunEvents, ScriptEvent},
 };
 use spelaion_core::plan::{
-    self, ExplainOptions, ExplainPolicy, PlanPage, PlanStatKind, PlanStatsPage, PlanSummary,
-    PlanView, RawWindow,
+    self, AssistantText, ExplainOptions, ExplainPolicy, PlanPage, PlanStatKind, PlanStatsPage,
+    PlanSummary, PlanView, RawWindow,
 };
 use tauri::{State, ipc::Channel};
 
@@ -170,6 +170,18 @@ pub fn plan_raw_window(plan: u32, offset: u32, state: State<'_, AppState>) -> Cm
     state
         .plans
         .raw_window(plan, offset as usize)
+        .map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn plan_assistant_text(
+    plan: u32,
+    keep_literals: bool,
+    state: State<'_, AppState>,
+) -> CmdResult<AssistantText> {
+    state
+        .plans
+        .assistant_text(plan, keep_literals)
         .map_err(|e| e.to_string())
 }
 

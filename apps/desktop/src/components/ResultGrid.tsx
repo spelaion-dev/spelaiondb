@@ -7,6 +7,8 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
+import type { ReadOnlyReasonItem } from "../bindings";
 import { call, commands, type CopySpecialItem, type UpdateSourceItem, type BlockItem, type BulkActionItem, type CellEditItem, type CellRange, type ColumnFilterItem, type FilterOpItem, type KeyTargetItem, type NameStyleItem, type TableKeyItem, type TextFormat } from "../api";
 import { startJob, type Job } from "../jobs";
 import { readClipboardText } from "../clipboardText";
@@ -23,7 +25,7 @@ import { commandKeys, commandSpec, KEYS, matchesShortcut, type KeyId } from "../
 import { commandShortcut, keyText, shortcutText, withShortcut } from "../shortcuts";
 import { useExport } from "./ExportDialog";
 import { CellViewer, ViewerModes, chooseValueFile, saveValueToFile, type ViewerMode } from "./CellViewer";
-import { Icon, PATHS } from "./Icons";
+import { ICON_STROKE, Icon, PATHS } from "./Icons";
 import { ReferencesPanel } from "./ReferencesPanel";
 import { CalcPanel } from "./CalcPanel";
 import { GroupPanel } from "./GroupPanel";
@@ -32,6 +34,7 @@ import { CopySpecialDialog } from "./CopySpecialDialog";
 import { RevealPopover } from "./RevealPopover";
 import { FindBar } from "./GridFind";
 import { InsertRowDialog, PAGE_SIZES, PageControls } from "./TableDataBar";
+import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { placeMenu } from "../menuPlacement";
 import { Submenu } from "./Submenu";
 import { ended, partialText } from "../resultEnd";
@@ -152,7 +155,8 @@ const NUMERIC = new Set(["int", "float", "decimal"]);
 const BOOL_TRUE = new Set(["t", "true", "1"]);
 const BOOL_FALSE = new Set(["f", "false", "0"]);
 const CHECK = 12;
-/** The link drawn at the right of a foreign key cell: a click on it opens the referenced row. */
+/** The link drawn at the right of a foreign key cell (a click on it opens the referenced row),
+ *  and the key or link before a key column's name in the header (ADR-100). */
 const KEY_ICON = 12;
 const KEY_GAP = 4;
 /** The grid's own key for following a foreign key (Ctrl+click does it too). */
@@ -173,7 +177,7 @@ function drawPaths(ctx: CanvasRenderingContext2D, name: keyof typeof PATHS, x: n
   ctx.translate(x, y);
   ctx.scale(size / 24, size / 24);
   ctx.strokeStyle = color;
-  ctx.lineWidth = 2;
+  ctx.lineWidth = ICON_STROKE;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   for (const path of paths) ctx.stroke(path);
@@ -182,7 +186,22 @@ function drawPaths(ctx: CanvasRenderingContext2D, name: keyof typeof PATHS, x: n
 
 /** Lucide's arrow-up-right at `KEY_ICON` pixels, its top-left corner at (x, y). */
 function drawKeyIcon(ctx: CanvasRenderingContext2D, x: number, y: number, color: string) {
-  drawPaths(ctx, "arrowUpRight", x, y, KEY_ICON, color);
+  drawPaths(ctx, "link", x, y, KEY_ICON, color);
+}
+
+/** What a column's header marks before its name (ADR-100): part of the table's primary key, or
+ *  of one of its foreign keys. */
+type KeyMark = "primary" | "foreign" | null;
+
+function keyMarkIcon(mark: Exclude<KeyMark, null>): keyof typeof PATHS {
+  switch (mark) {
+    case "primary": return "key";
+    case "foreign": return "link";
+    default: {
+      const never: never = mark;
+      return never;
+    }
+  }
 }
 
 interface Cell {
@@ -330,7 +349,107 @@ function filterLabel(filter: ColumnFilterItem, columns: ResultMeta["columns"]): 
 }
 
 
-export type GridEditingState = "checking" | "readOnly" | "available";
+/** Whether the grid offers row edits (ADR-099, point 8). Only an editable result draws the
+ *  row edit bar; a read-only one says why in its place, with the core's reason. */
+export type GridEditingState =
+  /** The core has not answered yet: the bar is drawn, disabled. */
+  | { kind: "checking" }
+  /** The core says the rows can be edited. */
+  | { kind: "available" }
+  /** The core says they cannot, and why. */
+  | { kind: "readOnly"; reason: ReadOnlyReasonItem }
+  /** The core could not tell (its catalog read failed): nothing is offered. */
+  | { kind: "unchecked"; detail: string }
+  /** Results shown in a window of their own (ADR-083): their rows are edited in the tab. */
+  | { kind: "detached" }
+  /** The tab has no session to ask: nothing is offered and nothing is said. */
+  | { kind: "disconnected" };
+
+/** What the status line says in place of the row edit bar, or null where the bar is drawn
+ *  or nothing is said. */
+function readOnlyStatus(state: GridEditingState, t: TFunction<"editor">): string | null {
+  switch (state.kind) {
+    case "checking":
+    case "available":
+    case "disconnected":
+      return null;
+    case "readOnly":
+      return t("edit.readOnlyBecause", { reason: readOnlyReason(state.reason, t) });
+    case "unchecked":
+      return t("edit.readOnlyUnchecked", { detail: state.detail });
+    case "detached":
+      return t("edit.readOnlyDetached");
+    default: {
+      const never: never = state;
+      return never;
+    }
+  }
+}
+
+/** How a table data tab's rows can be edited, for the right of its status line (ADR-100): a
+ *  short label the line keeps on one row at 1280×800 (SDB-614), the core's answer in full for
+ *  its tooltip and accessible description, and whether it is a read-only one; or null when the
+ *  tab has no session to ask. */
+export function editabilityStatus(state: GridEditingState, t: TFunction<"editor">): { label: string; text: string; readOnly: boolean } | null {
+  switch (state.kind) {
+    case "checking":
+      return { label: t("edit.checkingLabel"), text: t("edit.checking"), readOnly: false };
+    case "available":
+      return { label: t("edit.editableLabel"), text: t("edit.editable"), readOnly: false };
+    case "disconnected":
+      return null;
+    case "readOnly":
+    case "unchecked":
+    case "detached": {
+      const text = readOnlyStatus(state, t);
+      return text === null ? null : { label: t("edit.readOnlyLabel"), text, readOnly: true };
+    }
+    default: {
+      const never: never = state;
+      return never;
+    }
+  }
+}
+
+/** The core's reason, in words. */
+function readOnlyReason(reason: ReadOnlyReasonItem, t: TFunction<"editor">): string {
+  switch (reason) {
+    case "connectionReadOnly": return t("edit.readOnlyReasons.connectionReadOnly");
+    case "sessionReadOnly": return t("edit.readOnlyReasons.sessionReadOnly");
+    case "standardReading": return t("edit.readOnlyReasons.standardReading");
+    case "queryOnEngine": return t("edit.readOnlyReasons.queryOnEngine");
+    case "notOneTable": return t("edit.readOnlyReasons.notOneTable");
+    case "tableNotCertain": return t("edit.readOnlyReasons.tableNotCertain");
+    case "notATable": return t("edit.readOnlyReasons.notATable");
+    case "noPrimaryKey": return t("edit.readOnlyReasons.noPrimaryKey");
+    case "keyNotInResult": return t("edit.readOnlyReasons.keyNotInResult");
+    case "notTableColumns": return t("edit.readOnlyReasons.notTableColumns");
+    case "otherSource": return t("edit.readOnlyReasons.otherSource");
+    case "tableChanged": return t("edit.readOnlyReasons.tableChanged");
+    default: {
+      const never: never = reason;
+      return never;
+    }
+  }
+}
+
+/** Whether the row edit bar is drawn for this state. */
+function drawsRowActions(state: GridEditingState): boolean {
+  switch (state.kind) {
+    case "checking":
+    case "available":
+      return true;
+    case "readOnly":
+    case "unchecked":
+    case "detached":
+    case "disconnected":
+      return false;
+    default: {
+      const never: never = state;
+      return never;
+    }
+  }
+}
 
 export function ResultGrid({
   result,
@@ -361,6 +480,8 @@ export function ResultGrid({
   onSelectedRows,
   onRunAgain,
   onTranspose,
+  editBarTarget,
+  primaryKey,
 }: {
   result: ResultMeta;
   session: string;
@@ -420,6 +541,13 @@ export function ResultGrid({
   onTranspose?(rows: number[]): void;
   /** Runs the query of a result the core no longer keeps (SDB-367). */
   onRunAgain?(): void;
+  /** A table data tab (ADR-100): its row edit bar is a row of the tab's panel above the grid,
+   *  drawn here (`null` until that row is mounted). Its read-only reason is in the tab's status
+   *  line, not here. */
+  editBarTarget?: HTMLElement | null;
+  /** The table's primary key (a table data tab's, from the core's description): its columns'
+   *  headers show a key. */
+  primaryKey?: string[];
 }) {
   // The sort the headers show: the table data tab's, else the core's sort of the loaded rows,
   // else the one a paged query's pages were read with.
@@ -523,6 +651,18 @@ export function ResultGrid({
     }
     return byColumn;
   }, [keys, result.columns]);
+  /** The header's key marks (ADR-100): a primary key column's key, else a foreign key's link. */
+  const keyMarks = useMemo(() => {
+    const marks = new Map<number, Exclude<KeyMark, null>>();
+    for (const column of keyColumns.keys()) marks.set(column, "foreign");
+    for (const name of primaryKey ?? []) {
+      const exact = result.columns.findIndex((c) => c.name === name);
+      const loose = result.columns.flatMap((c, i) => (c.name.toLowerCase() === name.toLowerCase() ? [i] : []));
+      const at = exact >= 0 ? exact : loose.length === 1 ? (loose[0] ?? -1) : -1;
+      if (at >= 0) marks.set(at, "primary");
+    }
+    return marks;
+  }, [keyColumns, primaryKey, result.columns]);
   const viewerModes: ViewerMode[] = keyTable && keys.length > 0 ? ["cell", "row", "references", "calc", "group"] : ["cell", "row", "calc", "group"];
   const shownMode: ViewerMode = viewerModes.includes(viewerMode) ? viewerMode : "cell";
   const referencesShown = viewer && shownMode === "references";
@@ -802,6 +942,7 @@ export function ResultGrid({
   const activeColumn = selection?.focus.col;
   const activeEdits = editing?.cells;
   const activeDeleted = editing?.deleted;
+  const primaryColumn = activeColumn !== undefined && keyMarks.get(activeColumn) === "primary";
   const announced = useRef({ serial: 0, said: "" });
   useEffect(() => {
     const target = accessibleCell.current;
@@ -834,7 +975,9 @@ export function ResultGrid({
     };
     const describe = (value: string | null) => {
       const text = value === null ? "NULL" : value.length > 500 ? t("results.accessibleTruncated", { value: value.slice(0, 500) }) : value;
+      // The header's key marks, in words (SDB-612): the primary key's, then a foreign key's.
       expose(t("results.accessibleCell", { row, column: column.name, type: column.nativeType, value: text }) +
+        (primaryColumn ? ` ${t("results.accessiblePrimaryKey")}` : "") +
         (value !== null && keyColumns.has(activeColumn) ? ` ${t("references.accessibleKey", { shortcut: shortcutText(FOLLOW_SHORTCUT) })}` : ""));
     };
     const key = `${activeRow}:${activeColumn}`;
@@ -843,17 +986,17 @@ export function ResultGrid({
       expose(t("results.accessibleCellError", { row, column: column.name }));
     });
     return () => { current = false; };
-  }, [activeRow, activeColumn, activeEdits, activeDeleted, result.id, result.rows, result.columns, visibleCols, view, t, numbers, keyColumns, rowOffset, accessibleCellId]);
+  }, [activeRow, activeColumn, activeEdits, activeDeleted, result.id, result.rows, result.columns, visibleCols, view, t, numbers, keyColumns, primaryColumn, rowOffset, accessibleCellId]);
 
   // What `draw` needs, always up to date (draw is called outside the React cycle).
-  const live = useRef({ result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, sorting, editing, gridLook, frozenCol, findCache, findCurrent, keyColumns, rowOffset });
-  live.current = { result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, sorting, editing, gridLook, frozenCol, findCache, findCurrent, keyColumns, rowOffset };
+  const live = useRef({ result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, sorting, editing, gridLook, frozenCol, findCache, findCurrent, keyColumns, keyMarks, rowOffset });
+  live.current = { result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, sorting, editing, gridLook, frozenCol, findCache, findCurrent, keyColumns, keyMarks, rowOffset };
 
   function draw() {
     const canvas = canvasRef.current;
     const scroller = scrollerRef.current;
     if (!canvas || !scroller) return;
-    const { result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, editing, gridLook, frozenCol, findCache, findCurrent, keyColumns, rowOffset } = live.current;
+    const { result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, editing, gridLook, frozenCol, findCache, findCurrent, keyColumns, keyMarks, rowOffset } = live.current;
     const deletedRows = new Set(editing?.deleted ?? []);
     const range = selection ? bounds(selection) : null;
     const sparseRows = selection?.rows ? new Set(selection.rows) : null;
@@ -893,10 +1036,6 @@ export function ResultGrid({
       if (findCache?.has(row, col)) {
         ctx.fillStyle = findCurrent && findCurrent.row === row && findCurrent.col === col ? c.foundCurrent : c.found;
         ctx.fillRect(x, y, w, ROW_H);
-      }
-      if (selection && selection.focus.row === row && selection.focus.col === col) {
-        ctx.strokeStyle = c.accent;
-        ctx.strokeRect(x + 0.5, y + 0.5, w - 1, ROW_H - 1);
       }
       const editKey = `${row}:${col}`;
       const edited = editing !== undefined && editKey in editing.cells;
@@ -1022,6 +1161,25 @@ export function ResultGrid({
       // A double line marks where the frozen column ends.
       ctx.fillRect(Math.round(fixedRight) - 2, HEADER_H, 2, size.h);
     }
+    // The active cell, outlined with the accent over the grid's lines (ADR-099); a scrolled
+    // column's outline stays out of the frozen one.
+    if (selection && selection.focus.row >= first && selection.focus.row < last) {
+      const { row, col } = selection.focus;
+      const frozen = col === frozenCol;
+      const w = frozen ? frozenW : (widths[col] ?? 0);
+      if (w > 0) {
+        const x = frozen ? rowNumW : rowNumW + (offsets[col] ?? 0) - left;
+        const y = HEADER_H + row * ROW_H - top;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(frozen ? rowNumW : fixedRight, HEADER_H, size.w, size.h);
+        ctx.clip();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = c.accent;
+        ctx.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(w) - 1, ROW_H - 1);
+        ctx.restore();
+      }
+    }
 
     // Row number column (fixed on the left).
     ctx.fillStyle = c.header;
@@ -1070,7 +1228,14 @@ export function ResultGrid({
         comment ?? "",
       ].filter((part) => part !== "").join(" · ");
       const nameY = typeLine ? 13 : HEADER_H / 2;
-      ctx.fillText(fit(ctx, meta.name, w - PAD * 2 - markW), x + PAD, nameY);
+      // A key column's key or link before its name (ADR-100), in the muted color.
+      const keyMark = keyMarks.get(col) ?? null;
+      const keyW = keyMark ? KEY_ICON + KEY_GAP : 0;
+      if (keyMark) {
+        drawPaths(ctx, keyMarkIcon(keyMark), x + PAD, nameY - KEY_ICON / 2, KEY_ICON, c.muted);
+        ctx.fillStyle = c.text;
+      }
+      ctx.fillText(fit(ctx, meta.name, w - PAD * 2 - markW - keyW), x + PAD + keyW, nameY);
       if (sorted) {
         const right = x + w - PAD;
         if (position) {
@@ -1309,8 +1474,11 @@ export function ResultGrid({
     if (path) await editing.onLoadFile(row, col, path);
   }
 
+  /** Opens the side panel on its Cell view, never on the view used last: the strip's button and
+   *  Enter (View value) both show the cell. A view is chosen with the panel's tabs, or by an
+   *  action that names it (Show references, Selection numbers, Group by this column). */
   function openCellViewer() {
-    if (viewerMode === "references" || viewerMode === "calc" || viewerMode === "group") setViewerMode("cell");
+    setViewerMode("cell");
     setViewer(true);
   }
 
@@ -1626,7 +1794,7 @@ export function ResultGrid({
     const theme = currentGridTheme();
     if (!ctx || !meta) return widths[col] ?? MIN_RESIZE;
     ctx.font = theme.headerFont;
-    let widest = ctx.measureText(meta.name).width + 14;
+    let widest = ctx.measureText(meta.name).width + 14 + (keyMarks.has(col) ? KEY_ICON + KEY_GAP : 0);
     ctx.font = theme.typeFont;
     widest = Math.max(widest, ctx.measureText(meta.nativeType).width);
     ctx.font = dataFont(theme);
@@ -2158,10 +2326,51 @@ export function ResultGrid({
   const pageBusy = pagingLocked || !!paging?.loading || !!cellEditor || sorting;
   const pageCanLoad = !!paging?.hasMore && (paging.total === undefined || result.rows < paging.total);
   const pageStart = paging ? queryPage * paging.pageSize : 0;
-  const showRowActions = editingState !== undefined || editing !== undefined;
+  const showRowActions = editingState ? drawsRowActions(editingState) : editing !== undefined;
+  const readOnlyText = editingState ? readOnlyStatus(editingState, t) : null;
   const editActionsDisabled = !editing || editing.busy || sorting;
   const hasPendingEdits = !!editing && (editing.inserts.length > 0 || editing.deleted.length > 0 || Object.keys(editing.cells).length > 0);
   const updatedRows = editing?.updatedRows ?? 0;
+  /** A table data tab's row edit bar is a row of its panel (ADR-100), drawn into `editBarTarget`. */
+  const objectEditBar = editBarTarget !== undefined;
+  /** Rows with a pending change: new, deleted or updated. */
+  const pendingChanges = (editing?.inserts.length ?? 0) + (editing?.deleted.length ?? 0) + updatedRows;
+  const editCounts = t("edit.counts", { inserted: editing?.inserts.length ?? 0, deleted: editing?.deleted.length ?? 0, updated: updatedRows });
+  const pendingRows = editing && editing.inserts.length > 0 && <div className="pending-rows" aria-label={t("edit.newRows")}>
+    {editing.inserts.map((values, index) => <div className="pending-row" key={index}>
+      <Icon name="plus" className="pending-row-mark" />
+      <button className="ghost small pending-row-values" title={t("edit.editNewRow")} disabled={editing.busy || sorting} onClick={() => setInserting({ values, index })}>{values.length ? values.map(({ column, value }) => `${result.columns[column]?.name ?? column}: ${value === null ? "NULL" : value}`).join(" · ") : t("edit.defaultRow")}</button>
+      <button className="ghost small" aria-label={t("edit.removeNewRow", { number: index + 1 })} title={t("edit.removeNewRow", { number: index + 1 })} disabled={editing.busy || sorting} onClick={() => editing.onRemoveInsert(index)}><Icon name="x" /></button>
+    </div>)}
+  </div>;
+  const rowActions = (
+    <div className="result-row-actions" role="group" aria-label={t("edit.toolbar")}>
+      <button type="button" className="ghost" title={t("edit.shortcutAdd", { shortcut: keyText("addRow") })} aria-label={t("edit.addRow")} disabled={editActionsDisabled || !ended(result)} onClick={() => setInserting({ values: [] })}><Icon name="addRow" /><span>{t("edit.addRow")}</span></button>
+      <button type="button" className="ghost" title={t("edit.shortcutDuplicate", { shortcut: keyText("duplicateRow") })} aria-label={t("edit.duplicateRow")} disabled={editActionsDisabled || !selection || editing?.deleted.includes(selection.focus.row)} onClick={() => void duplicateRow()}><Icon name="duplicateRow" /><span>{t("edit.duplicateAction")}</span></button>
+      <button type="button" className="ghost" title={t("edit.shortcutDelete", { shortcut: keyText("deleteSelectedRows") })} aria-label={t("edit.deleteSelected")} disabled={editActionsDisabled || !selection} onClick={() => editing?.onDelete(selectedRows())}><Icon name="delete" /><span>{t("edit.deleteAction")}</span></button>
+      <button type="button" className="ghost" title={`${t("edit.revertSelected")} (${REVERT_SHORTCUT})`} aria-label={t("edit.revertSelected")} disabled={editActionsDisabled || !selection} onClick={() => editing?.onRevert(selectedRows())}><Icon name="revert" /><span>{t("edit.revertAction")}</span></button>
+    </div>
+  );
+  const undoButton = <button type="button" className="ghost" title={withShortcut(t("edit.undo"), commandShortcut("edits.undo"))} aria-label={t("edit.undo")} disabled={editActionsDisabled || !editing?.canUndo} onClick={() => { scrollerRef.current?.focus(); editing?.onUndo(); }}><Icon name="undo" /></button>;
+  const redoButton = <button type="button" className="ghost" title={withShortcut(t("edit.redo"), commandShortcut("edits.redo"))} aria-label={t("edit.redo")} disabled={editActionsDisabled || !editing?.canRedo} onClick={() => { scrollerRef.current?.focus(); editing?.onRedo(); }}><Icon name="redo" /></button>;
+  const saveButton = (look: "primary" | "") => <button type="button" className={look} title={t("edit.shortcutSave", { shortcut: keyText("saveEdits") })} aria-label={t("edit.saveChanges")} disabled={editActionsDisabled || !hasPendingEdits} onClick={() => { scrollerRef.current?.focus(); editing?.onApply(); }}><Icon name="save" /><span>{t("edit.saveChanges")}</span></button>;
+  const discardButton = <button type="button" className="ghost" title={t("edit.shortcutDiscard", { shortcut: keyText("discardEdits") })} aria-label={t("edit.discard")} disabled={editActionsDisabled || !hasPendingEdits} onClick={editing?.onDiscard}><Icon name="discard" /><span>{t("edit.discard")}</span></button>;
+  // A query result's bar keeps its order (ADR-099): undo, redo, save and discard together.
+  const commitActions = (
+    <div className="result-commit-actions" role="group" aria-label={t("edit.pendingActions")}>
+      {undoButton}
+      {redoButton}
+      {saveButton(hasPendingEdits ? "primary" : "")}
+      {discardButton}
+    </div>
+  );
+  const editCount = (
+    <span className={`small result-edit-count${hasPendingEdits ? " has-pending" : " muted"}`} role="status">
+      {hasPendingEdits && editing
+        ? editCounts
+        : t(editingState?.kind === "checking" ? "edit.checking" : "edit.noPending")}
+    </span>
+  );
 
   function onGridScroll() {
     const scroller = scrollerRef.current;
@@ -2447,7 +2656,17 @@ export function ResultGrid({
           if (!selection || (selection.rows ? !selection.rows.includes(cell.row) : (!cell.gutter && !inside(bounds(selection), cell.row, cell.col)))) selectAt(e, false);
           setMenu({ x: e.clientX, y: e.clientY, cell: cell.gutter ? null : cell });
         }}
+        onMouseLeave={(e) => e.currentTarget.removeAttribute("title")}
         onMouseMove={(e) => {
+          // A time value says what it is in UTC (SDB-632), from the core's text: not a cell with
+          // a pending edit, whose text is not the database's.
+          const hover = cellAt(e.clientX, e.clientY);
+          const tip = hover && !hover.gutter && !(editing && `${hover.row}:${hover.col}` in editing.cells) ? cache.tip(hover.row, hover.col) : null;
+          const tipText = tip ? t(`results.timeTip.${tip.how}`, { date: tip.date }) : "";
+          if ((e.currentTarget.getAttribute("title") ?? "") !== tipText) {
+            if (tipText) e.currentTarget.setAttribute("title", tipText);
+            else e.currentTarget.removeAttribute("title");
+          }
           e.currentTarget.style.cursor =
             resizing.current || edgeAt(e.clientX, e.clientY) !== null
               ? "col-resize"
@@ -2988,40 +3207,19 @@ export function ResultGrid({
           {t("results.hiddenColumns", { count: hidden.size, formattedCount: numbers.format(hidden.size) })}
         </button>
       )}
+      {/* A read-only query result has no edit bar: why it cannot be edited is said here, so no
+          empty footer sits between the grid and a row of its own (SDB-601). */}
+      {!objectEditBar && readOnlyText !== null && <span className="result-read-only" role="status" title={readOnlyText}>{readOnlyText}</span>}
       <span className="grid-selection">{selectionText}</span>
     </div>
-    {(showRowActions || paging) && (
+    {(objectEditBar ? !!paging : (showRowActions || !!paging)) && (
       <div className="result-editing">
-        {editing && editing.inserts.length > 0 && <div className="pending-rows" aria-label={t("edit.newRows")}>
-          {editing.inserts.map((values, index) => <div className="pending-row" key={index}>
-            <Icon name="plus" className="pending-row-mark" />
-            <button className="ghost small pending-row-values" title={t("edit.editNewRow")} disabled={editing.busy || sorting} onClick={() => setInserting({ values, index })}>{values.length ? values.map(({ column, value }) => `${result.columns[column]?.name ?? column}: ${value === null ? "NULL" : value}`).join(" · ") : t("edit.defaultRow")}</button>
-            <button className="ghost small" aria-label={t("edit.removeNewRow", { number: index + 1 })} title={t("edit.removeNewRow", { number: index + 1 })} disabled={editing.busy || sorting} onClick={() => editing.onRemoveInsert(index)}><Icon name="x" /></button>
-          </div>)}
-        </div>}
-        <div className="result-edit-toolbar" role="toolbar" aria-label={t(showRowActions ? "edit.toolbar" : "queryPaging.label")}>
-          {showRowActions && <>
-            <div className="result-row-actions" role="group" aria-label={t("edit.toolbar")}>
-              <button type="button" className="ghost" title={t("edit.shortcutAdd", { shortcut: keyText("addRow") })} aria-label={t("edit.addRow")} disabled={editActionsDisabled || !ended(result)} onClick={() => setInserting({ values: [] })}><Icon name="addRow" /><span>{t("edit.addRow")}</span></button>
-              <button type="button" className="ghost" title={t("edit.shortcutDuplicate", { shortcut: keyText("duplicateRow") })} aria-label={t("edit.duplicateRow")} disabled={editActionsDisabled || !selection || editing?.deleted.includes(selection.focus.row)} onClick={() => void duplicateRow()}><Icon name="duplicateRow" /><span>{t("edit.duplicateAction")}</span></button>
-              <button type="button" className="ghost" title={t("edit.shortcutDelete", { shortcut: keyText("deleteSelectedRows") })} aria-label={t("edit.deleteSelected")} disabled={editActionsDisabled || !selection} onClick={() => editing?.onDelete(selectedRows())}><Icon name="delete" /><span>{t("edit.deleteAction")}</span></button>
-              <button type="button" className="ghost" title={`${t("edit.revertSelected")} (${REVERT_SHORTCUT})`} aria-label={t("edit.revertSelected")} disabled={editActionsDisabled || !selection} onClick={() => editing?.onRevert(selectedRows())}><Icon name="revert" /><span>{t("edit.revertAction")}</span></button>
-            </div>
-            <div className="result-commit-actions" role="group" aria-label={t("edit.pendingActions")}>
-              <button type="button" className="ghost" title={withShortcut(t("edit.undo"), commandShortcut("edits.undo"))} aria-label={t("edit.undo")} disabled={editActionsDisabled || !editing?.canUndo} onClick={() => { scrollerRef.current?.focus(); editing?.onUndo(); }}><Icon name="undo" /></button>
-              <button type="button" className="ghost" title={withShortcut(t("edit.redo"), commandShortcut("edits.redo"))} aria-label={t("edit.redo")} disabled={editActionsDisabled || !editing?.canRedo} onClick={() => { scrollerRef.current?.focus(); editing?.onRedo(); }}><Icon name="redo" /></button>
-              <button type="button" className={hasPendingEdits ? "primary" : ""} title={t("edit.shortcutSave", { shortcut: keyText("saveEdits") })} aria-label={t("edit.saveChanges")} disabled={editActionsDisabled || !hasPendingEdits} onClick={() => { scrollerRef.current?.focus(); editing?.onApply(); }}><Icon name="save" /><span>{t("edit.saveChanges")}</span></button>
-              <button type="button" className="ghost" title={t("edit.shortcutDiscard", { shortcut: keyText("discardEdits") })} aria-label={t("edit.discard")} disabled={editActionsDisabled || !hasPendingEdits} onClick={editing?.onDiscard}><Icon name="discard" /><span>{t("edit.discard")}</span></button>
-            </div>
-            <span
-              className={`small result-edit-count${hasPendingEdits ? " has-pending" : " muted"}`}
-              role="status"
-              title={editingState === "readOnly" ? t("edit.queryReadOnlyHint") : undefined}
-            >
-              {hasPendingEdits && editing
-                ? t("edit.counts", { inserted: editing.inserts.length, deleted: editing.deleted.length, updated: updatedRows })
-                : t(editingState === "checking" ? "edit.checking" : editingState === "readOnly" ? "edit.readOnly" : "edit.noPending")}
-            </span>
+        {!objectEditBar && pendingRows}
+        <div className="result-edit-toolbar" role="toolbar" aria-label={t(!objectEditBar && showRowActions ? "edit.toolbar" : "queryPaging.label")}>
+          {!objectEditBar && showRowActions && <>
+            {rowActions}
+            {commitActions}
+            {editCount}
           </>}
           {paging && <>
             <div className="spacer" />
@@ -3063,9 +3261,30 @@ export function ResultGrid({
             </div>
           </>}
         </div>
-        {editing && inserting && <InsertRowDialog columns={result.columns} initial={inserting.values} onAdd={(values) => { if (inserting.index === undefined) editing.onInsert(values); else editing.onUpdateInsert(inserting.index, values); setInserting(null); }} onCancel={() => setInserting(null)} />}
       </div>
     )}
+    {objectEditBar && showRowActions && editBarTarget && createPortal(
+      <div className="result-editing">
+        {pendingRows}
+        <div className="result-edit-toolbar" role="toolbar" aria-label={t("edit.toolbar")}>
+          {rowActions}
+          <div className="result-history-actions">
+            {undoButton}
+            {redoButton}
+          </div>
+          <div className="spacer" />
+          <div className="result-commit-actions" role="group" aria-label={t("edit.pendingActions")}>
+            {hasPendingEdits && editing
+              ? <span className="pending-badge" role="status" title={editCounts}>{t("edit.pending", { count: pendingChanges, formattedCount: numbers.format(pendingChanges) })}</span>
+              : <span className="small muted result-edit-count" role="status">{t("edit.noPending")}</span>}
+            {discardButton}
+            {saveButton("primary")}
+          </div>
+        </div>
+      </div>,
+      editBarTarget,
+    )}
+    {editing && inserting && <InsertRowDialog columns={result.columns} initial={inserting.values} onAdd={(values) => { if (inserting.index === undefined) editing.onInsert(values); else editing.onUpdateInsert(inserting.index, values); setInserting(null); }} onCancel={() => setInserting(null)} />}
     </div>
     {viewer && <>
     <div
@@ -3191,8 +3410,11 @@ export function ResultGrid({
     ) : (
       <aside className="cell-viewer" aria-label={t("viewer.title")}>
         <header>
-          <div className="cell-viewer-title"><strong>{t("viewer.title")}</strong></div>
-          <button className="ghost" aria-label={t("viewer.close", { shortcut: keyText("close") })} title={t("viewer.close", { shortcut: keyText("close") })} onClick={() => setViewer(false)}><Icon name="x" /></button>
+          <div className="cell-viewer-heading">
+            <div className="cell-viewer-title"><strong>{t("viewer.title")}</strong></div>
+            <button className="ghost cell-viewer-close" aria-label={t("viewer.close", { shortcut: keyText("close") })} title={t("viewer.close", { shortcut: keyText("close") })} onClick={() => setViewer(false)}><Icon name="x" /></button>
+          </div>
+          <div className="cell-viewer-controls"><ViewerModes modes={viewerModes} mode={shownMode} onMode={(mode) => { setViewerMode(mode); scrollerRef.current?.focus(); }} /></div>
         </header>
         <p className="muted small">{t("viewer.selectCell")}</p>
       </aside>
@@ -3202,64 +3424,17 @@ export function ResultGrid({
     <div className="result-side-actions" role="toolbar" aria-label={t("viewer.toolbar")}>
       <button
         type="button"
-        className={`result-side-action ${viewer && !referencesShown && !calcShown && !groupShown ? "active" : ""}`}
+        className={`result-side-action ${viewer ? "active" : ""}`}
         aria-label={t("viewer.toggle")}
-        aria-pressed={viewer && !referencesShown && !calcShown && !groupShown}
+        aria-pressed={viewer}
         aria-controls={viewer ? viewerId : undefined}
-        title={t(viewer && !referencesShown && !calcShown && !groupShown ? "viewer.hide" : "viewer.show")}
+        title={viewer ? t("viewer.hide", { shortcut: keyText("close") }) : t("viewer.show", { shortcut: keyText("cellViewer") })}
         onClick={() => {
-          if (referencesShown || calcShown || groupShown) setViewerMode("cell");
-          else setViewer(!viewer);
+          if (viewer) setViewer(false);
+          else openCellViewer();
         }}
       >
         <Icon name="sidePanel" />
-      </button>
-      {keyTable && keys.length > 0 && (
-        <button
-          type="button"
-          className={`result-side-action ${referencesShown ? "active" : ""}`}
-          aria-label={t("references.toggle")}
-          aria-pressed={referencesShown}
-          aria-controls={referencesShown ? viewerId : undefined}
-          title={t(referencesShown ? "references.hide" : "references.showPanel")}
-          onClick={() => {
-            if (referencesShown) setViewer(false);
-            else {
-              setViewerMode("references");
-              setViewer(true);
-            }
-          }}
-        >
-          <Icon name="link" />
-        </button>
-      )}
-      <button
-        type="button"
-        className={`result-side-action ${calcShown ? "active" : ""}`}
-        aria-label={t("calc.toggle")}
-        aria-pressed={calcShown}
-        aria-controls={calcShown ? viewerId : undefined}
-        title={t(calcShown ? "calc.hide" : "calc.show")}
-        onClick={() => {
-          if (calcShown) setViewer(false);
-          else openCalc();
-        }}
-      >
-        <Icon name="sigma" />
-      </button>
-      <button
-        type="button"
-        className={`result-side-action ${groupShown ? "active" : ""}`}
-        aria-label={t("group.toggle")}
-        aria-pressed={groupShown}
-        aria-controls={groupShown ? viewerId : undefined}
-        title={t(groupShown ? "group.hide" : "group.show")}
-        onClick={() => {
-          if (groupShown) setViewer(false);
-          else openGroup();
-        }}
-      >
-        <Icon name="group" />
       </button>
     </div>
     {headerGhost && (
@@ -3612,96 +3787,100 @@ function CustomFilterDialog(props: {
       });
   }
   return (
-    <div className="modal-backdrop">
-      <div className="modal custom-filter" role="dialog" aria-modal="true" aria-label={t("results.customFilterTitle")} onKeyDown={(e) => {
+    <DialogFrame
+      title={t("results.customFilterTitle")}
+      className="custom-filter dialog-short"
+      onClose={props.onCancel}
+      onKeyDown={(e) => {
         if (e.key === "Escape") { e.stopPropagation(); props.onCancel(); }
-      }}>
-        <h2>{t("results.customFilterTitle")}</h2>
-        <div
-          className="custom-filter-row"
-          onKeyDown={(e) => {
-            if (e.key === "Enter") apply();
-          }}
-        >
-          <select
-            aria-label={t("results.filterColumn")}
-            value={filter.column}
-            onChange={(e) => { stop(); setTop(null); setFilter({ ...filter, column: Number(e.target.value) }); }}
-          >
-            {props.columns.map((c, i) => (
-              <option key={i} value={i}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label={t("results.filterOperator")}
-            value={filter.op}
-            onChange={(e) => setFilter({ ...filter, op: e.target.value as FilterOpItem })}
-          >
-            {OPS.map((o) => (
-              <option key={o.op} value={o.op}>
-                {o.sql}
-              </option>
-            ))}
-          </select>
-          <input
-            autoFocus
-            aria-label={t("results.filterValue")}
-            value={needsValue ? filter.value : ""}
-            disabled={!needsValue}
-            onChange={(e) => setFilter({ ...filter, value: e.target.value })}
-            spellCheck={false}
-          />
-        </div>
-        <p className="muted small">{t("results.customFilterHint")}</p>
-        {props.topValues && (
-          <div className="filter-top-values">
-            {masked || shownTop?.kind === "masked" ? (
-              <p className="muted small">{t("results.topValuesMasked")}</p>
-            ) : shownTop === null ? (
-              <button type="button" className="small" onClick={loadTop}>{t("results.topValuesShow")}</button>
-            ) : shownTop.kind === "loading" ? (
-              <p className="muted small" role="status">
-                {t("results.topValuesLoading")}{" "}
-                <button type="button" className="ghost small" onClick={() => { stop(); setTop(null); }}>{t("results.cancel")}</button>
-              </p>
-            ) : shownTop.kind === "failed" ? (
-              <p className="small" role="alert">{t("results.topValuesFailed", { reason: shownTop.message })}</p>
-            ) : (
-              <>
-                <p className="muted small">
-                  {shownTop.values.length === 0 ? t("results.topValuesNone") : t("results.topValuesPick")}
-                  {shownTop.sampled ? ` ${t("results.topValuesSampled", { rows: numbers.format(shownTop.sampleRows ?? 0) })}` : ""}
-                </p>
-                <ul className="filter-top-list" aria-label={t("results.topValues")}>
-                  {shownTop.values.map((item, index) => (
-                    <li key={index}>
-                      <button
-                        type="button"
-                        className="ghost"
-                        onClick={() =>
-                          setFilter(item.value === null
-                            ? { ...filter, op: "isNull", value: "" }
-                            : { ...filter, op: takesValue(filter.op) ? filter.op : "eq", value: item.value })}
-                      >
-                        <code>{item.value === null ? "NULL" : item.value}</code>
-                        <span className="muted small">{numbers.format(item.count ?? 0)}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </div>
-        )}
-        <div className="modal-actions">
+      }}
+      footer={
+        <DialogFooter>
           <button onClick={props.onCancel}>{t("results.cancel")}</button>
           <button className="primary" onClick={apply}>
             {t("results.applyFilter")}
           </button>
-        </div>
+        </DialogFooter>
+      }
+    >
+      <div
+        className="custom-filter-row"
+        onKeyDown={(e) => {
+          if (e.key === "Enter") apply();
+        }}
+      >
+        <select
+          aria-label={t("results.filterColumn")}
+          value={filter.column}
+          onChange={(e) => { stop(); setTop(null); setFilter({ ...filter, column: Number(e.target.value) }); }}
+        >
+          {props.columns.map((c, i) => (
+            <option key={i} value={i}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label={t("results.filterOperator")}
+          value={filter.op}
+          onChange={(e) => setFilter({ ...filter, op: e.target.value as FilterOpItem })}
+        >
+          {OPS.map((o) => (
+            <option key={o.op} value={o.op}>
+              {o.sql}
+            </option>
+          ))}
+        </select>
+        <input
+          autoFocus
+          aria-label={t("results.filterValue")}
+          value={needsValue ? filter.value : ""}
+          disabled={!needsValue}
+          onChange={(e) => setFilter({ ...filter, value: e.target.value })}
+          spellCheck={false}
+        />
       </div>
-    </div>
+      <p className="muted small">{t("results.customFilterHint")}</p>
+      {props.topValues && (
+        <div className="filter-top-values">
+          {masked || shownTop?.kind === "masked" ? (
+            <p className="muted small">{t("results.topValuesMasked")}</p>
+          ) : shownTop === null ? (
+            <button type="button" className="small" onClick={loadTop}>{t("results.topValuesShow")}</button>
+          ) : shownTop.kind === "loading" ? (
+            <p className="muted small" role="status">
+              {t("results.topValuesLoading")}{" "}
+              <button type="button" className="ghost small" onClick={() => { stop(); setTop(null); }}>{t("results.cancel")}</button>
+            </p>
+          ) : shownTop.kind === "failed" ? (
+            <p className="small" role="alert">{t("results.topValuesFailed", { reason: shownTop.message })}</p>
+          ) : (
+            <>
+              <p className="muted small">
+                {shownTop.values.length === 0 ? t("results.topValuesNone") : t("results.topValuesPick")}
+                {shownTop.sampled ? ` ${t("results.topValuesSampled", { rows: numbers.format(shownTop.sampleRows ?? 0) })}` : ""}
+              </p>
+              <ul className="filter-top-list" aria-label={t("results.topValues")}>
+                {shownTop.values.map((item, index) => (
+                  <li key={index}>
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() =>
+                        setFilter(item.value === null
+                          ? { ...filter, op: "isNull", value: "" }
+                          : { ...filter, op: takesValue(filter.op) ? filter.op : "eq", value: item.value })}
+                    >
+                      <code>{item.value === null ? "NULL" : item.value}</code>
+                      <span className="muted small">{numbers.format(item.count ?? 0)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
+    </DialogFrame>
   );
 }

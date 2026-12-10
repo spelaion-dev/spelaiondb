@@ -10,8 +10,9 @@ export function showsSummary(summary: ScriptSummaryItem): boolean {
   return summary.statements > 1 || summary.notRun > 0;
 }
 
-/** "5 statements: 4 OK, 1 failed, 0 not run (12 ms execute, 3 ms fetch)", then why it stopped. */
-export function summaryMessages(summary: ScriptSummaryItem): Message[] {
+/** "5 statements: 4 OK, 1 failed, 0 not run (12 ms execute, 3 ms fetch)", then why it stopped.
+ *  `offersRest`: the stop at a failed statement offers to run the rest (SDB-570). */
+export function summaryMessages(summary: ScriptSummaryItem, offersRest = false): Message[] {
   const failed = summary.failed > 0 || summary.stop != null;
   const out: Message[] = [{ kind: failed ? "error" : "info", text: "", translation: summaryTranslation(summary) }];
   if (summary.stop) {
@@ -19,7 +20,45 @@ export function summaryMessages(summary: ScriptSummaryItem): Message[] {
       kind: "error",
       text: "",
       translation: { key: `messages.stop.${summary.stop.kind}`, values: { index: summary.stop.index + 1 } },
+      ...(offersRest && summary.stop.kind === "failed" ? { offers: "runRest" as const } : {}),
     });
+  }
+  return out;
+}
+
+/** The statements that may run after a run that stopped at a failed one (SDB-570): those after
+ *  it, when there are any. Only a plain failure offers them: a statement that aborted or rolled
+ *  back its transaction would leave the rest to run without what came before. */
+export function restAfter(summary: ScriptSummaryItem): number[] | null {
+  const stop = summary.stop;
+  if (stop?.kind !== "failed" || stop.index + 1 >= summary.statements) return null;
+  return Array.from({ length: summary.statements - stop.index - 1 }, (_, i) => stop.index + 1 + i);
+}
+
+/** A failed statement as the run's list shows it (SDB-570). */
+export interface ListedFailure {
+  index: number;
+  /** The line it starts on as the user reads it; none for a statement of an included file,
+   *  whose `reason` names its file and line. */
+  line: number | null;
+  reason: string;
+  /** Where the editor marks it (a JS index); none when the text that ran is not the editor's. */
+  goTo: number | null;
+}
+
+/** The list of failed statements after the summary (SDB-570): a heading, each statement with
+ *  its line and error, and how many more there were than the core lists. */
+export function failureMessages(listed: ListedFailure[], failed: number): Message[] {
+  if (listed.length === 0) return [];
+  const out: Message[] = [{ kind: "error", text: "", translation: { key: "messages.failedList" } }];
+  for (const failure of listed) {
+    const translation: Translation = failure.line == null
+      ? { key: "messages.statementFailed", values: { index: failure.index + 1, reason: failure.reason } }
+      : { key: "messages.failedAt", values: { index: failure.index + 1, line: failure.line, reason: failure.reason } };
+    out.push({ kind: "error", text: failure.reason, translation, ...(failure.goTo != null ? { goTo: failure.goTo } : {}) });
+  }
+  if (failed > listed.length) {
+    out.push({ kind: "error", text: "", translation: { key: "messages.moreFailed", values: { count: failed - listed.length } } });
   }
   return out;
 }
@@ -45,4 +84,12 @@ export function summaryShort(summary: ScriptSummaryItem | undefined): Translatio
     key: "results.summary",
     values: { ok: summary.succeeded, failed: summary.failed, notRun: summary.notRun },
   };
+}
+
+/** Whether the messages say more than the status line: anything but a statement's own line of
+ *  its rows and time ("Statement 1: 3 rows in 12 ms"), which every statement that ends adds. A
+ *  run of one statement and one result has only that line, so a picker would offer nothing new;
+ *  a script adds its summary, and notices, echoes and errors are their own lines. */
+export function messagesSayMore(messages: Message[]): boolean {
+  return messages.some((message) => message.translation?.key !== "messages.statementOk" && message.translation?.key !== "messages.statementRows");
 }

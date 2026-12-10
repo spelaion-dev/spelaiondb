@@ -423,8 +423,9 @@ async fn sql_files_run_with_progress_and_are_refused_unconfirmed_or_read_only() 
         &log.sink(),
     )
     .await;
+    // It says which statement stopped it, and on which line of the file (SDB-570).
     assert!(
-        matches!(stopped, Err(BackupError::Failed(_))),
+        matches!(&stopped, Err(BackupError::Failed(m)) if m.starts_with("the run stopped at statement 12 (line 13), which failed: ")),
         "{stopped:?}"
     );
     assert_eq!(log.last_statements(), Some((11, 22)));
@@ -449,6 +450,17 @@ async fn sql_files_run_with_progress_and_are_refused_unconfirmed_or_read_only() 
     .await
     .unwrap();
     assert_eq!((summary.done, summary.failed), (21, 1));
+    // The failed statement is listed with where it is in the file (SDB-570).
+    let [failure] = summary.failures.as_slice() else {
+        panic!("one failure listed: {:?}", summary.failures);
+    };
+    assert_eq!((failure.index, failure.line), (11, 13));
+    let text = std::fs::read_to_string(&failing).unwrap();
+    assert_eq!(
+        &text[failure.start..failure.end],
+        "insert into run_items values (1, 'duplicate')"
+    );
+    assert!(failure.message.contains("UNIQUE"), "{}", failure.message);
     assert_eq!(value(&conn, "select count(*) from run_items").await, "20");
     assert!(conn.session.results().len() <= kept + 2);
 

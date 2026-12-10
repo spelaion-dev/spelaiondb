@@ -93,25 +93,34 @@ fn clickhouse_explain_options(sql: &str) -> Option<String> {
 
 /// Is `sql` (a single statement) a read? `Err` explains why not.
 pub fn classify_read_only(engine: &str, sql: &str) -> Result<ReadKind, String> {
+    classify_read_only_statement(engine, sql).map(|(kind, _)| kind)
+}
+
+/// [`classify_read_only`], with the statement it read: what the agents' function check reads
+/// next (ADR-072). `None` for a `SHOW CREATE` read from the tokens, which calls nothing.
+pub(crate) fn classify_read_only_statement(
+    engine: &str,
+    sql: &str,
+) -> Result<(ReadKind, Option<Statement>), String> {
     if engine == "clickhouse"
         && let Some(explain) = clickhouse_explain_options(sql)
     {
-        return classify_read_only(engine, &explain);
+        return classify_read_only_statement(engine, &explain);
     }
     reject_unicode_escapes(engine, sql)?;
     reject_client_command(engine, sql)?;
     if mysql_show_create(engine, sql) {
-        return Ok(ReadKind::Show);
+        return Ok((ReadKind::Show, None));
     }
     let dialect = sql_dialect(engine);
-    let statements = Parser::parse_sql(dialect.as_ref(), sql)
+    let mut statements = Parser::parse_sql(dialect.as_ref(), sql)
         .map_err(|e| format!("could not parse the statement: {e}"))?;
-    let statement = match statements.as_slice() {
-        [one] => one,
-        [] => return Err("there is no statement".into()),
+    let statement = match statements.len() {
+        1 => statements.remove(0),
+        0 => return Err("there is no statement".into()),
         _ => return Err("only one statement per query is allowed".into()),
     };
-    read_statement(engine, statement)
+    read_statement(engine, &statement).map(|kind| (kind, Some(statement)))
 }
 
 /// Is `sql` one of MySQL's or MariaDB's `SHOW CREATE` statements that sqlparser 0.63 does not

@@ -161,9 +161,25 @@
   (`ConnectionType::waivers`, `waivable`). The safeguards stay as they were:
   `Resolved::safeguards` is what session setup, tasks, imports, plans and agents read, and only
   the editor's run and table edits read `Resolved::editor_safeguards(config)`, which takes the
-  personal file as it is now (`set_personal_waiver` writes one key). `check.rs`'s
+  personal file as it is now (`set_personal_waiver` writes one key). ADR-101 adds
+  `waive_smart_commit` with the same rules: `Safeguards::without` clears `smart_commit`, and
+  the desktop's editor sessions take `editor_safeguards` when they start following their
+  transaction (`follow_transactions`, in `lib.rs` and `explorer_databases.rs`), so it applies
+  to tabs connected after it changes; a built-in description that says writes wait for Commit
+  (`description_without_smart_commit`) changes with it. `check.rs`'s
   `personal_waiver_notes` is what `spelaiondb check` prints after its findings, never failing
-  it. Tests: `tests/type_waivers.rs`.
+  it. Tests: `tests/type_waivers.rs`, and `tests/transactions.rs` in the core.
+  ADR-071's `confirm_agent_writes` safeguard asks for a person's approval of agents' writes: it
+  adds up like the others, no built-in type has it, and the trust snapshot of team types writes
+  it only when on. The decision is not made here: see `agent_access` in
+  `mcp-and-cli.md`. The user's own `mcp.approval` and `mcp.approval_wait` are in the store
+  (`spelaion-store`, with triggers that refuse other values); a settings import never turns
+  `mcp.approval` off. The connection form's "Agents can" is `ConnectionDraft::mcp_writes`, the
+  file's `WritePolicy` (`AgentWritesItem` in the app): `deny` takes the key out, `confirm` and
+  `allow` write it, and an unchanged choice keeps its line (`draft.rs`; tests:
+  `tests/config.rs`'s `the_form_lets_agents_read_write_after_approval_or_write`). The type
+  editor ticks and locks `confirm_agent_writes` from `inherited`, as every safeguard
+  (`tests/connection_types.rs`'s `a_team_agent_approval_is_shown_on_and_locked_in_the_personal_form`).
   Several folders open (ADR-075, SDB-497): each folder is one `Config`, loaded alone with the
   personal layer; never build a `Config` or a resolver over two repositories. A folder's
   connection sees its own folder and the personal layer: its folder's types, its folder's
@@ -174,8 +190,11 @@
   (`ConnectionTypes::load_open`; looks from the user, then the first folder that defines the
   type, then the built-in one), any folder whose types file does not load or changed since it
   was trusted refuses the typed personal connections it touches, every trusted folder's
-  `known_hosts` goes with its tunnel (`ResolvedTunnel::known_hosts`, all read by
-  `spelaion-ssh`), and a network profile it names is a personal one first, else the one open
+  `known_hosts` goes with its tunnel as a parsed file (`ResolvedTunnel::known_hosts`). Trust
+  review compares the same entries that SSH uses. A removed file needs review when previously
+  pinned, even when it held no entries. Unreadable or invalid team files block resolution and
+  approval. Trusting the repository with such a file still works and pins nothing of it
+  (`pinnable_known_hosts`), so the fixed file is reviewed as new. A network profile it names is a personal one first, else the one open
   folder's that has it (`Resolver::network_profile`), refused, naming the folders, when
   several have it. A tunnel carries the folder whose profile it is (`ResolvedTunnel::folder`).
   Without `with_open_folders`, or with one folder, it is today's resolver. Any change there

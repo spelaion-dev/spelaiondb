@@ -99,21 +99,19 @@
   --map-point-ring: #ffffff;
   --map-point-size: 9px;
   --map-line-width: 2px;
-  --connection-type-label: #535e67;
   /* Text on a solid connection-type or transaction badge (ADR-029); the neutral tone keeps its
      own, which stays light in the dark theme. */
   --tone-text: #ffffff;
   --tone-neutral-text: #ffffff;
   --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.18);
   --shadow-dialog: 0 12px 40px rgba(0, 0, 0, 0.25);
-  /* The accent edge of a selected explorer row. */
-  --shadow-selected-row: inset 2px 0 var(--accent);
-  /* The accent edge under the active result tab, and beside the active result side action. */
-  --shadow-active-tab: inset 0 -2px var(--accent);
-  --shadow-active-side: inset -2px 0 var(--accent);
   /* A side panel laid over the editor in a narrow window (the history). */
   --shadow-panel-overlay: -8px 0 20px rgba(0, 0, 0, 0.12);
-  --shadow-plan-selected-row: inset 3px 0 var(--accent);
+  /* The raised results panel of the editor tab (ADR-099), the only shadow in the workspace
+     below the overlays. */
+  --shadow-panel: 0 1px 3px rgba(0, 0, 0, 0.06), 0 4px 12px rgba(0, 0, 0, 0.05);
+  /* The active segment of a segmented control (the result tabs, ADR-099) on its track. */
+  --shadow-segment: 0 1px 2px rgba(0, 0, 0, 0.1), 0 0 0 1px rgba(0, 0, 0, 0.04);
   --shadow-plan-selected-node: 0 0 0 1px var(--accent);
   --backdrop: rgba(0, 0, 0, 0.35);
   /* Scales, the same in both themes. */
@@ -143,6 +141,8 @@
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
+  /* The editor tab's two panels, the editor and the results (ADR-099). */
+  --radius-panel: 8px;
   /* Dots and spinners. */
   --radius-round: 50%;
   --control-sm: 24px;
@@ -166,6 +166,8 @@
   --plan-inspector-compact-share: 40%;
   /* The sidebar's separator lies over the edge of the editor, above its sticky parts. */
   --z-resizer: calc(var(--z-sticky) + 1);
+  /* A tab's connection row, above the editor panel right under it so a focus ring shows whole. */
+  --z-toolbar: calc(var(--z-sticky) + 1);
   /* The history laid over the editor in a narrow window. */
   --z-panel-overlay: calc(var(--z-sticky) + 1);
   /* The cell editor and the grid's notices, over the grid and its sticky parts. */
@@ -179,6 +181,9 @@
      on top of it. */
   --z-wizard: calc(var(--z-dialog) - 1);
   --z-dialog: 10;
+  /* An agent's write waiting for the person's approval (ADR-071) opens above any other
+     dialog, under the popovers. */
+  --z-approval: calc(var(--z-dialog) + 1);
   --z-popover: 20;
   --z-toast: 30;
   /* What is dragged under the pointer, above everything. */
@@ -268,16 +273,13 @@
   --map-point-ring: #17191d;
   --map-point-size: 9px;
   --map-line-width: 2px;
-  --connection-type-label: #b9c2c5;
   --tone-text: #101820;
   --tone-neutral-text: #ffffff;
   --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.45);
   --shadow-dialog: 0 12px 40px rgba(0, 0, 0, 0.55);
-  --shadow-selected-row: inset 2px 0 var(--accent);
-  --shadow-active-tab: inset 0 -2px var(--accent);
-  --shadow-active-side: inset -2px 0 var(--accent);
   --shadow-panel-overlay: -8px 0 20px rgba(0, 0, 0, 0.3);
-  --shadow-plan-selected-row: inset 3px 0 var(--accent);
+  --shadow-panel: 0 1px 3px rgba(0, 0, 0, 0.3), 0 4px 12px rgba(0, 0, 0, 0.25);
+  --shadow-segment: 0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --shadow-plan-selected-node: 0 0 0 1px var(--accent);
   --backdrop: rgba(0, 0, 0, 0.5);
   color-scheme: dark;
@@ -468,13 +470,16 @@ select {
 .activity-bar .activity-button[aria-pressed="true"] {
   color: var(--fg);
 }
+/* The open panel or page: a soft fill inset from the bar's edges (ADR-099), not an edge. */
 .activity-bar .activity-button[aria-pressed="true"]::before {
   position: absolute;
-  inset: var(--space-sm) auto var(--space-sm) 0;
-  width: 2px;
+  inset: var(--space-xs) var(--space-sm);
   content: "";
-  background: var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
 }
+/* Positioned too, the icon is painted after the fill, over it. */
+.activity-bar .activity-button > * { position: relative; }
 .activity-bar .activity-button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -4px;
@@ -501,16 +506,6 @@ select {
   cursor: col-resize;
   touch-action: none;
   background: transparent;
-}
-.sidebar-resizer::before {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 1px;
-  height: 45px;
-  content: "";
-  background: var(--line);
-  pointer-events: none;
 }
 .sidebar-resizer::after {
   position: absolute;
@@ -561,6 +556,7 @@ select {
   text-transform: uppercase;
   white-space: nowrap;
 }
+/* Add connection is the explorer's one primary action (ADR-099): a filled split button. */
 .sidebar-header .add-connection {
   flex: none;
   width: var(--control-md);
@@ -568,21 +564,25 @@ select {
   padding: 0;
   display: grid;
   place-items: center;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.sidebar-header .add-connection:hover {
-  border-color: var(--accent);
 }
 .sidebar-header .add-connection:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-/* A split button (SDB-446): the main action, and the arrow beside it opening the other ways. */
+/* A split button (SDB-446): the main action, and the arrow beside it opening the other ways,
+   joined into one control with a hairline between its two parts (ADR-106). */
 .split-button {
   display: inline-flex;
   flex: none;
-  gap: var(--space-xs);
+}
+.split-button > :first-child {
+  border-top-right-radius: initial;
+  border-bottom-right-radius: initial;
+}
+.sidebar-header .split-button-arrow {
+  border-top-left-radius: initial;
+  border-bottom-left-radius: initial;
+  border-left-color: color-mix(in srgb, var(--accent-text) 45%, transparent);
 }
 .sidebar-header .split-button-arrow {
   flex: none;
@@ -591,11 +591,6 @@ select {
   padding: 0;
   display: grid;
   place-items: center;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.sidebar-header .split-button-arrow:hover {
-  border-color: var(--accent);
 }
 .sidebar-header .icon-button {
   flex: none;
@@ -610,21 +605,54 @@ select {
   color: var(--accent);
   background: var(--accent-soft);
 }
-.explorer-filter {
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--line);
-}
-.explorer-filter input {
-  width: 100%;
+/* The quick filter, in the explorer's header under its tools (ADR-099): one field drawn as an
+   input, with a search icon at the start and the command's shortcut at the end while it is
+   empty. */
+.explorer-filter-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  height: var(--control-md);
   box-sizing: border-box;
-}
-.explorer-filter-dialog fieldset {
-  border: 1px solid var(--line);
+  padding: 0 var(--space-sm) 0 var(--space-md);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-md);
-  margin: 0 0 10px;
-  padding: 6px 10px 8px;
-  display: grid;
-  gap: 6px;
+}
+.explorer-filter-field:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.explorer-filter-field input[type="search"] {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.explorer-filter-field input[type="search"]:focus-visible {
+  outline: none;
+}
+.explorer-filter-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+.explorer-filter-key {
+  flex: none;
+  padding: 0 var(--space-xs);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  line-height: 16px;
+  white-space: nowrap;
+}
+.modal.explorer-filter-dialog {
+  width: min(560px, 92vw);
 }
 .explorer-filter-dialog .field {
   display: grid;
@@ -663,6 +691,17 @@ select {
   padding: 6px 0 16px;
   flex: 1;
 }
+/* The line at the bottom of the explorer that counts its connections (ADR-099). */
+.explorer-count {
+  flex: none;
+  padding: var(--space-sm) 14px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .group-title {
   padding: 10px 14px var(--space-xs);
   font-size: var(--text-xs);
@@ -670,10 +709,14 @@ select {
   letter-spacing: 0.04em;
   color: var(--muted);
 }
+/* A connection folder is a folder of the tree (ADR-099): a `.row.folder-row` as a schema's
+   folders are, whose button fills it; the whole row is where a dragged connection drops. */
 .connection-folder-toggle {
-  display: inline-flex;
+  display: flex;
+  flex: 1;
+  min-width: 0;
   align-items: center;
-  gap: var(--space-xs);
+  gap: var(--space-sm);
   padding: 0;
   border: 0;
   background: none;
@@ -682,24 +725,38 @@ select {
   letter-spacing: inherit;
   text-transform: inherit;
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
-.connection-folder > .group-title {
-  padding: 0 14px;
+.connection-folder-toggle .label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.connection-folder > .group-title .connection-folder-toggle {
-  min-height: var(--control-sm);
-  width: 100%;
+.connection-folder-row {
+  cursor: pointer;
 }
-.connection-folder-icon { flex: none; color: var(--muted); }
+.connection-folder-row:hover .label { color: var(--fg); }
 .connections-header .sidebar-tools { gap: var(--space-2xs); }
 .connection-folder-toggle > .icon { flex: none; color: var(--muted); }
 .connection-folder-toggle:hover { color: var(--fg); }
 .connection-folder-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.connection-folder-children { padding-left: 10px; }
-/* An open folder's group (ADR-075, several folders open): its name and its Close button. */
-.folder-group > .folder-group-title { display: flex; align-items: center; gap: var(--space-2xs); padding-right: var(--space-xs); }
-.folder-group > .folder-group-title .connection-folder-toggle { flex: 1; min-width: 0; }
+/* Indented as a node's children are. */
+.connection-folder-children { padding-left: var(--space-xl); }
+/* An open folder's group (ADR-075, several folders open): its name and its Close button, a
+   row's height in sentence case, above the tree it holds. */
+.folder-group > .folder-group-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-height: var(--row-h);
+  padding: var(--space-xs) var(--space-xs) 0 var(--space-md);
+  font-size: var(--text-md);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.folder-group > .folder-group-title .connection-folder-toggle { flex: 1; min-width: 0; gap: var(--space-xs); }
 .folder-group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-weight: 600; }
 .folder-group-close { flex: none; width: var(--control-sm); height: var(--control-sm); padding: 0; display: grid; place-items: center; }
 .folder-group > .connection-folder-children { padding-left: 0; }
@@ -719,6 +776,7 @@ select {
   user-select: none;
 }
 .tree.drag-active .group-segment,
+.tree.drag-active .connection-folder-row,
 .tree.drag-active .drop-zone {
   outline: 1px dashed var(--line-strong);
   outline-offset: -1px;
@@ -728,6 +786,7 @@ select {
   border-radius: var(--radius-md);
 }
 .group-segment.drop-target,
+.connection-folder-row.drop-target,
 .drop-zone.drop-target {
   background: var(--accent-soft);
   color: var(--fg);
@@ -736,6 +795,7 @@ select {
 }
 /* The rows of the folder it would land in: one soft block, not a box per row. */
 .connection-row.drop-target {
+  border-radius: initial;
   background: var(--accent-soft);
 }
 .connection-row.dragged {
@@ -744,17 +804,21 @@ select {
 .node .children {
   padding-left: var(--space-xl);
 }
+/* A row is inset from the panel's edges, so its hover and its selection (a soft fill with
+   --radius-md, ADR-099) never touch them; the padding keeps its content where it was. */
 .row {
   display: flex;
   align-items: center;
   gap: var(--space-sm);
-  padding: 3px 10px;
+  margin: 0 var(--space-xs);
+  padding: 3px var(--space-sm);
+  border-radius: var(--radius-md);
   cursor: default;
   white-space: nowrap;
   user-select: none;
 }
 .row:hover {
-  background: var(--accent-soft);
+  background: var(--hover);
 }
 .row .label {
   flex: 1;
@@ -764,6 +828,33 @@ select {
 .row[role="button"] {
   cursor: pointer;
 }
+/* A connection's logo, with a green dot on its corner only while it is connected (ADR-106): the
+   state is told by the dot being there, and by the row's tooltip and the logo's name, not by
+   color alone. The dot sits in a ring of the panel's surface that parts it from the logo. */
+.connection-logo {
+  position: relative;
+  flex: none;
+  display: block;
+}
+.status-dot {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border-radius: var(--radius-round);
+  background: var(--sidebar);
+}
+.status-dot::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-round);
+  background: var(--success);
+}
 .engine-icon {
   display: block;
   width: 18px;
@@ -771,8 +862,21 @@ select {
   flex: none;
   object-fit: contain;
 }
-:root[data-theme="dark"] .engine-icon:not(.colored):not(.engine-icon-fallback) {
-  filter: brightness(0) invert(0.83);
+/* A one-color engine mark (ADR-099): its file is the mask, painted in the color marks.json
+   gives it for the theme (EngineIcon sets the variables). */
+.engine-mark {
+  background-color: var(--mark-light);
+  -webkit-mask: var(--mark) center / contain no-repeat;
+  mask: var(--mark) center / contain no-repeat;
+  forced-color-adjust: none;
+}
+:root[data-theme="dark"] .engine-mark { background-color: var(--mark-dark); }
+/* Where a multicolored file's edge reaches 3:1, the file itself is drawn instead (ADR-103). */
+:root:not([data-theme="dark"]) .engine-mark-file-light,
+:root[data-theme="dark"] .engine-mark-file-dark {
+  background: var(--mark-file) center / contain no-repeat;
+  -webkit-mask: none;
+  mask: none;
 }
 /* An engine without a licensed mark (SDB-363): the icon set's database or folder, muted. */
 .engine-icon-fallback { color: var(--muted); }
@@ -882,15 +986,18 @@ select {
 }
 .row.selected {
   background: var(--accent-soft);
-  box-shadow: var(--shadow-selected-row);
+}
+/* On the soft fill, --muted text would fall under 4.5:1: a selected row's details are --fg. */
+.row.selected .muted {
+  color: var(--fg);
 }
 .folder-row .label {
   color: var(--muted);
 }
 /* Rows without children line up with the labels of rows that have a twisty (its 16px and the
-   row's gap after the row's padding). */
+   row's gap after the row's padding and inset). */
 .leaf-row {
-  padding-left: 32px;
+  padding-left: 28px;
 }
 .leaf-row .label .muted {
   margin-left: 1px;
@@ -935,17 +1042,19 @@ select {
   display: flex;
   align-items: center;
   gap: 9px;
-  width: 100%;
+  /* Inset from the panel's edges, like the explorer's rows (ADR-099). */
+  width: calc(100% - 2 * var(--space-xs));
   min-width: 0;
   min-height: 32px;
-  padding: 5px 14px;
+  margin: 0 var(--space-xs);
+  padding: 5px 10px;
   border: 0;
-  border-radius: initial;
+  border-radius: var(--radius-md);
   background: transparent;
   text-align: left;
 }
-.process-connection:hover:not(:disabled), .process-connection.active { background: var(--accent-soft); }
-.process-connection.active { box-shadow: var(--shadow-selected-row); }
+.process-connection:hover:not(:disabled) { background: var(--hover); }
+.process-connection.active { background: var(--accent-soft); }
 .process-connection:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .process-connection-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Search across the database (ADR-043): names from the explorer's catalog, values in chosen
@@ -967,7 +1076,6 @@ select {
   border-bottom: 1px solid var(--line);
 }
 .search-box input { width: 100%; box-sizing: border-box; }
-.search-box .segmented { align-self: flex-start; }
 .search-body {
   display: flex;
   flex-direction: column;
@@ -1072,16 +1180,15 @@ select {
 .search-body > .row-note { padding: 0 var(--space-lg); color: var(--danger); font-size: var(--text-sm); }
 .process-welcome { margin: auto; padding: 24px; color: var(--muted); text-align: center; }
 .process-welcome h2 { color: var(--fg); font-size: var(--text-xl); font-weight: 600; }
-.process-monitor { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; background: var(--panel); }
-.process-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 19px 20px 16px; border-bottom: 1px solid var(--line); }
-.process-eyebrow { margin-bottom: var(--space-xs); color: var(--muted); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .08em; }
-.process-heading h1 { display: flex; align-items: center; gap: var(--space-md); margin: 0; font-size: var(--text-xl); font-weight: 600; }
-.process-heading h1 .engine-icon { width: 22px; height: 22px; }
-.process-heading-actions { display: flex; align-items: end; gap: 10px; }
-.process-heading-actions button { min-height: 31px; white-space: nowrap; }
-.process-refresh-label { display: grid; gap: var(--space-xs); color: var(--muted); font-size: var(--text-xs); }
-.process-refresh-label select { min-width: 92px; color: var(--fg); }
-.process-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+/* The process monitor is one plain object panel (ADR-100, point 2): the object bar (the
+   connection, the view, the view's tools at the right), then the view's filter bar, its notices,
+   the list with its details and its status line, as rows divided by a line. */
+.process-monitor { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; }
+.process-tools button { white-space: nowrap; }
+.process-refresh-label { display: inline-flex; align-items: center; gap: var(--space-sm); color: var(--muted); font-size: var(--text-sm); white-space: nowrap; }
+.process-refresh-label select { color: var(--fg); }
+.process-warning { color: var(--warning-fg); }
+.process-toolbar { display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: var(--space-sm); min-height: var(--bar-h); padding: var(--space-xs) var(--space-md) var(--space-xs) var(--space-lg); border-bottom: 1px solid var(--line); }
 .process-toolbar input { width: 230px; min-width: 120px; }
 .process-toolbar select { max-width: 210px; }
 .process-content { display: flex; flex: 1; min-height: 0; min-width: 0; }
@@ -1107,7 +1214,7 @@ select {
 .process-sql-detail { flex: 1; min-height: 50px; margin: 0; padding: var(--space-xs) var(--space-lg) var(--space-lg); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-code); font-size: var(--text-sm); line-height: 1.5; }
 .process-details-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px; border-top: 1px solid var(--line); }
 .process-details-actions button { flex: 1 1 110px; padding: 5px 8px; font-size: var(--text-sm); }
-.process-footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--space-sm); padding: var(--space-md) var(--space-xl); border-top: 1px solid var(--line); color: var(--muted); font-size: var(--text-xs); }
+.process-footer { display: flex; flex: none; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-sm); min-height: var(--bar-h); padding: var(--space-xs) var(--space-md) var(--space-xs) var(--space-lg); border-top: 1px solid var(--line); color: var(--muted); font-size: var(--text-xs); }
 /* The process monitor's live dashboard (SDB-192): four line charts in a wrapping grid. */
 .dashboard { display: flex; flex: 1; min-height: 0; min-width: 0; flex-direction: column; }
 .dashboard-toolbar { justify-content: space-between; }
@@ -1125,10 +1232,9 @@ select {
 .dashboard-svg { display: block; font-family: var(--font-ui); }
 .dashboard-svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .dashboard-hint { margin: 0; color: var(--muted); font-size: var(--text-xs); line-height: 1.5; }
-@media (max-width: 850px) { .process-details { flex-basis: 220px; } .process-heading { flex-wrap: wrap; } }
+@media (max-width: 850px) { .process-details { flex-basis: 220px; } }
 /* Server observation (SDB-24): the monitor's lock and settings views, and table statistics. */
-.process-status { align-self: center; font-variant-numeric: tabular-nums; }
-.process-heading-actions .segmented { align-self: center; }
+.process-status { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lock-section-title { padding: var(--space-md) var(--space-lg) var(--space-xs); color: var(--muted); font-size: var(--text-xs); line-height: var(--leading-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 .lock-chains { border-bottom: 1px solid var(--line); padding-bottom: var(--space-md); }
 .lock-chains-empty { padding: var(--space-xs) var(--space-lg); font-size: var(--text-sm); line-height: var(--leading-sm); }
@@ -1159,13 +1265,22 @@ select {
   min-height: 0;
   overflow: hidden;
 }
+/* The tab strip is a panel like the ones under it (ADR-106): the same border, corners and 6px
+   around it; the panel below brings its own gap. With no tab open it draws neither border nor
+   surface, keeping its size so nothing moves when the first tab opens. */
 .tab-strip {
   display: flex;
   align-items: center;
   min-width: 0;
   min-height: var(--bar-h);
+  margin: var(--space-sm) var(--space-sm) 0;
   background: var(--sidebar);
-  border-bottom: 1px solid var(--line);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+}
+.tab-strip.tab-strip-empty {
+  border-color: transparent;
+  background: transparent;
 }
 .tabbar {
   display: flex;
@@ -1190,6 +1305,8 @@ select {
   height: var(--control-md);
   min-width: 0;
   padding: 0 var(--space-xs) 0 var(--space-md);
+  /* A chip (ADR-099): every tab keeps a border's width, so the active one's never moves it. */
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   color: var(--muted);
   font-size: var(--text-md);
@@ -1202,27 +1319,11 @@ select {
   transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 .tab:hover { background: var(--hover); color: var(--fg); }
-/* One active indicator: the panel surface and a 2px accent edge. */
-.tab.active { background: var(--panel); color: var(--fg); }
-.tab.active::after {
-  content: "";
-  position: absolute;
-  left: var(--space-sm);
-  right: var(--space-sm);
-  bottom: 0;
-  height: 2px;
-  background: var(--accent);
-}
-/* The tab shown in the other pane of a split (SDB-30): on screen too, with a neutral edge. */
-.tab.beside::after {
-  content: "";
-  position: absolute;
-  left: var(--space-sm);
-  right: var(--space-sm);
-  bottom: 0;
-  height: 2px;
-  background: var(--line-strong);
-}
+/* The active tab is the one chip with a surface: --panel inside a --line border. */
+.tab.active { background: var(--panel); border-color: var(--line); color: var(--fg); }
+/* The tab shown in the other pane of a split (SDB-30): on screen too, so its chip keeps the
+   border and no surface. */
+.tab.beside { border-color: var(--line); }
 .tab.active .tab-label { font-weight: 600; }
 .tab:focus-visible, .tab .close:focus-visible, .new-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .tab-icon { width: 16px; height: 16px; flex: none; color: var(--muted); }
@@ -1358,6 +1459,8 @@ select {
 .recent-file > button.recent-forget[role="menuitem"] { flex: none; }
 .restore-notes { flex-direction: row; align-items: flex-start; justify-content: space-between; margin: var(--space-sm) var(--space-md) 0; }
 .restore-notes ul { margin: 0; padding-left: var(--space-xl); }
+/* In an object panel (a notebook) they are a row, divided by a line, not a box. */
+.object-row.restore-notes { margin: 0; }
 .choice-message { white-space: pre-wrap; line-height: 1.5; max-width: 72ch; }
 /* Ctrl+Tab: the tabs most recently used first. */
 .tab-switcher {
@@ -1402,7 +1505,10 @@ select {
   width: var(--control-sm);
   height: var(--control-sm);
 }
-.result-tabs .results-maximize { padding: 0; margin-bottom: var(--space-xs); border-radius: var(--radius-md); }
+.result-tabs .results-maximize { padding: 0; border-radius: var(--radius-md); }
+/* The toolbar takes the free space before it; detach and maximize follow it at the end. */
+.result-tabs > .result-tools ~ .results-maximize,
+.result-tabs > .results-maximize + .results-maximize { margin-left: 0; }
 .results-maximize.active { color: var(--accent); }
 .empty:has(> .results-maximize) { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-md); }
 .tab-panel {
@@ -1422,7 +1528,8 @@ select {
 .tab-panel[data-pane] { position: relative; outline: none; }
 .tab-panel[data-pane="first"] { grid-area: first; }
 .tab-panel[data-pane="second"] { grid-area: second; }
-/* The focused pane: a 2px accent edge along its top, as the active tab has one. */
+/* The focused pane of a split (SDB-30): a 2px accent edge along its top. It marks where the
+   keyboard and the next tab go, not a selection, so it stays an edge (ADR-099). */
 .tab-panel.focused-pane::before {
   position: absolute;
   inset: 0 0 auto;
@@ -1458,63 +1565,51 @@ select {
   line-height: var(--leading-sm);
 }
 .results-detached .results-detached-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The results window itself: its bar, then the same results panel as in the tab. */
+/* The results window itself: one raised object panel (ADR-100), as table data, filling it. */
 .results-window {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background: var(--bg);
   color: var(--fg);
 }
-.results-window-bar {
+/* The welcome screen (ADR-100, point 3, amended by ADR-106): a centered column about 520px wide
+   straight on the window, with no panel around it. At small heights the recent list scrolls
+   first, then the screen. */
+.welcome-screen {
   display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-md);
-  height: var(--bar-h);
-  padding: 0 var(--space-lg);
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
-}
-.results-window-title {
   flex: 1;
   min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  font-size: var(--text-md);
-  font-weight: 600;
-  line-height: var(--leading-md);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-height: 0;
+  padding: var(--space-sm);
+  background: var(--bg);
 }
-.results-window-body {
+.welcome-panel {
   display: flex;
   flex: 1;
+  min-width: 0;
   min-height: 0;
+  overflow: auto;
 }
 .welcome {
-  margin: auto;
+  display: flex;
+  flex-direction: column;
   width: min(520px, 100%);
-  padding: var(--space-3xl);
+  max-height: 100%;
+  min-height: 0;
+  margin: auto;
+  padding: var(--space-3xl) var(--space-2xl);
   color: var(--muted);
 }
 .welcome h1 {
-  margin: 0 0 var(--space-md);
+  margin: 0;
   color: var(--fg);
   font-size: var(--text-2xl);
   line-height: var(--leading-2xl);
   font-weight: 600;
 }
-.welcome p {
-  line-height: 1.5;
-}
-.welcome .welcome-eyebrow {
-  margin: 0 0 var(--space-md);
-  color: var(--muted);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+.welcome .welcome-sentence {
+  margin: var(--space-md) 0 0;
+  line-height: var(--leading-lg);
 }
 .welcome-actions {
   display: flex;
@@ -1523,10 +1618,98 @@ select {
   margin-top: var(--space-xl);
 }
 .welcome-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-md);
   min-height: var(--control-lg);
 }
-.welcome .welcome-shortcut {
-  margin: var(--space-lg) 0 0;
+/* The primary action's shortcut, inside the button, in the button's own text color. */
+.welcome-actions .welcome-button-keys {
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.welcome-recent {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin-top: var(--space-2xl);
+}
+.welcome-recent-title {
+  margin: 0 0 var(--space-sm);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.welcome-recent-list {
+  min-height: calc(var(--control-lg) * 2);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.welcome-recent-list li + li {
+  border-top: 1px solid var(--line);
+}
+.welcome-recent-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  width: 100%;
+  min-height: var(--control-lg);
+  padding: var(--space-xs) var(--space-lg);
+  border: 0;
+  border-radius: initial;
+  background: transparent;
+  color: var(--fg);
+  text-align: start;
+}
+.welcome-recent-row:hover {
+  background: var(--hover);
+}
+.welcome-recent-row:focus-visible {
+  outline-offset: -2px;
+}
+.welcome-recent-icon {
+  flex: none;
+  color: var(--muted);
+}
+.welcome-recent-name {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.welcome-recent-detail {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* When a recent connection was used, after its type's badge. */
+.welcome-recent-when {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* The recent files under the recent connections: one section, closer. */
+.welcome-recent + .welcome-recent {
+  margin-top: var(--space-xl);
+}
+.welcome .welcome-keys {
+  margin: var(--space-xl) 0 0;
   font-size: var(--text-sm);
 }
 
@@ -1538,15 +1721,19 @@ select {
   min-height: 0;
   min-width: 0;
 }
+/* The tab's connection row sits on the window between the tab strip's panel and the editor's
+   (ADR-106): no surface or line of its own, and aligned with their edges. */
 .toolbar {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
   min-width: 0;
   gap: var(--space-md);
-  padding: var(--space-md) var(--space-lg);
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
+  padding: var(--space-sm) var(--space-sm) 0;
+  /* Above the editor panel that follows with no gap, so a focus ring (2px offset) is not painted
+     over along the bottom edge. */
+  position: relative;
+  z-index: var(--z-toolbar);
 }
 .toolbar select {
   max-width: 340px;
@@ -1676,31 +1863,29 @@ select {
 }
 /* Room for the type's dot, whatever the name's length. */
 .connection-marks:has(.type-badge) {
-  min-width: 6px;
+  min-width: 8px;
 }
 .connection-marks > * {
   flex: none;
   white-space: nowrap;
 }
-/* A quiet label with a colored dot keeps the environment visible without filling the tree
-   with badges. The editor's more prominent production badge stays as it was. */
+/* The type's badge as everywhere (ADR-029, ADR-099): soft in its tone, Production's solid. When
+   its name does not fit it collapses to a dot of its tone (connectionMarks.ts keeps the badge
+   and drops its name), which always stays. */
 .connection-marks .type-badge {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-xs);
-  padding: 0;
-  background: transparent;
-  color: var(--connection-type-label);
-  font-weight: 400;
-  letter-spacing: 0;
+  box-sizing: border-box;
 }
-.connection-marks .type-badge::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  flex: none;
+.connection-marks .type-badge:has(> .type-badge-text.mark-out) {
+  width: 8px;
+  height: 8px;
+  padding: 0;
   border-radius: var(--radius-round);
   background: var(--badge-dot);
+}
+.connection-marks .type-badge.badge-prod:has(> .type-badge-text.mark-out) {
+  background: var(--tone);
 }
 .connection-marks .tone-neutral { --badge-dot: var(--tone-neutral-fg); }
 .connection-marks .tone-green { --badge-dot: var(--tone-green-fg); }
@@ -1720,20 +1905,9 @@ select {
 .tone-red { --tone: var(--prod); --tone-foreground: var(--tone-text); }
 .type-picker { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .type-picker select { flex: 1; min-width: 0; }
-.type-editor { width: min(560px, 92vw); max-height: 90vh; overflow-y: auto; }
+.modal.type-editor { width: min(560px, 92vw); }
 .type-editor .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .type-editor .field > span { color: var(--muted); font-size: var(--text-sm); }
-.type-editor fieldset {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  margin: 0;
-  padding: 10px 12px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-}
-.type-editor legend { padding: 0 4px; font-weight: 600; }
 /* Beats `.form-row > span`, which would grey the badge's text. */
 .form-row > .type-badge { color: var(--type-badge-color); font-size: var(--text-xs); }
 .form-row > .type-badge-small { font-size: var(--text-xs); }
@@ -1756,7 +1930,11 @@ select {
   align-items: center;
   gap: var(--space-2xs);
   padding: var(--space-sm) var(--space-xs);
+  /* A scrollbar never shifts the buttons: its room is kept, and it never scrolls sideways. */
+  overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
   background: var(--panel);
   border-right: 1px solid var(--line);
 }
@@ -2026,6 +2204,41 @@ select {
   min-height: 0;
   display: flex;
 }
+/* A query tab's editor and results are two panels on the window's surface (ADR-099), 6px
+   between them and around them. The gap between them is the divider, still the
+   keyboard-resizable separator. A table data tab is one panel (`.object-panel`, below). */
+.editor-panels {
+  padding: var(--space-sm);
+  background: var(--bg);
+}
+.editor-panels > .editor-pane,
+.editor-panels > .results-pane,
+.editor-panels > .results-detached {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+}
+.editor-panels > .editor-pane { background: var(--editor-bg); }
+.editor-panels > .results-pane,
+.editor-panels > .results-detached { background: var(--panel); }
+/* The results are the raised panel (ADR-099): a stronger border and the workspace's only
+   shadow below the overlays. */
+.editor-panels > .results-pane {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-panel);
+}
+/* Detached results leave no divider: the bar keeps the gap above it. */
+.editor-panels > .results-detached { margin-top: var(--space-sm); }
+.editor-panels > .divider {
+  flex: 0 0 var(--space-sm);
+  height: var(--space-sm);
+  background: transparent;
+  border-radius: var(--radius-sm);
+}
+.editor-panels > .divider:hover,
+.editor-panels > .divider:focus-visible {
+  background: var(--accent);
+}
 
 /* ---------------------------------------------------------------- results */
 .results {
@@ -2041,17 +2254,34 @@ select {
   align-items: center;
   flex: 0 0 auto;
   min-width: 0;
+  min-height: var(--bar-h);
   gap: var(--space-md);
-  padding: var(--space-xs) var(--space-md) 0;
+  padding: var(--space-xs) var(--space-md);
   border-bottom: 1px solid var(--line);
 }
+/* The result tabs are a segmented control (ADR-099): a track on the window's quiet surface, the
+   active result (with its close button) or the messages on --panel, raised by --shadow-segment. */
 .result-tab-list {
   display: flex;
-  align-self: stretch;
-  flex: 1 1 auto;
+  align-items: center;
+  flex: 0 1 auto;
   min-width: 70px;
   gap: var(--space-2xs);
+  padding: var(--space-2xs);
   overflow-x: auto;
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+/* The run's time and connection, after the tabs; the first thing to give way to the toolbar. */
+.result-run-meta {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
 }
 .result-tools {
   display: flex;
@@ -2059,25 +2289,42 @@ select {
   align-items: center;
   gap: var(--space-md);
   min-width: 0;
-  padding-bottom: var(--space-xs);
+  margin-inline-start: auto;
 }
 /* Only the result tabs look like tabs (SDB-523): the toolbar beside them is in the same bar, and
    its buttons are ghost icon buttons and toggles, never tabs. */
 .result-tab-list button {
   flex: 0 0 auto;
+  min-height: var(--control-sm);
   white-space: nowrap;
   border: none;
-  border-top-left-radius: var(--radius-md);
-  border-top-right-radius: var(--radius-md);
-  border-bottom-left-radius: initial;
-  border-bottom-right-radius: initial;
+  border-radius: var(--radius-sm);
   background: transparent;
-  padding: var(--space-xs) var(--space-lg);
+  padding: 0 var(--space-md);
   color: var(--muted);
+}
+.result-tab-list button:hover {
+  color: var(--fg);
+}
+.result-tab-item.active,
+.result-tab-list .messages-tab.active {
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: var(--shadow-segment);
 }
 .result-tab-list button.active {
   color: var(--fg);
-  box-shadow: var(--shadow-active-tab);
+}
+/* A tab's count: its rows, or how many messages the run has. */
+.result-tab-count {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.result-tab-count::before {
+  content: "·";
+  margin-inline-end: var(--space-xs);
+  color: var(--faint);
 }
 .result-tools button.ghost:not(.active),
 .result-tabs > .results-maximize:not(.active) {
@@ -2102,6 +2349,42 @@ select {
   border-bottom: 1px solid var(--line);
   font-size: var(--text-sm);
 }
+/* A table data tab's progress takes no room: a row laid over the top of the grid, so paging and
+   Refresh do not move it (SDB-613). */
+.result-run-overlay {
+  position: relative;
+  flex: none;
+  height: 0;
+  z-index: var(--z-grid-overlay);
+}
+.result-run-overlay > .result-run-progress {
+  position: absolute;
+  inset: 0 0 auto;
+  background: var(--panel);
+}
+/* The first page of a table data tab, and its connecting state: in the middle of the panel. */
+.result-loading {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-md);
+  min-height: 0;
+  color: var(--muted);
+  font-size: var(--text-md);
+}
+.result-loading ~ .result-body { display: none; }
+.result-loading .result-run-spinner { width: var(--control-sm); height: var(--control-sm); border-width: 3px; }
+.result-run-centered {
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+  border-bottom: 0;
+  font-size: var(--text-md);
+}
+.result-run-centered .result-run-spinner { width: var(--control-sm); height: var(--control-sm); border-width: 3px; }
+.result-run-centered button { margin-inline-start: 0; }
 .result-run-elapsed {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -2118,14 +2401,14 @@ select {
 .display-format-row .field > span { color: var(--muted); font-size: var(--text-sm); }
 .display-format-row select, .display-format-row input { width: 100%; min-width: 0; }
 /* "Copy special…" (SDB-388): two columns of options, the checkboxes under them. */
-.modal.copy-special { width: 400px; max-width: calc(100vw - var(--space-2xl)); }
+.modal.copy-special { width: min(560px, 92vw); }
 .copy-special-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-md) var(--space-lg); }
 .copy-special-fields .field { display: flex; flex-direction: column; gap: var(--space-xs); min-width: 0; }
 .copy-special-fields .field > span { color: var(--muted); font-size: var(--text-sm); }
 .copy-special-fields select, .copy-special-fields input[type="text"] { width: 100%; min-width: 0; }
 .copy-special-checks { grid-column: 1 / -1; display: flex; flex-direction: column; gap: var(--space-xs); }
 /* The variables dialog (SDB-383): rows of a name, its value and a remove button. */
-.modal.variables-dialog { width: 560px; max-width: calc(100vw - var(--space-2xl)); max-height: calc(100vh - var(--space-2xl)); overflow: auto; }
+.modal.variables-dialog { width: min(560px, 92vw); }
 .variables-heading { margin: var(--space-xl) 0 var(--space-xs); font-size: var(--text-md); font-weight: 600; }
 .variables-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .variables-list li {
@@ -2217,13 +2500,23 @@ select {
 .message-error {
   color: var(--danger);
 }
+/* A stop at a failed statement: run the rest, and the tab's "When a statement fails" (SDB-570). */
+.message-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-left: var(--space-sm);
+  color: var(--fg);
+}
 .message-notice {
   color: var(--muted);
 }
+/* An error's own text (a query's, a script's, a notebook cell's) on the status pair, as the
+   danger banner: opaque, so it reads at 4.5:1 on every surface (SDB-617). */
 .error-box {
   white-space: pre-wrap;
-  color: var(--danger);
-  background: var(--accent-soft);
+  color: var(--danger-fg);
+  background: var(--danger-soft);
   border-radius: var(--radius-md);
   padding: var(--space-md) var(--space-lg);
   margin: 0 0 var(--space-md);
@@ -2314,14 +2607,18 @@ select {
 }
 
 /* ---------------------------------------------------------------- history */
+/* History and saved queries are a panel beside the workspace's (ADR-106). */
 .history-panel {
   display: flex;
   flex-direction: column;
   flex: 0 0 min(420px, 42%);
   min-width: 280px;
   min-height: 0;
+  margin: var(--space-sm) var(--space-sm) var(--space-sm) 0;
+  overflow: hidden;
   background: var(--panel);
-  border-left: 1px solid var(--line);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
 }
 .history-header {
   display: flex;
@@ -2439,10 +2736,8 @@ select {
 .library-organize { max-width: 65%; }
 .library-organize[open] { display: flex; flex-direction: column; gap: var(--space-md); }
 .library-backdrop { background: var(--backdrop); z-index: var(--z-dialog); }
-.library-dialog { width: 400px; max-width: calc(100vw - var(--space-3xl)); padding: var(--space-2xl); gap: var(--space-lg); border-radius: var(--radius-lg); box-shadow: var(--shadow-dialog); }
-.library-dialog h2 { font-size: var(--text-lg); }
+.modal.library-dialog { width: min(400px, calc(100vw - var(--space-3xl))); }
 .library-dialog input { width: 100%; }
-.library-dialog .dialog-actions { display: flex; justify-content: flex-end; gap: var(--space-md); margin-top: var(--space-2xl); }
 .danger-text {
   color: var(--danger);
 }
@@ -2691,7 +2986,7 @@ select {
   flex-direction: column;
   gap: 2px;
   width: 190px;
-  padding: 16px 10px;
+  padding: 16px var(--space-sm);
   border-right: 1px solid var(--line);
   background: var(--bg);
 }
@@ -2699,21 +2994,22 @@ select {
   text-align: left;
   border: none;
   background: none;
-  padding: 7px 10px;
+  padding: 7px 14px;
   border-radius: var(--radius-md);
 }
 .settings-nav button:hover {
-  background: var(--accent-soft);
+  background: var(--hover);
 }
+/* The open section: the soft fill with --fg text (--accent on it falls under 4.5:1). */
 .settings-nav button[aria-current="page"] {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--fg);
   font-weight: 600;
 }
 .settings-page {
   flex: 1;
   max-width: 640px;
-  padding: 20px 28px;
+  padding: var(--space-2xl) var(--space-3xl);
   overflow: auto;
 }
 .settings-page h2 {
@@ -3000,13 +3296,150 @@ select {
   width: 100%;
 }
 .modal-field { display: flex; flex-direction: column; gap: 4px; }
-.modal-field > span { color: var(--muted); font-size: var(--text-sm); }
+.modal-field > span, .modal-field > label { color: var(--muted); font-size: var(--text-sm); }
 .modal-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 6px;
 }
+/* A dialog's frame (DialogFrame.tsx, ADR-100 point 4): a header (the title, one muted sentence,
+   the close button at the top right), a body whose groups are divided by a line, never boxed,
+   and a footer bar on the quieter surface under a line, the secondary path at the left and
+   Cancel then the action at the right. The dialog's width stays its own class's. */
+.modal.dialog-frame {
+  position: relative;
+  padding: 0;
+  gap: 0;
+  max-height: calc(100vh - var(--space-3xl));
+}
+.dialog-header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-xl) var(--space-2xl) var(--space-md);
+}
+.dialog-header.has-close {
+  padding-inline-end: calc(var(--space-2xl) + var(--control-sm));
+}
+.modal .dialog-header h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  line-height: var(--leading-lg);
+  font-weight: 600;
+}
+.modal .dialog-description {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.dialog-close {
+  position: absolute;
+  top: var(--space-lg);
+  right: var(--space-lg);
+  display: grid;
+  place-items: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  padding: 0;
+  color: var(--muted);
+}
+.dialog-close:hover { color: var(--fg); }
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-md) var(--space-2xl) var(--space-xl);
+}
+/* Groups of fields: spacing inside, a 1px line between them. A fieldset keeps its meaning and
+   draws no box; its legend is the group's label. */
+.dialog-group {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.dialog-group + .dialog-group {
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-lg);
+}
+.dialog-group > legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.dialog-footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-lg) var(--space-2xl);
+  border-top: 1px solid var(--line);
+  border-end-start-radius: var(--radius-lg);
+  border-end-end-radius: var(--radius-lg);
+  background: var(--editor-bg);
+}
+.dialog-footer-secondary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  min-width: 0;
+}
+.dialog-footer > .modal-actions {
+  flex-wrap: wrap;
+  margin: 0 0 0 auto;
+}
+/* A dialog whose fields are a form: the form lays out as the body does, and the footer's
+   buttons submit it through their `form` attribute. */
+.dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+}
+/* A short form (ADR-100): 560px. */
+.modal.dialog-short {
+  width: min(560px, 92vw);
+}
+
+/* A choice among a few exclusive options (Segmented.tsx): the result tabs' segmented control
+   (ADR-099) as a radio group, the chosen option on --panel raised by --shadow-segment. */
+.segment-control {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-2xs);
+  padding: var(--space-2xs);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+.segment-control .segment {
+  min-height: var(--control-sm);
+  padding: 0 var(--space-lg);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.segment-control .segment:hover { color: var(--fg); }
+.segment-control .segment.active {
+  background: var(--panel);
+  box-shadow: var(--shadow-segment);
+  color: var(--fg);
+}
+.segment-control .segment:focus-visible { outline-offset: -2px; }
+/* In a toolbar row (the chart's controls, the ER diagram's options, an object bar) it sits on the
+   row's middle line, like the controls beside it. */
+.chart-controls .segment-control,
+.er-options .segment-control,
+.object-bar .segment-control { align-self: center; }
 .modal.release-notes-dialog {
   width: min(560px, 90vw);
   max-height: 85vh;
@@ -3470,9 +3903,11 @@ select {
   font-weight: 600;
   min-width: 28px;
 }
+/* Its text on the soft fill is --fg, as every toggle with text (SDB-610): --accent on it is
+   under 4.5:1. */
 .grid-find-case.active {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--fg);
 }
 .grid-find-status {
   min-width: 76px;
@@ -3578,28 +4013,32 @@ select {
   display: flex;
   flex-direction: column;
   align-items: center;
+  gap: var(--space-2xs);
   padding-top: var(--space-xs);
   border-left: 1px solid var(--line);
   background: var(--panel);
 }
+/* Inset 4px from the column's edges: the open panel's action is a soft fill (ADR-099). */
 .result-side-action {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: var(--control-lg);
-  height: 34px;
+  width: var(--control-md);
+  height: var(--control-lg);
   padding: 0;
   border: 0;
-  border-radius: initial;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted);
 }
-.result-side-action:hover,
+.result-side-action:hover {
+  color: var(--fg);
+  background: var(--hover);
+}
 .result-side-action.active {
   color: var(--fg);
   background: var(--accent-soft);
 }
-.result-side-action.active { box-shadow: var(--shadow-active-side); }
 .viewer-resizer {
   flex: 0 0 5px;
   cursor: col-resize;
@@ -3644,7 +4083,50 @@ select {
   min-width: 0;
 }
 .cell-viewer-controls { flex-wrap: wrap; }
-.cell-viewer-controls > button { margin-left: auto; }
+/* The panel's tabs (ViewerModes, the same in every view): the segmented control's track across
+   the panel's width on a row of their own. At the panel's narrowest they wrap to a second line
+   rather than clip. */
+.segment-control.viewer-tabs {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-self: stretch;
+  min-width: 0;
+}
+.viewer-tabs .segment {
+  flex: 1 1 auto;
+  padding: 0 var(--space-sm);
+}
+/* The Cell view's value toolbar: the type's own switch (or the value area's name) at the left,
+   the icon buttons at the right. Where both do not fit in one line, the icons go to the next
+   one, still at the right; the switches wrap too, and no button is squeezed. */
+.cell-viewer-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+  min-height: var(--control-sm);
+}
+.cell-viewer-switches {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+.cell-viewer-switches .viewer-modes { flex-wrap: wrap; }
+.cell-viewer-switches button { white-space: nowrap; }
+.cell-viewer-toolbar .cell-viewer-actions { margin-left: auto; }
+.cell-viewer-label {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .cell-viewer-close { flex: none; padding: var(--space-2xs) var(--space-sm); font-size: var(--text-lg); line-height: 1; }
 .cell-viewer-title {
   display: flex;
@@ -3679,8 +4161,24 @@ select {
 }
 .cell-viewer-actions {
   display: flex;
-  gap: var(--space-xs);
+  flex: none;
+  gap: var(--space-2xs);
   margin-left: auto;
+}
+.cell-viewer-actions button {
+  display: grid;
+  place-items: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  padding: 0;
+  border-radius: var(--radius-md);
+  color: var(--muted);
+}
+.cell-viewer-actions button:hover:not(:disabled) { color: var(--fg); }
+/* Wrap text while it is on: the soft fill of a pressed toggle (ADR-099). */
+.cell-viewer-actions button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--fg);
 }
 /* An image the core recognised by its bytes (PNG, JPEG, GIF, WebP), as a data: URL. */
 .cell-viewer-image {
@@ -3946,8 +4444,13 @@ span.pick-key {
 .row-field:hover {
   background: var(--editor-active);
 }
+/* The picked column: a soft fill inset from the panel's edges (ADR-099), its separator hidden. */
 .row-field.active {
-  box-shadow: var(--shadow-selected-row);
+  margin: 0 var(--space-xs);
+  padding-inline: var(--space-md);
+  border-bottom-color: transparent;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
 }
 .row-field dt {
   font-weight: 600;
@@ -4160,32 +4663,270 @@ span.pick-key {
 }
 
 /* ---------------------------------------------------------------- table data tab */
+/* A table data tab is one raised panel (ADR-100, the object tab archetype): 6px around it on the
+   window's surface, the results' border and shadow, and its bars as rows divided by a line, in
+   order: the object bar, the filter bar, the row edit bar, the grid and the status line. */
+.object-panels {
+  padding: var(--space-sm);
+  background: var(--bg);
+}
+.object-panel {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-panel);
+}
+.object-panel > .results-pane {
+  flex: 1 1 0;
+}
+/* What the tab shows (the connection's logo and name, its type, the schema and the object) and
+   the result's tools at the right. */
+.object-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-md);
+  min-width: 0;
+  min-height: var(--bar-h);
+  padding: var(--space-xs) var(--space-md) var(--space-xs) var(--space-lg);
+  border-bottom: 1px solid var(--line);
+}
+.object-source {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+.object-connection,
+.object-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.object-connection { color: var(--muted); }
+.object-name { flex: 0 1 auto; }
+.object-schema { color: var(--muted); }
+.object-schema::after {
+  content: ".";
+  color: var(--faint);
+}
+.object-table { font-weight: 600; }
+/* Where the connection itself is the object (the process monitor), its name is the object. */
+.object-source-only .object-connection {
+  color: var(--fg);
+  font-weight: 600;
+}
+/* A tab whose connection can be changed (a notebook) has its picker in place of the name. */
+.object-source > select {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.object-bar > .type-badge,
+.object-bar > .session-read-only,
+.object-bar > .status-lost {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+/* The connection's state and version: the first thing to shorten when the bar is narrow. */
+.object-bar > .status:not(.status-lost) {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.object-tools {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  margin-inline-start: auto;
+}
+.object-tools > .result-tools { margin-inline-start: 0; }
+/* An object tab whose content is not a result grid (a table's details) is the plain panel:
+   `--line` and no shadow (ADR-100, point 2). */
+.object-panel.object-panel-plain {
+  border-color: var(--line);
+  box-shadow: none;
+}
+/* Its tools are text buttons: in a narrow tab they wrap under the object rather than be cut. */
+.object-panel-plain > .object-bar { flex-wrap: wrap; }
+.object-tools { gap: var(--space-sm); }
+/* The section a table's details tab shows (Columns, Properties, Dependencies…), after the object. */
+.object-section {
+  flex: none;
+  margin: 0;
+  padding-inline-start: var(--space-md);
+  border-inline-start: 1px solid var(--line);
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: var(--leading-md);
+  white-space: nowrap;
+}
+/* A result in its own window: the result picker (a segmented control), only when its run holds
+   several results or messages beside one. */
+.object-result-tabs {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.object-result-tabs:empty { display: none; }
+/* A row of an object panel that is not a bar of its own (a table's statistics and notes, the
+   tab's state, the selection's actions): divided by a line, never a box. */
+.object-row {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-lg);
+  min-height: var(--bar-h);
+  padding: var(--space-2xs) var(--space-md) var(--space-2xs) var(--space-lg);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+/* The filter bar: WHERE and ORDER BY as fields with their labels inside, then Apply. */
 .table-bar {
   display: flex;
+  flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
   border-bottom: 1px solid var(--line);
   background: var(--panel);
-  flex-wrap: wrap;
 }
 .table-clause {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-sm);
   flex: 1 1 140px;
   min-width: 110px;
+  height: var(--control-md);
+  padding: 0 var(--space-sm);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--panel);
 }
-.table-clause span {
-  font-size: var(--text-sm);
+.table-clause:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.table-clause-label {
+  flex: none;
   color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   white-space: nowrap;
 }
 .table-clause input {
   flex: 1;
   min-width: 0;
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: initial;
+  background: transparent;
+  font-family: var(--font-code);
   font-size: var(--text-md);
+}
+/* The field draws the focus ring around the label and the text. */
+.table-clause input:focus-visible { outline: none; }
+/* The row edit bar, below the grid as in a query's results (ADR-108), on the editor's quieter
+   surface; not drawn (the row is empty) on rows the
+   core says cannot be edited. */
+.object-edit-row {
+  flex: none;
+  border-top: 1px solid var(--line);
+  background: var(--editor-bg);
+}
+.object-edit-row:empty { display: none; }
+/* While the next page or a refresh loads, the grid (and its bar) is gone: the row keeps the
+   bar's height, set by the tab, so the grid does not move (SDB-613). */
+.object-edit-row.holding:empty { display: block; }
+.object-edit-row > .result-editing {
+  border-top: none;
+  background: transparent;
+}
+.object-edit-row .result-edit-toolbar {
+  min-height: var(--bar-h);
+  padding: var(--space-2xs) var(--space-md);
+}
+.object-edit-row .result-edit-toolbar button { height: var(--control-md); }
+.result-history-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  padding-left: var(--space-md);
+  border-left: 1px solid var(--line);
+}
+.object-edit-row .result-commit-actions {
+  padding-left: 0;
+  border-left: none;
+}
+/* The pending changes' count: amber, as everything pending (ADR-029, ADR-100). */
+.pending-badge {
+  padding: var(--space-2xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning-fg);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* The status line, one line (SDB-614): the pages at the left; at the right, kept together, how
+   the rows can be edited (a short label, the reason in its tooltip), the rows and the time. In
+   a window too narrow for both, the right part goes under the pages, still at the right. */
+.object-status {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-lg);
+  min-height: var(--bar-h);
+  padding: var(--space-2xs) var(--space-md);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.object-status-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-lg);
+  min-width: 0;
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+.object-status .statusline {
+  padding: 0;
+  border-top: none;
+  font-variant-numeric: tabular-nums;
+}
+.table-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-md);
+  min-width: 0;
+  white-space: nowrap;
+}
+.table-pager select { height: var(--control-sm); }
+.table-editability {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* The filter box's memory (SDB-381): suggestions under the box, the default's badge and star. */
 .table-filter-box {
@@ -4388,6 +5129,14 @@ span.pick-key {
 }
 .result-edit-count {
   padding: 0 4px;
+}
+/* A read-only query result's line in the grid's footer (ADR-099): "Read-only: why". */
+.result-read-only {
+  min-width: 0;
+  padding: 0 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .result-edit-count.has-pending {
   color: var(--warn-fg);
@@ -4811,17 +5560,19 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .tree-icon { width: 16px; height: 16px; flex: none; display: block; color: var(--muted); opacity: .88; }
 
 /* Explorer metadata overview */
-.table-details-view { flex: 1; min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; gap: 14px; padding: 20px; overflow: auto; }
-.table-details-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* A table's details (its structure, Properties, Dependencies…) are one plain object panel
+   (ADR-100, point 2: `--line`, no shadow): the object bar, then rows divided by a line. */
+.table-details-view { flex: 1; min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; }
+.table-details-actions { display: flex; align-items: center; gap: var(--space-sm); flex-wrap: wrap; }
 .table-row-actions { gap: 2px; }
 .table-row-actions button { padding: 4px 8px; }
 .table-row-actions .table-action-drop:hover,
 .table-row-actions .table-action-drop:focus-visible { color: var(--danger); }
-.table-details-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
-.table-details-heading h2 { margin: 0; font-size: var(--text-xl); }
-.table-details-view .table-details-path { color: var(--muted); font-size: var(--text-xs); margin: 0 0 var(--space-xs); overflow-wrap: anywhere; }
+.object-bar > .table-details-actions { flex-wrap: nowrap; }
 .table-details-count { color: var(--muted); font-size: var(--text-sm); white-space: nowrap; }
-.table-details-scroll { overflow: auto; min-height: 100px; flex: 1; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.table-details-info .table-stats { margin: 0; }
+.table-details-state .error { margin: 0; }
+.table-details-scroll { overflow: auto; min-height: 100px; flex: 1; }
 .table-details-scroll table { border-collapse: collapse; width: 100%; text-align: left; font-size: var(--text-sm); }
 .table-details-scroll th, .table-details-scroll td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; max-width: 400px; overflow-wrap: anywhere; }
 .table-details-scroll th { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--panel); color: var(--muted); font-weight: 600; white-space: nowrap; }
@@ -4829,12 +5580,9 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .table-details-scroll tbody tr:last-child td { border-bottom: 0; }
 .table-details-scroll tbody tr:hover { background: var(--accent-soft); }
 .table-details-empty { flex: 1; display: grid; place-items: center; padding: 32px; color: var(--muted); }
-.modal.new-table-element { width: min(620px, 94vw); max-height: min(720px, 90vh); padding: 0; gap: 0; }
-.new-table-element-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 18px 20px 15px; border-bottom: 1px solid var(--line); }
-.new-table-element-header h2 { margin: 0 0 5px; }
-.modal .new-table-element-path { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-bottom: var(--space-md); color: var(--muted); font-family: var(--font-code); font-size: var(--text-xs); overflow-wrap: anywhere; }
-.new-table-element-header .new-table-element-close { flex: none; padding: 1px var(--space-sm); color: var(--muted); font-size: var(--text-xl); line-height: 1; }
-.new-table-element-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 14px; padding: 18px 20px; overflow: auto; min-height: 0; }
+.modal.new-table-element { width: min(620px, 94vw); }
+.modal .new-table-element-path { display: flex; flex-wrap: wrap; gap: var(--space-sm); color: var(--muted); font-family: var(--font-code); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.new-table-element-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 14px; min-height: 0; }
 .new-table-element-fields .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .new-table-element-fields .field > span, .new-table-element-fields legend { color: var(--muted); font-size: var(--text-sm); }
 .new-table-element-fields input[type="text"], .new-table-element-fields select, .new-table-element-fields textarea { width: 100%; min-width: 0; min-height: 32px; }
@@ -4850,8 +5598,6 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .new-table-element-column input, .new-table-element-toggle input { margin: 0; accent-color: var(--accent); }
 .new-table-element-order { display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 var(--space-2xs); border-radius: var(--radius-sm); color: var(--accent); background: var(--panel); font-size: var(--text-xs); font-weight: 600; }
 .new-table-element-toggle { min-height: 32px; }
-.new-table-element > .error { margin: 0 20px 10px; }
-.new-table-element > .modal-actions { margin: 0; padding: 12px 20px; border-top: 1px solid var(--line); }
 @media (max-width: 540px) { .new-table-element-fields { grid-template-columns: minmax(0, 1fr); } .new-table-element-wide { grid-column: auto; } }
 
 /* Duplicate, copy and paste of connections; engine changes; name pattern (ADR-030). */
@@ -4886,52 +5632,150 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   font-weight: 600;
 }
 
-/* ---------------------------------------------------------------- MCP server page (ADR-033) */
-.mcp-page {
+/* ---------------------------------------------------------------- full pages (ADR-100, point 5) */
+/* What the activity bar opens in place of the workspace (FullPage.tsx): beside the activity bar,
+   24px at the top and 32px at the sides; a header (the title in --text-xl, one sentence, the
+   page's state at the right), its sections as a segmented control, soft banners, and --line
+   panels without shadow, each with a 40px header. */
+.full-page {
   display: flex;
   flex-direction: column;
+  gap: var(--space-xl);
   flex: 1;
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  padding: 20px 28px;
+  padding: var(--space-2xl) var(--space-3xl);
   background: var(--panel);
 }
-.mcp-header h1 { margin: 0 0 var(--space-sm); font-size: var(--text-xl); font-weight: 600; }
-.mcp-header p { margin: 0 0 14px; max-width: 760px; line-height: 1.5; color: var(--muted); }
-.mcp-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
-.mcp-tabs button {
-  border: none;
-  border-bottom: 2px solid transparent;
-  border-radius: initial;
-  background: none;
-  padding: 8px 14px;
+.page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-xl);
 }
-.mcp-tabs button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 600; }
-.mcp-configuration { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(280px, 1fr); gap: 20px; align-items: start; }
-.mcp-cli code, .mcp-client-path { word-break: break-all; }
-.mcp-client-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.mcp-client-card {
+.page-heading { min-width: 0; }
+.page-header h1 {
+  margin: 0;
+  font-size: var(--text-xl);
+  line-height: var(--leading-xl);
+  font-weight: 600;
+}
+.page-description {
+  margin: var(--space-xs) 0 0;
+  max-width: 760px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.page-state { flex: none; }
+/* A banner of the page: a soft fill with its icon, its sentence and its action as a text button. */
+.page-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-lg);
+  border-radius: var(--radius-panel);
+}
+.page-banner-warning { background: var(--warning-soft); color: var(--warning-fg); }
+.page-banner-danger { background: var(--danger-soft); color: var(--danger-fg); }
+.page-banner > .icon { flex: none; }
+.page-banner-text { flex: 1; min-width: 0; margin: 0; line-height: 1.5; }
+.page-banner .page-banner-action { flex: none; color: inherit; font-weight: 600; }
+/* A --line panel without shadow; its header holds the title and at most one action. */
+.page-panel {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 10px 12px;
+  min-width: 0;
   border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+}
+.page-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-lg);
+  min-height: calc(var(--control-lg) + var(--space-md));
+  padding: 0 var(--space-lg);
+  border-bottom: 1px solid var(--line);
+}
+.page-panel-header h2 {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--text-md);
+  line-height: var(--leading-md);
+  font-weight: 600;
+}
+.page-panel-body { padding: var(--space-lg); min-width: 0; }
+.page-panel-body > :first-child { margin-top: 0; }
+.page-panel-body > :last-child { margin-bottom: 0; }
+/* A line of text in a panel outside its body (above or below a list or a table). */
+.page-panel-note { margin: 0; padding: var(--space-md) var(--space-lg); }
+/* A list in a panel: rows divided by --line. */
+.page-list { list-style: none; margin: 0; padding: 0; }
+.page-list > li + li { border-top: 1px solid var(--line); }
+/* A list whose rows are selected: each row's soft fill is inset from the lines and the panel's
+   edges, as ADR-099's selection is. */
+.page-list-select > li { padding: var(--space-xs); }
+/* A state as a chip (an AI client's): the status's soft fill and -fg text; neutral on --bg. */
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-2xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.status-chip-neutral { background: var(--bg); color: var(--muted); }
+.status-chip-success { background: var(--success-soft); color: var(--success-fg); }
+.status-chip-warning { background: var(--warning-soft); color: var(--warning-fg); }
+/* A page's state (ADR-100, point 5) is a chip with its dot: a ring of the chip's text color,
+   filled when the state holds (the MCP page's "Set up in 2 AI clients"), so color is not the
+   only cue. The sizes are the connection logo's dot's. */
+.status-chip-dot { gap: var(--space-xs); }
+.status-chip-dot::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  border: 2px solid currentColor;
+  border-radius: var(--radius-round);
+}
+.status-chip-dot-filled::before { background: currentColor; }
+
+/* ---------------------------------------------------------------- MCP server page (ADR-033) */
+.mcp-section { display: flex; flex-direction: column; gap: var(--space-xl); min-width: 0; }
+.mcp-configuration { display: flex; flex-direction: column; gap: var(--space-lg); }
+.mcp-configuration > p { margin: 0; }
+.mcp-configuration-panels { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(280px, 1fr); gap: var(--space-xl); align-items: start; }
+.mcp-cli { margin: 0; padding: var(--space-md) var(--space-lg); border-bottom: 1px solid var(--line); }
+.mcp-cli code, .mcp-client-path { word-break: break-all; }
+/* A client: its name, state and file at the left, its one button at the right; the selected
+   one (whose manual configuration shows) has the soft fill, its secondary text --fg on it. */
+.mcp-client-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-lg);
+  padding: var(--space-sm) var(--space-md);
   border-radius: var(--radius-md);
   cursor: pointer;
 }
-.mcp-client-card.selected { border-color: var(--accent); background: var(--accent-soft); }
-.mcp-client-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.mcp-client-row:hover { background: var(--hover); }
+.mcp-client-row.selected { background: var(--accent-soft); }
+.mcp-client-row > button { flex: none; }
+.mcp-client-text { display: flex; flex-direction: column; gap: var(--space-2xs); flex: 1; min-width: 0; }
+.mcp-client-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-md); min-width: 0; }
 .mcp-client-name { font-weight: 600; text-decoration: none; }
 .mcp-client-path { font-size: var(--text-sm); color: var(--muted); }
+.mcp-client-row.selected .mcp-client-path { color: var(--fg); }
 .mcp-client-problem { margin: 0; }
-.mcp-state { white-space: nowrap; }
-.mcp-state-installed { color: var(--tone-green); border-color: var(--tone-green); }
-.mcp-state-different, .mcp-state-unreadable { color: var(--tone-amber); border-color: var(--tone-amber); }
-.mcp-notice { color: var(--tone-green); }
-.mcp-manual h2, .mcp-security h2 { margin: 0 0 var(--space-md); font-size: var(--text-lg); font-weight: 600; }
-.mcp-code { position: relative; margin-bottom: 12px; }
+.mcp-notice { color: var(--success); }
+.mcp-manual .page-panel-body > p { margin: 0 0 var(--space-md); }
+.mcp-code { position: relative; margin-bottom: var(--space-lg); }
+.mcp-code:last-child { margin-bottom: 0; }
 .mcp-code pre, .mcp-diff {
   margin: 0;
   padding: 10px 12px;
@@ -4950,20 +5794,19 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .mcp-diff .diff-added { color: var(--tone-green); }
 .mcp-diff .diff-removed { color: var(--danger); }
 .mcp-diff .diff-gap { color: var(--muted); font-style: italic; }
-.mcp-security section { max-width: 820px; margin-bottom: 22px; }
+.mcp-security { display: flex; flex-direction: column; gap: var(--space-xl); }
+.mcp-security .page-panel-body > p { margin: var(--space-md) 0; }
 .mcp-switch { display: flex; align-items: center; gap: 8px; font-weight: 600; }
-.mcp-access { width: 100%; border-collapse: collapse; margin-top: 10px; }
-.mcp-access th, .mcp-access td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.mcp-access { width: 100%; border-collapse: collapse; }
+.mcp-access th, .mcp-access td { text-align: left; vertical-align: top; padding: var(--space-sm) var(--space-lg); border-bottom: 1px solid var(--line); }
 .mcp-access th { font-weight: 600; color: var(--muted); }
-.mcp-access-readWrite { color: var(--tone-amber); font-weight: 600; }
+.mcp-access-readWrite, .mcp-access-writeAfterApproval { color: var(--tone-amber); font-weight: 600; }
 .mcp-access-hidden { color: var(--muted); }
 /* One open folder's connections, or the personal ones (ADR-075). */
 .mcp-access .mcp-folder-row th { color: var(--fg); padding-top: var(--space-md); border-bottom-color: var(--line-strong); }
 @media (max-width: 900px) {
-  .mcp-configuration { grid-template-columns: 1fr; }
+  .mcp-configuration-panels { grid-template-columns: 1fr; }
 }
-.mcp-subtabs { display: flex; gap: 6px; margin-bottom: 10px; }
-.mcp-subtabs button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .mcp-activity-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .mcp-activity-bar input[type="search"] { flex: 1 1 220px; min-width: 160px; }
 .mcp-activity-actions { display: flex; gap: 6px; margin-left: auto; }
@@ -4971,6 +5814,15 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .mcp-events-table th, .mcp-events-table td { text-align: left; vertical-align: top; padding: 5px 8px; border-bottom: 1px solid var(--line); }
 .mcp-events-table th { font-weight: 600; color: var(--muted); }
 .mcp-events-table .nowrap { white-space: nowrap; }
+/* A connection's functions for agents (SDB-494), as its file names them; and the functions
+   agents were refused, counted per connection. Names come from files and agents: text. */
+.mcp-functions { list-style: none; margin: 0 0 var(--space-md); padding: 0; display: flex; flex-direction: column; gap: var(--space-xs); }
+.mcp-functions code, .mcp-refused-functions code { font-family: var(--font-code); overflow-wrap: anywhere; }
+.mcp-refused-functions { width: 100%; border-collapse: collapse; margin-bottom: var(--space-lg); }
+.mcp-refused-functions caption { text-align: left; font-weight: 600; padding: var(--space-xs) 0; }
+.mcp-refused-functions th, .mcp-refused-functions td { text-align: left; vertical-align: top; padding: var(--space-xs) var(--space-sm); border-bottom: 1px solid var(--line); }
+.mcp-refused-functions th { font-weight: 600; color: var(--muted); }
+.mcp-refused-functions .count { text-align: right; font-variant-numeric: tabular-nums; }
 .mcp-statement { white-space: pre-wrap; word-break: break-word; font-size: var(--text-sm); }
 .mcp-detail { font-size: var(--text-sm); margin-top: var(--space-2xs); }
 .mcp-status-ok { color: var(--tone-green); border-color: var(--tone-green); }
@@ -4986,26 +5838,22 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .mcp-session-filter { margin: 0 0 8px; }
 
 /* Export dialog (ExportDialog.tsx, ADR-034). */
+/* A short form on the dialog frame (ADR-100): 560px, its groups divided by lines. */
 .modal.export-dialog {
-  width: min(520px, 92vw);
-  display: grid;
-  gap: 8px;
+  width: min(560px, 92vw);
 }
-.export-dialog h2 {
-  margin-bottom: 4px;
+.export-dialog .dialog-body {
+  gap: var(--space-lg);
 }
-.export-dialog fieldset {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  margin: 0;
-  padding: 6px 10px 8px;
-  display: grid;
-  gap: 6px;
+/* The format: the common ones as a segmented control, the others in a select beside it. */
+.export-format {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-md);
 }
-.export-dialog legend {
-  font-size: var(--text-sm);
-  color: var(--muted);
-  padding: 0 4px;
+.export-format select {
+  min-width: 0;
 }
 .export-dialog .field {
   display: grid;
@@ -5046,16 +5894,14 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 /* Backup and restore dialog (BackupDialog.tsx, ADR-049). */
 .modal.backup-dialog {
   width: min(760px, 94vw);
-  max-height: 90vh;
-  padding: var(--space-2xl);
+}
+.backup-dialog .dialog-body {
   gap: var(--space-lg);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-dialog);
-  overflow: auto;
 }
 .modal.backup-confirm {
   width: min(560px, 94vw);
-  padding: var(--space-2xl);
+}
+.backup-confirm .dialog-body {
   gap: var(--space-md);
 }
 .modal.backup-confirm p {
@@ -5194,16 +6040,21 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+/* The statements of an .sql file that failed, with their lines (SDB-570). */
+.run-file-failures ul {
+  max-height: 160px;
+  overflow: auto;
+  margin: 0;
+  padding-left: var(--space-lg);
+  overflow-wrap: anywhere;
+}
 
 /* Import dialog (ImportDialog.tsx, ADR-038). */
 .modal.import-dialog {
   width: min(760px, 94vw);
-  max-height: 90vh;
-  padding: var(--space-2xl);
+}
+.import-dialog .dialog-body {
   gap: var(--space-md);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-dialog);
-  overflow: auto;
 }
 .import-steps {
   display: flex;
@@ -5696,7 +6547,8 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .plan-table th:first-child { z-index:var(--z-plan-corner); background:var(--grid-header); }
 .plan-table tr:hover td { background:var(--grid-stripe); }
 .plan-table tr.selected td { background:var(--accent-soft); }
-.plan-table tr.selected td:first-child { background:var(--panel); box-shadow:var(--shadow-plan-selected-row); }
+/* The sticky first cell keeps an opaque surface under the soft fill (ADR-099: no accent edge). */
+.plan-table tr.selected td:first-child { background:linear-gradient(var(--accent-soft), var(--accent-soft)), var(--panel); }
 .plan-tree-label { display:flex; align-items:center; }
 .plan-disclosure { padding:0; width:24px; height:24px; flex-shrink:0; }
 .plan-disclosure.expanded .icon { transform:rotate(90deg); }
@@ -5717,6 +6569,11 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .plan-paging { display:flex; flex-shrink:0; align-items:center; justify-content:space-between; gap:var(--space-md); padding:var(--space-md) var(--space-lg); border-top:1px solid var(--line); }
 .plan-raw { flex:1; min-height:0; overflow:auto; padding:var(--space-lg); }
 .plan-raw pre { font-family:var(--font-code); font-size:var(--text-sm); line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; margin:var(--space-lg) 0; }
+/* Copy for an assistant: the text as it will be copied, scrolled inside the dialog. */
+.modal.plan-assistant { width:min(760px, 92vw); }
+.plan-assistant-bar { display:flex; align-items:center; justify-content:space-between; gap:var(--space-lg); flex-wrap:wrap; }
+.plan-assistant-notes { margin:var(--space-sm) 0 0; padding-inline-start:var(--space-xl); }
+.plan-assistant-text { font-family:var(--font-code); font-size:var(--text-sm); line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; max-height:50vh; overflow:auto; margin:var(--space-md) 0 0; padding:var(--space-md); border:1px solid var(--line); border-radius:var(--radius-md); background:var(--editor-bg); }
 .plan-error { display:flex; align-items:center; justify-content:space-between; gap:var(--space-lg); flex-shrink:0; color:var(--danger-fg); background:var(--danger-soft); }
 .plan-error p { margin:0; overflow-wrap:anywhere; }
 .plan-graph-scroll { overflow:auto; height:100%; padding:var(--space-xl); }
@@ -5776,23 +6633,6 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   color: var(--muted);
 }
 .chart-field select { max-width: 200px; }
-.segmented {
-  display: inline-flex;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-}
-.segmented button {
-  border: none;
-  border-radius: initial;
-  background: none;
-  height: var(--control-md);
-  padding: 0 var(--space-lg);
-}
-.segmented button + button { border-left: 1px solid var(--line-strong); }
-.segmented button:hover { background: var(--hover); }
-.segmented button.active { background: var(--accent-soft); color: var(--fg); font-weight: 600; }
-.segmented button:focus-visible { outline-offset: -2px; }
 .chart-values { position: relative; }
 .chart-values-button {
   max-width: 260px;
@@ -5888,7 +6728,9 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .chart-tooltip-value { margin-left: auto; font-variant-numeric: tabular-nums; }
 .chart-swatch { width: 10px; height: 10px; border-radius: var(--radius-sm); flex: none; }
 
-/* ER diagram (ADR-046): plain SVG, every color from the theme. */
+/* ER diagram (ADR-046): plain SVG, every color from the theme. The tab is one plain object panel
+   (ADR-100, point 2): the object bar (the diagram's tools at the right), the options row, the
+   status row and the problems as rows divided by a line, then the canvas filling the rest. */
 .er-view {
   flex: 1;
   min-width: 0;
@@ -5896,41 +6738,28 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--panel);
 }
-.er-toolbar {
-  display: flex;
-  flex-wrap: wrap;
+/* The options row: what the boxes show and Add note at the left, the zoom at the right. */
+.er-zoom-tools {
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-md) var(--space-lg);
-  min-height: var(--bar-h);
-  padding: var(--space-xs) var(--space-lg);
-  border-bottom: 1px solid var(--line);
+  gap: var(--space-xs);
+  margin-inline-start: auto;
 }
-.er-toolbar-gap { flex: 1; }
 .er-zoom { min-width: 40px; text-align: center; font-variant-numeric: tabular-nums; }
 .er-export { position: relative; }
 .er-export-menu { position: absolute; right: 0; top: calc(100% + var(--space-xs)); z-index: var(--z-dropdown); min-width: 160px; }
-.er-status {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-xs) var(--space-lg);
-  padding: var(--space-sm) var(--space-lg);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  font-variant-numeric: tabular-nums;
-}
+.er-status { font-variant-numeric: tabular-nums; }
 .er-status:empty { display: none; }
+.er-summary { color: var(--fg); }
 .er-warning { color: var(--warning-fg); }
-.er-view > .banner { margin: 0 var(--space-lg) var(--space-sm); }
-.er-actions { display: flex; align-items: center; gap: var(--space-md); padding: 0 var(--space-lg) var(--space-sm); }
+.er-actions { gap: var(--space-md); }
 .er-canvas {
   position: relative;
   flex: 1;
   min-height: 0;
   overflow: hidden;
   background: var(--bg);
-  border-top: 1px solid var(--line);
   cursor: grab;
   touch-action: none;
   /* Dragging pans: it never selects the boxes' text. */
@@ -6011,6 +6840,28 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .their-plugin-facts dt { color: var(--muted); }
 .their-plugin-facts dd { margin: 0; overflow-wrap: anywhere; }
 .missing-plugin { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-md); padding: var(--space-xs) 0; color: var(--fg); }
+
+/* Entries of the form's functions for agents that the core refuses (SDB-494): each under the
+   field, its text as typed beside the core's reason. */
+.function-problems {
+  list-style: none;
+  margin: var(--space-xs) 0;
+  padding: 0;
+}
+.function-problems li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  line-height: 1.5;
+}
+.function-problems .icon {
+  flex: none;
+  margin-top: var(--space-2xs);
+}
+.function-problems code {
+  font-family: var(--font-code);
+  overflow-wrap: anywhere;
+}
 
 /* A connection whose TLS does not check its server (SDB-395): in the form, the connection
    test and the explorer's row. */
@@ -6127,6 +6978,9 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .schema-compare-diff { max-height: 220px; }
 
 /* SQL notebooks (ADR-087): cells in one scrolling column, each SQL cell with its own result. */
+/* The tab is one plain object panel (ADR-100, point 2): the object bar (the connection's picker,
+   the notebook, the session's state, the notebook's tools at the right), its notices as rows
+   divided by a line, then the cells filling the rest. */
 .notebook-tab {
   flex: 1;
   display: flex;
@@ -6136,7 +6990,8 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 }
 .notebook-actions { gap: var(--space-sm); }
 .notebook-actions button.ghost { display: inline-flex; align-items: center; gap: var(--space-xs); }
-.notebook-run-status { font-variant-numeric: tabular-nums; }
+.notebook-run-status { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.notebook-run-status:empty { display: none; }
 .notebook-cells {
   flex: 1;
   min-height: 0;
@@ -6231,27 +7086,16 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   resize: vertical;
 }
 .notebook-cell-menu .danger-item { color: var(--danger); }
-.notebook-summary { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--space-lg); }
-.banner.banner-error { background: var(--danger-soft); color: var(--danger-fg); }
+.notebook-summary { justify-content: space-between; }
 /* ---------------------------------------------------------------- Tasks view (ADR-089) */
-.tasks-page {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-  padding: var(--space-2xl) var(--space-3xl);
-  background: var(--panel);
-}
-.tasks-header h1 { margin: 0 0 var(--space-sm); font-size: var(--text-xl); line-height: var(--leading-xl); font-weight: 600; }
-.tasks-header p { margin: 0 0 var(--space-xl); max-width: 760px; line-height: 1.5; color: var(--muted); }
-.tasks-empty { margin-top: var(--space-3xl); }
-.tasks-body { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: var(--space-2xl); align-items: start; }
-.tasks-list { display: flex; flex-direction: column; gap: var(--space-lg); }
-.tasks-list ul { list-style: none; margin: 0; padding: 0; }
+/* A full page (ADR-100): the saved tasks in a panel at the left, the selected one's panel (Run
+   in its header) and its runs' panel at the right. */
+.tasks-empty { margin: auto; text-align: center; }
+.tasks-body { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: var(--space-xl); align-items: start; }
+.tasks-folder + .tasks-folder { border-top: 1px solid var(--line); }
 .tasks-folder-name {
-  margin: 0 0 var(--space-xs);
+  margin: 0;
+  padding: var(--space-md) var(--space-lg) 0;
   font-size: var(--text-xs);
   line-height: var(--leading-xs);
   font-weight: 600;
@@ -6271,12 +7115,14 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   background: none;
   text-align: left;
 }
+.tasks-row:focus-visible { outline-offset: -2px; }
 .tasks-row:hover { background: var(--hover); }
-.tasks-row.selected { background: var(--accent-soft); box-shadow: var(--shadow-selected-row); }
+.tasks-row.selected { background: var(--accent-soft); }
+/* On the soft fill, --muted would fall under 4.5:1. */
+.tasks-row.selected .tasks-row-meta { color: var(--fg); }
 .tasks-row-name { font-size: var(--text-md); line-height: var(--leading-md); }
 .tasks-row-meta { font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--muted); }
-.tasks-detail { min-width: 0; }
-.tasks-detail h2 { margin: 0 0 var(--space-lg); font-size: var(--text-lg); line-height: var(--leading-lg); font-weight: 600; }
+.tasks-detail { display: flex; flex-direction: column; gap: var(--space-xl); min-width: 0; }
 .tasks-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-xs) var(--space-lg); margin: 0 0 var(--space-xl); }
 .tasks-facts dt { color: var(--muted); font-size: var(--text-sm); line-height: var(--leading-md); }
 .tasks-facts dd { margin: 0; min-width: 0; }
@@ -6298,9 +7144,7 @@ textarea.tasks-sql { width: 100%; max-height: none; resize: vertical; background
 .tasks-actions { display: flex; flex-wrap: wrap; gap: var(--space-md); margin-bottom: var(--space-sm); }
 .tasks-live, .tasks-result { margin: var(--space-lg) 0; }
 .tasks-live p { margin: 0 0 var(--space-sm); font-variant-numeric: tabular-nums; }
-.tasks-history-title { margin: var(--space-2xl) 0 var(--space-md); font-size: var(--text-md); line-height: var(--leading-md); font-weight: 600; }
-.tasks-runs { list-style: none; margin: 0; padding: 0; }
-.tasks-run { padding: var(--space-sm) 0; border-bottom: 1px solid var(--line); }
+.tasks-run { padding: var(--space-sm) var(--space-lg); }
 .tasks-run-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-lg); }
 .tasks-run-head button { margin-left: auto; }
 .tasks-run-time { font-variant-numeric: tabular-nums; }
@@ -6317,4 +7161,44 @@ textarea.tasks-sql { width: 100%; max-height: none; resize: vertical; background
 .tasks-path-field { display: flex; gap: var(--space-md); }
 .tasks-path-field input { flex: 1; min-width: 0; font-family: var(--font-code); }
 .tasks-confirm, .tasks-edit { width: 560px; max-width: calc(100vw - var(--space-3xl)); }
-.save-task-dialog { width: 400px; max-width: calc(100vw - var(--space-3xl)); }
+.modal.save-task-dialog { width: min(560px, 92vw); }
+
+/* An agent's write waiting for the person's approval (ADR-071, ApprovalDialog.tsx). */
+.modal-backdrop.approval-backdrop { z-index: var(--z-approval); }
+.modal.approval-dialog { width: min(760px, 94vw); }
+.modal.approval-ended { width: min(400px, 92vw); }
+.approval-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-xs) var(--space-lg); margin: 0 0 var(--space-lg); }
+.approval-facts dt { color: var(--muted); font-size: var(--text-sm); }
+.approval-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.approval-time { font-variant-numeric: tabular-nums; }
+.approval-connection { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-md); min-width: 0; }
+.approval-statement {
+  margin: 0;
+  padding: var(--space-md) var(--space-lg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  font-family: var(--font-code);
+  font-size: var(--text-md);
+  line-height: var(--leading-md);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  max-height: 280px;
+  /* Drawn left to right, as typed: a bidirectional control in it is an escape, never applied. */
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+.approval-escape { padding: 0 var(--space-2xs); border-radius: var(--radius-sm); background: var(--warning-soft); color: var(--warning-fg); font-size: var(--text-xs); }
+.approval-hidden { margin: var(--space-md) 0 0; color: var(--warning-fg); }
+.approval-note { display: flex; flex-direction: column; gap: var(--space-xs); margin-top: var(--space-lg); font-size: var(--text-sm); }
+.approval-later { margin: var(--space-md) 0 0; font-size: var(--text-sm); }
+.mcp-pending-list > li { display: flex; gap: var(--space-lg); align-items: flex-start; padding: var(--space-md) var(--space-lg); }
+.mcp-pending-text { display: flex; flex-direction: column; gap: var(--space-xs); flex: 1; min-width: 0; }
+.mcp-pending-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-lg); min-width: 0; }
+.mcp-pending-statement { max-height: 120px; font-size: var(--text-sm); line-height: var(--leading-sm); }
+.mcp-pending-actions { display: flex; gap: var(--space-xs); flex: none; }
+.mcp-approval-settings .mcp-switch + .mcp-switch { margin-top: var(--space-md); }
+.mcp-approval-wait { display: flex; align-items: center; gap: var(--space-md); margin-top: var(--space-md); }
+.mcp-approval-wait input { width: 88px; font-variant-numeric: tabular-nums; }
+.mcp-approval { font-size: var(--text-sm); margin-top: var(--space-2xs); }

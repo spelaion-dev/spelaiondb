@@ -10,9 +10,11 @@ import { connectionTag, keyOf, sameConnection, tabOnConnection, type ConnectionK
 import { CONNECTING, DISCONNECTED, connectedWith, isConnected, isConnecting } from "../tabState";
 import { EngineIcon } from "./EngineIcon";
 import { Icon } from "./Icons";
+import { ObjectSource } from "./ObjectBar";
 import { LockView, SettingsView, type ProcessActions } from "./ServerObservation";
 import { ServerDashboard } from "./ServerDashboard";
 import { HideSidePanelButton } from "./SidePanelButtons";
+import { Segmented } from "./Segmented";
 
 /** The monitor's views: its processes, their locks, the server's activity over time and its settings. */
 type MonitorView = "processes" | "locks" | "dashboard" | "settings";
@@ -239,66 +241,74 @@ export function ProcessMonitor({ connection, onOpenEditor }: { connection: Conne
     if (session.current === id) onOpenEditor();
   }
 
-  return <section className="process-monitor" aria-label={t("processMonitor.title")}>
-    <header className="process-heading">
-      <div><div className="process-eyebrow">{t("processMonitor.title")}</div><h1><EngineIcon engine={connection.engineMark} fallback={connection.engine} />{connection.name}</h1></div>
-      <div className="process-heading-actions">
-        <div className="segmented" role="radiogroup" aria-label={t("processMonitor.view")}>
-          {VIEWS.map((name) => <button key={name} type="button" role="radio" aria-checked={view === name} className={view === name ? "active" : ""} onClick={() => setView(name)}>{t(`processMonitor.views.${name}`)}</button>)}
+  // One plain object panel (ADR-100, point 2): the object bar (the connection, the view and its
+  // tools at the right), then the view's rows divided by a line: its filters, the problems, the
+  // list with its details, and its status line.
+  return <section className="process-monitor object-panels" aria-label={t("processMonitor.title")}>
+    <div className="object-panel object-panel-plain">
+      <div className="object-bar">
+        <ObjectSource connection={keyOf(connection)} />
+        <Segmented<MonitorView>
+          label={t("processMonitor.view")}
+          value={view}
+          options={VIEWS.map((name) => ({ value: name, label: t(`processMonitor.views.${name}`) }))}
+          onChange={setView}
+        />
+        {view !== "dashboard" && <div className="object-tools process-tools" role="toolbar" aria-label={t("processMonitor.tools")}>
+          <span className="process-status" role="status">{busy ? t("processMonitor.loading") : updated ? t("processMonitor.updated", { time: updated.toLocaleTimeString(i18n.language) }) : ""}</span>
+          <label className="process-refresh-label">{t("processMonitor.autoRefresh")}
+            <select aria-label={t("processMonitor.autoRefresh")} value={intervalSeconds} onChange={(e) => setIntervalSeconds(Number(e.target.value))}>
+              <option value={0}>{t("processMonitor.off")}</option><option value={5}>5 s</option><option value={10}>10 s</option><option value={30}>30 s</option>
+            </select>
+          </label>
+          <button onClick={() => void refresh()} disabled={busy || !session.current} title={t("processMonitor.refresh")}><Icon name="refresh" /> {t("processMonitor.refresh")}</button>
+        </div>}
+      </div>
+      {view === "processes" && <div className="process-toolbar">
+        <input type="search" aria-label={t("processMonitor.search")} placeholder={t("processMonitor.search")} value={search} onChange={(e) => setSearch(e.target.value)} />
+        <select aria-label={t("processMonitor.state")} value={filter} onChange={(e) => setFilter(e.target.value)}>
+          <option value="all">{t("processMonitor.allStates")}</option><option value="active">{t("processMonitor.active")}</option><option value="idle">{t("processMonitor.idle")}</option><option value="waiting">{t("processMonitor.waiting")}</option>
+        </select>
+        <select aria-label={t("processMonitor.database")} value={database} onChange={(e) => setDatabase(e.target.value)}>
+          <option value="">{t("processMonitor.allDatabases")}</option><option value="none">{t("processMonitor.noDatabase")}</option>
+          {databases.map((name) => <option key={name} value={`db:${name}`}>{name}</option>)}
+        </select>
+      </div>}
+      {error && <div className="object-row"><span className="error" role="alert">{error}</span>{!session.current && <button onClick={() => { setError(null); setBusy(true); setAttempt((n) => n + 1); }}>{t("processMonitor.retry")}</button>}</div>}
+      {snapshot?.limited && (view === "processes" || view === "locks") && <div className="object-row"><span className="process-warning" role="status">{t("processMonitor.limitedVisibility")}</span></div>}
+      {view === "locks" && <LockView snapshot={locks} processes={rows} busy={busy} actions={actions} />}
+      {view === "settings" && <SettingsView settings={settings} busy={busy} />}
+      {view === "dashboard" && <ServerDashboard session={sessionId} engine={connection.engine} />}
+      {view === "processes" && <><div className="process-content">
+        <div className="process-table-wrap">
+          <table className="process-table">
+            <thead><tr>{["id", "user", "host", "database", "command", "seconds", "state", "sql"].map((name) => <th key={name}>{t(`processMonitor.${name}`)}</th>)}</tr></thead>
+            <tbody>{filtered.map((row) => <tr key={row.id} tabIndex={0} aria-selected={selectedId === row.id} onClick={() => setSelectedId(row.id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedId(row.id); } }}>
+              <td className="process-id">{row.id}{row.id === snapshot?.ownId && <span className="process-own" title={t("processMonitor.ownHint")}> {t("processMonitor.ownLabel")}</span>}</td><td>{row.user}</td><td>{row.host}</td><td>{row.database ?? "—"}</td><td><span className={`process-state ${row.activity === "idle" ? "idle" : "active"}`}>{row.command}</span></td><td className="process-seconds">{row.seconds ?? "—"}</td><td>{row.state ?? "—"}</td><td className="process-sql">{row.sql ?? "—"}</td>
+            </tr>)}</tbody>
+          </table>
+          {!busy && snapshot && filtered.length === 0 && <div className="empty">{t("processMonitor.noResults")}</div>}
         </div>
-        {view !== "dashboard" && <><label className="process-refresh-label">{t("processMonitor.autoRefresh")}
-          <select aria-label={t("processMonitor.autoRefresh")} value={intervalSeconds} onChange={(e) => setIntervalSeconds(Number(e.target.value))}>
-            <option value={0}>{t("processMonitor.off")}</option><option value={5}>5 s</option><option value={10}>10 s</option><option value={30}>30 s</option>
-          </select>
-        </label>
-        <span className="muted small process-status" role="status">{busy ? t("processMonitor.loading") : updated ? t("processMonitor.updated", { time: updated.toLocaleTimeString(i18n.language) }) : ""}</span>
-        <button onClick={() => void refresh()} disabled={busy || !session.current} title={t("processMonitor.refresh")}><Icon name="refresh" /> {t("processMonitor.refresh")}</button></>}
+        <aside className="process-details" aria-label={t("processMonitor.details")}>
+          <div className="process-details-header">{t("processMonitor.details")}{selected && <span className="muted">#{selected.id}</span>}</div>
+          {selected ? <>
+            <dl><dt>{t("processMonitor.user")}</dt><dd>{selected.user || "—"}</dd><dt>{t("processMonitor.host")}</dt><dd>{selected.host || "—"}</dd><dt>{t("processMonitor.database")}</dt><dd>{selected.database ?? "—"}</dd><dt>{t("processMonitor.state")}</dt><dd>{selected.state ?? selected.command}</dd></dl>
+            <div className="process-sql-label">SQL</div><pre className="process-sql-detail">{selected.sql ?? t("processMonitor.noSql")}</pre>
+            <div className="process-details-actions">
+              <button disabled={!selected.sql} onClick={() => { if (selected.sql) void navigator.clipboard.writeText(selected.sql).catch((e) => setError(message(e))); }}>{t("processMonitor.copySql")}</button>
+              <button disabled={!selected.sql || otherPostgresDatabase} title={otherPostgresDatabase ? t("processMonitor.otherDatabase") : undefined} onClick={() => void openSql(selected)}>{t("processMonitor.openSql")}</button>
+              <button title={connection.engine === "sqlserver" ? t("processMonitor.cancelUnavailable") : undefined} disabled={busy || own || connection.readOnly || cannotVerify || connection.engine === "sqlserver" || selected.activity === "idle" || selected.activity === "unknown"} onClick={() => void act(selected, false)}>{t("processMonitor.cancelQuery")}</button>
+              <button className="danger-text" disabled={busy || own || connection.readOnly || cannotVerify} onClick={() => void act(selected, true)}>{t("processMonitor.endConnection")}</button>
+              {own && <span className="muted small">{t("processMonitor.ownHint")}</span>}
+              {connection.readOnly && <span className="muted small">{t("processMonitor.readOnly")}</span>}
+              {cannotVerify && <span className="muted small">{t("processMonitor.cannotVerify")}</span>}
+              {otherPostgresDatabase && <span className="muted small">{t("processMonitor.otherDatabase")}</span>}
+              {connection.engine === "postgres" && selected.sql && <span className="muted small">{t("processMonitor.postgresSqlLimit")}</span>}
+            </div>
+          </> : <div className="empty small">{t("processMonitor.selectRow")}</div>}
+        </aside>
       </div>
-    </header>
-    {view === "processes" && <div className="process-toolbar">
-      <input type="search" aria-label={t("processMonitor.search")} placeholder={t("processMonitor.search")} value={search} onChange={(e) => setSearch(e.target.value)} />
-      <select aria-label={t("processMonitor.state")} value={filter} onChange={(e) => setFilter(e.target.value)}>
-        <option value="all">{t("processMonitor.allStates")}</option><option value="active">{t("processMonitor.active")}</option><option value="idle">{t("processMonitor.idle")}</option><option value="waiting">{t("processMonitor.waiting")}</option>
-      </select>
-      <select aria-label={t("processMonitor.database")} value={database} onChange={(e) => setDatabase(e.target.value)}>
-        <option value="">{t("processMonitor.allDatabases")}</option><option value="none">{t("processMonitor.noDatabase")}</option>
-        {databases.map((name) => <option key={name} value={`db:${name}`}>{name}</option>)}
-      </select>
-    </div>}
-    {error && <div className="banner banner-warn" role="alert">{error}{!session.current && <button onClick={() => { setError(null); setBusy(true); setAttempt((n) => n + 1); }}>{t("processMonitor.retry")}</button>}</div>}
-    {snapshot?.limited && (view === "processes" || view === "locks") && <div className="banner banner-warn" role="status">{t("processMonitor.limitedVisibility")}</div>}
-    {view === "locks" && <LockView snapshot={locks} processes={rows} busy={busy} actions={actions} />}
-    {view === "settings" && <SettingsView settings={settings} busy={busy} />}
-    {view === "dashboard" && <ServerDashboard session={sessionId} engine={connection.engine} />}
-    {view === "processes" && <><div className="process-content">
-      <div className="process-table-wrap">
-        <table className="process-table">
-          <thead><tr>{["id", "user", "host", "database", "command", "seconds", "state", "sql"].map((name) => <th key={name}>{t(`processMonitor.${name}`)}</th>)}</tr></thead>
-          <tbody>{filtered.map((row) => <tr key={row.id} tabIndex={0} aria-selected={selectedId === row.id} onClick={() => setSelectedId(row.id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedId(row.id); } }}>
-            <td className="process-id">{row.id}{row.id === snapshot?.ownId && <span className="process-own" title={t("processMonitor.ownHint")}> {t("processMonitor.ownLabel")}</span>}</td><td>{row.user}</td><td>{row.host}</td><td>{row.database ?? "—"}</td><td><span className={`process-state ${row.activity === "idle" ? "idle" : "active"}`}>{row.command}</span></td><td className="process-seconds">{row.seconds ?? "—"}</td><td>{row.state ?? "—"}</td><td className="process-sql">{row.sql ?? "—"}</td>
-          </tr>)}</tbody>
-        </table>
-        {!busy && snapshot && filtered.length === 0 && <div className="empty">{t("processMonitor.noResults")}</div>}
-      </div>
-      <aside className="process-details" aria-label={t("processMonitor.details")}>
-        <div className="process-details-header">{t("processMonitor.details")}{selected && <span className="muted">#{selected.id}</span>}</div>
-        {selected ? <>
-          <dl><dt>{t("processMonitor.user")}</dt><dd>{selected.user || "—"}</dd><dt>{t("processMonitor.host")}</dt><dd>{selected.host || "—"}</dd><dt>{t("processMonitor.database")}</dt><dd>{selected.database ?? "—"}</dd><dt>{t("processMonitor.state")}</dt><dd>{selected.state ?? selected.command}</dd></dl>
-          <div className="process-sql-label">SQL</div><pre className="process-sql-detail">{selected.sql ?? t("processMonitor.noSql")}</pre>
-          <div className="process-details-actions">
-            <button disabled={!selected.sql} onClick={() => { if (selected.sql) void navigator.clipboard.writeText(selected.sql).catch((e) => setError(message(e))); }}>{t("processMonitor.copySql")}</button>
-            <button disabled={!selected.sql || otherPostgresDatabase} title={otherPostgresDatabase ? t("processMonitor.otherDatabase") : undefined} onClick={() => void openSql(selected)}>{t("processMonitor.openSql")}</button>
-            <button title={connection.engine === "sqlserver" ? t("processMonitor.cancelUnavailable") : undefined} disabled={busy || own || connection.readOnly || cannotVerify || connection.engine === "sqlserver" || selected.activity === "idle" || selected.activity === "unknown"} onClick={() => void act(selected, false)}>{t("processMonitor.cancelQuery")}</button>
-            <button className="danger-text" disabled={busy || own || connection.readOnly || cannotVerify} onClick={() => void act(selected, true)}>{t("processMonitor.endConnection")}</button>
-            {own && <span className="muted small">{t("processMonitor.ownHint")}</span>}
-            {connection.readOnly && <span className="muted small">{t("processMonitor.readOnly")}</span>}
-            {cannotVerify && <span className="muted small">{t("processMonitor.cannotVerify")}</span>}
-            {otherPostgresDatabase && <span className="muted small">{t("processMonitor.otherDatabase")}</span>}
-            {connection.engine === "postgres" && selected.sql && <span className="muted small">{t("processMonitor.postgresSqlLimit")}</span>}
-          </div>
-        </> : <div className="empty small">{t("processMonitor.selectRow")}</div>}
-      </aside>
+      <footer className="process-footer"><span>{t("processMonitor.count", { shown: filtered.length, total: rows.length })}</span><span>{t("processMonitor.visibility")}</span></footer></>}
     </div>
-    <footer className="process-footer"><span>{t("processMonitor.count", { shown: filtered.length, total: rows.length })}</span><span>{t("processMonitor.visibility")}</span></footer></>}
   </section>;
 }
