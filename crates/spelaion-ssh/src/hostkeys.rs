@@ -1,4 +1,13 @@
 //! Verification of each server's key against `known_hosts`.
+//!
+//! Post-quantum hybrid host keys (`ssh-mldsa44-ed25519`, SDB-639, the rule SpelaionSSH's ADR-029
+//! sets for the files the two share): where the file that decides pins a hybrid key for a host,
+//! only a hybrid pin authenticates it. The hop asks for the hybrid type alone, a classical key
+//! is a changed key, and a server that has no hybrid key is refused the same way, never let in
+//! by a classical line beside the hybrid one. Those lines stay in the file. SpelaionDB reads
+//! hybrid lines and never writes one: the key it learns is the one the server presented, and a
+//! host is learned only when no file names it. `ssh-mldsa87-p384` stays off until an OpenSSH
+//! release has it: a line pinning it is refused like any key type SpelaionDB cannot read.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -132,20 +141,72 @@ impl KnownHostsFile {
         pins.verdict()
     }
 
-    fn algorithms(&self, host: &str, port: u16) -> Option<Vec<Algorithm>> {
+    fn algorithms(&self, host: &str, port: u16) -> Option<HostPins> {
         let host = host_name(host, port);
         let mut named = false;
-        let mut algorithms = Vec::new();
+        let mut pins = HostPins::default();
         for entry in self.entries.iter() {
             if host_matches(&entry.patterns, &host).expect("validated host pattern") {
                 named = true;
-                let kind = entry.key.algorithm();
-                if entry.marker == Marker::Pin && !algorithms.contains(&kind) {
-                    algorithms.push(kind);
+                if entry.marker == Marker::Pin {
+                    pins.add(entry.key.algorithm(), entry.line);
                 }
             }
         }
-        named.then_some(algorithms)
+        named.then(|| pins.hybrid_alone())
+    }
+}
+
+/// Whether a key type is a post-quantum hybrid one: where a file pins one for a host, only it
+/// authenticates the host (the module's rule).
+pub(crate) fn is_hybrid(algorithm: &Algorithm) -> bool {
+    matches!(algorithm, Algorithm::MlDsa44Ed25519)
+}
+
+/// The key types one file pins for a host, in line order, and the line of its first hybrid pin.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct HostPins {
+    algorithms: Vec<Algorithm>,
+    hybrid_line: Option<usize>,
+}
+
+impl HostPins {
+    fn add(&mut self, algorithm: Algorithm, line: usize) {
+        if algorithm == Algorithm::MlDsa87P384 {
+            return;
+        }
+        if is_hybrid(&algorithm) {
+            self.hybrid_line.get_or_insert(line);
+        }
+        if !self.algorithms.contains(&algorithm) {
+            self.algorithms.push(algorithm);
+        }
+    }
+
+    /// With a hybrid pin, only the hybrid types: the hop asks for nothing else.
+    fn hybrid_alone(mut self) -> Self {
+        if self.hybrid_line.is_some() {
+            self.algorithms.retain(is_hybrid);
+        }
+        self
+    }
+}
+
+/// The key types a hop asks its server for, from the file that decides ([`pinned`]), and,
+/// when that file pins a hybrid key, where: a server that has none of the types asked for has
+/// changed its key (the module's rule).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Pinned {
+    pub(crate) algorithms: Vec<Algorithm>,
+    pub(crate) hybrid: Option<(PathBuf, usize)>,
+}
+
+impl Pinned {
+    fn from(file: &Path, pins: HostPins) -> Self {
+        Self {
+            hybrid: pins.hybrid_line.map(|line| (file.to_path_buf(), line)),
+            algorithms: pins.algorithms,
+        }
     }
 }
 
@@ -290,38 +351,43 @@ fn entry(line: &str) -> Option<(Option<&str>, &str, std::str::SplitWhitespace<'_
 }
 
 /// The key types pinned for a host in the file `verify` decides with (the first that names
-/// it), so the server can be asked to present a key that file can verify. Only plain entries
-/// count (`@revoked` and `@cert-authority` pin nothing). Empty when no file names the host,
-/// or when a file cannot be read: `verify` then reports it.
-pub(crate) fn pinned_algorithms(known: &KnownHosts, host: &str, port: u16) -> Vec<Algorithm> {
+/// it), so the server can be asked to present a key that file can verify: only the hybrid
+/// ones when it pins a hybrid key. Only plain entries count (`@revoked` and `@cert-authority`
+/// pin nothing). Empty when no file names the host, or when a file cannot be read: `verify`
+/// then reports it.
+pub(crate) fn pinned(known: &KnownHosts, host: &str, port: u16) -> Pinned {
     for file in &known.team_files {
-        if let Some(pinned) = file.algorithms(host, port) {
-            return pinned;
+        if let Some(pins) = file.algorithms(host, port) {
+            return Pinned::from(&file.path, pins);
         }
     }
     for file in known.own_files() {
         let bytes = match std::fs::read(file) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => return Vec::new(),
+            Err(_) => return Pinned::default(),
         };
         let Ok(content) = host_fields(&bytes) else {
-            return Vec::new();
+            return Pinned::default();
         };
-        if let Some(pinned) = pinned_in(&content, host, port) {
-            return pinned;
+        if let Some(pins) = pinned_in(&content, host, port) {
+            return Pinned::from(file, pins);
         }
     }
-    Vec::new()
+    Pinned::default()
 }
 
-/// The key types of one file's plain entries for the host, in line order; `None` when the
-/// file does not name it. A line `check_contents` refuses makes the file decide too.
-fn pinned_in(content: &str, host: &str, port: u16) -> Option<Vec<Algorithm>> {
+/// The key types of one file's plain entries for the host, in line order (only the hybrid ones
+/// when it pins one); `None` when the file does not name it. A line `check_contents` refuses
+/// makes the file decide too.
+fn pinned_in(content: &str, host: &str, port: u16) -> Option<HostPins> {
     let host = host_name(host, port);
     let mut named = false;
-    let mut pinned = Vec::new();
-    for (marker, patterns, mut fields) in content.lines().filter_map(entry) {
+    let mut pins = HostPins::default();
+    for (index, line) in content.lines().enumerate() {
+        let Some((marker, patterns, mut fields)) = entry(line) else {
+            continue;
+        };
         match host_matches(patterns, &host) {
             Ok(false) => continue,
             Ok(true) => named = true,
@@ -333,13 +399,11 @@ fn pinned_in(content: &str, host: &str, port: u16) -> Option<Vec<Algorithm>> {
         if marker.is_some() {
             continue;
         }
-        if let Some(kind) = fields.next().and_then(|k| k.parse::<Algorithm>().ok())
-            && !pinned.contains(&kind)
-        {
-            pinned.push(kind);
+        if let Some(kind) = fields.next().and_then(|k| k.parse::<Algorithm>().ok()) {
+            pins.add(kind, index + 1);
         }
     }
-    named.then_some(pinned)
+    named.then(|| pins.hybrid_alone())
 }
 
 fn parse_key<'a>(
@@ -349,15 +413,23 @@ fn parse_key<'a>(
         return Err("expected a host key type and public key");
     };
     match russh::keys::parse_public_key_base64(encoded) {
+        // Off until an OpenSSH release has it (the module's rule).
+        Ok(key) if key.algorithm() == Algorithm::MlDsa87P384 => {
+            Err("invalid or unsupported host key")
+        }
         Ok(key) if key.algorithm().as_str() == kind => Ok((kind, encoded, key)),
         _ => Err("invalid or unsupported host key"),
     }
 }
 
+/// What one file's lines for a host say of the key presented. Classical and hybrid pins are
+/// counted apart: once a hybrid key is pinned, the classical pins no longer decide.
 #[derive(Default)]
 struct Pins {
     first_pin: Option<usize>,
     matched: bool,
+    first_hybrid_pin: Option<usize>,
+    hybrid_matched: bool,
     unsupported: Option<usize>,
 }
 
@@ -371,6 +443,10 @@ impl Pins {
     ) -> Option<HostFile> {
         let matches = key.key_data() == presented.key_data();
         match marker {
+            Marker::Pin if is_hybrid(&key.algorithm()) => {
+                self.first_hybrid_pin.get_or_insert(line);
+                self.hybrid_matched |= matches;
+            }
             Marker::Pin => {
                 self.first_pin.get_or_insert(line);
                 self.matched |= matches;
@@ -386,6 +462,15 @@ impl Pins {
     }
 
     fn verdict(self) -> HostFile {
+        // A hybrid pin decides alone: a classical key presented beside it, even one a
+        // classical line pins, is a changed key at the hybrid line.
+        if let Some(line) = self.first_hybrid_pin {
+            return if self.hybrid_matched {
+                HostFile::Trusted
+            } else {
+                HostFile::Changed(line)
+            };
+        }
         if self.matched {
             HostFile::Trusted
         } else if let Some(line) = self.first_pin {
@@ -554,6 +639,21 @@ pub(crate) async fn verify(
         }
     }
 
+    // SpelaionDB writes no hybrid line (SDB-639): a server no file names, which presents only a
+    // hybrid key (it is asked for one last), is refused before anyone is asked.
+    if is_hybrid(&key.algorithm()) {
+        *outcome.lock().expect("lock poisoned") = Some(SshError::Hop {
+            hop,
+            host: host.to_string(),
+            message: format!(
+                "unknown server, and it presented only a post-quantum hybrid host key ({}), \
+                 which SpelaionDB does not store: pin it in ~/.ssh/known_hosts or the team's \
+                 .spelaion/known_hosts (for example by connecting once with OpenSSH 10.6 or later)",
+                key.algorithm()
+            ),
+        });
+        return false;
+    }
     let info = HostInfo {
         hop,
         host: host.to_string(),
@@ -590,14 +690,190 @@ pub(crate) async fn verify(
 #[cfg(test)]
 mod tests {
     use super::{
-        HostFile, KnownHosts, KnownHostsFile, check_contents, host_fields, pinned_algorithms,
-        pinned_in,
+        HostFile, KnownHosts, KnownHostsFile, check_contents, host_fields, pinned, pinned_in,
     };
     use russh::keys::{Algorithm, EcdsaCurve};
 
     const ED: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
     const OTHER: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIA6rWI3G1sz07DnfFlrouTcysQlj2P+jpNSOEWD9OJ3X";
     const ECDSA: &str = "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHwf2HMM5TRXvo2SQJjsNkiDD5KqiiNjrGVv3UUh+mMT5RHxiRtOnlqvjhQtBq0VpmpCV/PwUdhOig4vkbqAcEc=";
+
+    /// Two `ssh-mldsa44-ed25519` public keys made with OpenSSH 10.6's `ssh-keygen`.
+    const HYBRID_KEYS: &str = include_str!("../tests/fixtures/hybrid_host_keys.pub");
+
+    /// The `n`th hybrid key's base64.
+    fn hybrid(n: usize) -> &'static str {
+        HYBRID_KEYS
+            .lines()
+            .nth(n)
+            .and_then(|line| line.split_whitespace().nth(1))
+            .expect("a hybrid key")
+    }
+
+    fn key(encoded: &str) -> russh::keys::PublicKey {
+        russh::keys::parse_public_key_base64(encoded).unwrap()
+    }
+
+    /// The key types a file pins for a host, as the hop asks for them.
+    fn pinned_types(content: &str, host: &str, port: u16) -> Option<Vec<Algorithm>> {
+        pinned_in(content, host, port).map(|pins| pins.algorithms)
+    }
+
+    #[test]
+    fn a_hybrid_pin_alone_authenticates_the_host_and_keeps_the_classical_lines() {
+        let (h, h2) = (hybrid(0), hybrid(1));
+        assert_eq!(key(h).algorithm(), Algorithm::MlDsa44Ed25519);
+        // A classical line before and after the hybrid one, as OpenSSH 10.6 leaves them.
+        let mixed = format!(
+            "server ssh-ed25519 {ED}\nserver ssh-mldsa44-ed25519 {h}\nserver ecdsa-sha2-nistp256 {ECDSA}\n"
+        );
+        assert_eq!(
+            check_contents(&mixed, "server", 22, &key(h)),
+            HostFile::Trusted
+        );
+        // The classical key a classical line pins no longer authenticates the host: a changed
+        // key, at the hybrid line.
+        assert_eq!(
+            check_contents(&mixed, "server", 22, &key(ED)),
+            HostFile::Changed(2)
+        );
+        assert_eq!(
+            check_contents(&mixed, "server", 22, &key(h2)),
+            HostFile::Changed(2)
+        );
+        // Another host's hybrid line changes nothing for this one.
+        let elsewhere = format!("other ssh-mldsa44-ed25519 {h}\nserver ssh-ed25519 {ED}\n");
+        assert_eq!(
+            check_contents(&elsewhere, "server", 22, &key(ED)),
+            HostFile::Trusted
+        );
+        // A revoked hybrid key is refused like any other.
+        let revoked = format!("{mixed}@revoked server ssh-mldsa44-ed25519 {h}\n");
+        assert!(matches!(
+            check_contents(&revoked, "server", 22, &key(h)),
+            HostFile::Refused(4, _)
+        ));
+        // A hybrid authority is read, and pins nothing, as any authority (SpelaionDB asks for
+        // no host certificate).
+        let authority = format!("@cert-authority server ssh-mldsa44-ed25519 {h}\n");
+        assert!(matches!(
+            check_contents(&authority, "server", 22, &key(h)),
+            HostFile::Refused(1, _)
+        ));
+        assert_eq!(
+            check_contents(&format!("{authority}{mixed}"), "server", 22, &key(h)),
+            HostFile::Trusted
+        );
+    }
+
+    #[test]
+    fn a_team_file_applies_the_same_hybrid_rule() {
+        let dir = std::env::temp_dir().join(format!("spelaion-hybrid-team-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("known_hosts");
+        let h = hybrid(0);
+        std::fs::write(
+            &path,
+            format!(
+                "server ssh-ed25519 {ED}\nserver ssh-mldsa44-ed25519 {h}\n@cert-authority *.example.com ssh-mldsa44-ed25519 {h}\n"
+            ),
+        )
+        .unwrap();
+        let file = KnownHostsFile::read(path).unwrap().unwrap();
+        assert_eq!(file.check("server", 22, &key(h)), HostFile::Trusted);
+        assert_eq!(file.check("server", 22, &key(ED)), HostFile::Changed(2));
+        assert_eq!(
+            file.pin_fields().nth(1),
+            Some(("server ssh-mldsa44-ed25519".into(), h.into()))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pinned_hybrid_key_is_asked_for_alone() {
+        let h = hybrid(0);
+        let content = format!(
+            "server ssh-ed25519 {ED}\nserver ssh-mldsa44-ed25519 {h}\nserver ecdsa-sha2-nistp256 {ECDSA}\nother ssh-ed25519 {ED}\n"
+        );
+        let pins = pinned_in(&content, "server", 22).unwrap();
+        assert_eq!(pins.algorithms, [Algorithm::MlDsa44Ed25519]);
+        assert_eq!(pins.hybrid_line, Some(2));
+        assert_eq!(
+            pinned_types(&content, "other", 22),
+            Some(vec![Algorithm::Ed25519])
+        );
+        // In the file that decides: a team's that names the host wins over the user's hybrid.
+        let dir =
+            std::env::temp_dir().join(format!("spelaion-hybrid-asked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let user = dir.join("user");
+        std::fs::write(&user, &content).unwrap();
+        let team = dir.join("team");
+        std::fs::write(&team, format!("server ssh-ed25519 {ED}\n")).unwrap();
+        let mut known = KnownHosts {
+            team_files: Vec::new(),
+            user_file: Some(user.clone()),
+            app_file: dir.join("missing"),
+        };
+        let from_user = pinned(&known, "server", 22);
+        assert_eq!(from_user.algorithms, [Algorithm::MlDsa44Ed25519]);
+        assert_eq!(from_user.hybrid, Some((user, 2)));
+        known.team_files = vec![KnownHostsFile::read(team).unwrap().unwrap()];
+        let from_team = pinned(&known, "server", 22);
+        assert_eq!(from_team.algorithms, [Algorithm::Ed25519]);
+        assert_eq!(from_team.hybrid, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mldsa87_p384_stays_off() {
+        // Not an OpenSSH key type yet: it is never asked for (nor pinned), and it is not the
+        // hybrid type whose pin decides alone.
+        let mut pins = super::HostPins::default();
+        pins.add(Algorithm::MlDsa87P384, 1);
+        assert!(pins.algorithms.is_empty());
+        assert_eq!(pins.hybrid_line, None);
+        assert!(!super::is_hybrid(&Algorithm::MlDsa87P384));
+    }
+
+    /// A server no file names, which presents only a hybrid key, is refused before the
+    /// question: SpelaionDB writes no hybrid line.
+    #[tokio::test]
+    async fn an_unknown_hosts_hybrid_key_is_never_learned() {
+        let dir =
+            std::env::temp_dir().join(format!("spelaion-hybrid-unknown-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let known = KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: dir.join("known_hosts"),
+        };
+        struct Accepts;
+        #[async_trait::async_trait]
+        impl crate::Interaction for Accepts {
+            async fn confirm_unknown_host(&self, _host: &crate::HostInfo) -> bool {
+                panic!("a hybrid key is refused before the question")
+            }
+            async fn ask_secret(&self, _request: &crate::SecretRequest) -> Option<crate::Secret> {
+                None
+            }
+        }
+        let ui: std::sync::Arc<dyn crate::Interaction> = std::sync::Arc::new(Accepts);
+        let presented = russh::keys::PublicKeyOrCertificate::PublicKey {
+            key: key(hybrid(0)),
+            hash_alg: None,
+        };
+        let outcome = std::sync::Mutex::new(None);
+        assert!(!super::verify(&known, &ui, 0, "server", 22, &presented, &outcome).await);
+        match outcome.into_inner().unwrap() {
+            Some(crate::SshError::Hop { message, .. }) => {
+                assert!(message.contains("does not store"), "{message}")
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(!known.app_file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn matches_all_pins_and_reports_the_real_line() {
@@ -721,18 +997,18 @@ mod tests {
              |1|O33ESRMWPVkMYIwJ1Uw+n877jTo=|cWdlgozUJaXmY2T4RZ/Zx2hQhyE= ssh-rsa AAAA\n"
         );
         // In line order, each type once; another port is another host.
-        assert_eq!(pinned_in(&content, "server", 22), Some(vec![P256, RSA]));
-        assert_eq!(pinned_in(&content, "server", 2222), Some(vec![RSA]));
-        assert_eq!(pinned_in(&content, "other", 22), Some(vec![RSA]));
+        assert_eq!(pinned_types(&content, "server", 22), Some(vec![P256, RSA]));
+        assert_eq!(pinned_types(&content, "server", 2222), Some(vec![RSA]));
+        assert_eq!(pinned_types(&content, "other", 22), Some(vec![RSA]));
         assert_eq!(
-            pinned_in(&content, "GOOD.example.com", 22),
+            pinned_types(&content, "GOOD.example.com", 22),
             Some(vec![Algorithm::Ed25519])
         );
-        assert_eq!(pinned_in(&content, "bad.example.com", 22), None);
+        assert_eq!(pinned_types(&content, "bad.example.com", 22), None);
         // Hashed names, with and without a port (the same hashes as above).
-        assert_eq!(pinned_in(&content, "example.com", 22), Some(vec![P256]));
-        assert_eq!(pinned_in(&content, "example.com", 2222), Some(vec![RSA]));
-        assert_eq!(pinned_in(&content, "nowhere", 22), None);
+        assert_eq!(pinned_types(&content, "example.com", 22), Some(vec![P256]));
+        assert_eq!(pinned_types(&content, "example.com", 2222), Some(vec![RSA]));
+        assert_eq!(pinned_types(&content, "nowhere", 22), None);
     }
 
     #[test]
@@ -740,12 +1016,12 @@ mod tests {
         let content = format!(
             "@revoked server ssh-rsa AAAA\n@cert-authority server ssh-ed25519 {ED}\n@revoked\n"
         );
-        assert_eq!(pinned_in(&content, "server", 22), Some(vec![]));
+        assert_eq!(pinned_types(&content, "server", 22), Some(vec![]));
         let with_pin = format!("{content}server ecdsa-sha2-nistp256 {ECDSA}\n");
-        assert_eq!(pinned_in(&with_pin, "server", 22), Some(vec![P256]));
+        assert_eq!(pinned_types(&with_pin, "server", 22), Some(vec![P256]));
         // A line verify refuses (an invalid hash) makes the file decide, with nothing pinned.
         assert_eq!(
-            pinned_in("|1|YQ==|YQ== ssh-rsa AAAA\n", "server", 22),
+            pinned_types("|1|YQ==|YQ== ssh-rsa AAAA\n", "server", 22),
             Some(vec![])
         );
     }
@@ -767,9 +1043,9 @@ mod tests {
             user_file: Some(user),
             app_file: dir.join("missing"),
         };
-        assert_eq!(pinned_algorithms(&known, "server", 22), [P256]);
-        assert_eq!(pinned_algorithms(&known, "elsewhere", 22), [RSA]);
-        assert!(pinned_algorithms(&known, "unknown", 22).is_empty());
+        assert_eq!(pinned(&known, "server", 22).algorithms, [P256]);
+        assert_eq!(pinned(&known, "elsewhere", 22).algorithms, [RSA]);
+        assert!(pinned(&known, "unknown", 22).algorithms.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -11,8 +11,25 @@ spelaion-driver-api.workspace = true
 async-trait.workspace = true
 data-encoding = "2"
 ring = "0.17"
-# ring instead of aws-lc-rs (the default), which needs CMake and NASM on Windows.
-russh = { version = "0.65", default-features = false, features = ["ring", "flate2", "rsa"] }
+# ring instead of aws-lc-rs (the default), which needs CMake and NASM on Windows. 0.66 puts
+# behind features what 0.65 always built: the algorithms of ADR-097's lists (AES-CTR and GCM,
+# the ECDH curves and finite-field Diffie-Hellman, ML-KEM, HMAC-SHA1), ECDSA and RSA keys, and
+# encrypted key files. `key-mldsa` reads and verifies post-quantum hybrid host keys
+# (`ssh-mldsa44-ed25519`, SDB-639). CBC, 3DES and DSA stay out, as before.
+russh = { version = "0.66", default-features = false, features = [
+    "ring",
+    "flate2",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "kex-dh",
+    "kex-ecdh",
+    "kex-mlkem",
+    "hash-sha1",
+    "key-ecdsa",
+    "key-rsa",
+    "key-encryption",
+    "key-mldsa",
+] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "process", "io-util", "time", "sync", "rt", "macros"] }
 
