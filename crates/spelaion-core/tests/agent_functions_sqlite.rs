@@ -91,6 +91,37 @@ fn reaches_outside<T: std::fmt::Debug>(result: Result<T, ReadError>, sql: &str) 
     }
 }
 
+/// `sqlite_dbpage`'s refusal (SDB-492): refused to agents as a relation, however written.
+#[track_caller]
+fn dbpage_refused(reason: &str, sql: &str) {
+    assert!(
+        reason.contains("is refused to agents") && reason.contains("raw pages"),
+        "{sql}: {reason}"
+    );
+}
+
+/// Every way an agent might name `sqlite_dbpage` in a read: bare, with arguments, with a schema,
+/// quoted, in another case, in a CTE, a subquery and a join.
+const DBPAGE_READS: &[&str] = &[
+    "select * from sqlite_dbpage",
+    "select pgno, length(data) from sqlite_dbpage where pgno = 1",
+    "select * from sqlite_dbpage('main')",
+    "select * from main.sqlite_dbpage",
+    "select * from \"sqlite_dbpage\"",
+    "select * from [SQLITE_DBPAGE]",
+    "select * from \"main\".\"Sqlite_DbPage\"",
+    "with pages as (select * from sqlite_dbpage) select count(*) from pages",
+    "select count(*) from (select data from sqlite_dbpage)",
+    "select (select count(*) from sqlite_dbpage)",
+];
+
+/// And in a write: as its target, and read inside one.
+const DBPAGE_WRITES: &[&str] = &[
+    "update sqlite_dbpage set data = zeroblob(4096) where pgno = 2",
+    "insert into main.sqlite_dbpage (pgno, data) values (1, zeroblob(4096))",
+    "delete from \"sqlite_dbpage\" where pgno = 2",
+];
+
 /// Every listed name `catalog` should have, missing from the names it has: `functions` from its
 /// `pragma function_list`, `tables` its table-valued functions.
 fn missing(
@@ -255,6 +286,30 @@ async fn agent_functions_sqlite_local_agents_call_only_listed_functions() {
             .await,
         Err(WriteError::Rejected(_))
     ));
+    // `sqlite_dbpage` is refused to agents however it is written, read or written, before
+    // anything is sent (the bundled SQLite has none: the engine would say "no such table"), and
+    // no entry lifts it (SDB-492).
+    let lifting = local_session(&file.0, &["sqlite_dbpage", "sqlite_*"]).await;
+    let lifting_writer = local_session(&file.0, &["sqlite_dbpage", "sqlite_*"]).await;
+    for sql in DBPAGE_READS {
+        for s in [&session, &lifting] {
+            match s.run_read_only(sql, &limits()).await {
+                Err(ReadError::Rejected(reason)) => dbpage_refused(&reason, sql),
+                other => panic!("{sql}: {other:?}"),
+            }
+        }
+    }
+    for sql in DBPAGE_WRITES
+        .iter()
+        .chain(&["insert into t (id, v) select pgno, 'x' from sqlite_dbpage"])
+    {
+        for s in [&writer, &lifting_writer] {
+            match s.run_unattended_write(sql, &write_limits()).await {
+                Err(WriteError::Rejected(reason)) => dbpage_refused(&reason, sql),
+                other => panic!("{sql}: {other:?}"),
+            }
+        }
+    }
     // Nothing refused was written.
     assert_eq!(
         column(&session, "select count(*) from t").await.unwrap(),
@@ -449,6 +504,28 @@ async fn agent_functions_sqlite_on_a_server_list_matches_the_shell_and_is_enforc
             Err(WriteError::Rejected(reason) | WriteError::FunctionNotListed(reason)) => {
                 assert!(reason.contains(refused), "{sql}: {reason}")
             }
+            other => panic!("{sql}: {other:?}"),
+        }
+    }
+    // `sqlite_dbpage`: this shell has it, and it would hand out the file's raw pages, deleted
+    // rows included. Refused to agents however it is written, and no entry lifts it (SDB-492).
+    // The person's own statements read it (so the shell has it): the refusal is for agents only.
+    let pages = column(session, "select count(*) from sqlite_dbpage")
+        .await
+        .expect("the person reads sqlite_dbpage");
+    assert_ne!(pages, ["0"]);
+    for sql in DBPAGE_READS {
+        match session.run_read_only(sql, &limits()).await {
+            Err(ReadError::Rejected(reason)) => dbpage_refused(&reason, sql),
+            other => panic!("{sql}: {other:?}"),
+        }
+    }
+    for sql in DBPAGE_WRITES
+        .iter()
+        .chain(&["insert into product (name) select data from sqlite_dbpage"])
+    {
+        match session.run_unattended_write(sql, &write_limits()).await {
+            Err(WriteError::Rejected(reason)) => dbpage_refused(&reason, sql),
             other => panic!("{sql}: {other:?}"),
         }
     }

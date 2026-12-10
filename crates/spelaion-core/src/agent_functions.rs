@@ -64,7 +64,27 @@ pub(crate) struct EngineFunctions {
     /// sensitive): a call with more than one part whose last part is one of these, unquoted, is
     /// a method of a value.
     pub(crate) methods: &'static [&'static str],
+    /// Relations agents may not name at all, in lower case: refused wherever a table goes
+    /// (`FROM`, a join, a CTE, a subquery, the target of a write), bare or with arguments,
+    /// with any schema and any quoting, and no entry allows them. An exception to point 6, which
+    /// checks a relation only when it has arguments.
+    pub(crate) refused_relations: &'static [RefusedRelation],
 }
+
+/// A relation agents may not name ([`EngineFunctions::refused_relations`]), and why.
+#[derive(Debug)]
+pub(crate) struct RefusedRelation {
+    pub(crate) name: &'static str,
+    pub(crate) reason: &'static str,
+}
+
+/// SQLite's: what reads or writes the database file's raw pages. `sqlite_dbpage` is in the
+/// test server's `sqlite3` shell (not in the bundled SQLite); read bare, it hands out every page
+/// of the file, the bytes of deleted rows included, and written, it changes them.
+const SQLITE_REFUSED_RELATIONS: &[RefusedRelation] = &[RefusedRelation {
+    name: "sqlite_dbpage",
+    reason: "reads and writes the database file's raw pages, deleted rows included",
+}];
 
 /// How an engine reads the parts of a call's name (ADR-072, point 6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -384,6 +404,7 @@ static POSTGRES: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
         .collect(),
     rules: NameRules::Postgres,
     methods: &[],
+    refused_relations: &[],
 });
 
 /// A built-in cannot be written with a schema on MySQL: `mysql.lower(…)` is a stored function of
@@ -395,6 +416,7 @@ static MYSQL: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
         .collect(),
     rules: NameRules::Mysql,
     methods: &[],
+    refused_relations: &[],
 });
 
 /// A built-in cannot be written with a schema on SQL Server: `sys.len(…)` is no function.
@@ -405,6 +427,7 @@ static SQLSERVER: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
         .collect(),
     rules: NameRules::Sqlserver,
     methods: SQLSERVER_METHODS.as_slice(),
+    refused_relations: &[],
 });
 
 static SQLITE: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
@@ -412,6 +435,7 @@ static SQLITE: LazyLock<EngineFunctions> = LazyLock::new(|| EngineFunctions {
     names: sqlite_lines().map(|(name, _, _)| name).collect(),
     rules: NameRules::Sqlite,
     methods: &[],
+    refused_relations: SQLITE_REFUSED_RELATIONS,
 });
 
 /// The engine's list, or `None` where the engine has none yet and keeps today's check.
@@ -463,6 +487,10 @@ pub enum AgentFunctionRefusal {
     /// It holds a call this check cannot read: refused, as anything the barrier cannot read.
     #[error("{0}")]
     Unreadable(String),
+    /// It names a relation agents may not name at all ([`EngineFunctions::refused_relations`]):
+    /// no entry allows it.
+    #[error("{0}")]
+    RefusedRelation(String),
 }
 
 /// [`classify_read_only`] for what an agent sends (`run_query`, `explain_query`), with the
@@ -482,7 +510,8 @@ pub fn classify_agent_read(
                 AgentFunctionRefusal::NotListed(_) => {
                     ReadError::FunctionNotListed(refusal.to_string())
                 }
-                AgentFunctionRefusal::Unreadable(reason) => ReadError::Rejected(reason),
+                AgentFunctionRefusal::Unreadable(reason)
+                | AgentFunctionRefusal::RefusedRelation(reason) => ReadError::Rejected(reason),
             },
         )?;
     }
@@ -536,6 +565,33 @@ struct Seen {
 }
 
 impl Calls<'_> {
+    /// Refuses a relation agents may not name ([`EngineFunctions::refused_relations`]): its
+    /// own name (the last part), as the engine reads it, whatever schema or quotes it is
+    /// written with.
+    fn relation(&self, relation: &ObjectName) -> ControlFlow<AgentFunctionRefusal> {
+        let Some(ObjectNamePart::Identifier(ident)) = relation.0.last() else {
+            // A name built by a function: `call` refuses it where it is a call; as a table, it
+            // names nothing this list could compare.
+            return ControlFlow::Continue(());
+        };
+        if self.list.refused_relations.is_empty() {
+            return ControlFlow::Continue(());
+        }
+        let (name, _) = read_part(self.list.rules, ident, true, relation.0.len() > 1);
+        match self
+            .list
+            .refused_relations
+            .iter()
+            .find(|refused| refused.name == name)
+        {
+            Some(refused) => ControlFlow::Break(AgentFunctionRefusal::RefusedRelation(format!(
+                "{relation} is refused to agents: it {}",
+                refused.reason
+            ))),
+            None => ControlFlow::Continue(()),
+        }
+    }
+
     fn call(&mut self, name: &ObjectName) -> ControlFlow<AgentFunctionRefusal> {
         // A method of a value (`x.value(…)`, `t.c.STAsText()`), by its own name as written.
         if name.0.len() > 1 && self.is_method(name.0.last()) {
@@ -654,6 +710,12 @@ fn read_part(rules: NameRules, ident: &Ident, last: bool, qualified: bool) -> (S
 impl Visitor for Calls<'_> {
     type Break = AgentFunctionRefusal;
 
+    fn pre_visit_relation(&mut self, relation: &ObjectName) -> ControlFlow<Self::Break> {
+        // Every table name, wherever it goes (`FROM`, a join, a CTE's body, a subquery, the
+        // target of `INSERT`, `UPDATE` or `DELETE`), with or without arguments.
+        self.relation(relation)
+    }
+
     fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<Self::Break> {
         // A call anywhere an expression goes: the select list, WHERE, ORDER BY, an aggregate's
         // FILTER and ORDER BY, a window, a DEFAULT, an index's expression, ON CONFLICT,
@@ -699,11 +761,14 @@ impl Visitor for Calls<'_> {
                 ..
             } => {
                 self.seen.table_functions += 1;
+                // A refused relation's own refusal first: no entry lifts it.
+                self.relation(name)?;
                 self.call(name)
             }
             // `LATERAL f(…)`.
             TableFactor::Function { name, .. } => {
                 self.seen.functions += 1;
+                self.relation(name)?;
                 self.call(name)
             }
             _ => ControlFlow::Continue(()),
@@ -816,6 +881,7 @@ pub(crate) mod tests {
         system_schemas: &["pg_catalog"],
         rules: NameRules::Postgres,
         methods: &[],
+        refused_relations: &[],
         names: [
             "lower",
             "upper",
@@ -1809,7 +1875,6 @@ pub(crate) mod tests {
             ("select * from pragma_optimize(65538)", "pragma_optimize"),
             ("select sqlite_log(1, 'x')", "sqlite_log"),
             ("select fts5(null)", "fts5"),
-            ("select * from sqlite_dbpage('main')", "sqlite_dbpage"),
             ("select * from bytecode('select 1')", "bytecode"),
             ("select * from fts3tokenize('simple', 'x')", "fts3tokenize"),
             // No schema names a built-in, and quoting does not make another name.
@@ -1830,14 +1895,70 @@ pub(crate) mod tests {
         }
         // A virtual table read without arguments is a table to the list (ADR-072, point 6), as
         // any relation is: the read barrier (`query_only`) is what stops `pragma_optimize`'s
-        // ANALYZE, and `sqlite_dbpage` (which the bundled SQLite leaves out) reads the file's
-        // own pages.
+        // ANALYZE.
+        assert!(sqlite("select * from pragma_optimize", &none).is_ok());
+        // `sqlite_dbpage` is the exception: the file's raw pages, deleted rows included, are
+        // refused to agents however the relation is written, read or written, and no entry
+        // lifts it (SDB-492, Pablo's decision).
+        let lifted = entries(&["sqlite_dbpage", "main.sqlite_dbpage", "sqlite_*", "main.*"]);
+        let refused_read = |sql: &str, functions: &AgentFunctions| match sqlite(sql, functions) {
+            Err(ReadError::Rejected(reason)) => assert!(
+                reason.contains("is refused to agents") && reason.contains("raw pages"),
+                "{sql}: {reason}"
+            ),
+            other => panic!("{sql}: {other:?}"),
+        };
         for sql in [
-            "select * from pragma_optimize",
             "select * from sqlite_dbpage",
+            "select data from sqlite_dbpage where pgno = 1",
+            "select * from sqlite_dbpage('main')",
+            "select * from sqlite_dbpage(1)",
+            "select * from main.sqlite_dbpage",
+            "select * from temp.sqlite_dbpage",
+            "select * from \"sqlite_dbpage\"",
+            "select * from [sqlite_dbpage]",
+            "select * from `sqlite_dbpage`",
+            "select * from \"main\".\"SQLITE_DBPAGE\"",
+            "select * from SQLite_DbPage",
+            "select * from sqlite_dbpage as p",
+            "select count(*) from t join sqlite_dbpage p on p.pgno = t.a",
+            "select * from t where a in (select pgno from sqlite_dbpage)",
+            "select (select data from sqlite_dbpage limit 1)",
+            "select exists (select 1 from sqlite_dbpage)",
+            "with pages as (select * from sqlite_dbpage) select * from pages",
+            "with recursive r(n) as (select 1 union all select n + 1 from r, sqlite_dbpage where n < 3) select * from r",
+            "select * from (select * from sqlite_dbpage) x",
+            "select a from t union all select pgno from sqlite_dbpage",
         ] {
-            assert!(sqlite(sql, &none).is_ok(), "{sql}");
+            refused_read(sql, &none);
+            refused_read(sql, &lifted);
         }
+        let refused_write = |sql: &str| {
+            for functions in [&none, &lifted] {
+                match crate::check_agent_write(&spelaion_dialect::SqliteDialect, sql, functions) {
+                    Err(crate::WriteError::Rejected(reason)) => assert!(
+                        reason.contains("is refused to agents") && reason.contains("raw pages"),
+                        "{sql}: {reason}"
+                    ),
+                    other => panic!("{sql}: {other:?}"),
+                }
+            }
+        };
+        for sql in [
+            "insert into sqlite_dbpage (pgno, data) values (1, x'00')",
+            "insert into main.sqlite_dbpage values (1, x'00')",
+            "insert into \"SQLITE_DBPAGE\" (pgno, data) select 1, x'00'",
+            "update sqlite_dbpage set data = x'00' where pgno = 1",
+            "delete from sqlite_dbpage where pgno = 2",
+            "insert into t (a) select pgno from sqlite_dbpage",
+            "update t set a = (select pgno from sqlite_dbpage limit 1) where a = 1",
+            "delete from t where a in (select pgno from sqlite_dbpage)",
+        ] {
+            refused_write(sql);
+        }
+        // Only that name: a table whose name merely starts so is a table.
+        assert!(sqlite("select * from sqlite_dbpages", &none).is_ok());
+        assert!(sqlite("select sqlite_dbpage from t", &none).is_ok());
         let sql = "insert into t (a) values (my_func(1))";
         assert!(matches!(
             crate::check_agent_write(&spelaion_dialect::SqliteDialect, sql, &none),
