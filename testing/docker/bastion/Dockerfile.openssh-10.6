@@ -1,0 +1,22 @@
+# The bastion with OpenSSH 10.6, which makes and offers a post-quantum hybrid host key
+# (`ssh-mldsa44-ed25519`) by default (SDB-639). The same bastion as `Dockerfile` (same
+# `sshd_config`: port forwarding only, no shell) on a newer OpenSSH. No Alpine release has 10.6
+# yet, so it comes from edge; the version is pinned so that the build fails rather than move to
+# another OpenSSH when edge does.
+FROM alpine:edge
+
+RUN apk add --no-cache 'openssh-server~10.6' \
+ && adduser -D -s /bin/sh spelaion \
+ # Alpine locks accounts without a password and sshd rejects them even with a key.
+ && echo 'spelaion:*' | chpasswd -e \
+ && mkdir -p /etc/ssh/authorized_keys \
+ # No host keys in the image: each container generates its own at startup.
+ && rm -f /etc/ssh/ssh_host_*
+
+COPY sshd_config /etc/ssh/sshd_config
+
+EXPOSE 22 2200
+# `ssh-keygen -A` makes the hybrid key beside the classical ones, and port 22 offers them all.
+# Port 2200 is the same server with only its classical keys: where a client pins the hybrid key,
+# it is a server that does not present it.
+CMD ["/bin/sh", "-c", "ssh-keygen -A && /usr/sbin/sshd -p 2200 -o PidFile=/run/sshd-2200.pid -h /etc/ssh/ssh_host_ed25519_key -h /etc/ssh/ssh_host_ecdsa_key -h /etc/ssh/ssh_host_rsa_key && exec /usr/sbin/sshd -D -e"]

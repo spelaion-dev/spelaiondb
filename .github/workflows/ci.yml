@@ -127,6 +127,8 @@ jobs:
       # Harper (SDB-335), through its pinned plugin. Second phase, with the warehouses.
       SPELAION_TEST_HARPER: 127.0.0.1:19925
       SPELAION_TEST_SSH: 127.0.0.1:2221
+      # The OpenSSH 10.6 bastion with a post-quantum hybrid host key (SDB-639).
+      SPELAION_TEST_SSH_PQ: 127.0.0.1:2231
       SPELAION_TEST_SSH_AGENT: "1"
       # The test proxies (ADR-027) from testing/docker/proxy.
       SPELAION_TEST_SOCKS: 127.0.0.1:11080
