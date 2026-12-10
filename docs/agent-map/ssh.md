@@ -8,9 +8,19 @@
   differently blocks, and one pinning the presented key is enough only when none differs
   (`hostkeys::verify`, `a_key_any_open_folder_pins_differently_blocks`). Then the user's and
   SpelaionDB's, where the first that names the host decides. Each hop
-  asks its server for the key types pinned for it first (`hostkeys::pinned_algorithms`, as
+  asks its server for the key types pinned for it first (`hostkeys::pinned`, as
   OpenSSH does), so a file that pins only an ECDSA or RSA key still verifies the server; the
-  check never changes. Its key exchanges, ciphers and MACs are `tunnel.rs`'s `KEX_ORDER`,
+  check never changes. Post-quantum hybrid host keys (SDB-639, russh's `key-mldsa`): where the
+  deciding file pins a `ssh-mldsa44-ed25519` key for the host, only that type is asked for and
+  only a hybrid pin can match (`Pins::verdict`); the classical lines beside it stay in the file
+  but no longer authenticate the host, and a server without the hybrid key is a
+  `HostKeyChanged` at the hybrid line (`HandshakeFailed::no_host_key_type` in `tunnel.rs`),
+  never a fallback. SpelaionDB never writes a hybrid line: an unknown host presenting only one
+  is refused before the dialog. `ssh-mldsa87-p384` stays off (never asked, never pinned) until
+  an OpenSSH release has it. Host certificates are still never negotiated, so a hybrid
+  `@cert-authority` line is read and, like any authority, pins nothing. Live tests:
+  `tests/tunnel.rs`'s hybrid tests against testing/docker's `bastion-pq` (OpenSSH 10.6) with
+  `SPELAION_TEST_SSH_PQ=127.0.0.1:2231`. Its key exchanges, ciphers and MACs are `tunnel.rs`'s `KEX_ORDER`,
   `CIPHER_ORDER` and `MAC_ORDER` (ADR-097): russh's defaults widened only with what OpenSSH's
   client offers by default (the ECDH curves, `aes128-gcm@openssh.com`, and HMAC-SHA1 after
   every SHA-2 MAC), never anything older (MD5, `diffie-hellman-group1-sha1`, CBC, 3DES,

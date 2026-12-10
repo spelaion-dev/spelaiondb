@@ -54,6 +54,12 @@ through a bastion is already verified instead of asking them to accept a fingerp
 server that shows another key is refused. A change to that file is reviewed like a change to
 a connection before it is used.
 
+Post-quantum hybrid host keys (`ssh-mldsa44-ed25519`, which OpenSSH 10.6 servers offer) are read
+there and in `~/.ssh/known_hosts`. Once a file pins one for a server, only that key verifies it:
+its classical lines stay but no longer count, and a server that does not present the hybrid key
+is refused as a changed key. SpelaionDB never adds a hybrid line itself; pin it by copying the
+line `ssh` wrote.
+
 To log in without any password:
 
 - **Client certificates** (PostgreSQL, MySQL, MariaDB): in the SSL tab, the certificate and
