@@ -298,14 +298,19 @@ bundles and from the test server's `sqlite3` shell; SQLite's math functions (`sq
 `ln`…) and `generate_series` are on it for files on a server, whose shell has them, and the
 bundled SQLite answers that they do not exist. Left off: the shell's own functions
 (`readfile`, `writefile` and `edit`, refused for everyone, and `sha3_query`, `usleep`, `fsdir`,
-`shell_*`…, until each is reviewed), `load_extension`, and what writes, logs or reads the file's
-raw pages (FTS3's `optimize()`, `pragma_optimize`, `sqlite_log`, `sqlite_dbpage`).
+`shell_*`…, until each is reviewed), `load_extension`, and what writes or logs (FTS3's
+`optimize()`, `pragma_optimize`, `sqlite_log`).
+**`sqlite_dbpage`, which reads and writes the database file's raw pages (deleted rows
+included), is refused to agents by name**: as a table (`select * from sqlite_dbpage`) as well as
+a call, with any schema (`main.sqlite_dbpage`) or quoting, in a join, a subquery or a CTE, and
+as the target of a write or read inside one. No entry in `[mcp] functions` lifts it. The bundled
+SQLite leaves it out; a server's `sqlite3` shell may have it.
 **Functions an extension adds (SpatiaLite's, a vector extension's) are refused to agents until
 the connection lists them in `[mcp] functions`.** SQLite has no functions written in SQL, so a
 connection's entries matter only for those. On SQLite a name matches in any letter case, quoted
 or not, as SQLite looks it up, and no schema names a built-in. A virtual table read without
 arguments (`select * from pragma_optimize`) is a table to the list, as any relation is: the
-read-only barrier is what stops it from writing.
+read-only barrier is what stops it from writing. `sqlite_dbpage` is the one exception.
 
 **DuckDB has no list**, and will not get one: its barrier is the engine's own setting
 (`enable_external_access = false`), which no function can get around, so a list would refuse
