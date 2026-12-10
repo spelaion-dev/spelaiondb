@@ -60,6 +60,9 @@ OFF=(
   filesystemUnreserved
   getOSKernelVersion
   showCertificate
+  # The headers of the client's own request: they may carry the connection's credentials (older
+  # servers filter `authorization` only in some letter cases), and secrets never reach an agent.
+  getClientHTTPHeader
   # Models and word lists read from the server's files.
   catboostEvaluate
   lemmatize

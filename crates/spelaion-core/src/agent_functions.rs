@@ -2420,6 +2420,10 @@ pub(crate) mod tests {
             ("select filesystemAvailable()", "filesystemAvailable"),
             ("select getOSKernelVersion()", "getOSKernelVersion"),
             ("select showCertificate()", "showCertificate"),
+            (
+                "select getClientHTTPHeader('authorization')",
+                "getClientHTTPHeader",
+            ),
             ("select addressToSymbol(1)", "addressToSymbol"),
             ("select __getScalar('x')", "__getScalar"),
             // A case-sensitive name in another letter case is not the built-in.
