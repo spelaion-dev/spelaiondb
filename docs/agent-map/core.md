@@ -766,7 +766,13 @@
   `SHELL_ON` (today SQLite's math functions, which the bundled build leaves out, and
   `generate_series`). Its `NameRules::Sqlite`: every part in lower case, quoted or not, no
   system schema. A virtual table read without arguments is a table, as ADR-072 point 6 says
-  (`pragma_optimize` is stopped by `query_only`, not by the list). libSQL's dialect is SQLite's,
+  (`pragma_optimize` is stopped by `query_only`, not by the list). The exception is
+  `EngineFunctions::refused_relations` (SQLite's `sqlite_dbpage`, the file's raw pages, by
+  Pablo's decision): `Calls::relation` refuses the name wherever a relation goes
+  (`pre_visit_relation`: `FROM`, joins, CTEs, subqueries, a write's target) and before the call
+  check where it has arguments, comparing the last part as the engine reads it, so a schema or
+  quotes change nothing; it is `AgentFunctionRefusal::RefusedRelation`, a `Rejected` read or
+  write that no entry lifts. libSQL's dialect is SQLite's,
   so it would use the list, but it gets no agents (ADR-058). `tests/agent_functions_sqlite.rs`
   checks the list against both catalogs (the shell's with `SPELAION_TEST_SSH`) and agents'
   reads and writes on a local file and on the server's file. DuckDB gets no list (ADR-072,
