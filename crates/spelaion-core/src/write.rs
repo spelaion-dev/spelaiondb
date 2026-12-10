@@ -341,7 +341,8 @@ pub fn check_agent_write(
     // on the statement and every statement nested in it.
     check_agent_calls(dialect.name(), &statements, functions).map_err(|refusal| match refusal {
         AgentFunctionRefusal::NotListed(_) => WriteError::FunctionNotListed(refusal.to_string()),
-        AgentFunctionRefusal::Unreadable(reason) => WriteError::Rejected(reason),
+        AgentFunctionRefusal::Unreadable(reason)
+        | AgentFunctionRefusal::RefusedRelation(reason) => WriteError::Rejected(reason),
     })
 }
 
