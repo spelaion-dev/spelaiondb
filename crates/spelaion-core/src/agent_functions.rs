@@ -83,13 +83,25 @@ pub(crate) struct RefusedRelation {
     pub(crate) reason: &'static str,
 }
 
-/// SQLite's: what reads or writes the database file's raw pages. `sqlite_dbpage` is in the
-/// test server's `sqlite3` shell (not in the bundled SQLite); read bare, it hands out every page
-/// of the file, the bytes of deleted rows included, and written, it changes them.
-const SQLITE_REFUSED_RELATIONS: &[RefusedRelation] = &[RefusedRelation {
-    name: "sqlite_dbpage",
-    reason: "reads and writes the database file's raw pages, deleted rows included",
-}];
+/// SQLite's: virtual tables that do more than read rows, though written without arguments
+/// they look like any table. `sqlite_dbpage` is in the test server's `sqlite3` shell (not in
+/// the bundled SQLite); read bare, it hands out every page of the file, the bytes of deleted
+/// rows included, and written, it changes them. `pragma_optimize` takes its argument as a
+/// column too (`where arg = …`), and an agent's write is not stopped by `query_only`.
+const SQLITE_REFUSED_RELATIONS: &[RefusedRelation] = &[
+    RefusedRelation {
+        name: "sqlite_dbpage",
+        reason: "reads and writes the database file's raw pages, deleted rows included",
+    },
+    RefusedRelation {
+        name: "pragma_optimize",
+        reason: "runs PRAGMA optimize, which may write to the database",
+    },
+    RefusedRelation {
+        name: "dbstat",
+        reason: "reads how the database file's pages are used",
+    },
+];
 
 /// How an engine reads the parts of a call's name (ADR-072, point 6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2082,6 +2094,65 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn sqlite_refuses_sql_text_and_the_pragma_optimize_and_dbstat_relations() {
+        let lifted = entries(&[
+            "sha3*",
+            "sha3_query",
+            "pragma_optimize",
+            "pragma_*",
+            "dbstat",
+            "main.*",
+        ]);
+        for functions in [&AgentFunctions::default(), &lifted] {
+            for (sql, reason) in [
+                ("select sha3_query('select 1')", "runs SQL given as text"),
+                (
+                    "with x as (select SHA3_QUERY(a) v from t) select * from x",
+                    "runs SQL given as text",
+                ),
+                ("select * from pragma_optimize", "is refused to agents"),
+                (
+                    "select * from pragma_optimize where arg = 65538",
+                    "is refused to agents",
+                ),
+                (
+                    "select * from pragma_optimize(65538)",
+                    "is refused to agents",
+                ),
+                (
+                    "select * from main.\"PRAGMA_OPTIMIZE\"",
+                    "is refused to agents",
+                ),
+                ("select * from dbstat", "is refused to agents"),
+                ("select * from dbstat('main')", "is refused to agents"),
+                (
+                    "select a from t where a in (select pageno from [DbStat])",
+                    "is refused to agents",
+                ),
+            ] {
+                match sqlite(sql, functions) {
+                    Err(ReadError::Rejected(why)) => {
+                        assert!(why.contains(reason), "{sql}: {why}")
+                    }
+                    other => panic!("{sql}: {other:?}"),
+                }
+                let write = format!("insert into t (a) select 1 where exists ({sql})");
+                // A CTE cannot stand inside `exists (…)` for this parser; the plain read covers it.
+                if sql.starts_with("with") {
+                    continue;
+                }
+                match crate::check_agent_write(&spelaion_dialect::SqliteDialect, &write, functions)
+                {
+                    Err(crate::WriteError::Rejected(why)) => {
+                        assert!(why.contains(reason), "{write}: {why}")
+                    }
+                    other => panic!("{write}: {other:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
     fn sqlite_refuses_what_is_not_a_built_in_that_only_computes() {
         let none = AgentFunctions::default();
         for (sql, name) in [
@@ -2093,7 +2164,6 @@ pub(crate) mod tests {
             ("select st_area(g) from t", "st_area"),
             ("select my_func(1)", "my_func"),
             // The shell's own, besides the file functions refused for everyone.
-            ("select sha3_query('select 1')", "sha3_query"),
             (
                 "select shell_add_schema('x', 'main', 't')",
                 "shell_add_schema",
@@ -2105,7 +2175,6 @@ pub(crate) mod tests {
             // Built-ins that write, log or hand out pointers, and what reads raw pages or
             // compiles SQL text.
             ("select optimize(t) from t", "optimize"),
-            ("select * from pragma_optimize(65538)", "pragma_optimize"),
             ("select sqlite_log(1, 'x')", "sqlite_log"),
             ("select fts5(null)", "fts5"),
             ("select * from bytecode('select 1')", "bytecode"),
@@ -2119,18 +2188,11 @@ pub(crate) mod tests {
                 "select a from t where a in (select my_func(b) from u)",
                 "my_func",
             ),
-            (
-                "with x as (select sha3_query(a) v from t) select * from x",
-                "sha3_query",
-            ),
         ] {
             sqlite_not_listed(sql, &none, name);
         }
         // A virtual table read without arguments is a table to the list (ADR-072, point 6), as
-        // any relation is: the read barrier (`query_only`) is what stops `pragma_optimize`'s
-        // ANALYZE.
-        assert!(sqlite("select * from pragma_optimize", &none).is_ok());
-        // `sqlite_dbpage` is the exception: the file's raw pages, deleted rows included, are
+        // any relation is. `sqlite_dbpage` is an exception: the file's raw pages, deleted rows included, are
         // refused to agents however the relation is written, read or written, and no entry
         // lifts it (SDB-492, Pablo's decision).
         let lifted = entries(&["sqlite_dbpage", "main.sqlite_dbpage", "sqlite_*", "main.*"]);

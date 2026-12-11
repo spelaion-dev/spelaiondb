@@ -729,6 +729,8 @@ fn sql_text_functions(engine: &str) -> &'static [&'static str] {
         // A catalog's `system.query(query => '…')` (and `raw_query` in some connectors) sends
         // its text to the database behind the catalog, which may write.
         "trino" => &["query", "raw_query"],
+        // The `sqlite3` shell's (a file on a server): it runs the SQL it hashes.
+        "sqlite" => &["sha3_query"],
         _ => &[],
     }
 }

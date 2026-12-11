@@ -122,6 +122,18 @@ const DBPAGE_WRITES: &[&str] = &[
     "delete from \"sqlite_dbpage\" where pgno = 2",
 ];
 
+/// What else is refused to agents on SQLite (SDB-645), with what each refusal says.
+const REFUSED_READS: &[(&str, &str)] = &[
+    ("select sha3_query('select 1')", "runs SQL given as text"),
+    ("select * from pragma_optimize", "is refused to agents"),
+    (
+        "select * from pragma_optimize where arg = 65538",
+        "is refused to agents",
+    ),
+    ("select * from dbstat", "is refused to agents"),
+    ("select * from \"main\".\"DBSTAT\"", "is refused to agents"),
+];
+
 /// Every listed name `catalog` should have, missing from the names it has: `functions` from its
 /// `pragma function_list`, `tables` its table-valued functions.
 fn missing(
@@ -247,7 +259,6 @@ async fn agent_functions_sqlite_local_agents_call_only_listed_functions() {
     // Off the list: refused before anything is sent, reads and writes.
     for (sql, name) in [
         ("select my_func(1)", "my_func"),
-        ("select sha3_query('select 1')", "sha3_query"),
         ("select * from fsdir('.')", "fsdir"),
         ("select * from zipfile('x.zip')", "zipfile"),
         ("select optimize(v) from t", "optimize"),
@@ -264,7 +275,7 @@ async fn agent_functions_sqlite_local_agents_call_only_listed_functions() {
     assert!(
         matches!(
             writer.run_unattended_write(sql, &write_limits()).await,
-            Err(WriteError::FunctionNotListed(reason)) if reason.starts_with("sha3_query()")
+            Err(WriteError::Rejected(reason)) if reason.contains("runs SQL given as text")
         ),
         "{sql}"
     );
@@ -308,6 +319,22 @@ async fn agent_functions_sqlite_local_agents_call_only_listed_functions() {
                 Err(WriteError::Rejected(reason)) => dbpage_refused(&reason, sql),
                 other => panic!("{sql}: {other:?}"),
             }
+        }
+    }
+    let lifting = local_session(&file.0, &["sha3*", "pragma_*", "dbstat"]).await;
+    for (sql, why) in REFUSED_READS {
+        for s in [&session, &lifting] {
+            match s.run_read_only(sql, &limits()).await {
+                Err(ReadError::Rejected(reason)) => {
+                    assert!(reason.contains(why), "{sql}: {reason}")
+                }
+                other => panic!("{sql}: {other:?}"),
+            }
+        }
+        let write = format!("insert into t (id, v) select 9, 'x' where exists ({sql})");
+        match writer.run_unattended_write(&write, &write_limits()).await {
+            Err(WriteError::Rejected(reason)) => assert!(reason.contains(why), "{write}: {reason}"),
+            other => panic!("{write}: {other:?}"),
         }
     }
     // Nothing refused was written.
@@ -477,7 +504,6 @@ async fn agent_functions_sqlite_on_a_server_list_matches_the_shell_and_is_enforc
         reaches_outside(session.run_read_only(sql, &limits()).await, sql);
     }
     for (sql, name) in [
-        ("select sha3_query('select 1')", "sha3_query"),
         ("select usleep(1000)", "usleep"),
         (
             "select shell_add_schema('x', 'main', 't')",
@@ -527,6 +553,17 @@ async fn agent_functions_sqlite_on_a_server_list_matches_the_shell_and_is_enforc
         match session.run_unattended_write(sql, &write_limits()).await {
             Err(WriteError::Rejected(reason)) => dbpage_refused(&reason, sql),
             other => panic!("{sql}: {other:?}"),
+        }
+    }
+    for (sql, why) in REFUSED_READS {
+        match session.run_read_only(sql, &limits()).await {
+            Err(ReadError::Rejected(reason)) => assert!(reason.contains(why), "{sql}: {reason}"),
+            other => panic!("{sql}: {other:?}"),
+        }
+        let write = format!("insert into product (name) select 'x' where exists ({sql})");
+        match session.run_unattended_write(&write, &write_limits()).await {
+            Err(WriteError::Rejected(reason)) => assert!(reason.contains(why), "{write}: {reason}"),
+            other => panic!("{write}: {other:?}"),
         }
     }
     // The session is still there: nothing refused reached the shell, which `-safe` would end.
