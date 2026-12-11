@@ -5,7 +5,7 @@
 //! Every test is bounded: a lost answer fails in seconds instead of hanging.
 
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -88,13 +88,19 @@ async fn one(connection: &dyn Connection, sql: &str) -> String {
         .unwrap_or_else(|| panic!("{sql} returned nothing"))
 }
 
-/// A copy of the plugin's program under another name, which makes it another program (see
-/// its `main`).
+/// The plugin's program under another name, which makes it another program (see its `main`).
 fn program_named(name: &str) -> PathBuf {
     let extension = std::env::consts::EXE_SUFFIX;
-    let path =
-        std::env::temp_dir().join(format!("spelaion-{name}-{}{extension}", std::process::id()));
-    std::fs::copy(PROGRAM, &path).expect("copying the test plugin");
+    // Next to the build, on its file system, so it can be a hard link.
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("spelaion-{name}-{}{extension}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    // A hard link, not a copy: a copy is a file open for writing, and while another test's
+    // thread forks to start a process, its child holds that file open too, so running the copy
+    // can fail with "Text file busy" on Linux. A link opens nothing.
+    if std::fs::hard_link(PROGRAM, &path).is_err() {
+        std::fs::copy(PROGRAM, &path).expect("copying the test plugin");
+    }
     path
 }
 
