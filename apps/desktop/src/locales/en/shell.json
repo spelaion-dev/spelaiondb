@@ -80,6 +80,7 @@
     "openSql": "Open SQL",
     "otherDatabase": "Copy the SQL to open it in a connection to this PostgreSQL database.",
     "postgresSqlLimit": "PostgreSQL may truncate the SQL it reports.",
+    "sqlCut": "The statement is too long: only its start is shown, so it cannot be opened in a query.",
     "cancelQuery": "Cancel query",
     "cancelUnavailable": "SQL Server can only end another session, not cancel its query separately.",
     "endConnection": "End connection",
@@ -781,6 +782,7 @@
     "binaryMatch": "(binary value)"
   },
   "locks": {
+    "truncated": "The server has too many locks to show them all. These are the first ones, with the waiting locks first.",
     "search": "Search locks…",
     "show": "Show",
     "allLocks": "All locks",

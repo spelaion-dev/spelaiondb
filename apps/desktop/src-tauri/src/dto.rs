@@ -2039,6 +2039,8 @@ pub struct ProcessItem {
     pub seconds: Option<String>,
     pub state: Option<String>,
     pub sql: Option<String>,
+    /// `sql` is only the statement's start.
+    pub sql_truncated: bool,
     pub identity: Option<String>,
     pub activity: String,
 }
@@ -2097,6 +2099,8 @@ pub struct BlockingNodeItem {
 pub struct LockSnapshotItem {
     pub own_id: String,
     pub locks: Vec<LockItem>,
+    /// The server has more locks or waits than these.
+    pub truncated: bool,
     pub waits: Vec<LockWaitItem>,
     pub tree: Vec<BlockingNodeItem>,
 }

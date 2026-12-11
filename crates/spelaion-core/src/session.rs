@@ -989,6 +989,24 @@ impl Session {
         self.run(script, RunKind::Metadata, ScriptOptions::default())
     }
 
+    /// [`Session::run_metadata`] cancelled once it runs longer than `timeout`.
+    pub(crate) fn run_metadata_within(
+        &self,
+        script: &str,
+        timeout: std::time::Duration,
+    ) -> BoxStream<'static, CoreEvent> {
+        self.run(script, RunKind::Metadata, within(timeout))
+    }
+
+    /// [`Session::run_parsed`] cancelled once it runs longer than `timeout`.
+    pub(crate) fn run_parsed_within(
+        &self,
+        script: &str,
+        timeout: std::time::Duration,
+    ) -> BoxStream<'static, CoreEvent> {
+        self.run(script, RunKind::Parsed, within(timeout))
+    }
+
     /// Runs a read the core wrote and parses itself (counts, statistics), without masking its
     /// result (ADR-051): the caller must apply [`Session::masking`] to anything it shows.
     pub(crate) fn run_parsed(&self, script: &str) -> BoxStream<'static, CoreEvent> {
@@ -1618,6 +1636,14 @@ impl Session {
             total_statements,
             self.results.clone(),
         )
+    }
+}
+
+/// The options of a run with a statement timeout and nothing else.
+fn within(timeout: std::time::Duration) -> ScriptOptions {
+    ScriptOptions {
+        statement_timeout: Some(timeout),
+        ..Default::default()
     }
 }
 

@@ -11,7 +11,7 @@ import { CONNECTING, DISCONNECTED, connectedWith, isConnected, isConnecting } fr
 import { EngineIcon } from "./EngineIcon";
 import { Icon } from "./Icons";
 import { ObjectSource } from "./ObjectBar";
-import { LockView, SettingsView, type ProcessActions } from "./ServerObservation";
+import { LockView, SettingsView, SQL_PREVIEW, type ProcessActions } from "./ServerObservation";
 import { ServerDashboard } from "./ServerDashboard";
 import { HideSidePanelButton } from "./SidePanelButtons";
 import { Segmented } from "./Segmented";
@@ -276,6 +276,7 @@ export function ProcessMonitor({ connection, onOpenEditor }: { connection: Conne
       </div>}
       {error && <div className="object-row"><span className="error" role="alert">{error}</span>{!session.current && <button onClick={() => { setError(null); setBusy(true); setAttempt((n) => n + 1); }}>{t("processMonitor.retry")}</button>}</div>}
       {snapshot?.limited && (view === "processes" || view === "locks") && <div className="object-row"><span className="process-warning" role="status">{t("processMonitor.limitedVisibility")}</span></div>}
+      {view === "locks" && locks?.truncated && <div className="object-row"><span className="process-warning" role="status">{t("locks.truncated")}</span></div>}
       {view === "locks" && <LockView snapshot={locks} processes={rows} busy={busy} actions={actions} />}
       {view === "settings" && <SettingsView settings={settings} busy={busy} />}
       {view === "dashboard" && <ServerDashboard session={sessionId} engine={connection.engine} />}
@@ -284,7 +285,7 @@ export function ProcessMonitor({ connection, onOpenEditor }: { connection: Conne
           <table className="process-table">
             <thead><tr>{["id", "user", "host", "database", "command", "seconds", "state", "sql"].map((name) => <th key={name}>{t(`processMonitor.${name}`)}</th>)}</tr></thead>
             <tbody>{filtered.map((row) => <tr key={row.id} tabIndex={0} aria-selected={selectedId === row.id} onClick={() => setSelectedId(row.id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedId(row.id); } }}>
-              <td className="process-id">{row.id}{row.id === snapshot?.ownId && <span className="process-own" title={t("processMonitor.ownHint")}> {t("processMonitor.ownLabel")}</span>}</td><td>{row.user}</td><td>{row.host}</td><td>{row.database ?? "—"}</td><td><span className={`process-state ${row.activity === "idle" ? "idle" : "active"}`}>{row.command}</span></td><td className="process-seconds">{row.seconds ?? "—"}</td><td>{row.state ?? "—"}</td><td className="process-sql">{row.sql ?? "—"}</td>
+              <td className="process-id">{row.id}{row.id === snapshot?.ownId && <span className="process-own" title={t("processMonitor.ownHint")}> {t("processMonitor.ownLabel")}</span>}</td><td>{row.user}</td><td>{row.host}</td><td>{row.database ?? "—"}</td><td><span className={`process-state ${row.activity === "idle" ? "idle" : "active"}`}>{row.command}</span></td><td className="process-seconds">{row.seconds ?? "—"}</td><td>{row.state ?? "—"}</td><td className="process-sql">{row.sql?.slice(0, SQL_PREVIEW) ?? "—"}</td>
             </tr>)}</tbody>
           </table>
           {!busy && snapshot && filtered.length === 0 && <div className="empty">{t("processMonitor.noResults")}</div>}
@@ -296,13 +297,14 @@ export function ProcessMonitor({ connection, onOpenEditor }: { connection: Conne
             <div className="process-sql-label">SQL</div><pre className="process-sql-detail">{selected.sql ?? t("processMonitor.noSql")}</pre>
             <div className="process-details-actions">
               <button disabled={!selected.sql} onClick={() => { if (selected.sql) void navigator.clipboard.writeText(selected.sql).catch((e) => setError(message(e))); }}>{t("processMonitor.copySql")}</button>
-              <button disabled={!selected.sql || otherPostgresDatabase} title={otherPostgresDatabase ? t("processMonitor.otherDatabase") : undefined} onClick={() => void openSql(selected)}>{t("processMonitor.openSql")}</button>
+              <button disabled={!selected.sql || selected.sqlTruncated || otherPostgresDatabase} title={selected.sqlTruncated ? t("processMonitor.sqlCut") : otherPostgresDatabase ? t("processMonitor.otherDatabase") : undefined} onClick={() => void openSql(selected)}>{t("processMonitor.openSql")}</button>
               <button title={connection.engine === "sqlserver" ? t("processMonitor.cancelUnavailable") : undefined} disabled={busy || own || connection.readOnly || cannotVerify || connection.engine === "sqlserver" || selected.activity === "idle" || selected.activity === "unknown"} onClick={() => void act(selected, false)}>{t("processMonitor.cancelQuery")}</button>
               <button className="danger-text" disabled={busy || own || connection.readOnly || cannotVerify} onClick={() => void act(selected, true)}>{t("processMonitor.endConnection")}</button>
               {own && <span className="muted small">{t("processMonitor.ownHint")}</span>}
               {connection.readOnly && <span className="muted small">{t("processMonitor.readOnly")}</span>}
               {cannotVerify && <span className="muted small">{t("processMonitor.cannotVerify")}</span>}
               {otherPostgresDatabase && <span className="muted small">{t("processMonitor.otherDatabase")}</span>}
+              {selected.sqlTruncated && <span className="muted small">{t("processMonitor.sqlCut")}</span>}
               {connection.engine === "postgres" && selected.sql && <span className="muted small">{t("processMonitor.postgresSqlLimit")}</span>}
             </div>
           </> : <div className="empty small">{t("processMonitor.selectRow")}</div>}
