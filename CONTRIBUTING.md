@@ -207,8 +207,14 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
   refuses. A step that reads what an earlier one leaves declares it
   (`step("…", { needs: ["<part of its name>"] })`), and the steps it needs run with it. The run
   prints which steps were selected, added for a need or skipped, at the start and again at the
-  end. It also warns about a selected step that reads a variable a left-out step sets, which
-  may need a `needs`. The run executes `e2e/smoke.selected.mjs`, a copy of `smoke.mjs` without
+  end. It also warns about a selected step that reads a variable a left-out step sets (one
+  declared with a value that costs something, or assigned anywhere outside a function, like
+  `panel = await newQuery(…)`), which may need a `needs`. `node e2e/smoke.mjs --check-needs`
+  runs that check on every step alone, without starting the app, and exits 1 for each read
+  that no `needs` covers; `npm run build` runs it too (`scripts/smoke-steps.test.mjs`), so a
+  new step that reads `panel` without saying which step opens it fails in CI. What it cannot
+  see is state that is not a variable (a connection or a tab an earlier step opened): only
+  running the step alone finds that. The run executes `e2e/smoke.selected.mjs`, a copy of `smoke.mjs` without
   the left-out steps, with every line where it was, so stack traces keep `smoke.mjs`'s line
   numbers. `SPELAION_E2E_UNTIL` still works with a selection. For example:
   `node e2e/smoke.mjs --only "five million rows"` (runs the DuckDB step it needs first), or

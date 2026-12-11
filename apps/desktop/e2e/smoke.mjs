@@ -41,7 +41,7 @@ if (process.env.SPELAION_E2E_UNTIL && !readFileSync(import.meta.filename, "utf8"
 // Step selection (SDB-618, e2e/steps.mjs): --list prints the steps; --from, --only and --skip run
 // a copy of this file without the steps left out. Without them nothing here changes the run.
 const stepArguments = parseStepArguments(process.argv.slice(2));
-if (stepArguments.list || stepArguments.active) process.exit(await runSelectedSteps(import.meta.filename, stepArguments));
+if (stepArguments.list || stepArguments.active || stepArguments.checkNeeds) process.exit(await runSelectedSteps(import.meta.filename, stepArguments));
 
 const root = resolve(import.meta.dirname, "../../..");
 const exe = process.env.SPELAION_E2E_EXE ?? join(root, "target/release/spelaion-desktop" + (process.platform === "win32" ? ".exe" : ""));
@@ -2745,7 +2745,7 @@ try {
   await page.getByRole("button", { name: "Close query history" }).click();
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
-  step("Ctrl+Enter runs the statement under the cursor, Ctrl+Shift+Enter all of them", { needs: ["error with its position underlined"] });
+  step("Ctrl+Enter runs the statement under the cursor, Ctrl+Shift+Enter all of them", { needs: ["history: successes, error", "error with its position underlined"] });
   await replaceQuery(panel, "select 'first' as which;\nselect 'second;' as which;\n\n-- the third\nselect 'third' as which");
   // The active result's id, as its result tab carries it (`null` with none).
   const activeResult = () =>
@@ -3201,7 +3201,7 @@ try {
   await firstCellIs("third");
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
-  step("run with no connection: only the whole script can be sent, and the button says so", { needs: ["error with its position underlined"] });
+  step("run with no connection: only the whole script can be sent, and the button says so", { needs: ["history: successes, error", "error with its position underlined"] });
   const tabsWithEditor = await page.getByRole("tab").count();
   await page.keyboard.press("Control+t");
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length === count + 1, tabsWithEditor);
@@ -3218,7 +3218,7 @@ try {
   await panel.locator(".editor-action-run[data-run-target]").waitFor();
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
-  step("risky statements: the core asks before a DELETE without WHERE runs", { needs: ["error with its position underlined"] });
+  step("risky statements: the core asks before a DELETE without WHERE runs", { needs: ["history: successes, error", "error with its position underlined"] });
   await replaceQuery(panel, "create temp table scratch (x);\ninsert into scratch values (1), (2);\ndelete from scratch;");
   await run(panel);
   let risk = page.getByRole("dialog", { name: "Run these statements?" });
@@ -3255,7 +3255,7 @@ try {
   await panel.getByText("Statement 3: 2 rows", { exact: false }).waitFor();
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
-  step("script runs: continue, ask (skip, stop), the summary, and the guard in every mode", { needs: ["error with its position underlined"] });
+  step("script runs: continue, ask (skip, stop), the summary, and the guard in every mode", { needs: ["history: successes, error", "error with its position underlined"] });
   // The tab's run options choose; the core runs the statements and counts them (ADR-035).
   async function runOptions(choose) {
     await actions.getByRole("button", { name: "Run options" }).click();
@@ -3395,7 +3395,7 @@ try {
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step, with the run options of
   // the script runs step (functions, kept when it is left out).
-  step("script runs: the failed statements listed and marked, and the rest run past errors (SDB-570)", { needs: ["error with its position underlined"] });
+  step("script runs: the failed statements listed and marked, and the rest run past errors (SDB-570)", { needs: ["history: successes, error", "error with its position underlined"] });
   {
     // Ten statements, one per line; the 3rd and the 7th repeat a key, the 9th asks first.
     const tenStatements = (table) => [
@@ -3477,7 +3477,7 @@ try {
   }
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
-  step("SQL editor: VS Code line and multi-cursor shortcuts", { needs: ["error with its position underlined"] });
+  step("SQL editor: VS Code line and multi-cursor shortcuts", { needs: ["history: successes, error", "error with its position underlined"] });
   await replaceQuery(panel, "first\nsecond");
   await page.keyboard.press("Control+Home");
   await page.keyboard.press("Shift+Alt+ArrowDown");
@@ -3572,7 +3572,7 @@ try {
   assert.equal(await sqlEditor.innerText(), "Xaa\nXbb\nXcc");
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
-  step("format: Shift+Alt+F and the Format button, one undo step, errors shown", { needs: ["error with its position underlined"] });
+  step("format: Shift+Alt+F and the Format button, one undo step, errors shown", { needs: ["history: successes, error", "error with its position underlined"] });
   await replaceQuery(panel, "select id, total from orders where total > 100 and id < 5");
   await page.keyboard.press("Shift+Alt+F");
   const formatted = "select\n  id,\n  total\nfrom\n  orders\nwhere\n  total > 100\n  and id < 5";
@@ -3587,7 +3587,7 @@ try {
   assert.equal(await sqlEditor.innerText(), "select 'unterminated");
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
-  step("editor actions: keyboard menu, snippets, comments, transforms and core statement selection", { needs: ["error with its position underlined"] });
+  step("editor actions: keyboard menu, snippets, comments, transforms and core statement selection", { needs: ["history: successes, error", "error with its position underlined"] });
   {
     const menu = page.getByRole("menu", { name: "Editor actions" });
     const editorText = async (text) => { await page.waitForFunction((expected) => [...document.querySelectorAll('.tab-panel:not([hidden]) .cm-content .cm-line')].map((line) => line.textContent).join("\n") === expected, text); };
@@ -3962,7 +3962,7 @@ try {
   }
 
   // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
-  step("your own snippets: made in Settings, expanded with Tab through its fields, over a built-in one, and a template for new scripts", { needs: ["SQLite: aggregation"] });
+  step("your own snippets: made in Settings, expanded with Tab through its fields, over a built-in one, and a template for new scripts", { needs: ["history: successes, error", "SQLite: aggregation"] });
   {
     const lines = () => page.evaluate(() => [...document.querySelectorAll(".tab-panel:not([hidden]) .cm-content .cm-line")].map((line) => line.textContent).join("\n"));
     const editorShows = (text) => page.waitForFunction((expected) => [...document.querySelectorAll(".tab-panel:not([hidden]) .cm-content .cm-line")].map((line) => line.textContent).join("\n") === expected, text);
@@ -4078,7 +4078,7 @@ try {
     assert.doesNotMatch(exportedLog, /password\s*[=:]\s*(?!\*\*\*)\S/i, "no password in the log");
   }
 
-  step("Settings › Keyboard shortcuts lists every command and finds one by its name or by its keys (SDB-447)");
+  step("Settings › Keyboard shortcuts lists every command and finds one by its name or by its keys (SDB-447)", { needs: ["history: successes, error"] });
   await withSettings("shortcuts", async (settings) => {
     const rows = settings.locator(".shortcut-table tr[data-command]");
     assert.ok((await rows.count()) > 50, "every command is listed");
@@ -4178,7 +4178,7 @@ try {
   }
 
   // Needs (e2e/steps.mjs): closes and reopens a Shop query tab.
-  step("tabs: Ctrl+W closes, Ctrl+Shift+T reopens with the SQL, Ctrl+Tab goes back to the previous tab", { needs: ["error with its position underlined"] });
+  step("tabs: Ctrl+W closes, Ctrl+Shift+T reopens with the SQL, Ctrl+Tab goes back to the previous tab", { needs: ["history: successes, error", "error with its position underlined"] });
   const queryTabCount = await page.locator(".tabbar .tab").count();
   await sqlEditor.click();
   await page.keyboard.press("Control+w");
@@ -5586,7 +5586,7 @@ try {
   await setLanguage("en");
 
   // Needs (e2e/steps.mjs): in the catalog of Shop, which the explorer step loaded.
-  step("search: names from the explorer's catalog, and a value found in the chosen tables", { needs: ["explorer: view rows and generate SQL written by the core"] });
+  step("search: names from the explorer's catalog, and a value found in the chosen tables", { needs: ["history: successes, error", "explorer: view rows and generate SQL written by the core"] });
   {
     // Ctrl+H shows the search panel with its box focused.
     await page.keyboard.press("Control+h");
@@ -5659,7 +5659,7 @@ try {
   }
 
   // The orders table from the explorer, whose Tables folder the windows step left open.
-  step("table data: pages, WHERE and ORDER BY written and checked by the core", { needs: ["windows: a tab's results in their own window"] });
+  step("table data: pages, WHERE and ORDER BY written and checked by the core", { needs: ["history: successes, error", "windows: a tab's results in their own window"] });
   await ordersNode.locator(".label").dblclick();
   assert.equal(await ordersNode.getAttribute("aria-expanded"), "false");
   await activeTabNamed("orders").waitFor();
@@ -6291,7 +6291,7 @@ try {
   }
 
   // Needs (e2e/steps.mjs): opens orders from Shop's Tables folder, which the windows step left expanded.
-  step("foreign keys: open the referenced row, and the rows that point back to it", { needs: ["windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)"] });
+  step("foreign keys: open the referenced row, and the rows that point back to it", { needs: ["history: successes, error", "windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)"] });
   {
     const gridBox = async () => {
       let box = null;
@@ -6403,7 +6403,7 @@ try {
   }
 
   // Needs (e2e/steps.mjs): opens customer from Shop's Tables folder, which the windows step left expanded.
-  step("selection numbers and column statistics", { needs: ["windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)"] });
+  step("selection numbers and column statistics", { needs: ["foreign keys: open the re", "windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)"] });
   {
     await customerNode.locator(".label").dblclick();
     await activeTabNamed("customer").waitFor();
@@ -6475,7 +6475,7 @@ try {
   }
 
   // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
-  step("charts from a result: points prepared by the core, bar, line and pie, saved as PNG and SVG", { needs: ["SQLite: aggregation"] });
+  step("charts from a result: points prepared by the core, bar, line and pie, saved as PNG and SVG", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
   {
     await replaceQuery(panel, "select c.country, count(*) as orders, round(sum(o.total), 2) as revenue from orders o join customer c on c.id = o.customer_id group by c.country order by revenue desc;");
     await run(panel);
@@ -6594,7 +6594,7 @@ try {
   }
 
   // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
-  step("geometry on a map: WKB read by the core, drawn with no network, tiles only from the user's server", { needs: ["SQLite: aggregation"] });
+  step("geometry on a map: WKB read by the core, drawn with no network, tiles only from the user's server", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
   {
     // Plain WKB blobs (little endian): what DuckDB's spatial and any blob of WKB give.
     const wkb = (type, write) => {
@@ -6880,7 +6880,7 @@ try {
   // checked again after the restart below.
   let savedDiagramMarks = null;
   // Needs (e2e/steps.mjs): from orders in Shop's Tables folder, which the windows step left expanded.
-  step("ER diagram: read from the explorer's catalog, laid out once by the core, panned and zoomed, exported", { needs: ["windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)"] });
+  step("ER diagram: read from the explorer's catalog, laid out once by the core, panned and zoomed, exported", { needs: ["foreign keys: open the re", "windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)"] });
   {
     // Run alone (e2e/steps.mjs), a table data tab can be in front: the diagram's SQL below needs a
     // query tab, as the full run has here.
@@ -7320,7 +7320,7 @@ try {
   }
 
   // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
-  step("query parameters: :name values asked once, written in by the core", { needs: ["SQLite: aggregation"] });
+  step("query parameters: :name values asked once, written in by the core", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
   await replaceQuery(panel, "select :name as who, :n + 1 as next, :name || '!' as again;");
   await run(panel);
   const paramsDialog = page.getByRole("dialog", { name: "Query parameters" });
@@ -7347,7 +7347,7 @@ try {
   await page.getByRole("dialog", { name: "Query parameters" }).waitFor({ state: "detached" });
 
   // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
-  step("saved queries: Ctrl+S names the SQL, the panel opens and deletes it", { needs: ["SQLite: aggregation"] });
+  step("saved queries: Ctrl+S names the SQL, the panel opens and deletes it", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
   await replaceQuery(panel, "select 'snippet_marker' as saved;");
   await page.keyboard.press("Control+s");
   const saveDialog = page.getByRole("dialog", { name: "Save query" });
@@ -7384,7 +7384,7 @@ try {
   await page.getByRole("button", { name: "Close saved queries" }).click();
 
   // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
-  step("SQLite plan: Copy for an assistant shows the text without its literals, from the button and the palette, and copies it", { needs: ["SQLite: aggregation"] });
+  step("SQLite plan: Copy for an assistant shows the text without its literals, from the button and the palette, and copies it", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
   {
     await replaceQuery(panel, "select c.country, o.total from orders o join customer c on c.id = o.customer_id where c.country = 'smoke_secret_value' and o.total > 4242.5;");
     await panel.getByRole("button", { name: "Explain query", exact: true }).click();
@@ -13374,7 +13374,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.equal(await page.locator(".connection-row", { hasText: "Shop copy" }).count(), 0);
   assert.equal(await historySaving("Shop (SQLite)"), false);
   // Needs (e2e/steps.mjs): after the restart, with the export choices table data made before it.
-  step("a repository connection changed since it was trusted is shown before it is used", { needs: ["history, theme and per-connection preference survive an app restart", "table data: pages, WHERE and ORDER BY"] });
+  step("a repository connection changed since it was trusted is shown before it is used", { needs: ["ER diagram: read from the", "history, theme and per-connection preference survive an app restart", "table data: pages, WHERE and ORDER BY"] });
   // A new query on a connection connects as it opens: the change is shown then, before
   // anything of the connection is used. Until it is accepted the tab is not connected and
   // nothing has run in it.
