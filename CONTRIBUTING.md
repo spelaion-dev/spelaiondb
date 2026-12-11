@@ -214,7 +214,14 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
   that no `needs` covers; `npm run build` runs it too (`scripts/smoke-steps.test.mjs`), so a
   new step that reads `panel` without saying which step opens it fails in CI. What it cannot
   see is state that is not a variable (a connection or a tab an earlier step opened): only
-  running the step alone finds that. The run executes `e2e/smoke.selected.mjs`, a copy of `smoke.mjs` without
+  running the step alone finds that, which is `node e2e/smoke.mjs --each-alone` (SDB-655):
+  every step, or the ones `--from`, `--only` and `--skip` name, in a run of its own with only
+  what it needs; a failure is run once more, and a step that fails twice alone is listed as
+  missing a `needs`. `--shard i/n` takes every n-th of them and `--changed-since <ref>` the
+  steps whose lines differ from `<ref>`; `scripts\full-smoke.ps1 -EachAlone` does it with the
+  services up, and takes hours for all the steps. CI does it for the steps a pull request
+  changes (in `smoke-windows.yml`, up to the cut) and weekly for all of them before the cut, in
+  four shards (`smoke-windows-alone.yml`). The run executes `e2e/smoke.selected.mjs`, a copy of `smoke.mjs` without
   the left-out steps, with every line where it was, so stack traces keep `smoke.mjs`'s line
   numbers. `SPELAION_E2E_UNTIL` still works with a selection. For example:
   `node e2e/smoke.mjs --only "five million rows"` (runs the DuckDB step it needs first), or

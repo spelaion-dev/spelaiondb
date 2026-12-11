@@ -5,7 +5,7 @@ branch, and leaves the machine as it found it (SDB-620, SDB-622).
 
 .DESCRIPTION
   scripts\full-smoke.ps1 [-NoBuild [-AllowStaleBuild]] [-ManualHalf] [-KeepContainers]
-                         [-KeepArtifacts] [-SkipH2WithoutJava17] [-BuildJobs N] [-DryRun]
+                         [-KeepArtifacts] [-SkipH2WithoutJava17] [-EachAlone] [-BuildJobs N] [-DryRun]
                          [-RemoveKeptContainers] [smoke.mjs arguments...]
 
 In order:
@@ -45,6 +45,11 @@ else (besides finishing an interrupted run's cleanup).
 
 -KeepArtifacts keeps the screenshots the run wrote and every log.
 
+-EachAlone runs every step alone (smoke.mjs --each-alone, SDB-655): each in a run of its own
+with only what it needs, so a step that passes in the whole run and fails alone is listed; it
+is run once more first, to leave out flakes. Take only some with --only, --from, --skip,
+--shard i/n or --changed-since <ref>. It starts the app once per step: a full pass takes hours.
+
 -SkipH2WithoutJava17 adds --skip "H2 through the JDBC bridge" when `java -version` is missing
 or older than 17 (the JDBC bridge needs Java 17).
 
@@ -71,6 +76,7 @@ param(
     [switch]$KeepContainers,
     [switch]$KeepArtifacts,
     [switch]$SkipH2WithoutJava17,
+    [switch]$EachAlone,
     [switch]$DryRun,
     [switch]$RemoveKeptContainers,
     [int]$BuildJobs = $(if ($env:CARGO_BUILD_JOBS) { [int]$env:CARGO_BUILD_JOBS } else { 4 }),
@@ -589,7 +595,9 @@ function Get-SmokeSummary([string]$output) {
         Error = $(if ($errorLine) { $errorLine[0].Trim() })
         Where = $(if ($where) { $where[0].Trim() })
         # A full run ends with "OK."; one with a step selection prints its plan again instead.
-        Ok = [bool]($lines | Where-Object { $_ -match '^OK\.' -or $_ -match '^Passed with a step selection' })
+        Ok = [bool]($lines | Where-Object { $_ -match '^OK\.' -or $_ -match '^Passed with a step selection' -or $_ -match '^All \d+ steps pass alone\.' })
+        # -EachAlone: the steps that failed alone twice, and the ones that passed on the second run.
+        Alone = @($lines | Where-Object { $_ -match 'fail alone twice' -or $_ -match '^  #\d+ ' -or $_ -match '^Passed only on the second run alone' })
     }
 }
 
@@ -610,6 +618,7 @@ if ($ManualHalf) {
     }
     $smokeArguments += @('--from', $manualHalfStep)
 }
+if ($EachAlone) { $smokeArguments += '--each-alone' }
 $h2Note = $null
 if ($SkipH2WithoutJava17) {
     $java = Get-Command java -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -926,6 +935,9 @@ try {
             if ($s.Error) { Write-Summary "    $($s.Error)" }
             if ($s.Where) { Write-Summary "    $($s.Where)" }
             Write-Summary "    screenshot: $(Join-Path $screenshotsDir 'failure.png')"
+        } elseif ($s.Alone.Count) {
+            Write-Summary '  EACH STEP ALONE:' $(if ($passed) { 'Yellow' } else { 'Red' })
+            foreach ($a in $s.Alone) { Write-Summary "    $($a.Trim())" }
         } elseif ($passed) {
             # Counted from the step lines printed: nested steps print a line of their own, so this can
             # differ from smoke.mjs --list.
