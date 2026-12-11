@@ -500,28 +500,28 @@ async fn mysql_and_mariadb_read_backslashes_as_the_sessions_sql_mode_does() {
                 "two\nlines \\ here",
                 "a\r\n\0\u{1a} \\ b",
             ];
-            run(&case, &session, &["DROP TABLE IF EXISTS ge_copy"], false).await;
+            run(&case, &session, &["DROP TABLE IF EXISTS ge_clip"], false).await;
             run(
                 &case,
                 &session,
-                &["CREATE TABLE ge_copy (n INT PRIMARY KEY, body TEXT)"],
+                &["CREATE TABLE ge_clip (n INT PRIMARY KEY, body TEXT)"],
                 false,
             )
             .await;
             for (n, text) in texts.iter().enumerate() {
                 // As bytes, which both modes read the same.
                 let hex: String = text.bytes().map(|b| format!("{b:02X}")).collect();
-                let insert = format!("insert into ge_copy values ({n}, _utf8mb4 X'{hex}')");
+                let insert = format!("insert into ge_clip values ({n}, _utf8mb4 X'{hex}')");
                 run(&case, &session, &[&insert], false).await;
             }
-            let select = "select n, body from ge_copy order by n";
+            let select = "select n, body from ge_clip order by n";
             let id = run(&case, &session, &[select], false).await.unwrap();
             let stored = session.results().get(id).unwrap();
             let copied = spelaion_core::copy_text(
                 &stored.read().unwrap(),
                 &spelaion_core::ExportOptions {
                     format: spelaion_core::ExportFormat::SqlInsert {
-                        table: "ge_copy".into(),
+                        table: "ge_clip".into(),
                     },
                     rows: 0..texts.len(),
                     columns: vec![0, 1],
@@ -537,7 +537,7 @@ async fn mysql_and_mariadb_read_backslashes_as_the_sessions_sql_mode_does() {
                 usize::from(no_backslash_escapes),
                 "{case}: {copied}"
             );
-            run(&case, &session, &["DELETE FROM ge_copy"], false).await;
+            run(&case, &session, &["DELETE FROM ge_clip"], false).await;
             let events: Vec<CoreEvent> = session.run_script(&copied).collect().await;
             assert!(
                 !events
@@ -546,14 +546,14 @@ async fn mysql_and_mariadb_read_backslashes_as_the_sessions_sql_mode_does() {
                 "{case}: {copied}\n{events:?}"
             );
             for (n, text) in texts.iter().enumerate() {
-                let read = format!("select body from ge_copy where n = {n}");
+                let read = format!("select body from ge_clip where n = {n}");
                 assert_eq!(
                     first_cell(&case, &session, &read).await,
                     *text,
                     "{case}: {copied}"
                 );
             }
-            run(&case, &session, &["DROP TABLE ge_copy"], false).await;
+            run(&case, &session, &["DROP TABLE ge_clip"], false).await;
         }
         run(
             label,
