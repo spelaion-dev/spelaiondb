@@ -120,7 +120,11 @@
   `latest.json` from the latest GitHub release, so releases are never pre-releases;
   `SPELAION_NO_UPDATES` switches them off, as the smoke test does). Update artifacts are signed only in the release workflow
   (`tauri.release.conf.json`, secret `TAURI_SIGNING_PRIVATE_KEY`); never commit a private key.
-  Installers: `npx tauri build` (NSIS + MSI on Windows). Releases: pushing a tag `vX.Y.Z`
+  Installers: `npx tauri build` (NSIS + MSI on Windows). The NSIS installer's hooks
+  (`src-tauri/windows/installer-hooks.nsh`, SDB-648) close what runs the shipped `spelaiondb.exe`
+  (an AI client's `spelaiondb mcp`) before installing or uninstalling, found by its path through
+  the Restart Manager: Tauri's template only closes the app's own binary. Interactive installs ask;
+  passive ones (the updater) and silent ones close it. Releases: pushing a tag `vX.Y.Z`
   runs `.github/workflows/release.yml` (installers for every OS, the `spelaiondb` CLI built once
   per platform by that platform's app job, which ships it inside the app and uploads its archive,
   SDB-129, so a change to the CLI's packaging goes in both app jobs, notes from
