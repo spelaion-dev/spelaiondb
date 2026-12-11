@@ -79,6 +79,8 @@ OFF=(
   fts3tokenize
   # The file's raw pages, with the bytes of deleted rows, and writable.
   sqlite_dbpage
+  # How the file's pages are used.
+  dbstat
   # The connection's other statements, with their SQL text.
   sqlite_stmt
   # Compile SQL given as text.
