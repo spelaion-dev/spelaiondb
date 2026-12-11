@@ -31,6 +31,8 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 const USAGE = `Usage: node e2e/smoke.mjs [screenshots-dir] [--list] [--from <step>] [--only <step>]... [--skip <step>]...
+  --check-needs    check, without starting the app, that no step reads a variable that a step
+                   it does not say it needs sets (SDB-623), and exit
   --list           print every step with its number and exit (the app is not started); with
                    --from, --only or --skip, print what would run and exit
   --from <step>    start at that step and run every step after it
@@ -42,7 +44,7 @@ the first step and the setup steps always run; a step's \`needs\` are run with i
 /** The command line, split into the screenshots folder and the step selection. Without any
  *  of the flags, `screenshots` is `process.argv[2]`, as before. */
 export function parseStepArguments(args) {
-  const selection = { screenshots: undefined, list: false, from: undefined, only: [], skip: [] };
+  const selection = { screenshots: undefined, list: false, checkNeeds: false, from: undefined, only: [], skip: [] };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const value = () => {
@@ -51,6 +53,7 @@ export function parseStepArguments(args) {
       return next;
     };
     if (arg === "--list") selection.list = true;
+    else if (arg === "--check-needs") selection.checkNeeds = true;
     else if (arg === "--from") {
       if (selection.from !== undefined) fail("--from is given twice", true);
       selection.from = value();
@@ -323,13 +326,38 @@ export function selectedSource({ ts, text, source, block, units }, run) {
 }
 
 /** The variables each selected step reads first (before assigning them) whose value comes from
- *  a step left out: a hint that the step may need that one. */
+ *  a step left out: a hint that the step may need that one.
+ *
+ *  A step sets a variable when it declares it with a value that costs something, or assigns it
+ *  anywhere outside a function (`panel = await newQuery(…)`): a variable declared cheaply
+ *  (`let panel;`) is reassigned by many steps, and that is the main hidden link between them
+ *  (SDB-623). The step a read depends on is the last one before it that sets the variable. */
 export function unmetReads({ ts, units }, run) {
-  const setBy = new Map(); // name → the unit that declares it with a value that costs something
+  const topNames = new Set(); // the variables declared at a step's top level
   for (const unit of units) {
     for (const statement of unit.statements) {
-      if (!ts.isVariableStatement(statement) || lightStatement(ts, statement)) continue;
-      for (const name of boundNames(ts, statement.declarationList)) setBy.set(name, unit);
+      if (ts.isVariableStatement(statement)) boundNames(ts, statement.declarationList).forEach((name) => topNames.add(name));
+    }
+  }
+  const setters = new Map(); // name → the units that set it, in order
+  const note = (name, unit) => {
+    const list = setters.get(name) ?? [];
+    if (list.at(-1) !== unit) list.push(unit);
+    setters.set(name, list);
+  };
+  for (const unit of units) {
+    const walk = (node) => {
+      if (ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) return; // not run by the step
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left) && topNames.has(node.left.text)) {
+        note(node.left.text, unit);
+      }
+      ts.forEachChild(node, walk);
+    };
+    for (const statement of unit.statements) {
+      if (ts.isVariableStatement(statement) && !lightStatement(ts, statement)) {
+        for (const name of boundNames(ts, statement.declarationList)) note(name, unit);
+      }
+      walk(statement);
     }
   }
   const unmet = [];
@@ -337,7 +365,7 @@ export function unmetReads({ ts, units }, run) {
     if (!run.has(unit)) continue;
     const first = new Map();
     const visit = (node) => {
-      if (ts.isIdentifier(node) && setBy.has(node.text) && !first.has(node.text)) {
+      if (ts.isIdentifier(node) && setters.has(node.text) && !first.has(node.text)) {
         const parent = node.parent;
         const isName = (ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent) || ts.isMethodDeclaration(parent)) && parent.name === node;
         const declares = (ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isBindingElement(parent)) && parent.name === node;
@@ -348,11 +376,41 @@ export function unmetReads({ ts, units }, run) {
     };
     unit.statements.forEach(visit);
     for (const [name, use] of first) {
-      const from = setBy.get(name);
-      if (use === "read" && from !== unit && !run.has(from)) unmet.push({ unit, name, from });
+      if (use !== "read") continue;
+      const from = setters.get(name).filter((setter) => setter.index < unit.index).at(-1);
+      if (from && !run.has(from)) unmet.push({ unit, name, from });
     }
   }
   return unmet;
+}
+
+/** The steps that run with `unit` alone: the setup steps, and what it needs, and what that needs. */
+function runAlone(units, unit) {
+  const run = new Set(units.filter((other) => other.setup));
+  const pending = [unit];
+  while (pending.length) {
+    const next = pending.pop();
+    if (run.has(next) && next !== unit) continue;
+    run.add(next);
+    pending.push(...next.needs.filter((needed) => !run.has(needed)));
+  }
+  return run;
+}
+
+/** `--check-needs`: each step run alone must not read a variable that a step it does not need
+ *  sets. Static: the app is not started. Returns the exit code. */
+function checkNeeds({ ts, units }) {
+  const steps = { ts, units };
+  let problems = 0;
+  for (const unit of units) {
+    if (unit.setup) continue;
+    for (const { name, from } of unmetReads(steps, runAlone(units, unit)).filter((found) => found.unit === unit)) {
+      problems++;
+      console.log(`#${unit.index} "${unit.name}" reads \`${name}\`, set by ${describe(from)}: add \`needs: ["…"]\` for it`);
+    }
+  }
+  console.log(problems ? `\n${problems} read(s) of a variable a step does not say it needs.` : `All ${units.length} steps read only what they declare or need.`);
+  return problems ? 1 : 0;
 }
 
 function printList(units) {
@@ -390,6 +448,7 @@ export async function runSelectedSteps(file, selection) {
     console.error(`smoke.mjs: ${e.message}`);
     return 2;
   }
+  if (selection.checkNeeds) return checkNeeds(steps);
   if (selection.list && !selection.active) {
     printList(steps.units);
     return 0;
