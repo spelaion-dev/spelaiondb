@@ -13,7 +13,9 @@ accents, TSV, JSON, SQL `INSERT` or a Markdown table). The core writes it in chu
 renamed at the end, so it works with millions of rows and never leaves half-written files.
 
 Drag the edge of a column header to resize the column; double-click the edge to fit it to
-its name and the visible values.
+its name and the visible values. The tab remembers the widths you set for those columns:
+refreshing or running the query again keeps them, and a result with other columns starts at the
+automatic widths.
 
 Clicking a column header sorts the loaded rows ascending, then descending, then back to the
 server's order (also in the right-click menu). The core sorts by the typed values (numbers and

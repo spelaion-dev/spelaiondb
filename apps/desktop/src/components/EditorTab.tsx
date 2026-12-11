@@ -25,7 +25,7 @@ import { latestOnly } from "../latestRequest";
 import { ExportButton } from "./ExportButton";
 import { ResultFilter } from "./ResultFilter";
 import { defaultChart, ResultChart, type ChartSettings } from "./ResultChart";
-import { editabilityStatus, ResultGrid, type GridEditing, type GridEditingState } from "./ResultGrid";
+import { editabilityStatus, ResultGrid, type ColumnWidths, type GridEditing, type GridEditingState } from "./ResultGrid";
 import { TransposedView } from "./TransposedView";
 import { RunOptionsButton, runOptionsOf } from "./RunOptions";
 import { failureMessages, messagesSayMore, restAfter, showsSummary, summaryMessages, summaryShort, type ListedFailure } from "../scriptRun";
@@ -2551,6 +2551,9 @@ export function Results({
   const [filterError, setFilterError] = useState<{ result: number; message: string } | null>(null);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerWidth, setViewerWidth] = useState(420);
+  /** The column widths the user set in the grid (SDB-649), kept here because the grid unmounts
+   *  when a run starts, until its first result. */
+  const [columnWidths, setColumnWidths] = useState<ColumnWidths>({});
   /** Columns hidden in each result's grid (positions only), for the export dialog. */
   const [hiddenColumns, setHiddenColumns] = useState<Record<number, number[]>>({});
   /** Results shown as a chart instead of the grid, and what each chart draws (ADR-040). */
@@ -2775,6 +2778,8 @@ export function Results({
             onViewerOpen={setViewerOpen}
             viewerWidth={viewerWidth}
             onViewerWidth={setViewerWidth}
+            columnWidths={columnWidths}
+            onColumnWidths={setColumnWidths}
             pagingLocked={restoringView || pendingEdits || running || filteringResult === active.id || !!active.paging?.loading || !!editing?.busy}
             refresh={canRefresh && refreshSlot ? {
               target: refreshSlot,
