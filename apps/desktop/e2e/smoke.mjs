@@ -5949,7 +5949,9 @@ try {
     await panel.locator('.grid-scroller[aria-label$="sorted by id, ascending"]').waitFor();
     await tablePageReloadedBy(() => page.mouse.click(box.x + 52 + 20, box.y + 18));
     await panel.locator('.grid-scroller[aria-label$="sorted by id, descending"]').waitFor();
-    assert.equal(await panel.getByRole("textbox", { name: "ORDER BY" }).inputValue(), "id DESC");
+    // The grid shows the sort at once; the ORDER BY is the core's answer, waited for on the
+    // box itself (SDB-598).
+    await page.waitForFunction((box) => box.value === "id DESC", await panel.getByRole("textbox", { name: "ORDER BY" }).elementHandle());
     await range.filter({ hasText: "rows 1–500" }).waitFor();
     // Shift+click adds a second column: the core writes both into the ORDER BY, and two more
     // Shift+clicks turn it descending and take it out again.
