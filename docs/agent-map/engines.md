@@ -14,7 +14,8 @@
   and this repository pins the release it ships (`plugins.toml`). What is the core's stays
   here: the dialect (`spelaion-dialect`'s `mysql.rs`), the session's `sql_mode`
   (`sql_mode.rs`), and how a MySQL string that holds a backslash is written
-  (`export::sql_literal`, `objects::ddl::mysql_string`). `DATE`, `DATETIME` and `TIMESTAMP`
+  (`export::sql_literal`, `objects::ddl::mysql_string`; only the clipboard's copies write it
+  as `'…'`, by the mode the session said, `export::copied_literal`). `DATE`, `DATETIME` and `TIMESTAMP`
   columns arrive as text with their native type (ADR-005 and ADR-006, 2026-11-12 notes): what
   needs them as dates reads them by native type through `temporal.rs`. Here, their tests run
   through that plugin, unchanged: the pinned build next to the program, or, in a development
