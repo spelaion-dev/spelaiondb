@@ -1228,6 +1228,49 @@ try {
     await page.keyboard.press("Control+w");
   }
   await setHistorySaving("Shop (SQLite)", true);
+  step("columns: a width set by hand stays when the same columns come back, and other columns start at their own (SDB-649)");
+  // Its runs stay out of the history, which the history step counts.
+  await setHistorySaving("Shop (SQLite)", false);
+  {
+    const kept = await newQuery("Shop (SQLite)", "select id, name from customer order by id limit 1;");
+    await run(kept);
+    await kept.locator(ROWS, { hasText: /^1 row$/ }).waitFor();
+    const keptGrid = kept.locator(".grid-scroller");
+    const widthsOf = async () => (await keptGrid.getAttribute("data-column-widths")).split(",").map(Number);
+    // The next result of the tab, shown: the row count alone is the same before and after.
+    const nextResult = async (action) => {
+      const before = await kept.locator(".result-tab-item.active").getAttribute("data-result");
+      await action();
+      await page.waitForFunction((old) => {
+        const active = document.querySelector(".tab-panel:not([hidden]) .result-tab-item.active");
+        return active !== null && active.getAttribute("data-result") !== old;
+      }, before);
+      await kept.locator(ROWS, { hasText: /^1 row$/ }).waitFor();
+    };
+    const [idWidth, nameWidth] = await widthsOf();
+    const keptBox = await keptGrid.boundingBox();
+    // Row numbers take 52 px while the result has under 10,000 rows.
+    const idEdge = keptBox.x + 52 + idWidth;
+    await page.mouse.move(idEdge - 1, keptBox.y + 18);
+    await page.mouse.down();
+    await page.mouse.move(idEdge + 60, keptBox.y + 18, { steps: 5 });
+    await page.mouse.up();
+    assert.deepEqual(await widthsOf(), [idWidth + 61, nameWidth]);
+    await nextResult(() => kept.locator(".result-tools").getByRole("button", { name: "Refresh", exact: true }).click());
+    assert.deepEqual(await widthsOf(), [idWidth + 61, nameWidth], "Refresh keeps the width set by hand");
+    await nextResult(() => run(kept));
+    assert.deepEqual(await widthsOf(), [idWidth + 61, nameWidth], "running the query again keeps the width set by hand");
+    // Other columns: each one at its automatic width, as in the first result.
+    await replaceQuery(kept, "select name, id from customer order by id limit 1;");
+    await nextResult(() => run(kept));
+    assert.deepEqual(await widthsOf(), [nameWidth, idWidth], "another set of columns starts at the automatic widths");
+    // And the first columns, back in the tab, take the width set on them.
+    await replaceQuery(kept, "select id, name from customer order by id limit 1;");
+    await nextResult(() => run(kept));
+    assert.deepEqual(await widthsOf(), [idWidth + 61, nameWidth], "the same columns again take the width set by hand");
+    await page.keyboard.press("Control+w");
+  }
+  await setHistorySaving("Shop (SQLite)", true);
   // Needs (e2e/steps.mjs): on the aggregation tab the step before opened.
   step("SQL syntax remains legible when switching themes", { needs: ["SQLite: aggregation"] });
   const originalSql = await panel.locator(".cm-content").innerText();

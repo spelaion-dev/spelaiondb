@@ -58,6 +58,10 @@ const MAX_COL = 420;
 /** Limits when the user resizes a column (wider than the automatic maximum). */
 const MIN_RESIZE = 48;
 const MAX_RESIZE = 2000;
+/** The widths the user set in a tab's grids: by the columns' names, then by column. What shows
+ *  the grid keeps them, so they outlive it (SDB-649). */
+export type ColumnWidths = Readonly<Record<string, Readonly<Record<number, number>>>>;
+const NO_RESIZED: Readonly<Record<number, number>> = {};
 /** Pixels on each side of a header edge that grab it. */
 const EDGE = 4;
 /** The size of the grid's values in pixels, the user's setting (SDB-385). */
@@ -464,6 +468,8 @@ export function ResultGrid({
   onViewerOpen: setViewer,
   viewerWidth,
   onViewerWidth,
+  columnWidths,
+  onColumnWidths,
   pagingLocked,
   onLoadMore,
   onCountQuery,
@@ -501,6 +507,10 @@ export function ResultGrid({
   onViewerOpen(open: boolean): void;
   viewerWidth: number;
   onViewerWidth(width: number): void;
+  /** The widths the user set, kept by the tab, and how the grid changes them. Without them the
+   *  grid keeps its own, which last as long as it is mounted. */
+  columnWidths?: ColumnWidths;
+  onColumnWidths?(update: (kept: ColumnWidths) => ColumnWidths): void;
   pagingLocked: boolean;
   onLoadMore(): Promise<number>;
   onCountQuery(): void;
@@ -899,8 +909,25 @@ export function ResultGrid({
   cache.grewTo(result.rows);
 
   // Widths: header and type, bounded. (Fitting to content: next iteration.)
-  // Widths the user set by dragging (or fitted with a double-click), per column.
-  const [resized, setResized] = useState<Record<number, number>>({});
+  // Widths the user set by dragging (or fitted with a double-click), per column. They belong to
+  // the tab, by its columns' names: a result with the same columns takes them (the query run
+  // again, a refresh, another page), and another set of columns starts at the automatic widths.
+  // The tab keeps them (`columnWidths`), since this grid unmounts when a run starts, until its
+  // first result. A grid shown without them (a notebook cell, the transposed view) keeps its own.
+  const columnNames = result.columns.map((c) => c.name).join("\u0000");
+  const [ownWidths, setOwnWidths] = useState<ColumnWidths>({});
+  const resized = (columnWidths ?? ownWidths)[columnNames] ?? NO_RESIZED;
+  // Read by `setResized`, which the pointer listeners keep from the first render.
+  const widthsTarget = useRef({ columns: columnNames, set: onColumnWidths ?? setOwnWidths });
+  widthsTarget.current = { columns: columnNames, set: onColumnWidths ?? setOwnWidths };
+  const setResized = useCallback((update: (widths: Readonly<Record<number, number>>) => Readonly<Record<number, number>>) => {
+    const { columns, set } = widthsTarget.current;
+    set((kept) => {
+      const widths = kept[columns] ?? NO_RESIZED;
+      const next = update(widths);
+      return next === widths ? kept : { ...kept, [columns]: next };
+    });
+  }, []);
   const resizing = useRef<{ col: number; startX: number; startWidth: number } | null>(null);
   const automatic = useMemo(() => {
     const ctx = document.createElement("canvas").getContext("2d");
@@ -1320,7 +1347,6 @@ export function ResultGrid({
 
   // Hidden and frozen columns belong to the tab: running the query again (the same columns)
   // keeps them; another set of columns starts with every column shown.
-  const columnNames = result.columns.map((c) => c.name).join("\u0000");
   const shownColumnNames = useRef(columnNames);
   useEffect(() => {
     if (shownColumnNames.current === columnNames) return;
@@ -1340,7 +1366,6 @@ export function ResultGrid({
 
   useEffect(() => {
     // New result: scroll to the top and clear the selection.
-    setResized({});
     setSelection(null);
     setMenu(null);
     setQueryPage(0);
