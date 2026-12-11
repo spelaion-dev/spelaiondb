@@ -427,6 +427,17 @@ services:
     volumes:
       - ./oracle/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
       - ./keys/oracle.pem:/usr/local/etc/haproxy/server.pem:ro
+    # Without `gen-keys.sh` Docker mounts an empty directory it makes in the key's place, and
+    # haproxy only says that it has no certificate: say what is missing (SDB-588).
+    entrypoint:
+      - sh
+      - -c
+      - |
+        if [ ! -f /usr/local/etc/haproxy/server.pem ]; then
+          echo "testing/docker/keys/oracle.pem is missing: run testing/docker/gen-keys.sh, then start oracle-tls again." >&2
+          exit 1
+        fi
+        exec docker-entrypoint.sh haproxy -f /usr/local/etc/haproxy/haproxy.cfg
     networks: [data, direct]
 
   # Oracle Database Free's full image (the same 23.26.3 release), only for the channel tests

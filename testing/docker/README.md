@@ -155,6 +155,10 @@ bash testing/docker/gen-keys.sh
 docker compose -f testing/docker/compose.yaml up -d --build --wait
 ```
 
+Run `gen-keys.sh` first, and again after pulling a change that adds a key (it keeps the ones you
+have). Started without a key, Docker puts an empty directory in its place; `oracle-tls` then
+exits saying which file is missing, and the next run of `gen-keys.sh` removes the directory.
+
 Generated keys (test values, outside git):
 - `keys/id_ed25519`: no passphrase.
 - `keys/id_ed25519_pass`: passphrase `spelaion-test`.
