@@ -340,6 +340,11 @@
   `processes.rs`'s `control_process`), `server_settings.rs` the settings, variables and status,
   `table_stats.rs` a table's sizes and row estimate from the catalog; `tests/server_observation.rs`
   makes one session wait for another's row lock on every engine and checks the pair.
+  What the monitor hands the page is bounded (SDB-652): each lock statement asks for one more
+  than `LOCK_LIMIT`, waiting locks first (one `UPDATE` holds a lock per row), and says
+  `truncated`; a statement over `PROCESS_SQL_LIMIT` is cut and its digest goes into the
+  process's identity, so `control_process` still tells two apart (the page never opens a cut
+  statement in a query); every read is cancelled after `MONITOR_TIMEOUT`.
   `dashboard.rs` (SDB-192) is the monitor's live dashboard: a sampler job the core owns
   (ADR-060), one `DashboardState` with its `DashboardPhase` (sampling, paused, failed, stopped)
   published on a watch and moved only by its task. It reads one statement per sample through
