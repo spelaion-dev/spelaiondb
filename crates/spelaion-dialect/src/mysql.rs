@@ -38,14 +38,10 @@ impl Quoting {
 
     /// The dialect for `sql_mode`, which this quoting was read from.
     fn dialect(self, sql_mode: &str) -> Arc<dyn Dialect> {
-        if self == Quoting::DEFAULT {
-            Arc::new(MysqlDialect)
-        } else {
-            Arc::new(MysqlModeDialect {
-                quoting: self,
-                sql_mode: sql_mode.to_string(),
-            })
-        }
+        Arc::new(MysqlModeDialect {
+            quoting: self,
+            sql_mode: sql_mode.to_string(),
+        })
     }
 }
 
@@ -76,8 +72,8 @@ impl Dialect for MysqlDialect {
     }
 }
 
-/// The dialect of a session whose `sql_mode` reads quoted text another way
-/// (`NO_BACKSLASH_ESCAPES`, `ANSI_QUOTES`).
+/// The dialect of a session that has said its `sql_mode`: the default one, or one that reads
+/// quoted text another way (`NO_BACKSLASH_ESCAPES`, `ANSI_QUOTES`).
 struct MysqlModeDialect {
     quoting: Quoting,
     sql_mode: String,
@@ -110,7 +106,11 @@ impl Dialect for MysqlModeDialect {
     }
 
     fn sql_mode(&self) -> Option<String> {
-        Some(self.sql_mode.clone())
+        (self.quoting != Quoting::DEFAULT).then(|| self.sql_mode.clone())
+    }
+
+    fn backslash_in_strings(&self) -> Option<bool> {
+        Some(self.quoting.backslash_escapes)
     }
 }
 

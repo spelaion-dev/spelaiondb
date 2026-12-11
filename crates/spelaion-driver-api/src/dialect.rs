@@ -50,6 +50,13 @@ pub trait Dialect: Send + Sync {
         None
     }
 
+    /// Whether `\` escapes inside a string, as the session this dialect was made for said with
+    /// its `sql_mode`, the default one included. `None`: no session has said, or an engine
+    /// where the mode does not decide it.
+    fn backslash_in_strings(&self) -> Option<bool> {
+        None
+    }
+
     /// The byte ranges of `script` that are code: outside its strings, quoted names and
     /// comments, read as this engine's own splitter reads them (SQL Server's `[names]`,
     /// PostgreSQL's `E'…\'…'` strings, nested block comments, `$tag$` bodies…). What looks for
