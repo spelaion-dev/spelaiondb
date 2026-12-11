@@ -790,10 +790,10 @@
   it (`generated_sqlite_agent_functions`); the shell's own functions are off until reviewed into
   `SHELL_ON` (today SQLite's math functions, which the bundled build leaves out, and
   `generate_series`). Its `NameRules::Sqlite`: every part in lower case, quoted or not, no
-  system schema. A virtual table read without arguments is a table, as ADR-072 point 6 says
-  (`pragma_optimize` is stopped by `query_only`, not by the list). The exception is
-  `EngineFunctions::refused_relations` (SQLite's `sqlite_dbpage`, the file's raw pages, by
-  Pablo's decision): `Calls::relation` refuses the name wherever a relation goes
+  system schema. A virtual table read without arguments is a table, as ADR-072 point 6 says.
+  The exceptions are `EngineFunctions::refused_relations` (SQLite's `sqlite_dbpage`, the file's
+  raw pages, by Pablo's decision; `pragma_optimize`, which writes and takes its argument as a
+  column too; and `dbstat`): `Calls::relation` refuses the name wherever a relation goes
   (`pre_visit_relation`: `FROM`, joins, CTEs, subqueries, a write's target) and before the call
   check where it has arguments, comparing the last part as the engine reads it, so a schema or
   quotes change nothing; it is `AgentFunctionRefusal::RefusedRelation`, a `Rejected` read or
