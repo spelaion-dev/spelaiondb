@@ -376,7 +376,8 @@ pub struct TestOptions {
     pub known_hosts: KnownHosts,
     /// Dialogs (unknown host, passphrase, 2FA). Its answers are redacted from the log.
     pub interaction: Arc<dyn Interaction>,
-    /// The password typed in the form, for a connection that asks for it.
+    /// The password typed in the form. It wins over a stored one, and the test saves it
+    /// nowhere.
     pub password: Option<Secret>,
     /// The connection's name, for the diagnostics' header.
     pub name: String,
@@ -695,6 +696,11 @@ async fn connection_steps(
 ) -> Result<Option<String>, Failure> {
     run.start(0);
     let mut params = resolved.connect_params(options.password.clone());
+    // A test is of the form as it stands: with the stored password winning, a corrected one
+    // could not be tried before saving it (SDB-590).
+    if let Some(typed) = &options.password {
+        params.password = Some(typed.clone());
+    }
     crate::mongodb_srv::resolve(resolved, &mut params)
         .await
         .map_err(|error| open_failure(&error))?;

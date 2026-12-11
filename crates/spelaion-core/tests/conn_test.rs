@@ -1422,3 +1422,37 @@ async fn the_oracle_read_barrier_step_names_each_answer() {
     // And once it is gone, the read-only user passes again.
     assert!(test("ro").await.ok);
 }
+
+/// What is typed in the form wins over what is stored (here a command's output stands for the
+/// keychain): otherwise a corrected password could never be tried before saving it (SDB-590).
+#[tokio::test]
+async fn a_typed_password_wins_over_the_stored_one() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Ok(addr) = std::env::var("SPELAION_TEST_PG") else {
+        eprintln!("SPELAION_TEST_PG not set: test skipped");
+        return;
+    };
+    let (host, port) = addr.rsplit_once(':').unwrap();
+    let ws = Workspace::new("typed-password");
+    let connection = postgres_connection(host, port.parse().unwrap(), "");
+    for (stored, typed, logs_in) in [
+        ("stored_wrong_5190", Some("spelaion"), true),
+        ("spelaion", Some("typed_wrong_5190"), false),
+        // Nothing typed: the stored one.
+        ("spelaion", None, true),
+    ] {
+        ws.write(
+            ".spelaion/connections/db.toml",
+            &connection.replace("cmd:echo spelaion", &format!("cmd:echo {stored}")),
+        );
+        let seen = Seen::default();
+        let mut options = ws.options(TestScope::Full, TestUi::answering(&[]));
+        options.password = typed.map(Secret::new);
+        let report = run(ws.resolve("db"), options, &seen).await;
+        assert_eq!(report.ok, logs_in, "{}", report.diagnostics);
+        if !logs_in {
+            assert_eq!(failure(&report).1, FailureKind::DbAuth);
+        }
+        assert_no_leak(&report, &seen, &["stored_wrong_5190", "typed_wrong_5190"]);
+    }
+}
