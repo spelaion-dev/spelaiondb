@@ -261,7 +261,9 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
   [`.github/CODEOWNERS`](.github/CODEOWNERS)) also needs a maintainer's approval.
 - Merging goes through `dev`'s merge queue: CI runs again on your change on top of the current
   `dev` and of the pull requests queued before it, and the change is merged only if that is
-  green too. If it fails there, rebase on `dev`, fix it and it can be queued again.
+  green too. If it fails there, rebase on `dev`, fix it and it can be queued again. That run
+  is not repeated on the push to `dev` that follows, nor on the release pull request into
+  `main` (ADR-109).
 
 ## Reporting problems
 - **Bugs and ideas:** [open an issue](https://github.com/spelaion-dev/spelaiondb/issues/new/choose).
