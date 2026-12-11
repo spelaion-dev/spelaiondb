@@ -101,6 +101,8 @@
 /apps/desktop/src-tauri/src/update.rs           @petilolz @frglez
 /apps/desktop/src-tauri/src/update_state.rs     @petilolz @frglez
 /apps/desktop/src-tauri/tauri.release.conf.json @petilolz @frglez
+# What the Windows installer closes before it replaces files (SDB-648).
+/apps/desktop/src-tauri/windows/installer-hooks.nsh @petilolz @frglez
 
 # The plugin catalogue's signing and publishing (ADR-055). Also under /.github/workflows/
 # below; named here so it stays protected if that line ever narrows.
