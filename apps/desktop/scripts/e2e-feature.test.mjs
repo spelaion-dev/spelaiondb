@@ -72,7 +72,30 @@ test("the feature is off by default and only the Windows smoke turns it on", () 
     const text = read(join(workflows, name));
     const mentions = /spelaion-desktop\/e2e|--features[^\n]*\be2e\b/.test(text);
     if (SMOKE_WORKFLOWS.includes(name)) {
-      assert.ok(!/upload-artifact[^\n]*\n(?:[^\n]*\n){0,4}[^\n]*target\//.test(text), `${name} uploads nothing of target/`);
+      // What these upload is the smoke's screenshots and logs, never the build with the port.
+      const lines = text.split("\n");
+      lines.forEach((line, index) => {
+        if (!/uses:\s*actions\/upload-artifact@/.test(line)) return;
+        const paths = [];
+        let inPaths = false;
+        for (const next of lines.slice(index + 1)) {
+          if (/^\s*-\s/.test(next) && !inPaths) break; // the next step
+          if (/^\s*path:/.test(next)) {
+            inPaths = true;
+            if (next.split("path:")[1].trim() !== "|") paths.push(next.split("path:")[1].trim());
+            continue;
+          }
+          if (inPaths) {
+            if (!/^\s{12,}\S/.test(next)) break;
+            paths.push(next.trim());
+          }
+        }
+        assert.ok(paths.length > 0, `${name}:${index + 1} uploads something this test can read`);
+        for (const path of paths) {
+          assert.ok(path === "apps/desktop/e2e/screenshots/" || /^\$\{\{ runner\.temp \}\}\/[\w-]+\.log$/.test(path), `${name}:${index + 1} uploads ${path}, not only the smoke's screenshots and logs`);
+        }
+      });
+      assert.match(text, /npx tauri build --no-bundle -- /, `${name} builds without a bundle`);
       continue;
     }
     assert.ok(!mentions, `${name} must not build with the e2e feature`);
