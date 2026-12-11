@@ -5300,6 +5300,8 @@ export type LockSnapshotItem = LockSnapshotItem_Serialize | LockSnapshotItem_Des
 export type LockSnapshotItem_Deserialize = {
 	ownId: string,
 	locks: LockItem_Deserialize[],
+	/**  The server has more locks or waits than these. */
+	truncated: boolean,
 	waits: LockWaitItem[],
 	tree: BlockingNodeItem[],
 };
@@ -5307,6 +5309,8 @@ export type LockSnapshotItem_Deserialize = {
 export type LockSnapshotItem_Serialize = {
 	ownId: string,
 	locks: LockItem_Serialize[],
+	/**  The server has more locks or waits than these. */
+	truncated: boolean,
 	waits: LockWaitItem[],
 	tree: BlockingNodeItem[],
 };
@@ -7172,6 +7176,8 @@ export type ProcessItem_Deserialize = {
 	seconds?: string | null,
 	state?: string | null,
 	sql?: string | null,
+	/**  `sql` is only the statement's start. */
+	sqlTruncated: boolean,
 	identity?: string | null,
 	activity: string,
 };
@@ -7185,6 +7191,8 @@ export type ProcessItem_Serialize = {
 	seconds: string | null,
 	state: string | null,
 	sql: string | null,
+	/**  `sql` is only the statement's start. */
+	sqlTruncated: boolean,
 	identity: string | null,
 	activity: string,
 };

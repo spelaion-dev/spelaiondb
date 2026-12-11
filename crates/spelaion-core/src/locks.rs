@@ -46,10 +46,20 @@ pub struct BlockingNode {
 pub struct LockSnapshot {
     /// The monitoring session, whose own locks are left out.
     pub own_id: String,
+    /// At most [`LOCK_LIMIT`], the ones being waited for first.
     pub locks: Vec<Lock>,
+    /// The server has more locks or waits than these.
+    pub truncated: bool,
     pub waits: Vec<LockWait>,
     pub tree: Vec<BlockingNode>,
 }
+
+/// At most this many locks are read. One `UPDATE` of a large table holds one per row: hundreds
+/// of thousands, which the page cannot show (SDB-652). Each engine's statement asks for one
+/// more, to know whether there were more, and puts the waiting ones first.
+pub const LOCK_LIMIT: usize = 1_000;
+/// At most this many pairs of a waiting and a blocking session.
+const WAIT_LIMIT: usize = 2_000;
 
 /// At most this many rows in the blocking tree: a session waiting for several others shows
 /// under each of them, so a tangle could otherwise grow very large.
@@ -83,7 +93,9 @@ pub async fn list_locks(session: &Session) -> Result<LockSnapshot, String> {
         .and_then(|row| row.first().cloned().flatten())
         .ok_or("the server did not return this session's id")?;
 
-    let rows = read(session, locks_sql).await?;
+    let mut rows = read(session, locks_sql).await?;
+    let more_locks = rows.rows.len() > LOCK_LIMIT;
+    rows.rows.truncate(LOCK_LIMIT);
     let [
         session_col,
         object,
@@ -127,7 +139,7 @@ pub async fn list_locks(session: &Session) -> Result<LockSnapshot, String> {
 
     let rows = read(session, waits_sql).await?;
     let [waiting, blocking] = [rows.column("waiting")?, rows.column("blocking")?];
-    let waits: Vec<LockWait> = rows
+    let mut waits: Vec<LockWait> = rows
         .rows
         .iter()
         .filter_map(|row| {
@@ -140,10 +152,13 @@ pub async fn list_locks(session: &Session) -> Result<LockSnapshot, String> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    let truncated = more_locks || waits.len() > WAIT_LIMIT;
+    waits.truncate(WAIT_LIMIT);
     let tree = blocking_tree(&waits);
     Ok(LockSnapshot {
         own_id,
         locks,
+        truncated,
         waits,
         tree,
     })
@@ -254,7 +269,9 @@ FROM pg_catalog.pg_locks AS l
 LEFT JOIN pg_catalog.pg_stat_activity AS a ON a.pid = l.pid
 LEFT JOIN pg_catalog.pg_class AS c ON c.oid = l.relation AND l.database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())
 LEFT JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
-WHERE l.pid IS NOT NULL AND l.pid <> pg_backend_pid() AND NOT (l.locktype = 'virtualxid' AND l.granted)"#;
+WHERE l.pid IS NOT NULL AND l.pid <> pg_backend_pid() AND NOT (l.locktype = 'virtualxid' AND l.granted)
+ORDER BY status DESC
+LIMIT 1001"#;
 
 pub(crate) const POSTGRES_WAITS: &str = r#"
 SELECT a.pid::text AS waiting, b.pid::text AS blocking
@@ -288,7 +305,9 @@ FROM performance_schema.metadata_locks AS m
 JOIN performance_schema.threads AS t ON t.THREAD_ID = m.OWNER_THREAD_ID
 LEFT JOIN information_schema.INNODB_TRX AS x ON x.trx_mysql_thread_id = t.PROCESSLIST_ID
 WHERE t.PROCESSLIST_ID IS NOT NULL AND t.PROCESSLIST_ID <> CONNECTION_ID()
-  AND m.LOCK_STATUS IN ('GRANTED', 'PENDING')"#;
+  AND m.LOCK_STATUS IN ('GRANTED', 'PENDING')
+ORDER BY status DESC
+LIMIT 1001"#;
 
 pub(crate) const MYSQL_WAITS: &str = r#"
 SELECT CAST(r.PROCESSLIST_ID AS CHAR) AS waiting, CAST(b.PROCESSLIST_ID AS CHAR) AS blocking
@@ -317,7 +336,9 @@ SELECT CAST(x.trx_mysql_thread_id AS CHAR) AS session, l.lock_table AS object,
 FROM information_schema.INNODB_LOCKS AS l
 JOIN information_schema.INNODB_TRX AS x ON x.trx_id = l.lock_trx_id
 LEFT JOIN (SELECT DISTINCT requested_lock_id FROM information_schema.INNODB_LOCK_WAITS) AS w ON w.requested_lock_id = l.lock_id
-WHERE x.trx_mysql_thread_id <> CONNECTION_ID()"#;
+WHERE x.trx_mysql_thread_id <> CONNECTION_ID()
+ORDER BY status DESC
+LIMIT 1001"#;
 
 pub(crate) const MARIADB_WAITS: &str = r#"
 SELECT CAST(r.trx_mysql_thread_id AS CHAR) AS waiting, CAST(b.trx_mysql_thread_id AS CHAR) AS blocking
@@ -328,7 +349,7 @@ JOIN information_schema.INNODB_TRX AS b ON b.trx_id = w.blocking_trx_id"#;
 // Every session holds a shared lock on its database: those are left out. Keys, pages and
 // rows are named through sys.partitions, which only knows the current database.
 pub(crate) const SQLSERVER_LOCKS: &str = r#"
-SELECT CONVERT(varchar(11), l.request_session_id) AS session,
+SELECT TOP (1001) CONVERT(varchar(11), l.request_session_id) AS session,
        CASE WHEN l.resource_type = 'OBJECT' THEN COALESCE(DB_NAME(l.resource_database_id) + '.' + OBJECT_SCHEMA_NAME(l.resource_associated_entity_id, l.resource_database_id) + '.' + OBJECT_NAME(l.resource_associated_entity_id, l.resource_database_id), CONVERT(varchar(20), l.resource_associated_entity_id))
             WHEN l.resource_type IN ('KEY', 'PAGE', 'RID', 'HOBT') THEN COALESCE(DB_NAME(l.resource_database_id) + '.' + OBJECT_SCHEMA_NAME(p.object_id, l.resource_database_id) + '.' + OBJECT_NAME(p.object_id, l.resource_database_id), CONVERT(varchar(20), l.resource_associated_entity_id))
             WHEN l.resource_type = 'DATABASE' THEN DB_NAME(l.resource_database_id)
@@ -342,7 +363,8 @@ LEFT JOIN sys.partitions AS p ON p.hobt_id = l.resource_associated_entity_id AND
 LEFT JOIN sys.dm_tran_active_transactions AS t ON t.transaction_id = l.request_owner_id AND l.request_owner_type = 'TRANSACTION'
 OUTER APPLY (SELECT TOP (1) wait_duration_ms FROM sys.dm_os_waiting_tasks WHERE resource_address = l.lock_owner_address) AS wt
 WHERE l.request_session_id > 0 AND l.request_session_id <> @@SPID
-  AND NOT (l.resource_type = 'DATABASE' AND l.request_mode = 'S' AND l.request_status = 'GRANT')"#;
+  AND NOT (l.resource_type = 'DATABASE' AND l.request_mode = 'S' AND l.request_status = 'GRANT')
+ORDER BY status DESC"#;
 
 pub(crate) const SQLSERVER_WAITS: &str = r#"
 SELECT DISTINCT CONVERT(varchar(11), session_id) AS waiting, CONVERT(varchar(11), blocking_session_id) AS blocking
@@ -432,6 +454,15 @@ mod tests {
         }
         assert!(blocking_tree(&waits).len() <= TREE_LIMIT);
         assert!(blocking_tree(&[]).is_empty());
+    }
+
+    #[test]
+    fn every_lock_statement_asks_for_one_more_than_the_limit() {
+        let more = (LOCK_LIMIT + 1).to_string();
+        for sql in [POSTGRES_LOCKS, MYSQL_LOCKS, MARIADB_LOCKS] {
+            assert!(sql.ends_with(&format!("LIMIT {more}")), "{sql}");
+        }
+        assert!(SQLSERVER_LOCKS.contains(&format!("TOP ({more})")));
     }
 
     #[test]

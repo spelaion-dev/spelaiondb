@@ -3149,6 +3149,7 @@ async fn list_processes(
                 seconds: p.seconds,
                 state: p.state,
                 sql: p.sql,
+                sql_truncated: p.sql_truncated,
                 identity: p.identity,
                 activity: p.activity,
             })
@@ -3191,6 +3192,7 @@ async fn list_locks(session: String, state: State<'_, AppState>) -> CmdResult<Lo
     let snapshot = spelaion_core::list_locks(&open.session).await?;
     Ok(LockSnapshotItem {
         own_id: snapshot.own_id,
+        truncated: snapshot.truncated,
         locks: snapshot
             .locks
             .into_iter()

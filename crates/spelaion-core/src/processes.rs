@@ -1,10 +1,17 @@
 //! Server process monitoring. SQL and process-control policy stay in the core.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use futures_util::StreamExt;
 use spelaion_driver_api::Value;
 
 use crate::generate::{scalar_count, scalar_value};
+use crate::observe::MONITOR_TIMEOUT;
 use crate::{CoreEvent, Session};
+
+/// The characters of a process's statement the monitor keeps. A statement can be megabytes long
+/// (a bulk `INSERT`), and every refresh would hand all of it to the page (SDB-652).
+pub const PROCESS_SQL_LIMIT: usize = 10_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Process {
@@ -16,7 +23,10 @@ pub struct Process {
     pub seconds: Option<String>,
     pub state: Option<String>,
     pub sql: Option<String>,
-    /// Engine-provided session/request start timestamps, for detecting recycled IDs.
+    /// `sql` is only the statement's start, with a last line that says so.
+    pub sql_truncated: bool,
+    /// Engine-provided session/request start timestamps, for detecting recycled IDs; with a
+    /// cut statement, also a digest of the whole of it.
     pub identity: Option<String>,
     /// One of `active`, `idle`, `waiting`, or `unknown`.
     pub activity: String,
@@ -111,7 +121,7 @@ pub async fn list_processes(session: &Session) -> Result<ProcessSnapshot, String
 
 async fn read_processes(session: &Session, sql: &str) -> Result<Vec<Process>, String> {
     // The server's process list, parsed here (ids, states): not a table's columns (ADR-051).
-    let mut events = session.run_parsed(sql);
+    let mut events = session.run_parsed_within(sql, MONITOR_TIMEOUT);
     let mut result = None;
     let mut failure = None;
     while let Some(event) = events.next().await {
@@ -194,6 +204,8 @@ async fn read_processes(session: &Session, sql: &str) -> Result<Vec<Process>, St
                 } else {
                     "active".into()
                 };
+                let identity = identity_column.map(value_at).transpose()?.flatten();
+                let sql = bounded_sql(value(7)?, identity, identity_column.is_some());
                 processes.push(Process {
                     id: value(0)?.ok_or("process has no ID")?,
                     user: value(1)?.unwrap_or_default(),
@@ -202,8 +214,9 @@ async fn read_processes(session: &Session, sql: &str) -> Result<Vec<Process>, St
                     command,
                     seconds: value(5)?,
                     state,
-                    sql: value(7)?,
-                    identity: identity_column.map(value_at).transpose()?.flatten(),
+                    sql: sql.text,
+                    sql_truncated: sql.truncated,
+                    identity: sql.identity,
                     activity,
                 });
             }
@@ -212,6 +225,47 @@ async fn read_processes(session: &Session, sql: &str) -> Result<Vec<Process>, St
     })();
     store.remove(id);
     rows
+}
+
+struct BoundedSql {
+    text: Option<String>,
+    truncated: bool,
+    identity: Option<String>,
+}
+
+/// Cuts a statement longer than [`PROCESS_SQL_LIMIT`]. [`control_process`] compares what is
+/// kept, so a digest of the whole statement goes into the identity: two statements with the
+/// same start are still told apart. An engine that gives identities (`has_identity`) and gave
+/// none for this process keeps none, or the process would pass as verifiable.
+fn bounded_sql(sql: Option<String>, identity: Option<String>, has_identity: bool) -> BoundedSql {
+    let cut = sql.as_deref().and_then(|text| {
+        let (end, _) = text.char_indices().nth(PROCESS_SQL_LIMIT)?;
+        let mut digest = DefaultHasher::new();
+        text.hash(&mut digest);
+        let kept = format!(
+            "{}\n… [cut by SpelaionDB: {} characters in all]",
+            &text[..end],
+            text.chars().count()
+        );
+        Some((kept, format!("sql:{:016x}", digest.finish())))
+    });
+    let Some((kept, digest)) = cut else {
+        return BoundedSql {
+            text: sql,
+            truncated: false,
+            identity,
+        };
+    };
+    let identity = match identity {
+        Some(identity) if !identity.is_empty() => Some(format!("{identity}|{digest}")),
+        None if !has_identity => Some(digest),
+        other => other,
+    };
+    BoundedSql {
+        text: Some(kept),
+        truncated: true,
+        identity,
+    }
 }
 
 fn action_sql(engine: &str, id: &str, terminate: bool) -> Result<String, String> {
@@ -285,6 +339,39 @@ pub async fn control_process(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_statement_is_kept_whole() {
+        let sql = "é".repeat(PROCESS_SQL_LIMIT);
+        let bounded = bounded_sql(Some(sql.clone()), None, false);
+        assert_eq!(bounded.text, Some(sql));
+        assert!(!bounded.truncated);
+        assert_eq!(bounded.identity, None);
+    }
+
+    #[test]
+    fn a_long_statement_is_cut_between_characters_and_still_told_apart() {
+        let start = "é".repeat(PROCESS_SQL_LIMIT);
+        let first = bounded_sql(Some(format!("{start} WHERE id = 1")), None, false);
+        let second = bounded_sql(Some(format!("{start} WHERE id = 2")), None, false);
+        assert!(first.truncated);
+        assert_eq!(first.text, second.text);
+        assert!(first.text.unwrap().starts_with(&format!("{start}\n…")));
+        assert!(first.identity.is_some());
+        assert_ne!(first.identity, second.identity);
+    }
+
+    #[test]
+    fn a_cut_statement_never_makes_a_process_verifiable() {
+        let sql = Some("x".repeat(PROCESS_SQL_LIMIT + 1));
+        assert_eq!(bounded_sql(sql.clone(), None, true).identity, None);
+        assert!(
+            bounded_sql(sql, Some("start".into()), true)
+                .identity
+                .unwrap()
+                .starts_with("start|sql:")
+        );
+    }
 
     #[test]
     fn process_ids_cannot_inject_sql() {

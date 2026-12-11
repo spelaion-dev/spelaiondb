@@ -80,6 +80,7 @@
     "openSql": "Abrir SQL",
     "otherDatabase": "Copia el SQL para abrirlo en una conexión a esta base de datos PostgreSQL.",
     "postgresSqlLimit": "PostgreSQL puede truncar el SQL que muestra.",
+    "sqlCut": "La sentencia es demasiado larga: solo se muestra el principio, así que no se puede abrir en una consulta.",
     "cancelQuery": "Cancelar consulta",
     "cancelUnavailable": "SQL Server solo permite finalizar otra sesión, no cancelar su consulta por separado.",
     "endConnection": "Finalizar conexión",
@@ -781,6 +782,7 @@
     "binaryMatch": "(valor binario)"
   },
   "locks": {
+    "truncated": "El servidor tiene demasiados bloqueos para mostrarlos todos. Estos son los primeros, con los que están en espera delante.",
     "search": "Buscar bloqueos…",
     "show": "Mostrar",
     "allLocks": "Todos los bloqueos",
