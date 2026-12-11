@@ -22,8 +22,10 @@ use tokio::sync::{mpsc as events, oneshot};
 
 use crate::{LogSink, REDACTED};
 
-/// How long a plugin has to answer `initialize`.
-const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a plugin has to answer `initialize`. A Java plugin (the JDBC bridge) starts a JVM
+/// first, which on a loaded machine (a CI runner running other jobs) took more than 15 s
+/// (SDB-653); a program that never answers is still ended, a minute later.
+const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(60);
 /// What is read from or written to a pipe at once when it is there: several small frames.
 const PIPE_BUFFER: usize = 64 * 1024;
 /// The most of one line of a plugin's standard error that is kept.
