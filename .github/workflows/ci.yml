@@ -11,11 +11,13 @@
 # queued before it (`merge_group`), and merges it ("Rebase and merge") only if that run is green
 # too.
 #
-# A pull request or queue entry that changes nothing the Rust checks read (only documentation,
-# or only the frontend: `needs-rust.sh` has the list) still starts the two Rust jobs, and they
-# pass at once without running anything: there is nothing for them to find, and the push to
-# `dev` after the merge runs them whole. Every step of those jobs after "Does this change need
-# the Rust checks?" carries its condition; a new step needs it too.
+# Each heavy job runs once per change where it can (SDB-647, ADR-109). The two Rust jobs still
+# start, and pass at once without running anything, when `needs-rust.sh` finds nothing for them
+# to do: a pull request or queue entry that changes nothing they read (only documentation, or
+# only the frontend), and a commit the merge queue already tested (the push that follows the
+# merge, unless it changes what the Rust cache is made from; the release pull request into
+# `main`). Every step of those jobs after "Does this change need the Rust checks?" carries its
+# condition; a new step needs it too.
 #
 # Speed: the Rust caches are saved only by pushes to `dev` and `main` (pull requests read
 # them): GitHub keeps 10 GB per repository, and one copy per pull request and release pushed
@@ -45,12 +47,14 @@ on:
 
 permissions:
   contents: read
+  # needs-rust.sh asks whether the merge queue's run passed on a commit.
+  actions: read
 
-# A newer push to the same branch or pull request replaces a run still going; on `main`
-# every run finishes.
+# A newer push to a pull request replaces a run still going. A push to `dev` or `main` is not
+# cancelled: the one that changes the Rust cache has to finish to save it.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 # Careful with new variables here: rust-cache makes every one that starts with CARGO, RUST
 # or CC part of its key, so adding one starts the caches from scratch.
@@ -145,23 +149,28 @@ jobs:
       # How the Linux jobs install and wait for their Ubuntu packages (SDB-427).
       - name: Test the system packages script
         run: bash .github/workflows/system-packages.test.sh
-      # Which changes skip the Rust checks, for pull requests and merge queue entries (SDB-81).
+      # Which changes skip the Rust checks (SDB-81, SDB-647).
       - name: Test the Rust scope script
         run: bash .github/workflows/needs-rust.test.sh
-      # On a pull request or queue entry that changes nothing the Rust checks read, every step
-      # below is skipped and the job passes (see the top of this file). needs-rust.sh answers
-      # `true` for every other event and whenever it cannot tell; anything but an explicit
-      # `false` runs them, and a failure here fails the job: never skipped by accident.
+      # Starting the test services again when a container or a pull fails (SDB-647).
+      - name: Test the Compose retry script
+        run: bash .github/workflows/compose-up.test.sh
+      # When there is nothing for the Rust checks to do, every step below is skipped and the
+      # job passes (see the top of this file). needs-rust.sh answers `true` whenever it cannot
+      # tell; anything but an explicit `false` runs them, and a failure here fails the job:
+      # never skipped by accident.
       - name: Does this change need the Rust checks?
         id: scope
         shell: bash
         env:
-          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          EVENT_BASE: ${{ github.event.merge_group.base_sha || github.event.before }}
+          BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          rust=$(bash .github/workflows/needs-rust.sh --event "$GITHUB_EVENT_NAME" "$MERGE_GROUP_BASE")
+          rust=$(bash .github/workflows/needs-rust.sh --event "$GITHUB_EVENT_NAME" "$EVENT_BASE")
           echo "rust=$rust" >> "$GITHUB_OUTPUT"
           if [ "$rust" = false ]; then
-            message="This change touches nothing the Rust checks read (see .github/workflows/needs-rust.sh): they were not run here. The push to dev after the merge runs them."
+            message="The Rust checks were not run here: this change touches nothing they read, or the merge queue already ran them on this commit (see .github/workflows/needs-rust.sh)."
             echo "::notice::$message"
             echo "$message" >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -200,7 +209,7 @@ jobs:
             | python3 testing/docker/check-memory.py "$(docker info --format '{{.MemTotal}}')"
           (
             status=failed
-            if timeout --kill-after=30s 900 docker compose -f testing/docker/compose.yaml up -d --build --wait \
+            if bash .github/workflows/compose-up.sh -d --build --wait \
               && kind create cluster --name spelaion-test --wait 60s \
               && kubectl apply -f testing/k8s/postgres.yaml \
               && kubectl -n spelaion-test rollout status deployment/postgres --timeout=180s
@@ -268,7 +277,7 @@ jobs:
           services=(hive trino presto influxdb greptime orientdb couchbase harper bastion1 bastion2)
           docker compose -f testing/docker/compose.yaml --profile '*' config --format json \
             | python3 testing/docker/check-memory.py "$(docker info --format '{{.MemTotal}}')" "${services[@]}"
-          if ! timeout --kill-after=30s 900 docker compose -f testing/docker/compose.yaml up -d --build --wait "${services[@]}"; then
+          if ! bash .github/workflows/compose-up.sh -d --build --wait "${services[@]}"; then
             bash testing/docker/diagnostics.sh
             exit 1
           fi
@@ -282,7 +291,7 @@ jobs:
           services=(elasticsearch opensearch solr meilisearch firestore couchdb surrealdb bastion1 bastion2)
           docker compose -f testing/docker/compose.yaml --profile '*' config --format json \
             | python3 testing/docker/check-memory.py "$(docker info --format '{{.MemTotal}}')" "${services[@]}"
-          if ! timeout --kill-after=30s 900 docker compose -f testing/docker/compose.yaml up -d --wait "${services[@]}"; then
+          if ! bash .github/workflows/compose-up.sh -d --wait "${services[@]}"; then
             bash testing/docker/diagnostics.sh
             exit 1
           fi
@@ -331,20 +340,22 @@ jobs:
         with:
           # The merge commit and its parents: enough to list what a pull request changes.
           fetch-depth: 2
-      # On a pull request or queue entry that changes nothing the Rust checks read, every step
-      # below is skipped and the job passes (see the top of this file). needs-rust.sh answers
-      # `true` for every other event and whenever it cannot tell; anything but an explicit
-      # `false` runs them, and a failure here fails the job: never skipped by accident.
+      # When there is nothing for the Rust checks to do, every step below is skipped and the
+      # job passes (see the top of this file). needs-rust.sh answers `true` whenever it cannot
+      # tell; anything but an explicit `false` runs them, and a failure here fails the job:
+      # never skipped by accident.
       - name: Does this change need the Rust checks?
         id: scope
         shell: bash
         env:
-          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          EVENT_BASE: ${{ github.event.merge_group.base_sha || github.event.before }}
+          BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          rust=$(bash .github/workflows/needs-rust.sh --event "$GITHUB_EVENT_NAME" "$MERGE_GROUP_BASE")
+          rust=$(bash .github/workflows/needs-rust.sh --event "$GITHUB_EVENT_NAME" "$EVENT_BASE")
           echo "rust=$rust" >> "$GITHUB_OUTPUT"
           if [ "$rust" = false ]; then
-            message="This change touches nothing the Rust checks read (see .github/workflows/needs-rust.sh): they were not run here. The push to dev after the merge runs them."
+            message="The Rust checks were not run here: this change touches nothing they read, or the merge queue already ran them on this commit (see .github/workflows/needs-rust.sh)."
             echo "::notice::$message"
             echo "$message" >> "$GITHUB_STEP_SUMMARY"
           fi
