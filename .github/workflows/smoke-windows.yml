@@ -112,6 +112,24 @@ jobs:
             exit 1
           fi
           echo "Windows smoke test passed up to \"$SPELAION_E2E_UNTIL\" (the steps that need testing/docker are run by hand)." >> "$GITHUB_STEP_SUMMARY"
+      # The steps this pull request changed, run again each alone (SDB-655): a step that passes in
+      # the whole run and fails alone is missing a `needs`, or state an earlier step leaves. The
+      # steps from the cut on are not here (they need testing/docker). A failure is run once more
+      # before it counts, to leave out a flake.
+      - name: Run alone the steps this pull request changed
+        if: github.event_name == 'pull_request'
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          SPELAION_E2E_UNTIL: "SQL files: Ctrl+O opens one"
+          BASE: ${{ github.base_ref }}
+        run: |
+          set -o pipefail
+          git fetch --no-tags --depth=1 origin "$BASE"
+          if ! node e2e/smoke.mjs --each-alone --changed-since "origin/$BASE" 2>&1 | tee "$RUNNER_TEMP/smoke-windows-alone.log"; then
+            echo "::error title=A step fails alone::see the log: a step this pull request changed passes in the whole run and fails alone, so it needs a step it does not name (needs)"
+            exit 1
+          fi
       # What the runner gave the app: WebView2's version, and whether this job has a desktop.
       - name: Describe WebView2 and the desktop after a failure
         if: failure()
@@ -131,5 +149,6 @@ jobs:
           path: |
             apps/desktop/e2e/screenshots/
             ${{ runner.temp }}/smoke-windows.log
+            ${{ runner.temp }}/smoke-windows-alone.log
           if-no-files-found: ignore
           retention-days: 14

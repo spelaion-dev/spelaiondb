@@ -41,7 +41,7 @@ if (process.env.SPELAION_E2E_UNTIL && !readFileSync(import.meta.filename, "utf8"
 // Step selection (SDB-618, e2e/steps.mjs): --list prints the steps; --from, --only and --skip run
 // a copy of this file without the steps left out. Without them nothing here changes the run.
 const stepArguments = parseStepArguments(process.argv.slice(2));
-if (stepArguments.list || stepArguments.active || stepArguments.checkNeeds) process.exit(await runSelectedSteps(import.meta.filename, stepArguments));
+if (stepArguments.list || stepArguments.active || stepArguments.checkNeeds || stepArguments.eachAlone) process.exit(await runSelectedSteps(import.meta.filename, stepArguments));
 
 const root = resolve(import.meta.dirname, "../../..");
 const exe = process.env.SPELAION_E2E_EXE ?? join(root, "target/release/spelaion-desktop" + (process.platform === "win32" ? ".exe" : ""));

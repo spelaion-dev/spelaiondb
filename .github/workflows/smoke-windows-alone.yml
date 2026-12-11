@@ -1,0 +1,100 @@
+# Every step of the Windows smoke test run alone, once a week (SDB-655): a step that passes in the
+# whole run (smoke-windows.yml) and fails alone is missing a `needs` (e2e/steps.mjs), or state an
+# earlier step leaves. Only the steps before the cut at "SQL files": the rest need testing/docker,
+# which GitHub's Windows runners cannot run. Four shards, each its own runner with its own build,
+# each step in a run of its own (a failure is run once more first, to leave out a flake).
+#
+# By hand on any branch (Actions, "Run workflow"). A red shard names the steps in its log, which
+# is the artifact `smoke-windows-alone-<shard>`. It is not a required check.
+#
+# Versions: the same pins as smoke-windows.yml and ci.yml: bump them together.
+name: Windows smoke test, each step alone
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smoke-windows-alone-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  alone:
+    name: Windows · each step alone, shard ${{ matrix.shard }} of 4
+    runs-on: windows-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: 1.99.1
+      # Its own cache (a release build on Windows shares nothing with the other jobs), saved only
+      # by pushes to `dev`, like ci.yml's.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' }}
+      - run: npm ci
+        working-directory: apps/desktop
+      # The app, the CLI and the tool that fetches the plugins in one command, so nothing is
+      # built twice; three jobs, as CONTRIBUTING.md says for 16 GB (the runner has 16 GB). With
+      # the `e2e` feature, which only the smoke's builds have: the app passes WebView2 the
+      # test's switches, its debugging port among them (src-tauri/src/webview_args.rs). This
+      # build is never published.
+      - name: Build the release app and CLI for the smoke test
+        working-directory: apps/desktop
+        env:
+          CARGO_BUILD_JOBS: 3
+        run: npx tauri build --no-bundle -- -p spelaion-desktop -p spelaion-cli -p spelaion-plugin-fetch --features spelaion-desktop/e2e
+      # The engines that are plugins go next to the app, as the installer puts them (ADR-042).
+      - name: Put the pinned plugins next to the app
+        shell: bash
+        run: target/release/spelaion-fetch-plugins.exe --into target/release > /dev/null
+      # The runner's screen is 1024×768, which shrinks the app's 1400×900 window and with it the
+      # room steps measure (the cell viewer could widen by 9 px). A developer's screen is larger.
+      - name: Give the runner a 1920×1080 screen
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Add-Type -AssemblyName System.Windows.Forms
+          $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          "screen: $screen"
+          if ($screen.Width -lt 1920 -or $screen.Height -lt 1080) { throw "the screen is still $($screen.Width)×$($screen.Height)" }
+      - name: Run each step of the shard alone
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          SPELAION_E2E_UNTIL: "SQL files: Ctrl+O opens one"
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -o pipefail
+          if ! node e2e/smoke.mjs --each-alone --shard "$SHARD/4" 2>&1 | tee "$RUNNER_TEMP/smoke-windows-alone.log"; then
+            echo "::error title=Steps fail alone::shard $SHARD: see the log"
+            sed -n '/fail alone twice/,$p' "$RUNNER_TEMP/smoke-windows-alone.log" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Upload the screenshots and the log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-windows-alone-${{ matrix.shard }}
+          path: |
+            apps/desktop/e2e/screenshots/
+            ${{ runner.temp }}/smoke-windows-alone.log
+          if-no-files-found: ignore
+          retention-days: 14

@@ -120,6 +120,34 @@ test("--check-needs passes on smoke.mjs and starts no app", async () => {
   assert.match(lines.join("\n"), /^All \d+ steps read only what they declare or need\./m);
 });
 
+test("--each-alone --list names every step but the setup, and the shards split them with none twice", async () => {
+  const listed = async (...args) => {
+    const lines = [];
+    const log = console.log;
+    console.log = (...parts) => void lines.push(parts.join(" "));
+    try {
+      assert.equal(await runSelectedSteps(smoke, parseStepArguments(["--each-alone", "--list", ...args])), 0);
+    } finally {
+      console.log = log;
+    }
+    return lines.filter((line) => /^ {2}#\d+ /.test(line)).map((line) => Number(/^ {2}#(\d+) /.exec(line)[1]));
+  };
+  const all = await listed();
+  assert.deepEqual(all, steps.units.filter((unit) => !unit.setup).map((unit) => unit.index));
+  const shards = [await listed("--shard", "1/3"), await listed("--shard", "2/3"), await listed("--shard", "3/3")];
+  assert.deepEqual(shards.flat().sort((a, b) => a - b), all);
+  assert.ok(shards.every((shard) => Math.abs(shard.length - all.length / 3) < 1), shards.map((shard) => shard.length).join(", "));
+  // The steps before the cut CI runs: the first "direct PostgreSQL" step and later ones are left out.
+  process.env.SPELAION_E2E_UNTIL = "direct PostgreSQL";
+  try {
+    const before = await listed();
+    assert.ok(before.length > 40 && before.length < all.length, `${before.length} of ${all.length}`);
+    assert.ok(Math.max(...before) < named("direct PostgreSQL"));
+  } finally {
+    delete process.env.SPELAION_E2E_UNTIL;
+  }
+});
+
 test("a table data tab is found by its exact name, never by a part of it (orders and big_orders)", () => {
   const text = readFileSync(smoke, "utf8");
   assert.doesNotMatch(text, /\.tabbar \.tab\.active", \{ hasText: "(orders|customer)" \}/);

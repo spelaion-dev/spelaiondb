@@ -26,13 +26,20 @@
 // - Before the run, a selected step that reads a variable a left-out step sets (the first use in
 //   the step is not an assignment) is named as a warning: it may need a `needs`.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 const USAGE = `Usage: node e2e/smoke.mjs [screenshots-dir] [--list] [--from <step>] [--only <step>]... [--skip <step>]...
   --check-needs    check, without starting the app, that no step reads a variable that a step
                    it does not say it needs sets (SDB-623), and exit
+  --each-alone     run every step (or the ones --from, --only and --skip name) alone, with what
+                   it needs, each in a run of its own, and list the ones that fail alone: a
+                   missing \`needs\` (SDB-655). A failure is run once more first, to leave flakes
+                   out. SPELAION_E2E_UNTIL leaves out that step and the ones after it
+  --shard i/n      with --each-alone, only every n-th of those steps, starting at the i-th
+  --changed-since <ref>
+                   with --each-alone, only the steps whose lines differ from <ref> (git diff)
   --list           print every step with its number and exit (the app is not started); with
                    --from, --only or --skip, print what would run and exit
   --from <step>    start at that step and run every step after it
@@ -44,7 +51,7 @@ the first step and the setup steps always run; a step's \`needs\` are run with i
 /** The command line, split into the screenshots folder and the step selection. Without any
  *  of the flags, `screenshots` is `process.argv[2]`, as before. */
 export function parseStepArguments(args) {
-  const selection = { screenshots: undefined, list: false, checkNeeds: false, from: undefined, only: [], skip: [] };
+  const selection = { screenshots: undefined, list: false, checkNeeds: false, eachAlone: false, shard: undefined, changedSince: undefined, from: undefined, only: [], skip: [] };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const value = () => {
@@ -54,6 +61,12 @@ export function parseStepArguments(args) {
     };
     if (arg === "--list") selection.list = true;
     else if (arg === "--check-needs") selection.checkNeeds = true;
+    else if (arg === "--each-alone") selection.eachAlone = true;
+    else if (arg === "--shard") {
+      const match = /^(\d+)\/(\d+)$/.exec(value());
+      if (!match || Number(match[1]) < 1 || Number(match[1]) > Number(match[2])) fail("--shard needs i/n, with 1 <= i <= n (for example 2/4)", true);
+      selection.shard = { index: Number(match[1]), count: Number(match[2]) };
+    } else if (arg === "--changed-since") selection.changedSince = value();
     else if (arg === "--from") {
       if (selection.from !== undefined) fail("--from is given twice", true);
       selection.from = value();
@@ -439,6 +452,79 @@ function printPlan(units, { run, reasons, skipped }, heading) {
   }
 }
 
+/** The units of `file` whose lines differ between `ref` and HEAD. */
+function changedUnits(file, units, ref) {
+  const run = spawnSync("git", ["diff", "-U0", ref, "HEAD", "--", file], { encoding: "utf8", cwd: dirname(file) });
+  if (run.status !== 0) fail(`--changed-since ${ref}: git diff failed: ${(run.stderr || run.error?.message || "").trim()}`);
+  const lines = [];
+  for (const hunk of run.stdout.matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm)) {
+    const start = Number(hunk[1]);
+    const length = hunk[2] === undefined ? 1 : Number(hunk[2]);
+    for (let line = start; line < start + Math.max(length, 1); line++) lines.push(line);
+  }
+  return units.filter((unit, i) => {
+    const end = i + 1 < units.length ? units[i + 1].line - 1 : Infinity;
+    return lines.some((line) => line >= unit.line && line <= end);
+  });
+}
+
+/** `--each-alone`: every chosen step in a run of its own. Returns the exit code. */
+async function runEachAlone(file, steps, selection) {
+  const { units } = steps;
+  const chosen = selectSteps(units, selection);
+  let candidates = units.filter((unit) => chosen.run.has(unit) && !chosen.reasons.has(unit) && !unit.setup);
+  const until = process.env.SPELAION_E2E_UNTIL;
+  if (until) {
+    const stop = units.find((unit) => unit.steps.some((step) => step.name.startsWith(until)));
+    if (!stop) fail(`SPELAION_E2E_UNTIL="${until}" is not the start of any step's name`);
+    candidates = candidates.filter((unit) => unit.index < stop.index);
+  }
+  if (selection.changedSince !== undefined) {
+    const changed = new Set(changedUnits(file, units, selection.changedSince));
+    candidates = candidates.filter((unit) => changed.has(unit));
+  }
+  if (selection.shard) candidates = candidates.filter((_, position) => position % selection.shard.count === selection.shard.index - 1);
+  console.log(`Each step alone: ${candidates.length} steps${selection.shard ? ` (shard ${selection.shard.index} of ${selection.shard.count})` : ""}${selection.changedSince !== undefined ? `, those changed since ${selection.changedSince}` : ""}.`);
+  if (selection.list) {
+    for (const unit of candidates) console.log(`  ${describe(unit)}`);
+    return 0;
+  }
+  const exact = (name) => "/^" + name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&") + "$/";
+  const once = (unit) =>
+    new Promise((done) => {
+      const started = Date.now();
+      const child = spawn(process.execPath, [file, "--only", exact(unit.name)], { stdio: ["ignore", "pipe", "pipe"], env: process.env });
+      let output = "";
+      child.stdout.on("data", (chunk) => void (output += chunk));
+      child.stderr.on("data", (chunk) => void (output += chunk));
+      child.on("exit", (code) => done({ ok: code === 0, seconds: Math.round((Date.now() - started) / 1000), tail: output.trim().split("\n").slice(-12).join("\n") }));
+    });
+  const failed = [];
+  const flaky = [];
+  for (const [position, unit] of candidates.entries()) {
+    let result = await once(unit);
+    let retried = false;
+    if (!result.ok) {
+      retried = true;
+      result = await once(unit);
+    }
+    console.log(`[${position + 1}/${candidates.length}] ${result.ok ? (retried ? "FLAKY" : "ok   ") : "FAILED"} ${describe(unit)} (${result.seconds} s)`);
+    if (!result.ok) {
+      failed.push(unit);
+      console.log(result.tail.split("\n").map((line) => `    ${line}`).join("\n"));
+    } else if (retried) flaky.push(unit);
+  }
+  console.log("");
+  if (flaky.length) console.log(`Passed only on the second run alone (a flake, not a missing need): ${flaky.map((unit) => `#${unit.index}`).join(", ")}`);
+  if (failed.length) {
+    console.log(`${failed.length} step(s) fail alone twice: they probably need a step they do not say (\`needs\`) or state an earlier step leaves:`);
+    for (const unit of failed) console.log(`  ${describe(unit)}`);
+    return 1;
+  }
+  console.log(`All ${candidates.length} steps pass alone.`);
+  return 0;
+}
+
 /** Handles --list and a step selection; returns the exit code. */
 export async function runSelectedSteps(file, selection) {
   let steps;
@@ -449,6 +535,7 @@ export async function runSelectedSteps(file, selection) {
     return 2;
   }
   if (selection.checkNeeds) return checkNeeds(steps);
+  if (selection.eachAlone) return runEachAlone(file, steps, selection);
   if (selection.list && !selection.active) {
     printList(steps.units);
     return 0;
