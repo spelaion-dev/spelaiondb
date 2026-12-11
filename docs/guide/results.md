@@ -17,6 +17,10 @@ its name and the visible values. The tab remembers the widths you set for those 
 refreshing or running the query again keeps them, and a result with other columns starts at the
 automatic widths.
 
+The columns you hide and the first column you freeze are kept the same way: running the query
+again, refreshing, or a run that fails and is followed by the same query keeps them, and a result
+with other columns starts with every column shown.
+
 Clicking a column header sorts the loaded rows ascending, then descending, then back to the
 server's order (also in the right-click menu). The core sorts by the typed values (numbers and
 decimals by value, dates by date) with NULLs last, and copies and exports follow that order.

@@ -1271,6 +1271,65 @@ try {
     await page.keyboard.press("Control+w");
   }
   await setHistorySaving("Shop (SQLite)", true);
+  step("columns: a hidden column and the frozen first column stay when the same columns come back, also after a failed run (SDB-650)");
+  // Its runs stay out of the history, which the history step counts.
+  await setHistorySaving("Shop (SQLite)", false);
+  {
+    const kept = await newQuery("Shop (SQLite)", "select id, name from customer order by id limit 1;");
+    await run(kept);
+    await kept.locator(ROWS, { hasText: /^1 row$/ }).waitFor();
+    const keptGrid = kept.locator(".grid-scroller");
+    const widthsOf = async () => (await keptGrid.getAttribute("data-column-widths")).split(",").map(Number);
+    const keptMenu = kept.locator(".result-grid-menu");
+    const nextResult = async (action) => {
+      // After a failed run no result is active: no id to compare with.
+      const before = await kept.locator(".result-tab-item.active").first().getAttribute("data-result", { timeout: 1000 }).catch(() => null);
+      await action();
+      await page.waitForFunction((old) => {
+        const active = document.querySelector(".tab-panel:not([hidden]) .result-tab-item.active");
+        return active !== null && active.getAttribute("data-result") !== old;
+      }, before);
+      await kept.locator(ROWS, { hasText: /^1 row$/ }).waitFor();
+    };
+    const [idWidth] = await widthsOf();
+    const box = await keptGrid.boundingBox();
+    // Row numbers take 52 px while the result has under 10,000 rows.
+    const idHeader = { x: box.x + 52 + 10, y: box.y + 18 };
+    const nameHeader = { x: box.x + 52 + idWidth + 10, y: box.y + 18 };
+    const frozenNow = async () => {
+      await page.mouse.click(idHeader.x, idHeader.y, { button: "right" });
+      const frozen = await keptMenu.getByRole("menuitemcheckbox", { name: "Freeze first column" }).getAttribute("aria-checked");
+      await page.keyboard.press("Escape");
+      await keptMenu.waitFor({ state: "detached" });
+      return frozen === "true";
+    };
+    await page.mouse.click(idHeader.x, idHeader.y, { button: "right" });
+    await keptMenu.getByRole("menuitemcheckbox", { name: "Freeze first column" }).click();
+    await page.mouse.click(nameHeader.x, nameHeader.y, { button: "right" });
+    await keptMenu.getByRole("menuitem", { name: "Hide name" }).click();
+    assert.equal((await widthsOf())[1], 0, "name is hidden");
+    assert.equal(await frozenNow(), true, "the first column is frozen");
+    await nextResult(() => kept.locator(".result-tools").getByRole("button", { name: "Refresh", exact: true }).click());
+    assert.equal((await widthsOf())[1], 0, "Refresh keeps the hidden column");
+    await nextResult(() => run(kept));
+    assert.equal((await widthsOf())[1], 0, "running the query again keeps the hidden column");
+    assert.equal(await frozenNow(), true, "running the query again keeps the frozen column");
+    // A run that fails leaves the tab with no result, so the grid unmounts.
+    await replaceQuery(kept, "select id, name from no_such_table_650;");
+    await run(kept);
+    await kept.locator(".grid-scroller").waitFor({ state: "detached" });
+    await replaceQuery(kept, "select id, name from customer order by id limit 1;");
+    await nextResult(() => run(kept));
+    assert.equal((await widthsOf())[1], 0, "the hidden column survives a failed run");
+    assert.equal(await frozenNow(), true, "the frozen column survives a failed run");
+    // Other columns start with everything shown.
+    await replaceQuery(kept, "select name, id from customer order by id limit 1;");
+    await nextResult(() => run(kept));
+    assert.ok((await widthsOf()).every((w) => w > 0), "another set of columns shows every column");
+    assert.equal(await frozenNow(), false, "another set of columns starts unfrozen");
+    await page.keyboard.press("Control+w");
+  }
+  await setHistorySaving("Shop (SQLite)", true);
   // Needs (e2e/steps.mjs): on the aggregation tab the step before opened.
   step("SQL syntax remains legible when switching themes", { needs: ["SQLite: aggregation"] });
   const originalSql = await panel.locator(".cm-content").innerText();
