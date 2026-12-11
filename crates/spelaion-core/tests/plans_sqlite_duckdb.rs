@@ -560,16 +560,18 @@ async fn duckdb_analyzed_writes_execute_only_once_confirmed() {
     assert!(session.results().is_empty());
 }
 
-/// A statement with a literal of each kind the engine reads, and a comment.
+/// A statement with a literal of each kind the engine reads, and a comment. The number has
+/// more digits than a process id (Linux stops at 4194304) or a measured time: the copy names
+/// the temporary database, whose file name carries the process id.
 const SECRET_QUERY: &str = "SELECT c.name, o.total /* secret_comment */ FROM customers c \
      JOIN orders o ON o.customer_id = c.id \
-     WHERE c.email = 'ana@example.com' AND o.total > 123.25 AND c.name <> 'it''s secret'";
+     WHERE c.email = 'ana@example.com' AND o.total > 7654321.5 AND c.name <> 'it''s secret'";
 
 /// The copy for an assistant of a plan run on a real engine: literals replaced in the statement
 /// and in the engine's own text, kept when asked.
 fn assistant_copies(engine: &str, doc: &PlanDocument) {
     let replaced = doc.assistant_text(false);
-    for secret in ["ana@example.com", "secret", "123.25", "123"] {
+    for secret in ["ana@example.com", "secret", "7654321"] {
         assert!(
             !replaced.text.contains(secret),
             "{engine}: {secret} in\n{}",
@@ -599,6 +601,8 @@ async fn sqlite_and_duckdb_plans_copy_for_an_assistant_without_their_literals() 
         let open = open(engine, &file.0, false).await;
         let session = &open.session;
         run(session, SETUP).await;
+        // A row past the number, so no engine drops the condition as one nothing can meet.
+        run(session, "INSERT INTO orders VALUES (5, 1, 9000000)").await;
         let policy = ExplainPolicy::for_connection(&open);
         let estimated = plan::explain(
             session,
@@ -612,15 +616,18 @@ async fn sqlite_and_duckdb_plans_copy_for_an_assistant_without_their_literals() 
         .unwrap();
         assistant_copies(engine.as_str(), &estimated);
         if engine == Engine::Duckdb {
-            // DuckDB writes the filters it pushes into a scan: with their literals, in quotes.
-            assert!(
-                estimated.nodes().iter().any(|n| n
-                    .filter
-                    .as_deref()
-                    .is_some_and(|f| f.contains("ana@example.com"))),
-                "{:?}",
-                estimated.nodes()
-            );
+            // DuckDB writes the filters it pushes into a scan: with their literals, so the
+            // checks above have something to catch.
+            for literal in ["ana@example.com", "7654321"] {
+                assert!(
+                    estimated
+                        .nodes()
+                        .iter()
+                        .any(|n| n.filter.as_deref().is_some_and(|f| f.contains(literal))),
+                    "{literal}: {:?}",
+                    estimated.nodes()
+                );
+            }
             let measured = plan::explain(session, SECRET_QUERY, analyzed(), &policy, None, |_| {})
                 .await
                 .unwrap();
