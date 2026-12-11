@@ -2272,9 +2272,11 @@ select {
   border-radius: var(--radius-md);
   background: var(--bg);
 }
-/* The run's time and connection, after the tabs; the first thing to give way to the toolbar. */
+/* The run's time and connection, after the tabs; the first thing to give way to the toolbar.
+   The order a narrow header shrinks in is in these flex-shrink numbers: this (1000000), the
+   toolbar (1000), and only then the tabs (1), which scroll (SDB-629). */
 .result-run-meta {
-  flex: 0 1000 auto;
+  flex: 0 1000000 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2291,6 +2293,14 @@ select {
   min-width: 0;
   margin-inline-start: auto;
 }
+/* In the results' header the toolbar gives way before the tabs: its filter narrows and the
+   filter's scope note is cut, down to the room its controls need. */
+.result-tabs > .result-tools {
+  flex-shrink: 1000;
+  min-width: min(264px, 55%);
+}
+.result-tabs > .result-tools > :not(.result-filter-control) { flex-shrink: 0; }
+.result-tabs .result-filter { min-width: 72px; }
 /* Only the result tabs look like tabs (SDB-523): the toolbar beside them is in the same bar, and
    its buttons are ghost icon buttons and toggles, never tabs. */
 .result-tab-list button {
@@ -4375,7 +4385,10 @@ span.pick-key {
   padding: 3px 8px;
 }
 .result-filter-scope {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--muted);
   font-size: var(--text-xs);
   white-space: nowrap;
