@@ -4,7 +4,8 @@
 // for the smoke. These tests read the sources and the workflows:
 // - reading SPELAION_E2E_WEBVIEW2_ARGUMENTS is compiled only with the feature;
 // - the feature is off by default, and no workflow but the Windows smoke turns it on (never the
-//   release workflow);
+//   release workflow): the weekly run of each step alone (smoke-windows-alone.yml, SDB-655) is
+//   the same smoke, with the same build and nothing published;
 // - the Windows smoke builds with it, and smoke.mjs asks for its switches through it.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -16,6 +17,8 @@ const root = resolve(desktop, "../..");
 const workflows = join(root, ".github/workflows");
 const read = (path) => readFileSync(path, "utf8");
 const GATE = '#[cfg(feature = "e2e")]';
+// The workflows that build the app for the smoke test and publish none of it.
+const SMOKE_WORKFLOWS = ["smoke-windows.yml", "smoke-windows-alone.yml"];
 
 /** The attribute lines right above line `index`, skipping doc comments and other attributes. */
 function attributesAbove(lines, index) {
@@ -68,14 +71,19 @@ test("the feature is off by default and only the Windows smoke turns it on", () 
   for (const name of readdirSync(workflows).filter((file) => file.endsWith(".yml"))) {
     const text = read(join(workflows, name));
     const mentions = /spelaion-desktop\/e2e|--features[^\n]*\be2e\b/.test(text);
-    if (name === "smoke-windows.yml") continue;
+    if (SMOKE_WORKFLOWS.includes(name)) {
+      assert.ok(!/upload-artifact[^\n]*\n(?:[^\n]*\n){0,4}[^\n]*target\//.test(text), `${name} uploads nothing of target/`);
+      continue;
+    }
     assert.ok(!mentions, `${name} must not build with the e2e feature`);
   }
 });
 
 test("the Windows smoke builds with the feature and hands its switches through it", () => {
-  const smokeWorkflow = read(join(workflows, "smoke-windows.yml"));
-  assert.match(smokeWorkflow, /npx tauri build --no-bundle -- [^\n]*--features spelaion-desktop\/e2e/);
+  for (const name of SMOKE_WORKFLOWS) {
+    const smokeWorkflow = read(join(workflows, name));
+    assert.match(smokeWorkflow, /npx tauri build --no-bundle -- [^\n]*--features spelaion-desktop\/e2e/, name);
+  }
   const smoke = read(join(desktop, "e2e/smoke.mjs"));
   assert.ok(smoke.includes("SPELAION_E2E_WEBVIEW2_ARGUMENTS: ["), "smoke.mjs passes its switches through the app");
   assert.ok(!/WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:/.test(smoke), "smoke.mjs no longer relies on WebView2's own variable");
