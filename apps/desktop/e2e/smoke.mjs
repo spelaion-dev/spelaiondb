@@ -539,6 +539,14 @@ try {
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     }
   }
+  // Scrolls a grid sideways and returns where it is once the browser has delivered the scroll
+  // and drawn two frames, not after a fixed sleep (SDB-624).
+  async function scrollGridTo(grid, left) {
+    return grid.evaluate((el, target) => new Promise((done) => {
+      el.scrollLeft = target;
+      requestAnimationFrame(() => requestAnimationFrame(() => done(el.scrollLeft)));
+    }), left);
+  }
   /** Opens the result's side panel with the strip's one button (it opens on Cell) unless it is
    *  open, then shows `view` with the panel's tab of that name ("References", "Numbers"…). */
   async function showSideView(panel, view) {
@@ -1806,8 +1814,8 @@ try {
   await run(panel);
   await panel.locator(ROWS, { hasText: "100 rows" }).waitFor();
   const edgeGrid = panel.locator(".grid-scroller");
-  const edgeBox = await edgeGrid.boundingBox();
-  await page.waitForTimeout(300);
+  // The grid's box once rows stop arriving and the layout has stopped moving (SDB-624).
+  const edgeBox = await settledBox(edgeGrid);
   await page.mouse.click(edgeBox.x + edgeBox.width - 30, edgeBox.y + edgeBox.height - 30, { button: "right" });
   const edgeMenu = panel.locator(".result-grid-menu");
   await edgeMenu.waitFor();
@@ -2348,9 +2356,7 @@ try {
   assert.ok((await sortGrid.evaluate((el) => el.scrollWidth - el.clientWidth)) > 400, "the grid scrolls sideways");
   await page.mouse.click(sortBox.x + ID_X, sortBox.y + 18, { button: "right" });
   await headerMenu.getByRole("menuitemcheckbox", { name: "Freeze first column" }).click();
-  await sortGrid.evaluate((el) => (el.scrollLeft = 400));
-  await page.waitForTimeout(100);
-  assert.equal(await sortGrid.evaluate((el) => el.scrollLeft), 400);
+  assert.equal(await scrollGridTo(sortGrid, 400), 400);
   await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12);
   {
     const before = await page.evaluate(() => window.__copied.length);
@@ -2370,8 +2376,7 @@ try {
     assert.notEqual((await copied(before + 1)).trimEnd(), "1", "id scrolled away");
   }
   // Fit "total" back to its content, from its edge at the far right.
-  const farLeft = await sortGrid.evaluate((el) => (el.scrollLeft = el.scrollWidth - el.clientWidth));
-  await page.waitForTimeout(100);
+  const farLeft = await scrollGridTo(sortGrid, await sortGrid.evaluate((el) => el.scrollWidth - el.clientWidth));
   await page.mouse.dblclick(sortBox.x + ROW_GUTTER_50K + (await widthsNow()).reduce((a, b) => a + b, 0) - farLeft - 1, sortBox.y + 18);
   for (let i = 0; i < 20 && (await widthsNow())[3] > 400; i++) await page.waitForTimeout(100);
   assert.ok((await widthsNow())[3] < 400, "total fitted back");
@@ -2761,12 +2766,11 @@ try {
   // `timeout`, get "" and try again, instead of failing on the first copy that never came.
   const firstCell = async (timeout = 30_000) => {
     const grid = panel.locator(".grid-scroller");
-    await grid.waitFor();
-    let box = await grid.boundingBox();
-    for (let i = 0; i < 40 && !box; i++) {
-      await page.waitForTimeout(100);
-      box = await grid.boundingBox();
-    }
+    // The run has ended (its cancel button is gone) and the grid is on screen: a grid that
+    // a running statement is about to replace is not clicked (SDB-624).
+    await panel.locator(".editor-action-cancel").waitFor({ state: "detached" });
+    await grid.waitFor({ state: "visible" });
+    const box = await settledBox(grid);
     const before = await page.evaluate(() => window.__copied.length);
     await page.mouse.click(box.x + 80, box.y + 34 + 12);
     await page.keyboard.press("Control+c");
@@ -5453,9 +5457,19 @@ try {
   );
   // Two quick clicks: the second lands while the first is saving and is saved after it, never
   // dropped (SDB-83), so the toggle ends where it started, shown and saved.
+  // The core held `true` before them too, so its value cannot say when their two saves have
+  // run: the core announces each saved explorer preference to the windows, so count those
+  // announcements (SDB-624).
+  await page.evaluate(async () => {
+    const internals = window.__TAURI_INTERNALS__;
+    window.__linkSaves = 0;
+    const handler = internals.transformCallback((event) => {
+      if (JSON.stringify(event.payload).includes("explorer")) window.__linkSaves += 1;
+    });
+    window.__linkSavesListener = await internals.invoke("plugin:event|listen", { event: "preferences-changed", target: { kind: "Any" }, handler });
+  });
   await linkWithEditor.dblclick();
-  // The core held `true` before them too: give their two saves (milliseconds each) time to run.
-  await page.waitForTimeout(500);
+  await page.waitForFunction(() => window.__linkSaves >= 2);
   await linkSaved(true);
   assert.equal(await linkWithEditor.getAttribute("aria-pressed"), "true");
   await linkWithEditor.click();
@@ -6656,8 +6670,16 @@ try {
     await mapHost.focus();
     await page.keyboard.press("+");
     await page.waitForFunction((host) => host.dataset.fit === undefined, await mapHost.elementHandle());
-    await page.waitForTimeout(300);
-    const zoomed = await spread();
+    // The zoom animates: read it once the spread is the same over two frames, not after a
+    // fixed sleep (SDB-624).
+    let zoomed = await spread();
+    for (let i = 0; i < 100; i++) {
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const next = await spread();
+      const steady = Math.abs(next - zoomed) < 0.01;
+      zoomed = next;
+      if (steady) break;
+    }
     assert.ok(zoomed > before * 1.3, `zooming in should spread the points: ${before} → ${zoomed}`);
     await page.keyboard.press("0");
     await fittedToItsSize();
@@ -8836,10 +8858,14 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   step("process monitor: locks, who blocks whom, and the server's settings", { needs: ["process monitor: independent connection"] });
   await monitor.getByLabel("State", { exact: true }).selectOption("all");
   // Two psql sessions in the PostgreSQL container: one holds a row lock, the other waits for it.
-  const psql = (sql) => ["compose", "-f", join(root, "testing/docker/compose.yaml"), "exec", "-T", "postgres", "psql", "-U", "spelaion", "-d", "spelaion", "-X", "-q", "-c", sql];
+  const psql = (sql, ...flags) => ["compose", "-f", join(root, "testing/docker/compose.yaml"), "exec", "-T", "postgres", "psql", "-U", "spelaion", "-d", "spelaion", "-X", "-q", ...flags, "-c", sql];
   execFileSync("docker", psql("DROP TABLE IF EXISTS smoke_locks; CREATE TABLE smoke_locks (id int PRIMARY KEY, v int); INSERT INTO smoke_locks VALUES (1, 1);"), { stdio: "ignore" });
   const lockHolder = spawn("docker", psql("BEGIN; UPDATE smoke_locks SET v = 10 WHERE id = 1; SELECT pg_sleep(120); ROLLBACK;"), { stdio: "ignore" });
-  await page.waitForTimeout(1500);
+  // Start the waiter only once the holder has its lock (SDB-624): its UPDATE has run when the
+  // table has a granted row-exclusive lock, which it keeps until its transaction ends.
+  const holdsLock = () => execFileSync("docker", psql("SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE c.relname = 'smoke_locks' AND l.mode = 'RowExclusiveLock' AND l.granted", "-t", "-A"), { encoding: "utf8" }).trim() !== "0";
+  for (let i = 0; i < 60 && !holdsLock(); i++) await page.waitForTimeout(250);
+  assert.ok(holdsLock(), "the lock holder has its row lock");
   const lockWaiter = spawn("docker", psql("UPDATE smoke_locks SET v = 20 WHERE id = 1;"), { stdio: "ignore" });
   try {
     await monitor.getByRole("radio", { name: "Locks", exact: true }).click();
