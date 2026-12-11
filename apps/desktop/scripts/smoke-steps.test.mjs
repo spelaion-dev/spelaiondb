@@ -14,7 +14,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { parseStepArguments, readSteps, selectedSource, selectSteps, unmetReads } from "../e2e/steps.mjs";
+import { parseStepArguments, readSteps, runSelectedSteps, selectedSource, selectSteps, unmetReads } from "../e2e/steps.mjs";
 
 const desktop = resolve(import.meta.dirname, "..");
 const smoke = join(desktop, "e2e/smoke.mjs");
@@ -105,10 +105,19 @@ test("a variable a step reassigns is a link between steps, even when it was decl
   }
 });
 
-test("--check-needs passes on smoke.mjs and exits without starting the app", () => {
-  const result = spawnSync(process.execPath, [smoke, "--check-needs"], { cwd: desktop, encoding: "utf8", timeout: 60_000 });
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /^All \d+ steps read only what they declare or need\./m);
+test("--check-needs passes on smoke.mjs and starts no app", async () => {
+  // In this process: smoke.mjs itself stops early on a machine that is not Windows.
+  const lines = [];
+  const log = console.log;
+  console.log = (...parts) => void lines.push(parts.join(" "));
+  let code;
+  try {
+    code = await runSelectedSteps(smoke, parseStepArguments(["--check-needs"]));
+  } finally {
+    console.log = log;
+  }
+  assert.equal(code, 0, lines.join("\n"));
+  assert.match(lines.join("\n"), /^All \d+ steps read only what they declare or need\./m);
 });
 
 test("a table data tab is found by its exact name, never by a part of it (orders and big_orders)", () => {
