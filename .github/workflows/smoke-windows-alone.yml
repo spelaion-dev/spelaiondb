@@ -44,11 +44,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
         with:
           toolchain: 1.99.1
-      # Its own cache (a release build on Windows shares nothing with the other jobs), saved only
-      # by pushes to `dev`, like ci.yml's.
+      # Its own cache (a release build on Windows shares nothing with the other jobs), saved by the
+      # weekly run: this workflow has no push trigger, so smoke-windows.yml's `push` condition
+      # would never hold. The four shards build the same thing and share the key.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.event_name == 'push' }}
+          save-if: ${{ github.event_name == 'schedule' }}
       - run: npm ci
         working-directory: apps/desktop
       # The app, the CLI and the tool that fetches the plugins in one command, so nothing is
