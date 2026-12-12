@@ -12653,7 +12653,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   });
 
   // Needs (e2e/steps.mjs): lists corp-proxy, which the SOCKS5 step made.
-  step("Settings → Network: network profiles listed, created, edited and deleted there", { needs: ["a SOCKS5 proxy alone as the tunnel: its password asked, never stored in a file"] });
+  step("Settings → Network: network profiles listed, created, edited and deleted there", { needs: ["a SOCKS5 proxy alone as the tunnel: its password asked, never stored in a file", "SSH tunnel editor: two hops"] });
   await withSettings("network", async (settings) => {
     const corp = settings.getByRole("listitem", { name: "corp-proxy" });
     await corp.waitFor();
