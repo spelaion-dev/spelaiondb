@@ -3155,6 +3155,56 @@ async fn a_hanging_secret_command_fails_the_call_in_bounded_time() {
     }
 }
 
+/// While one connection's secret command hangs, a call to another connection answers at once:
+/// the secret is resolved on a blocking thread, outside the lock of the cached sessions
+/// (SDB-661). The hanging call still fails once its limit passes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hanging_secret_command_holds_back_no_other_call() {
+    let user_dir = temp("hanging-secret-others");
+    let db = database(&user_dir);
+    std::fs::create_dir_all(user_dir.join("connections")).unwrap();
+    #[cfg(windows)]
+    let command = "ping -n 60 127.0.0.1 >nul";
+    #[cfg(unix)]
+    let command = "sleep 60; true";
+    std::fs::write(
+        user_dir.join("connections/slow.toml"),
+        writable_connection(&db, &format!("password = {{ secret = 'cmd:{command}' }}")),
+    )
+    .unwrap();
+    std::fs::write(
+        user_dir.join("connections/notes.toml"),
+        writable_connection(&db, ""),
+    )
+    .unwrap();
+    let limit = Duration::from_secs(6);
+    let server = SpelaionMcp::new(ServerOptions {
+        workspace: None,
+        user_dir: user_dir.clone(),
+        timeout: Duration::from_secs(10),
+        read_only: false,
+        secret_command_limit: limit,
+    })
+    .unwrap();
+
+    let started = std::time::Instant::now();
+    let slow = tokio::spawn({
+        let server = server.clone();
+        async move { query(&server, "~/slow", "select 1").await }
+    });
+    // The slow call is past `begin` and running its command.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let quick = tokio::time::timeout(limit / 2, query(&server, "~/notes", "select 1"))
+        .await
+        .expect("the other connection answered while the secret command hung");
+    assert!(!refused(&quick), "{}", body(&quick));
+    assert!(!slow.is_finished(), "the secret command was still running");
+
+    let slow = slow.await.unwrap();
+    assert!(started.elapsed() >= limit);
+    assert_eq!(code(&slow), ("connection_unavailable".into(), false));
+}
+
 /// An unknown prompt, an unknown argument or one that is not text is an invalid request whose
 /// message repeats none of them.
 #[tokio::test]

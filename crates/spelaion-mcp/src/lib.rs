@@ -117,6 +117,10 @@ struct State {
     /// stays exposed and defined the same. The Mutex serializes the statements of one session
     /// (each opens and closes its own transaction).
     sessions: tokio::sync::Mutex<HashMap<(String, Use), Cached>>,
+    /// One lock per connection, held while a call opens one of its sessions: two calls never
+    /// open two sessions of one connection at once, and a slow secret command or server holds
+    /// back only the calls to that connection, never `sessions` (SDB-661).
+    opening: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     plans: spelaion_core::plan::PlanStore,
 }
 
@@ -632,6 +636,7 @@ impl SpelaionMcp {
                 store: Mutex::new(Some(store)),
                 audit_session: audit_session_id(),
                 sessions: tokio::sync::Mutex::new(HashMap::new()),
+                opening: Mutex::new(HashMap::new()),
                 plans: spelaion_core::plan::PlanStore::new(),
             }),
             tool_router: with_plan_engines(Self::tool_router()),
@@ -981,9 +986,33 @@ impl SpelaionMcp {
         self.session_for(access, id, Use::Read).await
     }
 
+    /// Whether the latest authorization still allows `definition` of `id`, checked when a
+    /// session is taken from the cache and again before a new one goes into it.
+    fn still_allowed(&self, id: &str, definition: &Definition) -> Result<(), Failure> {
+        if self
+            .state
+            .current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .allows(id, definition)
+        {
+            Ok(())
+        } else {
+            Err(Failure::new(
+                AgentFailure::not_exposed(),
+                "connection authorization changed during this call",
+            ))
+        }
+    }
+
     /// The session of `id` for `purpose`, as this call's snapshot defines it: a cached one
     /// opened from the same definition, or a new one (which replaces a cached one opened from
     /// another).
+    ///
+    /// A new one is opened holding only the connection's own lock (`State::opening`), never
+    /// `sessions`: its secret command (`cmd:`, `op://`, up to `SECRET_COMMAND_LIMIT`) runs on a
+    /// blocking thread and its server may be slow to answer, and calls to other connections go
+    /// on meanwhile (SDB-661).
     async fn session_for(
         &self,
         access: &Access,
@@ -998,34 +1027,60 @@ impl SpelaionMcp {
             .max_rows
             .map_or(DEFAULT_MAX_ROWS, |n| n as usize);
         let key = (id.to_string(), purpose);
-        let mut sessions = self.state.sessions.lock().await;
-        if !self
+        let reusable = |sessions: &HashMap<(String, Use), Cached>| {
+            sessions
+                .get(&key)
+                .filter(|cached| Arc::ptr_eq(&cached.definition, &definition) && cached.usable())
+                .map(|cached| cached.open.clone())
+        };
+        {
+            let sessions = self.state.sessions.lock().await;
+            self.still_allowed(id, &definition)?;
+            if let Some(open) = reusable(&sessions) {
+                return Ok((open, max_rows));
+            }
+        }
+        // Reads and writes of one connection share its lock: DuckDB opens a file in one mode
+        // per process (ADR-016), so they are never opened at the same time.
+        let opening = self
             .state
-            .current
+            .opening
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .allows(id, &definition)
-        {
-            return Err(Failure::new(
-                AgentFailure::not_exposed(),
-                "connection authorization changed during this call",
-            ));
-        }
-        if let Some(cached) = sessions.get(&key)
-            && Arc::ptr_eq(&cached.definition, &definition)
-            && cached.usable()
-        {
-            return Ok((cached.open.clone(), max_rows));
-        }
-        let replaced = sessions.remove(&key);
+            .entry(id.to_string())
+            .or_default()
+            .clone();
+        let _opening = opening.lock().await;
+        // Another call may have opened it while this one waited.
+        let replaced = {
+            let mut sessions = self.state.sessions.lock().await;
+            self.still_allowed(id, &definition)?;
+            if let Some(open) = reusable(&sessions) {
+                return Ok((open, max_rows));
+            }
+            sessions.remove(&key)
+        };
         // The old one goes first: DuckDB opens a file in one mode per process (ADR-016).
         if let Some(replaced) = replaced {
             close(replaced.open).await;
         }
-        let secrets = self.state.options.secrets();
-        let mut resolved = Resolver::new(&snapshot.config, &snapshot.trust, &secrets)
-            .resolve(&entry.id)
-            .map_err(|e| Failure::new(AgentFailure::from_resolve(&e), e.to_string()))?;
+        let mut resolved = {
+            let snapshot = Arc::clone(access.as_ref().map_err(|reason| nothing_exposed(reason))?);
+            let connection = entry.id.clone();
+            let secrets = self.state.options.secrets();
+            tokio::task::spawn_blocking(move || {
+                Resolver::new(&snapshot.config, &snapshot.trust, &secrets)
+                    .resolve(&connection)
+                    .map_err(|e| Failure::new(AgentFailure::from_resolve(&e), e.to_string()))
+            })
+            .await
+            .map_err(|_| {
+                Failure::new(
+                    AgentFailure::internal(),
+                    "resolving the connection's settings failed",
+                )
+            })??
+        };
         // Native read-only where the engine has it (SQLite, DuckDB), except to write. DuckDB
         // opens a file in one mode per process: where agents may write, the reads share the
         // writable file and rely on the read-only transaction (ADR-020).
@@ -1063,6 +1118,14 @@ impl SpelaionMcp {
         if let Some(reason) = open.session.read_only_transaction_refusal() {
             open.close().await;
             return Err(Failure::new(AgentFailure::engine_without_barrier(), reason));
+        }
+        let mut sessions = self.state.sessions.lock().await;
+        // A call that began while this one was opening may have seen the connection hidden or
+        // changed: the session is not kept, and nothing ran on it.
+        if let Err(failure) = self.still_allowed(id, &definition) {
+            drop(sessions);
+            open.close().await;
+            return Err(failure);
         }
         let cached = Cached::new(open, definition);
         let open = cached.open.clone();
