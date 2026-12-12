@@ -1,0 +1,59 @@
+{
+	"folders": {},
+	"connections": {
+		"postgres-jdbc-18f2a1c3e4b-5d6e7f8091a2b3c4": {
+			"provider": "postgresql",
+			"driver": "postgres-jdbc",
+			"name": "Orders with shell commands",
+			"save-password": false,
+			"configuration": {
+				"host": "127.0.0.1",
+				"port": "15432",
+				"database": "spelaion",
+				"user": "spelaion",
+				"url": "jdbc:postgresql://127.0.0.1:15432/spelaion",
+				"configurationType": "MANUAL",
+				"home": "",
+				"type": "dev",
+				"closeIdleConnection": true,
+				"events": {
+					"BEFORE_CONNECT": {
+						"enabled": true,
+						"show-panel": true,
+						"wait-process": true,
+						"wait-process-timeout": 30000,
+						"terminate-at-disconnect": false,
+						"pauseAfterExecute": 0,
+						"workingDirectory": "C:\\tools",
+						"command": "vpn-up.cmd --profile office"
+					},
+					"AFTER_CONNECT": {
+						"enabled": false,
+						"show-panel": true,
+						"wait-process": false,
+						"terminate-at-disconnect": false,
+						"pauseAfterExecute": 0,
+						"command": "notify-send connected"
+					},
+					"BEFORE_DISCONNECT": {
+						"enabled": true,
+						"show-panel": false,
+						"wait-process": false,
+						"terminate-at-disconnect": false,
+						"pauseAfterExecute": 0,
+						"command": "psql postgresql://app:hunter2@127.0.0.1:15432/spelaion -c \"select 1\""
+					},
+					"AFTER_DISCONNECT": {
+						"enabled": true,
+						"show-panel": true,
+						"wait-process": false,
+						"terminate-at-disconnect": false,
+						"pauseAfterExecute": 0,
+						"command": "vpn-down.cmd"
+					}
+				},
+				"auth-model": "native"
+			}
+		}
+	}
+}

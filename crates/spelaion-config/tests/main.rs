@@ -20,6 +20,7 @@ mod copies;
 mod couchbase;
 mod couchdb;
 mod datagrip;
+mod dbeaver;
 mod descriptive_keys;
 mod engine_change;
 mod engine_names;

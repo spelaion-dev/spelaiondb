@@ -12930,7 +12930,23 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
         folders: {},
         connections: {
           "sqlite_jdbc-1": { provider: "sqlite", driver: "sqlite_jdbc", name: "Shop via DBeaver", configuration: { database: join(demo, "data", "shop.db"), type: "dev" } },
-          "postgres-jdbc-2": { provider: "postgresql", driver: "postgres-jdbc", name: "Docker PG via DBeaver", configuration: { host: "127.0.0.1", port: "15432", database: "spelaion", type: "dev" } },
+          "postgres-jdbc-2": {
+            provider: "postgresql",
+            driver: "postgres-jdbc",
+            name: "Docker PG via DBeaver",
+            configuration: {
+              host: "127.0.0.1",
+              port: "15432",
+              database: "spelaion",
+              type: "dev",
+              // Its shell commands (DataSourceSerializerModern's "events"): listed, never run.
+              events: {
+                BEFORE_CONNECT: { enabled: true, "show-panel": true, "wait-process": false, "terminate-at-disconnect": false, pauseAfterExecute: 0, command: "vpn-up.cmd --profile office" },
+                AFTER_CONNECT: { enabled: false, "show-panel": true, "wait-process": false, "terminate-at-disconnect": false, pauseAfterExecute: 0, command: "notify-send connected" },
+                AFTER_DISCONNECT: { enabled: true, "show-panel": true, "wait-process": false, "terminate-at-disconnect": false, pauseAfterExecute: 0, command: "psql postgresql://app:hunter2@127.0.0.1:15432/spelaion" },
+              },
+            },
+          },
           "postgres-jdbc-3": {
             provider: "postgresql",
             driver: "postgres-jdbc",
@@ -12987,6 +13003,13 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     assert.ok(await list.getByRole("checkbox", { name: "Shop via DBeaver" }).isChecked());
     await list.getByRole("listitem").filter({ hasText: "PG behind bastion via DBeaver" }).getByText("SSH tester@127.0.0.1:2221").waitFor();
     await list.getByRole("listitem").filter({ hasText: "Docker PG via DBeaver" }).getByText("password saved", { exact: false }).waitFor();
+    // Its enabled shell commands are listed as not imported, the one with a password without it.
+    const dockerPg = list.getByRole("listitem").filter({ hasText: "Docker PG via DBeaver" });
+    await dockerPg.getByText("2 settings are not imported").click();
+    await dockerPg.getByText("Shell command before connecting (never run here): vpn-up.cmd --profile office").waitFor();
+    await dockerPg.getByText("Shell command after disconnecting (never run here): a command (it seems to hold a password)").waitFor();
+    assert.equal(await dockerPg.getByText("hunter2", { exact: false }).count(), 0);
+    assert.equal(await dockerPg.getByText("notify-send", { exact: false }).count(), 0);
     await importer.getByRole("radio", { name: "Personal", exact: true }).check();
     // Both reach databases the personal connections already reach: left out until picked.
     await list.getByRole("listitem").filter({ hasText: "Docker PG via DBeaver" }).getByText("Already in SpelaionDB as Docker PG (edited)").waitFor();
@@ -13011,6 +13034,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
       readFileSync(join(userDir, "connections", f), "utf8"),
     );
     assert.ok(files.every((text) => !text.includes("spelaion\"\npassword") && !text.includes("not-saved")));
+    assert.ok(files.every((text) => !text.includes("vpn-up") && !text.includes("hunter2")));
     assert.ok(existsSync(join(userDir, "tunnels", "tester-127-0-0-1.toml")));
     panel = await newQuery("Shop via DBeaver", "select count(*) as products from product;");
     await run(panel);

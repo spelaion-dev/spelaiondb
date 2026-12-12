@@ -245,7 +245,11 @@ const DBEAVER_SOURCES: &str = r#"{
           "properties": {"host": "bastion.example.com", "port": 22, "authType": "PUBLIC_KEY",
             "keyPath": "~/.ssh/id_ed25519"}}},
         "bootstrap": {"initQueries": ["set role reader"], "defaultSchema": "public"},
-        "provider-properties": {"@dbeaver-show-non-default-db@": "true", "sslmode": "require"}
+        "provider-properties": {"@dbeaver-show-non-default-db@": "true", "sslmode": "require"},
+        "events": {"BEFORE_CONNECT": {"enabled": true, "show-panel": true,
+          "wait-process": true, "wait-process-timeout": 30000, "pauseAfterExecute": 0,
+          "command": "vpn-up --profile office"},
+          "AFTER_DISCONNECT": {"enabled": false, "command": "vpn-down"}}
       }
     },
     "mysql8-2": {
