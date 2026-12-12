@@ -1,7 +1,7 @@
 use spelaion_driver_api::{Dialect, StatementSpan};
 
 use crate::scanner::{self, Region, RegionKind};
-use crate::{is_white_space_at, trimmed};
+use crate::{is_white_space_at, trimmed, white_space_before};
 
 /// Firebird's dialect, as `isql` and the editors people use with Firebird read a script
 /// (SDB-319):
@@ -46,6 +46,12 @@ impl Dialect for FirebirdDialect {
     }
 }
 
+/// Whether a word can start at byte `i`: no byte of a name is before it. White space outside
+/// ASCII is none, though its bytes look like a name's.
+fn starts_word(script: &str, i: usize) -> bool {
+    i == 0 || !is_word_byte(script.as_bytes()[i - 1]) || white_space_before(script, i)
+}
+
 /// The string, quoted name or comment that starts at byte `i`, with the byte after it; `None`
 /// when none starts there. The scanner's one reading of them.
 fn opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
@@ -56,7 +62,7 @@ fn opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
         b'-' if b.get(i + 1) == Some(&b'-') => Some((RegionKind::Comment, line_end(b, i))),
         b'/' if b.get(i + 1) == Some(&b'*') => Some((RegionKind::Comment, block_comment_end(b, i))),
         // `q'…'`, only where a word starts.
-        b'q' | b'Q' if b.get(i + 1) == Some(&b'\'') && !(i > 0 && is_word_byte(b[i - 1])) => {
+        b'q' | b'Q' if b.get(i + 1) == Some(&b'\'') && starts_word(script, i) => {
             Some((RegionKind::String, skip_q_quote(b, i + 1)))
         }
         _ => None,
@@ -401,7 +407,7 @@ impl Iterator for FirebirdScanner<'_> {
                 continue;
             }
             self.has_code = true;
-            if is_word_byte(b[i]) && !(i > 0 && is_word_byte(b[i - 1])) {
+            if is_word_byte(b[i]) && starts_word(script, i) {
                 let (word, end) = word_at(script, i);
                 if self.module {
                     self.module_word(word);
@@ -547,6 +553,25 @@ mod tests {
         );
         assert!(FirebirdDialect.refuse_statement("@set x = 1").is_some());
         assert!(FirebirdDialect.refuse_statement("select 1").is_none());
+    }
+
+    #[test]
+    fn words_and_q_strings_start_after_white_space_outside_ascii() {
+        for space in ['\u{a0}', '\u{85}', '\u{3000}'] {
+            assert_eq!(
+                split(&format!("select{space}q'[it's;]' from t; select 2")),
+                [
+                    format!("select{space}q'[it's;]' from t").as_str(),
+                    "select 2"
+                ]
+            );
+            // The word that opens a module's body is read after it too.
+            let block = "execute block as begin suspend; end";
+            assert_eq!(
+                split(&format!("{space}{block}; select 2")),
+                [block, "select 2"]
+            );
+        }
     }
 
     #[test]
