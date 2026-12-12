@@ -983,13 +983,17 @@ try {
   // The field stays in the header (ADR-099): Escape on an empty filter closes it.
   await page.locator(".explorer-filter.open").waitFor({ state: "detached" });
 
-  step("several folders open: a group per folder with its own trust, the same id in both, closing one (SDB-502)");
+  step("several folders open: a group per folder with its own trust, the same id in both, the add form reading the folder it saves into, closing one (SDB-502, SDB-529)");
   {
     // A second repository with a connection of the same id and name as the demo's Shop
     // (SQLite), never trusted: its group says so, the demo's does not (ADR-075).
     const second = join(userDir, "second-repo");
     mkdirSync(join(second, ".spelaion", "connections"), { recursive: true });
     writeFileSync(join(second, ".spelaion", "connections", "shop.toml"), readFileSync(shopFile, "utf8"));
+    // A network profile and a connection type only this folder has (SDB-529).
+    mkdirSync(join(second, ".spelaion", "tunnels"), { recursive: true });
+    writeFileSync(join(second, ".spelaion", "tunnels", "second-only.toml"), 'schema_version = 1\n\n[[hops]]\nhost = "127.0.0.1"\nport = 2221\nuser = "spelaion"\nauth = ["agent"]\n');
+    writeFileSync(join(second, ".spelaion", "connection-types.toml"), 'schema_version = 1\n\n[types.second_only]\nname = "Second only"\nconfirm_execution = true\n');
     // A broken personal file: every folder loads the personal layer, but its problem is listed
     // once, above the groups, never in a folder's group (SDB-530).
     const brokenPersonal = join(userDir, "connections", "sdb-530-broken.toml");
@@ -1026,6 +1030,42 @@ try {
     assert.ok(options.some((text) => text.startsWith("Shop (SQLite) · second-repo")), options.join(" | "));
     await page.keyboard.press("Control+w");
     await page.waitForFunction((count) => document.querySelectorAll(".tabbar .tab").length === count, tabsBefore);
+    // The add form reads the folder chosen in "Save in", not the shown one (SDB-529): its
+    // network profiles and its types; what the newly chosen folder lacks is taken off and said.
+    await secondGroup.getByRole("button", { name: "Review and trust" }).click();
+    await page.getByRole("dialog").getByText("Trust this repository?").waitFor();
+    await page.getByRole("button", { name: "Trust", exact: true }).click();
+    await secondGroup.getByText("This repository is not trusted", { exact: false }).waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+    const form = page.getByRole("dialog", { name: "Add connection" });
+    await form.locator(".engine-card", { hasText: "PostgreSQL" }).first().click();
+    const profiles = form.getByRole("combobox", { name: "Network profile", exact: true }).locator("option");
+    const typeOptions = form.getByRole("combobox", { name: "Connection type", exact: true }).locator("option");
+    await form.getByRole("tab", { name: "Options" }).click();
+    // second-repo, opened last, is offered first.
+    assert.equal(await form.getByRole("radio", { name: "second-repo", exact: true }).isChecked(), true);
+    await typeOptions.filter({ hasText: "Second only" }).waitFor({ state: "attached" });
+    await form.getByRole("combobox", { name: "Connection type", exact: true }).selectOption({ label: "Second only" });
+    await form.getByRole("tab", { name: "SSH" }).click();
+    await profiles.filter({ hasText: "second-only" }).waitFor({ state: "attached" });
+    assert.equal(await profiles.filter({ hasText: "docker-bastions" }).count(), 0, "not demo's profile");
+    await form.getByRole("checkbox", { name: "Connect through a network profile (SSH tunnel or proxy)" }).check();
+    await form.getByRole("combobox", { name: "Network profile", exact: true }).selectOption("second-only");
+    // Saved in demo instead: demo's profile, never second-repo's, and neither choice is kept.
+    await form.getByRole("tab", { name: "Options" }).click();
+    await form.getByRole("radio", { name: "demo", exact: true }).check();
+    const dropped = form.locator('[data-dropped~="tunnel"][data-dropped~="type"]');
+    await dropped.filter({ hasText: "There is no network profile second-only in demo" }).waitFor();
+    await dropped.filter({ hasText: "There is no connection type Second only in demo" }).waitFor();
+    assert.equal(await typeOptions.filter({ hasText: "Second only" }).count(), 0);
+    assert.equal(await form.getByRole("combobox", { name: "Connection type", exact: true }).inputValue(), "", "no type now, not a label");
+    await shot("sdb-529-save-in-drops");
+    await form.getByRole("tab", { name: "SSH" }).click();
+    await profiles.filter({ hasText: "docker-bastions" }).waitFor({ state: "attached" });
+    assert.equal(await profiles.filter({ hasText: "second-only" }).count(), 0, "not second-repo's profile");
+    assert.equal(await form.getByRole("checkbox", { name: "Connect through a network profile (SSH tunnel or proxy)" }).isChecked(), false);
+    await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    await form.waitFor({ state: "detached" });
     // Closing the second folder from its group: only its connections go.
     // The broken file goes, and both folders load again without it before one closes, so the
     // folder left never shows it.

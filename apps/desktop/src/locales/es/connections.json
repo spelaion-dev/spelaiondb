@@ -47,6 +47,10 @@
     "otherDatabases": "Bases de datos"
   },
   "fields": {
+    "droppedTunnel": "No hay ningún perfil de red {{name}} en {{place}}: la conexión ya no pasa por un túnel. Elige uno de sus perfiles en la pestaña SSH.",
+    "droppedKubernetes": "No hay ningún perfil de Kubernetes {{name}} en {{place}}: la conexión conserva solo sus propios ajustes de Kubernetes. Elige uno de sus perfiles en la pestaña Kubernetes.",
+    "droppedType": "No hay ningún tipo de conexión {{name}} en {{place}}: la conexión ya no tiene tipo. Elige uno de sus tipos arriba.",
+    "personalPlace": "tus ajustes personales",
     "name": "Nombre",
     "folder": "Carpeta",
     "folderPlaceholder": "Opcional, p. ej. prod/eu",
@@ -364,6 +368,8 @@
   "deletePersonalHint": "Es una conexión personal: solo afecta a este equipo.",
   "deleteBusy": "Hay una consulta ejecutándose o conectando con ella. Detenla primero.",
   "tunnel": {
+    "otherFolderEdit": "Desde aquí solo se pueden editar perfiles personales para una conexión guardada en {{folder}}.",
+    "personalOnlyHint": "La conexión se guarda en {{folder}}: un perfil añadido desde ella aquí es personal.",
     "newButton": "Nuevo perfil…",
     "editButton": "Editar perfil…",
     "newTitle": "Nuevo perfil de red",

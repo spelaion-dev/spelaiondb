@@ -47,6 +47,10 @@
     "otherDatabases": "Databases"
   },
   "fields": {
+    "droppedTunnel": "There is no network profile {{name}} in {{place}}: the connection no longer goes through a tunnel. Choose one of its profiles on the SSH tab.",
+    "droppedKubernetes": "There is no Kubernetes profile {{name}} in {{place}}: the connection keeps only its own Kubernetes settings. Choose one of its profiles on the Kubernetes tab.",
+    "droppedType": "There is no connection type {{name}} in {{place}}: the connection has no type now. Choose one of its types above.",
+    "personalPlace": "your personal settings",
     "name": "Name",
     "folder": "Folder",
     "folderPlaceholder": "Optional, e.g. prod/eu",
@@ -364,6 +368,8 @@
   "deletePersonalHint": "It is a personal connection: only this computer is affected.",
   "deleteBusy": "A query is running or connecting on it. Stop it first.",
   "tunnel": {
+    "otherFolderEdit": "Only personal profiles can be edited here for a connection saved in {{folder}}.",
+    "personalOnlyHint": "The connection is saved in {{folder}}: a profile added from it here is personal.",
     "newButton": "New profile…",
     "editButton": "Edit profile…",
     "newTitle": "New network profile",
