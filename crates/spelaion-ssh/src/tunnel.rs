@@ -17,6 +17,7 @@ use tokio::task::JoinHandle;
 
 use crate::auth::authenticate;
 use crate::hostkeys::{self, KnownHosts};
+use crate::process_tree::ProcessTree;
 use crate::ssm::SsmSession;
 use crate::{
     HopSpec, HostInfo, Interaction, LocalPort, ProxySpec, SecretRequest, SshError, SsmSpec, Target,
@@ -438,7 +439,8 @@ pub struct Tunnel {
     forward_gate: Semaphore,
     /// Address of the first forward (the one from [`Tunnel::open`]).
     primary: std::sync::OnceLock<SocketAddr>,
-    child: Mutex<Option<Child>>,
+    /// The first hop's command, if it has one.
+    child: Mutex<Option<HopProcess>>,
 }
 
 impl Tunnel {
@@ -537,7 +539,9 @@ impl Tunnel {
         let known = Arc::new(known_hosts.clone());
         let lifecycle = Lifecycle::new();
         let mut sessions: Vec<Arc<Handle<HopHandler>>> = Vec::new();
-        let mut child = None;
+        // The first hop's command, once it runs. Stopped, and waited for, if the opening fails;
+        // a cancelled opening drops it, which stops it too.
+        let mut child: Option<HopProcess> = None;
         // AWS SSM to the first hop (ADR-050): its session leads there from a local port.
         let mut ssm_sessions = Vec::new();
         let mut ssm_first: Option<SocketAddr> = None;
@@ -584,19 +588,26 @@ impl Tunnel {
                 lifecycle: lifecycle.clone(),
             };
             let timeout = spec.options.connect_timeout;
+            let mut command_io = None;
+            if sessions.is_empty()
+                && let Some(command) = &hop_spec.command
+            {
+                let (stream, process, stderr) = spawn_command(command, hop_spec, hop)?;
+                child = Some(process);
+                command_io = Some((stream, stderr));
+            }
+            let launched = child.as_ref();
             let handshake = async {
-                match (sessions.last(), &hop_spec.command) {
-                    (None, Some(command)) => {
-                        let (stream, mut process, stderr) = spawn_command(command, hop_spec, hop)?;
+                match (sessions.last(), command_io) {
+                    (None, Some((stream, stderr))) => {
                         match client::connect_stream(config.clone(), stream, handler).await {
-                            Ok(session) => {
-                                child = Some(process);
-                                Ok(Ok(session))
-                            }
+                            Ok(session) => Ok(Ok(session)),
                             Err(e) => {
                                 // A command that failed may have just exited: its error output
                                 // is still on its way. Stop it and wait (briefly) for the rest.
-                                let _ = process.start_kill();
+                                if let Some(process) = launched {
+                                    process.tree.kill();
+                                }
                                 let said = stderr.collect(COMMAND_STDERR_WAIT).await;
                                 let mut failed = HandshakeFailed::of(&e);
                                 if !said.is_empty() {
@@ -707,6 +718,10 @@ impl Tunnel {
             let session = match lifecycle.unless_lost(hop, Box::pin(open_hop)).await {
                 Ok(session) => session,
                 Err(error) => {
+                    // A hop that failed (this one or a later one) leaves nothing running.
+                    if let Some(process) = child.take() {
+                        process.stop().await;
+                    }
                     // A changed key the handler found is never hidden behind another reason.
                     let changed = outcome
                         .lock()
@@ -721,6 +736,9 @@ impl Tunnel {
 
         // A hop (or the AWS SSM session) lost after its own opening, while a later one opened.
         if !lifecycle.opened() {
+            if let Some(process) = child.take() {
+                process.stop().await;
+            }
             return Err(lifecycle.loss().map_or_else(
                 || SshError::Other("the tunnel was closed while it opened".into()),
                 Loss::into_error,
@@ -744,8 +762,28 @@ impl Tunnel {
         lifecycle: Lifecycle,
         shape: Shape,
         ssm_sessions: Vec<(Target, SsmSession)>,
-        child: Option<Child>,
+        child: Option<HopProcess>,
     ) -> Tunnel {
+        if let Some(process) = &child {
+            // A lost hop is down for good (nothing restarts it): what its command left running,
+            // such as the program the shell started, is stopped at once rather than at close.
+            let tree = process.tree.clone();
+            let mut state = lifecycle.state.subscribe();
+            tokio::spawn(async move {
+                let ended = state
+                    .wait_for(|s| match s {
+                        TunnelState::Down { .. } | TunnelState::Closed => true,
+                        TunnelState::Opening | TunnelState::Up => false,
+                    })
+                    .await
+                    .map(|s| s.clone());
+                match ended {
+                    Ok(TunnelState::Down { .. }) => tree.kill(),
+                    // Closing stops it, and waits for it.
+                    Ok(TunnelState::Closed | TunnelState::Opening | TunnelState::Up) | Err(_) => {}
+                }
+            });
+        }
         Tunnel {
             lifecycle,
             shape,
@@ -1021,9 +1059,10 @@ the server refused to run a command (it may allow only port forwarding)
                     .await;
             }
         }
+        // The hop's command and everything it started, waited for until they have exited.
         let child = self.child.lock().expect("lock poisoned").take();
-        if let Some(mut child) = child {
-            let _ = child.kill().await;
+        if let Some(process) = child {
+            process.stop().await;
         }
         let ssm: Vec<(Target, SsmSession)> = self
             .ssm_sessions
@@ -1047,7 +1086,11 @@ impl Drop for Tunnel {
     fn drop(&mut self) {
         self.abort_forwards();
         self.lifecycle.close();
-        // The external command has kill_on_drop; sessions close when their Handle is dropped.
+        // The hop's command and what it started, without waiting (a drop cannot); sessions
+        // close when their Handle is dropped.
+        if let Ok(Some(process)) = self.child.get_mut() {
+            process.tree.kill();
+        }
     }
 }
 
@@ -1306,27 +1349,41 @@ impl CommandStderr {
     }
 }
 
+/// A hop's command: the shell it runs in and every process it starts (`ssh -W`,
+/// `cloudflared`, `aws ssm`…), stopped together.
+struct HopProcess {
+    child: Child,
+    tree: ProcessTree,
+}
+
+impl HopProcess {
+    /// Stops it and waits until every process of it has exited.
+    async fn stop(mut self) {
+        self.tree.stop(&mut self.child).await;
+    }
+}
+
 /// Launches a hop's command (`ProxyCommand`) and uses its stdin/stdout as the connection.
 fn spawn_command(
     command: &str,
     spec: &HopSpec,
     hop: usize,
-) -> Result<(CommandStream, Child, CommandStderr), SshError> {
+) -> Result<(CommandStream, HopProcess, CommandStderr), SshError> {
     let command = command
         .replace("%h", &spec.host)
         .replace("%p", &spec.port.to_string());
     let mut process = shell_command(&command);
-    let mut child = process
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| SshError::Connect {
-            hop,
-            host: spec.host.clone(),
-            message: format!("could not launch the command: {e}"),
-        })?;
+    let (mut child, tree) = ProcessTree::spawn(
+        process
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .map_err(|e| SshError::Connect {
+        hop,
+        host: spec.host.clone(),
+        message: format!("could not launch the command: {e}"),
+    })?;
     let stdout = child.stdout.take().expect("piped stdout");
     let stdin = child.stdin.take().expect("piped stdin");
     // stderr is kept to explain failures (and must be read so the command does not block).
@@ -1348,7 +1405,7 @@ fn spawn_command(
     });
     Ok((
         tokio::io::join(stdout, stdin),
-        child,
+        HopProcess { child, tree },
         CommandStderr {
             text: stderr_text,
             reader,
