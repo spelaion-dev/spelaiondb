@@ -255,8 +255,9 @@ fn check_secret(path: &Path, what: &str, secret: &SecretSpec, add: &mut Add<'_>)
     }
 }
 
-/// Why a `cmd:` looks like it has a password written in it, if it does.
-fn password_in_command(command: &str) -> Option<&'static str> {
+/// Why a `cmd:` looks like it has a password written in it, if it does. Readers use it too, to
+/// keep such a command out of an import's preview (ADR-039 point 4).
+pub(crate) fn password_in_command(command: &str) -> Option<&'static str> {
     let lower = command.to_ascii_lowercase();
     // The specific ones first, so the message names what was found.
     for (needle, why) in [
