@@ -6,14 +6,20 @@ import { useTranslation } from "react-i18next";
 import { call, commands, type ConnectionTypeItem } from "../api";
 import { TypeBadge } from "./TypeBadge";
 
-/** Every connection type, as the core resolved them; empty until loaded. */
-export function useConnectionTypes(): ConnectionTypeItem[] {
+/** Every connection type, as the core resolved them for the open folder `repository` (its
+ *  root; null for the shown folder): the folder the connection form saves into (SDB-529).
+ *  Empty until loaded; a folder chosen later replaces the list, never an older answer. */
+export function useConnectionTypes(repository: string | null): ConnectionTypeItem[] {
   const [types, setTypes] = useState<ConnectionTypeItem[]>([]);
   useEffect(() => {
-    call(commands.listConnectionTypes())
-      .then(setTypes)
-      .catch(() => setTypes([]));
-  }, []);
+    let current = true;
+    call(commands.listConnectionTypes(repository))
+      .then((list) => { if (current) setTypes(list); })
+      .catch(() => { if (current) setTypes([]); });
+    return () => {
+      current = false;
+    };
+  }, [repository]);
   return types;
 }
 

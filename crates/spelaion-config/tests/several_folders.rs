@@ -610,3 +610,109 @@ fn the_personal_layers_problems_are_told_apart_from_each_folders() {
         "no folder open"
     );
 }
+
+/// A new repository connection through the network profile `tunnel`, as the connection form
+/// sends it.
+fn draft_through(tunnel: &str) -> spelaion_config::ConnectionDraft {
+    spelaion_config::ConnectionDraft {
+        source: Source::Workspace,
+        folder: String::new(),
+        name: "Orders".into(),
+        description: String::new(),
+        tags: Vec::new(),
+        engine: spelaion_config::Engine::Postgres,
+        env: String::new(),
+        host: "db.internal".into(),
+        port: Some(5432),
+        database: "orders".into(),
+        engine_kind: None,
+        external_engine: None,
+        file_folder: false,
+        pooler: None,
+        cleartext_password: false,
+        databases: Vec::new(),
+        all_databases: false,
+        user: "app".into(),
+        password: spelaion_config::PasswordChoice::Prompt,
+        tls_mode: spelaion_config::TlsModeConfig::Disable,
+        tls_ca: String::new(),
+        tls_cert: String::new(),
+        tls_key: String::new(),
+        tunnel: tunnel.into(),
+        local_port: None,
+        sqlite3: String::new(),
+        kubernetes: None,
+        read_only: false,
+        keepalive: None,
+        connect_timeout: None,
+        statement_timeout: None,
+        mcp_exposed: false,
+        mcp_writes: spelaion_config::WritePolicy::Deny,
+        mcp_functions: Vec::new(),
+        session: Default::default(),
+        masking: Default::default(),
+    }
+}
+
+/// SDB-529: the add-connection form reads the folder chosen in "Save in" as that folder's own
+/// `Config`: its network profiles with the personal ones (never another folder's), its team
+/// types only once it is trusted, and a draft through its profile resolves only there, asking
+/// to trust that folder first.
+#[test]
+fn several_folders_a_new_connection_draft_reads_only_the_folder_it_goes_into() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Folders::new("form-folder");
+    fx.write("a/.spelaion/tunnels/only-a.toml", &bastion("a.internal"));
+    fx.write("b/.spelaion/tunnels/only-b.toml", &bastion("b.internal"));
+    fx.write("user/tunnels/mine.toml", &bastion("mine.internal"));
+    fx.write(
+        "a/.spelaion/connection-types.toml",
+        "schema_version = 1\n\n[types.staging_a]\nname = \"Staging A\"\nconfirm_execution = true\n",
+    );
+    let (a, b) = (fx.load("a"), fx.load("b"));
+    let open = [&a, &b];
+    let names = |config: &Config| {
+        let mut names: Vec<String> = config.tunnels.iter().map(|t| t.name.clone()).collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(names(&a), ["mine", "only-a"]);
+    assert_eq!(names(&b), ["mine", "only-b"]);
+
+    let has_type = |config: &Config, trust: &TrustStore| {
+        spelaion_config::ConnectionTypes::load(config, trust)
+            .all()
+            .iter()
+            .any(|t| t.id == "staging_a")
+    };
+    let untrusted = TrustStore::load(&fx.path("user")).unwrap();
+    assert!(!has_type(&a, &untrusted), "an untrusted folder's types");
+    let draft = draft_through("only-a");
+    let resolve =
+        |config: &Config, trust: &TrustStore, draft: &spelaion_config::ConnectionDraft| {
+            Resolver::new(config, trust, &FakeBackend::default())
+                .with_open_folders(&open)
+                .resolve_draft(draft)
+        };
+    match resolve(&a, &untrusted, &draft) {
+        Err(ResolveError::Untrusted { root }) => assert_eq!(
+            std::fs::canonicalize(root).unwrap(),
+            std::fs::canonicalize(fx.path("a")).unwrap()
+        ),
+        other => panic!("expected folder a to need trust, got {:?}", other.err()),
+    }
+
+    let trust = fx.trust_both();
+    assert!(has_type(&a, &trust));
+    assert!(!has_type(&b, &trust), "never another folder's type");
+    let tunnel = resolve(&a, &trust, &draft).unwrap().tunnel.unwrap();
+    assert_eq!(tunnel.name, "only-a");
+    assert_eq!(tunnel.hops[0].host, "a.internal");
+    assert_eq!(
+        tunnel.folder.map(|f| std::fs::canonicalize(f).unwrap()),
+        Some(std::fs::canonicalize(fx.path("a")).unwrap())
+    );
+    // The shown folder (b) has no only-a, and a has no only-b: neither is reached.
+    assert!(resolve(&b, &trust, &draft).is_err());
+    assert!(resolve(&a, &trust, &draft_through("only-b")).is_err());
+}

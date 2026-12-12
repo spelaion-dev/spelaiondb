@@ -18,7 +18,12 @@ import { EMPTY_KUBERNETES, KubernetesTab } from "./KubernetesTab";
 import { Icon } from "./Icons";
 
 /** `kubernetes` starts a new profile as a Kubernetes one (from the Kubernetes tab). */
-export type TunnelEditorMode = { kind: "add"; personal: boolean; kubernetes?: boolean } | { kind: "edit"; name: string; personal: boolean };
+export type TunnelEditorMode =
+  // `personalOnlyFor`: opened from the connection form for a connection saved in that open
+  // folder (its name), which is not the shown one: the editor writes only the shown folder's
+  // profiles, so the new one can only be personal (SDB-529).
+  | { kind: "add"; personal: boolean; kubernetes?: boolean; personalOnlyFor?: string | null }
+  | { kind: "edit"; name: string; personal: boolean };
 
 type Route = "ssh" | "ssm" | "kubernetes";
 
@@ -156,7 +161,8 @@ export function TunnelEditor(props: {
   const hasWorkspace = Boolean(workspace?.workspace);
   const editing = mode.kind === "edit";
   const [name, setName] = useState(editing ? mode.name : "");
-  const [personal, setPersonal] = useState(mode.personal || !hasWorkspace);
+  const personalOnlyFor = mode.kind === "add" ? (mode.personalOnlyFor ?? null) : null;
+  const [personal, setPersonal] = useState(mode.personal || !hasWorkspace || personalOnlyFor !== null);
   const [hops, setHops] = useState<HopState[]>(editing ? [] : [emptyHop()]);
   const [keepaliveInterval, setKeepaliveInterval] = useState<number | null>(null);
   const [keepaliveCount, setKeepaliveCount] = useState<number | null>(null);
@@ -393,8 +399,8 @@ export function TunnelEditor(props: {
                 </label>
                 <div className="form-row" role="radiogroup" aria-label={t("fields.saveIn")}>
                   <span>{t("fields.saveIn")}</span>
-                  <label className="check">
-                    <input type="radio" name="tunnel-save-in" checked={!personal} disabled={!hasWorkspace || editing} onChange={() => setPersonal(false)} />
+                  <label className="check" title={personalOnlyFor ? t("tunnel.personalOnlyHint", { folder: personalOnlyFor }) : undefined}>
+                    <input type="radio" name="tunnel-save-in" checked={!personal} disabled={!hasWorkspace || editing || Boolean(personalOnlyFor)} onChange={() => setPersonal(false)} />
                     {t("fields.project")}
                   </label>
                   <label className="check">
@@ -404,6 +410,7 @@ export function TunnelEditor(props: {
                 </div>
               </div>
               <p className="muted small">{editing ? t("tunnel.fixedHint") : t("tunnel.nameHint")}</p>
+              {personalOnlyFor && <p className="muted small">{t("tunnel.personalOnlyHint", { folder: personalOnlyFor })}</p>}
               <div className="form-row" role="radiogroup" aria-label={t("tunnel.route")}>
                 <span>{t("tunnel.route")}</span>
                 <label className="check">

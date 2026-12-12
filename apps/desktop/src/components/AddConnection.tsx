@@ -20,7 +20,7 @@ import {
 } from "../api";
 import { tagsInUse } from "../connectionInfo";
 import { tlsWarningText } from "../tlsWarning";
-import type { AgentWritesItem, FunctionEntryProblemItem, TlsWarningItem } from "../bindings";
+import type { AgentWritesItem, ConnectionTypeItem, FunctionEntryProblemItem, TlsWarningItem } from "../bindings";
 import { Icon } from "./Icons";
 import { type ConnectionDialog, useApp, useDialogs } from "../store";
 import { DISCONNECTED, questionOpen } from "../tabState";
@@ -38,6 +38,7 @@ import { ConnectionImport, IMPORT_CLIENTS, type ImportClientId } from "./Connect
 import { ImportSources } from "./ImportSources";
 import { TunnelEditor, type TunnelEditorMode } from "./TunnelEditor";
 import { SaveInChoices, defaultRepository } from "./SaveInChoices";
+import { folderNames } from "../folderNames";
 import { EMPTY_KUBERNETES, KubernetesTab, withoutProfileFields } from "./KubernetesTab";
 import { ConnectionTestLog, TestSummary, useConnectionTest } from "./ConnectionTestLog";
 import { installText, openPluginsPage, pluginNeeded, usePlugins } from "../plugins";
@@ -398,6 +399,15 @@ const CLOUD_TOKENS: CloudToken[] = ["awsRds", "azureAd", "googleCloudSql"];
 const PASSWORDLESS_ENGINES = ["postgres", "mysql", "mariadb"];
 type FormTab = "main" | "ssl" | "ssh" | "kubernetes" | "session" | "options";
 
+/** A choice the form took off because the folder chosen in "Save in" does not have it
+ *  (SDB-529): its network profile (SSH or Kubernetes) or its connection type, by name. */
+type DroppedChoice = { kind: "tunnel" | "kubernetes" | "type"; name: string };
+const DROPPED_TEXT: Record<DroppedChoice["kind"], string> = {
+  tunnel: "fields.droppedTunnel",
+  kubernetes: "fields.droppedKubernetes",
+  type: "fields.droppedType",
+};
+
 /** Which other databases of its server a PostgreSQL or SQL Server connection opens (ADR-074,
  *  ADR-094). */
 type OtherDatabasesChoice = "own" | "named" | "all";
@@ -649,8 +659,36 @@ function ConnectionForm(props: {
     mcpFunctions: [],
   });
   const [tunnel, setTunnel] = useState(initial?.tunnel ?? "");
-  // Types and what they do come from the core (ADR-029).
-  const connectionTypes = useConnectionTypes();
+  // The open folder the form reads (ADR-075 point 4, SDB-529): the edited connection's, the one
+  // chosen in "Save in" for a new repository connection, or null for a personal one (the shown
+  // folder's configuration). Its network profiles, types, test and trust are that folder's
+  // alone with the personal layer, as saving checks.
+  const openFolders = useApp((s) => s.openFolders);
+  const formFolder: string | null = editing ? editing.folder : draft.personal ? null : repository;
+  const formFolderItem = formFolder === null ? undefined : openFolders.find((folder) => folder.root === formFolder);
+  const formTrusted = formFolderItem ? formFolderItem.trusted : Boolean(workspace?.trusted);
+  const formFolderName = formFolder === null ? "" : (folderNames(openFolders).get(formFolder) ?? formFolder);
+  // The profile editor reads and writes the shown folder's profiles (the last one opened): for
+  // another folder, only personal profiles are edited or added from this form.
+  const formFolderShown = formFolder === null || formFolder === (openFolders[openFolders.length - 1]?.root ?? null);
+  // What the newly chosen folder does not have is taken off and said, never kept silently.
+  const [dropped, setDropped] = useState<DroppedChoice[]>([]);
+  const resolveDropped = (kind: DroppedChoice["kind"]) => setDropped((list) => list.filter((item) => item.kind !== kind));
+  useEffect(() => setDropped([]), [formFolder]);
+  // Types and what they do come from the core (ADR-029), for the form's folder.
+  const connectionTypes = useConnectionTypes(formFolder);
+  // A type the folder before had and the newly chosen one has not is not kept as a plain label.
+  const typesBefore = useRef<ConnectionTypeItem[]>([]);
+  useEffect(() => {
+    const before = typesBefore.current;
+    typesBefore.current = connectionTypes;
+    const lost = before.find((type) => type.id === draft.env);
+    if (!lost || connectionTypes.some((type) => type.id === lost.id)) return;
+    setDraft((d) => (d.env === lost.id ? { ...d, env: "" } : d));
+    setDropped((list) => [...list.filter((item) => item.kind !== "type"), { kind: "type", name: lost.name }]);
+    // Only a new list of types.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connectionTypes]);
   const editedConnection = useApp((s) => (editing ? listedConnection(s.connections, editing) : undefined));
   const savedType = editing && initial ? { env: initial.env, kind: editedConnection?.kind ?? null } : null;
   // Personal, in the local store and never in the file: saved with the form, apart from it.
@@ -658,12 +696,18 @@ function ConnectionForm(props: {
   const [historyEnabled, setHistoryEnabled] = useState(savedHistory);
 
   const [tunnelEditor, setTunnelEditor] = useState<TunnelEditorMode | null>(null);
+  // Only the answer to the latest request is used: a folder chosen later is never overwritten.
+  const tunnelsAsked = useRef(0);
   async function loadTunnels(select?: string) {
+    const asked = ++tunnelsAsked.current;
     try {
-      const list = await call(commands.listTunnels());
+      const list = await call(commands.listTunnels(formFolder));
+      if (asked !== tunnelsAsked.current) return;
       setTunnels(list);
       const ssh = list.filter((item) => !item.kubernetes);
       const kube = list.filter((item) => item.kubernetes);
+      let usesKubernetes = useKubernetes;
+      let usesTunnel = useTunnel;
       // A saved connection through a Kubernetes profile: its Kubernetes tab, not the SSH one.
       if (!initialProfileSeen.current) {
         initialProfileSeen.current = true;
@@ -671,22 +715,35 @@ function ConnectionForm(props: {
           setKubeProfile(initial.tunnel);
           setUseKubernetes(true);
           setUseTunnel(false);
+          usesKubernetes = true;
+          usesTunnel = false;
         }
       }
       const selectKube = select !== undefined && kube.some((item) => item.name === select);
       if (selectKube) setKubeProfile(select);
+      // A profile the form's folder does not have (another folder chosen in "Save in") is taken
+      // off and said: the Kubernetes route keeps only its own settings, the SSH tunnel is off.
+      if (select === undefined && usesKubernetes && kubeProfile && !kube.some((item) => item.name === kubeProfile)) {
+        setDropped((list) => [...list.filter((item) => item.kind !== "kubernetes"), { kind: "kubernetes", name: kubeProfile }]);
+      }
+      if (select === undefined && usesTunnel && !usesKubernetes && tunnel && !ssh.some((item) => item.name === tunnel)) {
+        setUseTunnel(false);
+        setDropped((list) => [...list.filter((item) => item.kind !== "tunnel"), { kind: "tunnel", name: tunnel }]);
+      }
       setKubeProfile((current) => (current && !kube.some((item) => item.name === current) ? "" : current));
       setTunnel((current) => {
         const wanted = selectKube ? current : (select ?? current);
         return ssh.some((item) => item.name === wanted) ? wanted : (ssh[0]?.name ?? "");
       });
     } catch {
-      setTunnels([]);
+      if (asked === tunnelsAsked.current) setTunnels([]);
     }
   }
   useEffect(() => {
     if (tunnelsAllowed) void loadTunnels();
-  }, [network]);
+    // Again for each folder the form reads (SDB-529).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [network, formFolder]);
   const sshTunnels = tunnels.filter((item) => !item.kubernetes);
   const kubeProfiles = tunnels.filter((item) => item.kubernetes);
   const selectedTunnel = sshTunnels.find((item) => item.name === tunnel);
@@ -797,11 +854,11 @@ function ConnectionForm(props: {
   // the core decides it from what is typed, and says it again with the test's result.
   const [tlsWarning, setTlsWarning] = useState<TlsWarningItem | null>(null);
   const [testTlsWarning, setTestTlsWarning] = useState<TlsWarningItem | null>(null);
-  const tlsKey = JSON.stringify([request.personal, request.engine, request.host, request.user, request.tlsMode, request.tunnel, request.kubernetes !== null, request.fileFolder, request.sqlite3]);
+  const tlsKey = JSON.stringify([formFolder, request.personal, request.engine, request.host, request.user, request.tlsMode, request.tunnel, request.kubernetes !== null, request.fileFolder, request.sqlite3]);
   useEffect(() => {
     let current = true;
     const timer = window.setTimeout(() => {
-      call(commands.draftTlsWarning(request))
+      call(commands.draftTlsWarning(request, formFolder))
         .then((warning) => { if (current) setTlsWarning(warning); })
         .catch(() => { if (current) setTlsWarning(null); });
     }, 250);
@@ -848,12 +905,17 @@ function ConnectionForm(props: {
     };
   }, [suggestKey, nameTyped, editing]);
 
-  async function trustForKubernetes(): Promise<boolean> {
-    if (useApp.getState().workspace?.trusted) return true;
+  /** Trusts the open folder `root` (null: the shown one) after the trust dialog, before a
+   *  Kubernetes route is used for a connection saved there (ADR-075: that folder only). */
+  async function trustForKubernetes(root: string | null): Promise<boolean> {
+    const app = useApp.getState();
+    const folder = root === null ? undefined : app.openFolders.find((item) => item.root === root);
+    if (folder ? folder.trusted : app.workspace?.trusted) return true;
     try {
-      const shown = useApp.getState().workspace?.workspace ?? null;
-      if (!(await useDialogs.getState().askTrust(shown))) return false;
-      useApp.getState().setWorkspace(await call(commands.trustWorkspace(shown ?? "")));
+      const target = folder?.root ?? app.workspace?.workspace ?? null;
+      if (!(await useDialogs.getState().askTrust(target))) return false;
+      useApp.getState().setWorkspace(await call(commands.trustWorkspace(target ?? "")));
+      await refreshConnections();
       return true;
     } catch (e) {
       setSaveError(errorText(e));
@@ -908,7 +970,8 @@ function ConnectionForm(props: {
     setTestError(null);
     try {
       const attempt = () =>
-        test.run((job, onStep) => call(commands.testConnection(request, typedPassword || null, editing ?? null, networkOnly, job, onStep)));
+        // A new connection is tested in the folder it would be saved into (SDB-529).
+        test.run((job, onStep) => call(commands.testConnection(request, typedPassword || null, editing ?? null, editing ? null : formFolder, networkOnly, job, onStep)));
       let outcome = await attempt();
       if (outcome.kind === "untrusted") {
         if (!(await useDialogs.getState().askTrust(outcome.root))) {
@@ -916,6 +979,7 @@ function ConnectionForm(props: {
           return;
         }
         useApp.getState().setWorkspace(await call(commands.trustWorkspace(outcome.root)));
+        await refreshConnections();
         outcome = await attempt();
       }
       // The tunnel this connection uses may have changed in the repository.
@@ -998,6 +1062,27 @@ function ConnectionForm(props: {
   // when the session opens: a read-only connection or a type that confirms data changes.
   const setupRestricted = draft.readOnly || Boolean(selectedType?.safeguards.confirmDataChanges);
   const databaseIsSchema = engine.id === "mysql" || engine.id === "mariadb";
+  /** A profile the profile editor can open from here: a personal one, or any while the form
+   *  reads the shown folder (the editor reads and writes only that folder's). */
+  const profileEditable = (profile: { personal: boolean }) => profile.personal || formFolderShown;
+  /** A new profile from the form: personal for a connection saved in a folder that is not shown. */
+  const newProfile = (kubernetes: boolean): TunnelEditorMode => ({
+    kind: "add",
+    personal: draft.personal || !formFolderShown,
+    kubernetes,
+    personalOnlyFor: formFolderShown ? null : formFolderName,
+  });
+  /** What the newly chosen folder did not have and the form took off (SDB-529). */
+  const droppedNote = (kinds: DroppedChoice["kind"][]) => {
+    const shown = dropped.filter((item) => kinds.includes(item.kind));
+    return shown.length > 0 ? (
+      <p className="banner small" role="status" data-dropped={shown.map((item) => item.kind).join(" ")}>
+        {shown.map((item) => (
+          <span key={item.kind}>{t(DROPPED_TEXT[item.kind], { name: item.name, place: formFolderName || t("fields.personalPlace") })} </span>
+        ))}
+      </p>
+    ) : null;
+  };
   return (
     <>
     <form
@@ -1409,6 +1494,7 @@ function ConnectionForm(props: {
                   onChange={(e) => {
                     setUseTunnel(e.target.checked);
                     if (e.target.checked) setUseKubernetes(false);
+                    resolveDropped("tunnel");
                     changed();
                   }}
                 />
@@ -1416,7 +1502,7 @@ function ConnectionForm(props: {
               </label>
               <div className="form-pair">
                 <Field label={t("fields.tunnel")} className="grow">
-                  <select aria-label={t("fields.tunnel")} value={tunnel} disabled={!useTunnel || useKubernetes} onChange={(e) => { setTunnel(e.target.value); changed(); }}>
+                  <select aria-label={t("fields.tunnel")} value={tunnel} disabled={!useTunnel || useKubernetes} onChange={(e) => { setTunnel(e.target.value); resolveDropped("tunnel"); changed(); }}>
                     {sshTunnels.map((item) => (
                       <option key={`${item.personal}:${item.name}`} value={item.name}>
                         {item.name}
@@ -1425,16 +1511,22 @@ function ConnectionForm(props: {
                     ))}
                   </select>
                 </Field>
-                <button type="button" disabled={!useTunnel || useKubernetes || !selectedTunnel} onClick={() => selectedTunnel && setTunnelEditor({ kind: "edit", name: selectedTunnel.name, personal: selectedTunnel.personal })}>
+                <button
+                  type="button"
+                  disabled={!useTunnel || useKubernetes || !selectedTunnel || !profileEditable(selectedTunnel)}
+                  title={selectedTunnel && !profileEditable(selectedTunnel) ? t("tunnel.otherFolderEdit", { folder: formFolderName }) : undefined}
+                  onClick={() => selectedTunnel && setTunnelEditor({ kind: "edit", name: selectedTunnel.name, personal: selectedTunnel.personal })}
+                >
                   {t("tunnel.editButton")}
                 </button>
-                <button type="button" onClick={() => setTunnelEditor({ kind: "add", personal: draft.personal })}>
+                <button type="button" onClick={() => setTunnelEditor(newProfile(false))}>
                   {t("tunnel.newButton")}
                 </button>
               </div>
               <p className="muted small">
                 {sshTunnels.length === 0 ? t("fields.noTunnelsHint") : remoteFile ? t("fields.tunnelForFileHint") : t("fields.tunnelHint")}
               </p>
+              {droppedNote(["tunnel"])}
               {!remoteFile && (
                 <>
                   <Field label={t("fields.localPort")} className="port">
@@ -1467,11 +1559,12 @@ function ConnectionForm(props: {
               enabled={useKubernetes}
               personal={draft.personal}
               editing={editing ?? null}
-              trusted={Boolean(workspace?.trusted)}
+              trusted={formTrusted}
               profiles={kubeProfiles}
               profile={kubeProfile}
               onProfile={(name) => {
                 setKubeProfile(name);
+                resolveDropped("kubernetes");
                 // What the profile sets is no longer the connection's own.
                 setKubernetes((k) => withoutProfileFields(k, kubeProfiles.find((item) => item.name === name)?.kubernetes));
                 changed();
@@ -1480,19 +1573,21 @@ function ConnectionForm(props: {
                 <>
                   <button
                     type="button"
-                    disabled={!useKubernetes || !selectedKubeProfile}
+                    disabled={!useKubernetes || !selectedKubeProfile || !profileEditable(selectedKubeProfile)}
+                    title={selectedKubeProfile && !profileEditable(selectedKubeProfile) ? t("tunnel.otherFolderEdit", { folder: formFolderName }) : undefined}
                     onClick={() => selectedKubeProfile && setTunnelEditor({ kind: "edit", name: selectedKubeProfile.name, personal: selectedKubeProfile.personal })}
                   >
                     {t("tunnel.editButton")}
                   </button>
-                  <button type="button" disabled={!useKubernetes} onClick={() => setTunnelEditor({ kind: "add", personal: draft.personal, kubernetes: true })}>
+                  <button type="button" disabled={!useKubernetes} onClick={() => setTunnelEditor(newProfile(true))}>
                     {t("tunnel.newButton")}
                   </button>
+                  {droppedNote(["kubernetes"])}
                 </>
               }
               onEnabled={(enabled) => {
                 void (async () => {
-                  if (enabled && !draft.personal && !(await trustForKubernetes())) return;
+                  if (enabled && !draft.personal && !(await trustForKubernetes(formFolder))) return;
                   setUseKubernetes(enabled);
                   if (enabled) setUseTunnel(false);
                   changed();
@@ -1583,7 +1678,7 @@ function ConnectionForm(props: {
             <legend>{t("sections.about")}</legend>
             {/* What kind of connection it is, what it is for, and labels to find it. */}
             <Field label={t("fields.env")}>
-              <ConnectionTypePicker types={connectionTypes} env={draft.env} saved={savedType} onChange={(env) => update({ env })} />
+              <ConnectionTypePicker types={connectionTypes} env={draft.env} saved={savedType} onChange={(env) => { update({ env }); resolveDropped("type"); }} />
             </Field>
             <Field label={t("fields.description")}>
               <textarea
@@ -1624,7 +1719,7 @@ function ConnectionForm(props: {
                     return;
                   }
                   void (async () => {
-                    if (useKubernetes && !(await trustForKubernetes())) return;
+                    if (useKubernetes && !(await trustForKubernetes(choice.repository))) return;
                     setRepository(choice.repository);
                     update({ personal: false });
                   })();
@@ -1634,6 +1729,7 @@ function ConnectionForm(props: {
             <p className="muted small">
               {editing ? t("fields.fixedLocationHint") : draft.personal ? t("fields.personalHint") : t("fields.projectHint")}
             </p>
+            {droppedNote(["tunnel", "kubernetes", "type"])}
             <Field label={t("fields.folder")}>
               <input type="text" value={draft.folder} disabled={Boolean(editing)} placeholder={t("fields.folderPlaceholder")} onChange={(e) => update({ folder: e.target.value })} />
             </Field>
