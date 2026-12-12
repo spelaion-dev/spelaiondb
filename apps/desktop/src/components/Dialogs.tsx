@@ -547,7 +547,7 @@ function OpenTransactionsDialog() {
   if (!request) return null;
   const transactions = request.tabs.length > 0;
   // The title and the button name the gravest loss: a rollback, then a cancelled query.
-  const kind = transactions ? "" : request.running.length > 0 ? "Running" : request.unsaved.length > 0 ? "Unsaved" : "Unkept";
+  const kind = transactions ? "" : request.running.length > 0 ? "Running" : request.unsaved.length > 0 ? "Unsaved" : request.diagrams.length > 0 ? "Diagram" : "Unkept";
   const title = t(`openTransactions.title${kind}.${request.action}`);
   const proceed = t(`openTransactions.proceed${kind}.${request.action}`);
   return (
@@ -585,6 +585,14 @@ function OpenTransactionsDialog() {
           </ul>
         </>
       )}
+      {request.diagrams.length > 0 && (
+        <>
+          <p>{t("openTransactions.diagram", { count: request.diagrams.length })}</p>
+          <ul className="risk-list unsaved-diagram-list">
+            {request.diagrams.map((tab) => <li key={tab}><strong>{tab}</strong></li>)}
+          </ul>
+        </>
+      )}
       {request.unkept.length > 0 && (
         <>
           <p>{t("openTransactions.unkept", { count: request.unkept.length })}</p>
@@ -595,6 +603,7 @@ function OpenTransactionsDialog() {
       )}
       {transactions && <p className="muted small">{t("openTransactions.hint")}</p>}
       {request.unsaved.length > 0 && <p className="muted small">{t("openTransactions.unsavedHint")}</p>}
+      {request.diagrams.length > 0 && <p className="muted small">{t("openTransactions.diagramHint")}</p>}
       {request.unkept.length > 0 && <p className="muted small">{t("openTransactions.unkeptHint")}</p>}
     </Modal>
   );
