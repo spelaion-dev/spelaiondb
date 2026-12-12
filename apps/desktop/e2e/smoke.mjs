@@ -12597,7 +12597,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await answerProxyPassword();
   await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
 
-  step("an encrypted SSH key's passphrase remembered in the system keychain, then forgotten (SDB-534)");
+  step("an encrypted SSH key's passphrase remembered in the system keychain, then forgotten (SDB-534)", { needs: ["SSH tunnel editor: two hops"] });
   await withSettings("network", async (settings) => {
     await settings.getByRole("button", { name: "New network profile…" }).click();
     const locked = page.getByRole("dialog", { name: "New network profile" });
