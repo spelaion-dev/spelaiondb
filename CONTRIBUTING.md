@@ -75,7 +75,8 @@ still needs a lot of memory:
   jobs (`-j 8`) when DuckDB was compiled in; they now need less, but the figure has not been
   measured again.
 - **Release builds** optimize everything, and a 16 GB machine can run out of memory with
-  cargo's default of one job per thread. On 16 GB use **3 jobs** (`CARGO_BUILD_JOBS=3`).
+  cargo's default of one job per thread. On 16 GB use at most **4 jobs** (`CARGO_BUILD_JOBS=4`), and fewer
+  if it still runs out of memory.
 
 `CARGO_BUILD_JOBS` (or `-j`) caps cargo's jobs and the C compiler jobs together, because the
 build script shares cargo's job slots. On Linux, cap the build's memory too, so that the kernel
@@ -90,7 +91,7 @@ The smoke test needs both the app and the `spelaiondb` CLI. Build them **in one 
 `apps/desktop`. For the Windows smoke test, build with the `e2e` feature:
 
 ```bash
-CARGO_BUILD_JOBS=3 npx tauri build --no-bundle -- -p spelaion-desktop -p spelaion-cli -p spelaion-plugin-fetch --features spelaion-desktop/e2e
+CARGO_BUILD_JOBS=4 npx tauri build --no-bundle -- -p spelaion-desktop -p spelaion-cli -p spelaion-plugin-fetch --features spelaion-desktop/e2e
 ```
 
 (`npm run tauri build -- --no-bundle -- -p spelaion-desktop -p spelaion-cli -p spelaion-plugin-fetch --features spelaion-desktop/e2e`
@@ -125,9 +126,11 @@ Both drive the release build in `target/release` with `examples/demo` and a temp
 folder, so they never touch your configuration, AI clients, kubeconfig or keychain. Both need
 `python examples/demo/make-shop-db.py` run once (the Windows one runs it again at the start of
 every run, since the run changes that database) and the Docker services up
-(`docker compose -f testing/docker/compose.yaml up -d --wait`). The Windows test's Firestore,
-CouchDB and SurrealDB steps also need their servers, which are started by name
-(`… up -d --wait firestore couchdb surrealdb`).
+(`docker compose -f testing/docker/compose.yaml up -d --wait`). The Windows test also needs six
+servers from the `warehouse` and `documents` profiles (OrientDB, Couchbase, Harper, Firestore,
+CouchDB and SurrealDB), which that command leaves out. Start them by name
+(`… up -d --wait orientdb couchbase harper firestore couchdb surrealdb`); see
+`testing/docker/README.md`.
 
 **The manual Windows smoke in one command** (SDB-620): from the repository's root, in Windows
 PowerShell,

@@ -155,9 +155,10 @@ export async function confirmOpenTransactions(sessions: string[], action: "close
 /**
  * Asks before quitting or opening another folder (SDB-140), over every tab, as `closeTabs`
  * asks before closing tabs: row edits not applied (or being applied), queries running and
- * open transactions (`open`, tab ids) are all lost. True when there is nothing to ask or the
- * user accepted; nothing is applied, committed or saved either way. Unsaved `.sql` text is not
- * asked about: tabs come back with it (ADR-036).
+ * open transactions (`open`, tab ids) are all lost, and so are diagram arrangements not saved
+ * (SDB-521). True when there is nothing to ask or the user accepted; nothing is applied,
+ * committed or saved either way. Unsaved `.sql` text is not asked about: tabs come back with it
+ * (ADR-036).
  */
 export async function confirmLeaving(action: "quit" | "folder" | "close", open: string[], unkept: string[] = [], among?: string[]): Promise<boolean> {
   // `among`: only these tabs lose their sessions (a folder closing, ADR-075); else every tab.
@@ -165,8 +166,11 @@ export async function confirmLeaving(action: "quit" | "folder" | "close", open: 
   const unsaved = tabs.filter(hasUnsavedEdits).map((t) => t.id);
   // A tab with an open transaction is asked about once, under it (SDB-253).
   const running = runningOutsideTransactions(tabs.filter(isRunning).map((t) => t.id), open);
-  if (open.length === 0 && running.length === 0 && unsaved.length === 0 && unkept.length === 0) return true;
-  return useDialogs.getState().askOpenTransactions(open.map(tabName), action, running.map(tabName), unsaved.map(tabName), unkept.map(tabName));
+  // Diagram tabs are not restored (SDB-521): an arrangement not saved is lost, as closing the
+  // tab asks (ADR-083).
+  const diagrams = tabs.filter((t) => t.diagramModified === true).map((t) => t.id);
+  if (open.length === 0 && running.length === 0 && unsaved.length === 0 && unkept.length === 0 && diagrams.length === 0) return true;
+  return useDialogs.getState().askOpenTransactions(open.map(tabName), action, running.map(tabName), unsaved.map(tabName), unkept.map(tabName), diagrams.map(tabName));
 }
 
 /** A connection window's editor tabs whose SQL would be lost with the window (SDB-30): no

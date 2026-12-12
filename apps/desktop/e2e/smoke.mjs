@@ -539,6 +539,10 @@ try {
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     }
   }
+  // Two frames drawn: what a key, a click or an answer already in the page changes is on screen
+  // by then (its handler ran when the event was dispatched, and React drew the state it set).
+  // A check that something did not happen waits for this instead of a fixed sleep (SDB-654).
+  const twoFrames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   // Scrolls a grid sideways and returns where it is once the browser has delivered the scroll
   // and drawn two frames, not after a fixed sleep (SDB-624).
   async function scrollGridTo(grid, left) {
@@ -2041,15 +2045,8 @@ try {
   step("query pages: a header sort reads the query again in that order, by two columns", { needs: ["query pages: a page and a row past the ones loaded are read by keyset pages (SDB-386)"] });
   {
     const pagedGrid = () => panel.locator(".grid-scroller");
-    const pagedBox = async () => {
-      // A sort read from the server mounts a new grid: wait until it is laid out.
-      for (let i = 0; i < 60; i++) {
-        const box = await pagedGrid().boundingBox().catch(() => null);
-        if (box) return box;
-        await page.waitForTimeout(100);
-      }
-      throw new Error("the sorted result's grid never appeared");
-    };
+    // A sort read from the server mounts a new grid: wait until it is laid out.
+    const pagedBox = () => settledBox(pagedGrid());
     const pagedWidths = async () => (await pagedGrid().getAttribute("data-column-widths")).split(",").map(Number);
     // Row numbers take 52 px while the result has under 10,000 rows.
     const headerX = async (column) => 52 + (await pagedWidths()).slice(0, column).reduce((sum, width) => sum + width, 0) + 20;
@@ -2137,21 +2134,26 @@ try {
     el.scrollTop = 0;
     el.scrollLeft = 0;
   });
-  const sortBox = await sortGrid.boundingBox();
+  // A point of the grid, measured where the grid is when it is used: a step in between (the
+  // interface size, a panel opened over the results) can move it.
+  const sortAt = async (x, y) => {
+    const box = await settledBox(sortGrid);
+    return [box.x + x, box.y + y];
+  };
   // Row numbers take 60 px with 50,000 rows; read automatic widths from the real grid.
   const ROW_GUTTER_50K = 60;
   const ID_X = ROW_GUTTER_50K + 20;
   const initialWidths = (await sortGrid.getAttribute("data-column-widths")).split(",").map(Number);
   const TOTAL_X = ROW_GUTTER_50K + initialWidths.slice(0, 3).reduce((sum, width) => sum + width, 0) + 20;
   const sortedAs = (label) => panel.locator(`.grid-scroller[aria-label="Result with 50,000 rows${label}"]`).waitFor();
-  const clickHeader = (x) => page.mouse.click(sortBox.x + x, sortBox.y + 18);
+  const clickHeader = async (x) => page.mouse.click(...(await sortAt(x, 18)));
   const copyFirstRows = async (column, rows) => {
     const before = await page.evaluate(() => window.__copied.length);
     await sortGrid.evaluate((el) => {
       el.scrollTop = 0;
       el.scrollLeft = 0;
     });
-    await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12);
+    await page.mouse.click(...(await sortAt(ID_X, 34 + 12)));
     for (let i = 0; i < column; i++) await page.keyboard.press("ArrowRight");
     for (let i = 1; i < rows; i++) await page.keyboard.press("Shift+ArrowDown");
     await page.keyboard.press("Control+c");
@@ -2197,7 +2199,7 @@ try {
       el.scrollTop = 0;
       el.scrollLeft = 0;
     });
-    await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12);
+    await page.mouse.click(...(await sortAt(ID_X, 34 + 12)));
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("Shift+ArrowRight");
     await page.keyboard.press("Shift+ArrowRight");
@@ -2224,7 +2226,6 @@ try {
       const themeNow = await page.locator("html").getAttribute("data-theme");
       for (const theme of ["light", "dark"]) {
         await lookOf(theme);
-        await page.waitForTimeout(200);
         await shot(`04b1-grid-sorted-two-columns-${theme}`);
       }
       await lookOf(themeNow);
@@ -2267,7 +2268,6 @@ try {
       const themeNow = await page.locator("html").getAttribute("data-theme");
       for (const theme of ["light", "dark"]) {
         await lookOf(theme);
-        await page.waitForTimeout(200);
         await shot(`04c-grouping-panel-${theme}`);
       }
       await lookOf(themeNow);
@@ -2286,9 +2286,9 @@ try {
     // A header dragged to the panel joins the grouping; a click on a header still sorts.
     {
       const target = await groups.boundingBox();
-      await page.mouse.move(sortBox.x + TOTAL_X, sortBox.y + 18);
+      await page.mouse.move(...(await sortAt(TOTAL_X, 18)));
       await page.mouse.down();
-      await page.mouse.move(sortBox.x + TOTAL_X + 40, sortBox.y + 60, { steps: 4 });
+      await page.mouse.move(...(await sortAt(TOTAL_X + 40, 60)), { steps: 4 });
       await page.locator(".group-ghost", { hasText: "total" }).waitFor();
       await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 8 });
       await page.mouse.up();
@@ -2325,23 +2325,24 @@ try {
   step("columns: drag a header edge to resize, double-click it to fit the content", { needs: ["sort: header clicks sort the 50,000 rows"] });
   const widthsNow = async () => (await sortGrid.getAttribute("data-column-widths")).split(",").map(Number);
   const [idWidth, customerWidth, createdWidth] = await widthsNow();
-  const createdEdge = sortBox.x + ROW_GUTTER_50K + idWidth + customerWidth + createdWidth;
-  await page.mouse.move(createdEdge - 1, sortBox.y + 18);
+  const createdBox = await settledBox(sortGrid);
+  const createdEdge = createdBox.x + ROW_GUTTER_50K + idWidth + customerWidth + createdWidth;
+  await page.mouse.move(createdEdge - 1, createdBox.y + 18);
   await page.mouse.down();
-  await page.mouse.move(createdEdge + 60, sortBox.y + 18, { steps: 5 });
+  await page.mouse.move(createdEdge + 60, createdBox.y + 18, { steps: 5 });
   await page.mouse.up();
   assert.equal((await widthsNow())[2], createdWidth + 61);
   await sortedAs("");
   // "created" holds 10-character dates: fitting makes it narrower than its initial width.
-  await page.mouse.dblclick(sortBox.x + ROW_GUTTER_50K + idWidth + customerWidth + createdWidth + 61, sortBox.y + 18);
-  for (let i = 0; i < 20 && (await widthsNow())[2] >= createdWidth; i++) await page.waitForTimeout(100);
+  await page.mouse.dblclick(...(await sortAt(ROW_GUTTER_50K + idWidth + customerWidth + createdWidth + 61, 18)));
+  await page.waitForFunction(([el, width]) => Number(el.getAttribute("data-column-widths").split(",")[2]) < width, [await sortGrid.elementHandle(), createdWidth]);
   const fitted = (await widthsNow())[2];
   assert.ok(fitted < createdWidth && fitted > 60, `fitted width ${fitted}`);
   await sortedAs("");
 
   // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
   step("jump to column: Ctrl+Shift+J, type, Enter", { needs: ["sort: header clicks sort the 50,000 rows"] });
-  await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12);
+  await page.mouse.click(...(await sortAt(ID_X, 34 + 12)));
   await page.keyboard.press("Control+Shift+J");
   const jump = panel.getByRole("dialog", { name: "Jump to column" });
   await jump.getByRole("textbox").fill("tot");
@@ -2357,7 +2358,7 @@ try {
   // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
   step("grid: spreadsheet keys select cells, rows and columns, and the footer counts them", { needs: ["sort: header clicks sort the 50,000 rows"] });
   const selectionText = panel.locator(".grid-selection");
-  const topLeftCell = () => page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12);
+  const topLeftCell = async () => page.mouse.click(...(await sortAt(ID_X, 34 + 12)));
   await sortGrid.evaluate((el) => {
     el.scrollTop = 0;
     el.scrollLeft = 0;
@@ -2411,7 +2412,7 @@ try {
   // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
   step("grid: hide a column from its header, the footer shows it, the chooser brings it back", { needs: ["sort: header clicks sort the 50,000 rows"] });
   const CUSTOMER_X = ROW_GUTTER_50K + (await widthsNow())[0] + 20;
-  await page.mouse.click(sortBox.x + CUSTOMER_X, sortBox.y + 18, { button: "right" });
+  await page.mouse.click(...(await sortAt(CUSTOMER_X, 18)), { button: "right" });
   const headerMenu = panel.locator(".result-grid-menu");
   await headerMenu.getByRole("menuitem", { name: "Hide customer_id" }).click();
   await headerMenu.waitFor({ state: "detached" });
@@ -2449,29 +2450,30 @@ try {
   // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
   step("grid: freeze the first column, it stays while the others scroll", { needs: ["sort: header clicks sort the 50,000 rows"] });
   // "total" made wide enough for the grid to scroll sideways.
-  const totalEdge = sortBox.x + ROW_GUTTER_50K + (await widthsNow()).reduce((a, b) => a + b, 0);
-  await page.mouse.move(totalEdge - 1, sortBox.y + 18);
+  const totalBox = await settledBox(sortGrid);
+  const totalEdge = totalBox.x + ROW_GUTTER_50K + (await widthsNow()).reduce((a, b) => a + b, 0);
+  await page.mouse.move(totalEdge - 1, totalBox.y + 18);
   await page.mouse.down();
-  await page.mouse.move(totalEdge + 1200, sortBox.y + 18, { steps: 5 });
+  await page.mouse.move(totalEdge + 1200, totalBox.y + 18, { steps: 5 });
   await page.mouse.up();
   await sortedAs("");
   assert.ok((await sortGrid.evaluate((el) => el.scrollWidth - el.clientWidth)) > 400, "the grid scrolls sideways");
-  await page.mouse.click(sortBox.x + ID_X, sortBox.y + 18, { button: "right" });
+  await page.mouse.click(...(await sortAt(ID_X, 18)), { button: "right" });
   await headerMenu.getByRole("menuitemcheckbox", { name: "Freeze first column" }).click();
   assert.equal(await scrollGridTo(sortGrid, 400), 400);
-  await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12);
+  await page.mouse.click(...(await sortAt(ID_X, 34 + 12)));
   {
     const before = await page.evaluate(() => window.__copied.length);
     await page.keyboard.press("Control+c");
     assert.equal(await copied(before + 1), "1", "the frozen id column is still under the pointer");
   }
   await shot("04b4-grid-frozen");
-  await page.mouse.click(sortBox.x + ID_X, sortBox.y + 18, { button: "right" });
+  await page.mouse.click(...(await sortAt(ID_X, 18)), { button: "right" });
   const unfreeze = headerMenu.getByRole("menuitemcheckbox", { name: "Freeze first column" });
   assert.equal(await unfreeze.getAttribute("aria-checked"), "true");
   await unfreeze.click();
   // Unfrozen, the same place shows a column that scrolled in.
-  await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12);
+  await page.mouse.click(...(await sortAt(ID_X, 34 + 12)));
   {
     const before = await page.evaluate(() => window.__copied.length);
     await page.keyboard.press("Control+c");
@@ -2479,8 +2481,8 @@ try {
   }
   // Fit "total" back to its content, from its edge at the far right.
   const farLeft = await scrollGridTo(sortGrid, await sortGrid.evaluate((el) => el.scrollWidth - el.clientWidth));
-  await page.mouse.dblclick(sortBox.x + ROW_GUTTER_50K + (await widthsNow()).reduce((a, b) => a + b, 0) - farLeft - 1, sortBox.y + 18);
-  for (let i = 0; i < 20 && (await widthsNow())[3] > 400; i++) await page.waitForTimeout(100);
+  await page.mouse.dblclick(...(await sortAt(ROW_GUTTER_50K + (await widthsNow()).reduce((a, b) => a + b, 0) - farLeft - 1, 18)));
+  await page.waitForFunction((el) => Number(el.getAttribute("data-column-widths").split(",")[3]) <= 400, await sortGrid.elementHandle());
   assert.ok((await widthsNow())[3] < 400, "total fitted back");
   await sortGrid.evaluate((el) => (el.scrollLeft = 0));
   await sortedAs("");
@@ -2637,7 +2639,7 @@ try {
     const zoomedTo = async (zoom) => {
       const size = Math.round((base.fontSize * zoom) / 100);
       await page.waitForFunction(([size]) => parseFloat(getComputedStyle(document.querySelector(".tab-panel:not([hidden]) .cm-editor")).fontSize) === size, [size]);
-      for (let i = 0; i < 50 && (await editorPreferences()).zoom !== zoom; i++) await page.waitForTimeout(100);
+      await page.waitForFunction(async (zoom) => (await window.__TAURI_INTERNALS__.invoke("get_editor_preferences")).zoom === zoom, zoom, { polling: 100 });
       assert.equal((await editorPreferences()).zoom, zoom, `zoom ${zoom} saved`);
     };
     assert.equal(await editorFont(), base.fontSize);
@@ -2656,8 +2658,9 @@ try {
     // Outside the editor the keys do nothing.
     await sortGrid.focus();
     await page.keyboard.press("Control+Equal");
-    await page.waitForTimeout(300);
-    assert.equal((await editorPreferences()).zoom, 125, "the grid does not zoom the editor");
+    await twoFrames();
+    assert.equal(await editorFont(), Math.round((base.fontSize * 125) / 100), "the grid does not zoom the editor");
+    assert.equal((await editorPreferences()).zoom, 125, "nor saves a zoom");
     assert.equal(await ratio(), normalRatio, "nor the webview");
     await panel.locator(".cm-content").click();
     await page.keyboard.press("Control+0");
@@ -2696,7 +2699,7 @@ try {
   await findStatus.getByText("15 of 15", { exact: true }).waitFor();
   await shot("04b5-grid-find");
   // Hidden columns are not searched.
-  await page.mouse.click(sortBox.x + ID_X, sortBox.y + 18, { button: "right" });
+  await page.mouse.click(...(await sortAt(ID_X, 18)), { button: "right" });
   await headerMenu.getByRole("menuitem", { name: "Hide id" }).click();
   await findStatus.getByText("No results", { exact: true }).waitFor();
   await hiddenButton.click();
@@ -2709,16 +2712,17 @@ try {
 
   // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
   step("copy: an HTML table, column names quoted, and every value of a column as an IN list", { needs: ["sort: header clicks sort the 50,000 rows", "grid: hide a column from its header"] });
-  // The search scrolled to its last match: back to the first rows.
-  await sortGrid.evaluate((el) => {
+  // The search scrolled to its last match: back to the first rows, once the browser has
+  // delivered the scroll and drawn two frames.
+  await sortGrid.evaluate((el) => new Promise((done) => {
     el.scrollTop = 0;
     el.scrollLeft = 0;
-  });
-  await page.waitForTimeout(100);
+    requestAnimationFrame(() => requestAnimationFrame(done));
+  }));
   await topLeftCell();
   await page.keyboard.press("Shift+ArrowRight");
   await page.keyboard.press("Shift+ArrowDown");
-  await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12, { button: "right" });
+  await page.mouse.click(...(await sortAt(ID_X, 34 + 12)), { button: "right" });
   const cellMenu = panel.locator(".result-grid-menu");
   {
     const before = await page.evaluate(() => window.__copied.length);
@@ -2728,14 +2732,14 @@ try {
     assert.ok(html.startsWith("<table>\n  <thead>\n    <tr><th>id</th><th>customer_id</th></tr>"), html);
     assert.match(html, /<tr><td>1<\/td><td>\d+<\/td><\/tr>\n    <tr><td>2<\/td>/);
   }
-  await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12, { button: "right" });
+  await page.mouse.click(...(await sortAt(ID_X, 34 + 12)), { button: "right" });
   {
     const before = await page.evaluate(() => window.__copied.length);
     await cellMenu.getByRole("menuitem", { name: "Copy column names ▸" }).hover();
     await panel.getByRole("menuitem", { name: "Quoted for this database" }).click();
     assert.equal(await copied(before + 1), '"id", "customer_id"');
   }
-  await page.mouse.click(sortBox.x + CUSTOMER_X, sortBox.y + 18, { button: "right" });
+  await page.mouse.click(...(await sortAt(CUSTOMER_X, 18)), { button: "right" });
   {
     const before = await page.evaluate(() => window.__copied.length);
     await headerMenu.getByRole("menuitem", { name: "Copy all values as SQL IN list" }).click();
@@ -2748,7 +2752,7 @@ try {
 
   // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
   step("filter by this value: contains, from the cell menu, on the loaded rows", { needs: ["sort: header clicks sort the 50,000 rows"] });
-  await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12, { button: "right" });
+  await page.mouse.click(...(await sortAt(ID_X, 34 + 12)), { button: "right" });
   await openSubmenu(cellMenu.getByRole("menuitem", { name: "Filter ▸" }));
   await panel.getByRole("menuitem", { name: "id contains '1'" }).click();
   await panel.locator(".filter-chip", { hasText: "id contains '1'" }).waitFor();
@@ -2863,10 +2867,8 @@ try {
       return active !== null && active !== old && /^1 row(?! \(loading\))/.test(count) && tab?.querySelector(".editor-action-cancel") === null;
     }, [before, ROWS]);
   };
-  // The first cell of the grid shown, copied with Ctrl+C. A grid replaced by a new result
-  // between the click and the key copies nothing: the loops that wait for a value pass a short
-  // `timeout`, get "" and try again, instead of failing on the first copy that never came.
-  const firstCell = async (timeout = 30_000) => {
+  // The first cell of the grid shown, copied with Ctrl+C.
+  const firstCell = async () => {
     const grid = panel.locator(".grid-scroller");
     // The run has ended (its cancel button is gone) and the grid is on screen: a grid that
     // a running statement is about to replace is not clicked (SDB-624).
@@ -2876,10 +2878,26 @@ try {
     const before = await page.evaluate(() => window.__copied.length);
     await page.mouse.click(box.x + 80, box.y + 34 + 12);
     await page.keyboard.press("Control+c");
-    const arrived = await page
-      .waitForFunction((n) => window.__copied.length > n, before, { timeout })
-      .then(() => true, () => false);
-    return arrived ? (await page.evaluate(() => window.__copied[window.__copied.length - 1])).trimEnd() : "";
+    await page.waitForFunction((n) => window.__copied.length > n, before, { timeout: 30_000 });
+    return (await page.evaluate(() => window.__copied[window.__copied.length - 1])).trimEnd();
+  };
+  // The first cell of the grid shown, clicked, once the grid announces it with `expected` as its
+  // value (as SDB-619 waits): the grid writes the announcement only when the core has answered
+  // the cell's value, and points at it then. The run has ended and its grid is the one on
+  // screen before the click (SDB-624), so no new result replaces it after; a grid that went away
+  // all the same fails here, with the timeout, instead of being clicked again.
+  const firstCellShows = async (expected) => {
+    const grid = panel.locator(".grid-scroller");
+    await panel.locator(".editor-action-cancel").waitFor({ state: "detached" });
+    await grid.waitFor({ state: "visible" });
+    const box = await settledBox(grid);
+    const handle = await grid.elementHandle();
+    await page.mouse.click(box.x + 80, box.y + 34 + 12);
+    await page.waitForFunction(([el, value]) => {
+      const id = el.isConnected ? el.getAttribute("aria-activedescendant") : null;
+      const said = id === null ? "" : (document.getElementById(id)?.textContent ?? "");
+      return said.startsWith("Row 1, ") && said.endsWith(`): ${value}`);
+    }, [handle, expected]);
   };
   const sqlEditor = panel.locator(".cm-content");
   await sqlEditor.click();
@@ -2920,12 +2938,7 @@ try {
   await actions.locator(".editor-action-run[data-run-target]").click();
   await page.waitForFunction((button) => !button.isConnected, previousResult);
   await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
-  let selected = "";
-  for (let i = 0; i < 20 && selected !== "second;"; i++) {
-    selected = await firstCell(3_000);
-    if (selected !== "second;") await page.waitForTimeout(250);
-  }
-  assert.equal(selected, "second;");
+  await firstCellShows("second;");
   assert.equal(await panel.locator(".result-tabs button", { hasText: /^Result/ }).count(), 1);
   await sqlEditor.click();
   await page.keyboard.press("Control+Home");
@@ -2934,12 +2947,7 @@ try {
   await actions.locator(".editor-action-run[data-run-target]").click();
   await page.waitForFunction((button) => !button.isConnected, previousResult);
   await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
-  selected = "";
-  for (let i = 0; i < 20 && selected !== "first"; i++) {
-    selected = await firstCell(3_000);
-    if (selected !== "first") await page.waitForTimeout(250);
-  }
-  assert.equal(selected, "first");
+  await firstCellShows("first");
   await sqlEditor.click();
   await page.keyboard.press("Control+Home");
   await page.keyboard.press("Shift+End");
@@ -2961,14 +2969,7 @@ try {
     const tabNames = () => panel.locator(".result-tab-name").allInnerTexts();
     const resultTab = (name) => panel.locator(".result-tab-item").filter({ has: page.locator(".result-tab-name", { hasText: new RegExp(`^${name}$`) }) });
     // The grid of the result shown, once it shows this value in its first cell.
-    const cellIs = async (expected) => {
-      let cell = "";
-      for (let i = 0; i < 20 && cell !== expected; i++) {
-        cell = await firstCell(3_000);
-        if (cell !== expected) await page.waitForTimeout(250);
-      }
-      assert.equal(cell, expected);
-    };
+    const cellIs = (expected) => firstCellShows(expected);
     const tabMenu = (name) => page.getByRole("menu", { name: `Actions of ${name}`, exact: true });
     // The run has ended (Run is back in place of Cancel). Wait for the run's result tab first:
     // the button is also there before the run starts.
@@ -3100,14 +3101,7 @@ try {
   {
     const scriptBefore = await sqlEditor.innerText();
     const ended = () => panel.locator(".editor-action-run[data-run-target]").waitFor();
-    const cellIs = async (expected) => {
-      let cell = "";
-      for (let i = 0; i < 20 && cell !== expected; i++) {
-        cell = await firstCell(3_000);
-        if (cell !== expected) await page.waitForTimeout(250);
-      }
-      assert.equal(cell, expected);
-    };
+    const cellIs = (expected) => firstCellShows(expected);
     const variables = page.getByRole("dialog", { name: "Variables", exact: true });
     const openVariables = async () => {
       // In the editor menu's Run submenu (SDB-438).
@@ -3224,14 +3218,7 @@ try {
   // Result tabs by position: the third statement starts with the comment "-- the third",
   // which names its tab (SDB-378), so a tab is not always called "Result N".
   const resultTabs = panel.locator(".result-tabs .result-tab");
-  const firstCellIs = async (value) => {
-    let cell = "";
-    for (let i = 0; i < 20 && cell !== value; i++) {
-      cell = await firstCell(3_000);
-      if (cell !== value) await page.waitForTimeout(250);
-    }
-    assert.equal(cell, value);
-  };
+  const firstCellIs = (value) => firstCellShows(value);
   const picker = page.getByRole("dialog", { name: "Run which statements?" });
   await runButton.click();
   await picker.waitFor();
@@ -3462,9 +3449,14 @@ try {
     const askedB = page.getByRole("dialog", { name: `Statement 1 failed in ${labelB}` });
     await askedB.getByText("no such table: no_such_table_b", { exact: false }).waitFor();
     // Tab A fails while B's question is open: its question waits behind it.
-    // A paused run still counts as running, so there is nothing to wait for but its count
-    // (a few seconds); whenever it fails, its question can only come after B's is answered.
-    await page.waitForTimeout(15_000);
+    // Its panel (hidden) says when the core paused it at statement 2: its question is asked by
+    // then, and waits behind B's.
+    await page.waitForFunction(
+      (pane) => document.querySelector(`#${pane} .editor-tab > .sr-only[role="status"]`)?.textContent === "Paused at statement 2",
+      `pane-${idA.replace(/^workspace-/, "")}`,
+      { timeout: 60_000 },
+    );
+    await twoFrames();
     assert.equal(await page.getByRole("dialog", { name: `Statement 2 failed in ${labelA}` }).count(), 0, "A's question waits for its turn");
     await shot("sdb-139-two-paused-runs-first");
     await askedB.getByRole("button", { name: "Skip and continue" }).click();
@@ -3678,7 +3670,7 @@ try {
   await replaceQuery(panel, "select id, total from orders where total > 100 and id < 5");
   await page.keyboard.press("Shift+Alt+F");
   const formatted = "select\n  id,\n  total\nfrom\n  orders\nwhere\n  total > 100\n  and id < 5";
-  for (let i = 0; i < 20 && (await sqlEditor.innerText()) !== formatted; i++) await page.waitForTimeout(100);
+  await page.waitForFunction(([el, text]) => el.innerText === text, [await sqlEditor.elementHandle(), formatted]);
   assert.equal(await sqlEditor.innerText(), formatted);
   await shot("05e-formatted");
   await page.keyboard.press("Control+z");
@@ -4221,7 +4213,8 @@ try {
     await resultTab("shortcut 447").waitFor();
     await replaceQuery(panel, "-- old keys\nselect 1");
     await page.keyboard.press("Control+Shift+Enter");
-    await page.waitForTimeout(500);
+    await twoFrames();
+    assert.equal(await panel.locator(".editor-action-cancel").count(), 0, "the old keys start no run");
     assert.equal(await resultTab("old keys").count(), 0, "the old keys no longer run the script");
     await page.keyboard.press("Control+Shift+P");
     const palette = page.getByRole("dialog", { name: "Command palette" });
@@ -4626,9 +4619,9 @@ try {
     await duplicate.waitFor({ state: "detached" });
     const duplicatePanel = page.locator(".tab-panel:not([hidden])");
     assert.match(await duplicatePanel.locator(".cm-content").innerText(), /^CREATE TABLE customer_copy \(/);
-    await page.waitForTimeout(500);
-    await page.waitForFunction(() => !document.querySelector(".tab-panel:not([hidden]) .editor-action-cancel"));
+    // A new tab: its run time is there once its first run has ended.
     await duplicatePanel.locator(RUN_TIME, { hasText: /\d ms/ }).waitFor();
+    await page.waitForFunction(() => !document.querySelector(".tab-panel:not([hidden]) .editor-action-cancel"));
     assert.equal(await duplicatePanel.locator(".message-error").count(), 0, "the copy ran without an error");
     await replaceQuery(duplicatePanel, "select (select count(*) from main.customer_copy) = (select count(*) from main.customer) as same;");
     await run(duplicatePanel);
@@ -4640,7 +4633,9 @@ try {
     const dropRisk = page.getByRole("dialog", { name: "Run these statements?" });
     await dropRisk.getByRole("button", { name: "Run anyway", exact: true }).click();
     await dropRisk.waitFor({ state: "detached" });
-    await page.waitForTimeout(500);
+    // The drop has started once the select's grid is gone (a run replaces the results with its
+    // first event), and has ended once Cancel is gone.
+    await duplicatePanel.locator(".grid-scroller").waitFor({ state: "detached" });
     await page.waitForFunction(() => !document.querySelector(".tab-panel:not([hidden]) .editor-action-cancel"));
     await page.keyboard.press("Control+w");
     await tables.click();
@@ -5988,7 +5983,7 @@ try {
   await panel.getByRole("button", { name: "Apply", exact: true }).click();
   await range.filter({ hasText: "rows 1–2" }).waitFor();
   await page.evaluate(() => window.__sdb141.pending.shift()());
-  await page.waitForTimeout(200);
+  await twoFrames();
   assert.equal(await range.innerText(), "rows 1–2", "a count for the old filter is discarded");
   assert.equal(await panel.getByRole("textbox", { name: "WHERE" }).inputValue(), "id > 49998");
   await page.evaluate(() => {
@@ -6035,11 +6030,7 @@ try {
     await transposed.getByText("Row 1,234 as a column", { exact: true }).waitFor();
     const transposedGrid = transposed.locator(".grid-scroller");
     await transposedGrid.waitFor();
-    let tbox = null;
-    for (let i = 0; i < 40 && !tbox; i++) {
-      tbox = await transposedGrid.boundingBox();
-      if (!tbox) await page.waitForTimeout(100);
-    }
+    let tbox = await settledBox(transposedGrid);
     await page.mouse.click(tbox.x + 52 + 10, tbox.y + 34 + 10);
     await transposed.getByRole("gridcell", { name: /^Row 1, Column \(text\): id$/ }).waitFor();
     await page.keyboard.press("ArrowRight");
@@ -6054,11 +6045,7 @@ try {
   // A header click sorts in the server: ORDER BY written with the engine's quoting.
   {
     // The new page mounts a new grid: wait until it is laid out.
-    let box = null;
-    for (let i = 0; i < 40 && !box; i++) {
-      box = await panel.locator(".grid-scroller").boundingBox();
-      if (!box) await page.waitForTimeout(100);
-    }
+    let box = await settledBox(panel.locator(".grid-scroller"));
     // Each click reads the page again, which replaces the grid: the second click waits for the
     // new one, or it lands on the grid going away and is lost (SDB-423).
     await tablePageReloadedBy(() => page.mouse.click(box.x + 52 + 20, box.y + 18));
@@ -6123,11 +6110,7 @@ try {
     await tablePageReloadedBy(() => panel.getByRole("menuitem", { name: "id = 50000", exact: true }).click());
     await range.filter({ hasText: "rows 1–1" }).waitFor();
     assert.equal(await panel.getByRole("textbox", { name: "WHERE" }).inputValue(), "id = 50000");
-    let box = null;
-    for (let i = 0; i < 40 && !box; i++) {
-      box = await panel.locator(".grid-scroller").boundingBox();
-      if (!box) await page.waitForTimeout(100);
-    }
+    let box = await settledBox(panel.locator(".grid-scroller"));
     const widths = (await panel.locator(".grid-scroller").getAttribute("data-column-widths")).split(",").map(Number);
     const createdX = box.x + 52 + widths[0] + widths[1] + 20;
     await page.mouse.click(createdX, box.y + 34 + 12, { button: "right" });
@@ -6175,7 +6158,7 @@ try {
     await page.waitForFunction(() => document.querySelector('.tab-panel:not([hidden]) input[aria-label="ORDER BY"]')?.value === "id");
     // Then the first click's, late: it changes nothing.
     await page.evaluate(() => window.__sdb409.pending[0]());
-    await page.waitForTimeout(500);
+    await twoFrames();
     assert.equal(await orderBy.inputValue(), "id", "an older click's answer does not replace the newer sort");
     await panel.locator('.grid-scroller[aria-label$="sorted by id, ascending"]').waitFor();
     await page.evaluate(() => {
@@ -6276,11 +6259,7 @@ try {
     await panel.locator(".statusline", { hasText: /rows · \d+ ms/ }).waitFor();
     // The custom filter's value, picked from the values the server counted with the tab's filter.
     {
-      let box = null;
-      for (let i = 0; i < 40 && !box; i++) {
-        box = await panel.locator(".grid-scroller").boundingBox();
-        if (!box) await page.waitForTimeout(100);
-      }
+      let box = await settledBox(panel.locator(".grid-scroller"));
       await page.mouse.click(box.x + 52 + 20, box.y + 34 + 12, { button: "right" });
       const cellMenu = panel.locator(".result-grid-menu");
       await cellMenu.waitFor();
@@ -6395,14 +6374,7 @@ try {
   // Needs (e2e/steps.mjs): opens orders from Shop's Tables folder, which the windows step left expanded.
   step("foreign keys: open the referenced row, and the rows that point back to it", { needs: ["history: successes, error", "windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)"] });
   {
-    const gridBox = async () => {
-      let box = null;
-      for (let i = 0; i < 40 && !box; i++) {
-        box = await panel.locator(".grid-scroller").boundingBox();
-        if (!box) await page.waitForTimeout(100);
-      }
-      return box;
-    };
+    const gridBox = () => settledBox(panel.locator(".grid-scroller"));
     await ordersNode.locator(".label").dblclick();
     await activeTabNamed("orders").waitFor();
     await range.filter({ hasText: "rows 1–500" }).waitFor();
@@ -6510,11 +6482,7 @@ try {
     await customerNode.locator(".label").dblclick();
     await activeTabNamed("customer").waitFor();
     await range.filter({ hasText: "rows 1–500" }).waitFor();
-    let box = null;
-    for (let i = 0; i < 40 && !box; i++) {
-      box = await panel.locator(".grid-scroller").boundingBox();
-      if (!box) await page.waitForTimeout(100);
-    }
+    let box = await settledBox(panel.locator(".grid-scroller"));
     const widths = (await panel.locator(".grid-scroller").getAttribute("data-column-widths")).split(",").map(Number);
     // The whole id column (Ctrl+Space): the core adds up 1 to 500.
     await page.mouse.click(box.x + 52 + 20, box.y + 34 + 12);
@@ -6630,10 +6598,7 @@ try {
     // new points clear the tooltip (ResultChart's `setHover(null)` on `points`): a key pressed
     // in between showed it and lost it (SDB-342). Wait for the one-series points: six bars and
     // no legend swatches, where the two-series chart had 6 × 2 + 2.
-    for (let tries = 0; (await svg.locator("rect").count()) !== 6; tries++) {
-      assert.ok(tries < 100, "the chart never drew the revenue series alone");
-      await page.waitForTimeout(100);
-    }
+    await page.waitForFunction((el) => el.querySelectorAll("rect").length === 6, await svg.elementHandle());
     // The keyboard reaches every point: its tooltip names the country and its value.
     await svg.focus();
     await page.keyboard.press("Home");
@@ -6940,8 +6905,7 @@ try {
         await otherWindow.waitForFunction(() => document.querySelector('input[name="mapTiles"]')?.checked === false);
         await otherWindow.locator('input[name="tileAttribution"]').fill("© OpenStreetMap contributors.");
         await otherWindow.keyboard.press("Enter");
-        await otherWindow.waitForFunction(() => !document.querySelector(".settings-page input:disabled"));
-        await otherWindow.waitForTimeout(300);
+        await otherWindow.waitForFunction(async () => (await window.__TAURI_INTERNALS__.invoke("get_map_preferences")).tileAttribution === "© OpenStreetMap contributors.", null, { polling: 100 });
       });
       assert.deepEqual(await storedMap(), { ...osmOff, tileAttribution: "© OpenStreetMap contributors." }, "a change in the other window does not turn tiles on again");
       // That window closes on its own command, with no SQL to ask about.
@@ -6960,7 +6924,7 @@ try {
       await viewerToggle.click();
       await page.mouse.click(box.x + 52 + widths[0] + 20, box.y + 34 + 12);
       await viewer.getByText(/^Plain background: no map tiles are loaded\./).waitFor();
-      await page.waitForTimeout(500);
+      await twoFrames();
       assert.equal(await mapHost.locator(".map-tiles").count(), 0);
       assert.equal(tileRequests.length, before, "with tiles off the core asks nothing");
     } finally {
@@ -8872,7 +8836,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     assert.equal(await shown.getByRole("button", { name: "Add row" }).count(), 0, "the grid stays read-only, with no edit bar");
     const box = await shown.locator(".grid-scroller").boundingBox();
     await page.mouse.dblclick(box.x + 52 + 110 + 20, box.y + 34 + 12);
-    await page.waitForTimeout(300);
+    await twoFrames();
     assert.equal(await shown.locator("input.cell-editor").count(), 0, "a cell of the old rows cannot be edited");
     await shot("12a3-connection-changed-read-only-light");
     await darkShot("12a3-connection-changed-read-only-dark");
@@ -9151,8 +9115,10 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await panel.locator("input.cell-editor").and(panel.getByRole("textbox", { name: "New value for id" })).fill("901");
   await panel.locator("input.cell-editor").and(panel.getByRole("textbox", { name: "New value for id" })).press("Enter");
   assert.ok(await mysqlPages.getByLabel("Rows per page").isDisabled());
-  await mysqlGrid.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await page.waitForTimeout(300);
+  await mysqlGrid.evaluate((el) => new Promise((done) => {
+    el.scrollTop = el.scrollHeight;
+    requestAnimationFrame(() => requestAnimationFrame(done));
+  }));
   await panel.locator(ROWS, { hasText: "100 rows" }).waitFor();
   await panel.getByRole("button", { name: "Discard" }).click();
   await mysqlGrid.evaluate((el) => { el.scrollTop = 0; });
@@ -9403,11 +9369,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await panel.locator(ROWS, { hasText: "3 rows" }).waitFor();
   await panel.getByRole("button", { name: "Add row" }).and(panel.locator(":enabled")).waitFor();
   {
-    let box = null;
-    for (let i = 0; i < 40 && !box; i++) {
-      box = await panel.locator(".grid-scroller").boundingBox();
-      if (!box) await page.waitForTimeout(100);
-    }
+    let box = await settledBox(panel.locator(".grid-scroller"));
     // Read the grid's place each time: nothing above it may move, but if it does the
     // clicks still land on the intended cell.
     const cellAt = async (row, x) => {
@@ -9473,7 +9435,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await pageReloadedBy(() => panel.getByRole("button", { name: "Save changes" }).click());
     await appliedFive;
     await panel.locator(".table-range", { hasText: "rows 1–4" }).waitFor();
-    for (let i = 0; i < 40 && !(box = await panel.locator(".grid-scroller").boundingBox()); i++) await page.waitForTimeout(100);
+    box = await settledBox(panel.locator(".grid-scroller"));
     const before = await page.evaluate(() => window.__copied.length);
     await panel.getByRole("button", { name: "Select all cells", exact: true }).click();
     await page.keyboard.press("Control+c");
@@ -9490,8 +9452,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await appliedOne;
     await panel.locator(".table-range", { hasText: "rows 1–4" }).waitFor();
     assert.equal(await page.getByRole("dialog", { name: "Save query" }).count(), 0);
-    let after = null;
-    for (let i = 0; i < 40 && !(after = await panel.locator(".grid-scroller").boundingBox()); i++) await page.waitForTimeout(100);
+    const after = await settledBox(panel.locator(".grid-scroller"));
     assert.ok(after, "the grid is visible after saving");
     const before = await page.evaluate(() => window.__copied.length);
     await page.mouse.click(after.x + 52 + 110 + 20, after.y + 34 + 12);
@@ -10301,12 +10262,12 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await tagFilter.getByRole("button", { name: "#demo" }).waitFor();
   assert.equal(await tagFilter.getByRole("button", { name: "#demo" }).getAttribute("aria-pressed"), "true");
   assert.equal(await tagFilter.getByRole("button", { name: "#Testing" }).getAttribute("aria-pressed"), "false");
-  for (let i = 0; i < 40 && (await page.locator(".connection-row").count()) !== 1; i++) await page.waitForTimeout(50);
+  await page.waitForFunction(() => document.querySelectorAll(".connection-row").length === 1);
   assert.deepEqual(await page.locator(".connection-row .label").allTextContents(), ["Shop copy"]);
   await shot("12a0-filter-by-tag");
   // Off again from the filter's chip; closing the quick filter forgets the tags.
   await tagFilter.getByRole("button", { name: "#demo" }).click();
-  for (let i = 0; i < 40 && (await page.locator(".connection-row").count()) !== allConnections; i++) await page.waitForTimeout(50);
+  await page.waitForFunction((n) => document.querySelectorAll(".connection-row").length === n, allConnections);
   assert.equal(await page.locator(".connection-row").count(), allConnections);
   await tagFilter.getByRole("button", { name: "#Testing" }).click();
   assert.deepEqual(await page.locator(".connection-row .label").allTextContents(), ["Shop copy"]);
@@ -10332,7 +10293,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.evaluate((target) => (window.__spelaionSavePath = target), newDb);
   await wizard.getByRole("button", { name: "New database…" }).click();
   const fileInput = wizard.getByLabel("File", { exact: true });
-  for (let i = 0; i < 40 && (await fileInput.inputValue()) !== newDb; i++) await page.waitForTimeout(100);
+  await page.waitForFunction(([el, value]) => el.value === value, [await fileInput.elementHandle(), newDb]);
   assert.equal(await fileInput.inputValue(), newDb);
   assert.equal(await wizard.getByLabel("Name", { exact: true }).inputValue(), "scratch");
   assert.ok(readFileSync(newDb).subarray(0, 16).equals(Buffer.from("SQLite format 3\0")));
@@ -10357,7 +10318,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.evaluate((target) => (window.__spelaionSavePath = target), duckDb);
   await wizard.getByRole("button", { name: "New database…" }).click();
   const duckFile = wizard.getByLabel("File", { exact: true });
-  for (let i = 0; i < 40 && (await duckFile.inputValue()) !== duckDb; i++) await page.waitForTimeout(100);
+  await page.waitForFunction(([el, value]) => el.value === value, [await duckFile.elementHandle(), duckDb]);
   assert.equal(await duckFile.inputValue(), duckDb);
   assert.equal(await wizard.getByLabel("Name", { exact: true }).inputValue(), "analytics");
   await page.evaluate(() => delete window.__spelaionSavePath);
@@ -10471,7 +10432,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.evaluate((target) => (window.__spelaionSavePath = target), h2Db);
     await wizard.getByRole("button", { name: "New database…" }).click();
     const h2File = wizard.getByLabel("File", { exact: true });
-    for (let i = 0; i < 100 && (await h2File.inputValue()) !== h2Db; i++) await page.waitForTimeout(100);
+    await page.waitForFunction(([el, value]) => el.value === value, [await h2File.elementHandle(), h2Db]);
     assert.equal(await h2File.inputValue(), h2Db);
     assert.ok(existsSync(h2Db), "the bridge made the H2 file");
     // `inventory.mv.db` is the database `inventory`.
@@ -10926,7 +10887,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   {
     const box = await panel.locator(".grid-scroller").boundingBox();
     await page.mouse.dblclick(box.x + 52 + 110 + 20, box.y + 34 + 12);
-    await page.waitForTimeout(300);
+    await twoFrames();
     assert.equal(await panel.locator("input.cell-editor").count(), 0, "a cell read in tempdb cannot be edited in spelaion");
     await page.keyboard.type("x");
     assert.equal(await panel.locator("input.cell-editor").count(), 0, "typing cannot edit a read-only result");
@@ -11982,7 +11943,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await wizard.locator(".engine-card", { hasText: "PostgreSQL" }).click();
   const nameBox = wizard.getByLabel("Name", { exact: true });
   const waitName = async (expected) => {
-    for (let i = 0; i < 50 && (await nameBox.inputValue()) !== expected; i++) await page.waitForTimeout(100);
+    await page.waitForFunction(([el, value]) => el.value === value, [await nameBox.elementHandle(), expected]);
     assert.equal(await nameBox.inputValue(), expected);
   };
   // The host starts as localhost; no database yet: the pattern's second choice.
@@ -11992,7 +11953,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // A name of one's own stops it; emptying the field gives the name back to the pattern.
   await nameBox.fill("Mine");
   await wizard.getByLabel("Database", { exact: true }).fill("reports");
-  await page.waitForTimeout(300);
+  await twoFrames();
   assert.equal(await nameBox.inputValue(), "Mine");
   await nameBox.fill("");
   await waitName("PostgreSQL - reports");
@@ -14471,6 +14432,67 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await shown.getByRole("button", { name: "Discard" }).click();
     await shown.getByText("No pending changes", { exact: true }).waitFor();
     await shown.getByRole("grid").press("Control+w");
+    await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 0);
+  }
+
+  step("quitting or closing a folder with an ER diagram not saved asks first; Cancel keeps it (SDB-521)");
+  {
+    // Diagram tabs are not restored, so an arrangement not saved would be lost with the app.
+    await newQuery("Shop (SQLite)", "");
+    await page.keyboard.press("Control+Shift+P");
+    const diagramPalette = page.getByRole("dialog", { name: "Command palette" });
+    await diagramPalette.getByRole("combobox").fill("ER diagram of the current");
+    await page.keyboard.press("Enter");
+    const diagramTab = page.locator(".tabbar .tab.active", { hasText: "main · ER diagram" });
+    await diagramTab.waitFor();
+    const diagramView = page.locator(".tab-panel:not([hidden]) .er-view");
+    const firstTable = diagramView.locator(".er-canvas .er-node").first();
+    await firstTable.waitFor();
+    // A table moved by hand: the tab says the diagram has changes not saved.
+    const from = await firstTable.locator(".er-box").boundingBox();
+    await page.mouse.move(from.x + 24, from.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 24 + 80, from.y + 8 + 80, { steps: 6 });
+    await page.mouse.up();
+    await diagramView.locator(".er-status", { hasText: "Unsaved changes" }).waitFor();
+    await diagramTab.locator(".tab-unsaved").waitFor();
+    const diagramLabel = (await diagramTab.locator(".tab-label").innerText()).trim();
+    requestClose(app.pid);
+    const quitDiagram = page.getByRole("dialog", { name: "Quit with a diagram that is not saved?" });
+    await quitDiagram.waitFor();
+    await quitDiagram.getByText("This diagram has changes that were not saved. They will be lost:", { exact: true }).waitFor();
+    assert.deepEqual(await quitDiagram.locator(".unsaved-diagram-list li").allInnerTexts(), [diagramLabel]);
+    await quitDiagram.getByRole("button", { name: "Quit and discard" }).waitFor();
+    await shot("sdb-521-quit-unsaved-diagram");
+    await quitDiagram.getByRole("button", { name: "Cancel", exact: true }).click();
+    await quitDiagram.waitFor({ state: "detached" });
+    assert.equal(app.exitCode, null, "Cancel keeps the app open");
+    await diagramTab.locator(".tab-unsaved").waitFor();
+    // Closing the folder asks the same; Cancel keeps the diagram as it was.
+    await closeFolderFromMenu("demo");
+    const folderDiagram = page.getByRole("dialog", { name: "Close the folder with a diagram that is not saved?" });
+    await folderDiagram.waitFor();
+    assert.deepEqual(await folderDiagram.locator(".unsaved-diagram-list li").allInnerTexts(), [diagramLabel]);
+    await folderDiagram.getByRole("button", { name: "Close folder and discard" }).waitFor();
+    await folderDiagram.getByRole("button", { name: "Cancel", exact: true }).click();
+    await folderDiagram.waitFor({ state: "detached" });
+    await diagramTab.locator(".tab-unsaved").waitFor();
+    await diagramView.locator(".er-status", { hasText: "Unsaved changes" }).waitFor();
+    // Leave nothing behind: saved, then deleted (the tab then closes without asking, as the
+    // native question closing an unsaved diagram asks is out of the smoke's reach).
+    await diagramView.getByRole("button", { name: "Save", exact: true }).click();
+    const saveDiagram = page.getByRole("dialog", { name: "Save the diagram" });
+    await saveDiagram.getByRole("textbox").fill("Quit check diagram");
+    await saveDiagram.getByRole("button", { name: "Save", exact: true }).click();
+    await diagramView.locator(".er-status", { hasText: "Saved as Quit check diagram" }).waitFor();
+    await diagramView.getByRole("button", { name: "More diagram actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete saved diagram…" }).click();
+    const deleteDiagram = page.getByRole("dialog", { name: "Delete saved diagram?" });
+    await deleteDiagram.getByRole("button", { name: "Delete diagram" }).click();
+    await diagramView.locator(".er-status", { hasText: "Deleted the saved diagram Quit check diagram" }).waitFor();
+    await page.keyboard.press("Control+w");
+    await page.locator(".tabbar .tab", { hasText: "main · ER diagram" }).waitFor({ state: "detached" });
+    await page.keyboard.press("Control+w");
     await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 0);
   }
 

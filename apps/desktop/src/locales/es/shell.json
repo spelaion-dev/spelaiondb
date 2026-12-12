@@ -695,6 +695,21 @@
       "disconnect": "Desconectar y descartar",
       "quit": "Salir y descartar",
       "folder": "Cerrar carpeta y descartar"
+    },
+    "titleDiagram": {
+      "close": "¿Cerrar la ventana con un diagrama sin guardar?",
+      "disconnect": "¿Desconectar con un diagrama sin guardar?",
+      "quit": "¿Salir con un diagrama sin guardar?",
+      "folder": "¿Cerrar la carpeta con un diagrama sin guardar?"
+    },
+    "diagram_one": "Este diagrama tiene cambios sin guardar. Se perderán:",
+    "diagram_other": "Estos diagramas tienen cambios sin guardar. Se perderán:",
+    "diagramHint": "Para conservarlos, cancela y pulsa Guardar en el diagrama antes.",
+    "proceedDiagram": {
+      "close": "Cerrar y descartar",
+      "disconnect": "Desconectar y descartar",
+      "quit": "Salir y descartar",
+      "folder": "Cerrar carpeta y descartar"
     }
   },
   "exportTable": "Exportar…",

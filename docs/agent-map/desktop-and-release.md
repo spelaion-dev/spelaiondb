@@ -55,6 +55,11 @@
   nothing is built twice: `npx tauri build --no-bundle -- -p spelaion-desktop -p
   spelaion-cli -p spelaion-plugin-fetch --features spelaion-desktop/e2e`; a release build on
   16 GB needs `CARGO_BUILD_JOBS=3`, see `CONTRIBUTING.md`).
+  Its steps wait on what the app shows (an element or attribute, the grid's announcement of
+  the selected cell as `firstCellShows` reads it, `settledBox` for a place to click,
+  `twoFrames` before checking that something did not happen), not on a fixed
+  `waitForTimeout`, which stays only where nothing observable says the moment has come
+  (SDB-654).
   It drives WebView2 over CDP, so the whole test runs on **Windows** only. The app opens the
   debugging port itself, but only in a build with the `e2e` feature, which only the smoke's
   builds turn on and never a release. `open_main_window` passes WebView2 the switches named in
@@ -388,7 +393,10 @@
   first and sends none until the tabs on screen match the open folders again: adding puts the
   folder's kept tabs back (`restore_tabs_for_workspace(folder)`, each at its kept
   `position`), closing takes its tabs out without letting Ctrl+Shift+T reopen them. Closing
-  asks only about that folder's tabs (`confirmLeaving`'s `among`). The store's `openFolders`
+  asks only about that folder's tabs (`confirmLeaving`'s `among`). `confirmLeaving` (quitting,
+  a folder closing, a connection window closing) also lists diagram tabs whose `diagramModified`
+  is set, in their own words: diagram tabs are not restored, so their arrangement would be lost
+  (SDB-521); closing the tab itself asks through `closeTabs`. The store's `openFolders`
   is refreshed with the connections (`refreshConnections`). The explorer groups by folder only
   with two or more open; a connection's folder-tree keys and drops carry its scope (its
   folder's root, `""` for personal: `scopeOf`, `data-drop-scope`), so it moves only among its
