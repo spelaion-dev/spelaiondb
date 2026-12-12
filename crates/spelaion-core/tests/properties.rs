@@ -920,18 +920,15 @@ fn sqlite_statement() -> S {
     let insert = value
         .clone()
         .prop_map(|v| format!("insert into t values ({v})"));
-    let trigger = (
-        0..1000u32,
-        prop::collection::vec(value, 1..3),
-    )
-        .prop_map(|(n, values)| {
-            let inserts: Vec<String> =
-                values.iter().map(|v| format!("insert into u values ({v})")).collect();
-            format!(
-                "create trigger tr{n} after insert on t begin {}; update u set a = case when a = 1 then 'one;' else a end where 0; end",
-                inserts.join("; ")
-            )
-        });
+    // The property numbers the triggers: their names must differ.
+    let trigger = prop::collection::vec(value, 1..3).prop_map(|values| {
+        let inserts: Vec<String> =
+            values.iter().map(|v| format!("insert into u values ({v})")).collect();
+        format!(
+            "create trigger tr after insert on t begin {}; update u set a = case when a = 1 then 'one;' else a end where 0; end",
+            inserts.join("; ")
+        )
+    });
     prop_oneof![4 => select, 2 => insert, 1 => trigger].boxed()
 }
 
@@ -969,10 +966,14 @@ proptest! {
         sep in prop::sample::select(vec![";", ";\n", " ; ", ";\r\n-- next\n"]),
     ) {
         let _turn = crate::serial::file_turn(module_path!());
-        // Trigger names must differ.
-        let mut seen = std::collections::HashSet::new();
-        prop_assume!(statements.iter().filter(|s| s.starts_with("create trigger")).all(|s| seen.insert(s[..17].to_string())));
-        let script = statements.iter().map(|s| format!("{s}{sep}")).collect::<String>();
+        let script = statements
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let s = s.replacen("create trigger tr ", &format!("create trigger tr{i} "), 1);
+                format!("{s}{sep}")
+            })
+            .collect::<String>();
 
         let whole = database();
         let mut counted = 0;
