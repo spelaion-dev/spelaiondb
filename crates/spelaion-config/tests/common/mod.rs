@@ -111,7 +111,7 @@ impl SecretBackend for FakeBackend {
         Some("from-the-environment".into())
     }
 
-    fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+    fn run(&self, program: &str, args: &[&str]) -> Result<String, spelaion_config::CommandError> {
         self.runs
             .lock()
             .unwrap()
@@ -119,7 +119,7 @@ impl SecretBackend for FakeBackend {
         Ok(String::new())
     }
 
-    fn run_shell(&self, command: &str) -> Result<String, String> {
+    fn run_shell(&self, command: &str) -> Result<String, spelaion_config::CommandError> {
         self.runs.lock().unwrap().push(command.into());
         Ok(String::new())
     }

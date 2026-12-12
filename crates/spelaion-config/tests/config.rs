@@ -72,7 +72,7 @@ struct FakeBackend {
     /// The keychain is there, but reading fails (locked, refused).
     locked_read: bool,
     /// Simulates a helper failing with private command output.
-    run_error: Option<String>,
+    run_error: Option<spelaion_config::CommandError>,
     /// Writes answer `Ok` and keep nothing, as a Secret Service that accepts an item and
     /// loses it.
     drops_writes: bool,
@@ -125,7 +125,7 @@ impl SecretBackend for FakeBackend {
         self.env.get(name).cloned()
     }
 
-    fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+    fn run(&self, program: &str, args: &[&str]) -> Result<String, spelaion_config::CommandError> {
         self.runs
             .lock()
             .unwrap()
@@ -133,7 +133,7 @@ impl SecretBackend for FakeBackend {
         Ok(format!("output-of-{program}"))
     }
 
-    fn run_shell(&self, command: &str) -> Result<String, String> {
+    fn run_shell(&self, command: &str) -> Result<String, spelaion_config::CommandError> {
         self.runs.lock().unwrap().push(format!("shell {command}"));
         if let Some(error) = &self.run_error {
             return Err(error.clone());
@@ -450,7 +450,9 @@ fn secrets_resolve_from_each_source() {
         })
     ));
     let failing_helper = FakeBackend {
-        run_error: Some("stderr PRIVATE_DIAGNOSTIC cmd:private-command".into()),
+        run_error: Some(spelaion_config::CommandError::Failed(
+            "stderr PRIVATE_DIAGNOSTIC cmd:private-command".into(),
+        )),
         ..FakeBackend::default()
     };
     let error = Resolver::new(
@@ -470,6 +472,31 @@ fn secrets_resolve_from_each_source() {
     assert!(public.contains("command"), "{public}");
     assert!(!public.contains("private-command"), "{public}");
     assert!(!public.contains("PRIVATE_DIAGNOSTIC"), "{public}");
+    // A command that ran out of time says so, still without its reference.
+    let hanging_helper = FakeBackend {
+        run_error: Some(spelaion_config::CommandError::TimedOut {
+            limit: spelaion_config::SECRET_COMMAND_LIMIT,
+        }),
+        ..FakeBackend::default()
+    };
+    let error = Resolver::new(
+        &with_password(&fx, "cmd:private-command"),
+        &fx.trusted(),
+        &hanging_helper,
+    )
+    .resolve(&ws("db"))
+    .unwrap_err();
+    assert!(matches!(
+        &error,
+        ResolveError::SecretProviderTimedOut {
+            provider: spelaion_config::SecretProviderKind::Command,
+            limit,
+        } if *limit == spelaion_config::SECRET_COMMAND_LIMIT
+    ));
+    assert_eq!(
+        error.to_string(),
+        "the configured command secret provider did not finish within 30 seconds and was stopped"
+    );
     assert!(matches!(
         password("vault://x"),
         Err(ResolveError::Config(_))
