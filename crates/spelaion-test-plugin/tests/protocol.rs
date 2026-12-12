@@ -1184,6 +1184,38 @@ async fn a_running_plugins_memory_processor_time_and_sessions_are_read() {
     drop((first, second));
 }
 
+/// SDB-546: on Windows the JDBC bridge's launcher starts the Java runtime as a child, so what a
+/// plugin starts counts in its usage there. Elsewhere the launcher becomes the runtime, and the
+/// plugin's own process is all that is read.
+#[cfg(windows)]
+#[tokio::test]
+async fn on_windows_what_a_plugin_starts_counts_in_its_usage() {
+    let plugin = Plugin::new(PROGRAM);
+    let connection = connect(&plugin).await;
+    let before = within(plugin.usage()).await.expect("it runs");
+    let child: u32 = one(connection.as_ref(), "child 64")
+        .await
+        .parse()
+        .expect("a process id");
+    assert_ne!(child, before.pid);
+    let after = within(plugin.usage()).await.expect("it runs");
+    assert_eq!(
+        after.pid, before.pid,
+        "the plugin's own id, not its child's"
+    );
+    let memory = |usage: &spelaion_plugin_host::ProcessUsage| usage.memory_bytes.expect("memory");
+    assert!(
+        memory(&after) >= memory(&before) + 60 * 1024 * 1024,
+        "the child's 64 MiB: {before:?} then {after:?}"
+    );
+    let cpu = |usage: &spelaion_plugin_host::ProcessUsage| usage.cpu_seconds.expect("time");
+    assert!(
+        cpu(&after) >= cpu(&before) + 0.2,
+        "the child's processor time: {before:?} then {after:?}"
+    );
+    drop(connection);
+}
+
 #[tokio::test]
 async fn a_restart_loses_its_sessions_and_the_next_connection_starts_a_new_process() {
     // SDB-399: what Settings › Plugins' Restart does. The sessions are lost (ADR-028), nothing

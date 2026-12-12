@@ -2,8 +2,13 @@
 //! read from the operating system for that one process, with no privilege beyond what the
 //! app already has over the child it started, and no `unsafe` (the workspace forbids it):
 //!
-//! - Windows: the working set (`GetProcessMemoryInfo`) and the processor time of a job object
-//!   the process is put in when it starts, both through `win32job`'s safe calls;
+//! - Windows: the process is put in a job object when it starts, and what it starts is in that
+//!   job too (SDB-546: the JDBC bridge's launcher cannot become the Java runtime there, as it
+//!   does elsewhere, so it starts it as a child, in a job of its own nested in this one). The
+//!   processor time is the job's, which counts every process in it, nested jobs and ended
+//!   processes included. The memory is the working set of every process in the job: the
+//!   plugin's own through `GetProcessMemoryInfo`, the others' from `tasklist`, since opening
+//!   another process by its id has no safe call. All of it through `win32job`'s safe calls;
 //! - Linux: `/proc/<pid>/statm` and `/proc/<pid>/stat`, with the page size and the clock's
 //!   ticks from `rustix`;
 //! - macOS and the other Unix systems: `ps -o rss=,time= -p <pid>`.
@@ -82,9 +87,14 @@ mod windows {
     }
 
     pub(super) fn read(child: &Child, job: Option<&win32job::Job>) -> Reading {
-        let memory = win32job::utils::get_process_memory_info(child.as_raw_handle() as isize)
+        let own = win32job::utils::get_process_memory_info(child.as_raw_handle() as isize)
             .ok()
             .map(|counters| counters.working_set_size as u64);
+        let memory = match job {
+            // Without its job, what the plugin started cannot be found: its own is all there is.
+            None => own,
+            Some(job) => own.and_then(|own| Some(own + others_memory(job, child.id())?)),
+        };
         let cpu = job
             .and_then(|job| job.query_basic_and_io_accounting_info().ok())
             .map(|info| info.total_user_time + info.total_kernel_time);
@@ -93,6 +103,65 @@ mod windows {
             cpu,
         }
     }
+
+    /// The working sets of the job's other processes, added up; `None` if one cannot be read.
+    /// One that has ended since the job's list was read counts nothing.
+    fn others_memory(job: &win32job::Job, own: u32) -> Option<u64> {
+        let pids = job.query_process_id_list().ok()?;
+        let mut total = 0;
+        for pid in pids {
+            let Ok(pid) = u32::try_from(pid) else {
+                return None;
+            };
+            if pid != own {
+                total += working_set(pid)?;
+            }
+        }
+        Some(total)
+    }
+
+    /// One process's working set, from `tasklist` (the system's own, by its full path).
+    fn working_set(pid: u32) -> Option<u64> {
+        use std::os::windows::process::CommandExt as _;
+        // No console window: the app has none.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let system_root = std::env::var_os("SystemRoot")
+            .unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
+        let program = std::path::Path::new(&system_root)
+            .join("System32")
+            .join("tasklist.exe");
+        let output = std::process::Command::new(program)
+            .args(["/FO", "CSV", "/NH", "/FI", &format!("PID eq {pid}")])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()
+            .filter(|output| output.status.success())?;
+        super::tasklist_working_set(&String::from_utf8_lossy(&output.stdout), pid)
+    }
+}
+
+/// A process's working set in `tasklist /FO CSV /NH`'s output: its "Mem Usage" in KiB, written
+/// with the system's own digit grouping (`1,652 K`, `1.652 KB`). No line for the process (its
+/// output is then a message in the system's language) means it has ended: nothing.
+#[cfg(any(test, windows))]
+pub(crate) fn tasklist_working_set(output: &str, pid: u32) -> Option<u64> {
+    let pid = pid.to_string();
+    for line in output.lines() {
+        let fields: Vec<&str> = line
+            .trim()
+            .strip_prefix('"')
+            .and_then(|line| line.strip_suffix('"'))
+            .map(|line| line.split("\",\"").collect())
+            .unwrap_or_default();
+        // Name, process id, session name, session number, memory.
+        if fields.len() == 5 && fields[1] == pid {
+            let digits: String = fields[4].chars().filter(char::is_ascii_digit).collect();
+            return digits.parse::<u64>().ok().map(|kib| kib * 1024);
+        }
+    }
+    Some(0)
 }
 
 #[cfg(target_os = "linux")]
@@ -202,6 +271,25 @@ mod tests {
         );
         assert_eq!(parse_ps_time("x"), None);
         assert_eq!(parse_ps_time("1:2:3:4"), None);
+    }
+
+    #[test]
+    fn tasklist_memory_is_read_in_any_language() {
+        let english = "\"java.exe\",\"4242\",\"Console\",\"1\",\"123,456 K\"\r\n";
+        assert_eq!(tasklist_working_set(english, 4242), Some(123_456 * 1024));
+        let spanish = "\"java, the runtime.exe\",\"77\",\"Console\",\"1\",\"1.652 KB\"\r\n";
+        assert_eq!(tasklist_working_set(spanish, 77), Some(1652 * 1024));
+        // Another process's line, or the message that none matches: it has ended.
+        assert_eq!(tasklist_working_set(english, 7), Some(0));
+        assert_eq!(
+            tasklist_working_set("INFO: No tasks are running which match the criteria.", 7),
+            Some(0)
+        );
+        // A line for it whose memory says nothing.
+        assert_eq!(
+            tasklist_working_set("\"x.exe\",\"7\",\"Console\",\"1\",\"N/A\"", 7),
+            None
+        );
     }
 
     #[cfg(target_os = "linux")]
