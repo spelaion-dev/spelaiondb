@@ -533,16 +533,22 @@ export const commands = {
 	 *  forms cannot offer to save a password: it is asked when connecting.
 	 */
 	keychainAvailable: () => typedError<boolean, string>(__TAURI_INVOKE("keychain_available")),
-	/**  Tunnels a new connection can use (from the repository and the personal directory). */
-	listTunnels: () => typedError<TunnelItem_Serialize[], string>(__TAURI_INVOKE("list_tunnels")),
+	/**
+	 *  Tunnels a connection can use (from the repository and the personal directory).
+	 *  `repository` is the open folder the connection form reads (its root: the one it saves
+	 *  into, or the edited connection's, SDB-529); `None`, the shown folder.
+	 */
+	listTunnels: (repository: string | null) => typedError<TunnelItem_Serialize[], string>(__TAURI_INVOKE("list_tunnels", { repository })),
 	/**
 	 *  Tests a connection that may not be saved yet, step by step (ADR-032): every change to its
 	 *  steps goes through `on_step`, its ticket to `job`, and `cancel_job` stops it. Nothing is
 	 *  written: neither the file nor the keychain. `editing` is the connection being edited, if
-	 *  any: its stored password is used when none is typed. `network_only` stops before logging
-	 *  in. The steps, their errors and the diagnostics come from the core, redacted.
+	 *  any: its stored password is used when none is typed. `repository` is the open folder a
+	 *  new connection would be saved into (its root, SDB-529); `None`, the shown folder.
+	 *  `network_only` stops before logging in. The steps, their errors and the diagnostics come
+	 *  from the core, redacted.
 	 */
-	testConnection: (draft: ConnectionDraftItem_Deserialize, password: string | null, editing: ConnectionKeyItem_Deserialize | null, networkOnly: boolean, job: Channel<JobTicket>, onStep: Channel<TestStepItem_Deserialize[]>) => typedError<ConnectionTestOutcome_Serialize, string>(__TAURI_INVOKE("test_connection", { draft, password, editing, networkOnly, job, onStep })),
+	testConnection: (draft: ConnectionDraftItem_Deserialize, password: string | null, editing: ConnectionKeyItem_Deserialize | null, repository: string | null, networkOnly: boolean, job: Channel<JobTicket>, onStep: Channel<TestStepItem_Deserialize[]>) => typedError<ConnectionTestOutcome_Serialize, string>(__TAURI_INVOKE("test_connection", { draft, password, editing, repository, networkOnly, job, onStep })),
 	/**
 	 *  Saves a new connection file (and, for `keychain`, its password) and reloads the
 	 *  configuration. Returns the new connection's identity (its folder and id). A repository
@@ -1208,9 +1214,10 @@ export const commands = {
 	setUserVars: (values: { [key in string]: string }) => typedError<null, string>(__TAURI_INVOKE("set_user_vars", { values })),
 	/**
 	 *  Every connection type (ADR-029): built-in, the team's (from a trusted repository) and the
-	 *  user's, with every layer applied.
+	 *  user's, with every layer applied. `repository` is the open folder whose types to list (its
+	 *  root: the folder the connection form saves into, SDB-529); `None`, the shown folder's.
 	 */
-	listConnectionTypes: () => typedError<ConnectionTypeItem_Serialize[], string>(__TAURI_INVOKE("list_connection_types")),
+	listConnectionTypes: (repository: string | null) => typedError<ConnectionTypeItem_Serialize[], string>(__TAURI_INVOKE("list_connection_types", { repository })),
 	/**
 	 *  Saves the user's definition of a connection type (a new one, or their changes to a
 	 *  built-in or team type) in their `connection-types.toml`. Safeguards only add up: the core
@@ -1385,9 +1392,10 @@ export const commands = {
 	transposeRows: (result: number, rows: number[], firstNumber: number, columnLabel: string, typeLabel: string) => typedError<TransposedItem, string>(__TAURI_INVOKE("transpose_rows", { result, rows, firstNumber, columnLabel, typeLabel })),
 	/**
 	 *  The warning the add / edit connection form shows while it is filled in (SDB-395): the core
-	 *  decides it from what is typed, and the network profile named.
+	 *  decides it from what is typed, and the network profile named, in the open folder the form
+	 *  reads (`repository`, its root, SDB-529; `None`, the shown folder).
 	 */
-	draftTlsWarning: (draft: ConnectionDraftItem_Deserialize) => typedError<TlsWarningItem | null, string>(__TAURI_INVOKE("draft_tls_warning", { draft })),
+	draftTlsWarning: (draft: ConnectionDraftItem_Deserialize, repository: string | null) => typedError<TlsWarningItem | null, string>(__TAURI_INVOKE("draft_tls_warning", { draft, repository })),
 	/**
 	 *  What the core refuses in the functions the connection form holds (ADR-072, point 3), one
 	 *  entry per line, with why: the form shows each message beside its entry. Saving checks the
