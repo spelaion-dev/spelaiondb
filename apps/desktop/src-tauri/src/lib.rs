@@ -360,9 +360,9 @@ impl AppState {
     async fn open_folders_item(&self) -> CmdResult<OpenFoldersItem> {
         let trust = TrustStore::load(&self.user_dir).map_err(|e| e.to_string())?;
         let folders = self.folders.read().await;
+        let open = folders.folders();
         Ok(OpenFoldersItem {
-            folders: folders
-                .folders()
+            folders: open
                 .iter()
                 .map(|folder| OpenFolderItem {
                     path: folder.path.display().to_string(),
@@ -375,11 +375,16 @@ impl AppState {
                         .is_some_and(|root| trust.is_trusted(root)),
                     problems: folder
                         .config
-                        .problems
-                        .iter()
+                        .problems_of(Source::Workspace)
                         .map(ToString::to_string)
                         .collect(),
                 })
+                .collect(),
+            // The shown configuration's: every folder loads the same personal layer.
+            personal_problems: folders
+                .shown()
+                .problems_of(Source::User)
+                .map(ToString::to_string)
                 .collect(),
         })
     }

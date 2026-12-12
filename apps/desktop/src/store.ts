@@ -5,7 +5,7 @@ import type { EditorActionId } from "./editorActions";
 import { create } from "zustand";
 import { sameTag } from "./connectionInfo";
 import type { BookmarkItem, ColumnFilterItem, ColumnItem, ConnectionItem, FileFormatItem, OnErrorItem, RestoreNoteItem, ScriptSummaryItem, SkippedSetupItem, TransactionStatusItem, WorkspaceInfo } from "./api";
-import type { DiagramScopeItem_Deserialize, IdleTransactionRolledBack, OpenFolderItem, RestoredTabItem, ResultEndItem, RunStateItem } from "./bindings";
+import type { DiagramScopeItem_Deserialize, IdleTransactionRolledBack, OpenFolderItem, OpenFoldersItem, RestoredTabItem, ResultEndItem, RunStateItem } from "./bindings";
 import { DISCONNECTED, withReadOnly, withTransaction, type TabConnection } from "./tabState";
 import { SINGLE, show, survivingPane, withoutTabs, type SplitLayout } from "./splitView";
 import { sessionPrefix } from "./windowContext";
@@ -430,6 +430,9 @@ interface AppStore {
   /** The folders the window holds open (ADR-075), in the order they were opened, each with
    *  its own trust and configuration problems (`list_folders`). */
   openFolders: OpenFolderItem[];
+  /** The personal layer's configuration problems: listed once with several folders open, never
+   *  in each folder's group (SDB-530). */
+  personalProblems: string[];
   connections: ConnectionItem[];
   tabs: Tab[];
   activeTab: string | null;
@@ -481,7 +484,7 @@ interface AppStore {
    *  the column, which `sidebarSection` alone says. */
   sidePanelToRestore: SidePanel;
   setWorkspace(info: WorkspaceInfo): void;
-  setOpenFolders(folders: OpenFolderItem[]): void;
+  setOpenFolders(folders: OpenFoldersItem): void;
   setConnections(list: ConnectionItem[]): void;
   /** Opens an editor tab. Without `sql` it is a new script: it starts with the user's
    *  template, if there is one. A tab opened for some text (a file, a history entry, generated
@@ -602,7 +605,8 @@ export const useApp = create<AppStore>((set) => ({
   bookmarks: [],
   setWorkspace: (workspace) => set({ workspace }),
   openFolders: [],
-  setOpenFolders: (openFolders) => set({ openFolders }),
+  personalProblems: [],
+  setOpenFolders: ({ folders, personalProblems }) => set({ openFolders: folders, personalProblems }),
   setConnections: (connections) => set({ connections }),
   addTab: (connection, sql) => {
     tabCounter += 1;

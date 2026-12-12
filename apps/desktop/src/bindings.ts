@@ -6100,7 +6100,10 @@ export type OpenFolderItem = {
 	repository: boolean,
 	/**  The repository is trusted (ADR-022). */
 	trusted: boolean,
-	/**  Its configuration files with errors, with file:line:column. */
+	/**
+	 *  Its own configuration files with errors, with file:line:column: the personal layer's
+	 *  are `OpenFoldersItem::personal_problems`.
+	 */
 	problems: string[],
 };
 
@@ -6110,6 +6113,12 @@ export type OpenFolderItem = {
  */
 export type OpenFoldersItem = {
 	folders: OpenFolderItem[],
+	/**
+	 *  The personal layer's configuration files with errors, with file:line:column: every
+	 *  folder loads the same personal layer, so they are listed once, not in each folder's
+	 *  `problems` (SDB-530).
+	 */
+	personalProblems: string[],
 };
 
 /**  The file behind a kept file tab. */

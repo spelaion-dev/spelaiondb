@@ -37,6 +37,8 @@
   "reviewAndTrust": "Revisar y confiar",
   "configurationErrors_one": "{{displayCount}} archivo de configuración con errores",
   "configurationErrors_other": "{{displayCount}} archivos de configuración con errores",
+  "personalConfigurationErrors_one": "Configuración personal: {{displayCount}} archivo con errores",
+  "personalConfigurationErrors_other": "Configuración personal: {{displayCount}} archivos con errores",
   "noConnections": "Todavía no hay conexiones. Usa el botón <strong>+</strong> de arriba para añadir una, o crea archivos en <code>.spelaion/connections/</code> o en tu carpeta personal.",
   "queryHistory": "Historial de consultas",
   "activityBar": "Barra de actividades",

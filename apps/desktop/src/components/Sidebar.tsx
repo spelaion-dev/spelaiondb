@@ -1490,15 +1490,17 @@ export async function refreshConnections() {
   const only = windowConnection();
   app.setConnections(only === null ? list : list.filter((connection) => sameConnection(keyOf(connection), only)));
   app.setWorkspace(workspace);
-  app.setOpenFolders(folders.folders);
+  app.setOpenFolders(folders);
 }
 
 export function Sidebar({ hidden = false }: { hidden?: boolean }) {
   const { t, i18n } = useTranslation("shell");
   const workspace = useApp((s) => s.workspace);
   const openFolders = useApp((s) => s.openFolders);
-  // Several folders open (ADR-075): a group per folder, each with its own trust and problems.
+  // Several folders open (ADR-075): a group per folder, each with its own trust and problems;
+  // the personal layer's problems once, above them (SDB-530).
   const grouped = openFolders.length > 1;
+  const personalProblems = useApp((s) => s.personalProblems);
   const connections = useApp((s) => s.connections);
   const cannotSwitch = useApp((s) => folderSwitchBlocked(s));
   const [showProblems, setShowProblems] = useState(false);
@@ -1999,6 +2001,21 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
               {workspace.problems.map((p) => (
                 <li key={p}>{p}</li>
               ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {grouped && personalProblems.length > 0 && (
+        <div className="banner banner-warn personal-problems">
+          <button className="link" onClick={() => setShowProblems(!showProblems)}>
+            {t("personalConfigurationErrors", {
+              count: personalProblems.length,
+              displayCount: personalProblems.length.toLocaleString(i18n.language),
+            })}
+          </button>
+          {showProblems && (
+            <ul>
+              {personalProblems.map((p) => <li key={p}>{p}</li>)}
             </ul>
           )}
         </div>
