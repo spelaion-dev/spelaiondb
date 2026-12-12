@@ -48,9 +48,16 @@
   remembered passphrase too) forwards all of them. The `.ppk` test keys are committed in `tests/fixtures/ppk` (made with puttygen;
   `gen-keys.sh` lets their public keys into the bastions). Tests against the
   Docker bastions with `SPELAION_TEST_SSH=127.0.0.1:2221`. A tunnel may go through a
-  SOCKS5 or HTTP proxy (`proxy.rs`, ADR-027): its first hop, or the database itself with no
-  hops; tests against `testing/docker/proxy` with `SPELAION_TEST_SOCKS=127.0.0.1:11080` and
-  `SPELAION_TEST_HTTP_PROXY=127.0.0.1:13128`.
+  SOCKS5, SOCKS4 or HTTP proxy (`proxy.rs`, ADR-027): its first hop, or the database itself with
+  no hops; tests against `testing/docker/proxy` with `SPELAION_TEST_SOCKS=127.0.0.1:11080` and
+  `SPELAION_TEST_HTTP_PROXY=127.0.0.1:13128`. SOCKS4 (the format is shared with SpelaionSSH)
+  sends an IPv4 target as an address and a name as SOCKS4a, the user as its user id, and has no
+  password: `ProxyKind::has_password` and `ProxySpec::needs_password` keep every place that asks
+  for or sends one from doing so, a SOCKS4 proxy with a password is refused (`load.rs` and
+  `proxy::refuse_socks4_password`), and an IPv6 target is refused. Its tests run a fake SOCKS4
+  proxy in the test process (`tests/socks4.rs`); Docker has no SOCKS4 server. A new proxy type
+  is matched in `ProxyType` (config, schema), `ProxyKind`, `open.rs`, `conn_test.rs`,
+  `tunnel_draft.rs`, the desktop's `ProxyTypeItem` and `TunnelEditor.tsx`.
   Every program a tunnel starts is stopped with its whole process tree (SDB-511): the first hop's
   `command` (ADR-007's `ProxyCommand`, run through `sh -c` or `cmd /C`, which starts `ssh -W`,
   `cloudflared` or `aws ssm`), the AWS CLI with its Session Manager plugin, and `kubectl
