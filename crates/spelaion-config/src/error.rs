@@ -136,6 +136,19 @@ pub enum ResolveError {
     /// helper diagnostic, because this error may be returned to an MCP client and audited.
     #[error("the configured {provider} secret provider failed")]
     SecretProvider { provider: SecretProviderKind },
+
+    /// A secret's command did not finish within its time limit
+    /// ([`crate::SECRET_COMMAND_LIMIT`]) and was stopped, with every process it started. Like
+    /// [`ResolveError::SecretProvider`], it keeps nothing of the reference or what the command
+    /// printed.
+    #[error(
+        "the configured {provider} secret provider did not finish within {} seconds and was stopped",
+        limit.as_secs()
+    )]
+    SecretProviderTimedOut {
+        provider: SecretProviderKind,
+        limit: std::time::Duration,
+    },
 }
 
 #[cfg(test)]

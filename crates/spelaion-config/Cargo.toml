@@ -65,6 +65,16 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 # crypto-rust: the secret travels encrypted over D-Bus without depending on OpenSSL.
 dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 
+# A secret's command that runs past its time limit is stopped with every process it started
+# (secrets.rs): its process group on Unix, a job object on Windows. Both safe APIs (the workspace
+# forbids `unsafe`), and the same crates spelaion-ssh stops the AWS CLI with, so none is added
+# to the build.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[target.'cfg(windows)'.dependencies]
+win32job = "2"
+
 [dev-dependencies]
 proptest.workspace = true
 

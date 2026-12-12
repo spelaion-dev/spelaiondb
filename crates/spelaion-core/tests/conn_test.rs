@@ -626,11 +626,15 @@ impl spelaion_config::SecretBackend for FakeKeychain {
     fn env(&self, _: &str) -> Option<String> {
         None
     }
-    fn run(&self, _: &str, _: &[&str]) -> Result<String, String> {
-        Err("nothing runs in this test".into())
+    fn run(&self, _: &str, _: &[&str]) -> Result<String, spelaion_config::CommandError> {
+        Err(spelaion_config::CommandError::Failed(
+            "nothing runs in this test".into(),
+        ))
     }
-    fn run_shell(&self, _: &str) -> Result<String, String> {
-        Err("nothing runs in this test".into())
+    fn run_shell(&self, _: &str) -> Result<String, spelaion_config::CommandError> {
+        Err(spelaion_config::CommandError::Failed(
+            "nothing runs in this test".into(),
+        ))
     }
     fn keychain_available(&self) -> bool {
         self.available

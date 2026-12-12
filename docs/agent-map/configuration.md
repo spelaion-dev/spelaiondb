@@ -22,6 +22,14 @@
   keychain, never to the file); editing touches only the changed keys with `toml_edit`.
   Every password written to the keychain goes through `secrets::store`, which reads it back
   (a store that answers `Ok` and keeps nothing is an error); never call `keychain_set` directly.
+  A secret's command (`cmd:`, so the cloud token presets too, and `op read` for `op://`) has
+  a time limit, `secrets::SECRET_COMMAND_LIMIT`, 30 seconds (SDB-510): past it, the program and
+  every process it started are killed (its process group on Unix, a job object on Windows) and
+  resolving fails with `ResolveError::SecretProviderTimedOut`, which like `SecretProvider` names
+  only the kind of provider. Standard output is the secret: never in an error, also when it ran
+  out of time, and the outputs are read on threads of their own so a process that holds a pipe
+  open cannot stretch the wait. `SystemBackendWithLimit` takes another limit: only tests set one
+  (the MCP server's `ServerOptions::secret_command_limit`); a test never waits 30 seconds.
   A connection's `description` is the user's free text (the explorer's tooltip, and what
   `list_connections` tells agents a database is for) and its `tags` are short labels the
   explorer filters connections by (`normalize_tags` in `draft.rs`): both bounded and without

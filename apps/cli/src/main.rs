@@ -213,6 +213,7 @@ async fn main() -> Result<()> {
                 user_dir,
                 timeout: Duration::from_secs(timeout),
                 read_only,
+                secret_command_limit: spelaion_config::SECRET_COMMAND_LIMIT,
             };
             spelaion_mcp::serve_stdio(options)
                 .await
