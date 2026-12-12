@@ -36,7 +36,12 @@
     given taken out. What a running plugin's process uses (`Plugin::usage`, SDB-399: memory,
     processor time, sessions) is read for that one process with safe calls only (`usage.rs`: a
     job object through `win32job` on Windows, `/proc` on Linux, `ps` elsewhere), never by
-    starting it; the core lists them (`plugins::running`) and Settings › Plugins' Restart is
+    starting it. On Windows it counts every process of the plugin's job (SDB-546): the JDBC
+    bridge's launcher starts the Java runtime as a child there instead of becoming it, so the
+    job's processor time and the working sets of its processes (the others' from `tasklist`:
+    opening a process by its id has no safe call) are read; elsewhere a plugin that starts
+    another program must become it (`exec`), or only its own process is counted. The test plugin's
+    `child MIB` starts such a child. The core lists them (`plugins::running`) and Settings › Plugins' Restart is
     `plugins::stop`. `conformance.rs` is the set a plugin runs against itself in its own CI
     (ADR-042).
   `crates/spelaion-test-plugin` is a made-up engine served as a plugin, never shipped; its
