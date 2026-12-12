@@ -1,6 +1,7 @@
 use spelaion_driver_api::{Dialect, StatementSpan};
 
 use crate::scanner::{self, RegionKind, SemicolonScanner};
+use crate::white_space_before;
 
 /// DuckDB dialect. Its parser comes from PostgreSQL's, and so do the lexical rules the splitter
 /// follows: quotes, `E'…'`, nested block comments and `$tag$` bodies.
@@ -148,9 +149,13 @@ fn block_comment_end(b: &[u8], mut i: usize) -> usize {
     b.len()
 }
 
-/// Whether the `'` at `i` opens an `E'…'` string, where backslashes escape.
-fn escape_string(b: &[u8], i: usize) -> bool {
-    i > 0 && matches!(b[i - 1], b'E' | b'e') && (i < 2 || !is_ident_byte(b[i - 2]))
+/// Whether the `'` at `i` opens an `E'…'` string, where backslashes escape: the `E` starts a
+/// word, after white space outside ASCII too (SDB-515).
+fn escape_string(script: &str, i: usize) -> bool {
+    let b = script.as_bytes();
+    i > 0
+        && matches!(b[i - 1], b'E' | b'e')
+        && (i < 2 || !is_ident_byte(b[i - 2]) || white_space_before(script, i - 1))
 }
 
 /// The string, quoted name, comment or `$tag$` body that starts at byte `i`, with the byte after
@@ -161,7 +166,7 @@ fn opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
     match *b.get(i)? {
         b'\'' => Some((
             RegionKind::String,
-            skip_quoted(b, i, b'\'', escape_string(b, i)),
+            skip_quoted(b, i, b'\'', escape_string(script, i)),
         )),
         b'"' => Some((RegionKind::QuotedName, skip_quoted(b, i, b'"', false))),
         b'-' if b.get(i + 1) == Some(&b'-') => Some((
@@ -172,7 +177,7 @@ fn opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
                 .map_or(b.len(), |p| i + p + 1),
         )),
         b'/' if b.get(i + 1) == Some(&b'*') => Some((RegionKind::Comment, block_comment_end(b, i))),
-        b'$' if i == 0 || !is_ident_byte(b[i - 1]) => {
+        b'$' if i == 0 || !is_ident_byte(b[i - 1]) || white_space_before(script, i) => {
             let tag_end = dollar_tag(b, i)?;
             let tag = &script[i..=tag_end];
             Some((
@@ -297,5 +302,17 @@ mod tests {
         assert_eq!(d.quote_identifier("qualify"), "\"qualify\"");
         assert_eq!(d.quote_identifier("a\"b"), "\"a\"\"b\"");
         assert_eq!(d.quote_identifier("1x"), "\"1x\"");
+    }
+
+    #[test]
+    fn dollar_bodies_and_escape_strings_open_after_white_space_outside_ascii() {
+        // SDB-515: the byte before is white space, not part of a name, so the statement reads
+        // the same in its script as it does alone.
+        for space in ["\u{a0}", "\u{85}", "\u{3000}"] {
+            let script = format!("select{space}$$a;b$$");
+            assert_eq!(parts(&script), [script.as_str()]);
+            let script = format!("select{space}E'\\';'");
+            assert_eq!(parts(&script), [script.as_str()]);
+        }
     }
 }
