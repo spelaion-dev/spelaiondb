@@ -462,6 +462,13 @@ fn capture(
     // The program leads a process group of its own, which every process it starts joins.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    // No console window flashes up when the desktop app, which has none, runs it.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
     let deadline = Instant::now() + limit;
     let mut child = match command.spawn() {
         Ok(child) => child,
