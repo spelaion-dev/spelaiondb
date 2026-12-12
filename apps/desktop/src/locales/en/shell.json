@@ -695,6 +695,21 @@
       "disconnect": "Disconnect and discard",
       "quit": "Quit and discard",
       "folder": "Close folder and discard"
+    },
+    "titleDiagram": {
+      "close": "Close the window with a diagram that is not saved?",
+      "disconnect": "Disconnect with a diagram that is not saved?",
+      "quit": "Quit with a diagram that is not saved?",
+      "folder": "Close the folder with a diagram that is not saved?"
+    },
+    "diagram_one": "This diagram has changes that were not saved. They will be lost:",
+    "diagram_other": "These diagrams have changes that were not saved. They will be lost:",
+    "diagramHint": "To keep them, cancel and press Save in the diagram first.",
+    "proceedDiagram": {
+      "close": "Close and discard",
+      "disconnect": "Disconnect and discard",
+      "quit": "Quit and discard",
+      "folder": "Close folder and discard"
     }
   },
   "exportTable": "Export…",

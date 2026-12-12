@@ -14470,6 +14470,67 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 0);
   }
 
+  step("quitting or closing a folder with an ER diagram not saved asks first; Cancel keeps it (SDB-521)");
+  {
+    // Diagram tabs are not restored, so an arrangement not saved would be lost with the app.
+    await newQuery("Shop (SQLite)", "");
+    await page.keyboard.press("Control+Shift+P");
+    const diagramPalette = page.getByRole("dialog", { name: "Command palette" });
+    await diagramPalette.getByRole("combobox").fill("ER diagram of the current");
+    await page.keyboard.press("Enter");
+    const diagramTab = page.locator(".tabbar .tab.active", { hasText: "main · ER diagram" });
+    await diagramTab.waitFor();
+    const diagramView = page.locator(".tab-panel:not([hidden]) .er-view");
+    const firstTable = diagramView.locator(".er-canvas .er-node").first();
+    await firstTable.waitFor();
+    // A table moved by hand: the tab says the diagram has changes not saved.
+    const from = await firstTable.locator(".er-box").boundingBox();
+    await page.mouse.move(from.x + 24, from.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 24 + 80, from.y + 8 + 80, { steps: 6 });
+    await page.mouse.up();
+    await diagramView.locator(".er-status", { hasText: "Unsaved changes" }).waitFor();
+    await diagramTab.locator(".tab-unsaved").waitFor();
+    const diagramLabel = (await diagramTab.locator(".tab-label").innerText()).trim();
+    requestClose(app.pid);
+    const quitDiagram = page.getByRole("dialog", { name: "Quit with a diagram that is not saved?" });
+    await quitDiagram.waitFor();
+    await quitDiagram.getByText("This diagram has changes that were not saved. They will be lost:", { exact: true }).waitFor();
+    assert.deepEqual(await quitDiagram.locator(".unsaved-diagram-list li").allInnerTexts(), [diagramLabel]);
+    await quitDiagram.getByRole("button", { name: "Quit and discard" }).waitFor();
+    await shot("sdb-521-quit-unsaved-diagram");
+    await quitDiagram.getByRole("button", { name: "Cancel", exact: true }).click();
+    await quitDiagram.waitFor({ state: "detached" });
+    assert.equal(app.exitCode, null, "Cancel keeps the app open");
+    await diagramTab.locator(".tab-unsaved").waitFor();
+    // Closing the folder asks the same; Cancel keeps the diagram as it was.
+    await closeFolderFromMenu("demo");
+    const folderDiagram = page.getByRole("dialog", { name: "Close the folder with a diagram that is not saved?" });
+    await folderDiagram.waitFor();
+    assert.deepEqual(await folderDiagram.locator(".unsaved-diagram-list li").allInnerTexts(), [diagramLabel]);
+    await folderDiagram.getByRole("button", { name: "Close folder and discard" }).waitFor();
+    await folderDiagram.getByRole("button", { name: "Cancel", exact: true }).click();
+    await folderDiagram.waitFor({ state: "detached" });
+    await diagramTab.locator(".tab-unsaved").waitFor();
+    await diagramView.locator(".er-status", { hasText: "Unsaved changes" }).waitFor();
+    // Leave nothing behind: saved, then deleted (the tab then closes without asking, as the
+    // native question closing an unsaved diagram asks is out of the smoke's reach).
+    await diagramView.getByRole("button", { name: "Save", exact: true }).click();
+    const saveDiagram = page.getByRole("dialog", { name: "Save the diagram" });
+    await saveDiagram.getByRole("textbox").fill("Quit check diagram");
+    await saveDiagram.getByRole("button", { name: "Save", exact: true }).click();
+    await diagramView.locator(".er-status", { hasText: "Saved as Quit check diagram" }).waitFor();
+    await diagramView.getByRole("button", { name: "More diagram actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete saved diagram…" }).click();
+    const deleteDiagram = page.getByRole("dialog", { name: "Delete saved diagram?" });
+    await deleteDiagram.getByRole("button", { name: "Delete diagram" }).click();
+    await diagramView.locator(".er-status", { hasText: "Deleted the saved diagram Quit check diagram" }).waitFor();
+    await page.keyboard.press("Control+w");
+    await page.locator(".tabbar .tab", { hasText: "main · ER diagram" }).waitFor({ state: "detached" });
+    await page.keyboard.press("Control+w");
+    await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 0);
+  }
+
   step("read-only for this session refuses a write; disconnect all asks first with a transaction open (SDB-395)");
   {
     const controlPanel = await newQuery("Shop (SQLite)", "create temp table control_tx (x);");
