@@ -1,7 +1,7 @@
 use spelaion_driver_api::{Dialect, StatementSpan};
 
 use crate::scanner::{self, Region, RegionKind};
-use crate::{is_white_space_at, trimmed};
+use crate::{is_white_space_at, trimmed, white_space_before};
 
 /// Oracle's dialect, as SQL*Plus and SQL Developer read a script (ADR-059):
 ///
@@ -61,7 +61,9 @@ fn opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
         b'-' if b.get(i + 1) == Some(&b'-') => Some((RegionKind::Comment, line_end(b, i))),
         b'/' if b.get(i + 1) == Some(&b'*') => Some((RegionKind::Comment, block_comment_end(b, i))),
         // `q'…'`, `nq'…'` and `n'…'`, only where a word starts.
-        c @ (b'q' | b'Q' | b'n' | b'N') if !(i > 0 && is_ident_byte(b[i - 1])) => {
+        c @ (b'q' | b'Q' | b'n' | b'N')
+            if i == 0 || !is_ident_byte(b[i - 1]) || white_space_before(script, i) =>
+        {
             let quote = if matches!(c, b'n' | b'N') && matches!(b.get(i + 1), Some(b'q' | b'Q')) {
                 i + 2
             } else {
@@ -532,6 +534,18 @@ mod tests {
         assert!(code.contains(":a"));
         for hidden in [":b", ":d", ":e", ":f", ":g"] {
             assert!(!code.contains(hidden), "{hidden} in {code:?}");
+        }
+    }
+
+    #[test]
+    fn prefixed_strings_open_after_white_space_outside_ascii() {
+        // SDB-515: the byte before is white space, not part of a name, so the statement reads
+        // the same in its script as it does alone.
+        for space in ["\u{a0}", "\u{85}", "\u{3000}"] {
+            for literal in ["q'[it's;]'", "Nq'[it's;]'"] {
+                let script = format!("select{space}{literal} from dual");
+                assert_eq!(statements(&script), [script.as_str()]);
+            }
         }
     }
 }

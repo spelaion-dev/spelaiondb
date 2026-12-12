@@ -358,7 +358,7 @@ impl<'a> PostgresScanner<'a> {
             // E'…' supports backslash escapes.
             b'\'' => Some((
                 Opening::String,
-                skip_quoted(b, i, b'\'', escape_string(b, i)),
+                skip_quoted(b, i, b'\'', escape_string(script, i)),
             )),
             b'"' => Some((Opening::QuotedName, skip_quoted(b, i, b'"', false))),
             b'-' if b.get(i + 1) == Some(&b'-') => {
@@ -368,7 +368,7 @@ impl<'a> PostgresScanner<'a> {
                 Some((Opening::Comment, block_comment_end(b, i)))
             }
             // `$1` and a `$` that opens no tag are code.
-            b'$' if i == 0 || !is_ident_byte(b[i - 1]) => {
+            b'$' if i == 0 || !is_ident_byte(b[i - 1]) || white_space_before(script, i) => {
                 let tag_end = dollar_tag(b, i)?;
                 let tag = &script[i..=tag_end];
                 let end = script[tag_end + 1..]
@@ -634,9 +634,13 @@ fn block_comment_end(b: &[u8], mut i: usize) -> usize {
     b.len()
 }
 
-/// Whether the `'` at `i` opens an `E'…'` string, where backslashes escape.
-fn escape_string(b: &[u8], i: usize) -> bool {
-    i > 0 && matches!(b[i - 1], b'E' | b'e') && (i < 2 || !is_ident_byte(b[i - 2]))
+/// Whether the `'` at `i` opens an `E'…'` string, where backslashes escape: the `E` starts a
+/// word, after white space outside ASCII too (SDB-515).
+fn escape_string(script: &str, i: usize) -> bool {
+    let b = script.as_bytes();
+    i > 0
+        && matches!(b[i - 1], b'E' | b'e')
+        && (i < 2 || !is_ident_byte(b[i - 2]) || white_space_before(script, i - 1))
 }
 
 /// Skips a quoted string starting at `i` (the opening quote).
@@ -1033,5 +1037,17 @@ mod tests {
         let ranges = d.code_ranges(script);
         assert_eq!(ranges.len(), 1, "{ranges:?}");
         assert_eq!((ranges[0].start, ranges[0].end), (0, script.len()));
+    }
+
+    #[test]
+    fn dollar_bodies_and_escape_strings_open_after_white_space_outside_ascii() {
+        // SDB-515: the byte before is white space, not part of a name, so the statement reads
+        // the same in its script as it does alone.
+        for space in ["\u{a0}", "\u{85}", "\u{3000}"] {
+            let script = format!("select{space}$$a;b$$");
+            assert_eq!(parts(&script), [script.as_str()]);
+            let script = format!("select{space}E'\\';'");
+            assert_eq!(parts(&script), [script.as_str()]);
+        }
     }
 }

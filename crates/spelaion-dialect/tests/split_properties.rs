@@ -1145,15 +1145,6 @@ const KNOWN: &[Known] = &[
             mid_line && span.text(script).split('\n').any(command_line)
         },
     },
-    // `\u{a0}$$ … $$`: after white space outside ASCII, a `$` opens no `$tag$` body (nor an
-    // `N` or `q` one of Oracle's prefixed strings) in the script, because the byte before it
-    // counts as part of a name; the statement on its own starts with the `$`, which opens one.
-    Known {
-        labels: &["postgres", "duckdb", "clickhouse", "oracle"],
-        property: "reads_alike_alone",
-        card: "SDB-515",
-        shape: |_, script, span| unicode_space_before(script, span),
-    },
     // `select 1 -- ;`: a comment that needs white space after its opener (MySQL's `-- `,
     // ClickHouse's `# `) is a comment in the script, but the statement is trimmed of that
     // white space, and on its own its last characters are code.
@@ -1194,14 +1185,6 @@ fn postgres_word_starts(script: &str, i: usize) -> bool {
                 .chars()
                 .next_back()
                 .is_some_and(char::is_whitespace))
-}
-
-/// Whether white space outside ASCII comes just before the statement `span`.
-fn unicode_space_before(script: &str, span: &StatementSpan) -> bool {
-    script[..span.start]
-        .chars()
-        .next_back()
-        .is_some_and(|c| c.is_whitespace() && !c.is_ascii())
 }
 
 /// Whether `span` of `script` fails `property` on `label` in a way a bug card already knows.
