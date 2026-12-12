@@ -4898,10 +4898,12 @@ pub struct EditedTunnelItem {
     pub proxy_password_stored: bool,
 }
 
+/// A proxy's protocol; `socks4` (SOCKS4a for a host name) has a user id and no password.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ProxyTypeItem {
     Socks5,
+    Socks4,
     Http,
 }
 
@@ -5006,7 +5008,7 @@ pub struct TunnelPortsItem {
 pub struct NetworkProfileItem {
     pub name: String,
     pub personal: bool,
-    /// `socks5 host:port` or `http host:port`.
+    /// `socks5 host:port`, `socks4 host:port` or `http host:port`.
     pub proxy: Option<String>,
     /// `user@host:port` per hop, in order.
     pub hops: Vec<String>,
@@ -5027,6 +5029,7 @@ impl NetworkProfileItem {
             proxy: entry.file.proxy.as_ref().map(|proxy| {
                 let kind = match proxy.kind {
                     spelaion_config::ProxyType::Socks5 => "socks5",
+                    spelaion_config::ProxyType::Socks4 => "socks4",
                     spelaion_config::ProxyType::Http => "http",
                 };
                 format!("{kind} {}:{}", proxy.host, proxy.port)
@@ -5168,6 +5171,7 @@ impl From<TunnelDraftItem> for spelaion_config::TunnelDraft {
             proxy: item.proxy.map(|proxy| spelaion_config::ProxyDraft {
                 kind: match proxy.kind {
                     ProxyTypeItem::Socks5 => spelaion_config::ProxyType::Socks5,
+                    ProxyTypeItem::Socks4 => spelaion_config::ProxyType::Socks4,
                     ProxyTypeItem::Http => spelaion_config::ProxyType::Http,
                 },
                 host: proxy.host,
@@ -5232,6 +5236,7 @@ impl From<spelaion_config::TunnelDraft> for TunnelDraftItem {
                 ProxyDraftItem {
                     kind: match proxy.kind {
                         spelaion_config::ProxyType::Socks5 => ProxyTypeItem::Socks5,
+                        spelaion_config::ProxyType::Socks4 => ProxyTypeItem::Socks4,
                         spelaion_config::ProxyType::Http => ProxyTypeItem::Http,
                     },
                     host: proxy.host,

@@ -187,7 +187,7 @@
   "network": {
     "title": "Network",
     "profiles": "Network profiles",
-    "profilesIntro": "A network profile is how connections reach their databases: SSH hops, a SOCKS5 or HTTP proxy, or both. Many connections can share one; changing it changes all of them. Connections choose theirs in their SSH tab.",
+    "profilesIntro": "A network profile is how connections reach their databases: SSH hops, a SOCKS or HTTP proxy, or both. Many connections can share one; changing it changes all of them. Connections choose theirs in their SSH tab.",
     "noProfiles": "No network profiles yet.",
     "newProfile": "New network profile…",
     "edit": "Edit…",

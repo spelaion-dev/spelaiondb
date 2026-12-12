@@ -108,7 +108,7 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** The proxy section (ADR-027). Its password, if typed, travels apart from the draft. */
 interface ProxyState {
   enabled: boolean;
-  kind: "socks5" | "http";
+  kind: ProxyDraft["kind"];
   host: string;
   port: number | null;
   user: string;
@@ -143,9 +143,24 @@ function proxyFromDraft(proxy: ProxyDraft | null | undefined, stored: boolean): 
   };
 }
 
+function proxyHasPassword(kind: ProxyDraft["kind"]): boolean {
+  switch (kind) {
+    case "socks5":
+    case "http":
+      return true;
+    case "socks4":
+      return false;
+    default: {
+      const never: never = kind;
+      return never;
+    }
+  }
+}
+
 function proxyToDraft(proxy: ProxyState): ProxyDraft | null {
   if (!proxy.enabled) return null;
-  const passwordMode: PasswordMode = !proxy.user.trim() ? "none" : (proxy.fixedMode ?? (proxy.savePassword ? "keychain" : "prompt"));
+  // SOCKS4 has no password, only a user ID: the core refuses one.
+  const passwordMode: PasswordMode = !proxy.user.trim() || !proxyHasPassword(proxy.kind) ? "none" : (proxy.fixedMode ?? (proxy.savePassword ? "keychain" : "prompt"));
   return { kind: proxy.kind, host: proxy.host, port: proxy.port, user: proxy.user, passwordMode, passwordEnv: proxy.passwordEnv, passwordOther: proxy.passwordOther };
 }
 
@@ -276,7 +291,7 @@ export function TunnelEditor(props: {
         ssm: viaSsm ? ssm : null,
         kubernetes: null,
       };
-  const proxyPassword = route === "ssh" && proxy.enabled && proxy.password ? proxy.password : null;
+  const proxyPassword = route === "ssh" && proxy.enabled && proxyHasPassword(proxy.kind) && proxy.password ? proxy.password : null;
   const updateSsm = (patch: Partial<SsmDraftItem>) => {
     setSsm((current) => ({ ...current, ...patch }));
     setStatus({ kind: "idle" });
@@ -598,6 +613,7 @@ export function TunnelEditor(props: {
                       <span>{t("tunnel.proxyType")}</span>
                       <select value={proxy.kind} onChange={(e) => updateProxy({ kind: e.target.value as ProxyState["kind"] })}>
                         <option value="socks5">SOCKS5</option>
+                        <option value="socks4">SOCKS4</option>
                         <option value="http">HTTP (CONNECT)</option>
                       </select>
                     </label>
@@ -607,15 +623,15 @@ export function TunnelEditor(props: {
                     </label>
                     <label className="field port">
                       <span>{t("tunnel.proxyPort")}</span>
-                      <input type="number" min={1} max={65535} value={proxy.port ?? ""} placeholder={proxy.kind === "socks5" ? "1080" : "3128"} onChange={(e) => updateProxy({ port: e.target.value ? Number(e.target.value) : null })} />
+                      <input type="number" min={1} max={65535} value={proxy.port ?? ""} placeholder={proxy.kind === "http" ? "3128" : "1080"} onChange={(e) => updateProxy({ port: e.target.value ? Number(e.target.value) : null })} />
                     </label>
                   </div>
                   <div className="form-pair">
                     <label className="field grow">
-                      <span>{t("tunnel.proxyUser")}</span>
+                      <span>{proxyHasPassword(proxy.kind) ? t("tunnel.proxyUser") : t("tunnel.proxyUserId")}</span>
                       <input type="text" value={proxy.user} autoComplete="off" placeholder={t("tunnel.proxyUserPlaceholder")} onChange={(e) => updateProxy({ user: e.target.value })} />
                     </label>
-                    {proxy.user.trim() &&
+                    {proxy.user.trim() && proxyHasPassword(proxy.kind) &&
                       (proxy.fixedMode ? (
                         <label className="field grow">
                           <span>{t("tunnel.proxyPassword")}</span>
@@ -634,7 +650,7 @@ export function TunnelEditor(props: {
                         </label>
                       ))}
                   </div>
-                  {proxy.user.trim() && !proxy.fixedMode && (
+                  {proxy.user.trim() && proxyHasPassword(proxy.kind) && !proxy.fixedMode && (
                     <label className="check">
                       <input
                         type="checkbox"
@@ -646,7 +662,8 @@ export function TunnelEditor(props: {
                       {t("tunnel.proxySavePassword")}
                     </label>
                   )}
-                  {proxy.user.trim() && !proxy.fixedMode && keychain === false && <p className="muted small">{t("auth.noKeychainHint")}</p>}
+                  {proxy.user.trim() && proxyHasPassword(proxy.kind) && !proxy.fixedMode && keychain === false && <p className="muted small">{t("auth.noKeychainHint")}</p>}
+                  {!proxyHasPassword(proxy.kind) && <p className="muted small">{t("tunnel.socks4Hint")}</p>}
                   <p className="muted small">{hops.length === 0 ? t("tunnel.proxyAloneHint") : t("tunnel.proxyHint")}</p>
                 </>
               )}

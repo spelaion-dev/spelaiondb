@@ -1,10 +1,13 @@
-//! SOCKS5 and HTTP CONNECT clients (ADR-027): a TCP connection to the proxy, then a tunnel
-//! through it to `host:port`. The target name is sent as a name, so the proxy resolves it
-//! (like `socks5h`): internal names only the proxy knows work.
+//! SOCKS5, SOCKS4 and HTTP CONNECT clients (ADR-027): a TCP connection to the proxy, then a
+//! tunnel through it to `host:port`. The target name is sent as a name, so the proxy resolves
+//! it (like `socks5h`, or SOCKS4a): internal names only the proxy knows work.
 //!
 //! Small enough to keep here instead of a dependency: RFC 1928 (SOCKS5) with RFC 1929
-//! (username and password), and `CONNECT` with `Proxy-Authorization: Basic`.
+//! (username and password), SOCKS4 with the SOCKS4a extension (an IPv4 target goes as an
+//! address, a name as a name; the user is the user id, there is no password), and `CONNECT`
+//! with `Proxy-Authorization: Basic`.
 
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,8 +29,10 @@ pub(crate) async fn connect(
     timeout: Duration,
     ui: &Arc<dyn Interaction>,
 ) -> Result<TcpStream, SshError> {
+    refuse_socks4_password(proxy)?;
     let password = match (&proxy.user, &proxy.password) {
         (Some(_), Some(password)) => Some(Secret::new(password.expose())),
+        (Some(_), None) if !proxy.kind.has_password() => None,
         (Some(user), None) => Some(
             ui.ask_secret(&SecretRequest::ProxyPassword {
                 user: user.clone(),
@@ -56,6 +61,7 @@ pub(crate) async fn connect(
         let user = proxy.user.as_deref();
         match proxy.kind {
             ProxyKind::Socks5 => socks5(&mut stream, host, port, user, password.as_ref()).await,
+            ProxyKind::Socks4 => socks4(&mut stream, host, port, user).await,
             ProxyKind::Http => http_connect(&mut stream, host, port, user, password.as_ref()).await,
         }
         .map_err(fail)?;
@@ -69,10 +75,26 @@ pub(crate) async fn connect(
     })?
 }
 
+/// SOCKS4 has no password, only a user id: a password given for such a proxy is refused
+/// rather than silently not sent.
+pub(crate) fn refuse_socks4_password(proxy: &ProxySpec) -> Result<(), SshError> {
+    if proxy.kind == ProxyKind::Socks4 && proxy.password.is_some() {
+        return Err(SshError::Proxy {
+            proxy: format!("{}:{}", proxy.host, proxy.port),
+            message: "SOCKS4 has no password, only a user id: remove the proxy's password or use \
+                      SOCKS5"
+                .into(),
+            failure: ProxyFailure::Protocol,
+        });
+    }
+    Ok(())
+}
+
 /// Checks a proxy before any target is known: it answers, and a SOCKS5 proxy accepts the
-/// username and password. An HTTP proxy only checks them on a `CONNECT`, so for it this only
-/// checks that it answers.
+/// username and password. An HTTP proxy only checks them on a `CONNECT`, and a SOCKS4 proxy
+/// only checks its user id with a target, so for them this only checks that it answers.
 pub(crate) async fn check(proxy: &ProxySpec, timeout: Duration) -> Result<(), SshError> {
+    refuse_socks4_password(proxy)?;
     let fail = |(failure, message): Failure| SshError::Proxy {
         proxy: format!("{}:{}", proxy.host, proxy.port),
         message,
@@ -221,6 +243,95 @@ async fn socks5_greeting(
     Ok(())
 }
 
+/// SOCKS4 `CONNECT`: the target as an IPv4 address, or as a name the proxy resolves
+/// (SOCKS4a: the address `0.0.0.1` and the name after the user id). The user is the user id.
+async fn socks4(
+    stream: &mut TcpStream,
+    host: &str,
+    port: u16,
+    user: Option<&str>,
+) -> Result<(), Failure> {
+    let io = |e: std::io::Error| (ProxyFailure::Protocol, format!("the connection broke: {e}"));
+    let request = socks4_request(host, port, user)?;
+    stream.write_all(&request).await.map_err(io)?;
+    let mut reply = [0u8; 8];
+    stream.read_exact(&mut reply).await.map_err(io)?;
+    if reply[0] != 0x00 {
+        return Err((ProxyFailure::Protocol, "it is not a SOCKS4 proxy".into()));
+    }
+    match reply[1] {
+        0x5a => Ok(()),
+        0x5c | 0x5d => Err((
+            ProxyFailure::Rejected,
+            format!(
+                "the proxy rejected the user id: {}",
+                if reply[1] == 0x5c {
+                    "it could not check it with identd"
+                } else {
+                    "identd reports a different user"
+                }
+            ),
+        )),
+        code => Err((
+            ProxyFailure::Target,
+            format!("it could not reach {host}:{port}: request rejected or failed ({code})"),
+        )),
+    }
+}
+
+/// The SOCKS4 or SOCKS4a `CONNECT` request for `host:port`.
+fn socks4_request(host: &str, port: u16, user: Option<&str>) -> Result<Vec<u8>, Failure> {
+    let user = user.unwrap_or_default();
+    if user.contains('\0') || host.contains('\0') {
+        return Err((
+            ProxyFailure::Protocol,
+            "SOCKS4 user ids and host names cannot contain a NUL character".into(),
+        ));
+    }
+    if user.len() > 255 {
+        return Err((
+            ProxyFailure::Protocol,
+            "the user id is too long for SOCKS4 (at most 255 bytes)".into(),
+        ));
+    }
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    if bare.parse::<Ipv6Addr>().is_ok() {
+        return Err((
+            ProxyFailure::Protocol,
+            format!(
+                "SOCKS4 cannot reach the IPv6 address {bare}: use a host name, an IPv4 address \
+                 or a SOCKS5 proxy"
+            ),
+        ));
+    }
+    let mut request = vec![0x04, 0x01];
+    request.extend_from_slice(&port.to_be_bytes());
+    match host.parse::<Ipv4Addr>() {
+        Ok(address) => {
+            request.extend_from_slice(&address.octets());
+            request.extend_from_slice(user.as_bytes());
+            request.push(0x00);
+        }
+        Err(_) => {
+            if host.is_empty() || host.len() > 255 {
+                return Err((
+                    ProxyFailure::Protocol,
+                    "the host name is empty or too long for SOCKS4a".into(),
+                ));
+            }
+            request.extend_from_slice(&[0, 0, 0, 1]);
+            request.extend_from_slice(user.as_bytes());
+            request.push(0x00);
+            request.extend_from_slice(host.as_bytes());
+            request.push(0x00);
+        }
+    }
+    Ok(request)
+}
+
 fn socks_reply(code: u8) -> &'static str {
     match code {
         0x01 => "general failure",
@@ -332,6 +443,32 @@ fn base64(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn socks4_sends_an_ipv4_target_as_an_address() {
+        let request = super::socks4_request("10.1.2.3", 5432, Some("ops")).unwrap();
+        assert_eq!(
+            request,
+            [4, 1, 0x15, 0x38, 10, 1, 2, 3, b'o', b'p', b's', 0].to_vec()
+        );
+    }
+
+    #[test]
+    fn socks4a_sends_a_name_for_the_proxy_to_resolve() {
+        let request = super::socks4_request("db.internal", 5432, None).unwrap();
+        let mut expected = vec![4, 1, 0x15, 0x38, 0, 0, 0, 1, 0];
+        expected.extend_from_slice(b"db.internal\0");
+        assert_eq!(request, expected);
+    }
+
+    #[test]
+    fn socks4_refuses_ipv6_targets_and_nul_characters() {
+        for host in ["::1", "[2001:db8::1]"] {
+            let (_, message) = super::socks4_request(host, 5432, None).unwrap_err();
+            assert!(message.contains("IPv6"), "{message}");
+        }
+        assert!(super::socks4_request("db", 1, Some("a\0b")).is_err());
+    }
+
     #[test]
     fn base64_matches_the_standard() {
         assert_eq!(super::base64(b""), "");

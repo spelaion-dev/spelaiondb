@@ -487,6 +487,9 @@ impl Tunnel {
                     .into(),
             ));
         }
+        if let Some(proxy) = &spec.proxy {
+            crate::proxy::refuse_socks4_password(proxy)?;
+        }
         if spec.hops.is_empty() && spec.ssm.is_some() {
             observe(TunnelStage::Ssm);
             return Self::ssm_only(spec);
@@ -512,7 +515,8 @@ impl Tunnel {
         // Human interaction is not part of the network handshake timeout.
         let mut proxy = spec.proxy.clone();
         if let Some(proxy) = &mut proxy
-            && let (Some(user), None) = (&proxy.user, &proxy.password)
+            && proxy.needs_password()
+            && let Some(user) = &proxy.user
         {
             proxy.password = Some(
                 ui.ask_secret(&SecretRequest::ProxyPassword {
@@ -800,7 +804,9 @@ impl Tunnel {
     async fn proxy_only(spec: &TunnelSpec, ui: &Arc<dyn Interaction>) -> Result<Tunnel, SshError> {
         let mut proxy = spec.proxy.clone().expect("a proxy-only tunnel has a proxy");
         let timeout = spec.options.connect_timeout;
-        if let (Some(user), None) = (&proxy.user, &proxy.password) {
+        if proxy.needs_password()
+            && let Some(user) = &proxy.user
+        {
             proxy.password = Some(
                 ui.ask_secret(&SecretRequest::ProxyPassword {
                     user: user.clone(),
