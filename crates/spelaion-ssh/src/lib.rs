@@ -71,23 +71,45 @@ pub enum SsmFailure {
     Timeout,
 }
 
-/// A SOCKS5 or HTTP proxy (ADR-027).
+/// A SOCKS5, SOCKS4 or HTTP proxy (ADR-027).
 #[derive(Debug, Clone)]
 pub struct ProxySpec {
     pub kind: ProxyKind,
     pub host: String,
     pub port: u16,
     pub user: Option<String>,
-    /// Asked through [`Interaction`] when there is a user and no password.
+    /// Asked through [`Interaction`] when there is a user and no password, except for SOCKS4,
+    /// which has none: a SOCKS4 proxy with a password is refused.
     pub password: Option<Secret>,
+}
+
+impl ProxySpec {
+    /// Whether the proxy's password must be asked before connecting: it has a user, no
+    /// password, and its protocol has one (SOCKS4 sends only a user id).
+    pub fn needs_password(&self) -> bool {
+        self.user.is_some() && self.password.is_none() && self.kind.has_password()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProxyKind {
     /// SOCKS5; the proxy resolves the target's name.
     Socks5,
+    /// SOCKS4 for an IPv4 target, SOCKS4a (the proxy resolves the name) for a host name. The
+    /// user is sent as the user id; there is no password, and no IPv6 target.
+    Socks4,
     /// HTTP `CONNECT`.
     Http,
+}
+
+impl ProxyKind {
+    /// Whether the protocol carries a password with the user.
+    pub fn has_password(self) -> bool {
+        match self {
+            Self::Socks5 | Self::Http => true,
+            Self::Socks4 => false,
+        }
+    }
 }
 
 /// How every session of a tunnel behaves on the network.

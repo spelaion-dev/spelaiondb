@@ -2628,6 +2628,75 @@ fn proxies_are_written_without_their_password_and_resolved() {
     assert!(!backend.keychain.lock().unwrap().contains_key(&account));
 }
 
+/// SOCKS4 (shared with SpelaionSSH's profiles): the user is its user id and there is no
+/// password, so one given for it is refused, in a file and in the form.
+#[test]
+fn socks4_proxies_load_without_a_password_and_refuse_one() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("tunnel-socks4");
+    fx.write(
+        "user/tunnels/socks4.toml",
+        "schema_version = 1\n[proxy]\ntype = \"socks4\"\nhost = \"proxy.corp\"\nport = 1080\nuser = \"ops\"\n",
+    );
+    let config = load(Some(&fx.repo()), &fx.user());
+    assert!(config.problems.is_empty(), "{:?}", config.problems);
+    let backend = FakeBackend::default();
+    let entry = config.tunnel_for(Source::User, "socks4").unwrap();
+    let draft = TunnelDraft::from_entry(entry);
+    assert_eq!(draft.proxy.as_ref().unwrap().kind, ProxyType::Socks4);
+    let resolved = Resolver::new(&config, &fx.trusted(), &backend)
+        .resolve_tunnel_draft(&draft)
+        .unwrap();
+    let proxy = resolved.proxy.expect("a proxy");
+    assert_eq!(proxy.kind, ProxyType::Socks4);
+    assert_eq!(proxy.user.as_deref(), Some("ops"));
+    assert!(matches!(proxy.password, Password::None), "nothing to ask");
+
+    // A password in the file: the file does not load, and says why.
+    fx.write(
+        "user/tunnels/socks4.toml",
+        "schema_version = 1\n[proxy]\ntype = \"socks4\"\nhost = \"proxy.corp\"\nport = 1080\nuser = \"ops\"\npassword = { secret = \"keychain\" }\n",
+    );
+    let problems = load(Some(&fx.repo()), &fx.user()).problems;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        format!("{problems:?}").contains("SOCKS4 proxy has no password"),
+        "{problems:?}"
+    );
+    std::fs::remove_file(fx.user().join("tunnels/socks4.toml")).unwrap();
+
+    // From the form: written as `socks4` without a password, and refused with one, before
+    // anything is stored.
+    let config = load(Some(&fx.repo()), &fx.user());
+    let mut proxy = proxy_draft("proxy.corp");
+    proxy.kind = ProxyType::Socks4;
+    proxy.password = PasswordChoice::None;
+    let mut draft = TunnelDraft {
+        source: Source::User,
+        name: "Socks four".into(),
+        hops: Vec::new(),
+        options: TunnelDraftOptions::default(),
+        proxy: Some(proxy),
+        kubernetes: None,
+        ssm: None,
+    };
+    let name = add_tunnel(&config, &draft, &TunnelPasswords::default(), &backend).unwrap();
+    let content =
+        std::fs::read_to_string(fx.user().join("tunnels").join(format!("{name}.toml"))).unwrap();
+    assert!(content.contains("type = \"socks4\""), "{content}");
+    assert!(!content.contains("password"), "{content}");
+
+    draft.name = "Socks four with password".into();
+    draft.proxy.as_mut().unwrap().password = PasswordChoice::Keychain;
+    let passwords = TunnelPasswords {
+        hops: Vec::new(),
+        proxy: Some(Secret::new("never-stored")),
+    };
+    let error = add_tunnel(&config, &draft, &passwords, &backend).unwrap_err();
+    assert!(error.to_string().contains("SOCKS4"), "{error}");
+    assert!(backend.keychain.lock().unwrap().is_empty());
+}
+
 #[test]
 fn invalid_proxies_explain_what_is_wrong() {
     let _turn = crate::serial::file_turn(module_path!());
@@ -2661,8 +2730,13 @@ fn invalid_proxies_explain_what_is_wrong() {
         ),
         (
             "kind.toml",
-            "schema_version = 1\n\n[proxy]\ntype = \"socks4\"\nhost = \"p\"\nport = 1080\n",
-            "socks4",
+            "schema_version = 1\n\n[proxy]\ntype = \"https\"\nhost = \"p\"\nport = 1080\n",
+            "https",
+        ),
+        (
+            "socks4.toml",
+            "schema_version = 1\n\n[proxy]\ntype = \"socks4\"\nhost = \"p\"\nport = 1080\nuser = \"u\"\npassword = { secret = \"prompt\" }\n",
+            "SOCKS4 proxy has no password",
         ),
     ] {
         fx.write(&format!("user/tunnels/{file}"), content);

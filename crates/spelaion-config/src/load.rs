@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use crate::error::ConfigError;
 use crate::model::{
     ConnectionFile, ConnectionTypeConfig, ConnectionTypesFile, Engine, KubernetesProfileConfig,
-    SCHEMA_VERSION, SessionConfig, SsmConfig, TunnelFile, UserFile,
+    ProxyType, SCHEMA_VERSION, SessionConfig, SsmConfig, TunnelFile, UserFile,
 };
 
 /// Configuration directory inside a repository.
@@ -1196,6 +1196,13 @@ pub(crate) fn validate_tunnel(path: &Path, file: TunnelFile) -> Result<TunnelFil
             return Err(ConfigError::new(
                 path,
                 "the proxy's password goes with a user: add `user` or remove `password`",
+            ));
+        }
+        if proxy.kind == ProxyType::Socks4 && proxy.password.is_some() {
+            return Err(ConfigError::new(
+                path,
+                "a SOCKS4 proxy has no password, only a user id: remove the proxy's `password` \
+                 or use `type = \"socks5\"`",
             ));
         }
         if file.hops.first().is_some_and(|hop| hop.command.is_some()) {

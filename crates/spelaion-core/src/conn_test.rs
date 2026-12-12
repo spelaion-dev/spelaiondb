@@ -46,7 +46,7 @@ pub enum StepKind {
     Resolve,
     /// The network profile's proxy (ADR-027).
     Proxy {
-        /// `socks5` or `http`.
+        /// `socks5`, `socks4` or `http`.
         proxy_type: String,
         host: String,
         port: u16,
@@ -574,6 +574,7 @@ impl TunnelLayout {
             steps.push(StepKind::Proxy {
                 proxy_type: match proxy.kind {
                     ProxyType::Socks5 => "socks5".into(),
+                    ProxyType::Socks4 => "socks4".into(),
                     ProxyType::Http => "http".into(),
                 },
                 host: proxy.host.clone(),

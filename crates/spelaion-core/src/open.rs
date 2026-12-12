@@ -1266,6 +1266,7 @@ fn proxy_spec(proxy: &ResolvedProxy) -> ProxySpec {
     ProxySpec {
         kind: match proxy.kind {
             ProxyType::Socks5 => ProxyKind::Socks5,
+            ProxyType::Socks4 => ProxyKind::Socks4,
             ProxyType::Http => ProxyKind::Http,
         },
         host: proxy.host.clone(),

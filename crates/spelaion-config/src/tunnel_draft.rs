@@ -46,7 +46,7 @@ pub struct TunnelDraft {
     /// In order; the last one reaches the database.
     pub hops: Vec<HopDraft>,
     pub options: TunnelDraftOptions,
-    /// A SOCKS5 or HTTP proxy in front of the first hop, or instead of hops (ADR-027).
+    /// A SOCKS5, SOCKS4 or HTTP proxy in front of the first hop, or instead of hops (ADR-027).
     pub proxy: Option<ProxyDraft>,
     /// AWS SSM in front of the first hop, or instead of hops (ADR-050).
     pub ssm: Option<SsmDraft>,
@@ -626,6 +626,7 @@ fn write_options(table: &mut Table, old: &TunnelFile, new: &TunnelFile) {
                     let text = |v: &Option<String>| v.clone().map(Value::from);
                     let kind = match proxy.kind {
                         ProxyType::Socks5 => "socks5",
+                        ProxyType::Socks4 => "socks4",
                         ProxyType::Http => "http",
                     };
                     put(section, "type", Some(Value::from(kind)));

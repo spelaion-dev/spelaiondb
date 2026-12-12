@@ -5769,7 +5769,7 @@ export type NetworkProfileItem = NetworkProfileItem_Serialize | NetworkProfileIt
 export type NetworkProfileItem_Deserialize = {
 	name: string,
 	personal: boolean,
-	/**  `socks5 host:port` or `http host:port`. */
+	/**  `socks5 host:port`, `socks4 host:port` or `http host:port`. */
 	proxy?: string | null,
 	/**  `user@host:port` per hop, in order. */
 	hops: string[],
@@ -5791,7 +5791,7 @@ export type NetworkProfileItem_Deserialize = {
 export type NetworkProfileItem_Serialize = {
 	name: string,
 	personal: boolean,
-	/**  `socks5 host:port` or `http host:port`. */
+	/**  `socks5 host:port`, `socks4 host:port` or `http host:port`. */
 	proxy: string | null,
 	/**  `user@host:port` per hop, in order. */
 	hops: string[],
@@ -7297,7 +7297,8 @@ export type ProxyDraftItem_Serialize = {
 	passwordOther: string,
 };
 
-export type ProxyTypeItem = "socks5" | "http";
+/**  A proxy's protocol; `socks4` (SOCKS4a for a host name) has a user id and no password. */
+export type ProxyTypeItem = "socks5" | "socks4" | "http";
 
 /**
  *  A query result's table, if its rows are matched to one, and whether they can be edited

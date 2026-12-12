@@ -12566,7 +12566,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   const proxyEditor = page.getByRole("dialog", { name: "New network profile" });
   await proxyEditor.getByLabel("Profile name").fill("Corp proxy");
   await proxyEditor.getByRole("radio", { name: "Personal", exact: true }).check();
-  await proxyEditor.getByRole("checkbox", { name: "Go through a SOCKS5 or HTTP proxy" }).check();
+  await proxyEditor.getByRole("checkbox", { name: "Go through a SOCKS or HTTP proxy" }).check();
   await proxyEditor.getByLabel("Proxy host").fill("127.0.0.1");
   await proxyEditor.getByLabel("Port", { exact: true }).last().fill("11080");
   await proxyEditor.getByLabel("User", { exact: true }).last().fill("proxyuser");
