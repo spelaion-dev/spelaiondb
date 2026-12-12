@@ -10436,6 +10436,10 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     const columns = copyDialog.getByRole("region", { name: "Columns" });
     await columns.getByRole("checkbox", { name: "Copy id", exact: true }).waitFor();
     await copyDialog.locator("pre.import-sql", { hasText: "CREATE TABLE" }).waitFor();
+    // DuckDB commits in batches: the plan asks how many rows each holds (ClickHouse's would say
+    // the rows are kept whole instead, SDB-512).
+    await copyDialog.getByRole("textbox", { name: "Commit every (rows)", exact: true }).waitFor();
+    assert.equal(await copyDialog.getByText(/^The rows load into a table of their own/).count(), 0);
     await shot("sdb-35-copy-review");
     await copyDialog.getByRole("button", { name: "Copy", exact: true }).click();
     await copyDialog.getByRole("status").filter({ hasText: /rows? copied to orders_copy_smoke/ }).waitFor({ timeout: 30_000 });

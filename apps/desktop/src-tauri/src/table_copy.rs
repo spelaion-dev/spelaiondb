@@ -178,6 +178,9 @@ pub struct CopyPlanItem {
     pub not_copied: NotCopiedItem,
     /// What runs on the target, as an import shows it.
     pub target: ImportPlanItem,
+    /// The target keeps the rows whole or not at all (ClickHouse, ADR-066): no batches to
+    /// commit, so the dialog asks for none.
+    pub kept_whole: bool,
 }
 
 /// A new session from an open one (the explorer's): the same resolved connection, tunnel and
@@ -289,6 +292,7 @@ pub async fn copy_plan(
         primary_key: plan.primary_key,
         not_copied: (&plan.not_copied).into(),
         target: plan_item(plan.target),
+        kept_whole: plan.kept_whole,
     })
 }
 
