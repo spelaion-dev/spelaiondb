@@ -55,6 +55,11 @@
   nothing is built twice: `npx tauri build --no-bundle -- -p spelaion-desktop -p
   spelaion-cli -p spelaion-plugin-fetch --features spelaion-desktop/e2e`; a release build on
   16 GB needs `CARGO_BUILD_JOBS=3`, see `CONTRIBUTING.md`).
+  Its steps wait on what the app shows (an element or attribute, the grid's announcement of
+  the selected cell as `firstCellShows` reads it, `settledBox` for a place to click,
+  `twoFrames` before checking that something did not happen), not on a fixed
+  `waitForTimeout`, which stays only where nothing observable says the moment has come
+  (SDB-654).
   It drives WebView2 over CDP, so the whole test runs on **Windows** only. The app opens the
   debugging port itself, but only in a build with the `e2e` feature, which only the smoke's
   builds turn on and never a release. `open_main_window` passes WebView2 the switches named in
