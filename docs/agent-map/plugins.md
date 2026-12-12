@@ -28,7 +28,11 @@
     and its connection are the `Driver` and `Connection` the core already uses. Its process has
     one state, `Plugin::state()` (`ProcessState`: not started, starting, running, stopping, dead
     with why), changed only by `Plugin::process` and `Plugin::stop`; a process that dies on its
-    own reads as dead at once (`tests/process_state.rs`). A plugin that
+    own reads as dead at once (`tests/process_state.rs`). Inside, the process's own `Life`
+    (starting, alive, stopped, died) changes only in `Shared::started`, `stop` and `die`: a
+    start that fails and a death while alive are told to `Plugin::with_events`
+    (`PluginEvent::StartFailed`, `Died`; a stop asked for is neither), which the core writes to
+    the app log by the program's name (`plugins::log_plugin_events`, SDB-537). A plugin that
     stops loses its sessions (`is_closed`, ADR-028) and nothing is re-run. Stopping one
     (`Plugin::stop`, or the last of it dropped) closes its input and kills it only if it has
     not ended after `STOP_GRACE` (5 s): a plugin killed at once could leave a file half written. The password goes

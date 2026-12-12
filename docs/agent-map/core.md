@@ -650,7 +650,13 @@
   `password=`, `pwd:`, `token=`…), so a password an error message carried never reaches the file,
   the viewer or an export. Callers still never pass SQL, data or secrets: the scrub is a second
   line. The desktop writes the start (version and system), and each connection that opens, has
-  its login refused or fails, by id.
+  its login refused or fails, by id; and (SDB-537) a session lost (warning; "the tunnel of …
+  went down" when its tunnel did) or closed as idle (info), from `watch_session`, the one place
+  the app sees a session's health change; a reconnection of a lost tab (info, "through a new
+  tunnel" when its tunnel had gone down), from `connect`; an update check that fails
+  (warning, from `update.rs`'s `update_check`); and a
+  plugin that fails to start or dies while running (error, by its program's name:
+  `plugins::log_plugin_events`, installed by the app and `spelaiondb mcp`).
   `save_name.rs` keeps a save dialog's file name in step with the chosen file type (Linux's
   GTK dialogs, `apps/desktop/src-tauri/src/file_dialog.rs`).
   `sql_file.rs` reads and writes the editor's `.sql` files (ADR-036: UTF-8 with or without a
