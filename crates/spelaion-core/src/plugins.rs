@@ -12,7 +12,8 @@
 //!
 //! What a plugin writes to its standard error goes to this program's, a line at a time, with
 //! the secrets it was given already taken out (`spelaiondb mcp` keeps standard output for its
-//! own protocol).
+//! own protocol). A plugin that fails to start or dies while it runs is written to the app log
+//! once one is given ([`log_plugin_events`], SDB-537), by its program's name.
 
 pub mod catalogue;
 pub mod choice;
@@ -26,12 +27,36 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-pub use spelaion_plugin_host::{Plugin, PluginDriver};
+pub use spelaion_plugin_host::{Plugin, PluginDriver, PluginEvent};
+
+use crate::{AppLog, LogLevel};
 
 /// The plugins of this program, by the file they are and the hash that file must have (none
 /// for a development build's own plugin).
 type Registry = HashMap<(PathBuf, Option<String>), Plugin>;
 static PLUGINS: OnceLock<Mutex<Registry>> = OnceLock::new();
+
+/// The app log the plugins' events go to, once the program has one.
+static EVENTS_LOG: OnceLock<AppLog> = OnceLock::new();
+
+/// Writes to `log`, from now on, each plugin of this program that fails to start or dies while
+/// it runs (SDB-537). Called once at the start of the app and of `spelaiondb mcp`; a later call
+/// changes nothing.
+pub fn log_plugin_events(log: AppLog) {
+    let _ = EVENTS_LOG.set(log);
+}
+
+/// Writes `event` of the plugin `name` to `log`: an error, by the plugin's name and why, never
+/// what ran on it. A log that cannot be written goes to standard error.
+fn write_plugin_event(log: &AppLog, name: &str, event: &PluginEvent) {
+    let message = match event {
+        PluginEvent::StartFailed { why } => format!("the plugin {name} could not start: {why}"),
+        PluginEvent::Died { why } => format!("the plugin {name} stopped on its own: {why}"),
+    };
+    if let Err(e) = log.append(LogLevel::Error, &message) {
+        eprintln!("could not write the log {}: {e}", log.path().display());
+    }
+}
 
 /// The same file under two spellings is still one plugin.
 fn file_of(program: &Path) -> PathBuf {
@@ -56,6 +81,14 @@ fn registered_as(program: &Path, sha256: Option<&str>, attribution: Option<&str>
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "plugin".into());
             let plugin = Plugin::new(program)
+                .with_events({
+                    let name = name.clone();
+                    Arc::new(move |event: PluginEvent| {
+                        if let Some(log) = EVENTS_LOG.get() {
+                            write_plugin_event(log, &name, &event);
+                        }
+                    })
+                })
                 .with_log(Arc::new(move |line: &str| eprintln!("[{name}] {line}")));
             let plugin = match attribution {
                 Some(attribution) => plugin.with_attribution(attribution),
@@ -257,6 +290,41 @@ pub(crate) const RELEASE_BUILD: bool = !cfg!(debug_assertions);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plugin_that_fails_or_dies_is_an_error_in_the_log_with_its_secrets_scrubbed() {
+        let dir =
+            std::env::temp_dir().join(format!("spelaion-plugin-events-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let log = AppLog::in_user_dir(&dir);
+        write_plugin_event(
+            &log,
+            "spelaion-plugin-test",
+            &PluginEvent::StartFailed {
+                why: "it refused to start: connect to db password=hunter2 failed".into(),
+            },
+        );
+        write_plugin_event(
+            &log,
+            "spelaion-plugin-test",
+            &PluginEvent::Died {
+                why: "it exited".into(),
+            },
+        );
+        let text = std::fs::read_to_string(log.path()).unwrap();
+        assert!(!text.contains("hunter2"), "{text}");
+        let page = log.read(LogLevel::Error).unwrap();
+        let messages: Vec<&str> = page.entries.iter().map(|e| e.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            [
+                "the plugin spelaion-plugin-test stopped on its own: it exited",
+                "the plugin spelaion-plugin-test could not start: it refused to start: connect \
+                 to db password=*** failed",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_development_build_follows_the_variable() {

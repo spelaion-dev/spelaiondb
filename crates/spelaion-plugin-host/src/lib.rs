@@ -41,6 +41,20 @@ const STOPPED: &str = "the plugin was stopped";
 /// Where the lines a plugin writes to its standard error go, secrets already taken out.
 pub type LogSink = Arc<dyn Fn(&str) + Send + Sync>;
 
+/// What happened to a plugin's process that the person may want to know later (the app log,
+/// SDB-537). A stop asked for is none of these.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginEvent {
+    /// Its process could not be started, was refused by its check, or did not answer as a
+    /// plugin should: why, with the secrets it was given taken out.
+    StartFailed { why: String },
+    /// Its process ended on its own while it was running: why.
+    Died { why: String },
+}
+
+/// Where a plugin's [`PluginEvent`]s go, as they happen.
+pub type EventSink = Arc<dyn Fn(PluginEvent) + Send + Sync>;
+
 /// What decides, each time a plugin's process is about to start, whether its file may be
 /// started (the core's pins, ADR-042). An error is why not: nothing is started then.
 pub type StartCheck = Arc<dyn Fn(&Path) -> std::result::Result<(), String> + Send + Sync>;
@@ -165,6 +179,7 @@ pub struct Plugin {
 struct Inner {
     program: PathBuf,
     log: Option<LogSink>,
+    events: Option<EventSink>,
     check: Option<StartCheck>,
     /// Whose plugin it is, when it is not part of SpelaionDB: put before each of its errors
     /// ([`attribute`]).
@@ -184,6 +199,7 @@ impl Plugin {
             inner: Arc::new(Inner {
                 program: program.into(),
                 log: None,
+                events: None,
                 check: None,
                 attribution: None,
                 slot: std::sync::Mutex::new(Slot::NotStarted),
@@ -200,6 +216,22 @@ impl Plugin {
             Ok(inner) => Self {
                 inner: Arc::new(Inner {
                     log: Some(log),
+                    ..inner
+                }),
+            },
+            Err(inner) => Self { inner },
+        }
+    }
+
+    /// The same plugin, with what happens to its process ([`PluginEvent`]) told to `events`.
+    /// Only before it is shared, as [`with_log`].
+    ///
+    /// [`with_log`]: Plugin::with_log
+    pub fn with_events(self, events: EventSink) -> Self {
+        match Arc::try_unwrap(self.inner) {
+            Ok(inner) => Self {
+                inner: Arc::new(Inner {
+                    events: Some(events),
                     ..inner
                 }),
             },
@@ -335,12 +367,15 @@ impl Plugin {
             if let Err(why) = checked {
                 let why = format!("the plugin {} was not started: {why}", self.name());
                 starting.end(Slot::Dead { why: why.clone() });
-                return Err(attribute(self.attribution(), DriverError::Connection(why)));
+                let error = attribute(self.attribution(), DriverError::Connection(why));
+                self.start_failed(&error);
+                return Err(error);
             }
         }
         match Process::start(
             &self.inner.program,
             self.inner.log.clone(),
+            self.inner.events.clone(),
             self.inner.attribution.clone(),
         )
         .await
@@ -354,8 +389,18 @@ impl Plugin {
                 starting.end(Slot::Dead {
                     why: error.to_string(),
                 });
+                self.start_failed(&error);
                 Err(error)
             }
+        }
+    }
+
+    /// Tells the plugin's events that its process did not start, for `error`.
+    fn start_failed(&self, error: &DriverError) {
+        if let Some(events) = &self.inner.events {
+            events(PluginEvent::StartFailed {
+                why: error.to_string(),
+            });
         }
     }
 

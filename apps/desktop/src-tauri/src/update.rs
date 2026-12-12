@@ -123,6 +123,7 @@ fn this_install(app: &AppHandle) -> UpdateMethod {
 pub async fn update_check(
     app: AppHandle,
     pending: State<'_, PendingUpdate>,
+    state: State<'_, crate::AppState>,
 ) -> CmdResult<UpdateStatus> {
     if std::env::var_os(SWITCH_OFF).is_some() {
         return Ok(pending.switched_off());
@@ -134,16 +135,25 @@ pub async fn update_check(
     // The plugin catalogue is read with the app's updates (ADR-055, point 7), under the core's
     // rule (`fetch::updates_allowed`), without holding this check up.
     crate::plugins::refresh_in_background(app.clone());
-    let endpoint = ENDPOINT.parse().map_err(|e| format!("{ENDPOINT}: {e}"))?;
-    let update = app
-        .updater_builder()
-        .endpoints(vec![endpoint])
-        .map_err(|e| e.to_string())?
-        .build()
-        .map_err(|e| e.to_string())?
-        .check()
-        .await
-        .map_err(|e| e.to_string())?;
+    let checked = async {
+        let endpoint = ENDPOINT.parse().map_err(|e| format!("{ENDPOINT}: {e}"))?;
+        app.updater_builder()
+            .endpoints(vec![endpoint])
+            .map_err(|e| e.to_string())?
+            .build()
+            .map_err(|e| e.to_string())?
+            .check()
+            .await
+            .map_err(|e| e.to_string())
+    }
+    .await;
+    // A check that fails goes to the app log too (SDB-537); the page is told as before.
+    let update = checked.inspect_err(|e| {
+        state.log(
+            spelaion_core::LogLevel::Warning,
+            &format!("could not check for updates: {e}"),
+        );
+    })?;
     // Only an update this copy can install is kept for `update_install` (`UpdateState`).
     let found = update.map(|update| {
         let found = Found {

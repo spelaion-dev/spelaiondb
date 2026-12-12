@@ -2735,6 +2735,21 @@ async fn connect(
         },
     );
     drop(sessions);
+    // A tab whose session was lost connects again here (nothing reconnects on its own,
+    // ADR-007): the log says so, and whether its tunnel was the one that went down (SDB-537).
+    let lost_tunnel = old.as_ref().map(|old| {
+        old.open
+            .tunnel_state()
+            .is_some_and(|state| match &*state.borrow() {
+                spelaion_ssh::TunnelState::Down { .. } => true,
+                spelaion_ssh::TunnelState::Opening
+                | spelaion_ssh::TunnelState::Up
+                | spelaion_ssh::TunnelState::Closed => false,
+            })
+    });
+    let was_lost = old
+        .as_ref()
+        .is_some_and(|old| old.open.liveness().lost().is_some());
     if let Some(old) = old.and_then(|o| Arc::try_unwrap(o.open).ok()) {
         old.close().await;
     }
@@ -2744,7 +2759,12 @@ async fn connect(
         .history
         .use_recent_connection(history_workspace, id.to_string())
         .await;
-    state.log(LogLevel::Info, &format!("connected to {id}"));
+    let connected = match (was_lost, lost_tunnel) {
+        (true, Some(true)) => format!("reconnected to {id} through a new tunnel"),
+        (true, _) => format!("reconnected to {id}"),
+        (false, _) => format!("connected to {id}"),
+    };
+    state.log(LogLevel::Info, &connected);
     Ok(ConnectOutcome::Connected {
         server_version,
         engine_mark,
@@ -2967,6 +2987,31 @@ fn watch_session(app: &AppHandle, session: String, open: &Arc<OpenConnection>) {
             .is_some_and(|s| Arc::ptr_eq(&s.open, &watched));
         if !current {
             return;
+        }
+        // Into the app log by connection (SDB-537): an idle close is routine, a loss is not,
+        // and a tunnel that went down is named as such.
+        let id = &watched.resolved.id;
+        let tunnel_down = watched
+            .tunnel_state()
+            .and_then(|state| match &*state.borrow() {
+                spelaion_ssh::TunnelState::Down { reason } => Some(reason.clone()),
+                spelaion_ssh::TunnelState::Opening
+                | spelaion_ssh::TunnelState::Up
+                | spelaion_ssh::TunnelState::Closed => None,
+            });
+        match (idle, tunnel_down) {
+            (Some(after), _) => state.log(
+                LogLevel::Info,
+                &format!("closed the idle session of {id} after {after} s without use"),
+            ),
+            (None, Some(why)) => state.log(
+                LogLevel::Warning,
+                &format!("the tunnel of {id} went down: {why}"),
+            ),
+            (None, None) => state.log(
+                LogLevel::Warning,
+                &format!("lost the session of {id}: {reason}"),
+            ),
         }
         // An idle session is closed for real, freeing it on the server; the next use
         // reconnects only when the user asks.
@@ -7935,8 +7980,10 @@ pub fn run() {
         }
     };
     let log = AppLog::in_user_dir(&user_dir);
-    // From here on, where any panic happens goes to the log (SDB-163).
+    // From here on, where any panic happens goes to the log (SDB-163), and so does a plugin
+    // that fails to start or dies (SDB-537).
     panics::install(log.clone());
+    spelaion_core::plugins::log_plugin_events(log.clone());
     if let Some(message) = copy_failed {
         startup::note(&log, LogLevel::Warning, &message);
     }
