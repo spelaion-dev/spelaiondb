@@ -559,3 +559,54 @@ fn one_folder_a_tunnelled_connections_definition_holds_its_folders_known_hosts()
     assert_eq!(added[2], changed[2]);
     assert_eq!(added[3], changed[3]);
 }
+
+/// SDB-530: every folder loads the same personal layer, so its broken files are among every
+/// folder's problems. Each problem says its layer: a page with several folders lists the
+/// personal ones once and each folder only its own; one folder open still has all of them.
+#[test]
+fn the_personal_layers_problems_are_told_apart_from_each_folders() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Folders::new("personal-problems");
+    let broken = "schema_version = 1\nengine = \"sqlite\"\n";
+    let mine = fx.write("user/connections/mine.toml", broken);
+    let user_toml = fx.write("user/user.toml", "not toml at all");
+    let types = fx.write("user/connection-types.toml", "schema_version = 0\n");
+    let in_a = fx.write("a/.spelaion/connections/orders.toml", broken);
+    let types_a = fx.write("a/.spelaion/connection-types.toml", "schema_version = 0\n");
+    fx.write("b/.spelaion/connections/fine.toml", &sqlite("dev"));
+    std::fs::create_dir_all(fx.path("a/.spelunk")).unwrap();
+
+    let files = |config: &Config, source: Source| {
+        let mut files: Vec<PathBuf> = config
+            .problems_of(source)
+            .map(|problem| problem.file.clone())
+            .collect();
+        files.sort();
+        files
+    };
+    let mut personal = vec![mine, user_toml, types];
+    personal.sort();
+    let a = fx.load("a");
+    let b = fx.load("b");
+    assert_eq!(files(&a, Source::User), personal);
+    assert_eq!(
+        files(&b, Source::User),
+        personal,
+        "the same in every folder"
+    );
+    let mut own_a = vec![in_a, types_a, fx.path("a/.spelunk")];
+    own_a.sort();
+    assert_eq!(
+        files(&a, Source::Workspace),
+        own_a,
+        "the old folder's notice too"
+    );
+    assert_eq!(files(&b, Source::Workspace), Vec::<PathBuf>::new());
+    // Nothing is lost: one folder open shows all of them, as before.
+    assert_eq!(a.problems.len(), personal.len() + own_a.len());
+    assert_eq!(
+        files(&fx.personal_only(), Source::User),
+        personal,
+        "no folder open"
+    );
+}

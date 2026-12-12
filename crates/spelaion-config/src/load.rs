@@ -162,6 +162,32 @@ impl Config {
         }
     }
 
+    /// The layer a problem of [`Config::problems`] is in (SDB-530): the personal layer's
+    /// files are under `user_dir`, the folder's under its repository's `.spelaion/` (or the old
+    /// `.spelunk/`). Every open folder loads the same personal layer, so a page with several
+    /// folders shows the personal problems once and each folder only its own. A file that is in
+    /// neither stays with the folder.
+    pub fn problem_source(&self, problem: &ConfigError) -> Source {
+        let in_repository = self.workspace_root.as_deref().is_some_and(|root| {
+            problem.file.starts_with(workspace_dir(root))
+                || problem
+                    .file
+                    .starts_with(root.join(crate::migrate::LEGACY_WORKSPACE_DIR))
+        });
+        if !in_repository && problem.file.starts_with(&self.user_dir) {
+            Source::User
+        } else {
+            Source::Workspace
+        }
+    }
+
+    /// The problems of one layer ([`Config::problem_source`]), in the order they were found.
+    pub fn problems_of(&self, source: Source) -> impl Iterator<Item = &ConfigError> {
+        self.problems
+            .iter()
+            .filter(move |problem| self.problem_source(problem) == source)
+    }
+
     pub fn connection(&self, id: &ConnectionId) -> Option<&ConnectionEntry> {
         self.connections.iter().find(|c| &c.id == id)
     }

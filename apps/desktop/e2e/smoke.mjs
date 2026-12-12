@@ -990,6 +990,11 @@ try {
     const second = join(userDir, "second-repo");
     mkdirSync(join(second, ".spelaion", "connections"), { recursive: true });
     writeFileSync(join(second, ".spelaion", "connections", "shop.toml"), readFileSync(shopFile, "utf8"));
+    // A broken personal file: every folder loads the personal layer, but its problem is listed
+    // once, above the groups, never in a folder's group (SDB-530).
+    const brokenPersonal = join(userDir, "connections", "sdb-530-broken.toml");
+    mkdirSync(join(userDir, "connections"), { recursive: true });
+    writeFileSync(brokenPersonal, 'schema_version = 1\nengine = "sqlite"\n');
     const tabsBefore = await page.locator(".tabbar .tab").count();
     await addFolderFromMenu(second);
     const demoGroup = page.getByRole("group", { name: "Connections of demo" });
@@ -1002,6 +1007,10 @@ try {
     await secondGroup.locator(".connection-row", { hasText: "Shop (SQLite)" }).waitFor();
     await secondGroup.getByText("This repository is not trusted", { exact: false }).waitFor();
     assert.equal(await demoGroup.getByText("This repository is not trusted", { exact: false }).count(), 0);
+    await page.locator(".personal-problems", { hasText: "Personal configuration: 1 file with errors" }).waitFor();
+    for (const group of [demoGroup, secondGroup]) {
+      assert.equal(await group.getByText("with errors", { exact: false }).count(), 0, "no folder lists the personal problem");
+    }
     await shot("sdb-502-two-folders");
     // The folder menu lists both open folders, each with its Close.
     await page.getByTitle("Add or close folders").click();
@@ -1018,6 +1027,10 @@ try {
     await page.keyboard.press("Control+w");
     await page.waitForFunction((count) => document.querySelectorAll(".tabbar .tab").length === count, tabsBefore);
     // Closing the second folder from its group: only its connections go.
+    // The broken file goes, and both folders load again without it before one closes, so the
+    // folder left never shows it.
+    rmSync(brokenPersonal);
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("list_connections"));
     await secondGroup.getByRole("button", { name: "Close second-repo" }).click();
     await page.waitForFunction(() => document.querySelectorAll(".folder-group").length === 0);
     assert.equal(await page.locator(".connection-row", { hasText: "Shop (SQLite)" }).count(), 1);

@@ -1725,6 +1725,10 @@ pub struct WorkspaceInfo {
 #[serde(rename_all = "camelCase")]
 pub struct OpenFoldersItem {
     pub folders: Vec<OpenFolderItem>,
+    /// The personal layer's configuration files with errors, with file:line:column: every
+    /// folder loads the same personal layer, so they are listed once, not in each folder's
+    /// `problems` (SDB-530).
+    pub personal_problems: Vec<String>,
 }
 
 /// A folder `add_folder` opened, or found open already (ADR-075).
@@ -1750,7 +1754,8 @@ pub struct OpenFolderItem {
     pub repository: bool,
     /// The repository is trusted (ADR-022).
     pub trusted: bool,
-    /// Its configuration files with errors, with file:line:column.
+    /// Its own configuration files with errors, with file:line:column: the personal layer's
+    /// are `OpenFoldersItem::personal_problems`.
     pub problems: Vec<String>,
 }
 
