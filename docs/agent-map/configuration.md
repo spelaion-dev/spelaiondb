@@ -125,7 +125,13 @@
   client's real files at random (and Beekeeper's database values) and checks that no reader,
   nor `paste_connection`, panics; a new reader gets a property there.
   `dbeaver.rs` reads DBeaver's connections and saved credentials (passwords only as `Secret`,
-  to the keychain; its connection types map to the closest built-in type); `datagrip.rs` reads
+  to the keychain; its connection types map to the closest built-in type). Its shell commands
+  (`configuration.events`, `shell_commands`) are only listed in `unmapped`: each enabled one with
+  its event and its text (bounded, hidden characters escaped), "a command (it seems to hold a
+  password)" where `check::password_in_command` says so, a malformed entry as such; never run,
+  never kept (ADR-039 point 4, ADR-076 point 2). Tested against a hand-written
+  `tests/fixtures/dbeaver` (`tests/dbeaver.rs`; its README says where the keys come from) and
+  the smoke's DBeaver import step. `datagrip.rs` reads
   DataGrip's (and other JetBrains IDEs') XML data sources and SSH configurations, tested against
   files a real DataGrip wrote (`tests/fixtures/datagrip`); `tableplus.rs` reads TablePlus's own
   `Connections.plist` (never its encrypted `.tpmaster` store) and its exported file, encrypted in
