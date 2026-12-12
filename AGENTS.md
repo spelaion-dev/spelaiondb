@@ -56,6 +56,8 @@ Several people and agents work at the same time: nobody pushes to `dev` or `main
   then fast-forwards `dev` to `main` (`git merge --ff-only origin/main`, the one push to `dev`
   that is not a pull request), so they stay in step, and tags `main` with `vX.Y.Z`. Never turn
   on "delete branch on merge": it would delete `dev`.
+  Before tagging, a person runs `docs/release-checklist.md` on real Linux and macOS and writes the
+  results in the release pull request, or who could not run which part.
 
 ## Work tracking
 The team's tracker is **Plane**: workspace `spelaion`, project `spelaiondb`, identifier `SDB`
