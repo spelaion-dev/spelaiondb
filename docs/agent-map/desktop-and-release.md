@@ -384,7 +384,10 @@
   that folder. Each `DesktopSession` records its connection's folder; `close_folder` closes
   that folder's sessions and no other (`open_folders::sessions_of`), personal ones stay.
   Commands: `add_folder` (closes nothing; returns the folder's root and whether it was not
-  open before), `close_folder`, `list_folders` (each with its trust), `trust_workspace(root)`
+  open before), `close_folder`, `list_folders` (each with its trust and its own problems; the
+  personal layer's once, as `personal_problems`, split by `Config::problems_of` in
+  `spelaion-config`, SDB-530: with several folders the explorer lists them in one banner above
+  the groups, with one folder `WorkspaceInfo::problems` still has all), `trust_workspace(root)`
   for any open folder (as opened or its canonical root), and `open_workspace`, which closes
   every other open folder first (the page no longer calls it; kept for raw callers). In the
   page (SDB-502), `folders.ts`'s `addFolder` and `closeFolder` are the only ways folders
