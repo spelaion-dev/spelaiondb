@@ -1795,6 +1795,238 @@ async fn a_failing_hop_command_says_why() {
     }
 }
 
+// --- A hop command's process tree (SDB-511) ------------------------------------------------
+//
+// The hop command runs the stand-in `tests/support/fake_hop.rs` through the shell, and the
+// stand-in starts a child of its own: shell, program and its child are one tree, and none of
+// them may be left once the tunnel is closed, its hop has failed, or its opening was given up.
+
+/// A folder for the stand-in to say where it and its child listen.
+struct FakeHop(PathBuf);
+
+impl FakeHop {
+    fn new(name: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("spelaion-fake-hop-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    /// The hop command that runs the stand-in in `mode`, through the shell.
+    fn command(&self, mode: &str) -> String {
+        let exe = env!("CARGO_BIN_EXE_spelaion-test-fake-hop");
+        if cfg!(windows) {
+            // Not starting with a quote: `cmd /C` would take the first and last ones away.
+            format!("call \"{exe}\" \"{}\" {mode}", self.0.display())
+        } else {
+            // `; true` keeps the shell waiting for the program instead of becoming it.
+            format!("'{exe}' '{}' {mode}; true", self.0.display())
+        }
+    }
+
+    fn port(&self, name: &str) -> Option<u16> {
+        std::fs::read_to_string(self.0.join(name))
+            .ok()
+            .and_then(|p| p.parse().ok())
+    }
+
+    /// The ports the stand-in and its child listen on, once both have started.
+    async fn started(&self) -> [u16; 2] {
+        for _ in 0..1000 {
+            if let (Some(hop), Some(child)) = (self.port("hop"), self.port("child")) {
+                return [hop, child];
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the hop command never started");
+    }
+
+    /// Whether the stand-in and its child are gone (nothing listens on their ports), waiting at
+    /// most `limit` for it.
+    async fn gone(ports: [u16; 2], limit: Duration) -> bool {
+        let started = std::time::Instant::now();
+        loop {
+            let mut any = false;
+            for port in ports {
+                // No answer at all is not gone either. A refusal takes Windows about two
+                // seconds on its own.
+                any |= !matches!(
+                    tokio::time::timeout(
+                        Duration::from_secs(10),
+                        tokio::net::TcpStream::connect(("127.0.0.1", port))
+                    )
+                    .await,
+                    Ok(Err(_))
+                );
+            }
+            if !any {
+                return true;
+            }
+            if started.elapsed() >= limit {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+impl Drop for FakeHop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn hop_with_command(command: String, host: &str, port: u16) -> TunnelSpec {
+    let mut first = hop(host, port, "id_ed25519");
+    first.command = Some(command);
+    TunnelSpec {
+        hops: vec![first],
+        ..Default::default()
+    }
+}
+
+/// A hop command that fails, leaving a child running: by the time the opening says so, that
+/// child is gone too. Needs no server.
+#[tokio::test]
+async fn a_failing_hop_command_leaves_nothing_running() {
+    let known = TempKnownHosts::new("failing-tree");
+    let fake = FakeHop::new("fail");
+    let spec = hop_with_command(fake.command("fail"), "bastion.example", 22);
+    let result = Tunnel::connect(&spec, &known.known(), Arc::new(NonInteractive)).await;
+    match result {
+        Err(SshError::Connect {
+            hop: 0, message, ..
+        }) => assert!(message.contains("cannot reach the bastion"), "{message}"),
+        other => panic!("expected a connection error at hop 1: {:?}", other.err()),
+    }
+    let ports = [fake.port("hop").unwrap(), fake.port("child").unwrap()];
+    assert!(
+        FakeHop::gone(ports, Duration::ZERO).await,
+        "the hop command's child outlived the failure"
+    );
+}
+
+/// A hop command that never answers: the opening times out, and the command and its child are
+/// gone when it says so. Needs no server.
+#[tokio::test]
+async fn a_hop_command_that_times_out_leaves_nothing_running() {
+    let known = TempKnownHosts::new("timeout-tree");
+    let fake = FakeHop::new("timeout");
+    let mut spec = hop_with_command(fake.command("hang"), "bastion.example", 22);
+    // Long enough for the stand-in to start its child first.
+    spec.options.connect_timeout = Duration::from_secs(5);
+    let result = Tunnel::connect(&spec, &known.known(), Arc::new(NonInteractive)).await;
+    assert!(
+        matches!(result, Err(SshError::Timeout { hop: 0, .. })),
+        "{:?}",
+        result.err()
+    );
+    let ports = [fake.port("hop").unwrap(), fake.port("child").unwrap()];
+    assert!(
+        FakeHop::gone(ports, Duration::ZERO).await,
+        "the hop command outlived the timeout"
+    );
+}
+
+/// An opening given up while the hop command runs (the caller dropped it): the command and its
+/// child are stopped. Needs no server.
+#[tokio::test]
+async fn a_cancelled_opening_stops_the_hop_command() {
+    let known = TempKnownHosts::new("cancel-tree");
+    let fake = FakeHop::new("cancel");
+    let spec = hop_with_command(fake.command("hang"), "bastion.example", 22);
+    let opening = tokio::spawn({
+        let known = known.known();
+        async move { Tunnel::connect(&spec, &known, Arc::new(NonInteractive)).await }
+    });
+    let ports = fake.started().await;
+    opening.abort();
+    match opening.await {
+        Err(e) => assert!(e.is_cancelled(), "{e}"),
+        Ok(result) => panic!("the opening ended on its own: {:?}", result.err()),
+    }
+    assert!(
+        FakeHop::gone(ports, Duration::from_secs(10)).await,
+        "the hop command outlived the cancelled opening"
+    );
+}
+
+/// Closing a tunnel whose first hop is a command stops the command and its child, and waits
+/// for them: when it returns, neither is left.
+#[tokio::test]
+async fn closing_a_tunnel_stops_its_hop_command() {
+    let Some((host, port)) = bastion() else {
+        return;
+    };
+    let known = TempKnownHosts::new("close-tree");
+    let fake = FakeHop::new("close");
+    let spec = hop_with_command(fake.command("relay %h:%p"), &host, port);
+    let tunnel = Tunnel::connect(&spec, &known.known(), TestUi::accepting())
+        .await
+        .unwrap();
+    assert_eq!(*tunnel.state().borrow(), TunnelState::Up);
+    let ports = fake.started().await;
+    tunnel.close().await;
+    assert!(
+        FakeHop::gone(ports, Duration::ZERO).await,
+        "the hop command outlived the close"
+    );
+}
+
+/// A hop whose command ends while the tunnel is up is lost with its own reason, and what the
+/// command started is stopped then, without waiting for the tunnel to be closed.
+#[tokio::test]
+async fn a_lost_hop_command_leaves_nothing_running() {
+    let Some((host, port)) = bastion() else {
+        return;
+    };
+    let known = TempKnownHosts::new("lost-tree");
+    let fake = FakeHop::new("lost");
+    let mut spec = hop_with_command(fake.command("relay %h:%p"), &host, port);
+    // On Windows the child holds the command's output open (it inherits it), so the end of
+    // that output never comes: the unanswered keep-alives are what lose the hop there.
+    spec.options.keepalive_interval = Some(Duration::from_secs(1));
+    spec.options.keepalive_count = 2;
+    let tunnel = Tunnel::connect(&spec, &known.known(), TestUi::accepting())
+        .await
+        .unwrap();
+    let [hop_port, child_port] = fake.started().await;
+    let pid = std::fs::read_to_string(fake.0.join("hop-pid")).unwrap();
+    // The program alone dies, as a `cloudflared` that crashed: its child is left behind.
+    #[cfg(windows)]
+    let status = std::process::Command::new("taskkill")
+        .args(["/F", "/PID", pid.trim()])
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    #[cfg(not(windows))]
+    let status = std::process::Command::new("kill")
+        .args(["-9", pid.trim()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let mut state = tunnel.state();
+    let down = tokio::time::timeout(
+        Duration::from_secs(10),
+        state.wait_for(|s| matches!(s, TunnelState::Down { .. })),
+    )
+    .await
+    .expect("the tunnel goes down")
+    .unwrap()
+    .clone();
+    assert!(
+        matches!(&down, TunnelState::Down { reason } if reason.contains("hop 1")),
+        "{down:?}"
+    );
+    assert!(
+        FakeHop::gone([hop_port, child_port], Duration::from_secs(10)).await,
+        "the hop command's child outlived the lost hop"
+    );
+    tunnel.close().await;
+    assert_eq!(*tunnel.state().borrow(), down, "closing keeps the reason");
+}
+
 // --- Post-quantum hybrid host keys (SDB-639) -----------------------------------------------
 //
 // Against `bastion-pq` in `testing/docker` (OpenSSH 10.6): `SPELAION_TEST_SSH_PQ=127.0.0.1:2231`

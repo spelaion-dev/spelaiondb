@@ -14,6 +14,7 @@
 
 mod auth;
 mod hostkeys;
+mod process_tree;
 mod proxy;
 mod ssm;
 mod tunnel;
@@ -25,6 +26,7 @@ use async_trait::async_trait;
 use spelaion_driver_api::Secret;
 
 pub use hostkeys::{KnownHosts, KnownHostsFile};
+pub use process_tree::ProcessTree;
 pub use ssm::{SsmTools, find_tools as find_ssm_tools, ssm_arguments};
 pub use tunnel::{RemoteExec, RemoteSignals, Tunnel, TunnelState};
 

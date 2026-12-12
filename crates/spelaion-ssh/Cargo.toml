@@ -50,6 +50,14 @@ path = "tests/support/fake_aws.rs"
 test = false
 doc = false
 
+# A stand-in for what a hop's command runs, which starts a child of its own (SDB-511). Never
+# shipped either.
+[[bin]]
+name = "spelaion-test-fake-hop"
+path = "tests/support/fake_hop.rs"
+test = false
+doc = false
+
 [dev-dependencies]
 futures-util.workspace = true
 # The tunnel tests reach PostgreSQL with the driver the core opens (built in or its plugin):

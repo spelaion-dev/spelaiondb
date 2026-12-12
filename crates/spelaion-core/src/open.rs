@@ -524,10 +524,21 @@ impl TunnelPool {
         ssh + kube
     }
 
-    /// Stops every `kubectl port-forward` and waits for them to exit. Processes outlive a
-    /// program that exits without dropping its pool (Tauri ends with `process::exit`), so
-    /// the app calls this when it is about to exit.
+    /// Closes every tunnel: stops each `kubectl port-forward`, each hop's command and each AWS
+    /// SSM session, with every process they started, and waits for them to exit. Processes
+    /// outlive a program that exits without dropping its pool (Tauri ends with
+    /// `process::exit`), so the app calls this when it is about to exit.
     pub async fn close_all(&self) {
+        let ssh: Vec<Arc<Tunnel>> = self
+            .tunnels
+            .lock()
+            .await
+            .drain()
+            .filter_map(|(_, t)| t.upgrade())
+            .collect();
+        for tunnel in ssh {
+            tunnel.close().await;
+        }
         let kube: Vec<Arc<KubeTunnel>> = self
             .kube
             .lock()
