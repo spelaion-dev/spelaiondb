@@ -368,8 +368,7 @@
   "deletePersonalHint": "It is a personal connection: only this computer is affected.",
   "deleteBusy": "A query is running or connecting on it. Stop it first.",
   "tunnel": {
-    "otherFolderEdit": "Only personal profiles can be edited here for a connection saved in {{folder}}.",
-    "personalOnlyHint": "The connection is saved in {{folder}}: a profile added from it here is personal.",
+    "folderProject": "Project: {{folder}}",
     "newButton": "New profile…",
     "editButton": "Edit profile…",
     "newTitle": "New network profile",

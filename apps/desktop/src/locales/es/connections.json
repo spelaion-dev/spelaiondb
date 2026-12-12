@@ -368,8 +368,7 @@
   "deletePersonalHint": "Es una conexión personal: solo afecta a este equipo.",
   "deleteBusy": "Hay una consulta ejecutándose o conectando con ella. Detenla primero.",
   "tunnel": {
-    "otherFolderEdit": "Desde aquí solo se pueden editar perfiles personales para una conexión guardada en {{folder}}.",
-    "personalOnlyHint": "La conexión se guarda en {{folder}}: un perfil añadido desde ella aquí es personal.",
+    "folderProject": "Proyecto: {{folder}}",
     "newButton": "Nuevo perfil…",
     "editButton": "Editar perfil…",
     "newTitle": "Nuevo perfil de red",

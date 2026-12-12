@@ -983,7 +983,7 @@ try {
   // The field stays in the header (ADR-099): Escape on an empty filter closes it.
   await page.locator(".explorer-filter.open").waitFor({ state: "detached" });
 
-  step("several folders open: a group per folder with its own trust, the same id in both, the add form reading the folder it saves into, closing one (SDB-502, SDB-529)");
+  step("several folders open: a group per folder with its own trust, the same id in both, the add form reading the folder it saves into, another folder's profile edited from it, closing one (SDB-502, SDB-529, SDB-659)");
   {
     // A second repository with a connection of the same id and name as the demo's Shop
     // (SQLite), never trusted: its group says so, the demo's does not (ADR-075).
@@ -1064,6 +1064,23 @@ try {
     await profiles.filter({ hasText: "docker-bastions" }).waitFor({ state: "attached" });
     assert.equal(await profiles.filter({ hasText: "second-only" }).count(), 0, "not second-repo's profile");
     assert.equal(await form.getByRole("checkbox", { name: "Connect through a network profile (SSH tunnel or proxy)" }).isChecked(), false);
+    // A personal connection is offered every open folder's profiles, as connecting resolves
+    // them, each named with its folder; one of a folder that is not shown opens in the profile
+    // editor, read from that folder (SDB-659).
+    await form.getByRole("tab", { name: "Options" }).click();
+    await form.getByRole("radio", { name: "Personal", exact: true }).check();
+    await form.getByRole("tab", { name: "SSH" }).click();
+    await profiles.filter({ hasText: "second-only (second-repo)" }).waitFor({ state: "attached" });
+    await profiles.filter({ hasText: "docker-bastions (demo)" }).waitFor({ state: "attached" });
+    await form.getByRole("checkbox", { name: "Connect through a network profile (SSH tunnel or proxy)" }).check();
+    await form.getByRole("combobox", { name: "Network profile", exact: true }).selectOption("docker-bastions");
+    await form.getByRole("button", { name: "Edit profile…" }).click();
+    const otherFolderProfile = page.getByRole("dialog", { name: "Edit network profile docker-bastions" });
+    assert.equal(await otherFolderProfile.getByLabel("Hop 2 Host").inputValue(), "bastion2");
+    await otherFolderProfile.getByRole("radio", { name: "Project: demo", exact: true }).waitFor();
+    await shot("sdb-659-other-folder-profile");
+    await otherFolderProfile.getByRole("button", { name: "Cancel" }).click();
+    await otherFolderProfile.waitFor({ state: "detached" });
     await form.getByRole("button", { name: "Cancel", exact: true }).click();
     await form.waitFor({ state: "detached" });
     // Closing the second folder from its group: only its connections go.

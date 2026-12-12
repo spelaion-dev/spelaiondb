@@ -668,15 +668,15 @@ function ConnectionForm(props: {
   const formFolderItem = formFolder === null ? undefined : openFolders.find((folder) => folder.root === formFolder);
   const formTrusted = formFolderItem ? formFolderItem.trusted : Boolean(workspace?.trusted);
   const formFolderName = formFolder === null ? "" : (folderNames(openFolders).get(formFolder) ?? formFolder);
-  // The profile editor reads and writes the shown folder's profiles (the last one opened): for
-  // another folder, only personal profiles are edited or added from this form.
-  const formFolderShown = formFolder === null || formFolder === (openFolders[openFolders.length - 1]?.root ?? null);
+  // A personal connection's pickers list what it may use with every open folder, as connecting
+  // resolves it (ADR-075, SDB-659): the personal profiles and types and every open folder's.
+  const formPersonal = draft.personal;
   // What the newly chosen folder does not have is taken off and said, never kept silently.
   const [dropped, setDropped] = useState<DroppedChoice[]>([]);
   const resolveDropped = (kind: DroppedChoice["kind"]) => setDropped((list) => list.filter((item) => item.kind !== kind));
   useEffect(() => setDropped([]), [formFolder]);
   // Types and what they do come from the core (ADR-029), for the form's folder.
-  const connectionTypes = useConnectionTypes(formFolder);
+  const connectionTypes = useConnectionTypes(formFolder, formPersonal);
   // A type the folder before had and the newly chosen one has not is not kept as a plain label.
   const typesBefore = useRef<ConnectionTypeItem[]>([]);
   useEffect(() => {
@@ -701,7 +701,7 @@ function ConnectionForm(props: {
   async function loadTunnels(select?: string) {
     const asked = ++tunnelsAsked.current;
     try {
-      const list = await call(commands.listTunnels(formFolder));
+      const list = await call(commands.listTunnels(formFolder, formPersonal));
       if (asked !== tunnelsAsked.current) return;
       setTunnels(list);
       const ssh = list.filter((item) => !item.kubernetes);
@@ -743,7 +743,7 @@ function ConnectionForm(props: {
     if (tunnelsAllowed) void loadTunnels();
     // Again for each folder the form reads (SDB-529).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [network, formFolder]);
+  }, [network, formFolder, formPersonal]);
   const sshTunnels = tunnels.filter((item) => !item.kubernetes);
   const kubeProfiles = tunnels.filter((item) => item.kubernetes);
   const selectedTunnel = sshTunnels.find((item) => item.name === tunnel);
@@ -1062,16 +1062,14 @@ function ConnectionForm(props: {
   // when the session opens: a read-only connection or a type that confirms data changes.
   const setupRestricted = draft.readOnly || Boolean(selectedType?.safeguards.confirmDataChanges);
   const databaseIsSchema = engine.id === "mysql" || engine.id === "mariadb";
-  /** A profile the profile editor can open from here: a personal one, or any while the form
-   *  reads the shown folder (the editor reads and writes only that folder's). */
-  const profileEditable = (profile: { personal: boolean }) => profile.personal || formFolderShown;
-  /** A new profile from the form: personal for a connection saved in a folder that is not shown. */
-  const newProfile = (kubernetes: boolean): TunnelEditorMode => ({
-    kind: "add",
-    personal: draft.personal || !formFolderShown,
-    kubernetes,
-    personalOnlyFor: formFolderShown ? null : formFolderName,
-  });
+  /** A profile in the editor, in the open folder it comes from (ADR-075, SDB-659). */
+  const editProfile = (profile: TunnelItem): TunnelEditorMode => ({ kind: "edit", name: profile.name, personal: profile.personal, repository: profile.repository ?? null });
+  /** The open folder a profile offered to a personal connection comes from, when several are
+   *  open and it is not the form's own (SDB-659). */
+  const profileFolder = (item: TunnelItem): string | null =>
+    item.repository && item.repository !== formFolder && openFolders.length > 1 ? (folderNames(openFolders).get(item.repository) ?? item.repository) : null;
+  /** A new profile from the form: a repository one goes into the form's folder. */
+  const newProfile = (kubernetes: boolean): TunnelEditorMode => ({ kind: "add", personal: draft.personal, repository: formFolder, kubernetes });
   /** What the newly chosen folder did not have and the form took off (SDB-529). */
   const droppedNote = (kinds: DroppedChoice["kind"][]) => {
     const shown = dropped.filter((item) => kinds.includes(item.kind));
@@ -1506,16 +1504,15 @@ function ConnectionForm(props: {
                     {sshTunnels.map((item) => (
                       <option key={`${item.personal}:${item.name}`} value={item.name}>
                         {item.name}
-                        {item.personal ? ` (${t("fields.personal")})` : ""}
+                        {item.personal ? ` (${t("fields.personal")})` : profileFolder(item) ? ` (${profileFolder(item)})` : ""}
                       </option>
                     ))}
                   </select>
                 </Field>
                 <button
                   type="button"
-                  disabled={!useTunnel || useKubernetes || !selectedTunnel || !profileEditable(selectedTunnel)}
-                  title={selectedTunnel && !profileEditable(selectedTunnel) ? t("tunnel.otherFolderEdit", { folder: formFolderName }) : undefined}
-                  onClick={() => selectedTunnel && setTunnelEditor({ kind: "edit", name: selectedTunnel.name, personal: selectedTunnel.personal })}
+                  disabled={!useTunnel || useKubernetes || !selectedTunnel}
+                  onClick={() => selectedTunnel && setTunnelEditor(editProfile(selectedTunnel))}
                 >
                   {t("tunnel.editButton")}
                 </button>
@@ -1561,6 +1558,7 @@ function ConnectionForm(props: {
               editing={editing ?? null}
               trusted={formTrusted}
               profiles={kubeProfiles}
+              profileFolder={profileFolder}
               profile={kubeProfile}
               onProfile={(name) => {
                 setKubeProfile(name);
@@ -1573,9 +1571,8 @@ function ConnectionForm(props: {
                 <>
                   <button
                     type="button"
-                    disabled={!useKubernetes || !selectedKubeProfile || !profileEditable(selectedKubeProfile)}
-                    title={selectedKubeProfile && !profileEditable(selectedKubeProfile) ? t("tunnel.otherFolderEdit", { folder: formFolderName }) : undefined}
-                    onClick={() => selectedKubeProfile && setTunnelEditor({ kind: "edit", name: selectedKubeProfile.name, personal: selectedKubeProfile.personal })}
+                    disabled={!useKubernetes || !selectedKubeProfile}
+                    onClick={() => selectedKubeProfile && setTunnelEditor(editProfile(selectedKubeProfile))}
                   >
                     {t("tunnel.editButton")}
                   </button>

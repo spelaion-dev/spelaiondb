@@ -536,9 +536,11 @@ export const commands = {
 	/**
 	 *  Tunnels a connection can use (from the repository and the personal directory).
 	 *  `repository` is the open folder the connection form reads (its root: the one it saves
-	 *  into, or the edited connection's, SDB-529); `None`, the shown folder.
+	 *  into, or the edited connection's, SDB-529); `None`, the shown folder. `personal`: the
+	 *  profiles a personal connection may use with every open folder (ADR-075, SDB-659), whatever
+	 *  `repository` says.
 	 */
-	listTunnels: (repository: string | null) => typedError<TunnelItem_Serialize[], string>(__TAURI_INVOKE("list_tunnels", { repository })),
+	listTunnels: (repository: string | null, personal: boolean) => typedError<TunnelItem_Serialize[], string>(__TAURI_INVOKE("list_tunnels", { repository, personal })),
 	/**
 	 *  Tests a connection that may not be saved yet, step by step (ADR-032): every change to its
 	 *  steps goes through `on_step`, its ticket to `job`, and `cancel_job` stops it. Nothing is
@@ -598,21 +600,35 @@ export const commands = {
 	 *  when the pattern is empty (no suggestions).
 	 */
 	suggestConnectionName: (draft: ConnectionDraftItem_Deserialize) => typedError<string | null, string>(__TAURI_INVOKE("suggest_connection_name", { draft })),
-	/**  The form of an existing tunnel, to edit it. */
-	tunnelDraft: (name: string, personal: boolean) => typedError<EditedTunnelItem_Serialize, string>(__TAURI_INVOKE("tunnel_draft", { name, personal })),
+	/**
+	 *  The form of an existing tunnel, to edit it. `repository` is the open folder whose profile
+	 *  it is (its root, `TunnelItem::repository`; `None`: the shown folder, ADR-075, SDB-659).
+	 */
+	tunnelDraft: (name: string, personal: boolean, repository: string | null) => typedError<EditedTunnelItem_Serialize, string>(__TAURI_INVOKE("tunnel_draft", { name, personal, repository })),
 	/**
 	 *  Tests a network profile step by step (ADR-032): its proxy and each hop, opened and closed
 	 *  again. Nothing is written. `passwords[i]` is the password typed for hop `i`; stored ones
 	 *  are used when none is typed. Steps go through `on_step`, its ticket to `job`; `cancel_job`
-	 *  stops it.
+	 *  stops it. `repository` is the open folder the profile belongs to (its root; `None`: the
+	 *  shown folder, ADR-075, SDB-659): its paths and its trust are that folder's.
 	 */
-	testTunnel: (draft: TunnelDraftItem_Deserialize, passwords: (string | null)[], proxyPassword: string | null, job: Channel<JobTicket>, onStep: Channel<TestStepItem_Deserialize[]>) => typedError<TunnelTestOutcome_Serialize, string>(__TAURI_INVOKE("test_tunnel", { draft, passwords, proxyPassword, job, onStep })),
-	/**  Saves a new tunnel (and its `keychain` passwords) and reloads the configuration. */
-	addTunnel: (draft: TunnelDraftItem_Deserialize, passwords: (string | null)[], proxyPassword: string | null) => typedError<TunnelItem_Serialize, string>(__TAURI_INVOKE("add_tunnel", { draft, passwords, proxyPassword })),
-	/**  Saves an edited tunnel (same file and name) and reloads the configuration. */
-	updateTunnel: (name: string, personal: boolean, draft: TunnelDraftItem_Deserialize, passwords: (string | null)[], proxyPassword: string | null, revision: string) => typedError<null, string>(__TAURI_INVOKE("update_tunnel", { name, personal, draft, passwords, proxyPassword, revision })),
-	/**  Deletes a tunnel that no connection uses, with its stored passwords. */
-	deleteTunnel: (name: string, personal: boolean) => typedError<null, string>(__TAURI_INVOKE("delete_tunnel", { name, personal })),
+	testTunnel: (draft: TunnelDraftItem_Deserialize, passwords: (string | null)[], proxyPassword: string | null, repository: string | null, job: Channel<JobTicket>, onStep: Channel<TestStepItem_Deserialize[]>) => typedError<TunnelTestOutcome_Serialize, string>(__TAURI_INVOKE("test_tunnel", { draft, passwords, proxyPassword, repository, job, onStep })),
+	/**
+	 *  Saves a new tunnel (and its `keychain` passwords) and reloads the configuration.
+	 *  `repository` is the open folder a repository profile is saved into (its root; `None`: the
+	 *  shown folder, ADR-075, SDB-659), whose trust it is pinned in.
+	 */
+	addTunnel: (draft: TunnelDraftItem_Deserialize, passwords: (string | null)[], proxyPassword: string | null, repository: string | null) => typedError<TunnelItem_Serialize, string>(__TAURI_INVOKE("add_tunnel", { draft, passwords, proxyPassword, repository })),
+	/**
+	 *  Saves an edited tunnel (same file and name) and reloads the configuration. `repository` is
+	 *  the open folder whose profile it is (its root; `None`: the shown folder, ADR-075, SDB-659).
+	 */
+	updateTunnel: (name: string, personal: boolean, draft: TunnelDraftItem_Deserialize, passwords: (string | null)[], proxyPassword: string | null, revision: string, repository: string | null) => typedError<null, string>(__TAURI_INVOKE("update_tunnel", { name, personal, draft, passwords, proxyPassword, revision, repository })),
+	/**
+	 *  Deletes a tunnel that no connection uses, with its stored passwords. `repository` is the
+	 *  open folder whose profile it is (its root; `None`: the shown folder, ADR-075, SDB-659).
+	 */
+	deleteTunnel: (name: string, personal: boolean, repository: string | null) => typedError<null, string>(__TAURI_INVOKE("delete_tunnel", { name, personal, repository })),
 	/**
 	 *  A selection of a result as text (TSV, CSV, JSON or INSERT), formatted by the core from
 	 *  the typed data, for the clipboard. One cell copied as plain text is its value alone,
@@ -1216,8 +1232,10 @@ export const commands = {
 	 *  Every connection type (ADR-029): built-in, the team's (from a trusted repository) and the
 	 *  user's, with every layer applied. `repository` is the open folder whose types to list (its
 	 *  root: the folder the connection form saves into, SDB-529); `None`, the shown folder's.
+	 *  `personal`: the types a personal connection sees with every open folder (ADR-075, SDB-659),
+	 *  whatever `repository` says.
 	 */
-	listConnectionTypes: (repository: string | null) => typedError<ConnectionTypeItem_Serialize[], string>(__TAURI_INVOKE("list_connection_types", { repository })),
+	listConnectionTypes: (repository: string | null, personal: boolean) => typedError<ConnectionTypeItem_Serialize[], string>(__TAURI_INVOKE("list_connection_types", { repository, personal })),
 	/**
 	 *  Saves the user's definition of a connection type (a new one, or their changes to a
 	 *  built-in or team type) in their `connection-types.toml`. Safeguards only add up: the core
@@ -1238,7 +1256,10 @@ export const commands = {
 	deleteConnectionType: (id: string) => typedError<null, string>(__TAURI_INVOKE("delete_connection_type", { id })),
 	/**  The personal range of local ports for SSH tunnels (`[tunnels]` in `user.toml`), if set. */
 	tunnelPorts: () => typedError<TunnelPortsItem | null, string>(__TAURI_INVOKE("tunnel_ports")),
-	/**  Every tunnel file as a network profile (ADR-027), for Settings → Network. */
+	/**
+	 *  Every tunnel file of every open folder and the personal ones, as network profiles
+	 *  (ADR-027, ADR-075), for Settings → Network.
+	 */
 	networkProfiles: () => typedError<NetworkProfileItem_Serialize[], string>(__TAURI_INVOKE("network_profiles")),
 	/**
 	 *  Sets (or clears, with null) the personal range of local ports for SSH tunnels. It applies
@@ -1514,12 +1535,12 @@ export const commands = {
 	 *  Whether a passphrase is remembered for the key file a hop names (ADR-090): only whether,
 	 *  never the passphrase.
 	 */
-	keyPassphraseRemembered: (personal: boolean, identityFile: string) => typedError<boolean, string>(__TAURI_INVOKE("key_passphrase_remembered", { personal, identityFile })),
+	keyPassphraseRemembered: (personal: boolean, repository: string | null, identityFile: string) => typedError<boolean, string>(__TAURI_INVOKE("key_passphrase_remembered", { personal, repository, identityFile })),
 	/**
 	 *  Forgets the passphrase remembered for the key file a hop names (ADR-090): it is asked the
 	 *  next time the key is used.
 	 */
-	forgetKeyPassphrase: (personal: boolean, identityFile: string) => typedError<null, string>(__TAURI_INVOKE("forget_key_passphrase", { personal, identityFile })),
+	forgetKeyPassphrase: (personal: boolean, repository: string | null, identityFile: string) => typedError<null, string>(__TAURI_INVOKE("forget_key_passphrase", { personal, repository, identityFile })),
 	/**  An editor tab's transaction, as the core last read it (ADR-031). */
 	transactionStatus: (session: string) => typedError<TransactionStatusItem, string>(__TAURI_INVOKE("transaction_status", { session })),
 	/**
@@ -5137,8 +5158,11 @@ export type KubeEditor_Deserialize =
  *  `profile` the Kubernetes network profile it uses, whose settings come first.
  */
 { kind: "connection"; personal: boolean; editing?: ConnectionKeyItem_Deserialize | null; profile?: string | null } | 
-/**  The network profile editor; `editing` is the profile's name. */
-{ kind: "profile"; personal: boolean; editing?: string | null };
+/**
+ *  The network profile editor; `editing` is the profile's name, and `repository` the open
+ *  folder whose profile it edits (its root; `None`: the shown folder, ADR-075).
+ */
+{ kind: "profile"; personal: boolean; editing?: string | null; repository?: string | null };
 
 /**
  *  Which editor asks `kubectl` for its lists, so its values are checked against trust before
@@ -5150,8 +5174,11 @@ export type KubeEditor_Serialize =
  *  `profile` the Kubernetes network profile it uses, whose settings come first.
  */
 { kind: "connection"; personal: boolean; editing: ConnectionKeyItem_Serialize | null; profile: string | null } | 
-/**  The network profile editor; `editing` is the profile's name. */
-{ kind: "profile"; personal: boolean; editing: string | null };
+/**
+ *  The network profile editor; `editing` is the profile's name, and `repository` the open
+ *  folder whose profile it edits (its root; `None`: the shown folder, ADR-075).
+ */
+{ kind: "profile"; personal: boolean; editing: string | null; repository: string | null };
 
 /**  A port of a Kubernetes resource, for the port picker. */
 export type KubePortItem = KubePortItem_Serialize | KubePortItem_Deserialize;
@@ -5769,6 +5796,11 @@ export type NetworkProfileItem = NetworkProfileItem_Serialize | NetworkProfileIt
 export type NetworkProfileItem_Deserialize = {
 	name: string,
 	personal: boolean,
+	/**
+	 *  The open folder a repository profile belongs to (its root, as `OpenFolderItem::root`
+	 *  names it), whose editor commands it is edited with (ADR-075); `None` for a personal one.
+	 */
+	repository?: string | null,
 	/**  `socks5 host:port`, `socks4 host:port` or `http host:port`. */
 	proxy?: string | null,
 	/**  `user@host:port` per hop, in order. */
@@ -5791,6 +5823,11 @@ export type NetworkProfileItem_Deserialize = {
 export type NetworkProfileItem_Serialize = {
 	name: string,
 	personal: boolean,
+	/**
+	 *  The open folder a repository profile belongs to (its root, as `OpenFolderItem::root`
+	 *  names it), whose editor commands it is edited with (ADR-075); `None` for a personal one.
+	 */
+	repository: string | null,
 	/**  `socks5 host:port`, `socks4 host:port` or `http host:port`. */
 	proxy: string | null,
 	/**  `user@host:port` per hop, in order. */
@@ -9257,6 +9294,11 @@ export type TunnelItem_Deserialize = {
 	name: string,
 	personal: boolean,
 	/**
+	 *  The open folder a repository profile belongs to (its root, as `OpenFolderItem::root`
+	 *  names it), for the profile editor to open it there (ADR-075); `None` for a personal one.
+	 */
+	repository?: string | null,
+	/**
 	 *  A Kubernetes profile (ADR-050): what it sets, for the Kubernetes tab to show; `None`
 	 *  for an SSH one (hops, a proxy, or both).
 	 */
@@ -9267,6 +9309,11 @@ export type TunnelItem_Deserialize = {
 export type TunnelItem_Serialize = {
 	name: string,
 	personal: boolean,
+	/**
+	 *  The open folder a repository profile belongs to (its root, as `OpenFolderItem::root`
+	 *  names it), for the profile editor to open it there (ADR-075); `None` for a personal one.
+	 */
+	repository: string | null,
 	/**
 	 *  A Kubernetes profile (ADR-050): what it sets, for the Kubernetes tab to show; `None`
 	 *  for an SSH one (hops, a proxy, or both).

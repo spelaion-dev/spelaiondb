@@ -53,7 +53,7 @@ export function ConnectionTypesSettings() {
   const connections = useApp((s) => s.connections);
 
   function refresh() {
-    call(commands.listConnectionTypes(null))
+    call(commands.listConnectionTypes(null, false))
       .then((list) => {
         setTypes(list);
         setError(null);

@@ -16,14 +16,15 @@ import { ConfirmDelete } from "./ConfirmDelete";
 import { ConnectionTestLog, TestSummary, useConnectionTest } from "./ConnectionTestLog";
 import { EMPTY_KUBERNETES, KubernetesTab } from "./KubernetesTab";
 import { Icon } from "./Icons";
+import { refreshConnections } from "./Sidebar";
+import { folderNames } from "../folderNames";
 
-/** `kubernetes` starts a new profile as a Kubernetes one (from the Kubernetes tab). */
+/** `kubernetes` starts a new profile as a Kubernetes one (from the Kubernetes tab).
+ *  `repository`: the open folder (its root) whose profile it is, or a new repository one goes
+ *  into; null for the shown folder (ADR-075, SDB-659). Its trust and paths are that folder's. */
 export type TunnelEditorMode =
-  // `personalOnlyFor`: opened from the connection form for a connection saved in that open
-  // folder (its name), which is not the shown one: the editor writes only the shown folder's
-  // profiles, so the new one can only be personal (SDB-529).
-  | { kind: "add"; personal: boolean; kubernetes?: boolean; personalOnlyFor?: string | null }
-  | { kind: "edit"; name: string; personal: boolean };
+  | { kind: "add"; personal: boolean; repository: string | null; kubernetes?: boolean }
+  | { kind: "edit"; name: string; personal: boolean; repository: string | null };
 
 type Route = "ssh" | "ssm" | "kubernetes";
 
@@ -173,11 +174,20 @@ export function TunnelEditor(props: {
   const { mode } = props;
   const { t } = useTranslation("connections");
   const workspace = useApp((s) => s.workspace);
-  const hasWorkspace = Boolean(workspace?.workspace);
+  const openFolders = useApp((s) => s.openFolders);
+  const { repository } = mode;
+  // The folder the editor reads and writes: the one named, else the shown one.
+  const folder = repository === null ? undefined : openFolders.find((item) => item.root === repository);
+  const hasWorkspace = repository !== null || Boolean(workspace?.workspace);
+  const folderTrusted = folder ? folder.trusted : Boolean(workspace?.trusted);
+  const folderRoot = folder?.root ?? workspace?.workspace ?? null;
+  // The folder's root as the core names a repository profile's (`NetworkProfileItem::repository`).
+  const profileRoot = repository ?? openFolders[openFolders.length - 1]?.root ?? null;
+  // Named only when it is not the shown folder (the last one opened).
+  const otherFolder = folder && folder.root !== openFolders[openFolders.length - 1]?.root ? (folderNames(openFolders).get(folder.root) ?? folder.root) : null;
   const editing = mode.kind === "edit";
   const [name, setName] = useState(editing ? mode.name : "");
-  const personalOnlyFor = mode.kind === "add" ? (mode.personalOnlyFor ?? null) : null;
-  const [personal, setPersonal] = useState(mode.personal || !hasWorkspace || personalOnlyFor !== null);
+  const [personal, setPersonal] = useState(mode.personal || !hasWorkspace);
   const [hops, setHops] = useState<HopState[]>(editing ? [] : [emptyHop()]);
   const [keepaliveInterval, setKeepaliveInterval] = useState<number | null>(null);
   const [keepaliveCount, setKeepaliveCount] = useState<number | null>(null);
@@ -205,7 +215,7 @@ export function TunnelEditor(props: {
     setProfileUsers({ kind: "loading" });
     call(commands.networkProfiles())
       .then((profiles) => {
-        const profile = profiles.find((p) => p.name === deletedName && p.personal === mode.personal);
+        const profile = profiles.find((p) => p.name === deletedName && p.personal === mode.personal && (mode.personal || p.repository === profileRoot));
         if (current) setProfileUsers(profile ? { kind: "known", names: profile.usedBy } : { kind: "unknown" });
       })
       .catch(() => {
@@ -214,7 +224,7 @@ export function TunnelEditor(props: {
     return () => {
       current = false;
     };
-  }, [confirmDelete, deletedName, mode.personal]);
+  }, [confirmDelete, deletedName, mode.personal, profileRoot]);
   // Without a system keychain a new tunnel asks for its passwords; an edited one keeps what
   // its file says (a repository file is the team's) unless the user unticks it.
   const keychain = useKeychainAvailable();
@@ -229,7 +239,7 @@ export function TunnelEditor(props: {
 
   useEffect(() => {
     if (mode.kind !== "edit") return;
-    call(commands.tunnelDraft(mode.name, mode.personal))
+    call(commands.tunnelDraft(mode.name, mode.personal, mode.repository))
       .then((edited) => {
         const loaded = edited.draft as TunnelDraft;
         setRevision(edited.revision);
@@ -297,13 +307,19 @@ export function TunnelEditor(props: {
     setStatus({ kind: "idle" });
   };
 
+  /** Trusts the editor's folder after the trust dialog (ADR-022): that folder only (ADR-075). */
+  async function trustFolder(): Promise<boolean> {
+    if (!(await useDialogs.getState().askTrust(folderRoot))) return false;
+    useApp.getState().setWorkspace(await call(commands.trustWorkspace(folderRoot ?? "")));
+    await refreshConnections();
+    return true;
+  }
+
   /** A repository's kubectl settings are only used once it is trusted (ADR-022). */
   async function chooseRoute(next: Route) {
-    if (next === "kubernetes" && !personal && !useApp.getState().workspace?.trusted) {
-      const shown = useApp.getState().workspace?.workspace ?? null;
+    if (next === "kubernetes" && !personal && !folderTrusted) {
       try {
-        if (!(await useDialogs.getState().askTrust(shown))) return;
-        useApp.getState().setWorkspace(await call(commands.trustWorkspace(shown ?? "")));
+        if (!(await trustFolder())) return;
       } catch (e) {
         setStatus({ kind: "error", message: errorText(e) });
         return;
@@ -335,14 +351,13 @@ export function TunnelEditor(props: {
   async function test() {
     setStatus({ kind: "idle" });
     try {
-      const attempt = () => log.run((job, onStep) => call(commands.testTunnel(draft, passwords, proxyPassword, job, onStep)));
+      const attempt = () => log.run((job, onStep) => call(commands.testTunnel(draft, passwords, proxyPassword, repository, job, onStep)));
       let outcome = await attempt();
       if (outcome.kind === "untrusted") {
-        if (!(await useDialogs.getState().askTrust(workspace?.workspace ?? null))) {
+        if (!(await trustFolder())) {
           log.clear();
           return;
         }
-        useApp.getState().setWorkspace(await call(commands.trustWorkspace(workspace?.workspace ?? "")));
         outcome = await attempt();
       }
       if (outcome.kind === "tested") log.finish(outcome.report);
@@ -357,10 +372,10 @@ export function TunnelEditor(props: {
     setBusy(true);
     try {
       if (mode.kind === "edit") {
-        await call(commands.updateTunnel(mode.name, mode.personal, draft, passwords, proxyPassword, revision ?? ""));
-        props.onSaved({ name: mode.name, personal: mode.personal, kubernetes: kube ? kubernetes : null });
+        await call(commands.updateTunnel(mode.name, mode.personal, draft, passwords, proxyPassword, revision ?? "", repository));
+        props.onSaved({ name: mode.name, personal: mode.personal, repository: mode.personal ? null : repository, kubernetes: kube ? kubernetes : null });
       } else {
-        props.onSaved(await call(commands.addTunnel(draft, passwords, proxyPassword)));
+        props.onSaved(await call(commands.addTunnel(draft, passwords, proxyPassword, repository)));
       }
     } catch (e) {
       setStatus({ kind: "error", message: errorText(e) });
@@ -374,7 +389,7 @@ export function TunnelEditor(props: {
     if (mode.kind !== "edit") return;
     setBusy(true);
     try {
-      await call(commands.deleteTunnel(mode.name, mode.personal));
+      await call(commands.deleteTunnel(mode.name, mode.personal, repository));
       setConfirmDelete(false);
       props.onDeleted();
     } finally {
@@ -414,9 +429,9 @@ export function TunnelEditor(props: {
                 </label>
                 <div className="form-row" role="radiogroup" aria-label={t("fields.saveIn")}>
                   <span>{t("fields.saveIn")}</span>
-                  <label className="check" title={personalOnlyFor ? t("tunnel.personalOnlyHint", { folder: personalOnlyFor }) : undefined}>
-                    <input type="radio" name="tunnel-save-in" checked={!personal} disabled={!hasWorkspace || editing || Boolean(personalOnlyFor)} onChange={() => setPersonal(false)} />
-                    {t("fields.project")}
+                  <label className="check">
+                    <input type="radio" name="tunnel-save-in" checked={!personal} disabled={!hasWorkspace || editing} onChange={() => setPersonal(false)} />
+                    {otherFolder ? t("tunnel.folderProject", { folder: otherFolder }) : t("fields.project")}
                   </label>
                   <label className="check">
                     <input type="radio" name="tunnel-save-in" checked={personal} disabled={editing} onChange={() => setPersonal(true)} />
@@ -425,7 +440,6 @@ export function TunnelEditor(props: {
                 </div>
               </div>
               <p className="muted small">{editing ? t("tunnel.fixedHint") : t("tunnel.nameHint")}</p>
-              {personalOnlyFor && <p className="muted small">{t("tunnel.personalOnlyHint", { folder: personalOnlyFor })}</p>}
               <div className="form-row" role="radiogroup" aria-label={t("tunnel.route")}>
                 <span>{t("tunnel.route")}</span>
                 <label className="check">
@@ -448,7 +462,8 @@ export function TunnelEditor(props: {
                 mode="profile"
                 personal={personal}
                 editing={editing ? mode.name : null}
-                trusted={Boolean(workspace?.trusted)}
+                repository={repository}
+                trusted={folderTrusted}
                 value={kubernetes}
                 onChange={(next) => {
                   setKubernetes(next);
@@ -557,7 +572,7 @@ export function TunnelEditor(props: {
                     </div>
                   )}
                   {(hop.method === "agent" || hop.method === "key" || hop.method === "custom") && (
-                    <RememberedPassphrase personal={mode.personal} identityFile={hop.identityFile} testing={log.running} />
+                    <RememberedPassphrase personal={mode.personal} repository={repository} identityFile={hop.identityFile} testing={log.running} />
                   )}
                   {usesPassword(auth) &&
                     (hop.fixedMode ? (
@@ -811,7 +826,7 @@ type Remembered = { kind: "unknown" } | { kind: "none" } | { kind: "remembered" 
 
 /** `testing`: a test of the profile is running; it is asked again when one ends, since the test
  *  may have just remembered a passphrase. */
-function RememberedPassphrase({ personal, identityFile, testing }: { personal: boolean; identityFile: string; testing: boolean }) {
+function RememberedPassphrase({ personal, repository, identityFile, testing }: { personal: boolean; repository: string | null; identityFile: string; testing: boolean }) {
   const { t } = useTranslation("connections");
   const [state, setState] = useState<Remembered>({ kind: "unknown" });
   useEffect(() => {
@@ -820,16 +835,16 @@ function RememberedPassphrase({ personal, identityFile, testing }: { personal: b
       if (!identityFile.trim()) setState({ kind: "none" });
       return;
     }
-    call(commands.keyPassphraseRemembered(personal, identityFile))
+    call(commands.keyPassphraseRemembered(personal, repository, identityFile))
       .then((remembered) => current && setState({ kind: remembered ? "remembered" : "none" }))
       .catch(() => current && setState({ kind: "none" }));
     return () => {
       current = false;
     };
-  }, [personal, identityFile, testing]);
+  }, [personal, repository, identityFile, testing]);
   const forget = async () => {
     try {
-      await call(commands.forgetKeyPassphrase(personal, identityFile));
+      await call(commands.forgetKeyPassphrase(personal, repository, identityFile));
       setState({ kind: "forgotten" });
     } catch (e) {
       setState({ kind: "failed", detail: e instanceof Error ? e.message : String(e) });
