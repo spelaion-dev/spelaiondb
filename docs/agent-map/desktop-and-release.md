@@ -421,7 +421,20 @@
   names (the shown one for a personal connection), then `connection_in`; never
   `connection_in(&state.config())`, which only knows the shown folder. Where a new or imported
   repository connection goes is `folder_config(repository)` (`add_connection`'s and the
-  import's `repository`, the shown folder when none). `list_connections` lists every open
+  import's `repository`, the shown folder when none). The add / edit form reads the same folder
+  (SDB-529, ADR-075 point 4): `AddConnection.tsx`'s `formFolder` (the edited connection's, the
+  one chosen in "Save in", null for a personal one, which reads the shown folder) goes as
+  `repository` to `list_tunnels`, `list_connection_types`, `draft_tls_warning` and a new
+  connection's `test_connection`, which find it with `form_config` (`folder_config`) and test
+  with `resolve_form_draft` (`with_open_folders`, as connecting). A profile or type the newly
+  chosen folder lacks is taken off and named in the form (`DroppedChoice`, `data-dropped`),
+  never kept or turned into a label; the Kubernetes trust question and `trusted` are that
+  folder's. The profile editor (`TunnelEditor`, its commands) still reads and writes only the
+  shown folder's profiles: from the form for another folder it edits and adds personal ones
+  only (`personalOnlyFor`). Tests: `several_folders.rs`'s
+  `several_folders_a_new_connection_draft_reads_only_the_folder_it_goes_into`, `lib.rs`'s
+  `the_connection_form_reads_the_folder_chosen_in_save_in` (Linux CI only), and the smoke's
+  "several folders open" step. `list_connections` lists every open
   folder's connections and the personal ones once (`listed_connections`), each with its own
   folder's types, and a connection's sessions are told apart by folder as well as id. An
   "untrusted" outcome (`ConnectOutcome`, `ConnectionTestOutcome`, `EditorAccessOutcome`) names
