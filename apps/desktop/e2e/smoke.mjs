@@ -503,6 +503,12 @@ try {
     await page.keyboard.insertText(sql);
     return panel;
   }
+  // The active tab when it is a query tab, else a new one on Shop: in a full run the steps before
+  // leave a query tab active, a step run alone may not (SDB-656).
+  async function shopQueryTab() {
+    const panel = page.locator(".tab-panel:not([hidden])");
+    if (!(await panel.locator(".cm-content").count())) await newQuery("Shop (SQLite)", "");
+  }
   async function run(panel) {
     // The tab ignores the shortcut while it cannot start a run: while it connects, and while a
     // server whose tabs choose a database (SQL Server, MySQL, MariaDB) lists its databases just
@@ -6544,9 +6550,10 @@ try {
     await activeTabNamed("customer").waitFor({ state: "detached" });
   }
 
-  // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
+  // Needs (e2e/steps.mjs): on a Shop query tab, opened if none is active.
   step("charts from a result: points prepared by the core, bar, line and pie, saved as PNG and SVG", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
   {
+    await shopQueryTab();
     await replaceQuery(panel, "select c.country, count(*) as orders, round(sum(o.total), 2) as revenue from orders o join customer c on c.id = o.customer_id group by c.country order by revenue desc;");
     await run(panel);
     await panel.locator(ROWS, { hasText: "6 rows" }).waitFor();
@@ -6660,9 +6667,10 @@ try {
     await chart.waitFor({ state: "detached" });
   }
 
-  // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
+  // Needs (e2e/steps.mjs): on a Shop query tab, opened if none is active.
   step("geometry on a map: WKB read by the core, drawn with no network, tiles only from the user's server", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
   {
+    await shopQueryTab();
     // Plain WKB blobs (little endian): what DuckDB's spatial and any blob of WKB give.
     const wkb = (type, write) => {
       const parts = [];
