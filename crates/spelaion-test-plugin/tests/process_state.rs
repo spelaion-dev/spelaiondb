@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use spelaion_driver_api::{ConnectParams, Connection, Driver, ExecOptions, Secret};
-use spelaion_plugin_host::{Plugin, ProcessState};
+use spelaion_plugin_host::{Plugin, PluginEvent, ProcessState};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_spelaion-test-plugin");
 
@@ -204,4 +204,76 @@ async fn a_start_is_starting_until_it_answers_and_a_start_given_up_leaves_it_not
     assert_eq!(slow.state(), ProcessState::NotStarted);
     // Let the check it was waiting on end.
     hold.wait();
+}
+
+/// What a plugin's events were told, in order.
+fn recorded() -> (
+    Arc<std::sync::Mutex<Vec<PluginEvent>>>,
+    spelaion_plugin_host::EventSink,
+) {
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink: spelaion_plugin_host::EventSink = {
+        let events = events.clone();
+        Arc::new(move |event| events.lock().unwrap().push(event))
+    };
+    (events, sink)
+}
+
+#[tokio::test]
+async fn a_plugin_that_dies_or_cannot_start_is_told_and_one_stopped_on_purpose_is_not() {
+    // Stopped on purpose: nothing to tell.
+    let (events, sink) = recorded();
+    let plugin = Plugin::new(PROGRAM).with_events(sink);
+    let _connection = connect(&plugin, "made").await;
+    within(plugin.stop()).await;
+    assert!(events.lock().unwrap().is_empty());
+
+    // Dies while it runs: told once, with why.
+    let doomed_connection = connect(&plugin, "made").await;
+    run(doomed_connection.as_ref(), "crash").await;
+    until(&plugin, |state| dead(state).is_some()).await;
+    for _ in 0..400 {
+        if !events.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let told = events.lock().unwrap().clone();
+    assert!(
+        matches!(told.as_slice(), [PluginEvent::Died { why }] if !why.is_empty()),
+        "{told:?}"
+    );
+
+    // A program that cannot be started: told as a failed start, never as a death.
+    let (events, sink) = recorded();
+    let missing =
+        Plugin::new(std::env::temp_dir().join("spelaion-no-such-plugin-program")).with_events(sink);
+    assert!(
+        within(missing.driver("test").connect(&params("made")))
+            .await
+            .is_err()
+    );
+    let told = events.lock().unwrap().clone();
+    assert!(
+        matches!(told.as_slice(), [PluginEvent::StartFailed { why }] if why.contains("could not be started")),
+        "{told:?}"
+    );
+
+    // Refused by its check: a failed start too.
+    let (events, sink) = recorded();
+    let refused = Plugin::new(PROGRAM)
+        .with_events(sink)
+        .with_check(Arc::new(|_: &Path| {
+            Err("its SHA-256 is not the pinned one".into())
+        }));
+    assert!(
+        within(refused.driver("test").connect(&params("made")))
+            .await
+            .is_err()
+    );
+    let told = events.lock().unwrap().clone();
+    assert!(
+        matches!(told.as_slice(), [PluginEvent::StartFailed { why }] if why.contains("not the pinned one")),
+        "{told:?}"
+    );
 }

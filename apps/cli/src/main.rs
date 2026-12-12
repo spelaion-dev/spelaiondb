@@ -207,7 +207,10 @@ async fn main() -> Result<()> {
         } => {
             // stdout is the protocol channel: notices go to stderr. Where a panic happens goes
             // there and to the app log (SDB-163); the tool call that panicked answers an error.
-            spelaion_core::install_panic_log(Some(spelaion_core::AppLog::in_user_dir(&user_dir)));
+            // A plugin that fails to start or dies is written to the app log too (SDB-537).
+            let log = spelaion_core::AppLog::in_user_dir(&user_dir);
+            spelaion_core::install_panic_log(Some(log.clone()));
+            spelaion_core::plugins::log_plugin_events(log);
             let options = spelaion_mcp::ServerOptions {
                 workspace: Some(workspace_or_cwd(workspace)?),
                 user_dir,
