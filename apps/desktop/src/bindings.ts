@@ -3186,6 +3186,11 @@ export type CopyPlanItem_Deserialize = {
 	notCopied: NotCopiedItem,
 	/**  What runs on the target, as an import shows it. */
 	target: ImportPlanItem,
+	/**
+	 *  The target keeps the rows whole or not at all (ClickHouse, ADR-066): no batches to
+	 *  commit, so the dialog asks for none.
+	 */
+	keptWhole: boolean,
 };
 
 /**  What a copy will do, written by the core, to show before it runs. */
@@ -3195,6 +3200,11 @@ export type CopyPlanItem_Serialize = {
 	notCopied: NotCopiedItem,
 	/**  What runs on the target, as an import shows it. */
 	target: ImportPlanItem,
+	/**
+	 *  The target keeps the rows whole or not at all (ClickHouse, ADR-066): no batches to
+	 *  commit, so the dialog asks for none.
+	 */
+	keptWhole: boolean,
 };
 
 /**  One table to copy, from a connection's explorer session to another's. */
