@@ -20,7 +20,8 @@
   needs `remote.rs`'s tests too.
 - White space is one rule for every splitter (SDB-434): Unicode's, as `str::trim` reads it
   (a no-break space, a vertical tab, U+2028, U+3000 too). `lib.rs`'s `is_white_space_at` says
-  whether a byte is white space, `white_space_before` whether a word may start after it, and
+  whether a byte is white space, `white_space_before` whether a word may start after it (and
+  so a `$tag$` body, an `E'…'` string or a prefixed string such as Oracle's `q'…'`, SDB-515), and
   `trimmed` makes every span, `None` for a statement of white space alone. A new dialect
   uses them, never `is_ascii_whitespace` or a trim of its own.
 - `tests/split_properties.rs` (SDB-156) generates scripts from each dialect's tricky pieces
