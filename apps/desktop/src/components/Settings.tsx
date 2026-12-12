@@ -16,6 +16,7 @@ import { call, commands, type NamePatternPreview, type NetworkProfileItem } from
 import { ConnectionTypesSettings } from "./ConnectionTypesSettings";
 import { PluginsSettings } from "./PluginsSettings";
 import { TunnelEditor, type TunnelEditorMode } from "./TunnelEditor";
+import { folderNames } from "../folderNames";
 import { SnippetSettings } from "./SnippetSettings";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { ConnectionTransferSettings } from "./ConnectionTransferSettings";
@@ -629,10 +630,16 @@ function NetworkSettings() {
   );
 }
 
-/** Every network profile, to create, edit or delete them without opening a connection. */
+/** Every network profile, to create, edit or delete them without opening a connection: every
+ *  open folder's, each edited in its own folder (ADR-075, SDB-659), and the personal ones. */
 function NetworkProfiles() {
   const { t } = useTranslation("settings");
   const hasWorkspace = Boolean(useApp((s) => s.workspace)?.workspace);
+  const openFolders = useApp((s) => s.openFolders);
+  const names = folderNames(openFolders);
+  /** A repository profile's place: its folder's name when several folders are open. */
+  const place = (profile: NetworkProfileItem) =>
+    profile.personal ? t("network.personal") : openFolders.length > 1 && profile.repository ? (names.get(profile.repository) ?? profile.repository) : t("network.project");
   const [profiles, setProfiles] = useState<NetworkProfileItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editor, setEditor] = useState<TunnelEditorMode | null>(null);
@@ -660,22 +667,22 @@ function NetworkProfiles() {
               ? `Kubernetes: ${profile.kubernetes}`
               : [...(profile.proxy ? [profile.proxy] : []), ...(profile.ssm ? [`AWS SSM ${profile.ssm}`] : []), ...profile.hops].join(" → ");
             return (
-              <li key={`${profile.personal}:${profile.name}`} className="profile-row" aria-label={profile.name}>
+              <li key={`${profile.repository ?? ""}:${profile.personal}:${profile.name}`} className="profile-row" aria-label={profile.name}>
                 <div className="grow">
                   <strong>{profile.name}</strong>{" "}
-                  <span className="muted small">{profile.personal ? t("network.personal") : t("network.project")}</span>
+                  <span className="muted small">{place(profile)}</span>
                   <div className="mono small">{route}</div>
                   <div className="muted small">
                     {profile.usedBy.length === 0 ? t("network.unused") : t("network.usedBy", { names: profile.usedBy.join(", ") })}
                   </div>
                 </div>
-                <button onClick={() => setEditor({ kind: "edit", name: profile.name, personal: profile.personal })}>{t("network.edit")}</button>
+                <button onClick={() => setEditor({ kind: "edit", name: profile.name, personal: profile.personal, repository: profile.repository })}>{t("network.edit")}</button>
               </li>
             );
           })}
         </ul>
       )}
-      <button onClick={() => setEditor({ kind: "add", personal: !hasWorkspace })}>{t("network.newProfile")}</button>
+      <button onClick={() => setEditor({ kind: "add", personal: !hasWorkspace, repository: null })}>{t("network.newProfile")}</button>
       {editor && (
         <TunnelEditor
           mode={editor}

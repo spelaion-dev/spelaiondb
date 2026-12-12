@@ -7,19 +7,20 @@ import { call, commands, type ConnectionTypeItem } from "../api";
 import { TypeBadge } from "./TypeBadge";
 
 /** Every connection type, as the core resolved them for the open folder `repository` (its
- *  root; null for the shown folder): the folder the connection form saves into (SDB-529).
+ *  root; null for the shown folder): the folder the connection form saves into (SDB-529); for a
+ *  `personal` connection, the ones it sees with every open folder (SDB-659).
  *  Empty until loaded; a folder chosen later replaces the list, never an older answer. */
-export function useConnectionTypes(repository: string | null): ConnectionTypeItem[] {
+export function useConnectionTypes(repository: string | null, personal: boolean): ConnectionTypeItem[] {
   const [types, setTypes] = useState<ConnectionTypeItem[]>([]);
   useEffect(() => {
     let current = true;
-    call(commands.listConnectionTypes(repository))
+    call(commands.listConnectionTypes(repository, personal))
       .then((list) => { if (current) setTypes(list); })
       .catch(() => { if (current) setTypes([]); });
     return () => {
       current = false;
     };
-  }, [repository]);
+  }, [repository, personal]);
   return types;
 }
 

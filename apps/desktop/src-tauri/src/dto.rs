@@ -4422,16 +4422,30 @@ impl From<spelaion_core::EngineInfo> for EngineItem {
 pub struct TunnelItem {
     pub name: String,
     pub personal: bool,
+    /// The open folder a repository profile belongs to (its root, as `OpenFolderItem::root`
+    /// names it), for the profile editor to open it there (ADR-075); `None` for a personal one.
+    pub repository: Option<String>,
     /// A Kubernetes profile (ADR-050): what it sets, for the Kubernetes tab to show; `None`
     /// for an SSH one (hops, a proxy, or both).
     pub kubernetes: Option<KubernetesDraftItem>,
 }
 
+/// The open folder a repository profile loaded in `config` belongs to; `None` for a personal one.
+fn profile_repository(
+    config: &spelaion_config::Config,
+    entry: &spelaion_config::TunnelEntry,
+) -> Option<String> {
+    (entry.source == spelaion_config::Source::Workspace)
+        .then(|| spelaion_config::repository_scope(config))
+}
+
 impl TunnelItem {
-    pub fn of(entry: &spelaion_config::TunnelEntry) -> Self {
+    /// `entry` as loaded in `config`, the folder's configuration it comes from.
+    pub fn of(config: &spelaion_config::Config, entry: &spelaion_config::TunnelEntry) -> Self {
         Self {
             name: entry.name.clone(),
             personal: entry.source == spelaion_config::Source::User,
+            repository: profile_repository(config, entry),
             kubernetes: entry.file.kubernetes.as_ref().map(|k| KubernetesDraftItem {
                 context: k.context.clone().unwrap_or_default(),
                 namespace: k.namespace.clone().unwrap_or_default(),
@@ -4955,10 +4969,12 @@ pub enum KubeEditor {
         editing: Option<ConnectionKeyItem>,
         profile: Option<String>,
     },
-    /// The network profile editor; `editing` is the profile's name.
+    /// The network profile editor; `editing` is the profile's name, and `repository` the open
+    /// folder whose profile it edits (its root; `None`: the shown folder, ADR-075).
     Profile {
         personal: bool,
         editing: Option<String>,
+        repository: Option<String>,
     },
 }
 
@@ -5008,6 +5024,9 @@ pub struct TunnelPortsItem {
 pub struct NetworkProfileItem {
     pub name: String,
     pub personal: bool,
+    /// The open folder a repository profile belongs to (its root, as `OpenFolderItem::root`
+    /// names it), whose editor commands it is edited with (ADR-075); `None` for a personal one.
+    pub repository: Option<String>,
     /// `socks5 host:port`, `socks4 host:port` or `http host:port`.
     pub proxy: Option<String>,
     /// `user@host:port` per hop, in order.
@@ -5026,6 +5045,7 @@ impl NetworkProfileItem {
         Self {
             name: entry.name.clone(),
             personal: entry.source == spelaion_config::Source::User,
+            repository: profile_repository(config, entry),
             proxy: entry.file.proxy.as_ref().map(|proxy| {
                 let kind = match proxy.kind {
                     spelaion_config::ProxyType::Socks5 => "socks5",

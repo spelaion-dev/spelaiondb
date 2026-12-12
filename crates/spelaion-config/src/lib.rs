@@ -85,6 +85,7 @@ pub use edit::{
 };
 pub use engine_change::EngineChange;
 pub use error::{ConfigError, ProblemKind, ResolveError, SecretProviderKind};
+pub use folders::personal_connection_profiles;
 pub(crate) use google::check_firestore;
 pub use google::{FIRESTORE_HOST, GOOGLE_PORT, firestore_database_ok};
 pub use heidisql::{HeidiSqlError, heidisql_has_registry, read_heidisql, read_heidisql_registry};

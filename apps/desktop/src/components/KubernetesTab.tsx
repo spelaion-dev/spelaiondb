@@ -83,6 +83,8 @@ type ConnectionProps = {
   onPort(port: number): void;
   /** Kubernetes network profiles the connection may use, and the one it uses ("" for none). */
   profiles: TunnelItem[];
+  /** The name of the open folder a profile comes from when the picker should say it, else null. */
+  profileFolder(profile: TunnelItem): string | null;
   profile: string;
   onProfile(name: string): void;
   /** New and Edit buttons for the profiles, next to the picker. */
@@ -93,6 +95,8 @@ type ProfileProps = {
   mode: "profile";
   /** The profile being edited, by name; null for a new one. */
   editing: string | null;
+  /** The open folder (its root) whose profile it is; null for the shown one (ADR-075). */
+  repository: string | null;
 };
 
 export function KubernetesTab(
@@ -128,9 +132,9 @@ export function KubernetesTab(
   const set = (patch: Partial<KubernetesDraftItem>) => onChange(withoutProfileFields({ ...value, ...patch }, shared));
   const editor: KubeEditor = props.mode === "connection"
     ? { kind: "connection", personal: props.personal, editing: props.editing, profile: props.profile || null }
-    : { kind: "profile", personal: props.personal, editing: props.editing };
+    : { kind: "profile", personal: props.personal, editing: props.editing, repository: props.repository };
   const profileKey = connection ? connection.profile : "";
-  const editingText = props.mode === "connection" ? (props.editing ? connectionTag(props.editing) : "") : (props.editing ?? "");
+  const editingText = props.mode === "connection" ? (props.editing ? connectionTag(props.editing) : "") : `${props.repository ?? ""}|${props.editing ?? ""}`;
   const provenance = `${props.personal}|${editingText}|${props.trusted}|${profileKey}`;
   const contexts = useKubectl(enabled, `${provenance}|${tools}`, () => call(commands.kubeContexts(value, editor)));
   const namespaces = useKubectl(enabled, `${provenance}|${tools}|${value.context}`, () => call(commands.kubeNamespaces(value, editor)));
@@ -270,7 +274,7 @@ export function KubernetesTab(
           {connection.profiles.map((p) => (
             <option key={`${p.personal}:${p.name}`} value={p.name}>
               {p.name}
-              {p.personal ? ` (${t("fields.personal")})` : ""}
+              {p.personal ? ` (${t("fields.personal")})` : connection.profileFolder(p) ? ` (${connection.profileFolder(p)})` : ""}
             </option>
           ))}
         </Select>

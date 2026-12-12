@@ -716,3 +716,87 @@ fn several_folders_a_new_connection_draft_reads_only_the_folder_it_goes_into() {
     assert!(resolve(&b, &trust, &draft).is_err());
     assert!(resolve(&a, &trust, &draft_through("only-b")).is_err());
 }
+
+/// SDB-659: the network profiles the connection form offers a personal connection are the ones
+/// connecting would use with the open folders: every personal one, each repository one exactly
+/// one open folder has (from that folder), never one two folders have, and a personal one
+/// before a folder's of the same name. With one folder open, that folder's and the personal ones.
+#[test]
+fn several_folders_a_personal_connection_is_offered_the_profiles_connecting_would_use() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Folders::new("personal-profiles");
+    fx.write("a/.spelaion/tunnels/only-a.toml", &bastion("a.internal"));
+    fx.write(
+        "a/.spelaion/tunnels/shared.toml",
+        &bastion("jump.a.internal"),
+    );
+    fx.write(
+        "a/.spelaion/tunnels/mine.toml",
+        &bastion("not-mine.internal"),
+    );
+    fx.write("b/.spelaion/tunnels/only-b.toml", &bastion("b.internal"));
+    fx.write(
+        "b/.spelaion/tunnels/shared.toml",
+        &bastion("jump.b.internal"),
+    );
+    fx.write("user/tunnels/mine.toml", &bastion("mine.internal"));
+    let (a, b) = (fx.load("a"), fx.load("b"));
+    let offered = |own: &Config, open: &[&Config]| {
+        let mut offered: Vec<(String, Source, String)> =
+            spelaion_config::personal_connection_profiles(own, open)
+                .into_iter()
+                .map(|(_, tunnel)| {
+                    (
+                        tunnel.name.clone(),
+                        tunnel.source,
+                        tunnel.file.hops[0].host.clone(),
+                    )
+                })
+                .collect();
+        offered.sort();
+        offered
+    };
+    let config_root = spelaion_config::repository_scope;
+    let row = |name: &str, source: Source, host: &str| (name.to_string(), source, host.to_string());
+    assert_eq!(
+        offered(&b, &[&a, &b]),
+        [
+            row("mine", Source::User, "mine.internal"),
+            row("only-a", Source::Workspace, "a.internal"),
+            row("only-b", Source::Workspace, "b.internal"),
+        ],
+        "shared is in two folders: connecting refuses it, so it is not offered"
+    );
+    // Each one comes from the folder that has it.
+    for (config, tunnel) in spelaion_config::personal_connection_profiles(&b, &[&a, &b]) {
+        let expected = match tunnel.name.as_str() {
+            "only-a" => config_root(&a),
+            "only-b" | "mine" => config_root(&b),
+            other => panic!("not offered: {other}"),
+        };
+        assert_eq!(config_root(config), expected, "{}", tunnel.name);
+    }
+    // Every one offered resolves for a personal connection; the one left out does not.
+    let trust = fx.trust_both();
+    for (name, works) in [
+        ("only-a", true),
+        ("only-b", true),
+        ("mine", true),
+        ("shared", false),
+    ] {
+        fx.write("user/connections/through.toml", &through(name));
+        let (a, b) = (fx.load("a"), fx.load("b"));
+        let result = resolve(&b, &[&a, &b], &trust, &personal("through"));
+        assert_eq!(result.is_ok(), works, "{name}: {:?}", result.err());
+    }
+    // One folder open: its profiles and the personal ones, as before.
+    let (a, _) = (fx.load("a"), fx.load("b"));
+    assert_eq!(
+        offered(&a, &[&a]),
+        [
+            row("mine", Source::User, "mine.internal"),
+            row("only-a", Source::Workspace, "a.internal"),
+            row("shared", Source::Workspace, "jump.a.internal"),
+        ]
+    );
+}
