@@ -503,6 +503,12 @@ try {
     await page.keyboard.insertText(sql);
     return panel;
   }
+  // The active tab when it is a query tab, else a new one on Shop: in a full run the steps before
+  // leave a query tab active, a step run alone may not (SDB-656).
+  async function shopQueryTab() {
+    const panel = page.locator(".tab-panel:not([hidden])");
+    if (!(await panel.locator(".cm-content").count())) await newQuery("Shop (SQLite)", "");
+  }
   async function run(panel) {
     // The tab ignores the shortcut while it cannot start a run: while it connects, and while a
     // server whose tabs choose a database (SQL Server, MySQL, MariaDB) lists its databases just
@@ -6557,9 +6563,10 @@ try {
     await activeTabNamed("customer").waitFor({ state: "detached" });
   }
 
-  // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
+  // Needs (e2e/steps.mjs): on a Shop query tab, opened if none is active.
   step("charts from a result: points prepared by the core, bar, line and pie, saved as PNG and SVG", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
   {
+    await shopQueryTab();
     await replaceQuery(panel, "select c.country, count(*) as orders, round(sum(o.total), 2) as revenue from orders o join customer c on c.id = o.customer_id group by c.country order by revenue desc;");
     await run(panel);
     await panel.locator(ROWS, { hasText: "6 rows" }).waitFor();
@@ -6673,9 +6680,10 @@ try {
     await chart.waitFor({ state: "detached" });
   }
 
-  // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
+  // Needs (e2e/steps.mjs): on a Shop query tab, opened if none is active.
   step("geometry on a map: WKB read by the core, drawn with no network, tiles only from the user's server", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
   {
+    await shopQueryTab();
     // Plain WKB blobs (little endian): what DuckDB's spatial and any blob of WKB give.
     const wkb = (type, write) => {
       const parts = [];
@@ -10410,6 +10418,10 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     const columns = copyDialog.getByRole("region", { name: "Columns" });
     await columns.getByRole("checkbox", { name: "Copy id", exact: true }).waitFor();
     await copyDialog.locator("pre.import-sql", { hasText: "CREATE TABLE" }).waitFor();
+    // DuckDB commits in batches: the plan asks how many rows each holds (ClickHouse's would say
+    // the rows are kept whole instead, SDB-512).
+    await copyDialog.getByRole("textbox", { name: "Commit every (rows)", exact: true }).waitFor();
+    assert.equal(await copyDialog.getByText(/^The rows load into a table of their own/).count(), 0);
     await shot("sdb-35-copy-review");
     await copyDialog.getByRole("button", { name: "Copy", exact: true }).click();
     await copyDialog.getByRole("status").filter({ hasText: /rows? copied to orders_copy_smoke/ }).waitFor({ timeout: 30_000 });

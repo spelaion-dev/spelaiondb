@@ -14,7 +14,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { parseStepArguments, readSteps, runSelectedSteps, selectedSource, selectSteps, unmetReads } from "../e2e/steps.mjs";
+import { aloneEnv, parseStepArguments, readSteps, runSelectedSteps, selectedSource, selectSteps, unmetReads } from "../e2e/steps.mjs";
 
 const desktop = resolve(import.meta.dirname, "..");
 const smoke = join(desktop, "e2e/smoke.mjs");
@@ -146,6 +146,10 @@ test("--each-alone --list names every step but the setup, and the shards split t
   } finally {
     delete process.env.SPELAION_E2E_UNTIL;
   }
+});
+
+test("a step's run alone does not get SPELAION_E2E_UNTIL, which its trimmed copy could not find (SDB-656)", () => {
+  assert.deepEqual(aloneEnv({ SPELAION_E2E_UNTIL: "direct PostgreSQL", PATH: "p" }), { PATH: "p" });
 });
 
 test("a table data tab is found by its exact name, never by a part of it (orders and big_orders)", () => {

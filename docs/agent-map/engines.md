@@ -276,7 +276,8 @@
   place by one atomic rename (ADR-066: `import/staged.rs`; new tables only, `Atomic`
   databases only); the preview's `kept_whole`, from `staged::applies_to`, is what makes the
   import dialog show that line instead of "Commit every" (SDB-460), never the engine's name
-  in React. Data search writes its
+  in React; a copy's plan carries the same answer as `CopyPlan::kept_whole`
+  (`import::keeps_whole`), and the copy dialog shows that line in its review step (SDB-512). Data search writes its
   ClickHouse forms (`toString`, `positionCaseInsensitiveUTF8`, `substringUTF8`; its `String`
   is searched as text) and binds `{pN:String}`. Its plans are estimated only
   (`plan/clickhouse.rs`, `tests/plans_clickhouse.rs`; no ANALYZE). Its

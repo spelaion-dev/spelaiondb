@@ -468,6 +468,14 @@ function changedUnits(file, units, ref) {
   });
 }
 
+/** The environment of one step's run alone: without SPELAION_E2E_UNTIL, which `--each-alone`
+ *  has already applied to the steps it chose. smoke.mjs checks it against its own file, and the
+ *  copy a run alone starts does not have the step it names (SDB-656). */
+export function aloneEnv(env) {
+  const { SPELAION_E2E_UNTIL: _applied, ...rest } = env;
+  return rest;
+}
+
 /** `--each-alone`: every chosen step in a run of its own. Returns the exit code. */
 async function runEachAlone(file, steps, selection) {
   const { units } = steps;
@@ -493,7 +501,7 @@ async function runEachAlone(file, steps, selection) {
   const once = (unit) =>
     new Promise((done) => {
       const started = Date.now();
-      const child = spawn(process.execPath, [file, "--only", exact(unit.name)], { stdio: ["ignore", "pipe", "pipe"], env: process.env });
+      const child = spawn(process.execPath, [file, "--only", exact(unit.name)], { stdio: ["ignore", "pipe", "pipe"], env: aloneEnv(process.env) });
       let output = "";
       child.stdout.on("data", (chunk) => void (output += chunk));
       child.stderr.on("data", (chunk) => void (output += chunk));
