@@ -423,17 +423,27 @@
   repository connection goes is `folder_config(repository)` (`add_connection`'s and the
   import's `repository`, the shown folder when none). The add / edit form reads the same folder
   (SDB-529, ADR-075 point 4): `AddConnection.tsx`'s `formFolder` (the edited connection's, the
-  one chosen in "Save in", null for a personal one, which reads the shown folder) goes as
+  one chosen in "Save in", null for a personal one) goes as
   `repository` to `list_tunnels`, `list_connection_types`, `draft_tls_warning` and a new
   connection's `test_connection`, which find it with `form_config` (`folder_config`) and test
-  with `resolve_form_draft` (`with_open_folders`, as connecting). A profile or type the newly
+  with `resolve_form_draft` (`with_open_folders`, as connecting). A personal connection's
+  pickers (`personal: true` to `list_tunnels` and `list_connection_types`, SDB-659) list what
+  connecting would use with every open folder: `personal_connection_profiles` (`folders.rs`,
+  the resolver's own lookup: personal ones, then each profile exactly one open folder has) and
+  `ConnectionTypes::load_open`; never a list of its own. A profile or type the newly
   chosen folder lacks is taken off and named in the form (`DroppedChoice`, `data-dropped`),
   never kept or turned into a label; the Kubernetes trust question and `trusted` are that
-  folder's. The profile editor (`TunnelEditor`, its commands) still reads and writes only the
-  shown folder's profiles: from the form for another folder it edits and adds personal ones
-  only (`personalOnlyFor`). Tests: `several_folders.rs`'s
-  `several_folders_a_new_connection_draft_reads_only_the_folder_it_goes_into`, `lib.rs`'s
-  `the_connection_form_reads_the_folder_chosen_in_save_in` (Linux CI only), and the smoke's
+  folder's. The profile editor (`TunnelEditor`, `TunnelEditorMode.repository`) and every one of
+  its commands (`tunnel_draft`, `test_tunnel`, `add_tunnel`, `update_tunnel`, `delete_tunnel`,
+  the key passphrase commands, `KubeEditor::Profile`) take the open folder whose profile it is
+  (`TunnelItem::repository`, `NetworkProfileItem::repository`; null: the shown folder) and
+  work in `folder_config(repository)`, never `state.config()`, so that folder's trust and
+  paths apply (SDB-659); Settings → Network lists every open folder's profiles
+  (`network_profile_items`). Tests: `several_folders.rs`'s
+  `several_folders_a_new_connection_draft_reads_only_the_folder_it_goes_into` and
+  `several_folders_a_personal_connection_is_offered_the_profiles_connecting_would_use`,
+  `lib.rs`'s `the_connection_form_reads_the_folder_chosen_in_save_in` and
+  `another_open_folders_profiles_are_edited_in_that_folder` (Linux CI only), and the smoke's
   "several folders open" step. `list_connections` lists every open
   folder's connections and the personal ones once (`listed_connections`), each with its own
   folder's types, and a connection's sessions are told apart by folder as well as id. An
