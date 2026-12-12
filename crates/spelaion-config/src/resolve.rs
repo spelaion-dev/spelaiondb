@@ -23,7 +23,7 @@ use crate::model::{
     ConnectionFile, Engine, IsolationLevel, KubernetesConfig, KubernetesProfileConfig, McpConfig,
     ProxyType, SecretSpec, SshAuth, TlsModeConfig, TunnelFile,
 };
-use crate::secrets::{SecretBackend, SecretRef};
+use crate::secrets::{CommandError, SecretBackend, SecretRef};
 use crate::trust::TrustStore;
 use crate::tunnel_draft::TunnelDraft;
 use crate::types::{ConnectionType, ConnectionTypes, Safeguards, Waivers};
@@ -1126,21 +1126,27 @@ impl<'a> Resolver<'a> {
             SecretRef::Env(var) => self.backend.env(var).ok_or(ResolveError::SecretProvider {
                 provider: SecretProviderKind::Environment,
             })?,
-            SecretRef::OnePassword(uri) => {
-                self.backend.run("op", &["read", uri]).map_err(|_| {
-                    ResolveError::SecretProvider {
-                        provider: SecretProviderKind::OnePassword,
-                    }
-                })?
-            }
-            SecretRef::Command(command) => {
-                self.backend
-                    .run_shell(command)
-                    .map_err(|_| ResolveError::SecretProvider {
-                        provider: SecretProviderKind::Command,
-                    })?
-            }
+            SecretRef::OnePassword(uri) => self
+                .backend
+                .run("op", &["read", uri])
+                .map_err(|e| provider_failed(SecretProviderKind::OnePassword, &e))?,
+            SecretRef::Command(command) => self
+                .backend
+                .run_shell(command)
+                .map_err(|e| provider_failed(SecretProviderKind::Command, &e))?,
         };
         Ok(Password::Value(Secret::new(value)))
+    }
+}
+
+/// A secret's command that gave no secret, as told to the user and to agents: only the kind
+/// of provider, and whether it ran out of time, never its reference, diagnostic or output.
+fn provider_failed(provider: SecretProviderKind, error: &CommandError) -> ResolveError {
+    match error {
+        CommandError::Failed(_) => ResolveError::SecretProvider { provider },
+        CommandError::TimedOut { limit } => ResolveError::SecretProviderTimedOut {
+            provider,
+            limit: *limit,
+        },
     }
 }

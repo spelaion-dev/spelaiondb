@@ -64,7 +64,7 @@ use rmcp::{
 use serde::Deserialize;
 use spelaion_config::{
     Config, ConfigError, ConnectionDefinition, ConnectionEntry, ConnectionId, ConnectionKey,
-    ConnectionTypes, Engine, Resolver, Source, SystemBackend, TrustStore, WritePolicy,
+    ConnectionTypes, Engine, Resolver, Source, SystemBackendWithLimit, TrustStore, WritePolicy,
 };
 use spelaion_core::approval::{ApprovalOutcome, ApprovalRequest, WriteApproval, ask_approval};
 use spelaion_core::{
@@ -90,6 +90,18 @@ pub struct ServerOptions {
     /// `spelaiondb mcp --read-only`: every connection read-only for this server, whatever the
     /// user's setting says (it can only take writes away, like the setting).
     pub read_only: bool,
+    /// How long a connection's secret command (`cmd:`, `op://`) may run before the call fails:
+    /// [`spelaion_config::SECRET_COMMAND_LIMIT`], shorter only in tests.
+    pub secret_command_limit: Duration,
+}
+
+impl ServerOptions {
+    /// The system's keychain, environment and commands, with this server's limit.
+    fn secrets(&self) -> SystemBackendWithLimit {
+        SystemBackendWithLimit {
+            command_limit: self.secret_command_limit,
+        }
+    }
 }
 
 struct State {
@@ -205,7 +217,8 @@ impl Snapshot {
             trusted,
             definitions: HashMap::new(),
         };
-        let resolver = Resolver::new(&snapshot.config, &snapshot.trust, &SystemBackend);
+        let secrets = options.secrets();
+        let resolver = Resolver::new(&snapshot.config, &snapshot.trust, &secrets);
         snapshot.definitions = snapshot
             .exposed()
             .into_iter()
@@ -1009,7 +1022,8 @@ impl SpelaionMcp {
         if let Some(replaced) = replaced {
             close(replaced.open).await;
         }
-        let mut resolved = Resolver::new(&snapshot.config, &snapshot.trust, &SystemBackend)
+        let secrets = self.state.options.secrets();
+        let mut resolved = Resolver::new(&snapshot.config, &snapshot.trust, &secrets)
             .resolve(&entry.id)
             .map_err(|e| Failure::new(AgentFailure::from_resolve(&e), e.to_string()))?;
         // Native read-only where the engine has it (SQLite, DuckDB), except to write. DuckDB

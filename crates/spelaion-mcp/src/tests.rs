@@ -58,6 +58,7 @@ fn server(workspace: Option<&Path>, user_dir: &Path, read_only: bool) -> Spelaio
         user_dir: user_dir.to_path_buf(),
         timeout: Duration::from_secs(10),
         read_only,
+        secret_command_limit: spelaion_config::SECRET_COMMAND_LIMIT,
     })
     .unwrap()
 }
@@ -335,9 +336,13 @@ async fn plans_return_the_core_tree_and_cache_complete_pages_without_rerunning()
     let access = server.begin().await;
     let (snapshot, entry) = exposed_entry(&access, "~/plans").unwrap();
     let definition = snapshot.definition(entry).unwrap();
-    let mut resolved = Resolver::new(&snapshot.config, &snapshot.trust, &SystemBackend)
-        .resolve(&entry.id)
-        .unwrap();
+    let mut resolved = Resolver::new(
+        &snapshot.config,
+        &snapshot.trust,
+        &spelaion_config::SystemBackend,
+    )
+    .resolve(&entry.id)
+    .unwrap();
     resolved.password =
         spelaion_config::Password::Value(spelaion_driver_api::Secret::new("spelaion"));
     resolved.params.read_only = true;
@@ -536,9 +541,13 @@ async fn server_plans_return_the_core_tree_and_never_analyze() {
         let access = server.begin().await;
         let (snapshot, entry) = exposed_entry(&access, "~/plans").unwrap();
         let definition = snapshot.definition(entry).unwrap();
-        let mut resolved = Resolver::new(&snapshot.config, &snapshot.trust, &SystemBackend)
-            .resolve(&entry.id)
-            .unwrap();
+        let mut resolved = Resolver::new(
+            &snapshot.config,
+            &snapshot.trust,
+            &spelaion_config::SystemBackend,
+        )
+        .resolve(&entry.id)
+        .unwrap();
         resolved.password =
             spelaion_config::Password::Value(spelaion_driver_api::Secret::new(password));
         resolved.params.read_only = true;
@@ -1845,9 +1854,13 @@ async fn admin_connection(server: &SpelaionMcp, id: &str, user_dir: &Path) -> Op
         source: Source::User,
         path: id.into(),
     };
-    let resolved = Resolver::new(&snapshot.config, &snapshot.trust, &SystemBackend)
-        .resolve(&id)
-        .unwrap();
+    let resolved = Resolver::new(
+        &snapshot.config,
+        &snapshot.trust,
+        &spelaion_config::SystemBackend,
+    )
+    .resolve(&id)
+    .unwrap();
     open_connection(
         resolved,
         &server.state.engines,
@@ -1997,9 +2010,13 @@ async fn tunnelled_sessions_ended_by_the_server_are_replaced() {
         let access = server.begin().await;
         let snapshot = access.as_ref().unwrap();
         let (_, entry) = exposed_entry(&access, "~/behind").unwrap();
-        let resolved = Resolver::new(&snapshot.config, &snapshot.trust, &SystemBackend)
-            .resolve(&entry.id)
-            .unwrap();
+        let resolved = Resolver::new(
+            &snapshot.config,
+            &snapshot.trust,
+            &spelaion_config::SystemBackend,
+        )
+        .resolve(&entry.id)
+        .unwrap();
         let learnt = open_connection(
             resolved,
             &server.state.engines,
@@ -2077,9 +2094,13 @@ async fn cached_tunnelled_sessions_wait_for_review_of_team_pins() {
     let server = server(Some(&repo), &user, false);
     let access = server.begin().await;
     let (snapshot, entry) = exposed_entry(&access, "~/behind").unwrap();
-    let resolved = Resolver::new(&snapshot.config, &snapshot.trust, &SystemBackend)
-        .resolve(&entry.id)
-        .unwrap();
+    let resolved = Resolver::new(
+        &snapshot.config,
+        &snapshot.trust,
+        &spelaion_config::SystemBackend,
+    )
+    .resolve(&entry.id)
+    .unwrap();
     let learned = user.join("fixture-host-keys");
     let opened = open_connection(
         resolved,
@@ -2281,6 +2302,7 @@ async fn a_read_that_times_out_says_so() {
         user_dir: user_dir.clone(),
         timeout: Duration::from_millis(300),
         read_only: false,
+        secret_command_limit: spelaion_config::SECRET_COMMAND_LIMIT,
     })
     .unwrap();
     let slow = query(
@@ -2692,9 +2714,13 @@ async fn oracle_agent_queries_pass_the_barrier_through_the_server() {
         let access = server.begin().await;
         let (snapshot, entry) = exposed_entry(&access, &id).unwrap();
         let definition = snapshot.definition(entry).unwrap();
-        let mut resolved = Resolver::new(&snapshot.config, &snapshot.trust, &SystemBackend)
-            .resolve(&entry.id)
-            .unwrap();
+        let mut resolved = Resolver::new(
+            &snapshot.config,
+            &snapshot.trust,
+            &spelaion_config::SystemBackend,
+        )
+        .resolve(&entry.id)
+        .unwrap();
         resolved.password =
             spelaion_config::Password::Value(spelaion_driver_api::Secret::new("spelaion"));
         let open = open_connection(
@@ -3077,6 +3103,56 @@ async fn secret_provider_failure_is_safe_in_the_mcp_result_and_persisted_audit()
     assert!(!entry.detail.as_deref().unwrap().contains(&reference));
     assert!(!entry.detail.as_deref().unwrap().contains("cmd:"));
     assert!(!entry.detail.as_deref().unwrap().contains("stderr"));
+}
+
+/// A `cmd:` secret that prints part of its secret and then waits (for input, a sign-in, a network
+/// that does not answer) fails the call once its time limit passes, saying so, and neither the
+/// answer nor the audit log shows its command or what it printed (SDB-510).
+#[tokio::test]
+async fn a_hanging_secret_command_fails_the_call_in_bounded_time() {
+    let user_dir = temp("hanging-secret");
+    let db = database(&user_dir);
+    std::fs::create_dir_all(user_dir.join("connections")).unwrap();
+    #[cfg(windows)]
+    let command = "echo fake-s3cret-part& ping -n 60 127.0.0.1 >nul";
+    #[cfg(unix)]
+    let command = "printf fake-s3cret-part; sleep 60; true";
+    std::fs::write(
+        user_dir.join("connections/notes.toml"),
+        writable_connection(&db, &format!("password = {{ secret = 'cmd:{command}' }}")),
+    )
+    .unwrap();
+    let limit = Duration::from_secs(2);
+    let server = SpelaionMcp::new(ServerOptions {
+        workspace: None,
+        user_dir: user_dir.clone(),
+        timeout: Duration::from_secs(10),
+        read_only: false,
+        secret_command_limit: limit,
+    })
+    .unwrap();
+
+    let started = std::time::Instant::now();
+    let result = query(&server, "~/notes", "select 1").await;
+    let took = started.elapsed();
+
+    assert!(took >= limit, "the command ran its time: {took:?}");
+    assert!(
+        took < limit * 5,
+        "the call failed soon after the limit: {took:?}"
+    );
+    assert_eq!(code(&result), ("connection_unavailable".into(), false));
+    let expected =
+        "the configured command secret provider did not finish within 2 seconds and was stopped";
+    let response = body(&result);
+    assert_eq!(response, expected);
+    let entry = &app_store(&user_dir).recent(1).unwrap()[0];
+    assert_eq!(entry.decision, Decision::Rejected);
+    assert_eq!(entry.detail.as_deref(), Some(expected));
+    for told in [response.as_str(), entry.detail.as_deref().unwrap()] {
+        assert!(!told.contains("s3cret"), "{told}");
+        assert!(!told.contains("cmd:"), "{told}");
+    }
 }
 
 /// An unknown prompt, an unknown argument or one that is not text is an invalid request whose

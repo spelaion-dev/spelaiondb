@@ -124,9 +124,9 @@ pub use resolve::{
     ResolvedProxy, ResolvedSession, ResolvedSsm, ResolvedTunnel, Resolver, TunnelSettings,
 };
 pub use secrets::{
-    KEYCHAIN_NOT_KEPT, KEYCHAIN_SERVICE, KEYCHAIN_UNAVAILABLE, SecretBackend, SecretRef,
-    SystemBackend, forget_key_passphrase, key_passphrase_remembered, remember_key_passphrase,
-    remembered_key_passphrase,
+    CommandError, KEYCHAIN_NOT_KEPT, KEYCHAIN_SERVICE, KEYCHAIN_UNAVAILABLE, SECRET_COMMAND_LIMIT,
+    SecretBackend, SecretRef, SystemBackend, SystemBackendWithLimit, forget_key_passphrase,
+    key_passphrase_remembered, remember_key_passphrase, remembered_key_passphrase,
 };
 pub use settings_files::{
     PERSONAL_FILE_MAX, PersonalFiles, PersonalFilesBefore, PersonalFilesPlan, apply_personal_files,

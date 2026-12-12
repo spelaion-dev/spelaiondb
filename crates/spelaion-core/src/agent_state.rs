@@ -112,7 +112,10 @@ impl AgentFailure {
             ResolveError::MissingVariables { .. }
             | ResolveError::Config(_)
             | ResolveError::Secret { .. }
-            | ResolveError::SecretProvider { .. } => {
+            | ResolveError::SecretProvider { .. }
+            // A command that waited for a sign-in or for input waits again: the user must
+            // look at it first.
+            | ResolveError::SecretProviderTimedOut { .. } => {
                 Self::new(FailureCode::ConnectionUnavailable, false)
             }
         }
@@ -501,6 +504,12 @@ mod tests {
         });
         assert_eq!(provider.code(), FailureCode::ConnectionUnavailable);
         assert!(!provider.retry());
+        let timed_out = AgentFailure::from_resolve(&ResolveError::SecretProviderTimedOut {
+            provider: spelaion_config::SecretProviderKind::Command,
+            limit: spelaion_config::SECRET_COMMAND_LIMIT,
+        });
+        assert_eq!(timed_out.code(), FailureCode::ConnectionUnavailable);
+        assert!(!timed_out.retry());
     }
 
     #[test]
