@@ -67,6 +67,28 @@ impl FakeKubectl {
     fn release(&self) {
         std::fs::write(self.dir.join("release"), "").unwrap();
     }
+
+    /// Where the child of a `+child` resource forwarding `remote_port` listens, once it has
+    /// started.
+    async fn child(&self, remote_port: u16) -> std::net::SocketAddr {
+        let file = self.dir.join(format!("child-{remote_port}"));
+        let started = std::time::Instant::now();
+        loop {
+            if let Ok(port) = std::fs::read_to_string(&file) {
+                let local = std::net::SocketAddr::from(([127, 0, 0, 1], port.parse().unwrap()));
+                assert!(
+                    tokio::net::TcpStream::connect(local).await.is_ok(),
+                    "the child listens"
+                );
+                return local;
+            }
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(20),
+                "the stand-in never started its child"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
 }
 
 impl Drop for FakeKubectl {
@@ -186,6 +208,90 @@ async fn when_one_forward_ends_the_others_are_stopped() {
             reason: "error: lost connection to pod".into()
         },
         "closing keeps why it went down"
+    );
+}
+
+/// SDB-511: closing the tunnel stops kubectl and what it started (a credential plugin), and
+/// waits for them: when it returns, neither listens any more.
+#[tokio::test]
+async fn closing_a_kubernetes_tunnel_stops_what_kubectl_started() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fake = FakeKubectl::new("close-tree");
+    let tunnel = Arc::new(KubeTunnel::new(fake.spec("svc/postgres+child")));
+    let local = tunnel.forward(5432).await.unwrap();
+    let child = fake.child(5432).await;
+    tunnel.close().await;
+    assert!(
+        tokio::net::TcpStream::connect(local).await.is_err(),
+        "kubectl outlived the close"
+    );
+    assert!(
+        tokio::net::TcpStream::connect(child).await.is_err(),
+        "kubectl's child outlived the close"
+    );
+}
+
+/// SDB-511: a kubectl that fails leaves nothing it started running, by the time the failure is
+/// reported.
+#[tokio::test]
+async fn a_kubectl_that_fails_leaves_nothing_behind() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fake = FakeKubectl::new("fail-tree");
+    let tunnel = Arc::new(KubeTunnel::new(fake.spec("svc/missing+child")));
+    let err = tunnel.forward(5432).await.unwrap_err();
+    assert!(
+        matches!(&err, KubeError::Kubectl(m) if m.contains("not found")),
+        "{err}"
+    );
+    let file = fake.dir.join("child-5432");
+    let port: u16 = std::fs::read_to_string(file).unwrap().parse().unwrap();
+    assert!(
+        tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_err(),
+        "kubectl's child outlived its failure"
+    );
+}
+
+/// SDB-511: a kubectl that ends on its own (a lost pod) takes what it started with it.
+#[tokio::test]
+async fn a_kubectl_that_ends_takes_its_child_with_it() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fake = FakeKubectl::new("ends-tree");
+    let tunnel = Arc::new(KubeTunnel::new(fake.spec("svc/postgres+child")));
+    let ending = tunnel.forward(6379).await.unwrap();
+    let child = fake.child(6379).await;
+    let mut state = tunnel.state();
+    let _ = tokio::net::TcpStream::connect(ending).await;
+    assert_eq!(
+        down_reason(&mut state).await,
+        "error: lost connection to pod"
+    );
+    assert!(
+        stops_listening(child, std::time::Duration::from_secs(10)).await,
+        "kubectl's child was left running"
+    );
+    tunnel.close().await;
+}
+
+/// SDB-511: an opening given up before kubectl listens (the caller dropped it) stops kubectl
+/// and what it started.
+#[tokio::test]
+async fn a_cancelled_kubernetes_opening_stops_what_kubectl_started() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fake = FakeKubectl::new("cancel-tree");
+    let tunnel = Arc::new(KubeTunnel::new(fake.spec("svc/gated+child")));
+    let forwarding = tokio::spawn({
+        let tunnel = tunnel.clone();
+        async move { tunnel.forward(5432).await }
+    });
+    let child = fake.child(5432).await;
+    assert_eq!(*tunnel.state().borrow(), TunnelState::Opening);
+    forwarding.abort();
+    assert!(forwarding.await.unwrap_err().is_cancelled());
+    assert!(
+        stops_listening(child, std::time::Duration::from_secs(10)).await,
+        "kubectl's child was left running"
     );
 }
 

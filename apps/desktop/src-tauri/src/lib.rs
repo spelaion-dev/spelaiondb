@@ -7923,8 +7923,9 @@ pub fn run() {
         if let tauri::RunEvent::Opened { urls } = &event {
             launch::opened(app, urls);
         }
-        // Tauri exits without dropping the state: stop each `kubectl port-forward`
-        // first, or it would outlive the app (ADR-015).
+        // Tauri exits without dropping the state: close every tunnel first, or a
+        // `kubectl port-forward` (ADR-015), a hop's command or what they started would
+        // outlive the app.
         if let tauri::RunEvent::Exit = event {
             let state = app.state::<AppState>();
             // The open tabs the core already has are written now, not in a second
