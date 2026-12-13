@@ -247,8 +247,11 @@ fn left_out(label: &str, dialect: &dyn Dialect, script: &str) -> Option<String> 
     // CQL and TDengine send no statement without a word (a lone string or `$$` body, a lone
     // sign), which their servers would refuse anyway.
     let wordless_allowed = matches!(label, "cassandra" | "tdengine");
-    // A custom delimiter can be any text: what is left between statements is not checked then.
-    let custom_delimiter = mysql && script.to_ascii_lowercase().contains("delimiter");
+    // A custom delimiter (MySQL's `DELIMITER`, Firebird's `SET TERM`) can be any text: what is
+    // left between statements is not checked then.
+    let lower = script.to_ascii_lowercase();
+    let custom_delimiter =
+        (mysql && lower.contains("delimiter")) || (label == "firebird" && lower.contains("term"));
     for gap in &gaps {
         if !custom_delimiter {
             let masked: String = script[gap.clone()]
@@ -894,6 +897,9 @@ fn soup() -> S {
         "\nGO\n",
         "DELIMITER $$\n",
         "delimiter ;;\n",
+        "SET TERM ^ ;\n",
+        "set term ;^\n",
+        "^",
         "BEGIN",
         "begin atomic",
         "begin tran",
@@ -1179,6 +1185,21 @@ const HARMLESS: &[Known] = &[
             !itself && dialect.refuse_statement(text).is_some()
         },
     },
+    // `SET TERM ^ ;\nselect 1;\n@x 'a\n'^`: under `^` the `@` line is SQL of the statement,
+    // but on its own, where `;` ends statements, it is a client command line (and a `SET TERM`
+    // line there a line of its own). Harmless: a statement that holds such a line on its own is
+    // refused (`refuse_statement`) and never sent.
+    Known {
+        labels: &["firebird"],
+        property: "reads_alike_alone",
+        card: "SDB-663",
+        shape: |dialect, script, span| {
+            let text = span.text(script);
+            let alone = dialect.split_statements(text);
+            let itself = alone.len() == 1 && alone[0].start == 0 && alone[0].end == text.len();
+            !itself && dialect.refuse_statement(text).is_some()
+        },
+    },
 ];
 
 /// Whether each byte of `script` is code for the dialect's `code_ranges`.
@@ -1345,6 +1366,29 @@ fn readers_agree_on_the_disagreements_already_fixed() {
         ),
         "copy"
     );
+}
+
+/// The examples of [`HARMLESS`]: each statement reads otherwise on its own, and is refused.
+#[test]
+fn harmless_disagreements_are_refused() {
+    let firebird = dialect("firebird");
+    let script = "SET TERM ^ ;\nselect 1;\n@x 'a\n'^";
+    let span = &firebird.split_statements(script)[0];
+    let in_script: Vec<Range<usize>> = firebird
+        .code_ranges(script)
+        .into_iter()
+        .filter(|r| r.start >= span.start && r.end <= span.end)
+        .map(|r| r.start - span.start..r.end - span.start)
+        .collect();
+    assert_ne!(in_script, firebird.code_ranges(span.text(script)));
+    assert!(known(
+        "firebird",
+        "reads_alike_alone",
+        firebird.as_ref(),
+        script,
+        span
+    ));
+    assert!(reads_alike_alone("firebird", firebird.as_ref(), script).is_ok());
 }
 
 proptest! {

@@ -26,9 +26,10 @@ impl Dialect for FirebirdDialect {
         "firebird"
     }
 
-    /// A client command line (ADR-078) is resolved only by the editor's run: never sent.
+    /// A client command line (ADR-078) is resolved only by the editor's run: never sent. Nor is
+    /// a statement that holds a client's line of its own after a `;` ([`refuse_client_lines`]).
     fn refuse_statement(&self, statement: &str) -> Option<spelaion_driver_api::RequestError> {
-        crate::refuse_client_command(statement)
+        crate::refuse_client_command(statement).or_else(|| refuse_client_lines(statement))
     }
 
     fn split_statements(&self, script: &str) -> Vec<StatementSpan> {
@@ -44,6 +45,43 @@ impl Dialect for FirebirdDialect {
     fn quote_identifier(&self, ident: &str) -> String {
         format!("\"{}\"", ident.replace('"', "\"\""))
     }
+}
+
+/// Refuses a statement that, read on its own, holds a client's line: a `SET TERM` line, or a
+/// client command line (ADR-078) after a `;` (SDB-663). Under a `SET TERM ^` of its script such
+/// a line is SQL of the statement (`select 1;` then a line `@x 'a`, in one statement up to
+/// `^`), but on its own, where `;` ends statements, it is a line of its own, with no strings or
+/// comments in it: the two readings of the statement differ. Neither line is SQL the server
+/// runs (no Firebird statement starts with `@`, and `SET TERM` is `isql`'s), so the statement
+/// is never sent, whichever reading its checks took.
+fn refuse_client_lines(statement: &str) -> Option<spelaion_driver_api::RequestError> {
+    let mut after_end = false;
+    for region in FirebirdScanner::new(statement) {
+        match region.kind {
+            RegionKind::StatementEnd { .. } => after_end = true,
+            // A `SET TERM` line (no statement of its own) anywhere, or a command line after a
+            // `;`: one that starts the statement is `refuse_client_command`'s.
+            RegionKind::MetaLine { statement } if statement.is_none() || after_end => {
+                return Some(spelaion_driver_api::RequestError {
+                    position: region.range.start,
+                    message: "this statement holds a line isql reads as its own (a SET TERM \
+                              line, or a line starting with @ after a ;), which is never sent \
+                              to the server as SQL"
+                        .into(),
+                });
+            }
+            RegionKind::Code
+            | RegionKind::String
+            | RegionKind::QuotedName
+            | RegionKind::Comment
+            | RegionKind::ExecutableComment
+            | RegionKind::QuotedBody
+            | RegionKind::CopyData
+            | RegionKind::CopyEnd
+            | RegionKind::MetaLine { .. } => {}
+        }
+    }
+    None
 }
 
 /// Whether a word can start at byte `i`: no byte of a name is before it. White space outside
@@ -553,6 +591,33 @@ mod tests {
         );
         assert!(FirebirdDialect.refuse_statement("@set x = 1").is_some());
         assert!(FirebirdDialect.refuse_statement("select 1").is_none());
+    }
+
+    #[test]
+    fn a_statement_holding_a_client_line_is_refused() {
+        // Under `SET TERM ^` the `@` line is part of the statement; on its own, where `;` ends
+        // statements, it is a command line (SDB-663): never sent, whichever reading.
+        let script = "SET TERM ^ ;\nselect 1 from rdb$database;\n@x 'a\n'^";
+        let spans = FirebirdDialect.split_statements(script);
+        assert_eq!(spans.len(), 1);
+        let text = spans[0].text(script);
+        assert_eq!(text, "select 1 from rdb$database;\n@x 'a\n'");
+        assert!(FirebirdDialect.refuse_statement(text).is_some(), "{text:?}");
+        // A `SET TERM` line read on its own anywhere in a statement.
+        assert!(
+            FirebirdDialect
+                .refuse_statement("select 1 from rdb$database;\nset term ;")
+                .is_some()
+        );
+        // A `;` alone, an `@` in a string or a module's body are no reason.
+        for fine in [
+            "select 1 from rdb$database;\nselect 2 from rdb$database",
+            "select 'x;\n@y' from rdb$database",
+            "execute block as begin x = 1;\nsuspend; end",
+            "select 1 from rdb$database",
+        ] {
+            assert!(FirebirdDialect.refuse_statement(fine).is_none(), "{fine:?}");
+        }
     }
 
     #[test]
