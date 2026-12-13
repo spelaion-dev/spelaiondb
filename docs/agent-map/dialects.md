@@ -199,9 +199,10 @@
   - **At a line feed only**: MySQL 8.4 and MariaDB 11.4 (`--` and `#`, `PREPARE` of a string
     with `CHAR(13)`), SQLite 3.37 and libSQL 0.24.33, Oracle 26ai (`DBMS_SQL.PARSE` with
     `CHR(13)`), ClickHouse 25.8 (`--` and `#`), Databend 1.2.881, TDengine 3.3.6, SurrealDB
-    4.0.1 (`--`, `#`, `//`) and InfluxDB 3.12.2 (DataFusion). The standard reading under
-    `flightsql` and for a plugin's engine keeps the line feed (`LineCommentEnd::LineFeed`);
-    GizmoSQL and H2 take `LineBreak`.
+    4.0.1 (`--`, `#`, `//`) and InfluxDB 3.12.2 (DataFusion).
+  - **A server not known** (`flightsql`, a plugin's engine) is read with `LineBreak`, as
+    GizmoSQL and H2 are: the side that fails closed. InfluxDB 3 connects as `flightsql`, so a
+    lone carriage return in its comments reads as ending them.
   - **HSQLDB 2.7** (its `Scanner`'s source, not run) runs a `--` comment to the first
     carriage return after it, past any line feed, and only with none to the first line feed
     (`hsqldb_opening` in `standard.rs`). A carriage return the core does not send (only white
