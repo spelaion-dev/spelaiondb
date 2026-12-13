@@ -4,8 +4,9 @@ use crate::scanner::{self, RegionKind, SemicolonScanner};
 
 /// Trino's dialect, and Presto's (the same grammar): standard SQL's lexical rules. `'…'`
 /// strings and `"…"` names with doubled quotes and no backslash escapes, `--` comments and
-/// block comments that do not nest. The server runs one statement per request, so a script is
-/// always split here first.
+/// block comments that do not nest. A `--` comment ends at a carriage return as well as at a
+/// line feed, as both servers end it (SDB-551, checked against Trino 479 and Presto 0.295). The
+/// server runs one statement per request, so a script is always split here first.
 pub struct TrinoDialect;
 
 impl Dialect for TrinoDialect {
@@ -33,20 +34,33 @@ impl Dialect for TrinoDialect {
     }
 }
 
-pub(crate) fn split(script: &str) -> Vec<StatementSpan> {
+fn split(script: &str) -> Vec<StatementSpan> {
     scanner::statements(SemicolonScanner::new(script, opening))
 }
 
 /// What lies outside strings, names and comments, read by the scanner.
-pub(crate) fn code_ranges(script: &str) -> Vec<std::ops::Range<usize>> {
+fn code_ranges(script: &str) -> Vec<std::ops::Range<usize>> {
     scanner::code_ranges(SemicolonScanner::new(script, opening))
+}
+
+/// Trino's reading: the standard one, with a `--` comment that ends at a carriage return or a
+/// line feed, which it includes.
+pub(crate) fn opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
+    match script.as_bytes()[i..] {
+        [b'-', b'-', ..] => Some((
+            RegionKind::Comment,
+            crate::through_line_break(script.as_bytes(), i),
+        )),
+        _ => standard_opening(script, i),
+    }
 }
 
 /// The string, quoted name or comment that starts at byte `i`, with the byte after it; `None`
 /// when none starts there. The scanner's one reading of standard SQL's: `'…'` and `"…"` with
-/// doubled quotes, `--` and block comments that do not nest (Trino's statements, and the
-/// standard dialect's, end at a `;` outside them: [`SemicolonScanner`]).
-pub(crate) fn opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
+/// doubled quotes, `--` comments to a line feed and block comments that do not nest (the
+/// standard dialect's statements, and Trino's, end at a `;` outside them:
+/// [`SemicolonScanner`]).
+pub(crate) fn standard_opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
     let b = script.as_bytes();
     match *b.get(i)? {
         q @ (b'\'' | b'"') => {

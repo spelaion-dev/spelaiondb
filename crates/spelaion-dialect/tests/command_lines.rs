@@ -65,6 +65,14 @@ fn a_command_line_is_a_statement_of_its_own_that_is_refused() {
                 vec!["@Export {\"format\": \"csv\"}"],
             ),
         ] {
+            // HSQLDB ends a `--` comment at the first carriage return after it, past any line
+            // feed (SDB-551): with a line feed after the comment, the command line is in it.
+            let script = if engine == "hsqldb" {
+                script.replace("-- first\n\n", "-- first\r\n\r\n")
+            } else {
+                script.to_string()
+            };
+            let script = script.as_str();
             let got = statements(d.as_ref(), script);
             assert_eq!(got, expected, "{engine}: {script:?}");
             let command = got.iter().find(|s| s.starts_with('@')).unwrap();

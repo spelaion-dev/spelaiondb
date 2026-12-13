@@ -184,12 +184,8 @@ pub fn skip_non_code(script: &str, i: usize) -> Option<usize> {
             }
             Some(b.len())
         }
-        b'/' if b.get(i + 1) == Some(&b'/') => Some(
-            b[i..]
-                .iter()
-                .position(|&c| c == b'\n')
-                .map_or(b.len(), |n| i + n),
-        ),
+        // To a carriage return or a line feed, as Neo4j ends it (SDB-551).
+        b'/' if b.get(i + 1) == Some(&b'/') => Some(crate::line_break_from(b, i)),
         b'/' if b.get(i + 1) == Some(&b'*') => Some(
             b[i + 2..]
                 .windows(2)

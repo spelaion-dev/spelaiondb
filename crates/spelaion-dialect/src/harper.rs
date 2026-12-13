@@ -121,8 +121,10 @@ fn closed_by(b: &[u8], i: usize, close: u8) -> usize {
         .map_or(b.len(), |at| i + 1 + at + 1)
 }
 
+/// Where the `--` comment that starts at `i` ends: at a carriage return or a line feed, as
+/// Harper ends it (SDB-551).
 fn line_end(script: &str, i: usize) -> usize {
-    script[i..].find('\n').map_or(script.len(), |end| i + end)
+    crate::line_break_from(script.as_bytes(), i)
 }
 
 /// The string, quoted name or comment that starts at byte `i`, with the byte after it; `None`

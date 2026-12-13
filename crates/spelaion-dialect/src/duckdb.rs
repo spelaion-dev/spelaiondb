@@ -169,13 +169,11 @@ fn opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
             skip_quoted(b, i, b'\'', escape_string(script, i)),
         )),
         b'"' => Some((RegionKind::QuotedName, skip_quoted(b, i, b'"', false))),
-        b'-' if b.get(i + 1) == Some(&b'-') => Some((
-            RegionKind::Comment,
-            b[i..]
-                .iter()
-                .position(|&c| c == b'\n')
-                .map_or(b.len(), |p| i + p + 1),
-        )),
+        // To a carriage return or a line feed, as PostgreSQL's lexer, which DuckDB's is
+        // (SDB-551).
+        b'-' if b.get(i + 1) == Some(&b'-') => {
+            Some((RegionKind::Comment, crate::through_line_break(b, i)))
+        }
         b'/' if b.get(i + 1) == Some(&b'*') => Some((RegionKind::Comment, block_comment_end(b, i))),
         b'$' if i == 0 || !is_ident_byte(b[i - 1]) || white_space_before(script, i) => {
             let tag_end = dollar_tag(b, i)?;

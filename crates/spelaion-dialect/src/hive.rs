@@ -79,13 +79,11 @@ fn opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
             }
             Some((RegionKind::QuotedName, b.len()))
         }
-        b'-' if b.get(i + 1) == Some(&b'-') => Some((
-            RegionKind::Comment,
-            b[i..]
-                .iter()
-                .position(|&c| c == b'\n')
-                .map_or(b.len(), |p| i + p + 1),
-        )),
+        // To a carriage return or a line feed, as Hive's, Spark's and Impala's lexers end it
+        // (SDB-551).
+        b'-' if b.get(i + 1) == Some(&b'-') => {
+            Some((RegionKind::Comment, crate::through_line_break(b, i)))
+        }
         b'/' if b.get(i + 1) == Some(&b'*') => Some((
             RegionKind::Comment,
             script[i + 2..]

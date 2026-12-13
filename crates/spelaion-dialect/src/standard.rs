@@ -1,20 +1,93 @@
 use spelaion_driver_api::{Dialect, StatementSpan};
 
+use crate::scanner::{self, Opening, RegionKind, SemicolonScanner};
+
 /// Standard SQL's lexical rules, under an engine's own name: what the core reads a script of an
 /// engine with as long as it knows nothing more of its SQL (the Flight SQL engines, which may be
-/// any server). `'…'` strings and `"…"` names with doubled quotes, `--` and block comments: the
-/// same splitter as Trino's.
+/// any server). `'…'` strings and `"…"` names with doubled quotes, `--` and block comments that
+/// do not nest, a statement ended by a `;` outside them: Trino's reading.
+///
+/// Where a `--` comment ends is the one thing the servers read this way are known to differ on
+/// that the reading follows (SDB-551): see [`LineCommentEnd`].
 ///
 /// The name is the engine's, never another's: the core's barriers are chosen by dialect name,
 /// and an engine read this way has none (ADR-041).
 pub struct StandardDialect {
     name: &'static str,
+    opening: Opening,
+}
+
+/// Where a server read the standard way ends a `--` comment (SDB-551). The standard leaves the
+/// newline to the implementation, and servers differ: `SELECT 1 AS a -- c\r, 2 AS b` returns
+/// two columns on DuckDB and one on InfluxDB 3.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LineCommentEnd {
+    /// At a line feed: InfluxDB 3's (DataFusion), and the reading of a server not known.
+    LineFeed,
+    /// At a carriage return or a line feed: DuckDB's (GizmoSQL) and H2's.
+    LineBreak,
+    /// At the first carriage return after the comment, past any line feed before it, or, with
+    /// none, at the first line feed: HSQLDB's `Scanner`.
+    FirstCarriageReturn,
 }
 
 impl StandardDialect {
+    /// The standard reading, with `--` comments that end at a line feed.
     pub const fn named(name: &'static str) -> Self {
-        Self { name }
+        Self::reading(name, LineCommentEnd::LineFeed)
     }
+
+    /// The standard reading, with `--` comments that end where `end` says.
+    pub(crate) const fn reading(name: &'static str, end: LineCommentEnd) -> Self {
+        let opening: Opening = match end {
+            LineCommentEnd::LineFeed => crate::trino::standard_opening,
+            LineCommentEnd::LineBreak => crate::trino::opening,
+            LineCommentEnd::FirstCarriageReturn => hsqldb_opening,
+        };
+        Self { name, opening }
+    }
+}
+
+/// HSQLDB's reading: the standard one, with a `--` comment that runs to the first carriage
+/// return after it (and the line feed right after that), or, if there is none, to the first
+/// line feed, as `Scanner.scanCommentAsInlineSeparator` in HSQLDB 2.7 reads the text it is sent.
+/// A carriage return with only white space after it up to a `;` or the end is not sent (the
+/// statement is trimmed), so the comment ends at a line feed before it if there is one, as the
+/// server reads the statement on its own.
+fn hsqldb_opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
+    let b = script.as_bytes();
+    if !b[i..].starts_with(b"--") {
+        return crate::trino::standard_opening(script, i);
+    }
+    let after = i + 2;
+    let line_feed = |to: usize| {
+        b[after..to]
+            .iter()
+            .position(|&c| c == b'\n')
+            .map(|p| after + p + 1)
+    };
+    let end = match b[after..].iter().position(|&c| c == b'\r') {
+        Some(p) => {
+            let p = after + p;
+            let mut k = p + 1;
+            while k < b.len() && crate::is_white_space_at(script, k) {
+                k += 1;
+            }
+            let sent = k < b.len() && b[k] != b';';
+            let through = if b.get(p + 1) == Some(&b'\n') {
+                p + 2
+            } else {
+                p + 1
+            };
+            if sent {
+                through
+            } else {
+                line_feed(p).unwrap_or(through)
+            }
+        }
+        None => line_feed(b.len()).unwrap_or(b.len()),
+    };
+    Some((RegionKind::Comment, end))
 }
 
 impl Dialect for StandardDialect {
@@ -28,11 +101,11 @@ impl Dialect for StandardDialect {
     }
 
     fn split_statements(&self, script: &str) -> Vec<StatementSpan> {
-        crate::trino::split(script)
+        scanner::statements(SemicolonScanner::new(script, self.opening))
     }
 
     fn code_ranges(&self, script: &str) -> Vec<std::ops::Range<usize>> {
-        crate::trino::code_ranges(script)
+        scanner::code_ranges(SemicolonScanner::new(script, self.opening))
     }
 
     /// Always in double quotes, a `"` doubled.
@@ -62,5 +135,37 @@ mod tests {
             .collect();
         assert_eq!(parts, ["select 'a;b'", "select \"c;d\" -- e;", "select 3"]);
         assert_eq!(d.quote_identifier("a\"b"), "\"a\"\"b\"");
+    }
+
+    fn code(d: &StandardDialect, script: &str) -> String {
+        d.code_ranges(script)
+            .into_iter()
+            .map(|r| &script[r])
+            .collect()
+    }
+
+    /// Where a `--` comment ends on each server read this way (SDB-551).
+    #[test]
+    fn a_line_comment_ends_where_the_engine_ends_it() {
+        let script = "select 1 -- c\r, 2 -- d\n, 3";
+        let influx = StandardDialect::named("flightsql");
+        assert_eq!(code(&influx, script), "select 1 , 3");
+        let duckdb = StandardDialect::reading("gizmosql", LineCommentEnd::LineBreak);
+        assert_eq!(code(&duckdb, script), "select 1 , 2 , 3");
+        // HSQLDB: to the first carriage return after the comment, past a line feed.
+        let hsqldb = StandardDialect::reading("hsqldb", LineCommentEnd::FirstCarriageReturn);
+        assert_eq!(code(&hsqldb, script), "select 1 , 2 , 3");
+        assert_eq!(
+            code(&hsqldb, "-- c\ndrop table t /*\r*/ select 1"),
+            "*/ select 1"
+        );
+        assert_eq!(code(&hsqldb, "-- c\r\n, 2"), ", 2");
+        // A carriage return with only white space after it up to a `;` or the end is not
+        // sent: the comment ends at its line feed, as the server reads the trimmed statement.
+        assert_eq!(
+            code(&hsqldb, "select -- c\n1 \r ; select 2"),
+            "select 1 \r ; select 2"
+        );
+        assert_eq!(code(&hsqldb, "select -- c\n1\r\n"), "select 1\r\n");
     }
 }

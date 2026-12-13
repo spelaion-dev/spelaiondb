@@ -69,11 +69,10 @@ fn opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
 }
 
 /// The byte after the string, quoted name or comment that starts at `i`; `None` when none
+/// The byte after the line comment that starts at `i`: it ends at a carriage return or a line
+/// feed, which it includes, as Spanner's lexer ends `--` and `#` comments (SDB-551).
 fn line_end(b: &[u8], i: usize) -> usize {
-    b[i..]
-        .iter()
-        .position(|&c| c == b'\n')
-        .map_or(b.len(), |p| i + p + 1)
+    crate::through_line_break(b, i)
 }
 
 /// Skips a quoted string or name starting at `i` (the opening quote): a backslash escapes the

@@ -1198,6 +1198,57 @@ mod tests {
         );
     }
 
+    /// SDB-551: these servers end a line comment at a lone carriage return too, so the
+    /// statement after one runs: `select 1 -- c\r; drop table t` is two statements there. Read
+    /// to the next line feed, it was one `SELECT`, and the DROP did not ask.
+    #[test]
+    fn a_drop_behind_a_line_comment_ended_by_a_carriage_return_asks() {
+        let cases = [
+            ("postgres", "select 1 --", Risk::Drop),
+            ("duckdb", "select 1 --", Risk::Drop),
+            ("gizmosql", "select 1 --", Risk::Drop),
+            ("sqlserver", "select 1 --", Risk::Drop),
+            ("trino", "select 1 --", Risk::Drop),
+            ("presto", "select 1 --", Risk::Drop),
+            ("h2", "select 1 --", Risk::Drop),
+            ("hsqldb", "select 1 --", Risk::Drop),
+            ("spanner", "select 1 --", Risk::Drop),
+            ("spanner", "select 1 #", Risk::Drop),
+            ("hive", "select 1 --", Risk::Drop),
+            ("spark", "select 1 --", Risk::Drop),
+            ("kyuubi", "select 1 --", Risk::Drop),
+            ("impala", "select 1 --", Risk::Drop),
+            ("firebird", "select 1 from rdb$database --", Risk::Drop),
+            ("cassandra", "select * from t --", Risk::Drop),
+            ("cassandra", "select * from t //", Risk::Drop),
+            ("couchbase", "select 1 --", Risk::Drop),
+            ("neo4j", "RETURN 1 //", Risk::Drop),
+            ("harper", "select 1 --", Risk::DeleteAll),
+        ];
+        for (engine, before, risk) in cases {
+            let dialect = spelaion_dialect::for_engine(engine).unwrap();
+            let after = match (engine, risk) {
+                ("neo4j", _) => "DROP INDEX i",
+                (_, Risk::DeleteAll) => "delete from t",
+                _ => "drop table t",
+            };
+            let script = format!("{before} c\r; {after}");
+            let found: Vec<Risk> = script_risks(dialect.as_ref(), &script, &NONE)
+                .into_iter()
+                .map(|r| r.risk)
+                .collect();
+            assert_eq!(found, [risk], "{engine}: {script:?}");
+        }
+        // Behind one at a statement's start, too, as on Dremio.
+        for engine in ["postgres", "sqlserver", "trino", "gizmosql", "hive"] {
+            assert_eq!(
+                destructive(engine, "-- c\rdrop table t /*\nselect 1 */"),
+                Some(Risk::Drop),
+                "{engine}"
+            );
+        }
+    }
+
     #[test]
     fn unreadable_writes_still_ask() {
         assert_eq!(

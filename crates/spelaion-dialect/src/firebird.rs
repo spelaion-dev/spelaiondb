@@ -152,11 +152,10 @@ fn skip_q_quote(b: &[u8], quote: usize) -> usize {
     b.len()
 }
 
+/// Where the line comment that starts at `i` ends: at a carriage return or a line feed, as
+/// Firebird's lexer ends it (SDB-551).
 fn line_end(b: &[u8], i: usize) -> usize {
-    b[i..]
-        .iter()
-        .position(|&c| c == b'\n')
-        .map_or(b.len(), |n| i + n)
+    crate::line_break_from(b, i)
 }
 
 fn block_comment_end(b: &[u8], i: usize) -> usize {

@@ -388,8 +388,10 @@ impl<'a> PostgresScanner<'a> {
                 skip_quoted(b, i, b'\'', escape_string(script, i)),
             )),
             b'"' => Some((Opening::QuotedName, skip_quoted(b, i, b'"', false))),
+            // To a carriage return or a line feed: the server's and psql's lexers read
+            // `non_newline` as `[^\n\r]` (SDB-551).
             b'-' if b.get(i + 1) == Some(&b'-') => {
-                Some((Opening::Comment, (line_end(b, i) + 1).min(b.len())))
+                Some((Opening::Comment, crate::through_line_break(b, i)))
             }
             b'/' if b.get(i + 1) == Some(&b'*') => {
                 Some((Opening::Comment, block_comment_end(b, i)))
