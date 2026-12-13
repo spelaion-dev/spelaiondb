@@ -147,7 +147,8 @@ then cleans up after itself, also after a failure or Ctrl+C. It removes only wha
 created: the containers that did not exist before it started (by service name, with
 `docker compose … rm -s -f -v`; never `down`, and it refuses when a named service has a
 container it did not create), the project networks it created, and the
-`%TEMP%\spelaion-e2e-*` folders that appeared during the run, the screenshots it wrote in
+`%TEMP%\spelaion-e2e-*` folders that appeared during the run (not those another checkout's
+smoke wrote, which `e2e-checkout.txt` in each names), the screenshots it wrote in
 `e2e/screenshots` (`failure.png` stays when the smoke did not pass) and all but the last 10
 build and smoke logs. Containers that were there but stopped are stopped again. It ends with a
 summary, also written to `target/full-smoke/last-summary.txt`: build times, steps passed, the
@@ -162,6 +163,7 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
   are checked with `smoke.mjs --list` before the build.
 - `-ManualHalf` adds `--from "direct PostgreSQL"`: only the steps the pull request's Windows
   CI smoke does not run, once that job is green. It refuses `--from` and `--only`.
+- It builds into, and tests, `CARGO_TARGET_DIR\release` when `CARGO_TARGET_DIR` is set.
 - `-NoBuild` reuses `target/release`. Each build records the commit and the working tree it
   built in `target/full-smoke/build.json`; `-NoBuild` refuses a build of another commit or
   tree unless `-AllowStaleBuild` (the summary then warns), and warns without that record.
@@ -191,6 +193,19 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
   `e2e/screenshots/failure.png`. `SPELAION_E2E_UNTIL=<the start of a step's text>` ends the run
   as a pass after that step. CI's Windows job uses it to stop before the steps that need
   `testing/docker` (`.github/workflows/smoke-windows.yml`), so run the rest yourself.
+
+  Runs from several checkouts at once (SDB-80): each run opens a free debugging port of its own
+  (`SPELAION_E2E_PORT` picks one) and its own temporary folder. It tests
+  `SPELAION_E2E_EXE`, else the release build in `CARGO_TARGET_DIR` when that is set, else in
+  `target/release`, and the CLI `SPELAION_E2E_CLI`, else the one beside the app. Before the
+  first step it stops, saying what to run, when the app is missing and, if the run reaches the
+  steps that need `testing/docker` (from "direct PostgreSQL" on), when
+  `testing/docker/keys` is missing (it is generated, not in git) or is not what the running
+  bastions accept. When `testing/docker` runs from another checkout, copy that checkout's
+  `testing/docker/keys` rather than running `gen-keys.sh`. Runs at the same time still share the
+  test servers and their tables (`smoke_part`, `smoke_locks`, the edited tables), so only the
+  steps before "direct PostgreSQL" are safe side by side; `scripts\full-smoke.ps1` stays one run
+  at a time.
 
   To check one step again without the whole run (40–50 minutes), select steps
   (`e2e/steps.mjs`, SDB-618). Without these flags the run is the same as before:

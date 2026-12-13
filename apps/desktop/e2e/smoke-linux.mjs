@@ -26,7 +26,8 @@ if (process.platform !== "linux") {
 }
 
 const root = resolve(import.meta.dirname, "../../..");
-const exe = process.env.SPELAION_E2E_EXE ?? join(root, "target/release/spelaion-desktop");
+// SPELAION_E2E_EXE, else the release build in CARGO_TARGET_DIR when it is set, as smoke.mjs.
+const exe = resolve(process.env.SPELAION_E2E_EXE ?? join(resolve(root, process.env.CARGO_TARGET_DIR || "target"), "release", "spelaion-desktop"));
 const demo = join(root, "examples/demo");
 const keys = join(root, "testing/docker/keys");
 const shots = resolve(process.argv[2] ?? join(import.meta.dirname, "screenshots", "linux"));
@@ -34,7 +35,9 @@ mkdirSync(shots, { recursive: true });
 for (const [path, hint] of [
   [exe, "in apps/desktop, run npx tauri build --no-bundle -- -p spelaion-desktop -p spelaion-cli"],
   [join(demo, "data/shop.db"), "run python examples/demo/make-shop-db.py"],
-  [join(keys, "ca.crt"), "start testing/docker (docker compose -f testing/docker/compose.yaml up -d --wait)"],
+  // The test keys are generated, not in git: a fresh checkout has none (SDB-80).
+  [join(keys, "id_ed25519"), "run bash testing/docker/gen-keys.sh (or copy testing/docker/keys from the checkout that started testing/docker), then docker compose -f testing/docker/compose.yaml up -d --wait"],
+  [join(keys, "ca.crt"), "run bash testing/docker/gen-keys.sh, then start testing/docker (docker compose -f testing/docker/compose.yaml up -d --wait)"],
 ]) {
   if (!existsSync(path)) {
     console.error(`${path} is missing: ${hint}`);
