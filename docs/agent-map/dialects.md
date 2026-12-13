@@ -179,6 +179,36 @@
   in its script it is SQL of the statement, and neither is SQL the server runs. The property
   test keeps that difference in `HARMLESS`, its list of disagreements that stay. Every dialect but SQL Server answers
   `None` to `first_word` for now, and the guard reads the word through its `code_ranges`.
+- **Where a line comment ends** (SDB-551) is each server's, checked by sending
+  `SELECT 1 AS a <comment> c\r, 2 AS b` (two columns: a lone carriage return ends it; one: it
+  does not), with `\n` and with no break as controls. `lib.rs`'s `line_break_from` and
+  `through_line_break` end a comment at either break; `lib.rs`'s
+  `a_line_comment_ends_at_a_carriage_return_where_its_server_ends_it` keeps the table below,
+  `split_properties.rs`'s `carriage_return_comments` gives each such dialect a `… \r` comment,
+  and guard.rs's `a_drop_behind_a_line_comment_ended_by_a_carriage_return_asks` a DROP behind
+  one. A new dialect is checked the same way, and a change here needs its server again.
+  - **At a carriage return or a line feed**: PostgreSQL 17 (`psql -c`), DuckDB 1.5.6 (its
+    Python API, and GizmoSQL over Flight SQL), SQL Server 2022 (`EXEC` of a string with
+    `NCHAR(13)`), Trino 479 and Presto 0.295 (`/v1/statement`), the Spanner emulator 1.5.28
+    (`--` and `#`, `executeSql`), Hive 4.0.1 (JDBC), Cassandra 5.0.9 (`--` and `//`, the
+    Python driver), Firebird 5.0.3 (`EXECUTE STATEMENT` with `ASCII_CHAR(13)`), Couchbase
+    8.0.2 (Query Service), Harper 5.4.3 (`sql` operation), Neo4j 5.26 (`//`, HTTP API) and
+    Dremio (SDB-472). From their lexers' source, not run: Spark's and Kyuubi's
+    (`SqlBaseLexer.g4`), Impala's (`sql-scanner.flex`) and H2's (`Tokenizer`), which also
+    reads `//` as a line comment that the standard reading does not.
+  - **At a line feed only**: MySQL 8.4 and MariaDB 11.4 (`--` and `#`, `PREPARE` of a string
+    with `CHAR(13)`), SQLite 3.37 and libSQL 0.24.33, Oracle 26ai (`DBMS_SQL.PARSE` with
+    `CHR(13)`), ClickHouse 25.8 (`--` and `#`), Databend 1.2.881, TDengine 3.3.6, SurrealDB
+    4.0.1 (`--`, `#`, `//`) and InfluxDB 3.12.2 (DataFusion). The standard reading under
+    `flightsql` and for a plugin's engine keeps the line feed (`LineCommentEnd::LineFeed`);
+    GizmoSQL and H2 take `LineBreak`.
+  - **HSQLDB 2.7** (its `Scanner`'s source, not run) runs a `--` comment to the first
+    carriage return after it, past any line feed, and only with none to the first line feed
+    (`hsqldb_opening` in `standard.rs`). A carriage return the core does not send (only white
+    space after it up to a `;` or the end) does not count, so a statement reads alike alone
+    and in its script.
+  - Not read by a server: MongoDB's and Firestore's languages are the core's own (ADR-056),
+    and OrientDB has no line comments.
 - **The HTTP request language** (`http.rs`, ADR-056) is one `HttpDialect` named after each
   engine that speaks it: Elasticsearch, OpenSearch, Solr, Meilisearch and CouchDB. What they
   share is the reading (`split`: a request starts at a method at a line's start outside a JSON
