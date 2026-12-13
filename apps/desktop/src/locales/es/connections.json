@@ -230,6 +230,15 @@
     "copy": "Copiar diagnóstico",
     "copied": "Copiado",
     "close": "Cerrar el registro de la prueba",
+    "agreed": {
+      "label": "Algoritmos acordados con el servidor",
+      "kex": "Intercambio de claves",
+      "hostKey": "Clave del servidor",
+      "cipher": "Cifrado",
+      "mac": "MAC",
+      "macInCipher": "No hace falta: el cifrado autentica los datos",
+      "directions": "{{toServer}} hacia el servidor, {{fromServer}} desde él"
+    },
     "status": {
       "pending": "En espera",
       "running": "En curso",

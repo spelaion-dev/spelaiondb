@@ -4610,6 +4610,23 @@ export type HistoryPageItem_Serialize = {
 
 export type HistoryStatusItem = "success" | "error" | "cancelled";
 
+/**  What an SSH hop agreed with its server, as the core reports it (SDB-564). */
+export type HopAlgorithmsItem = {
+	kex: string,
+	hostKey: string,
+	toServer: HopDirectionItem,
+	fromServer: HopDirectionItem,
+};
+
+/**
+ *  One direction of a hop's traffic: its cipher, and its MAC unless the cipher authenticates
+ *  the data itself.
+ */
+export type HopDirectionItem = {
+	cipher: string,
+	mac: PacketMacItem,
+};
+
 /**  One hop of the tunnel editor. The password travels apart and never reaches the file. */
 export type HopDraftItem = HopDraftItem_Serialize | HopDraftItem_Deserialize;
 
@@ -6259,6 +6276,10 @@ export type OutlineItem = {
 	/**  How many statements the script has. */
 	total: number,
 };
+
+export type PacketMacItem = 
+/**  An authenticated cipher (ChaCha20-Poly1305, AES-GCM): no MAC is used. */
+{ kind: "inCipher" } | { kind: "mac"; name: string };
 
 export type PartComparisonItem = PartComparisonItem_Serialize | PartComparisonItem_Deserialize;
 
@@ -8985,6 +9006,8 @@ export type TestStepItem_Deserialize = {
 	elapsedMs?: number | null,
 	/**  The core's English line, for anything the UI does not translate. */
 	title: string,
+	/**  An SSH hop's: what its key exchange agreed (SDB-564). */
+	agreed?: HopAlgorithmsItem | null,
 };
 
 /**  One line of the connection test's log. */
@@ -8995,6 +9018,8 @@ export type TestStepItem_Serialize = {
 	elapsedMs: number | null,
 	/**  The core's English line, for anything the UI does not translate. */
 	title: string,
+	/**  An SSH hop's: what its key exchange agreed (SDB-564). */
+	agreed: HopAlgorithmsItem | null,
 };
 
 export type TestStepKindItem = TestStepKindItem_Serialize | TestStepKindItem_Deserialize;

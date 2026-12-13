@@ -20,8 +20,8 @@ use crate::hostkeys::{self, KnownHosts};
 use crate::process_tree::ProcessTree;
 use crate::ssm::SsmSession;
 use crate::{
-    HopSpec, HostInfo, Interaction, LocalPort, ProxySpec, SecretRequest, SshError, SsmSpec, Target,
-    TunnelSpec, TunnelStage,
+    Direction, HopAlgorithms, HopSpec, HostInfo, Interaction, LocalPort, PacketMac, ProxySpec,
+    SecretRequest, SshError, SsmSpec, Target, TunnelEvent, TunnelSpec, TunnelStage,
 };
 use spelaion_driver_api::Secret;
 
@@ -341,7 +341,8 @@ impl Lifecycle {
     }
 }
 
-/// Session handler for a hop: verifies the server key and reports if it goes down.
+/// Session handler for a hop: verifies the server key, keeps what the key exchange agreed and
+/// reports if it goes down.
 pub(crate) struct HopHandler {
     hop: usize,
     host: String,
@@ -350,6 +351,8 @@ pub(crate) struct HopHandler {
     ui: Arc<dyn Interaction>,
     outcome: Arc<Mutex<Option<crate::SshError>>>,
     lifecycle: Lifecycle,
+    /// The algorithms of its latest key exchange (SDB-564).
+    agreed: Arc<Mutex<Option<HopAlgorithms>>>,
 }
 
 impl client::Handler for HopHandler {
@@ -374,6 +377,18 @@ impl client::Handler for HopHandler {
             ) => Ok(trusted),
             _ = self.lifecycle.wait_lost_before(self.hop) => Ok(false),
         }
+    }
+
+    /// Keeps the names the key exchange agreed, for the connection test (SDB-564). The shared
+    /// secret is never read: it is key material.
+    async fn kex_done(
+        &mut self,
+        _shared_secret: Option<&[u8]>,
+        names: &russh::Names,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        *self.agreed.lock().expect("lock poisoned") = Some(agreed(names));
+        Ok(())
     }
 
     async fn disconnected(
@@ -466,13 +481,15 @@ impl Tunnel {
     }
 
     /// Like [`Tunnel::connect`], telling `observe` each part as it starts, so the connection
-    /// test can say which one failed (ADR-032). An error belongs to the last part started.
+    /// test can say which one failed (ADR-032), and what each hop's key exchange agreed
+    /// (SDB-564). An error belongs to the last part started.
     pub async fn connect_observed(
         spec: &TunnelSpec,
         known_hosts: &KnownHosts,
         ui: Arc<dyn Interaction>,
-        observe: &(dyn Fn(TunnelStage) + Send + Sync),
+        observe: &(dyn Fn(TunnelEvent) + Send + Sync),
     ) -> Result<Tunnel, SshError> {
+        let started = |stage: TunnelStage| observe(TunnelEvent::Started(stage));
         if spec.hops.is_empty() && spec.proxy.is_none() && spec.ssm.is_none() {
             return Err(SshError::Other("the tunnel has no hops".into()));
         }
@@ -491,7 +508,7 @@ impl Tunnel {
             crate::proxy::refuse_socks4_password(proxy)?;
         }
         if spec.hops.is_empty() && spec.ssm.is_some() {
-            observe(TunnelStage::Ssm);
+            started(TunnelStage::Ssm);
             return Self::ssm_only(spec);
         }
         if spec.proxy.is_some() && spec.hops.first().is_some_and(|h| h.command.is_some()) {
@@ -501,7 +518,7 @@ impl Tunnel {
             ));
         }
         if spec.hops.is_empty() {
-            observe(TunnelStage::Proxy);
+            started(TunnelStage::Proxy);
             return Self::proxy_only(spec, &ui).await;
         }
         if spec.hops.iter().skip(1).any(|h| h.command.is_some()) {
@@ -510,7 +527,7 @@ impl Tunnel {
             ));
         }
         if spec.proxy.is_some() {
-            observe(TunnelStage::Proxy);
+            started(TunnelStage::Proxy);
         }
         // Human interaction is not part of the network handshake timeout.
         let mut proxy = spec.proxy.clone();
@@ -550,7 +567,7 @@ impl Tunnel {
         let mut ssm_sessions = Vec::new();
         let mut ssm_first: Option<SocketAddr> = None;
         if let (Some(ssm), Some(first)) = (&spec.ssm, spec.hops.first()) {
-            observe(TunnelStage::Ssm);
+            started(TunnelStage::Ssm);
             let to = Target {
                 host: first.host.clone(),
                 port: first.port,
@@ -571,10 +588,11 @@ impl Tunnel {
         for (hop, hop_spec) in spec.hops.iter().enumerate() {
             // The first hop behind a proxy starts once the proxy has let us through.
             if hop > 0 || proxy.is_none() || ssm_first.is_some() {
-                observe(TunnelStage::Hop(hop));
+                started(TunnelStage::Hop(hop));
             }
             let (config, hybrid_pin) = hop_config(hop_spec);
             let outcome = Arc::new(Mutex::new(None));
+            let agreed = Arc::new(Mutex::new(None));
             // The questions of this hop's handshake (the unknown-host one) wait for the person:
             // their time is not counted against the connect timeout (ADR-007).
             let asking = Asking::new();
@@ -590,6 +608,7 @@ impl Tunnel {
                 ui: timed_ui.clone(),
                 outcome: outcome.clone(),
                 lifecycle: lifecycle.clone(),
+                agreed: agreed.clone(),
             };
             let timeout = spec.options.connect_timeout;
             let mut command_io = None;
@@ -633,7 +652,7 @@ impl Tunnel {
                                 &timed_ui,
                             )
                             .await?;
-                            observe(TunnelStage::Hop(hop));
+                            started(TunnelStage::Hop(hop));
                             Ok(client::connect_stream(config.clone(), stream, handler)
                                 .await
                                 .map_err(|e| HandshakeFailed::of(&e)))
@@ -714,6 +733,10 @@ impl Tunnel {
                         });
                     }
                 };
+                // The key exchange is done: what it agreed shows while the hop authenticates.
+                if let Some(algorithms) = agreed.lock().expect("lock poisoned").clone() {
+                    observe(TunnelEvent::Agreed { hop, algorithms });
+                }
                 authenticate(&mut session, hop, hop_spec, &ui).await?;
                 Ok(session)
             };
@@ -1253,6 +1276,36 @@ const MAC_ORDER: &[mac::Name] = &[
     mac::HMAC_SHA1,
 ];
 
+/// The names a key exchange agreed (SDB-564). A MAC is only used with a cipher that does not
+/// authenticate the data itself: russh still names one both lists share, which is not used.
+fn agreed(names: &russh::Names) -> HopAlgorithms {
+    let direction = |cipher: &cipher::Name, mac: &mac::Name| Direction {
+        cipher: cipher.as_ref().to_string(),
+        mac: if authenticates_itself(cipher) {
+            PacketMac::InCipher
+        } else {
+            PacketMac::Mac(mac.as_ref().to_string())
+        },
+    };
+    HopAlgorithms {
+        kex: names.kex.as_ref().to_string(),
+        host_key: names.key.as_str().to_string(),
+        to_server: direction(&names.client_cipher, &names.client_mac),
+        from_server: direction(&names.server_cipher, &names.server_mac),
+    }
+}
+
+/// Whether `cipher` is authenticated encryption, which needs no MAC: those of [`CIPHER_ORDER`]
+/// that are (`a_hop_names_the_mac_only_where_one_is_used` holds every entry of it to this).
+fn authenticates_itself(cipher: &cipher::Name) -> bool {
+    [
+        cipher::CHACHA20_POLY1305,
+        cipher::AES_256_GCM,
+        cipher::AES_128_GCM,
+    ]
+    .contains(cipher)
+}
+
 /// What a hop offers its server (ADR-097): the algorithms above, the host key types `known_hosts`
 /// pins for it first, and russh's compression.
 fn preferred(pinned: &[Algorithm]) -> Preferred {
@@ -1561,6 +1614,20 @@ mod tests {
         seen.sort_unstable();
         seen.dedup();
         assert_eq!(seen.len(), ours.len(), "a name is offered twice");
+    }
+
+    /// SDB-564: the connection test says no MAC was needed exactly for the authenticated
+    /// ciphers a hop offers; every other one it offers is a CTR mode, which needs a MAC.
+    #[test]
+    fn a_hop_names_the_mac_only_where_one_is_used() {
+        for cipher in CIPHER_ORDER {
+            let name = cipher.as_ref();
+            let aead = name.starts_with("chacha20-poly1305") || name.contains("-gcm");
+            assert_eq!(authenticates_itself(cipher), aead, "{name}");
+            if !aead {
+                assert!(name.ends_with("-ctr"), "{name} must be classified");
+            }
+        }
     }
 
     #[test]

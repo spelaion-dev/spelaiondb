@@ -12468,6 +12468,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   const log = wizard.locator(".test-log");
   assert.equal(await log.locator(".step.ok").count(), 4);
   await log.locator(".step.ok", { hasText: "SSH hop 2: " }).waitFor();
+  // Each hop says what it agreed with its server (SDB-564).
+  await log.locator(".step.ok", { hasText: "SSH hop 2: " }).locator(".agreed", { hasText: "Key exchange" }).waitFor();
   await log.locator(".step.failed", { hasText: "does not exist" }).waitFor();
   await log.locator(".step.failed", { hasText: "check its name" }).waitFor();
   await shot("14b-connection-test-log");
@@ -12480,6 +12482,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.match(diagnostics, /Result: failed at step 5/);
   assert.match(diagnostics, /5\. \[FAILED\] Log in to postgres/);
   assert.match(diagnostics, /Hint: /);
+  assert.match(diagnostics, /Agreed: key exchange \S+, host key \S+, cipher /);
   assert.doesNotMatch(diagnostics, /spelaion/);
   // Network only: the same route, without logging in.
   await wizard.getByRole("button", { name: "Test network only" }).click();

@@ -29,7 +29,6 @@ pub use hostkeys::{KnownHosts, KnownHostsFile};
 pub use process_tree::{OnDrop, ProcessTree};
 pub use ssm::{SsmTools, find_tools as find_ssm_tools, ssm_arguments};
 pub use tunnel::{RemoteExec, RemoteSignals, Tunnel, TunnelState};
-
 /// A tunnel: hops in order. The last one is the one that reaches the target. With a proxy,
 /// the first hop is reached through it; with a proxy and no hops, the proxy alone reaches the
 /// target (ADR-027). AWS SSM works the same way as a proxy does (ADR-050).
@@ -313,6 +312,50 @@ pub enum TunnelStage {
     Ssm,
     /// Connecting to and authenticating on a hop (0-based).
     Hop(usize),
+}
+
+/// What [`Tunnel::connect_observed`] tells its observer while a tunnel opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TunnelEvent {
+    /// A part started; the previous part finished well.
+    Started(TunnelStage),
+    /// A hop (0-based) finished its key exchange, before it authenticates (SDB-564).
+    Agreed {
+        hop: usize,
+        algorithms: HopAlgorithms,
+    },
+}
+
+/// What a hop agreed with its server in its key exchange (SDB-564), so a person can judge an
+/// old server and see what ADR-097's lists change. Names only: the exchange's shared secret is
+/// never read, kept or logged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HopAlgorithms {
+    /// The key exchange, such as `mlkem768x25519-sha256`.
+    pub kex: String,
+    /// The type of host key the server signed with, such as `ssh-ed25519` or `rsa-sha2-512`.
+    pub host_key: String,
+    /// Client to server.
+    pub to_server: Direction,
+    /// Server to client.
+    pub from_server: Direction,
+}
+
+/// How one direction of a hop's traffic is protected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Direction {
+    pub cipher: String,
+    pub mac: PacketMac,
+}
+
+/// How each packet of one direction is authenticated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PacketMac {
+    /// The cipher authenticates the data itself (ChaCha20-Poly1305, AES-GCM): no MAC is used,
+    /// whatever names the two lists shared.
+    InCipher,
+    /// This MAC, such as `hmac-sha2-256-etm@openssh.com` or `hmac-sha1`.
+    Mac(String),
 }
 
 /// Headless: rejects unknown hosts and answers no question.

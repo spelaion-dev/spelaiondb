@@ -230,6 +230,15 @@
     "copy": "Copy diagnostics",
     "copied": "Copied",
     "close": "Close the test log",
+    "agreed": {
+      "label": "Algorithms agreed with the server",
+      "kex": "Key exchange",
+      "hostKey": "Host key",
+      "cipher": "Cipher",
+      "mac": "MAC",
+      "macInCipher": "None needed: the cipher authenticates the data",
+      "directions": "{{toServer}} to the server, {{fromServer}} from it"
+    },
     "status": {
       "pending": "Waiting",
       "running": "Running",

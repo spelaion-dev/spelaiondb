@@ -6595,6 +6595,59 @@ pub struct TestStepItem {
     pub elapsed_ms: Option<u32>,
     /// The core's English line, for anything the UI does not translate.
     pub title: String,
+    /// An SSH hop's: what its key exchange agreed (SDB-564).
+    pub agreed: Option<HopAlgorithmsItem>,
+}
+
+/// What an SSH hop agreed with its server, as the core reports it (SDB-564).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HopAlgorithmsItem {
+    pub kex: String,
+    pub host_key: String,
+    pub to_server: HopDirectionItem,
+    pub from_server: HopDirectionItem,
+}
+
+/// One direction of a hop's traffic: its cipher, and its MAC unless the cipher authenticates
+/// the data itself.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HopDirectionItem {
+    pub cipher: String,
+    pub mac: PacketMacItem,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PacketMacItem {
+    /// An authenticated cipher (ChaCha20-Poly1305, AES-GCM): no MAC is used.
+    InCipher,
+    Mac {
+        name: String,
+    },
+}
+
+impl From<&spelaion_ssh::HopAlgorithms> for HopAlgorithmsItem {
+    fn from(agreed: &spelaion_ssh::HopAlgorithms) -> Self {
+        let direction = |d: &spelaion_ssh::Direction| HopDirectionItem {
+            cipher: d.cipher.clone(),
+            mac: match &d.mac {
+                spelaion_ssh::PacketMac::InCipher => PacketMacItem::InCipher,
+                spelaion_ssh::PacketMac::Mac(name) => PacketMacItem::Mac { name: name.clone() },
+            },
+        };
+        Self {
+            kex: agreed.kex.clone(),
+            host_key: agreed.host_key.clone(),
+            to_server: direction(&agreed.to_server),
+            from_server: direction(&agreed.from_server),
+        }
+    }
 }
 
 impl From<&spelaion_core::TestStep> for TestStepItem {
@@ -6673,6 +6726,7 @@ impl From<&spelaion_core::TestStep> for TestStepItem {
                 .elapsed
                 .map(|e| u32::try_from(e.as_millis()).unwrap_or(u32::MAX)),
             title: step.title(),
+            agreed: step.agreed.as_ref().map(HopAlgorithmsItem::from),
         }
     }
 }
