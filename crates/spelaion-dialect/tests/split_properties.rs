@@ -779,10 +779,36 @@ fn orientdb_name() -> S {
         .boxed()
 }
 
+/// Line comments ended by a lone carriage return, for the dialects whose servers end them there
+/// as well as at a line feed (SDB-551). Dremio's are in its own atoms; HSQLDB's comment runs to
+/// the first carriage return after it, past line feeds, which these scripts do not model (its
+/// own tests in `standard.rs` do).
+fn carriage_return_comments(label: &str) -> Vec<(u32, S)> {
+    let openers: &[&'static str] = match label {
+        "postgres" | "duckdb" | "sqlserver" | "trino" | "presto" | "gizmosql" | "h2"
+        | "firebird" | "hive" | "spark" | "kyuubi" | "impala" | "couchbase" | "harper" => &["--"],
+        "cassandra" => &["--", "//"],
+        "spanner" => &["--", "#"],
+        _ => &[],
+    };
+    openers
+        .iter()
+        .map(|&opener| {
+            (
+                1,
+                text_of(LINE, 10)
+                    .prop_map(move |b| format!("{opener} {b}\r"))
+                    .boxed(),
+            )
+        })
+        .collect()
+}
+
 fn atom(label: &str) -> S {
     let atoms: Vec<(u32, S)> = common_atoms(label)
         .into_iter()
         .chain(extra_atoms(label))
+        .chain(carriage_return_comments(label))
         .collect();
     Union::new_weighted(atoms).boxed()
 }
@@ -860,7 +886,14 @@ fn labelled_script() -> BoxedStrategy<(String, Vec<String>, String)> {
         .map(|label| {
             let l = label.clone();
             script_of(statement(&label))
-                .prop_map(move |(expected, script)| (l.clone(), expected, script))
+                .prop_map(move |(expected, mut script)| {
+                    // HSQLDB ends a `--` comment at the first carriage return after it, past
+                    // any line feed: a separator's would join statements (SDB-551).
+                    if l == "hsqldb" {
+                        script = script.replace('\r', "");
+                    }
+                    (l.clone(), expected, script)
+                })
                 .boxed()
         })
         .collect();

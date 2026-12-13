@@ -185,8 +185,10 @@ fn opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
     }
 }
 
+/// Where the line comment that starts at `i` ends: at a carriage return or a line feed, as
+/// Cassandra's lexer ends `--` and `//` comments (SDB-551).
 fn line_end(script: &str, i: usize) -> usize {
-    script[i..].find('\n').map_or(script.len(), |end| i + end)
+    crate::line_break_from(script.as_bytes(), i)
 }
 
 /// CQL's lexical scanner (ADR-065): the script as regions. Strings, names, `$$` bodies and
