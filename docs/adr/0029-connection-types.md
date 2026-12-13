@@ -3,7 +3,8 @@
 - **Status:** Accepted (implemented; extended by ADR-071: one more safeguard,
   `confirm_agent_writes`; and by ADR-081: `close_idle_transaction_after`; point 5 superseded in
   part by ADR-098: a user may waive `confirm_data_changes` and `confirm_execution` for
-  themselves on types no team defines, and by ADR-101: `smart_commit` too)
+  themselves on types no team defines, and by ADR-101: `smart_commit` too; point 3 amended by
+  ADR-112: SQL Server statements that only show the server do not ask as data changes)
 - **Date:** 2026-11-07
 - **Builds on:** ADR-009 (configuration), ADR-022 (repository trust), ADR-028 (idle sessions)
 
