@@ -80,6 +80,13 @@ use spelaion_store::{AuditApproval, AuditEntry, Decision, Store, StoreError};
 /// Default rows if the connection does not set `mcp.max_rows`.
 pub const DEFAULT_MAX_ROWS: usize = 200;
 
+/// The longest the estimated plan of a write that waits for approval may take on the server
+/// (ADR-071, point 9's note): its `statement_timeout`, or its compile under `SHOWPLAN_XML`.
+const ESTIMATE_PLAN_TIMEOUT: Duration = Duration::from_secs(5);
+/// The longest the person's question waits for the read session that estimate is asked on (its
+/// opening, or another call that holds it): past it the dialog shows no figure.
+const ESTIMATE_WAIT: Duration = Duration::from_secs(10);
+
 #[derive(Debug, Clone)]
 pub struct ServerOptions {
     /// Directory from which `.spelaion/` is searched (usually the current one).
@@ -820,11 +827,13 @@ impl SpelaionMcp {
     async fn ask_person(
         &self,
         client: &Call,
+        access: &Access,
         snapshot: &Snapshot,
         entry: &ConnectionEntry,
         sql: &str,
         cancelled: impl std::future::Future<Output = ()>,
     ) -> Result<(WriteApproval, Asked), (Failure, Option<Asked>)> {
+        tokio::pin!(cancelled);
         let connection = entry.id.to_string();
         if let Err(error) =
             check_write_before_approval(entry.file.engine, sql, &entry.file.mcp.functions)
@@ -856,11 +865,29 @@ impl SpelaionMcp {
                 .map(|root| root.display().to_string()),
             client_name: client.client.clone(),
             audit_session: self.state.audit_session.clone(),
+            estimated_rows: None,
+        };
+        // How many rows it would change, where the engine's estimated plan says so: never
+        // waited on long, and without it the person is asked all the same.
+        let request = tokio::select! {
+            estimated_rows = self.estimate_rows(access, entry, &connection, sql) => ApprovalRequest {
+                estimated_rows,
+                ..request
+            },
+            () = &mut cancelled => {
+                return Err((
+                    Failure::new(
+                        AgentFailure::cancelled_before_running(),
+                        "the call was cancelled before the user was asked: nothing ran",
+                    ),
+                    None,
+                ));
+            }
         };
         let asked_ms = now_ms();
         let outcome = tokio::select! {
             outcome = ask_approval(&self.state.options.user_dir, request, self.approval_wait()) => Some(outcome),
-            () = cancelled => None,
+            () = &mut cancelled => None,
         };
         let asked = |approval| Asked {
             approval,
@@ -896,6 +923,34 @@ impl SpelaionMcp {
                 }
             }
         }
+    }
+
+    /// How many rows the write of `sql` on `entry` would change, as the engine's estimated plan
+    /// of it says, for the approval dialog (ADR-071, point 9's note): asked on the connection's
+    /// read session, inside its read barrier, by the core, and only where the engine has it
+    /// (PostgreSQL, SQL Server). `None` on any failure, or when the session is not had within
+    /// [`ESTIMATE_WAIT`] or the plan within [`ESTIMATE_PLAN_TIMEOUT`]: the person is asked all the
+    /// same, and nothing about it is logged.
+    async fn estimate_rows(
+        &self,
+        access: &Access,
+        entry: &ConnectionEntry,
+        connection: &str,
+        sql: &str,
+    ) -> Option<u64> {
+        if !spelaion_core::plan::estimates_write_rows(entry.file.engine) {
+            return None;
+        }
+        // Only the opening and the wait for the session are cut short from here: the plan ends
+        // by its own timer, which leaves the session with no transaction open.
+        let ready = async {
+            let (open, _) = self.session(access, connection).await.ok()?;
+            Some(open.lock_owned().await)
+        };
+        let open = tokio::time::timeout(ESTIMATE_WAIT, ready).await.ok()??;
+        spelaion_core::plan::estimate_write_rows(&open.session, sql, ESTIMATE_PLAN_TIMEOUT)
+            .await
+            .ok()
     }
 
     /// The user's default for a query's rows; JSON if it cannot be read.
@@ -1249,7 +1304,7 @@ impl SpelaionMcp {
                 Ok(AgentAccess::ReadWrite) => None,
                 Ok(AgentAccess::WriteAfterApproval) => {
                     match self
-                        .ask_person(client, snapshot, entry, sql, cancelled)
+                        .ask_person(client, &first, snapshot, entry, sql, cancelled)
                         .await
                     {
                         Ok(approved) => Some(approved),

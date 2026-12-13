@@ -7209,7 +7209,7 @@ textarea.tasks-sql { width: 100%; max-height: none; resize: vertical; background
 .approval-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-xs) var(--space-lg); margin: 0 0 var(--space-lg); }
 .approval-facts dt { color: var(--muted); font-size: var(--text-sm); }
 .approval-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.approval-time { font-variant-numeric: tabular-nums; }
+.approval-time, .approval-estimate { font-variant-numeric: tabular-nums; }
 .approval-connection { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-md); min-width: 0; }
 .approval-statement {
   margin: 0;

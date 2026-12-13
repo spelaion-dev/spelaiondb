@@ -23,6 +23,7 @@ fn request(statement: &str) -> ApprovalRequest {
         workspace: Some("C:/work/shop".into()),
         client_name: "Some client".into(),
         audit_session: "session-1".into(),
+        estimated_rows: Some(42),
     }
 }
 
@@ -65,6 +66,19 @@ async fn outcome(task: tokio::task::JoinHandle<ApprovalOutcome>) -> ApprovalOutc
         .await
         .expect("an outcome in time")
         .unwrap()
+}
+
+/// The estimate of the rows a write changes travels with the request (ADR-071, point 9's note),
+/// and a request from a server that does not send it reads as having none.
+#[test]
+fn a_request_carries_its_estimate_and_one_without_it_has_none() {
+    let sent = serde_json::to_value(request(STATEMENT)).unwrap();
+    assert_eq!(sent["estimated_rows"], 42);
+    let mut older = sent.clone();
+    older.as_object_mut().unwrap().remove("estimated_rows");
+    let read: ApprovalRequest = serde_json::from_value(older).unwrap();
+    assert_eq!(read.estimated_rows, None);
+    assert_eq!(read.statement, STATEMENT);
 }
 
 fn instance_file(path: &Path) -> InstanceFile {

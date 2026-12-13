@@ -6431,6 +6431,12 @@ export type PendingApprovalItem_Deserialize = {
 	 */
 	kind?: string | null,
 	target?: string | null,
+	/**
+	 *  How many rows the write would change, as the engine's estimated plan says (ADR-071,
+	 *  point 9's note): an estimate, never a count. Only PostgreSQL and SQL Server have it; `None`
+	 *  when the server could not get it in time.
+	 */
+	estimatedRows?: number | null,
 	/**  When the server stops waiting, in milliseconds since the Unix epoch. */
 	deadlineMs: number,
 };
@@ -6456,6 +6462,12 @@ export type PendingApprovalItem_Serialize = {
 	 */
 	kind: string | null,
 	target: string | null,
+	/**
+	 *  How many rows the write would change, as the engine's estimated plan says (ADR-071,
+	 *  point 9's note): an estimate, never a count. Only PostgreSQL and SQL Server have it; `None`
+	 *  when the server could not get it in time.
+	 */
+	estimatedRows: number | null,
 	/**  When the server stops waiting, in milliseconds since the Unix epoch. */
 	deadlineMs: number,
 };

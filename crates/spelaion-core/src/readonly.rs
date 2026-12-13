@@ -37,10 +37,12 @@ use spelaion_driver_api::{
     ColumnMeta, Connection, DriverError, ExecEvent, ExecOptions, TransactionState, Value,
 };
 
-use crate::Session;
 use crate::agent_functions::classify_agent_read;
-use crate::classify::{ReadKind, reject_mysql_executable_comments};
+use crate::classify::{
+    ReadKind, WriteEstimatePlan, classify_write_estimate, reject_mysql_executable_comments,
+};
 use crate::server_family::first_row;
+use crate::{ServerFamily, Session};
 
 #[derive(Debug, Clone)]
 pub struct ReadLimits {
@@ -470,6 +472,79 @@ impl Session {
             kind,
             elapsed: started.elapsed(),
             masked,
+        })
+    }
+
+    /// The estimated plan of one agent's write, inside the engine's read barrier (ADR-071,
+    /// point 9's note, SDB-638): the one write whose plan agents' reads accept, and only to say
+    /// how many rows it would change before a person approves it. The statement must pass every
+    /// barrier of an agent's write first ([`classify_write_estimate`]), and only PostgreSQL
+    /// itself and SQL Server itself are asked, never a server of their protocols that is another
+    /// one (`ServerFamily`):
+    /// - PostgreSQL: `EXPLAIN (FORMAT JSON)` without `ANALYZE`, in `BEGIN READ ONLY` with
+    ///   `statement_timeout`, always rolled back (nothing written, no sequence moved, no lock
+    ///   left);
+    /// - SQL Server: compiled under `SHOWPLAN_XML`, under which nothing runs. Compiling may
+    ///   create the statistics of a column in its `WHERE` (`AUTO_CREATE_STATISTICS`), outside any
+    ///   transaction, as the plan of a read with that `WHERE` already does: accepted, ADR-071.
+    ///
+    /// Returns the plan's cell. It never leaves a transaction open.
+    pub(crate) async fn run_write_estimate(
+        &self,
+        sql: &str,
+        limits: &ReadLimits,
+    ) -> Result<ReadResult, ReadError> {
+        let plan = classify_write_estimate(self.dialect().as_ref(), sql, self.agent_functions())?;
+        match (&plan, self.server_family()) {
+            (WriteEstimatePlan::Postgres(_), Some(ServerFamily::PostgreSql))
+            | (WriteEstimatePlan::Sqlserver(_), None) => {}
+            (WriteEstimatePlan::Postgres(_) | WriteEstimatePlan::Sqlserver(_), _) => {
+                return Err(ReadError::Unsupported(
+                    "the estimated plan of a write is only asked of PostgreSQL and SQL Server themselves"
+                        .into(),
+                ));
+            }
+        }
+        if let Some(reason) = self.read_only_transaction_refusal() {
+            return Err(ReadError::Unsupported(reason));
+        }
+        let started = Instant::now();
+        let run = async {
+            match &plan {
+                WriteEstimatePlan::Postgres(explain) => {
+                    self.read_postgres(explain, ReadKind::Explain, limits).await
+                }
+                // One driver request owns ON, the compiled statement and OFF.
+                WriteEstimatePlan::Sqlserver(statement) => {
+                    let events = self
+                        .connection()
+                        .execute_plan(statement, spelaion_driver_api::PlanMode::Estimated)
+                        .await?;
+                    self.collect_events(events, limits.max_rows).await
+                }
+            }
+        };
+        // As for reads: PostgreSQL's `statement_timeout` leads, the client timer is the last
+        // resort.
+        let client_timeout = match plan {
+            WriteEstimatePlan::Postgres(_) => limits.timeout + CLIENT_GRACE,
+            WriteEstimatePlan::Sqlserver(_) => limits.timeout,
+        };
+        let (columns, rows, truncated) = match tokio::time::timeout(client_timeout, run).await {
+            Ok(result) => result?,
+            Err(_) => {
+                let _ = self.cancel().await;
+                self.rollback_until_clean().await;
+                return Err(ReadError::Timeout(limits.timeout));
+            }
+        };
+        Ok(ReadResult {
+            columns,
+            rows,
+            truncated,
+            kind: ReadKind::Explain,
+            elapsed: started.elapsed(),
+            masked: Vec::new(),
         })
     }
 

@@ -28,8 +28,8 @@ pub(crate) use mysql::Flavor;
 pub(crate) use run::PreparedPlan;
 pub use run::{
     AnalyzeUnavailable, ExplainOptions, ExplainPolicy, PlanCapabilities, PlanPreflight,
-    agent_plan_engines, explain, explain_preflight, explain_read_only, plan_capabilities,
-    reads_plans,
+    agent_plan_engines, estimate_write_rows, estimates_write_rows, explain, explain_preflight,
+    explain_read_only, plan_capabilities, reads_plans,
 };
 pub use store::{PlanStore, RawWindow};
 

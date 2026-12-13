@@ -14252,6 +14252,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // What the core read, and who asks, as the client says it.
     await dialog.getByText("INSERT", { exact: true }).waitFor();
     await dialog.locator("code", { hasText: /^product$/ }).waitFor();
+    // SQLite's plan has no figure of the rows a write changes: no estimate is shown (SDB-638).
+    assert.equal(await dialog.locator(".approval-estimate").count(), 0, "no estimate on SQLite");
     await dialog.getByText("smoke-agent", { exact: false }).first().waitFor();
     await dialog.getByText("Approval shop", { exact: false }).first().waitFor();
     assert.match(await dialog.locator(".approval-time").innerText(), /^[0-2]:\d\d$/);
@@ -14362,6 +14364,72 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
 
     await page.getByRole("button", { name: "Connections", exact: true }).click();
     await mcp.waitFor({ state: "detached" });
+    await invoke("close_folder", { root: folderRoot });
+  }
+
+  step("MCP server page: the approval of an agent's write on PostgreSQL shows the rows it would change, as an estimate (SDB-638)");
+  {
+    // ADR-071, point 9's note: on PostgreSQL (and SQL Server) the dialog shows the figure of the
+    // write's estimated plan, which the core asks for inside the agents' read barrier, labelled
+    // as an estimate. A table of 1,000 rows with fresh statistics, in testing/docker.
+    const psql = (sql) =>
+      execFileSync("docker", ["compose", "-f", join(root, "testing/docker/compose.yaml"), "exec", "-T", "postgres", "psql", "-U", "spelaion", "-d", "spelaion", "-X", "-q", "-t", "-A", "-c", sql], { encoding: "utf8" }).trim();
+    psql("DROP TABLE IF EXISTS smoke_estimate; CREATE TABLE smoke_estimate (id int PRIMARY KEY, grp int NOT NULL, val int NOT NULL); INSERT INTO smoke_estimate SELECT g, g % 10, g FROM generate_series(1, 1000) g; ANALYZE smoke_estimate;");
+    const folder = join(userDir, "approval-pg-folder");
+    mkdirSync(join(folder, ".spelaion", "connections"), { recursive: true });
+    writeFileSync(
+      join(folder, ".spelaion", "connections", "pg.toml"),
+      `schema_version = 1\nname = "Approval PostgreSQL"\nengine = "postgres"\nhost = "127.0.0.1"\nport = 15432\nuser = "spelaion"\ndatabase = "spelaion"\npassword = { secret = "env:SPELAION_E2E_APPROVAL_PG" }\n\n[mcp]\nexposed = true\nwrites = "confirm"\n`,
+    );
+    const invoke = (command, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [command, args]);
+    const opened = await invoke("add_folder", { path: folder });
+    const folderRoot = opened.folders.find((f) => f.path === folder).root;
+    await invoke("trust_workspace", { root: folder });
+    // No notification reaches the user's screen.
+    const approvalSettings = await invoke("mcp_approval_settings");
+    await invoke("set_mcp_approval_settings", { settings: { ...approvalSettings, notify: false } });
+    // The agent's server reads the test database's password from its environment.
+    process.env.SPELAION_E2E_APPROVAL_PG = "spelaion";
+    const agent = await startAgent(folder);
+    delete process.env.SPELAION_E2E_APPROVAL_PG;
+    const dialog = page.getByRole("dialog", { name: "Approve this write by an agent?" });
+    const sum = () => psql("SELECT sum(val) FROM smoke_estimate");
+
+    // An UPDATE of a tenth of the table: about 100 rows, said to be the database's estimate.
+    const updated = agent.call("execute_write", { connection: "pg", sql: "update smoke_estimate set val = val + 1 where grp = 3" });
+    await dialog.waitFor();
+    await dialog.getByText("Rows it would change", { exact: true }).waitFor();
+    assert.equal(await dialog.locator(".approval-estimate").innerText(), "About 100 rows");
+    await dialog.getByText("(the database's estimate from its plan, not a count)", { exact: true }).waitFor();
+    // Asking for it changed nothing.
+    assert.equal(sum(), "500500");
+    await shot("sdb-638-approval-estimate");
+    await dialog.getByRole("button", { name: "Deny", exact: true }).click();
+    assert.equal((await updated).structuredContent?.code, "approval_denied");
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(sum(), "500500", "a denied write changed nothing");
+
+    // A DELETE of a quarter, approved: the figure was the rows it changed.
+    const deleted = agent.call("execute_write", { connection: "pg", sql: "delete from smoke_estimate where id <= 250" });
+    await dialog.waitFor();
+    assert.equal(await dialog.locator(".approval-estimate").innerText(), "About 250 rows");
+    await dialog.getByRole("button", { name: "Approve", exact: true }).click();
+    assert.ok((await deleted).isError !== true, "the approved write ran");
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(psql("SELECT count(*) FROM smoke_estimate"), "750");
+
+    // A plan that fails (no such table): no figure, and the person is asked all the same.
+    const missing = agent.call("execute_write", { connection: "pg", sql: "insert into smoke_estimate_missing values (1)" });
+    await dialog.waitFor();
+    await dialog.getByText("INSERT", { exact: true }).waitFor();
+    assert.equal(await dialog.locator(".approval-estimate").count(), 0, "no figure without a plan");
+    await dialog.getByRole("button", { name: "Deny", exact: true }).click();
+    assert.equal((await missing).structuredContent?.code, "approval_denied");
+    await dialog.waitFor({ state: "detached" });
+
+    await agent.end();
+    await invoke("set_mcp_approval_settings", { settings: approvalSettings });
+    psql("DROP TABLE IF EXISTS smoke_estimate");
     await invoke("close_folder", { root: folderRoot });
   }
 

@@ -150,6 +150,8 @@ async fn an_approved_write_runs_and_is_committed() {
     assert_eq!(pending.request.connection_name, "Notes");
     assert_eq!(pending.request.client_name, "test");
     assert_eq!(pending.request.audit_session, p.server.state.audit_session);
+    // SQLite's plan has no figure of the rows a write changes: the dialog shows none.
+    assert_eq!(pending.request.estimated_rows, None);
     let entry = assert_asked(&p.user_dir, AuditApproval::Approved);
     assert_eq!(entry.decision, Decision::Executed);
     assert_eq!(entry.code, None);
@@ -506,6 +508,9 @@ async fn on_postgresql_an_approved_write_is_committed_and_a_denied_one_is_not() 
             let insert = format!("insert into {table} values (1)");
             let (result, ()) = tokio::join!(write(&server, "~/pg", &insert), async {
                 let pending = app.arrived().await;
+                // The figure the dialog shows, from the estimated plan on the read session
+                // (ADR-071, point 9's note): one row.
+                assert_eq!(pending.request.estimated_rows, Some(1));
                 // No session of the agent's writes is open while the person decides.
                 assert!(
                     !server
@@ -529,6 +534,18 @@ async fn on_postgresql_an_approved_write_is_committed_and_a_denied_one_is_not() 
             });
             assert_eq!(code(&result), ("approval_denied".into(), false));
             assert_asked(&user_dir, AuditApproval::Denied);
+
+            // A plan that fails (no such table) leaves the dialog without a figure, and the
+            // person is asked all the same.
+            let missing = format!("insert into {table}_missing values (3)");
+            let (result, ()) = tokio::join!(write(&server, "~/pg", &missing), async {
+                let pending = app.arrived().await;
+                assert_eq!(pending.request.estimated_rows, None);
+                app.approvals
+                    .answer(pending.id, ApprovalDecision::Deny { note: None })
+                    .unwrap();
+            });
+            assert_eq!(code(&result), ("approval_denied".into(), false));
 
             let count = read_value(&server, "~/pg", &format!("select count(*) from {table}")).await;
             assert_eq!(count.to_string().trim_matches('"'), "1");

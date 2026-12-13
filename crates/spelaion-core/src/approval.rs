@@ -72,6 +72,13 @@ pub struct ApprovalRequest {
     pub client_name: String,
     /// The server's audit session, so the dialog and the audit can be matched.
     pub audit_session: String,
+    /// How many rows the write would change, as the engine's estimated plan says
+    /// ([`crate::plan::estimate_write_rows`], ADR-071 point 9's note): shown as an estimate,
+    /// never as a count. Only PostgreSQL and SQL Server have it, and `None` whenever the plan
+    /// could not be had in time; it decides nothing. A server that does not send it, or an app
+    /// that does not know it, does without it.
+    #[serde(default)]
+    pub estimated_rows: Option<u64>,
 }
 
 /// The fingerprint of a statement: what the app answers about and what the server checks.
