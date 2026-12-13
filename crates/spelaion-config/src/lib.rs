@@ -40,6 +40,7 @@ mod migrate;
 mod model;
 mod name_pattern;
 mod pgadmin;
+mod programs;
 mod relocate;
 mod resolve;
 mod secrets;
@@ -119,6 +120,10 @@ pub use name_pattern::{
     NameValues,
 };
 pub use pgadmin::{PgadminError, pgadmin_dir, read_pgadmin};
+pub use programs::{
+    PROGRAM_TEXT_SHOWN, ProgramKind, RepositoryProgram, RepositoryPrograms, UnreadFile,
+    repository_programs,
+};
 pub use relocate::{Moved, connection_move_target, move_connection};
 pub use resolve::{
     LocalPort, OtherDatabases, Password, ResolvedConnection, ResolvedHop, ResolvedKubernetes,

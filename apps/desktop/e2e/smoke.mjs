@@ -1048,6 +1048,14 @@ try {
   step("trust the repository", { setup: true });
   await page.getByRole("button", { name: "Review and trust" }).click();
   await page.getByRole("dialog").getByText("Trust this repository?").waitFor();
+  {
+    // The dialog lists what the repository's files can start before Trust (ADR-076, point 7):
+    // the demo's start nothing, and it says so once the core has read them.
+    const trustDialog = page.getByRole("dialog", { name: "Trust this repository?" });
+    await trustDialog.getByText("Its connection and tunnel files start no program.").waitFor();
+    assert.equal(await trustDialog.getByRole("table").count(), 0, "no list when nothing starts");
+    assert.equal(await trustDialog.getByRole("alert").count(), 0, "every file of the demo was read");
+  }
   await shot("02-trust");
   await page.getByRole("button", { name: "Trust", exact: true }).click();
   // Trusted, the banner goes a moment later and the explorer moves up under it: what a person
@@ -1080,7 +1088,9 @@ try {
     writeFileSync(join(second, ".spelaion", "connections", "shop.toml"), readFileSync(shopFile, "utf8"));
     // A network profile and a connection type only this folder has (SDB-529).
     mkdirSync(join(second, ".spelaion", "tunnels"), { recursive: true });
-    writeFileSync(join(second, ".spelaion", "tunnels", "second-only.toml"), 'schema_version = 1\n\n[[hops]]\nhost = "127.0.0.1"\nport = 2221\nuser = "spelaion"\nauth = ["agent"]\n');
+    // Its first hop goes through a command, which the trust dialog lists before Trust
+    // (ADR-076, point 7). The profile is only chosen in a form here, never connected.
+    writeFileSync(join(second, ".spelaion", "tunnels", "second-only.toml"), 'schema_version = 1\n\n[[hops]]\nhost = "127.0.0.1"\nport = 2221\nuser = "spelaion"\nauth = ["agent"]\ncommand = "ssh -W %h:%p sdb-507.example"\n');
     writeFileSync(join(second, ".spelaion", "connection-types.toml"), 'schema_version = 1\n\n[types.second_only]\nname = "Second only"\nconfirm_execution = true\n');
     // A broken personal file: every folder loads the personal layer, but its problem is listed
     // once, above the groups, never in a folder's group (SDB-530).
@@ -1122,6 +1132,23 @@ try {
     // network profiles and its types; what the newly chosen folder lacks is taken off and said.
     await secondGroup.getByRole("button", { name: "Review and trust" }).click();
     await page.getByRole("dialog").getByText("Trust this repository?").waitFor();
+    {
+      // The hop's command is listed with its file, its key and its text as written, before Trust.
+      const trustDialog = page.getByRole("dialog", { name: "Trust this repository?" });
+      await trustDialog.getByText("Its files can start this program", { exact: false }).waitFor();
+      const commandRow = trustDialog.getByRole("row").filter({ hasText: "hops.0.command" });
+      await commandRow.waitFor();
+      const cells = await commandRow.getByRole("cell").allInnerTexts();
+      assert.deepEqual(cells, [
+        ".spelaion/tunnels/second-only.toml",
+        "hops.0.command",
+        "A shell command, as the way to the SSH server",
+        "ssh -W %h:%p sdb-507.example",
+      ]);
+      assert.equal(await trustDialog.getByRole("row").count(), 2, "a header and the one program");
+      assert.equal(await trustDialog.getByText("start no program", { exact: false }).count(), 0);
+      await shot("sdb-507-trust-programs");
+    }
     await page.getByRole("button", { name: "Trust", exact: true }).click();
     await secondGroup.getByText("This repository is not trusted", { exact: false }).waitFor({ state: "detached" });
     await page.getByRole("button", { name: "Add connection", exact: true }).first().click();

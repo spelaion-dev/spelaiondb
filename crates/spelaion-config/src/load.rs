@@ -1259,6 +1259,25 @@ pub(crate) fn is_hidden_char(c: char) -> bool {
         || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }
 
+/// Text from a file someone else wrote, to be shown: at most `max` characters (an ellipsis when
+/// cut), each hidden character (a line break, a direction mark…) written as its escape, never
+/// raw.
+pub(crate) fn shown_text(text: &str, max: usize) -> String {
+    let mut shown = String::new();
+    for (i, c) in text.chars().enumerate() {
+        if i == max {
+            shown.push('…');
+            break;
+        }
+        if is_hidden_char(c) {
+            shown.extend(c.escape_unicode());
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
+}
+
 /// Why a text is not plain text of a bounded length ([`check_plain_text`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlainTextError {

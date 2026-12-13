@@ -3,7 +3,10 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { call, commands } from "../api";
+import type { ProgramKindItem, RepositoryProgramsItem_Serialize } from "../bindings";
+import { errorText, type Loaded } from "../dialogState";
 import { usePreferences } from "../preferences";
 import { tabLabel } from "../connect";
 import { useApp, useDialogs } from "../store";
@@ -99,15 +102,126 @@ function PasswordDialog() {
   );
 }
 
+/** What starts each kind of program the core lists (`ProgramKindItem`). */
+function programKindLabel(kind: ProgramKindItem, t: TFunction<"shell">): string {
+  switch (kind) {
+    case "secretCommand":
+      return t("programs.kind.secretCommand");
+    case "onePassword":
+      return t("programs.kind.onePassword");
+    case "hopCommand":
+      return t("programs.kind.hopCommand");
+    case "kubectl":
+      return t("programs.kind.kubectl");
+    case "kubeconfig":
+      return t("programs.kind.kubeconfig");
+    case "awsCli":
+      return t("programs.kind.awsCli");
+    case "remoteSqlite3":
+      return t("programs.kind.remoteSqlite3");
+    case "localDb":
+      return t("programs.kind.localDb");
+    case "java":
+      return t("programs.kind.java");
+    case "externalPlugin":
+      return t("programs.kind.externalPlugin");
+    default: {
+      const unexpected: never = kind;
+      return unexpected;
+    }
+  }
+}
+
+/** The programs the repository's files can start, as the core listed them (ADR-022, ADR-076
+ *  point 7): only shown, before the user trusts. The texts are the repository's, already
+ *  bounded and with hidden characters escaped by the core. */
+function TrustPrograms({ programs }: { programs: Loaded<RepositoryProgramsItem_Serialize> }) {
+  const { t } = useTranslation("shell");
+  switch (programs.kind) {
+    case "idle":
+    case "loading":
+      return <p className="muted small" role="status">{t("programs.loading")}</p>;
+    case "failed":
+      return <p className="error" role="alert">{t("programs.failed", { detail: programs.message })}</p>;
+    case "ready": {
+      const { programs: items, unread } = programs.value;
+      return (
+        <section className="trust-programs" aria-label={t("programs.title")}>
+          {items.length > 0 ? (
+            <>
+              <p>{t("programs.intro", { count: items.length })}</p>
+              <div className="change-table-wrap">
+                <table className="change-table">
+                  <thead>
+                    <tr>
+                      <th>{t("programs.file")}</th>
+                      <th>{t("programs.key")}</th>
+                      <th>{t("programs.starts")}</th>
+                      <th>{t("programs.text")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {items.map((item) => (
+                      <tr key={`${item.file}\n${item.key}`}>
+                        <td className="mono" dir="ltr">{item.file}</td>
+                        <td className="mono" dir="ltr">{item.key}</td>
+                        <td>{programKindLabel(item.kind, t)}</td>
+                        <td className="mono" dir="ltr">{item.text ?? t("programs.notSet")}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : (
+            unread.length === 0 && <p>{t("programs.none")}</p>
+          )}
+          {unread.length > 0 && (
+            <div className="error" role="alert">
+              <p>{t("programs.unread", { count: unread.length })}</p>
+              <ul className="trust-programs-unread">
+                {unread.map((file) => (
+                  <li key={file.file}>
+                    <span className="mono" dir="ltr">{file.file}</span>: {file.problem}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+      );
+    }
+    default: {
+      const unexpected: never = programs;
+      return unexpected;
+    }
+  }
+}
+
 function TrustDialog() {
   const { t } = useTranslation("shell");
   const request = useDialogs((s) => s.trust);
+  const workspace = request?.workspace ?? null;
+  const [programs, setPrograms] = useState<Loaded<RepositoryProgramsItem_Serialize>>({ kind: "loading" });
+  useEffect(() => {
+    let current = true;
+    setPrograms({ kind: "loading" });
+    call(commands.repositoryPrograms(workspace ?? ""))
+      .then((value) => current && setPrograms({ kind: "ready", value }))
+      .catch((e) => current && setPrograms({ kind: "failed", message: errorText(e) }));
+    return () => {
+      current = false;
+    };
+  }, [workspace]);
   if (!request) return null;
+  // Trust waits for the list, so nobody trusts before it could be shown; a list that could not
+  // be read does not hold trust back (what is trusted does not depend on it).
+  const listing = programs.kind === "idle" || programs.kind === "loading";
   return (
     <Modal title={t("trustRepository")} onCancel={() => request.resolve(false)} footer={
       <DialogFooter>
         <button onClick={() => request.resolve(false)}>{t("dontTrust")}</button>
-        <button className="primary" onClick={() => request.resolve(true)}>
+        <button className="primary" disabled={listing} title={listing ? t("programs.loading") : undefined} onClick={() => request.resolve(true)}>
           {t("trust")}
         </button>
       </DialogFooter>
@@ -116,6 +230,7 @@ function TrustDialog() {
       <p>
         {t("trustExplanation")}
       </p>
+      <TrustPrograms programs={programs} />
       <p className="muted small">{t("trustAdvice")}</p>
     </Modal>
   );

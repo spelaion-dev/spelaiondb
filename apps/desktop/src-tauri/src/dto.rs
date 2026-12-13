@@ -2400,6 +2400,89 @@ pub enum EditorAccessOutcome {
     },
 }
 
+/// What a repository's connection and tunnel files can start, shown before it is trusted
+/// (ADR-022, ADR-076 point 7). The core builds it from the files as written; the page only
+/// shows it. `unread` files did not load: with any, the list may be missing something.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryProgramsItem {
+    pub programs: Vec<RepositoryProgramItem>,
+    pub unread: Vec<UnreadFileItem>,
+}
+
+/// One key of a repository file that starts or names a program. Texts are the repository's,
+/// bounded and with hidden characters escaped; `text` is `None` when the key is not written
+/// and the kind's own program runs.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryProgramItem {
+    pub file: String,
+    pub key: String,
+    pub kind: ProgramKindItem,
+    pub text: Option<String>,
+}
+
+/// What a key makes this computer start (`spelaion_config::ProgramKind`).
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProgramKindItem {
+    SecretCommand,
+    OnePassword,
+    HopCommand,
+    Kubectl,
+    Kubeconfig,
+    AwsCli,
+    RemoteSqlite3,
+    LocalDb,
+    Java,
+    ExternalPlugin,
+}
+
+/// A repository connection or tunnel file that did not load.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UnreadFileItem {
+    pub file: String,
+    pub problem: String,
+}
+
+impl From<spelaion_config::RepositoryPrograms> for RepositoryProgramsItem {
+    fn from(list: spelaion_config::RepositoryPrograms) -> Self {
+        use spelaion_config::ProgramKind;
+        Self {
+            programs: list
+                .programs
+                .into_iter()
+                .map(|p| RepositoryProgramItem {
+                    file: p.file,
+                    key: p.key,
+                    kind: match p.kind {
+                        ProgramKind::SecretCommand => ProgramKindItem::SecretCommand,
+                        ProgramKind::OnePassword => ProgramKindItem::OnePassword,
+                        ProgramKind::HopCommand => ProgramKindItem::HopCommand,
+                        ProgramKind::Kubectl => ProgramKindItem::Kubectl,
+                        ProgramKind::Kubeconfig => ProgramKindItem::Kubeconfig,
+                        ProgramKind::AwsCli => ProgramKindItem::AwsCli,
+                        ProgramKind::RemoteSqlite3 => ProgramKindItem::RemoteSqlite3,
+                        ProgramKind::LocalDb => ProgramKindItem::LocalDb,
+                        ProgramKind::Java => ProgramKindItem::Java,
+                        ProgramKind::ExternalPlugin => ProgramKindItem::ExternalPlugin,
+                    },
+                    text: p.text,
+                })
+                .collect(),
+            unread: list
+                .unread
+                .into_iter()
+                .map(|u| UnreadFileItem {
+                    file: u.file,
+                    problem: u.problem,
+                })
+                .collect(),
+        }
+    }
+}
+
 /// One field of a changed repository item. Repository files hold secret references, never
 /// secrets.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
