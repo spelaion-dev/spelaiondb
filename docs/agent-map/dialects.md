@@ -166,9 +166,11 @@
   Every SQL dialect has moved: a rule a splitter learns (a quote, a meta line, white space)
   goes into its scanner alone, and every reader has it.
   Client command lines (ADR-078, SDB-466): every SQL dialect's scanner reads a line that starts
-  with `@` and an ASCII letter, with only white space before it on its line and no code yet in
-  the statement (`scanner::command_line`), as a `MetaLine` statement of its own, with no strings
-  or comments in it; anywhere else an `@` is what it was (a string, `SELECT` then `@x := 1`,
+  with `@` and an ASCII letter, with no code yet in the statement and only white space before
+  it since its line's start or since the statement's start, whichever is later
+  (`scanner::command_line`, given the scanner's `start`): `a;@x 'b` is one after `a;`, as the
+  statement reads on its own (ADR-110, SDB-541). It is a `MetaLine` statement of its own, with
+  no strings or comments in it, up to the line's end; anywhere else an `@` is what it was (a string, `SELECT` then `@x := 1`,
   Spanner's `@{…}` hint). Every SQL dialect's `refuse_statement` refuses it
   (`refuse_client_command`: a known command that nothing resolves, `@export` for good, an
   unknown `@word`). CQL, TDengine, OrientDB, SurrealDB, Couchbase and Harper, which are not SQL (ADR-056), have none. A new SQL dialect
