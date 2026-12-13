@@ -115,7 +115,14 @@
   MySQL `SHOW`s as `ShowVariable`). The MySQL/MariaDB `SHOW CREATE` forms sqlparser 0.63 does
   not parse (`DATABASE`/`SCHEMA`, `SEQUENCE`, `PACKAGE [BODY]`) are read from the tokens by
   `mysql_show_create`, exactly and with no comment; `SHOW CREATE USER` stays a question, since
-  it prints a password hash. `tls_warning.rs` decides the warning about a
+  it prints a password hash. A SQL Server statement that only shows the server (ADR-112,
+  SDB-566: a few `sp_` procedures, reporting `DBCC`s, display `SET`s) is not a read: the guard
+  and smart commit skip it through `guard::only_shows_the_server` (`tsql_inspection.rs`, read
+  token by token after `Lexical` blanks comments), never `classify_read_only`, so agents and
+  read-only connections still refuse it. A new entry there comes with its refused shapes in
+  `tsql_inspection.rs`'s tests and guard.rs's
+  `looking_at_a_sql_server_asks_nothing_where_data_changes_are_confirmed`; name resolution is
+  checked live in `tests/tsql_batches.rs`. `tls_warning.rs` decides the warning about a
   TLS mode that does not check the server on a host that is not this machine, for the form, the
   connection test and the explorer (`tests/tls_warning.rs`).
   A MySQL/MariaDB statement with executable comments (`/*!50001 … */`, `/*M! … */`) is
