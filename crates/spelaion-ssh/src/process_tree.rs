@@ -7,28 +7,51 @@
 //! On Unix the program leads its own process group; on Windows it is put in a job object that
 //! ends every process still in it when it is closed, with `taskkill /T` as the fallback when
 //! Windows refuses a job. Both through safe APIs: nothing here needs `unsafe`.
+//!
+//! Tunnels start their programs with [`ProcessTree::spawn`] (tokio); a secret's command, run from
+//! synchronous code, with [`ProcessTree::spawn_sync`] and [`ProcessTree::stop_sync`].
 
 use std::io;
+#[cfg(windows)]
+use std::os::windows::io::RawHandle;
 #[cfg(windows)]
 use std::path::PathBuf;
 #[cfg(windows)]
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::process::{Child, Command};
 
 /// How long [`ProcessTree::stop`] waits for the processes to be gone once they are killed.
 pub const STOP_WAIT: Duration = Duration::from_secs(5);
 
+/// How often [`ProcessTree::wait_gone`] and [`ProcessTree::stop_sync`] look again.
+const POLL: Duration = Duration::from_millis(10);
+
+/// What dropping the last clone of a [`ProcessTree`] does with the processes still in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnDrop {
+    /// They are stopped (without waiting): a tunnel's programs, which nothing else may outlive.
+    Stop,
+    /// They are left running, as a program that finishes leaves what it started; only
+    /// [`ProcessTree::kill`] (or a stop) ends them. A secret's command (`gpg-agent`, a CLI's
+    /// session daemon).
+    Leave,
+}
+
 /// A started program and every process it starts. Clones are the same tree; once the last one
-/// is dropped, what is left of the tree is stopped (without waiting).
+/// is dropped, what is left of the tree is stopped (without waiting) or left, as its [`OnDrop`]
+/// says.
 #[derive(Clone)]
 pub struct ProcessTree {
     inner: Arc<Inner>,
 }
 
 struct Inner {
+    /// Whether dropping stops what is left. On Windows the job's own kill-on-close limit says it.
+    #[cfg(unix)]
+    on_drop: OnDrop,
     /// The program's id, to stop it by when Windows refused a job.
     #[cfg(windows)]
     pid: Option<u32>,
@@ -37,36 +60,74 @@ struct Inner {
     #[cfg(unix)]
     group: Option<rustix::process::Pid>,
     /// A job the program is put in as soon as it starts, so what it starts later is in it too.
-    /// It kills whatever is still in it when it is closed: when the tree is dropped, and when
-    /// the app ends however it ends. `None` if Windows refused one (a parent job that forbids
+    /// With [`OnDrop::Stop`] it kills whatever is still in it when it is closed: when the tree is
+    /// dropped, and when the app ends however it ends; with [`OnDrop::Leave`] only once
+    /// [`Inner::kill`] asked it to. `None` if Windows refused one (a parent job that forbids
     /// it); `taskkill /T` still stops the tree then, and a stop waits only for the program.
     #[cfg(windows)]
     job: Option<win32job::Job>,
 }
 
 impl ProcessTree {
+    /// How long a stop waits for the processes to be gone once they are killed.
+    pub const STOP_WAIT: Duration = STOP_WAIT;
+
     /// Starts `command` at the head of a tree of its own (on Unix, the leader of a new process
-    /// group; on Windows, in a new job). The child is also killed when it is dropped.
+    /// group; on Windows, in a new job), stopped when dropped ([`OnDrop::Stop`]). The child is
+    /// also killed when it is dropped.
     pub fn spawn(command: &mut Command) -> io::Result<(Child, ProcessTree)> {
         #[cfg(unix)]
         command.process_group(0);
         let child = command.kill_on_drop(true).spawn()?;
-        let tree = ProcessTree::of(&child);
+        let tree = ProcessTree::of(
+            child.id(),
+            #[cfg(windows)]
+            child.raw_handle(),
+            OnDrop::Stop,
+        );
         Ok((child, tree))
     }
 
-    fn of(child: &Child) -> ProcessTree {
-        let pid = child.id();
+    /// [`ProcessTree::spawn`] for synchronous code, with `std`'s process: stop it with
+    /// [`ProcessTree::stop_sync`]. The child is not killed when it is dropped (`std` never does).
+    pub fn spawn_sync(
+        command: &mut std::process::Command,
+        on_drop: OnDrop,
+    ) -> io::Result<(std::process::Child, ProcessTree)> {
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(command, 0);
+        let child = command.spawn()?;
+        let tree = ProcessTree::of(
+            Some(child.id()),
+            #[cfg(windows)]
+            Some(std::os::windows::io::AsRawHandle::as_raw_handle(&child)),
+            on_drop,
+        );
+        Ok((child, tree))
+    }
+
+    fn of(
+        pid: Option<u32>,
+        #[cfg(windows)] handle: Option<RawHandle>,
+        on_drop: OnDrop,
+    ) -> ProcessTree {
         #[cfg(unix)]
         let inner = Inner {
+            on_drop,
             group: pid.and_then(group_of),
         };
         #[cfg(windows)]
         let inner = {
-            let job = child.raw_handle().and_then(|handle| {
-                let mut limits = win32job::ExtendedLimitInfo::new();
-                limits.limit_kill_on_job_close();
-                let job = win32job::Job::create_with_limit_info(&limits).ok()?;
+            let job = handle.and_then(|handle| {
+                let job = match on_drop {
+                    OnDrop::Stop => {
+                        let mut limits = win32job::ExtendedLimitInfo::new();
+                        limits.limit_kill_on_job_close();
+                        win32job::Job::create_with_limit_info(&limits)
+                    }
+                    OnDrop::Leave => win32job::Job::create(),
+                }
+                .ok()?;
                 // A handle is an address-sized value; the job only passes it to Windows.
                 job.assign_process(handle as isize).ok()?;
                 Some(job)
@@ -93,7 +154,7 @@ impl ProcessTree {
     pub async fn wait_gone(&self, bound: Duration) {
         let deadline = tokio::time::Instant::now() + bound;
         while self.alive() && tokio::time::Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            tokio::time::sleep(POLL).await;
         }
     }
 
@@ -106,6 +167,23 @@ impl ProcessTree {
         // What it started while it was being killed.
         self.kill();
         self.wait_gone(STOP_WAIT).await;
+    }
+
+    /// [`ProcessTree::stop`] for a program started with [`ProcessTree::spawn_sync`], waiting on
+    /// the calling thread: the program is reaped (at most [`STOP_WAIT`] for the program and the
+    /// rest together). Never touches the program's outputs.
+    pub fn stop_sync(&self, child: &mut std::process::Child) {
+        self.kill();
+        let _ = child.kill();
+        let deadline = Instant::now() + STOP_WAIT;
+        while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
+            std::thread::sleep(POLL);
+        }
+        // What it started while it was being killed.
+        self.kill();
+        while self.alive() && Instant::now() < deadline {
+            std::thread::sleep(POLL);
+        }
     }
 }
 
@@ -123,6 +201,11 @@ impl Inner {
         #[cfg(windows)]
         match &self.job {
             Some(job) => {
+                // Closing the job (when the tree is dropped) now ends whatever is still in it,
+                // also with `OnDrop::Leave`.
+                let mut limits = win32job::ExtendedLimitInfo::new();
+                limits.limit_kill_on_job_close();
+                let _ = job.set_extended_limit_info(&limits);
                 // Every process in the job, so one whose parent is gone is reached too.
                 let ids: Vec<u32> = job
                     .query_process_id_list()
@@ -160,10 +243,14 @@ impl Inner {
 
 impl Drop for Inner {
     fn drop(&mut self) {
-        // On Windows closing the job (dropped with `self`) ends what is in it; with no job, the
-        // program's own `kill_on_drop` is all there is, since its id may already be reused.
+        // On Windows closing the job (dropped with `self`) ends what is in it if its limit says
+        // so; with no job, the program's own `kill_on_drop` is all there is, since its id may
+        // already be reused.
         #[cfg(unix)]
-        self.kill();
+        match self.on_drop {
+            OnDrop::Stop => self.kill(),
+            OnDrop::Leave => {}
+        }
     }
 }
 
@@ -227,6 +314,41 @@ mod tests {
             command.args(["-c", "sleep 60; true"]);
             command
         }
+    }
+
+    /// The synchronous entry point (a secret's command) puts the program in a tree too, and a
+    /// stop on the calling thread leaves none of it.
+    #[test]
+    fn a_synchronous_tree_is_stopped_to_the_last_process() {
+        #[cfg(windows)]
+        let mut command = {
+            use std::os::windows::process::CommandExt;
+            let mut command = std::process::Command::new("cmd");
+            command.raw_arg("/d /c ping -n 60 127.0.0.1 >nul");
+            command
+        };
+        #[cfg(unix)]
+        let mut command = {
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", "sleep 60; true"]);
+            command
+        };
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let (mut child, tree) = ProcessTree::spawn_sync(&mut command, OnDrop::Leave).unwrap();
+        #[cfg(windows)]
+        assert!(tree.inner.job.is_some(), "the program is in a job");
+        assert!(tree.alive());
+        let started = Instant::now();
+        tree.stop_sync(&mut child);
+        assert!(!tree.alive(), "a process of the tree outlived the stop");
+        assert!(
+            matches!(child.try_wait(), Ok(Some(_))),
+            "the program was reaped"
+        );
+        assert!(started.elapsed() < STOP_WAIT, "{:?}", started.elapsed());
     }
 
     /// The tree knows the grandchild too (which is not our child): killing reaches it, and

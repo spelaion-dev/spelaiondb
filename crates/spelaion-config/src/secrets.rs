@@ -2,12 +2,13 @@
 
 use std::fmt;
 use std::io::Read;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::str::FromStr;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use spelaion_driver_api::Secret;
+use spelaion_ssh::{OnDrop, ProcessTree};
 
 /// How long a secret's command may run (`cmd:`, which the cloud token presets are, and `op read`
 /// for `op://`) before it and every process it started are stopped. The connection's
@@ -16,9 +17,6 @@ use spelaion_driver_api::Secret;
 /// agent's MCP call with it. 30 seconds, as `kubectl`'s start has: a cloud CLI that refreshes its
 /// token (`aws`, `az`, `gcloud`) or a 1Password approval takes a few seconds, well within it.
 pub const SECRET_COMMAND_LIMIT: Duration = Duration::from_secs(30);
-
-/// Once a command that ran out of time is killed, how long its processes are waited for.
-const STOP_WAIT: Duration = Duration::from_secs(5);
 
 /// How often a running command is looked at.
 const POLL: Duration = Duration::from_millis(10);
@@ -446,22 +444,21 @@ enum Stream {
 
 /// Runs and returns stdout; on failure, the exit code and stderr (never stdout, which could
 /// contain the secret). Once `limit` passes, the program and every process it started are
-/// killed and it fails with [`CommandError::TimedOut`], whatever it printed. Also returns the
-/// program's process tree, for tests to see that nothing of it is left.
+/// killed and it fails with [`CommandError::TimedOut`], whatever it printed. Only what ran out
+/// of time is killed: a command that finishes leaves what it started as it always did
+/// ([`OnDrop::Leave`]). Also returns the program's process tree, for tests to see that nothing
+/// of it is left.
 fn capture(
     program: &str,
     mut command: Command,
     limit: Duration,
-) -> (Result<String, CommandError>, Option<Tree>) {
+) -> (Result<String, CommandError>, Option<ProcessTree>) {
     let could_not_run =
         |e: std::io::Error| CommandError::Failed(format!("could not run {program}: {e}"));
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // The program leads a process group of its own, which every process it starts joins.
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
     // No console window flashes up when the desktop app, which has none, runs it.
     #[cfg(windows)]
     {
@@ -470,11 +467,12 @@ fn capture(
         command.creation_flags(CREATE_NO_WINDOW);
     }
     let deadline = Instant::now() + limit;
-    let mut child = match command.spawn() {
-        Ok(child) => child,
+    // The program heads a tree of its own: its process group on Unix, a job object on Windows
+    // (`taskkill /T` by its id when Windows refuses one).
+    let (mut child, tree) = match ProcessTree::spawn_sync(&mut command, OnDrop::Leave) {
+        Ok(started) => started,
         Err(e) => return (Err(could_not_run(e)), None),
     };
-    let tree = Tree::of(&child);
     // Both outputs are read on threads of their own, so the wait has a bound: a process the
     // program started may hold a pipe open after the program ended, or was killed (on Windows a
     // grandchild inherits it), and a read to its end would wait as long as that process lives.
@@ -493,7 +491,7 @@ fn capture(
     ];
     drop(sender);
     if let Some(Err(e)) = readers.into_iter().flatten().find(Result::is_err) {
-        stop(&tree, &mut child);
+        tree.stop_sync(&mut child);
         return (Err(could_not_run(e)), Some(tree));
     }
     let mut stdout = None;
@@ -504,7 +502,7 @@ fn capture(
             match child.try_wait() {
                 Ok(exited) => status = exited,
                 Err(e) => {
-                    stop(&tree, &mut child);
+                    tree.stop_sync(&mut child);
                     return (Err(could_not_run(e)), Some(tree));
                 }
             }
@@ -518,7 +516,7 @@ fn capture(
         }
         let now = Instant::now();
         if now >= deadline {
-            stop(&tree, &mut child);
+            tree.stop_sync(&mut child);
             return (Err(CommandError::TimedOut { limit }), Some(tree));
         }
         match outputs.recv_timeout(POLL.min(deadline - now)) {
@@ -572,137 +570,6 @@ fn read_apart(
             let _ = sender.send((stream, read));
         })
         .map(drop)
-}
-
-/// Kills the program and everything it started, reaps the program and waits (at most
-/// [`STOP_WAIT`]) until no process of the tree is left. Never waits for the outputs.
-fn stop(tree: &Tree, child: &mut Child) {
-    tree.kill();
-    let _ = child.kill();
-    let deadline = Instant::now() + STOP_WAIT;
-    while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
-        std::thread::sleep(POLL);
-    }
-    // What it started while it was being killed.
-    tree.kill();
-    while tree.alive() && Instant::now() < deadline {
-        std::thread::sleep(POLL);
-    }
-}
-
-/// A secret's command and every process it starts: its process group on Unix, a job object on
-/// Windows (`taskkill /T` by its id when Windows refuses one). Only what ran out of time is
-/// killed: a command that finishes leaves what it started as it always did.
-///
-/// spelaion-ssh's `ssm.rs` stops the AWS CLI the same way, asynchronously; this one waits on the
-/// calling thread, as secrets are resolved from synchronous code.
-struct Tree {
-    /// The program leads its own process group (`process_group(0)`), whose id is its own.
-    #[cfg(unix)]
-    group: Option<rustix::process::Pid>,
-    /// The program's id, to stop its tree by when Windows refused a job.
-    #[cfg(windows)]
-    pid: u32,
-    /// A job the program is put in as soon as it starts, so what it starts later is in it too.
-    /// It ends what is in it only once [`Tree::kill`] asked it to, when it is closed.
-    #[cfg(windows)]
-    job: Option<win32job::Job>,
-}
-
-impl Tree {
-    fn of(child: &Child) -> Tree {
-        #[cfg(unix)]
-        {
-            Tree {
-                group: i32::try_from(child.id())
-                    .ok()
-                    .and_then(rustix::process::Pid::from_raw),
-            }
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::io::AsRawHandle;
-            // A handle is an address-sized value; the job only passes it to Windows.
-            let handle = child.as_raw_handle() as isize;
-            let job = win32job::Job::create()
-                .ok()
-                .filter(|job| job.assign_process(handle).is_ok());
-            Tree {
-                pid: child.id(),
-                job,
-            }
-        }
-    }
-
-    /// Kills what is left of the tree, without waiting.
-    fn kill(&self) {
-        #[cfg(unix)]
-        if let Some(group) = self.group
-            && self.alive()
-        {
-            // A group with a process in it keeps its id: it cannot be someone else's.
-            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-        }
-        #[cfg(windows)]
-        match &self.job {
-            Some(job) => {
-                // Closing the job (when the tree is dropped) now ends whatever is still in it.
-                let mut limits = win32job::ExtendedLimitInfo::new();
-                limits.limit_kill_on_job_close();
-                let _ = job.set_extended_limit_info(&limits);
-                // Every process in the job, so one whose parent is gone is reached too.
-                let ids: Vec<u32> = job
-                    .query_process_id_list()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|id| u32::try_from(id).ok())
-                    .collect();
-                taskkill(&ids);
-            }
-            // The program has not been dropped yet, so its id is still its own.
-            None => taskkill(&[self.pid]),
-        }
-    }
-
-    /// Whether any process of the tree is still there.
-    fn alive(&self) -> bool {
-        #[cfg(unix)]
-        {
-            self.group
-                .is_some_and(|group| rustix::process::test_kill_process_group(group).is_ok())
-        }
-        #[cfg(windows)]
-        {
-            self.job.as_ref().is_some_and(|job| {
-                job.query_basic_and_io_accounting_info()
-                    .is_ok_and(|info| info.active_processes > 0)
-            })
-        }
-    }
-}
-
-/// `taskkill /F /T` on these processes and everything they started.
-#[cfg(windows)]
-fn taskkill(ids: &[u32]) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    if ids.is_empty() {
-        return;
-    }
-    let system = std::env::var_os("SystemRoot")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"));
-    let mut command = Command::new(system.join("System32").join("taskkill.exe"));
-    for id in ids {
-        command.args(["/PID", &id.to_string()]);
-    }
-    let _ = command
-        .args(["/T", "/F"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .status();
 }
 
 #[cfg(test)]
@@ -762,23 +629,21 @@ mod tests {
     fn shell_within(
         command: &str,
         limit: Duration,
-    ) -> (Result<String, CommandError>, Tree, Duration) {
+    ) -> (Result<String, CommandError>, ProcessTree, Duration) {
         let started = Instant::now();
         let (program, process) = shell(command);
         let (result, tree) = capture(program, process, limit);
         let tree = tree.expect("the command started");
-        #[cfg(windows)]
-        assert!(tree.job.is_some(), "the command is in a job");
         (result, tree, started.elapsed())
     }
 
     /// What a test command that ran out of time must have left: an error that says so, in about
     /// the limit, and no process at all.
-    fn assert_stopped(result: &Result<String, CommandError>, tree: &Tree, took: Duration) {
+    fn assert_stopped(result: &Result<String, CommandError>, tree: &ProcessTree, took: Duration) {
         assert_eq!(result, &Err(CommandError::TimedOut { limit: LIMIT }));
         assert!(took >= LIMIT, "it ran its time: {took:?}");
         assert!(
-            took < LIMIT + STOP_WAIT,
+            took < LIMIT + ProcessTree::STOP_WAIT,
             "it stopped soon after the limit: {took:?}"
         );
         assert!(!tree.alive(), "a process of the command is still running");
