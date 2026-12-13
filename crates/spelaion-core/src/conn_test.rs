@@ -18,8 +18,8 @@ use spelaion_config::{
 };
 use spelaion_driver_api::{DriverError, Secret};
 use spelaion_ssh::{
-    HostInfo, Interaction, KnownHosts, ProxyFailure, SecretRequest, SshError, SsmFailure, Tunnel,
-    TunnelStage,
+    Direction, HopAlgorithms, HostInfo, Interaction, KnownHosts, PacketMac, ProxyFailure,
+    SecretRequest, SshError, SsmFailure, Tunnel, TunnelEvent, TunnelStage,
 };
 
 use crate::kube::{KubeError, KubeTunnel};
@@ -276,6 +276,9 @@ pub struct TestStep {
     pub failure: Option<StepFailure>,
     /// How long it took (or ran before failing or being stopped).
     pub elapsed: Option<Duration>,
+    /// An SSH hop's: what its key exchange agreed with the server (SDB-564), from when that
+    /// exchange is done, even if authenticating fails after it. Nothing for other steps.
+    pub agreed: Option<HopAlgorithms>,
 }
 
 impl TestStep {
@@ -285,6 +288,7 @@ impl TestStep {
             status: StepStatus::Pending,
             failure: None,
             elapsed: None,
+            agreed: None,
         }
     }
 
@@ -839,7 +843,12 @@ async fn open_tunnel(
 ) -> Result<Arc<Tunnel>, Failure> {
     // Errors before the first part starts (a hop command where it cannot be) belong to it.
     run.start(layout.first());
-    let observe = |stage: TunnelStage| run.start(layout.step_of(stage));
+    let observe = |event: TunnelEvent| match event {
+        TunnelEvent::Started(stage) => run.start(layout.step_of(stage)),
+        TunnelEvent::Agreed { hop, algorithms } => {
+            run.agreed(layout.step_of(TunnelStage::Hop(hop)), algorithms);
+        }
+    };
     let tunnel = Tunnel::connect_observed(spec, known, interaction, &observe)
         .await
         .map_err(|e| ssh_failure(&e))?;
@@ -1110,6 +1119,12 @@ impl<'a> Run<'a> {
         self.emit();
     }
 
+    /// Step `index` (a hop) agreed `algorithms` with its server.
+    fn agreed(&self, index: usize, algorithms: HopAlgorithms) {
+        self.steps.lock().expect("lock poisoned")[index].agreed = Some(algorithms);
+        self.emit();
+    }
+
     fn ok_running(&self) {
         self.end_running(StepStatus::Ok, None);
     }
@@ -1249,6 +1264,9 @@ fn diagnostics(
             out.push_str(&format!(" ({})", format_elapsed(elapsed)));
         }
         out.push('\n');
+        if let Some(agreed) = &step.agreed {
+            out.push_str(&format!("   Agreed: {}\n", agreed_line(agreed)));
+        }
         if let Some(failure) = &step.failure {
             out.push_str(&format!(
                 "   Error ({}): {}\n   Hint: {}\n",
@@ -1259,6 +1277,38 @@ fn diagnostics(
         }
     }
     out
+}
+
+/// What a hop agreed, on one line of the diagnostics: the key exchange, the host key type, the
+/// cipher and the MAC, each direction's apart only where they differ.
+fn agreed_line(agreed: &HopAlgorithms) -> String {
+    fn mac(mac: &PacketMac) -> String {
+        match mac {
+            PacketMac::InCipher => "none needed (authenticated cipher)".into(),
+            PacketMac::Mac(name) => name.clone(),
+        }
+    }
+    fn both<T: PartialEq>(
+        to_server: &Direction,
+        from_server: &Direction,
+        part: impl Fn(&Direction) -> T,
+        show: impl Fn(&T) -> String,
+    ) -> String {
+        let (to, from) = (part(to_server), part(from_server));
+        if to == from {
+            show(&to)
+        } else {
+            format!("{} to the server, {} from it", show(&to), show(&from))
+        }
+    }
+    let (to, from) = (&agreed.to_server, &agreed.from_server);
+    format!(
+        "key exchange {}, host key {}, cipher {}, MAC {}",
+        agreed.kex,
+        agreed.host_key,
+        both(to, from, |d| d.cipher.clone(), String::clone),
+        both(to, from, |d| d.mac.clone(), mac),
+    )
 }
 
 fn format_elapsed(elapsed: Duration) -> String {
@@ -1421,6 +1471,16 @@ impl Redactor {
         redact_key_values(&out)
     }
 
+    fn direction(&self, direction: &Direction) -> Direction {
+        Direction {
+            cipher: self.redact(&direction.cipher),
+            mac: match &direction.mac {
+                PacketMac::InCipher => PacketMac::InCipher,
+                PacketMac::Mac(name) => PacketMac::Mac(self.redact(name)),
+            },
+        }
+    }
+
     fn step(&self, step: &TestStep) -> TestStep {
         let text = |s: &String| self.redact(s);
         let kind = match &step.kind {
@@ -1486,6 +1546,13 @@ impl Redactor {
                 message: text(&f.message),
             }),
             elapsed: step.elapsed,
+            // Algorithm names, from the server: redacted like every other text.
+            agreed: step.agreed.as_ref().map(|a| HopAlgorithms {
+                kex: text(&a.kex),
+                host_key: text(&a.host_key),
+                to_server: self.direction(&a.to_server),
+                from_server: self.direction(&a.from_server),
+            }),
         }
     }
 }

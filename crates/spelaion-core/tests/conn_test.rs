@@ -20,7 +20,7 @@ use spelaion_core::{
     test_connection,
 };
 use spelaion_driver_api::Secret;
-use spelaion_ssh::{HostInfo, Interaction, KnownHosts, SecretRequest};
+use spelaion_ssh::{HostInfo, Interaction, KnownHosts, PacketMac, SecretRequest};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -966,7 +966,75 @@ async fn a_wrong_password_on_hop_2_is_hop_2s_ssh_authentication() {
         report.diagnostics
     );
     assert!(report.diagnostics.contains(FailureKind::SshAuth.hint()));
+    // The key exchange came before the password: what it agreed still shows (SDB-564).
+    assert!(report.steps[2].agreed.is_some(), "{}", report.diagnostics);
     assert_no_leak(&report, &seen, &["wrong-hop2-password"]);
+}
+
+/// SDB-564: each hop's step shows what its key exchange agreed. bastion2's listener on 2200 is
+/// an old server (only CTR ciphers, `hmac-sha1` and `hmac-md5`; ADR-097): HMAC-SHA1 is agreed.
+#[tokio::test]
+async fn each_hop_shows_the_algorithms_it_agreed() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some((host, port)) = bastion() else {
+        return;
+    };
+    let ws = Workspace::new("agreed");
+    ws.write(
+        ".spelaion/tunnels/bastions.toml",
+        &two_hops(&host, port, &format!("port = 2200\n{}", key_auth())),
+    );
+    ws.write(
+        ".spelaion/connections/db.toml",
+        "schema_version = 1\nengine = \"postgres\"\nhost = \"postgres\"\ndatabase = \"spelaion\"\nuser = \"spelaion\"\ntunnel = \"bastions\"\n",
+    );
+    let seen = Seen::default();
+    let report = run(
+        ws.resolve("db"),
+        ws.options(TestScope::Network, TestUi::answering(&[])),
+        &seen,
+    )
+    .await;
+    assert!(report.ok, "{}", report.diagnostics);
+    let hops: Vec<&TestStep> = report
+        .steps
+        .iter()
+        .filter(|s| matches!(s.kind, StepKind::Hop { .. }))
+        .collect();
+    assert_eq!(hops.len(), 2);
+    let first = hops[0].agreed.as_ref().expect("hop 1 agreed");
+    assert_eq!(first.to_server.mac, PacketMac::InCipher, "{first:?}");
+    let old = hops[1].agreed.as_ref().expect("hop 2 agreed");
+    assert_eq!(
+        old.to_server.mac,
+        PacketMac::Mac("hmac-sha1".into()),
+        "{old:?}"
+    );
+    assert_eq!(
+        old.from_server.mac,
+        PacketMac::Mac("hmac-sha1".into()),
+        "{old:?}"
+    );
+    // Nothing else carries algorithms.
+    assert!(
+        report
+            .steps
+            .iter()
+            .filter(|s| !matches!(s.kind, StepKind::Hop { .. }))
+            .all(|s| s.agreed.is_none())
+    );
+    assert!(
+        report
+            .diagnostics
+            .contains("MAC none needed (authenticated cipher)"),
+        "{}",
+        report.diagnostics
+    );
+    assert!(
+        report.diagnostics.contains(", MAC hmac-sha1\n"),
+        "{}",
+        report.diagnostics
+    );
 }
 
 #[tokio::test]

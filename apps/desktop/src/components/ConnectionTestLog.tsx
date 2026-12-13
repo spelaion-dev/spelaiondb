@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Channel } from "@tauri-apps/api/core";
 import { type TestReportItem, type TestStepItem } from "../api";
-import type { JobTicket } from "../bindings";
+import type { HopAlgorithmsItem, HopDirectionItem, JobTicket, PacketMacItem } from "../bindings";
 import { startJob, type Job } from "../jobs";
 import { Icon, type IconName } from "./Icons";
 
@@ -108,6 +108,48 @@ function useStepTitle() {
   };
 }
 
+/** What a hop agreed with its server (SDB-564), as the core reports it: the key exchange, the
+ *  host key type, the cipher and the MAC, each direction apart only where the two differ. */
+function Agreed(props: { agreed: HopAlgorithmsItem }) {
+  const { t } = useTranslation("connections");
+  const { agreed } = props;
+  function mac(m: PacketMacItem): string {
+    switch (m.kind) {
+      case "inCipher":
+        return t("testLog.agreed.macInCipher");
+      case "mac":
+        return m.name;
+      default: {
+        const never: never = m;
+        return never;
+      }
+    }
+  }
+  function both(part: (d: HopDirectionItem) => string): string {
+    const toServer = part(agreed.toServer);
+    const fromServer = part(agreed.fromServer);
+    return toServer === fromServer ? toServer : t("testLog.agreed.directions", { toServer, fromServer });
+  }
+  // The names are code; the sentence saying no MAC was needed is not.
+  const noMac = agreed.toServer.mac.kind === "inCipher" && agreed.fromServer.mac.kind === "inCipher";
+  const rows: [string, string, boolean][] = [
+    [t("testLog.agreed.kex"), agreed.kex, true],
+    [t("testLog.agreed.hostKey"), agreed.hostKey, true],
+    [t("testLog.agreed.cipher"), both((d) => d.cipher), true],
+    [t("testLog.agreed.mac"), both((d) => mac(d.mac)), !noMac],
+  ];
+  return (
+    <dl className="agreed" aria-label={t("testLog.agreed.label")}>
+      {rows.map(([label, value, code]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd className={code ? "code" : undefined}>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 function elapsed(ms: number | null | undefined): string {
   if (ms == null) return "";
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
@@ -181,6 +223,7 @@ export function ConnectionTestLog(props: {
             </span>
             <span className="title">{title(step)}</span>
             <span className="elapsed muted">{elapsed(step.elapsedMs)}</span>
+            {step.agreed && <Agreed agreed={step.agreed} />}
             {step.failure && (
               <div className="failure">
                 <div className="failure-kind">{t(`testLog.kinds.${step.failure.kind}`)}</div>

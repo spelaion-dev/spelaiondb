@@ -17,8 +17,9 @@ use spelaion_driver_api::{
     ConnectParams, Connection, Driver, DriverError, ExecOptions, Secret, TlsMode,
 };
 use spelaion_ssh::{
-    AuthMethod, HopSpec, HostInfo, Interaction, KnownHosts, LocalPort, NonInteractive, ProxyKind,
-    ProxySpec, SecretRequest, SshError, Target, Tunnel, TunnelOptions, TunnelSpec, TunnelState,
+    AuthMethod, HopAlgorithms, HopSpec, HostInfo, Interaction, KnownHosts, LocalPort,
+    NonInteractive, PacketMac, ProxyKind, ProxySpec, SecretRequest, SshError, Target, Tunnel,
+    TunnelEvent, TunnelOptions, TunnelSpec, TunnelState,
 };
 
 fn bastion() -> Option<(String, u16)> {
@@ -616,6 +617,53 @@ async fn a_server_that_offers_only_sha1_macs_is_reached() {
     let conn = pg_through(&tunnel).await;
     assert_eq!(scalar(&*conn, "select 2").await.unwrap(), "2");
     tunnel.close().await;
+}
+
+/// SDB-564: each hop reports what its key exchange agreed. bastion1 is current, so its cipher
+/// authenticates the data and no MAC is used; bastion2's old listener agrees HMAC-SHA1 with a
+/// CTR cipher.
+#[tokio::test]
+async fn each_hop_reports_the_algorithms_it_agreed() {
+    let Some((host, port)) = bastion() else {
+        return;
+    };
+    let known = TempKnownHosts::new("agreed");
+    let events = Mutex::new(Vec::new());
+    let observe = |event: TunnelEvent| events.lock().unwrap().push(event);
+    let tunnel = Tunnel::connect_observed(
+        &through_bastion2_on(&host, port, 2200),
+        &known.known(),
+        TestUi::accepting(),
+        &observe,
+    )
+    .await
+    .expect("both hops open");
+    tunnel.close().await;
+    let agreed: Vec<(usize, HopAlgorithms)> = events
+        .into_inner()
+        .unwrap()
+        .into_iter()
+        .filter_map(|event| match event {
+            TunnelEvent::Agreed { hop, algorithms } => Some((hop, algorithms)),
+            TunnelEvent::Started(_) => None,
+        })
+        .collect();
+    assert_eq!(
+        agreed.iter().map(|(hop, _)| *hop).collect::<Vec<_>>(),
+        [0, 1]
+    );
+    let first = &agreed[0].1;
+    assert!(
+        !first.kex.is_empty() && !first.host_key.is_empty(),
+        "{first:?}"
+    );
+    assert_eq!(first.to_server.mac, PacketMac::InCipher, "{first:?}");
+    assert_eq!(first.from_server.mac, PacketMac::InCipher, "{first:?}");
+    let old = &agreed[1].1;
+    for direction in [&old.to_server, &old.from_server] {
+        assert_eq!(direction.mac, PacketMac::Mac("hmac-sha1".into()), "{old:?}");
+        assert!(direction.cipher.ends_with("-ctr"), "{old:?}");
+    }
 }
 
 #[tokio::test]

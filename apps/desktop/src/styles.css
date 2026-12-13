@@ -3767,6 +3767,25 @@ select {
 .test-log .step.pending {
   color: var(--muted);
 }
+/* What an SSH hop agreed with its server (SDB-564): labels, then the names as code. */
+.test-log .agreed {
+  grid-column: 2 / 4;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 var(--space-md);
+  margin: 0;
+  padding: 0 0 var(--space-xs);
+  color: var(--muted);
+}
+.test-log .agreed div {
+  display: contents;
+}
+.test-log .agreed dd {
+  margin: 0;
+}
+.test-log .agreed dd.code {
+  font-family: var(--font-code);
+}
 .test-log .failure {
   grid-column: 2 / 4;
   padding: 4px 0 6px;
