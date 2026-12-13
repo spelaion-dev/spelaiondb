@@ -222,8 +222,11 @@
   around it, on Windows and on Unix. `missing_variables` is what the page asks for (not a name
   an earlier `@set` gives or an `@unset` removed, included files read too). `script.rs`'s
   `with_echoes` yields each echo and included file's name just before the statement after it
-  starts (the trailing ones only when the run went through every statement). Any other `@` line
-  stays in the text, for the session to refuse.
+  starts (the trailing ones only when the run went through every statement). A `@set` whose
+  value holds a `;` in code, as the dialect's `code_ranges` read the value alone (never an
+  ad-hoc scan), adds `EchoLine::SetHoldsSemicolon` in the same place (SDB-668): since ADR-110
+  the rest of its line is the value, so SQL after that `;` never runs, and the run says so.
+  Any other `@` line stays in the text, for the session to refuse.
   `result_tabs.rs` (SDB-378) is each editor tab's result tabs over the `ResultStore`: which
   results a run replaces is decided there, never in the UI. A run frees the results that are
   not pinned, a run into a new tab frees none, a re-run of one result takes its place when
