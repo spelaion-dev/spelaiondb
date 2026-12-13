@@ -69,7 +69,12 @@
   `opening` too; the guard calls it). `skip_non_code` is `opening` without the kind.
   ClickHouse has moved (SDB-456): its `opening` in `clickhouse.rs` reads strings, names (both
   with backslash escapes), `--` and `# ` comments, nested block comments and `$tag$` heredocs,
-  for the `SemicolonScanner`.
+  for the `SemicolonScanner`. A comment opener that needs something after it is read where its
+  statement ends as the server reads the trimmed statement that is sent (SDB-516, checked
+  against ClickHouse 25.8, MySQL 8.4 and MariaDB 11.4): ClickHouse's `# ` with only white space
+  after it up to the statement's end is code (the server refuses a lone `#`), and MySQL's and
+  MariaDB's `--` with only white space before the statement's end is a comment (`--` at the end
+  of a query is one to the server).
   Trino has moved (SDB-456): `opening` in `trino.rs` is standard SQL's reading (`'…'`, `"…"`,
   `--`, block comments that do not nest), which the standard dialect (`standard.rs`, the Flight
   SQL engines) reads too, through `trino::split` and `trino::code_ranges`.
