@@ -31,6 +31,31 @@ const MIN_START_TIMEOUT: Duration = Duration::from_secs(30);
 const TO_NODE: &str = "AWS-StartPortForwardingSession";
 const TO_REMOTE_HOST: &str = "AWS-StartPortForwardingSessionToRemoteHost";
 
+/// How many ports a start tries when another program takes the one chosen.
+const PORT_ATTEMPTS: u32 = 3;
+
+/// Whether a session failed to start because its local port was in use: what the plugin (Go)
+/// and the system say, on Unix and on Windows.
+fn port_was_taken(error: &SshError) -> bool {
+    let said = error.to_string().to_lowercase();
+    said.contains("address already in use")
+        || said.contains("only one usage of each socket address")
+}
+
+/// A session that accepts connections, not watched yet.
+struct Started {
+    local_port: u16,
+    child: tokio::process::Child,
+    tree: ProcessTree,
+    lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    errors: JoinHandle<()>,
+    last_error: Arc<Mutex<String>>,
+}
+
+fn said(last_error: &Mutex<String>) -> String {
+    last_error.lock().map(|m| m.clone()).unwrap_or_default()
+}
+
 fn fail(failure: SsmFailure, message: impl Into<String>) -> SshError {
     SshError::Ssm {
         message: message.into(),
@@ -263,6 +288,27 @@ impl SsmSession {
         on_exit: impl FnOnce(String) + Send + 'static,
     ) -> Result<SsmSession, SshError> {
         let tools = find_tools(spec)?;
+        // The port is free when it is chosen and the plugin binds it later, so another program
+        // can take it in between: only then is it tried again, on another port.
+        let mut attempts = 1;
+        loop {
+            match Self::attempt(&tools, spec, host, port, timeout).await {
+                Ok(started) => return Ok(Self::watch(started, on_exit)),
+                Err(error) if attempts < PORT_ATTEMPTS && port_was_taken(&error) => attempts += 1,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    /// One `aws ssm start-session` on a port of its own, up to the moment it accepts
+    /// connections.
+    async fn attempt(
+        tools: &SsmTools,
+        spec: &SsmSpec,
+        host: &str,
+        port: u16,
+        timeout: Duration,
+    ) -> Result<Started, SshError> {
         let local_port = free_port()?;
         let args = ssm_arguments(spec, host, port, local_port)?;
         let mut command = Command::new(&tools.aws);
@@ -316,15 +362,16 @@ impl SsmSession {
                 }
             })
         };
-        let said = |last_error: &Arc<Mutex<String>>| {
-            last_error.lock().map(|m| m.clone()).unwrap_or_default()
-        };
         let mut lines = BufReader::new(stdout).lines();
         let wait = timeout.max(MIN_START_TIMEOUT);
+        let mut port_line = None;
         let ready = tokio::time::timeout(wait, async {
             while let Ok(Some(line)) = lines.next_line().await {
                 if line.trim_start().starts_with("Waiting for connections") {
                     return true;
+                }
+                if port_was_taken(&SshError::Other(line.clone())) {
+                    port_line = Some(line.trim().to_string());
                 }
             }
             false
@@ -337,7 +384,10 @@ impl SsmSession {
                 // A plugin the CLI left behind.
                 tree.stop(&mut child).await;
                 let _ = errors.await;
-                let message = said(&last_error);
+                let mut message = said(&last_error);
+                if message.is_empty() {
+                    message = port_line.unwrap_or_default();
+                }
                 return Err(fail(
                     SsmFailure::Exited,
                     if message.is_empty() {
@@ -358,6 +408,26 @@ impl SsmSession {
                 ));
             }
         }
+        Ok(Started {
+            local_port,
+            child,
+            tree,
+            lines,
+            errors,
+            last_error,
+        })
+    }
+
+    /// Watches a started session until it is closed or exits on its own.
+    fn watch(started: Started, on_exit: impl FnOnce(String) + Send + 'static) -> SsmSession {
+        let Started {
+            local_port,
+            mut child,
+            tree,
+            mut lines,
+            errors,
+            last_error,
+        } = started;
         let (stop, stopped) = oneshot::channel();
         let stopping = tree.clone();
         let task = tokio::spawn(async move {
@@ -378,12 +448,12 @@ impl SsmSession {
                 }
             }
         });
-        Ok(SsmSession {
+        SsmSession {
             local: SocketAddr::from(([127, 0, 0, 1], local_port)),
             stop: Some(stop),
             task: Some(task),
             tree,
-        })
+        }
     }
 
     /// Stops the session (the CLI and its plugin) and waits for them to exit: the CLI, which is
