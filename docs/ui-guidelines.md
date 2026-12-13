@@ -652,7 +652,10 @@ A confirmation reads:
   opens on its own: in the main window only, one request at a time, oldest first, above every
   other dialog (`--z-approval`). Title "Approve this write by an agent?", one sentence naming the
   client "that calls itself" so; then the connection with its type's badge, the folder, the
-  kind and target as the core read them, the client and the time left (`m:ss`, tabular), the
+  kind and target as the core read them, on PostgreSQL and SQL Server "Rows it would change" as
+  "About N rows" (tabular) followed by "(the database's estimate from its plan, not a count)",
+  never called a count and absent when the core sent none, the client and the time left (`m:ss`,
+  tabular), the
   whole statement in `.approval-statement` (monospace, scrolling, never cut, left to right, every
   control, bidirectional or invisible character as a `U+202E` escape on `--warning-soft`, with a
   line counting them) and the optional note. Buttons: "Deny and make every agent read-only" at

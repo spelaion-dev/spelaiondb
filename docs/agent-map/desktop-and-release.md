@@ -278,13 +278,19 @@
   `announce_approval` sends the notification, the request for attention and the raise the
   user's settings ask for (nothing under `SPELAION_E2E_OFFSCREEN`). The page (`approvals.ts`'s
   `usePendingApprovals`, `components/ApprovalDialog.tsx`, the Activity tab's pending panel)
-  keeps no request in the store and reads every state as its generated type. What is drawn of
+  keeps no request in the store and reads every state as its generated type. The dialog's "Rows
+  it would change" (`EstimatedRows`) draws the request's `estimatedRows`, which the core computed
+  (SDB-638), labelled as an estimate, and nothing when it is `null` (every engine but PostgreSQL
+  and SQL Server). What is drawn of
   the statement is `approvalText.ts` (`statementPieces`: escapes for control, bidirectional and
   invisible characters, nothing cut), tested by `scripts/approval-text.test.mjs`, which also
   checks that Approve is never primary, focused or keyed and that the focus starts on Deny.
   Any change there keeps those tests and the smoke step "an agent's write waits for the
   person's approval" (Enter and Space deny, Approve runs, Deny returns the note, the Activity's
-  Approve and Deny, Deny and make every agent read-only, the agent that stopped waiting).
+  Approve and Deny, Deny and make every agent read-only, the agent that stopped waiting; no
+  estimate on SQLite), and the step "the approval of an agent's write on PostgreSQL shows the
+  rows it would change, as an estimate" (SDB-638: the figure, nothing changed by asking for it,
+  no figure when the plan fails).
 - Split view (SDB-30): the editor area's layout is `useApp`'s `layout`, a `SplitLayout` union
   (`src/splitView.ts`: one tab, or two in panes `first` / `second`, side by side or one above the
   other, with the first pane's share), changed only through its transitions (`split`, `show`,
