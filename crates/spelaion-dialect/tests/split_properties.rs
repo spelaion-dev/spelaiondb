@@ -467,6 +467,16 @@ fn extra_atoms(label: &str) -> Vec<(u32, S)> {
                 1,
                 text_of(LINE, 10).prop_map(|b| format!("# {b}\n")).boxed(),
             ),
+            // `--` before a control byte opens a comment too (SDB-662).
+            (
+                1,
+                (
+                    prop::sample::select(vec!['\0', '\u{1}', '\u{b}', '\u{1f}', '\u{7f}', '\r']),
+                    text_of(LINE, 10),
+                )
+                    .prop_map(|(c, b)| format!("--{c}{b}\n"))
+                    .boxed(),
+            ),
         ],
         "mysql[NO_BACKSLASH_ESCAPES]" => vec![
             // A backslash is an ordinary character: `'C:\'` is a whole string.

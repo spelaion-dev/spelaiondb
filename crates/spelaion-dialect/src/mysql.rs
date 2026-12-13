@@ -187,8 +187,19 @@ pub fn first_word(sql: &str) -> &str {
     ""
 }
 
-/// If a comment starts at `i`, the byte after it. `-- ` needs a space (or end of line) after
-/// the dashes, as in MySQL. An executable comment (`/*! … */`, `/*M! … */`) ends the same way.
+/// Whether `--` followed by byte `b` opens a comment: white space or any ASCII control byte, as
+/// the server's lexer reads it (`my_isspace` or `my_iscntrl`). Checked against MySQL 8.4 and
+/// MariaDB 11.4 over a utf8mb4 connection: every byte from 0x00 to 0x20 and 0x7f, and nothing
+/// else (no other ASCII byte, no character outside ASCII). Followed by anything else, `--` is
+/// code (`1--1` is arithmetic).
+#[inline]
+fn dashes_open_comment_before(b: u8) -> bool {
+    b <= 0x20 || b == 0x7f
+}
+
+/// If a comment starts at `i`, the byte after it. `--` needs white space or a control byte (or
+/// the end of the text) after the dashes, as in MySQL. An executable comment (`/*! … */`,
+/// `/*M! … */`) ends the same way.
 #[inline]
 fn comment_end(bytes: &[u8], i: usize) -> Option<usize> {
     let rest = &bytes[i.min(bytes.len())..];
@@ -201,7 +212,7 @@ fn comment_end(bytes: &[u8], i: usize) -> Option<usize> {
     if rest.starts_with(b"#") {
         return Some(line_end(i));
     }
-    if rest.starts_with(b"--") && rest.get(2).is_none_or(|b| b.is_ascii_whitespace()) {
+    if rest.starts_with(b"--") && rest.get(2).is_none_or(|&b| dashes_open_comment_before(b)) {
         return Some(line_end(i));
     }
     if rest.starts_with(b"/*") {
@@ -759,7 +770,7 @@ mod tests {
                 .map(|r| script[r].to_string())
                 .collect()
         };
-        for script in ["select --;", "select --\u{b};select 2", "select --\u{a0}"] {
+        for script in ["select --;", "select --\u{a0};select 2", "select --\u{a0}"] {
             assert_eq!(parts(script)[0], "select --", "{script:?}");
             assert!(!code(script)[0].contains('-'), "{script:?}");
         }
@@ -778,6 +789,50 @@ mod tests {
         assert_eq!(parts("select 1--1; select 2"), ["select 1--1", "select 2"]);
         assert_eq!(code("select --\u{a0}x;"), ["select --\u{a0}x;"]);
         assert_eq!(parts("select 1 -- ;\n, 2"), ["select 1 -- ;\n, 2"]);
+    }
+
+    /// MySQL 8.4 and MariaDB 11.4 read `--` as a comment when white space or any ASCII control
+    /// byte follows it (0x00 to 0x20 and 0x7f), and as code otherwise (SDB-662, checked on both
+    /// servers byte by byte). Read otherwise, a quote after `--\x01` would open a string where
+    /// the server reads a comment, hiding the statement's end and what follows it.
+    #[test]
+    fn dashes_open_a_comment_on_the_bytes_the_server_reads_as_one() {
+        let code = |script: &str| -> Vec<String> {
+            MysqlDialect
+                .code_ranges(script)
+                .into_iter()
+                .map(|r| script[r].to_string())
+                .collect()
+        };
+        for b in (0u8..=0x20).chain([0x7f]) {
+            if b == b'\n' {
+                // The comment ends at once: what follows is the next line's code.
+                continue;
+            }
+            let c = b as char;
+            let script = format!("select 1 --{c}' :x\n; select 2");
+            assert_eq!(
+                parts(&script),
+                [format!("select 1 --{c}' :x"), "select 2".to_string()],
+                "byte {b:#04x}"
+            );
+            // The comment takes its newline.
+            assert_eq!(code(&script), ["select 1 ", "; select 2"], "byte {b:#04x}");
+            // At the end of the text, and before the statement's end (which it hides).
+            assert_eq!(code(&format!("select 1 --{c}")), ["select 1 "], "{b:#04x}");
+            assert_eq!(
+                parts(&format!("select 1 --{c}; select 2")).len(),
+                1,
+                "byte {b:#04x}"
+            );
+        }
+        // Any other byte, and anything outside ASCII, leaves `--` code: the quote opens a
+        // string that runs to the end.
+        for c in ['a', '1', '!', '~', '\u{80}', '\u{85}', '\u{a0}', '\u{2028}'] {
+            let script = format!("select 1 --{c}' x\n; select 2");
+            assert_eq!(parts(&script), [script.as_str()], "{c:?}");
+            assert_eq!(code(&script), [format!("select 1 --{c}")], "{c:?}");
+        }
     }
 
     #[test]
