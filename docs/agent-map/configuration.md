@@ -13,6 +13,14 @@
   The store's keys (`store_scope`, `folder_scope`, `repository_scope`) and the connection's
   keychain name (`keychain_account`, behind `accounts::connection_account`) come from it: never
   build one from `workspace_root` by hand. Never put a database in it (ADR-074).
+  A named reference `keychain:<name>` reads `accounts::named_account` (ADR-111, SDB-569): the
+  raw name in a personal file, `repo:<canonical root>/<name>` in a repository's (a profile's by
+  the folder it comes from), and a name starting with `~/`, `repo:`, `key:`, `ssh~/` or
+  `ssh-repo:` (`accounts::app_named_prefix`, which the encrypted transfer's
+  `names_another_entry` also uses) refused in every layer. `Resolver::password` is the one
+  reader and its `Prompt::save_to` is the scoped name, so "Remember" writes what the next read
+  finds; never read a named entry anywhere else. A change there needs tests in `tests/config.rs`
+  that try to read another repository's, a personal and a key's entry.
   A connection of an engine served by someone else's plugin (ADR-055, point 5) is `engine =
   "external"` with `external_engine`, the engine's name and never the plugin's (no file, address
   or hash): `check_external_engine` is its one rule (never one of ours, nothing starting with
