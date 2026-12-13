@@ -399,7 +399,9 @@
   personal layer's once, as `personal_problems`, split by `Config::problems_of` in
   `spelaion-config`, SDB-530: with several folders the explorer lists them in one banner above
   the groups, with one folder `WorkspaceInfo::problems` still has all), `trust_workspace(root)`
-  for any open folder (as opened or its canonical root), and `open_workspace`, which closes
+  for any open folder (as opened or its canonical root), `repository_programs(root)` (what that
+  folder's files can start, the list `TrustDialog` shows before Trust and waits for; the page
+  never builds or filters it, SDB-507), and `open_workspace`, which closes
   every other open folder first (the page no longer calls it; kept for raw callers). In the
   page (SDB-502), `folders.ts`'s `addFolder` and `closeFolder` are the only ways folders
   change: from the folder menu, a recent folder, the palette, a launch, an explorer group's
