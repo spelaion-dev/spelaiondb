@@ -428,7 +428,8 @@ mod tests {
             ("surrealdb", "--", false),
             ("surrealdb", "#", false),
             ("surrealdb", "//", false),
-            ("flightsql", "--", false),
+            // A server not known, InfluxDB 3 among them: the side that fails closed.
+            ("flightsql", "--", true),
         ] {
             let dialect = for_engine(engine).unwrap();
             let script = format!("select 1 {opener} c\r, 2");

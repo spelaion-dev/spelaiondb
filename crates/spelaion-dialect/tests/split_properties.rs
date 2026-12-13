@@ -785,8 +785,10 @@ fn orientdb_name() -> S {
 /// own tests in `standard.rs` do).
 fn carriage_return_comments(label: &str) -> Vec<(u32, S)> {
     let openers: &[&'static str] = match label {
-        "postgres" | "duckdb" | "sqlserver" | "trino" | "presto" | "gizmosql" | "h2"
-        | "firebird" | "hive" | "spark" | "kyuubi" | "impala" | "couchbase" | "harper" => &["--"],
+        "postgres" | "duckdb" | "sqlserver" | "trino" | "presto" | "flightsql" | "gizmosql"
+        | "h2" | "firebird" | "hive" | "spark" | "kyuubi" | "impala" | "couchbase" | "harper" => {
+            &["--"]
+        }
         "cassandra" => &["--", "//"],
         "spanner" => &["--", "#"],
         _ => &[],
