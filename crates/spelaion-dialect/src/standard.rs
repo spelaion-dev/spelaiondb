@@ -20,11 +20,15 @@ pub struct StandardDialect {
 /// Where a server read the standard way ends a `--` comment (SDB-551). The standard leaves the
 /// newline to the implementation, and servers differ: `SELECT 1 AS a -- c\r, 2 AS b` returns
 /// two columns on DuckDB and one on InfluxDB 3.
+///
+/// A server not known is read with [`LineCommentEnd::LineBreak`], the side that fails closed: a
+/// server that ends the comment at `\r` would run what a line-feed-only reading hides, while one
+/// that does not only has a comment read as code. InfluxDB 3 connects as `flightsql`, so it is
+/// read this way too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LineCommentEnd {
-    /// At a line feed: InfluxDB 3's (DataFusion), and the reading of a server not known.
-    LineFeed,
-    /// At a carriage return or a line feed: DuckDB's (GizmoSQL) and H2's.
+    /// At a carriage return or a line feed: DuckDB's (GizmoSQL) and H2's, and the reading of
+    /// a server not known.
     LineBreak,
     /// At the first carriage return after the comment, past any line feed before it, or, with
     /// none, at the first line feed: HSQLDB's `Scanner`.
@@ -32,15 +36,14 @@ pub(crate) enum LineCommentEnd {
 }
 
 impl StandardDialect {
-    /// The standard reading, with `--` comments that end at a line feed.
+    /// The standard reading, with `--` comments that end at a carriage return or a line feed.
     pub const fn named(name: &'static str) -> Self {
-        Self::reading(name, LineCommentEnd::LineFeed)
+        Self::reading(name, LineCommentEnd::LineBreak)
     }
 
     /// The standard reading, with `--` comments that end where `end` says.
     pub(crate) const fn reading(name: &'static str, end: LineCommentEnd) -> Self {
         let opening: Opening = match end {
-            LineCommentEnd::LineFeed => crate::trino::standard_opening,
             LineCommentEnd::LineBreak => crate::trino::opening,
             LineCommentEnd::FirstCarriageReturn => hsqldb_opening,
         };
@@ -148,8 +151,8 @@ mod tests {
     #[test]
     fn a_line_comment_ends_where_the_engine_ends_it() {
         let script = "select 1 -- c\r, 2 -- d\n, 3";
-        let influx = StandardDialect::named("flightsql");
-        assert_eq!(code(&influx, script), "select 1 , 3");
+        let unknown = StandardDialect::named("flightsql");
+        assert_eq!(code(&unknown, script), "select 1 , 2 , 3");
         let duckdb = StandardDialect::reading("gizmosql", LineCommentEnd::LineBreak);
         assert_eq!(code(&duckdb, script), "select 1 , 2 , 3");
         // HSQLDB: to the first carriage return after the comment, past a line feed.
