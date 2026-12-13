@@ -26,7 +26,14 @@
   every SHA-2 MAC), never anything older (MD5, `diffie-hellman-group1-sha1`, CBC, 3DES,
   arcfour); `a_hop_offers_what_openssh_offers_and_nothing_older` holds that against OpenSSH
   10.0's list, and testing/docker's `bastion2:2200` and `:2201` are old servers to reach and to
-  refuse. A tunnel's `TunnelState` is opening, up, down (with its reason) or
+  refuse. What each hop agreed (SDB-564): `HopHandler::kex_done` keeps russh's `Names` as a
+  `HopAlgorithms` (key exchange, host key type, each direction's cipher and `PacketMac`), and
+  `Tunnel::connect_observed` reports it as `TunnelEvent::Agreed` once the handshake returns,
+  before authenticating. Its `shared_secret` argument is key material: never read, kept or
+  logged. russh still names a shared MAC with an AEAD cipher, so the MAC is `InCipher` wherever
+  `authenticates_itself` says the cipher is ChaCha20-Poly1305 or AES-GCM; a cipher added to
+  `CIPHER_ORDER` must be classified there (`a_hop_names_the_mac_only_where_one_is_used`). Live
+  test: `each_hop_reports_the_algorithms_it_agreed` sees `hmac-sha1` on `bastion2:2200`. A tunnel's `TunnelState` is opening, up, down (with its reason) or
   closed, changed only through its `open`, `lose` and `close` (the first reason wins; closing
   keeps a lost tunnel's reason); SSH and Kubernetes tunnels share it, and every reader matches
   it exhaustively. A hop or SSM session lost while a later hop opens fails the opening with
