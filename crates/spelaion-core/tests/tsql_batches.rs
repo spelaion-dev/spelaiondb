@@ -184,3 +184,76 @@ fn the_cursor_picks_the_whole_batch() {
     let first = statement_at(&SqlServerDialect, script, 2).unwrap();
     assert_eq!(first.text(script), "select 0");
 }
+
+/// Whether `script` ran on `session` without a statement failing; the failure otherwise.
+async fn run_failure(session: &Session, script: &str) -> Option<String> {
+    let events: Vec<CoreEvent> = session.run_script(script).collect().await;
+    events.iter().find_map(|event| match event {
+        CoreEvent::StatementFailed { error, .. } => Some(error.message.clone()),
+        _ => None,
+    })
+}
+
+/// ADR-112 (SDB-566): what the guard does not ask about on Production runs on SQL Server as
+/// written, and a system procedure is the server's own even where the database has a procedure
+/// of the same name, named with `dbo.` or not.
+#[tokio::test]
+async fn what_only_shows_the_server_runs_the_servers_own_procedures() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some(session) = session().await else {
+        return;
+    };
+    let production = Safeguards {
+        confirm_data_changes: true,
+        ..Safeguards::default()
+    };
+    for script in [
+        "EXEC sp_who",
+        "sp_who2",
+        "EXEC sys.sp_who 'active'",
+        "EXEC sp_help",
+        "EXEC sp_spaceused",
+        "EXEC sp_databases",
+        "EXEC sp_helpdb",
+        "DBCC OPENTRAN WITH TABLERESULTS, NO_INFOMSGS",
+        "DBCC SQLPERF(LOGSPACE)",
+        "DBCC USEROPTIONS",
+        "SET STATISTICS IO ON",
+        "SET STATISTICS IO, TIME OFF",
+        "SET NOCOUNT OFF",
+    ] {
+        assert!(
+            check_script(&SqlServerDialect, script, &production, false).is_ok(),
+            "{script} asked"
+        );
+        assert_eq!(run_failure(&session, script).await, None, "{script}");
+    }
+
+    // A procedure of the database's own named like a system one, that writes.
+    assert_eq!(
+        run_failure(&session, "CREATE TABLE #spelaion_shadow_runs (n int)").await,
+        None
+    );
+    assert_eq!(
+        run_failure(
+            &session,
+            "CREATE OR ALTER PROCEDURE dbo.sp_who AS INSERT INTO #spelaion_shadow_runs VALUES (1)"
+        )
+        .await,
+        None
+    );
+    for script in ["EXEC sp_who", "sp_who", "EXEC sys.sp_who"] {
+        assert_eq!(run_failure(&session, script).await, None, "{script}");
+    }
+    let unqualified = first_cells(&session, "SELECT COUNT(*) FROM #spelaion_shadow_runs").await;
+    // Even `dbo.sp_who` runs the server's own, though the guard still asks about it.
+    assert!(check_script(&SqlServerDialect, "EXEC dbo.sp_who", &production, false).is_err());
+    assert_eq!(run_failure(&session, "EXEC dbo.sp_who").await, None);
+    let qualified = first_cells(&session, "SELECT COUNT(*) FROM #spelaion_shadow_runs").await;
+    assert_eq!(
+        run_failure(&session, "DROP PROCEDURE dbo.sp_who").await,
+        None
+    );
+    assert_eq!(unqualified, ["0"], "the database's sp_who ran unqualified");
+    assert_eq!(qualified, ["0"], "the database's sp_who ran as dbo.sp_who");
+}
