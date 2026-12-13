@@ -2616,6 +2616,11 @@ pub enum ScriptEvent {
     Included {
         file: String,
     },
+    /// A `@set` gave `name` a value holding a `;` outside quotes and comments (SDB-668): the
+    /// rest of its line is the value, so SQL written after that `;` is not run.
+    SetHoldsSemicolon {
+        name: String,
+    },
 }
 
 /// How far a stored result got (SDB-367), as the core says it: the page shows it and never
@@ -2929,6 +2934,8 @@ pub enum EchoLineItem {
     Echo { text: String },
     /// An included file starts: its name.
     Included { file: String },
+    /// A `@set` gave this variable a value holding a `;` outside quotes and comments.
+    SetHoldsSemicolon { name: String },
 }
 
 /// A line for the Messages tab, by the statement it comes before.
@@ -2948,6 +2955,9 @@ impl From<spelaion_core::ScriptEcho> for ScriptEchoItem {
             line: match echo.line {
                 spelaion_core::EchoLine::Echo(text) => EchoLineItem::Echo { text },
                 spelaion_core::EchoLine::Included(file) => EchoLineItem::Included { file },
+                spelaion_core::EchoLine::SetHoldsSemicolon(name) => {
+                    EchoLineItem::SetHoldsSemicolon { name }
+                }
             },
         }
     }
@@ -2960,6 +2970,9 @@ impl From<ScriptEchoItem> for spelaion_core::ScriptEcho {
             line: match echo.line {
                 EchoLineItem::Echo { text } => spelaion_core::EchoLine::Echo(text),
                 EchoLineItem::Included { file } => spelaion_core::EchoLine::Included(file),
+                EchoLineItem::SetHoldsSemicolon { name } => {
+                    spelaion_core::EchoLine::SetHoldsSemicolon(name)
+                }
             },
         }
     }

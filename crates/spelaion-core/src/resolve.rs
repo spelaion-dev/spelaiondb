@@ -34,6 +34,10 @@ pub enum EchoLine {
     Echo(String),
     /// An included file starts: its name, relative to the script's tree (ADR-078, point 7).
     Included(String),
+    /// A `@set` gave this variable a value that holds a `;` outside strings, quoted names and
+    /// comments, as the dialect reads the value on its own (SDB-668): the rest of a command's
+    /// line is its value (ADR-110, point 2), so SQL written after a `;` there never runs.
+    SetHoldsSemicolon(String),
 }
 
 /// A line for the Messages tab, by the statement it comes before.
@@ -62,7 +66,8 @@ pub struct ResolvedScript {
     /// The statements, with each `${name}` written in as the values stood at that statement,
     /// every included file's statements in place of its `@include` line, and no command line.
     pub text: String,
-    /// The `@echo` lines and the included files' names, by the statement each comes before.
+    /// The `@echo` lines, the included files' names and the warnings about `@set` values, by the
+    /// statement each comes before.
     pub echoes: Vec<ScriptEcho>,
     /// Where each statement of `text` comes from, in order.
     pub origins: Vec<StatementOrigin>,
@@ -392,6 +397,12 @@ impl<'a> Walk<'a> {
     fn run(&mut self, command: Command<'_>, dir: Option<&Path>) -> Result<(), VariableError> {
         match command {
             Command::Set(name, value) => {
+                if holds_semicolon(self.dialect, value) {
+                    self.echoes.push(ScriptEcho {
+                        before: self.origins.len(),
+                        line: EchoLine::SetHoldsSemicolon(name.to_string()),
+                    });
+                }
                 self.values.insert(name.to_string(), value.to_string());
                 self.unset.remove(name);
             }
@@ -454,6 +465,15 @@ impl<'a> Walk<'a> {
         self.stack.pop();
         Ok(())
     }
+}
+
+/// Whether a `@set` value holds a `;` in code, as `dialect`'s scanner reads the value on its own
+/// (ADR-065): a `;` in a string, a quoted name, a comment or a quoted body is the value's text.
+fn holds_semicolon(dialect: &dyn Dialect, value: &str) -> bool {
+    dialect
+        .code_ranges(value)
+        .into_iter()
+        .any(|code| value.get(code).is_some_and(|code| code.contains(';')))
 }
 
 /// `statement` closed so that, read alone, it splits back as itself and nothing more; `None`

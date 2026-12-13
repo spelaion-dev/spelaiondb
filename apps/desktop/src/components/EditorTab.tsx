@@ -1820,6 +1820,10 @@ export function EditorTab({ tab }: { tab: Tab }) {
         // An included file starts (ADR-078).
         updateRun(tab.id, (r) => ({ ...r, messages: [...r.messages, { kind: "info", text: "", translation: { key: "messages.included", values: { file: event.file } } }] }));
         break;
+      case "setHoldsSemicolon":
+        // A `@set` value holds a `;` in code, as the core read it: SQL after it there never runs (SDB-668).
+        updateRun(tab.id, (r) => ({ ...r, messages: [...r.messages, { kind: "notice", text: "", translation: { key: "messages.setHoldsSemicolon", values: { name: event.name } } }] }));
+        break;
       case "historyWarning":
         updateRun(tab.id, (r) => ({ ...r, messages: [...r.messages, { kind: "notice", text: event.message, translation: { key: "messages.historySaveFailed", values: { detail: event.message } } }] }));
         break;

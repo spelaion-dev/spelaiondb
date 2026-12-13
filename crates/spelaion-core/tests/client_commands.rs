@@ -113,6 +113,9 @@ async fn items(session: &Session, script: &str) -> Vec<String> {
             spelaion_core::RunItem::Echo(spelaion_core::EchoLine::Included(file)) => {
                 out.push(format!("file:{file}"))
             }
+            spelaion_core::RunItem::Echo(spelaion_core::EchoLine::SetHoldsSemicolon(name)) => {
+                out.push(format!("semicolon:{name}"))
+            }
             spelaion_core::RunItem::Event(CoreEvent::StatementStarted { index, .. }) => {
                 out.push(format!("start:{index}"))
             }
@@ -152,5 +155,21 @@ async fn echoes_come_when_the_run_reaches_them() {
         )
         .await,
         ["start:0", "echo:before", "start:1", "end"]
+    );
+}
+
+#[tokio::test]
+async fn a_set_value_holding_a_semicolon_is_told_where_the_run_reaches_it() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let session = session().await;
+    // ADR-110: `select 2` is part of `x`'s value and never runs; the run says so (SDB-668).
+    assert_eq!(
+        items(&session, "select 1; @set x = 1; select 2\nselect 3").await,
+        ["start:0", "semicolon:x", "start:1", "end"]
+    );
+    // After the last statement: told once the run went through every statement.
+    assert_eq!(
+        items(&session, "select 1; @set x = 1; delete from t").await,
+        ["start:0", "semicolon:x", "end"]
     );
 }
