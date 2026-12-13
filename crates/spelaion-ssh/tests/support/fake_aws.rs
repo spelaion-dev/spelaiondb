@@ -71,6 +71,12 @@ fn aws(dir: &std::path::Path, args: &[String]) -> ExitCode {
             }
         }
     }
+    // The port taken between the choice and the plugin's bind, once.
+    let marker = dir.join("port-taken");
+    if target == "i-port-taken-once" && std::fs::File::create_new(&marker).is_ok() {
+        eprintln!("fake plugin: Address already in use (os error 98)");
+        return ExitCode::from(1);
+    }
     let host = match (document.as_str(), host) {
         ("AWS-StartPortForwardingSession", None) => "127.0.0.1".to_string(),
         ("AWS-StartPortForwardingSessionToRemoteHost", Some(host)) => host,
