@@ -29,6 +29,16 @@ first time a connection needs one you have not defined, SpelaionDB asks for ever
 value at once and saves it in the `[vars]` section of your `user.toml`, outside the
 repository; `spelaiondb mcp` says which ones to add instead.
 
+A password kept in the system keychain belongs to the repository (ADR-111). `password = { secret
+= "keychain" }` is the connection's own entry; `keychain:<name>` in a repository's file is an entry
+of that repository, kept under its folder's path, so two repositories that both write
+`keychain:shared-db` each have their own, and neither reads the one a personal connection named
+`shared-db`. A repository's file can never name another repository's, a personal connection's or
+an SSH key's entry: a name that starts with `~/`, `repo:`, `key:`, `ssh~/` or `ssh-repo:` is
+refused, in personal files too. The first time a repository's named entry is used, the password is
+asked and **Remember** keeps it there. Earlier versions read the bare name for a repository too:
+an entry saved that way is not read for the repository, so its password is asked once more.
+
 A connection lets agents call only its engine's harmless built-in functions plus the ones its
 file names in `[mcp] functions` (ADR-072; see [Functions agents may call](mcp.md#functions-agents-may-call)).
 That list is how a team extends what agents may call without loosening Production: it lives in

@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use spelaion_driver_api::{ConnectParams, Secret, TlsMode};
 
-use crate::accounts::{connection_account, proxy_account, tunnel_account};
+use crate::accounts::{connection_account, named_account, proxy_account, tunnel_account};
 use crate::draft::ConnectionDraft;
 use crate::error::{ConfigError, ResolveError, SecretProviderKind};
 use crate::load::{Config, ConnectionEntry, ConnectionId, Source, TunnelEntry};
@@ -699,6 +699,7 @@ impl<'a> Resolver<'a> {
             &entry.file_path,
             file.password.as_ref(),
             &connection_account(self.config, &entry.id),
+            (self.config, entry.id.source),
         )?;
 
         // A Kubernetes profile is not an SSH tunnel: it became `kubernetes` above.
@@ -1024,6 +1025,7 @@ impl<'a> Resolver<'a> {
                     errors_at,
                     hop.password.as_ref(),
                     &tunnel_account(owner, source, name, i),
+                    (owner, source),
                 )?,
                 command: hop.command.clone(),
             });
@@ -1043,6 +1045,7 @@ impl<'a> Resolver<'a> {
                     errors_at,
                     proxy.password.as_ref(),
                     &proxy_account(owner, source, name),
+                    (owner, source),
                 )?,
             }),
         };
@@ -1085,11 +1088,15 @@ impl<'a> Resolver<'a> {
         .map_err(|message| ConfigError::new(file, message).into())
     }
 
+    /// The password `spec` gives. `layer` is the folder's configuration and the layer the file
+    /// belongs to: a named keychain reference reads the entry [`named_account`] gives for it,
+    /// never a name the file chose outside its own layer (ADR-111).
     fn password(
         &self,
         file: &Path,
         spec: Option<&SecretSpec>,
         default_account: &str,
+        layer: (&Config, Source),
     ) -> Result<Password, ResolveError> {
         let Some(spec) = spec else {
             return Ok(Password::None);
@@ -1101,7 +1108,11 @@ impl<'a> Resolver<'a> {
         let value = match &reference {
             SecretRef::Prompt => return Ok(Password::Prompt { save_to: None }),
             SecretRef::Keychain(name) => {
-                let account = name.clone().unwrap_or_else(|| default_account.to_string());
+                let account = match name {
+                    None => default_account.to_string(),
+                    Some(name) => named_account(layer.0, layer.1, name)
+                        .map_err(|message| ConfigError::new(file, message))?,
+                };
                 match self.backend.keychain_get(&account) {
                     Ok(Some(secret)) => secret,
                     // First time: ask and offer to store it.

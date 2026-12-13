@@ -52,7 +52,9 @@ mod types_edit;
 mod vars;
 mod workbench;
 
-pub use accounts::{connection_account, key_passphrase_account, proxy_account, tunnel_account};
+pub use accounts::{
+    connection_account, key_passphrase_account, named_account, proxy_account, tunnel_account,
+};
 pub use agent_functions::{
     FunctionEntry, MAX_AGENT_FUNCTION, MAX_AGENT_FUNCTIONS, check_agent_functions,
 };
