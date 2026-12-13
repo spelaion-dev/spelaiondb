@@ -517,7 +517,11 @@
   (`copy_stdio` is `None` for it), so the session refuses it before anything is sent (SDB-437).
   `copy_stdio` reads the words of PostgreSQL's one scanner (ADR-065, SDB-453), the splitter's
   own: if they disagreed on a statement's first word, text after its `;` could be taken both as
-  COPY data and as SQL (SDB-439).
+  COPY data and as SQL (SDB-439). A statement whose first code is not a word (punctuation, a
+  string or a quoted name before the `copy`: `/\ncopy t from stdin;`) has no first word and no
+  COPY data, since the server refuses it; its data lines are still held apart
+  (`postgres::held_copy_data`), never SQL, and `refuse_statement` refuses the statement
+  (SDB-513).
   `import/` loads a file or pasted text into a table (ADR-038): `source.rs` reads CSV, TSV, JSON
   arrays and Markdown tables as untrusted input (bounded records, columns and whole reads), and
   `xlsx.rs` a sheet of an XLSX file (SDB-390): every part's declared size, compression and
