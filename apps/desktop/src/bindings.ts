@@ -1219,6 +1219,12 @@ export const commands = {
 	 */
 	trustWorkspace: (root: string) => typedError<WorkspaceInfo_Serialize, string>(__TAURI_INVOKE("trust_workspace", { root })),
 	/**
+	 *  What the open repository `root`'s connection and tunnel files can start (ADR-022, ADR-076
+	 *  point 7), for the trust dialog to show before the user trusts it. Read from the files as
+	 *  loaded: nothing is resolved, read or run to build it.
+	 */
+	repositoryPrograms: (root: string) => typedError<RepositoryProgramsItem_Serialize, string>(__TAURI_INVOKE("repository_programs", { root })),
+	/**
 	 *  Accepts a reviewed change to a repository connection or tunnel (ADR-022): it is recorded
 	 *  as it is now, and connecting can go on.
 	 */
@@ -7316,6 +7322,9 @@ export type ProcessTargetItem_Serialize = {
 	identity: string | null,
 };
 
+/**  What a key makes this computer start (`spelaion_config::ProgramKind`). */
+export type ProgramKindItem = "secretCommand" | "onePassword" | "hopCommand" | "kubectl" | "kubeconfig" | "awsCli" | "remoteSqlite3" | "localDb" | "java" | "externalPlugin";
+
 export type PropertyChangeItem = PropertyChangeItem_Serialize | PropertyChangeItem_Deserialize;
 
 export type PropertyChangeItem_Deserialize = {
@@ -7510,6 +7519,64 @@ export type RefusedFunctionItem_Serialize = {
 export type RelationRefItem = {
 	schema: string,
 	name: string,
+};
+
+/**
+ *  One key of a repository file that starts or names a program. Texts are the repository's,
+ *  bounded and with hidden characters escaped; `text` is `None` when the key is not written
+ *  and the kind's own program runs.
+ */
+export type RepositoryProgramItem = RepositoryProgramItem_Serialize | RepositoryProgramItem_Deserialize;
+
+/**
+ *  One key of a repository file that starts or names a program. Texts are the repository's,
+ *  bounded and with hidden characters escaped; `text` is `None` when the key is not written
+ *  and the kind's own program runs.
+ */
+export type RepositoryProgramItem_Deserialize = {
+	file: string,
+	key: string,
+	kind: ProgramKindItem,
+	text?: string | null,
+};
+
+/**
+ *  One key of a repository file that starts or names a program. Texts are the repository's,
+ *  bounded and with hidden characters escaped; `text` is `None` when the key is not written
+ *  and the kind's own program runs.
+ */
+export type RepositoryProgramItem_Serialize = {
+	file: string,
+	key: string,
+	kind: ProgramKindItem,
+	text: string | null,
+};
+
+/**
+ *  What a repository's connection and tunnel files can start, shown before it is trusted
+ *  (ADR-022, ADR-076 point 7). The core builds it from the files as written; the page only
+ *  shows it. `unread` files did not load: with any, the list may be missing something.
+ */
+export type RepositoryProgramsItem = RepositoryProgramsItem_Serialize | RepositoryProgramsItem_Deserialize;
+
+/**
+ *  What a repository's connection and tunnel files can start, shown before it is trusted
+ *  (ADR-022, ADR-076 point 7). The core builds it from the files as written; the page only
+ *  shows it. `unread` files did not load: with any, the list may be missing something.
+ */
+export type RepositoryProgramsItem_Deserialize = {
+	programs: RepositoryProgramItem_Deserialize[],
+	unread: UnreadFileItem[],
+};
+
+/**
+ *  What a repository's connection and tunnel files can start, shown before it is trusted
+ *  (ADR-022, ADR-076 point 7). The core builds it from the files as written; the page only
+ *  shows it. `unread` files did not load: with any, the list may be missing something.
+ */
+export type RepositoryProgramsItem_Serialize = {
+	programs: RepositoryProgramItem_Serialize[],
+	unread: UnreadFileItem[],
 };
 
 /**  What the export dialog says before running a query again (see `spelaion_core::RerunCheck`). */
@@ -9364,6 +9431,12 @@ export type TunnelTestOutcome_Deserialize = { kind: "tested"; report: TestReport
 export type TunnelTestOutcome_Serialize = { kind: "tested"; report: TestReportItem_Serialize } | 
 /**  The repository is not trusted: ask before resolving anything. */
 { kind: "untrusted" };
+
+/**  A repository connection or tunnel file that did not load. */
+export type UnreadFileItem = {
+	file: string,
+	problem: string,
+};
 
 /**
  *  The update's state changed outside a command's answer: a download started, moved, or

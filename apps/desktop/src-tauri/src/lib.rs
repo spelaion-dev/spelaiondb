@@ -1140,6 +1140,29 @@ async fn trust_workspace(root: String, state: State<'_, AppState>) -> CmdResult<
     state.info().await
 }
 
+/// What the open repository `root`'s connection and tunnel files can start (ADR-022, ADR-076
+/// point 7), for the trust dialog to show before the user trusts it. Read from the files as
+/// loaded: nothing is resolved, read or run to build it.
+#[command]
+async fn repository_programs(
+    root: String,
+    state: State<'_, AppState>,
+) -> CmdResult<RepositoryProgramsItem> {
+    let config = state
+        .open_configs()
+        .await
+        .into_iter()
+        // Named as `trust_workspace` names it.
+        .find(|config| {
+            config.workspace_root.as_deref() == Some(Path::new(&root))
+                || (config.workspace_root.is_some()
+                    && spelaion_config::repository_scope(config) == root)
+        })
+        .ok_or("the folder is no longer open")?;
+    let list = spelaion_config::repository_programs(&config).ok_or("no repository is open")?;
+    Ok(list.into())
+}
+
 /// Saves values for `${user.…}` variables in the user's `user.toml` (ADR-022) and reloads
 /// the configuration. Only those entries change; the rest of the file stays as it was.
 #[command]
@@ -7659,6 +7682,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             close_folder,
             list_folders,
             trust_workspace,
+            repository_programs,
             accept_change,
             set_user_vars,
             list_connection_types,

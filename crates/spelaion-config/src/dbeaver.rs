@@ -17,6 +17,7 @@ use spelaion_driver_api::Secret;
 use crate::draft::SessionDraft;
 use crate::import::{ImportedConnection, ImportedProxy, ImportedSsh, SavedSecrets};
 use crate::linux_dirs::{LinuxHome, first_found};
+use crate::load::shown_text;
 use crate::model::{Engine, IsolationLevel, SshAuth, TunnelFile};
 
 /// The key DBeaver ships with to obscure `credentials-config.json`.
@@ -547,24 +548,6 @@ fn shell_commands(config: &Json, out: &mut Vec<String>) {
             events.len() - SHELL_EVENTS_LISTED
         ));
     }
-}
-
-/// Text from the file for the preview: at most `max` characters (an ellipsis when cut), each
-/// hidden character (a line break, a direction mark…) written as its escape, never raw.
-fn shown_text(text: &str, max: usize) -> String {
-    let mut shown = String::new();
-    for (i, c) in text.chars().enumerate() {
-        if i == max {
-            shown.push('…');
-            break;
-        }
-        if crate::load::is_hidden_char(c) {
-            shown.extend(c.escape_unicode());
-        } else {
-            shown.push(c);
-        }
-    }
-    shown
 }
 
 fn proxy_of(config: &Json, credentials: Option<&Json>) -> Option<ImportedProxy> {

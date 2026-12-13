@@ -45,6 +45,7 @@ mod poolers;
 mod postgres_databases;
 mod reader_properties;
 mod redis;
+mod repository_programs;
 mod search;
 mod session_setup;
 mod several_folders;

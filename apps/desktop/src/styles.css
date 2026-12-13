@@ -5529,6 +5529,13 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   overflow-wrap: anywhere;
 }
 
+/* The programs a repository's files can start, before it is trusted (ADR-076, point 7). */
+.trust-programs-unread {
+  margin: 0;
+  padding-left: var(--space-xl);
+}
+.trust-programs-unread li { overflow-wrap: anywhere; }
+
 /* Personal variables asked before connecting (ADR-022). */
 .variables-form {
   display: flex;

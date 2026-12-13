@@ -6,7 +6,14 @@ only where to find one (the keychain, an environment variable, 1Password, any co
 personal values such as each person's database user go in `${user.…}` variables.
 
 A repository's connections are not used until you trust it, and trusting is not forever
-(ADR-022): SpelaionDB remembers each connection and tunnel as you trusted it. If a pull
+(ADR-022). Before you trust it, the dialog lists every program its connection and tunnel files
+can start, read from the files as written (nothing is run or read to list them): each with its
+file, its key and its text, such as a `cmd:` or `op://` password, a hop's `command`,
+`kubectl` and a kubeconfig, the AWS CLI for SSM, `sqlite3` on the server of a remote SQLite
+file, `SqlLocalDB` for a LocalDB instance, Java for H2 and HSQLDB files, and a plugin you added
+for an external engine. When none does it says so, and a file it could not read is named
+instead, never counted as starting nothing. `spelaiondb trust` prints the same list before it
+trusts. SpelaionDB then remembers each connection and tunnel as you trusted it. If a pull
 changes one (another server, secret, tunnel or command) or adds a new one, it is not used
 until you have seen what changed, field by field, and accepted it. Changes you make through
 the app's forms are yours and need no review. `spelaiondb trust <folder>` does the same from a
