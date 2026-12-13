@@ -44,8 +44,83 @@ const stepArguments = parseStepArguments(process.argv.slice(2));
 if (stepArguments.list || stepArguments.active || stepArguments.checkNeeds || stepArguments.eachAlone) process.exit(await runSelectedSteps(import.meta.filename, stepArguments));
 
 const root = resolve(import.meta.dirname, "../../..");
-const exe = process.env.SPELAION_E2E_EXE ?? join(root, "target/release/spelaion-desktop" + (process.platform === "win32" ? ".exe" : ""));
+// The build under test (SDB-80): SPELAION_E2E_EXE, else the release build in CARGO_TARGET_DIR when
+// it is set (several checkouts may share one), else in this checkout's target. The CLI is
+// SPELAION_E2E_CLI, else the one beside the app: both are built by the same command.
+const executableSuffix = process.platform === "win32" ? ".exe" : "";
+const exe = resolve(process.env.SPELAION_E2E_EXE ?? join(resolve(root, process.env.CARGO_TARGET_DIR || "target"), "release", "spelaion-desktop" + executableSuffix));
+const cli = resolve(process.env.SPELAION_E2E_CLI ?? join(dirname(exe), "spelaiondb" + executableSuffix));
 const demo = join(root, "examples/demo");
+const dockerKeys = join(root, "testing", "docker", "keys");
+preflight();
+
+/** Says at once what the run would stop on later, and how to get it (SDB-80): the app, and,
+ *  when the run reaches the steps that need testing/docker, its test keys (not in git, so a
+ *  fresh checkout has none) and that they are the ones the running bastions accept. */
+function preflight() {
+  const problems = [];
+  if (!existsSync(exe)) {
+    problems.push(`${exe} is missing: in apps/desktop, run npx tauri build --no-bundle -- -p spelaion-desktop -p spelaion-cli -p spelaion-plugin-fetch --features spelaion-desktop/e2e (CONTRIBUTING.md), or point SPELAION_E2E_EXE at that build`);
+  }
+  if (reachesTestingDocker()) {
+    const running = testingDockerFolder();
+    const elsewhere = running && running.toLowerCase() !== resolve(root, "testing", "docker").toLowerCase() ? running : null;
+    const getKeys = elsewhere
+      ? `testing/docker is running from ${elsewhere}, whose bastions accept only that checkout's keys: copy ${join(elsewhere, "keys")} to ${dockerKeys}`
+      : "run bash testing/docker/gen-keys.sh, then docker compose -f testing/docker/compose.yaml up -d --wait (testing/docker/README.md)";
+    const missing = ["id_ed25519", "id_ed25519_pass", "ca.crt"].filter((file) => !existsSync(join(dockerKeys, file)));
+    if (missing.length) {
+      problems.push(`the test keys ${missing.map((file) => join(dockerKeys, file)).join(", ")} are missing (they are generated, not in git): ${getKeys}`);
+    } else if (elsewhere) {
+      const ours = readFileSync(join(dockerKeys, "id_ed25519.pub"), "utf8").trim().split(/\s+/)[1];
+      let accepted = null;
+      try {
+        accepted = readFileSync(join(elsewhere, "keys", "authorized_keys"), "utf8");
+      } catch {
+        // Not readable from here: the run finds out at its first tunnel.
+      }
+      if (ours && accepted !== null && !accepted.includes(ours)) {
+        problems.push(`${join(dockerKeys, "id_ed25519")} is not a key the running bastions accept: ${getKeys}`);
+      }
+    }
+  }
+  if (problems.length) {
+    for (const problem of problems) console.error(problem);
+    process.exit(2);
+  }
+}
+
+/** Whether this run reaches a step that needs testing/docker: one at or after "direct
+ *  PostgreSQL" (the first, as for CI's cut and full-smoke.ps1's -ManualHalf) that is still in the
+ *  file being run (a selection's copy keeps every line where it was, blanking the steps left out)
+ *  and not after SPELAION_E2E_UNTIL's step. */
+function reachesTestingDocker() {
+  const original = readFileSync(join(import.meta.dirname, "smoke.mjs"), "utf8").split("\n");
+  // A step's own line starts with its call (this function's lines never do).
+  const first = original.findIndex((line) => /^\s*(await )?step\("direct PostgreSQL/.test(line));
+  const running = readFileSync(import.meta.filename, "utf8").split("\n");
+  const until = process.env.SPELAION_E2E_UNTIL
+    ? running.findIndex((line) => line.includes(`step(${JSON.stringify(process.env.SPELAION_E2E_UNTIL).slice(0, -1)}`))
+    : -1;
+  const last = until >= 0 ? until : running.length - 1;
+  for (let at = Math.max(first, 0); at <= last; at++) if (/\bstep\(/.test(running[at])) return true;
+  return false;
+}
+
+/** The folder of the testing/docker whose containers run now (Compose's working_dir label), or
+ *  null when none runs or Docker does not answer. */
+function testingDockerFolder() {
+  const compose = readFileSync(join(root, "testing", "docker", "compose.yaml"), "utf8");
+  const project = process.env.COMPOSE_PROJECT_NAME ?? /^name:\s*(\S+)/m.exec(compose)?.[1];
+  if (!project) return null;
+  try {
+    const folders = execFileSync("docker", ["ps", "--filter", `label=com.docker.compose.project=${project}`, "--format", '{{.Label "com.docker.compose.project.working_dir"}}'], { encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "ignore"] });
+    const folder = folders.split(/\r?\n/).find((line) => line.trim());
+    return folder ? resolve(folder.trim()) : null;
+  } catch {
+    return null;
+  }
+}
 /** A 256 px map tile (PNG): a light square with a darker edge, served by the smoke's own tile
  *  server so tiles are tested without leaving this computer. */
 function tilePng() {
@@ -84,7 +159,15 @@ function tilePng() {
 
 const shots = resolve(stepArguments.screenshots ?? join(import.meta.dirname, "screenshots"));
 const userDir = mkdtempSync(join(tmpdir(), "spelaion-e2e-"));
-const port = await freePort();
+// Which checkout's run this folder is: scripts/full-smoke.ps1 removes only its own (SDB-80).
+writeFileSync(join(userDir, "e2e-checkout.txt"), root);
+// WebView2's debugging port: SPELAION_E2E_PORT, else a free one, so runs at the same time never
+// attach to each other's app (SDB-80).
+const port = process.env.SPELAION_E2E_PORT ? Number(process.env.SPELAION_E2E_PORT) : await freePort();
+if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+  console.error(`SPELAION_E2E_PORT="${process.env.SPELAION_E2E_PORT}" is not a port from 1024 to 65535`);
+  process.exit(2);
+}
 // The MCP page's AI clients: their files under this folder, and a stand-in for the CLI.
 const clientsHome = join(userDir, "ai-clients");
 // Files a real DataGrip wrote (crates/spelaion-config/tests/fixtures/datagrip/README.md).
@@ -218,7 +301,13 @@ restoreDemoConnections();
 
 // The run changes the demo's shop.db (the column editor rebuilds product, among others), so
 // every run starts from a fresh one: a later run would otherwise find nothing to change.
-execFileSync(process.platform === "win32" ? "python" : "python3", [join(demo, "make-shop-db.py")], { stdio: "inherit" });
+try {
+  execFileSync(process.platform === "win32" ? "python" : "python3", [join(demo, "make-shop-db.py")], { stdio: "inherit" });
+} catch (error) {
+  console.error(`The demo database ${join(demo, "data", "shop.db")} could not be made: every run makes it again with examples/demo/make-shop-db.py, which needs Python 3 on the PATH (${error.message})`);
+  rmSync(userDir, { recursive: true, force: true });
+  process.exit(2);
+}
 // The first start meets a local store it cannot open (SDB-283): the one 0.8.0 met, schema 10 by
 // its version with a development build's history table, without `cancelled`. The startup
 // dialog is answered "Start with a new local store" by SPELAION_E2E_STARTUP_CHOICE, so no
@@ -242,8 +331,7 @@ let app = startApp({ SPELAION_E2E_STARTUP_CHOICE: "start-over" });
  *  result (calls may wait at once: a write waiting for the person's approval); `end` closes it.
  *  Needs the CLI, built with the app (see the top). */
 async function startAgent(workspace = demo) {
-  const cli = process.env.SPELAION_E2E_CLI ?? join(root, "target/release/spelaiondb" + (process.platform === "win32" ? ".exe" : ""));
-  if (!existsSync(cli)) throw new Error(`${cli} is missing: in apps/desktop, run npx tauri build --no-bundle -- -p spelaion-desktop -p spelaion-cli`);
+  if (!existsSync(cli)) throw new Error(`${cli} is missing: in apps/desktop, run npx tauri build --no-bundle -- -p spelaion-desktop -p spelaion-cli, or point SPELAION_E2E_CLI at it`);
   const agent = spawn(cli, ["mcp", "--workspace", workspace], {
     env: { ...process.env, SPELAION_USER_DIR: userDir },
     stdio: ["pipe", "pipe", "inherit"],
@@ -1826,7 +1914,6 @@ try {
 
     // The same task from the command line, as a scheduler would run it: a second file, never
     // over the first, with the same rows.
-    const cli = process.env.SPELAION_E2E_CLI ?? join(root, "target/release/spelaiondb" + (process.platform === "win32" ? ".exe" : ""));
     const printed = execFileSync(cli, ["task", "run", "smoke ORDERS"], { env: { ...process.env, SPELAION_USER_DIR: userDir }, encoding: "utf8" });
     assert.match(printed, /^6 rows/);
     const files = readdirSync(taskOut).filter((f) => f.endsWith(".csv"));
