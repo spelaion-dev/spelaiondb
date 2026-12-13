@@ -379,9 +379,8 @@ impl<'a> PostgresScanner<'a> {
             b'\\' if !self.has_code => Some((Opening::MetaLine, line_end(b, i))),
             // A client command line (ADR-078), where a statement could begin: a statement of
             // its own, refused as psql's lines are.
-            b'@' if !self.has_code => {
-                crate::scanner::command_line(script, i).map(|end| (Opening::MetaLine, end))
-            }
+            b'@' if !self.has_code => crate::scanner::command_line(script, i, self.start)
+                .map(|end| (Opening::MetaLine, end)),
             // E'…' supports backslash escapes.
             b'\'' => Some((
                 Opening::String,

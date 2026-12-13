@@ -437,9 +437,8 @@ impl<'a> SqlServerScanner<'a> {
                 Some((Opening::Comment { line: false }, block_comment_end(b, i)))
             }
             b';' if self.depth == 0 && !self.rest_of_batch => Some((Opening::StatementEnd, i + 1)),
-            b'@' if !self.has_code => {
-                crate::scanner::command_line(self.script, i).map(|end| (Opening::Command, end))
-            }
+            b'@' if !self.has_code => crate::scanner::command_line(self.script, i, self.start)
+                .map(|end| (Opening::Command, end)),
             _ => None,
         }
     }

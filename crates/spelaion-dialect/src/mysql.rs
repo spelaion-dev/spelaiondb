@@ -304,7 +304,7 @@ impl<'a> MysqlScanner<'a> {
             }
         }
         if !self.has_code
-            && let Some(end) = crate::scanner::command_line(script, i)
+            && let Some(end) = crate::scanner::command_line(script, i, self.start)
         {
             return Some((Opening::Command, end));
         }

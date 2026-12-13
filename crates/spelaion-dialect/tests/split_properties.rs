@@ -1131,56 +1131,7 @@ struct Known {
     shape: fn(&dyn Dialect, &str, &StatementSpan) -> bool,
 }
 
-const KNOWN: &[Known] = &[
-    // `a;@a'`: a `@` after a `;` on the same line is SQL in the script (a client command line
-    // starts its line, ADR-078), but the statement on its own starts with it, a command line;
-    // and in MySQL `a;DELIMITER $$` then a `@x` line reads a `DELIMITER` line, then a command
-    // line, only on its own. A statement that starts in the middle of its line, with a command line in its
-    // text on its own. Such a line is refused wherever it is read, never sent.
-    Known {
-        labels: &[
-            "postgres",
-            "mysql",
-            "mariadb",
-            "mysql[NO_BACKSLASH_ESCAPES]",
-            "mysql[ANSI_QUOTES]",
-            "mysql[ANSI,NO_BACKSLASH_ESCAPES]",
-            "sqlite",
-            "libsql",
-            "sqlserver",
-            "duckdb",
-            "clickhouse",
-            "trino",
-            "presto",
-            "oracle",
-            "databend",
-            "spanner",
-            "flightsql",
-            "dremio",
-            "gizmosql",
-            "h2",
-            "hsqldb",
-            "firebird",
-            "hive",
-            "spark",
-            "kyuubi",
-            "impala",
-        ],
-        property: "reads_alike_alone",
-        card: "SDB-541",
-        shape: |_, script, span| {
-            let line_start = script[..span.start].rfind('\n').map_or(0, |p| p + 1);
-            let mid_line = !script[line_start..span.start]
-                .chars()
-                .all(char::is_whitespace);
-            let command_line = |line: &str| {
-                let line = line.trim_start().as_bytes();
-                line.first() == Some(&b'@') && line.get(1).is_some_and(u8::is_ascii_alphabetic)
-            };
-            mid_line && span.text(script).split('\n').any(command_line)
-        },
-    },
-];
+const KNOWN: &[Known] = &[];
 
 /// Whether `span` of `script` fails `property` on `label` in a way a bug card already knows.
 fn known(
@@ -1393,6 +1344,18 @@ fn readers_agree_on_the_disagreements_already_fixed() {
         "copy t from stdin;\n1\n\\.\nselect 1",
     ] {
         assert!(copy_data_follows_copy("postgres", postgres.as_ref(), script).is_ok());
+    }
+    // SDB-541: a command line after a `;` on its line (ADR-110), on every SQL dialect.
+    for (label, dialect) in every_dialect() {
+        if dialect.reads_requests() {
+            continue;
+        }
+        for script in ["a;@a'", "a; @a'\nselect :x"] {
+            assert!(
+                reads_alike_alone(&label, dialect.as_ref(), script).is_ok(),
+                "{label}: {script:?}"
+            );
+        }
     }
     let spans = postgres.split_statements("-- rows\n/* a /* b */ */ CoPy t from stdin;\n1\n");
     assert_eq!(

@@ -368,7 +368,7 @@ impl Iterator for FirebirdScanner<'_> {
         while self.i < len {
             let i = self.i;
             if !self.has_code {
-                let meta = scanner::command_line(script, i)
+                let meta = scanner::command_line(script, i, self.start)
                     .map(|end| (end, None))
                     .or_else(|| {
                         set_term(script, i, &self.terminator).map(|(term, end)| (end, Some(term)))

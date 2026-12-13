@@ -303,7 +303,7 @@ impl Iterator for OracleScanner<'_> {
                 });
             }
             if !self.has_code
-                && let Some(end) = scanner::command_line(script, i)
+                && let Some(end) = scanner::command_line(script, i, self.start)
             {
                 if code < i {
                     return Some(Region {

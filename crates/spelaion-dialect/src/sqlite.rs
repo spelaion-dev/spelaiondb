@@ -174,7 +174,7 @@ impl Iterator for SqliteScanner<'_> {
         while self.i < len {
             let i = self.i;
             if !self.has_code
-                && let Some(end) = crate::scanner::command_line(script, i)
+                && let Some(end) = crate::scanner::command_line(script, i, self.start)
             {
                 if code < i {
                     return Some(Region {
