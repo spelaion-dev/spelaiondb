@@ -108,6 +108,17 @@
   new it must remove belongs in that record too); `build.json` records the commit and tree
   hash of the last build, which `-NoBuild` checks (`-AllowStaleBuild` overrides).
   `-ManualHalf` is `--from "direct PostgreSQL"`: if the CI cut moves, move that name with it.
+  Runs from several checkouts at once (SDB-80): `smoke.mjs` picks a free debugging port
+  (`SPELAION_E2E_PORT` overrides), reads the build from `SPELAION_E2E_EXE`, else
+  `CARGO_TARGET_DIR`'s release, and the CLI beside it (`SPELAION_E2E_CLI` overrides). Its
+  `preflight()` stops before the first step when the app is missing or, if the file being run
+  still has a step from "direct PostgreSQL" on (up to `SPELAION_E2E_UNTIL`'s), when
+  `testing/docker/keys` is missing or not in the `authorized_keys` of the checkout whose
+  containers run (Compose's `working_dir` label); that name is the third copy of the CI cut.
+  Each run writes `e2e-checkout.txt` in its temporary folder, and `full-smoke.ps1` removes only
+  its own checkout's folders and stops only an app that opened its own `examples\demo`. Still
+  shared between concurrent runs: the test servers' fixed tables, and `examples/demo` within one
+  checkout.
   Step selection (SDB-618, `e2e/steps.mjs`, flags in `CONTRIBUTING.md`): `--list`, `--from`,
   `--only` and `--skip` parse `smoke.mjs` with TypeScript and run a copy without the steps left
   out. Without them nothing changes, and CI uses none (it keeps `SPELAION_E2E_UNTIL`). A step is
