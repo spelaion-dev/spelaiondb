@@ -64,8 +64,10 @@
   port-forward` with any credential plugin it starts. All three start through
   `process_tree.rs`'s `ProcessTree::spawn` (a process group on Unix; on Windows a job object that
   ends its processes when closed, with `taskkill /T` when Windows refuses a job; no `unsafe`, no
-  other dependency) and never get a copy of their own. A close (and a hop or kubectl that fails
-  while opening) waits until every process of the tree has exited (`ProcessTree::stop`); a drop,
+  other dependency) and never get a copy of their own. A secret's command (spelaion-config's
+  `secrets.rs`, synchronous code) uses the same tree through `ProcessTree::spawn_sync` and
+  `stop_sync`, with `OnDrop::Leave`: its tree is killed only at the time limit, never on drop.
+  A close (and a hop or kubectl that fails while opening) waits until every process of the tree has exited (`ProcessTree::stop`); a drop,
   such as a cancelled opening, stops it without waiting. A lost hop stops its command's tree at
   once (a watcher in `Tunnel::new`), leaving the state and its reason as they are, and nothing
   is restarted. On Windows a child the command starts usually inherits its output pipe, so
