@@ -1147,13 +1147,39 @@ fn known(
     script: &str,
     span: &StatementSpan,
 ) -> bool {
-    KNOWN.iter().any(|k| {
+    KNOWN.iter().chain(HARMLESS).any(|k| {
         k.property == property
             && k.labels.contains(&label)
             && !k.card.is_empty()
             && (k.shape)(dialect, script, span)
     })
 }
+
+/// Disagreements that stay, unlike [`KNOWN`]'s: each says why it is harmless, and its card is
+/// the one that decided so.
+const HARMLESS: &[Known] = &[
+    // `DELIMITER $$\ncopy t from stdin;\n@E''#!`: under the custom delimiter the `@` line is
+    // SQL of the statement, but on its own, where `;` ends statements, it is a client command
+    // line (and a `DELIMITER` line there a line of its own). Harmless: a statement that holds
+    // such a line on its own is refused (`refuse_statement`) and never sent.
+    Known {
+        labels: &[
+            "mysql",
+            "mariadb",
+            "mysql[NO_BACKSLASH_ESCAPES]",
+            "mysql[ANSI_QUOTES]",
+            "mysql[ANSI,NO_BACKSLASH_ESCAPES]",
+        ],
+        property: "reads_alike_alone",
+        card: "SDB-657",
+        shape: |dialect, script, span| {
+            let text = span.text(script);
+            let alone = dialect.split_statements(text);
+            let itself = alone.len() == 1 && alone[0].start == 0 && alone[0].end == text.len();
+            !itself && dialect.refuse_statement(text).is_some()
+        },
+    },
+];
 
 /// Whether each byte of `script` is code for the dialect's `code_ranges`.
 fn code_bytes(dialect: &dyn Dialect, script: &str) -> Vec<bool> {

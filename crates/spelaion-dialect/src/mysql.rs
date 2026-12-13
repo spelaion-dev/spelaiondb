@@ -50,9 +50,11 @@ impl Dialect for MysqlDialect {
         "mysql"
     }
 
-    /// A client command line (ADR-078) is resolved only by the editor's run: never sent.
+    /// A client command line (ADR-078) is resolved only by the editor's run: never sent. Nor is
+    /// a statement that holds a client's line of its own after a `;` ([`refuse_client_lines`]).
     fn refuse_statement(&self, statement: &str) -> Option<spelaion_driver_api::RequestError> {
         crate::refuse_client_command(statement)
+            .or_else(|| refuse_client_lines(statement, Quoting::DEFAULT))
     }
 
     fn split_statements(&self, script: &str) -> Vec<StatementSpan> {
@@ -84,9 +86,11 @@ impl Dialect for MysqlModeDialect {
         "mysql"
     }
 
-    /// A client command line (ADR-078) is resolved only by the editor's run: never sent.
+    /// A client command line (ADR-078) is resolved only by the editor's run: never sent. Nor is
+    /// a statement that holds a client's line of its own after a `;` ([`refuse_client_lines`]).
     fn refuse_statement(&self, statement: &str) -> Option<spelaion_driver_api::RequestError> {
         crate::refuse_client_command(statement)
+            .or_else(|| refuse_client_lines(statement, self.quoting))
     }
 
     fn split_statements(&self, script: &str) -> Vec<StatementSpan> {
@@ -112,6 +116,46 @@ impl Dialect for MysqlModeDialect {
     fn backslash_in_strings(&self) -> Option<bool> {
         Some(self.quoting.backslash_escapes)
     }
+}
+
+/// Refuses a statement that, read on its own, holds a client's line after a `;`: a client
+/// command line (ADR-078) or a `DELIMITER` line (SDB-657). Under a `DELIMITER $$` of its script
+/// such a line is SQL of the statement (`select 1;` then a line `@x 'a'`, in one statement up to
+/// `$$`), but on its own, where `;` ends statements, it is a line of its own, with no strings or
+/// comments in it: the two readings of the statement differ. Neither line is SQL the server
+/// runs (no MySQL statement starts with `@`, and `DELIMITER` is the `mysql` client's), so the
+/// statement is never sent, whichever reading its checks took.
+fn refuse_client_lines(
+    statement: &str,
+    quoting: Quoting,
+) -> Option<spelaion_driver_api::RequestError> {
+    let mut after_end = false;
+    for region in MysqlScanner::new(statement, quoting) {
+        match region.kind {
+            RegionKind::StatementEnd { .. } => after_end = true,
+            // A `DELIMITER` line (no statement of its own) anywhere, or a command line after a
+            // `;`: one that starts the statement is `refuse_client_command`'s.
+            RegionKind::MetaLine { statement } if statement.is_none() || after_end => {
+                return Some(spelaion_driver_api::RequestError {
+                    position: region.range.start,
+                    message: "this statement holds a line the mysql client reads as its own (a \
+                              DELIMITER line, or a line starting with @ after a ;), which is \
+                              never sent to the server as SQL"
+                        .into(),
+                });
+            }
+            RegionKind::Code
+            | RegionKind::String
+            | RegionKind::QuotedName
+            | RegionKind::Comment
+            | RegionKind::ExecutableComment
+            | RegionKind::QuotedBody
+            | RegionKind::CopyData
+            | RegionKind::CopyEnd
+            | RegionKind::MetaLine { .. } => {}
+        }
+    }
+    None
 }
 
 /// First word of a statement, after comments (to recognise its kind), read from the scanner's
@@ -622,6 +666,36 @@ mod tests {
                 "select 3"
             ]
         );
+    }
+
+    #[test]
+    fn a_statement_holding_a_client_line_after_a_semicolon_is_refused() {
+        // Under `DELIMITER $$` the `@` line is part of the statement; on its own, where `;`
+        // ends statements, it is a command line (SDB-657): never sent, whichever reading.
+        let script = "DELIMITER $$\ncopy t from stdin;\n@E''#!";
+        let spans = MysqlDialect.split_statements(script);
+        assert_eq!(spans.len(), 1);
+        let text = spans[0].text(script);
+        assert_eq!(text, "copy t from stdin;\n@E''#!");
+        for dialect in [
+            Arc::new(MysqlDialect) as Arc<dyn Dialect>,
+            MysqlDialect.with_sql_mode("ANSI_QUOTES").unwrap(),
+        ] {
+            assert!(dialect.refuse_statement(text).is_some(), "{text:?}");
+            assert!(
+                dialect
+                    .refuse_statement("select 1;\nDELIMITER ;;\nselect 2")
+                    .is_some()
+            );
+            // A `;` alone, or an `@` that is SQL, is no reason.
+            assert!(dialect.refuse_statement("select 1;\nselect @a").is_none());
+            assert!(
+                dialect
+                    .refuse_statement("set @a = 1; select 'x;\n@y'")
+                    .is_none()
+            );
+            assert!(dialect.refuse_statement("select 1").is_none());
+        }
     }
 
     #[test]
