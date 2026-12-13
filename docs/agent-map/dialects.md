@@ -99,7 +99,11 @@
   statement's start as a `MetaLine` with no statement that changes the terminator, and, while the
   terminator is `;`, keeps a PSQL module whole (`is_psql`: `EXECUTE BLOCK`, `CREATE`/`ALTER`/
   `RECREATE` of a procedure, function, trigger or package) by its `BEGIN`/`CASE` … `END` depth;
-  before its body, a `;` ends it only without an `AS` or with `EXTERNAL`.
+  before its body, a `;` ends it only without an `AS` or with `EXTERNAL`. A statement that,
+  read on its own, holds a `SET TERM` line, or a command line after a `;`, is refused
+  (`refuse_client_lines`, SDB-663): under `SET TERM ^` that line is SQL of the statement, on
+  its own a client's, and neither is SQL the server runs. The property test keeps that
+  difference in `HARMLESS`, its list of disagreements that stay.
   CQL has moved (SDB-456): `CqlScanner` in `cql.rs` reads strings, names, `$$` bodies and `--`,
   `//` and block comments through `opening`, and keeps the statement's words as it goes, so it
   tells an unapplied `BEGIN … BATCH` (whose `;` do not end it) without reading the statement
