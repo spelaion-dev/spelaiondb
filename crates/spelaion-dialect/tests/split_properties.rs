@@ -1137,25 +1137,6 @@ const KNOWN: &[Known] = &[
             mid_line && span.text(script).split('\n').any(command_line)
         },
     },
-    // `select 1 -- ;`: a comment that needs white space after its opener (MySQL's `-- `,
-    // ClickHouse's `# `) is a comment in the script, but the statement is trimmed of that
-    // white space, and on its own its last characters are code.
-    Known {
-        labels: &[
-            "clickhouse",
-            "mysql",
-            "mariadb",
-            "mysql[NO_BACKSLASH_ESCAPES]",
-            "mysql[ANSI_QUOTES]",
-            "mysql[ANSI,NO_BACKSLASH_ESCAPES]",
-        ],
-        property: "reads_alike_alone",
-        card: "SDB-516",
-        shape: |_, script, span| {
-            let text = span.text(script);
-            text.ends_with("--") || text.ends_with('#')
-        },
-    },
 ];
 
 /// Whether `span` of `script` fails `property` on `label` in a way a bug card already knows.
