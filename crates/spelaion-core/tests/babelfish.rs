@@ -43,6 +43,7 @@ fn resolved(read_only: bool) -> Option<ResolvedConnection> {
             ..Default::default()
         },
         password: Password::Value(Secret::new("Spelaion-test-1")),
+        password_renewal: None,
         tunnel: None,
         kubernetes: None,
         sqlite3: None,

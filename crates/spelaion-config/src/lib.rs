@@ -42,6 +42,7 @@ mod name_pattern;
 mod pgadmin;
 mod programs;
 mod relocate;
+mod renewal;
 mod resolve;
 mod secrets;
 mod settings_files;
@@ -127,6 +128,7 @@ pub use programs::{
     repository_programs,
 };
 pub use relocate::{Moved, connection_move_target, move_connection};
+pub use renewal::{PasswordRenewal, RenewalError};
 pub use resolve::{
     LocalPort, OtherDatabases, Password, ResolvedConnection, ResolvedHop, ResolvedKubernetes,
     ResolvedProxy, ResolvedSession, ResolvedSsm, ResolvedTunnel, Resolver, TunnelSettings,

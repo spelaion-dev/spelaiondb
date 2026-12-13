@@ -1853,6 +1853,7 @@ mod tests {
                 ..Default::default()
             },
             password: Password::None,
+            password_renewal: None,
             tunnel: None,
             kubernetes: None,
             sqlite3: None,

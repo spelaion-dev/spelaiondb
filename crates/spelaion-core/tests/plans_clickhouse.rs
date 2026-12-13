@@ -43,6 +43,7 @@ async fn open(read_only: bool) -> Option<OpenConnection> {
             ..Default::default()
         },
         password: Password::Value(Secret::new("spelaion")),
+        password_renewal: None,
         tunnel: None,
         kubernetes: None,
         sqlite3: None,

@@ -40,6 +40,7 @@ mod mongodb;
 mod moves;
 mod network_profiles;
 mod orientdb;
+mod password_renewal;
 mod pgadmin;
 mod poolers;
 mod postgres_databases;

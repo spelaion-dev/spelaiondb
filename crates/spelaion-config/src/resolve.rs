@@ -23,6 +23,7 @@ use crate::model::{
     ConnectionFile, Engine, IsolationLevel, KubernetesConfig, KubernetesProfileConfig, McpConfig,
     ProxyType, SecretSpec, SshAuth, TlsModeConfig, TunnelFile,
 };
+use crate::renewal::PasswordRenewal;
 use crate::secrets::{CommandError, SecretBackend, SecretRef};
 use crate::trust::TrustStore;
 use crate::tunnel_draft::TunnelDraft;
@@ -84,6 +85,9 @@ pub struct ResolvedConnection {
     /// Driver parameters, without the password (it goes in `password`).
     pub params: ConnectParams,
     pub password: Password,
+    /// How `password` is read again while a session is open: only a Google access token given
+    /// as an `env:`, `op://` or `cmd:` reference, which the core renews (ADR-095, point 4).
+    pub password_renewal: Option<PasswordRenewal>,
     pub tunnel: Option<ResolvedTunnel>,
     /// `kubectl port-forward` to this resource (ADR-015); `params.port` is its port.
     pub kubernetes: Option<ResolvedKubernetes>,
@@ -701,6 +705,18 @@ impl<'a> Resolver<'a> {
             &connection_account(self.config, &entry.id),
             (self.config, entry.id.source),
         )?;
+        // Google's own host only: a token from a reference lasts an hour, and the core reads the
+        // reference again before it ends, if trust and the file still allow it then (ADR-095,
+        // point 4). An emulator has no credential.
+        let password_renewal = match (&password, google) {
+            (Password::Value(_), true) => PasswordRenewal::of(
+                entry,
+                (entry.id.source == Source::Workspace).then(|| base.clone()),
+                self.trust,
+                self.backend,
+            ),
+            (Password::Value(_) | Password::None | Password::Prompt { .. }, _) => None,
+        };
 
         // A Kubernetes profile is not an SSH tunnel: it became `kubernetes` above.
         let tunnel = match profile.filter(|(_, t)| t.file.kubernetes.is_none()) {
@@ -738,6 +754,7 @@ impl<'a> Resolver<'a> {
             kind,
             params,
             password,
+            password_renewal,
             tunnel,
             kubernetes,
             sqlite3: match &file.sqlite3 {
@@ -1152,7 +1169,7 @@ impl<'a> Resolver<'a> {
 
 /// A secret's command that gave no secret, as told to the user and to agents: only the kind
 /// of provider, and whether it ran out of time, never its reference, diagnostic or output.
-fn provider_failed(provider: SecretProviderKind, error: &CommandError) -> ResolveError {
+pub(crate) fn provider_failed(provider: SecretProviderKind, error: &CommandError) -> ResolveError {
     match error {
         CommandError::Failed(_) => ResolveError::SecretProvider { provider },
         CommandError::TimedOut { limit } => ResolveError::SecretProviderTimedOut {
