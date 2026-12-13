@@ -603,7 +603,11 @@
   `Tunnel::probe`, login and session setup with the same safeguards as opening a session), its own
   tunnel, Stop that closes what it opened, failures classified
   there and a `Redactor` every label, message and the diagnostics text pass through: any change
-  there needs tests that try to leak a secret (`tests/conn_test.rs`). A connection's
+  there needs tests that try to leak a secret (`tests/conn_test.rs`). A hop's step carries
+  what its key exchange agreed (`TestStep::agreed`, SDB-564), from `TunnelEvent::Agreed`, set
+  as soon as the exchange ends so a hop that then fails to authenticate still shows it; the
+  names pass through the `Redactor` too, and the diagnostics add an `Agreed:` line under the
+  hop. The dialog's `ConnectionTestLog` shows them, never derived in the page. A connection's
   `connect_timeout` is the database's (`ConnectParams::connect_timeout`, held whole by
   `open.rs`); a tunnel file's is per SSH hop.
   `panics.rs` (SDB-163): a panic is a bug, never swallowed. `install_panic_log` (the app and
