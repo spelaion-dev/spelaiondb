@@ -162,7 +162,11 @@
   (`refuse_client_command`: a known command that nothing resolves, `@export` for good, an
   unknown `@word`). CQL, TDengine, OrientDB, SurrealDB, Couchbase and Harper, which are not SQL (ADR-056), have none. A new SQL dialect
   checks for the line where a statement could begin and refuses it the same way
-  (`tests/command_lines.rs`). Every dialect but SQL Server answers
+  (`tests/command_lines.rs`). A MySQL or MariaDB statement under a custom `DELIMITER` that,
+  read on its own, holds a command line or a `DELIMITER` line after a `;` is refused too
+  (`refuse_client_lines`, SDB-657): on its own `;` ends statements and the line is a client's,
+  in its script it is SQL of the statement, and neither is SQL the server runs. The property
+  test keeps that difference in `HARMLESS`, its list of disagreements that stay. Every dialect but SQL Server answers
   `None` to `first_word` for now, and the guard reads the word through its `code_ranges`.
 - **The HTTP request language** (`http.rs`, ADR-056) is one `HttpDialect` named after each
   engine that speaks it: Elasticsearch, OpenSearch, Solr, Meilisearch and CouchDB. What they
