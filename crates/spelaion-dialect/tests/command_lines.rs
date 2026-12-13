@@ -143,6 +143,85 @@ fn a_quote_in_a_command_line_hides_nothing_after_it() {
     }
 }
 
+/// Whether each statement of `script` reads alike with `code_ranges` on its own and in its
+/// script.
+fn reads_alike_alone(d: &dyn Dialect, script: &str) -> bool {
+    let in_script = d.code_ranges(script);
+    d.split_statements(script).iter().all(|span| {
+        let clipped: Vec<_> = in_script
+            .iter()
+            .filter_map(|r| {
+                let start = r.start.max(span.start);
+                let end = r.end.min(span.end);
+                (start < end).then(|| start - span.start..end - span.start)
+            })
+            .collect();
+        clipped == d.code_ranges(span.text(script))
+    })
+}
+
+#[test]
+fn a_command_line_may_start_after_a_semicolon_on_its_line() {
+    // ADR-110: the statement after the `;` starts with the `@`, and so does its text on its
+    // own, where it is a command line; in the script it is one too (SDB-541).
+    for &engine in SQL_ENGINES {
+        let d = dialect(engine);
+        let script = "select 1; @echo it's done\nselect :p from t";
+        assert_eq!(
+            statements(d.as_ref(), script),
+            ["select 1", "@echo it's done", "select :p from t"],
+            "{engine}"
+        );
+        let at = script.find(":p").unwrap();
+        assert!(
+            d.code_ranges(script).iter().any(|r| r.contains(&at)),
+            "{engine}: the quote in the command line hid the placeholder"
+        );
+        assert!(d.refuse_statement("@echo it's done").is_some(), "{engine}");
+        for script in [script, "a;@a'", "select 1;\t@set x = 1; select 2"] {
+            assert!(
+                reads_alike_alone(d.as_ref(), script),
+                "{engine}: {script:?} reads otherwise alone"
+            );
+        }
+        // The whole rest of the line is the command's, `;` included.
+        assert_eq!(
+            statements(d.as_ref(), "select 1;\t@set x = 1; select 2"),
+            ["select 1", "@set x = 1; select 2"],
+            "{engine}"
+        );
+        // A comment before it on its line keeps it SQL, alone and in its script.
+        let commented = "select 1; /* c */ @x";
+        assert_eq!(
+            statements(d.as_ref(), commented),
+            ["select 1", "/* c */ @x"],
+            "{engine}"
+        );
+        assert!(reads_alike_alone(d.as_ref(), commented), "{engine}");
+    }
+    // After a statement that another delimiter ends, too.
+    for (engine, script, expected) in [
+        (
+            "mysql",
+            "DELIMITER $$\nselect 1$$@echo it's\nselect 2$$",
+            vec!["select 1", "@echo it's", "select 2"],
+        ),
+        (
+            "firebird",
+            "SET TERM ^ ;\nselect 1 from rdb$database^@echo it's\nselect 2 from rdb$database^",
+            vec![
+                "select 1 from rdb$database",
+                "@echo it's",
+                "select 2 from rdb$database",
+            ],
+        ),
+    ] {
+        let d = dialect(engine);
+        assert_eq!(statements(d.as_ref(), script), expected, "{engine}");
+        assert!(reads_alike_alone(d.as_ref(), script), "{engine}");
+    }
+}
+
 #[test]
 fn languages_that_are_not_sql_have_no_command_lines() {
     // OrientDB's `@rid`, `@class` and `@this` are code at a line's start too, and so is
