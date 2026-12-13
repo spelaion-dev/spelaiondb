@@ -257,6 +257,15 @@ impl<'a> MysqlScanner<'a> {
             let executable = is_executable_comment(&bytes[i..]);
             return Some((Opening::Comment { executable }, end));
         }
+        if bytes[i..].starts_with(b"--") && self.ends_statement_after_white_space(i + 2) {
+            // `--` with nothing but white space before the statement's end (`select --;`):
+            // the statement is sent trimmed, so the server reads `--` at its end, where it opens
+            // a comment, and so does the statement on its own (SDB-516). Only the `--`: the
+            // delimiter after it still ends the statement. Before a `;` under another delimiter
+            // too, as the statement reads on its own: such a comment is two dashes and never
+            // hides anything else.
+            return Some((Opening::Comment { executable: false }, i + 2));
+        }
         match bytes[i] {
             quote @ (b'\'' | b'"' | b'`') => Some((
                 Opening::Quoted { quote },
@@ -322,6 +331,18 @@ impl<'a> MysqlScanner<'a> {
         };
         self.i = end;
         Region { kind, range }
+    }
+
+    /// Whether only white space stands between byte `i` and the end of a statement: the
+    /// delimiter, a `;` (which ends the statement when it is read on its own, where the
+    /// delimiter is `;`) or the end of the text.
+    fn ends_statement_after_white_space(&self, mut i: usize) -> bool {
+        let script = self.script;
+        while i < script.len() && crate::is_white_space_at(script, i) {
+            i += 1;
+        }
+        let rest = &script.as_bytes()[i..];
+        rest.is_empty() || rest[0] == b';' || rest.starts_with(self.delimiter.as_bytes())
     }
 
     /// Whether something other than code may start at ASCII byte `b`: a quote, a comment's
@@ -651,6 +672,38 @@ mod tests {
                 "byte {b:#x}"
             );
         }
+    }
+
+    #[test]
+    fn dashes_with_nothing_after_them_read_alike_at_a_statements_end() {
+        // The statement is sent trimmed (`select --`), where the server reads `--` at its end as
+        // a comment: so does the script, and the statement on its own (SDB-516).
+        let code = |script: &str| -> Vec<String> {
+            MysqlDialect
+                .code_ranges(script)
+                .into_iter()
+                .map(|r| script[r].to_string())
+                .collect()
+        };
+        for script in ["select --;", "select --\u{b};select 2", "select --\u{a0}"] {
+            assert_eq!(parts(script)[0], "select --", "{script:?}");
+            assert!(!code(script)[0].contains('-'), "{script:?}");
+        }
+        assert_eq!(code("select --"), ["select "]);
+        // Under another delimiter, before a `;` too, as the statement reads on its own.
+        let script = "DELIMITER $$\n--;";
+        let text = parts(script)[0];
+        assert_eq!(text, "--;");
+        assert_eq!(code(text), [";"]);
+        assert!(code(script).iter().all(|c| !c.contains('-')), "{script:?}");
+        assert_eq!(
+            parts("DELIMITER $$\nselect --$$ select 2"),
+            ["select --", "select 2"]
+        );
+        // Followed by anything else, `--` is code, and followed by white space a comment.
+        assert_eq!(parts("select 1--1; select 2"), ["select 1--1", "select 2"]);
+        assert_eq!(code("select --\u{a0}x;"), ["select --\u{a0}x;"]);
+        assert_eq!(parts("select 1 -- ;\n, 2"), ["select 1 -- ;\n, 2"]);
     }
 
     #[test]

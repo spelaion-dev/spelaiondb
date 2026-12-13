@@ -51,7 +51,13 @@ fn opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
         b'\'' => Some((RegionKind::String, skip_quoted(b, i, b'\''))),
         q @ (b'"' | b'`') => Some((RegionKind::QuotedName, skip_quoted(b, i, q))),
         b'-' if b.get(i + 1) == Some(&b'-') => Some((RegionKind::Comment, line_end(b, i))),
-        b'#' if matches!(b.get(i + 1), Some(b' ' | b'!')) => {
+        // `# ` with nothing but white space before the statement's end (a `;` or the end of
+        // the text) is code: the statement is sent trimmed, and the server reads a `#` at its
+        // end as a token of its own (a syntax error), as the statement does on its own
+        // (SDB-516).
+        b'#' if b.get(i + 1) == Some(&b'!')
+            || (b.get(i + 1) == Some(&b' ') && !ends_statement_after_white_space(script, i)) =>
+        {
             Some((RegionKind::Comment, line_end(b, i)))
         }
         b'/' if b.get(i + 1) == Some(&b'*') => Some((RegionKind::Comment, block_comment_end(b, i))),
@@ -67,6 +73,20 @@ fn opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
         }
         _ => None,
     }
+}
+
+/// Whether the `# ` comment that starts at byte `i` would leave only white space before its
+/// statement's end: nothing but white space on the rest of its line, and after its line
+/// nothing but white space up to a `;` or the end of the text. A `;` on the comment's own line
+/// is part of the comment.
+fn ends_statement_after_white_space(script: &str, i: usize) -> bool {
+    let mut j = i + 1;
+    let mut past_line = false;
+    while j < script.len() && crate::is_white_space_at(script, j) {
+        past_line |= script.as_bytes()[j] == b'\n';
+        j += 1;
+    }
+    j == script.len() || (past_line && script.as_bytes()[j] == b';')
 }
 
 fn line_end(b: &[u8], i: usize) -> usize {
@@ -215,6 +235,24 @@ mod tests {
             code("select :a, ':b', `:c` # :d\n, :e /* :f */ $$:g$$"),
             ["select :a, ", ", ", " ", ", :e ", " "]
         );
+    }
+
+    #[test]
+    fn a_hash_comment_with_nothing_after_it_reads_alike_at_a_statements_end() {
+        // The statement is sent trimmed (`GO#`), where the server reads `#` as a token of its
+        // own: so does the script, and the statement on its own (SDB-516).
+        for script in ["GO# ", "GO# \t\n;select 2", "GO#  \n\n ;"] {
+            assert_eq!(parts(script)[0], "GO#", "{script:?}");
+            assert!(code(script)[0].starts_with("GO#"), "{script:?}");
+            assert_eq!(code("GO#"), ["GO#"]);
+        }
+        // With anything after it on its line or the next, `# ` is a comment.
+        assert_eq!(parts("select 1 # x;\n, 2;"), ["select 1 # x;\n, 2"]);
+        assert_eq!(parts("select 1 # \n, 2"), ["select 1 # \n, 2"]);
+        assert_eq!(code("select 1 # \n, 2"), ["select 1 ", ", 2"]);
+        assert_eq!(code("select 1 #!;"), ["select 1 "]);
+        // A `;` on its line is part of the comment.
+        assert_eq!(parts("select 1 # ;\n;"), ["select 1 # ;"]);
     }
 
     #[test]
