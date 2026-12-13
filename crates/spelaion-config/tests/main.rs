@@ -38,6 +38,7 @@ mod masking;
 mod mcp_clients;
 mod mongodb;
 mod moves;
+mod nested_repositories;
 mod network_profiles;
 mod orientdb;
 mod pgadmin;

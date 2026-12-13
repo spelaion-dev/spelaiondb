@@ -368,6 +368,16 @@ impl TrustStore {
         self.trusted.contains(&canonical(root))
     }
 
+    /// Whether the store names `root` at all, exactly as written: trusted, trusted before
+    /// ADR-022, or with an item pinned. A repository that is no longer on disk is still known
+    /// here until its trust is revoked (ADR-113 reads an old keychain name only when no other
+    /// known repository could have written it).
+    pub(crate) fn knows(&self, root: &Path) -> bool {
+        self.trusted.contains(root)
+            || self.legacy.contains(root)
+            || self.pins.keys().any(|(pinned, _)| pinned == root)
+    }
+
     /// Trusts the repository open in `config` and records each of its items as it is now.
     /// Returns what changed since it was last trusted, if it was (for `spelaiondb trust`).
     pub fn trust(&mut self, config: &Config) -> Result<Vec<ItemChange>, ConfigError> {

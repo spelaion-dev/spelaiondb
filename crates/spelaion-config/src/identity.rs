@@ -7,10 +7,13 @@
 //! folder is ever parsed out of an id. A PostgreSQL connection's database sits beside this
 //! identity, never inside it (ADR-074).
 //!
-//! The local store's keys and the keychain's names come from here. They are the ones written
-//! before this type existed, so nothing is migrated: the store's `workspace` column is the
-//! folder's text, or empty for a personal connection, and a keychain entry is
-//! `repo:<root>/<id>/password`, or `~/<id>/password`.
+//! The local store's keys and the keychain's names come from here. The store's keys are the
+//! ones written before this type existed, so nothing is migrated there: the `workspace` column
+//! is the folder's text, or empty for a personal connection. A keychain entry is
+//! `repo:<root>//<id>/password`, or `~/<id>/password`: the `//` after the root, which no
+//! canonical path holds, keeps a repository nested in another's folder from sharing its names
+//! (ADR-113; before it the root was followed by one `/`, still read by
+//! `accounts::legacy_account`).
 
 use std::path::{Path, PathBuf};
 
@@ -72,11 +75,11 @@ impl ConnectionKey {
         folder_scope(self.folder.as_deref())
     }
 
-    /// The keychain entry of its password: `~/<id>/password` or `repo:<root>/<id>/password`.
+    /// The keychain entry of its password: `~/<id>/password` or `repo:<root>//<id>/password`.
     pub fn keychain_account(&self) -> String {
         format!(
-            "{}/{}/password",
-            keychain_scope(self.folder.as_deref()),
+            "{}{}/password",
+            keychain_prefix(self.folder.as_deref()),
             self.id.path
         )
     }
@@ -103,12 +106,22 @@ pub fn canonical_folder(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// The first part of a keychain entry's name: `~`, or `repo:` and the folder.
-pub(crate) fn keychain_scope(folder: Option<&Path>) -> String {
+/// How a keychain entry's name starts, before the item's own part: `~/`, or `repo:`, the
+/// folder and `//` (ADR-113). A canonical root never holds `//` (nor ends in `/`, but for the
+/// filesystem's root), so the first `//` after the root is where the root ends: a repository
+/// nested in another's folder cannot be named by the outer one's entries, nor the reverse.
+pub(crate) fn keychain_prefix(folder: Option<&Path>) -> String {
     match folder {
-        None => "~".to_string(),
-        Some(folder) => format!("repo:{}", folder.display()),
+        None => "~/".to_string(),
+        Some(folder) => format!("repo:{}//", folder.display()),
     }
+}
+
+/// How a repository entry's name started before ADR-113: `repo:`, the folder and one `/`. A
+/// repository at `/work/a/sub` then shared its names with `/work/a`'s; only
+/// `accounts::legacy_account` reads one, and only when no other repository could have written it.
+pub(crate) fn legacy_keychain_prefix(folder: &Path) -> String {
+    format!("repo:{}/", folder.display())
 }
 
 #[cfg(test)]
@@ -148,12 +161,33 @@ mod tests {
         assert_eq!(
             a.keychain_account(),
             format!(
-                "repo:{}/prod/orders/password",
+                "repo:{}//prod/orders/password",
                 Path::new("/work/service-a").display()
             )
         );
         // The id's text stays the id: no folder ever goes into it.
         assert_eq!(a.id().to_string(), "prod/orders");
+    }
+
+    #[test]
+    fn a_repository_nested_in_anothers_folder_has_names_of_its_own() {
+        // Before ADR-113 both were `repo:/work/a/sub/orders/password`.
+        let outer =
+            ConnectionKey::new(Some(PathBuf::from("/work/a")), repository("sub/orders")).unwrap();
+        let nested =
+            ConnectionKey::new(Some(PathBuf::from("/work/a/sub")), repository("orders")).unwrap();
+        assert_eq!(
+            outer.keychain_account(),
+            "repo:/work/a//sub/orders/password"
+        );
+        assert_eq!(
+            nested.keychain_account(),
+            "repo:/work/a/sub//orders/password"
+        );
+        assert_eq!(
+            legacy_keychain_prefix(Path::new("/work/a/sub")),
+            "repo:/work/a/sub/"
+        );
     }
 
     #[test]
