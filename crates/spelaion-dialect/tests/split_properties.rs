@@ -211,7 +211,14 @@ fn left_out(label: &str, dialect: &dyn Dialect, script: &str) -> Option<String> 
     let mut covered: Vec<Range<usize>> = Vec::new();
     for span in dialect.split_statements(script) {
         covered.push(span.start..span.end);
-        if let Some(data) = dialect.copy_data(script, &span) {
+        // PostgreSQL also holds apart the data of a refused `COPY` behind punctuation
+        // (SDB-513): neither SQL nor data sent, and no more lost than the statement it follows.
+        let data = if dialect.name() == "postgres" {
+            spelaion_dialect::postgres::held_copy_data(script, &span)
+        } else {
+            dialect.copy_data(script, &span)
+        };
+        if let Some(data) = data {
             // With its `\.` line, which is neither SQL nor data.
             let rest = &script[data.end..];
             let end = if rest.starts_with("\\.") {
@@ -1074,21 +1081,6 @@ struct Known {
 }
 
 const KNOWN: &[Known] = &[
-    // `/\ncopy t from stdin;` gets COPY data: PostgreSQL's splitter and `copy_stdio` take the
-    // first word after any leading punctuation, where the server reads the punctuation first.
-    Known {
-        labels: &["postgres"],
-        property: "copy_data_follows_copy",
-        card: "SDB-513",
-        shape: |dialect, script, span| {
-            // Before the `copy`, no word starts in the code: only punctuation and the like.
-            let code = code_bytes(dialect, script);
-            let lower = script[span.start..span.end].to_ascii_lowercase();
-            lower.find("copy").is_some_and(|at| {
-                (span.start..span.start + at).all(|i| !code[i] || !postgres_word_starts(script, i))
-            })
-        },
-    },
     // `select 1;\echo 'x` : a `\` after a `;` on the same line is SQL to the splitter (a psql
     // line starts a line), but the statement on its own starts with it, a psql line.
     Known {
@@ -1165,27 +1157,6 @@ const KNOWN: &[Known] = &[
         },
     },
 ];
-
-/// Whether a word starts at byte `i` by PostgreSQL's splitter's rule: a letter, `_` or a
-/// character outside ASCII that is not white space, after a byte no name holds or after white
-/// space.
-fn postgres_word_starts(script: &str, i: usize) -> bool {
-    if !script.is_char_boundary(i) {
-        return false;
-    }
-    let Some(c) = script[i..].chars().next() else {
-        return false;
-    };
-    let name_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80;
-    (c.is_ascii_alphabetic() || c == '_' || !c.is_ascii())
-        && !c.is_whitespace()
-        && (i == 0
-            || !name_byte(script.as_bytes()[i - 1])
-            || script[..i]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_whitespace))
-}
 
 /// Whether `span` of `script` fails `property` on `label` in a way a bug card already knows.
 fn known(
