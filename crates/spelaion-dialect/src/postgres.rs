@@ -306,7 +306,8 @@ fn copy_block(script: &str, after: usize) -> CopyBlock {
 /// one, and a `;` inside a block ends nothing: a `BEGIN ATOMIC` body stays whole, and its `END`
 /// (a synonym of `COMMIT` on its own) is never sent alone. Elsewhere `BEGIN;` and `END;` are
 /// statements of their own. The data after a `COPY … FROM STDIN` (SDB-162) and each psql
-/// meta-command line are regions of their own: they are not SQL.
+/// meta-command line (from a `\` where a statement could begin to the end of its line) are
+/// regions of their own: they are not SQL.
 struct PostgresScanner<'a> {
     script: &'a str,
     /// Where the next region starts.
@@ -370,10 +371,12 @@ impl<'a> PostgresScanner<'a> {
         let b = script.as_bytes();
         let i = self.i;
         match b[i] {
-            // A psql meta-command, on a line of its own before a statement: not SQL.
-            b'\\' if !self.has_code && at_line_start(b, i) => {
-                Some((Opening::MetaLine, line_end(b, i)))
-            }
+            // A psql meta-command where a statement could begin, up to the end of its line,
+            // wherever on the line it starts: after a `;` too (`select 1;\echo x`), as psql
+            // reads it, so the statement after that `;` reads alike on its own, where it starts
+            // with the `\` (SDB-514). A `\` after code in a statement is SQL, which the server
+            // refuses (no PostgreSQL token starts with one).
+            b'\\' if !self.has_code => Some((Opening::MetaLine, line_end(b, i))),
             // A client command line (ADR-078), where a statement could begin: a statement of
             // its own, refused as psql's lines are.
             b'@' if !self.has_code => {
@@ -411,16 +414,18 @@ impl<'a> PostgresScanner<'a> {
         let kind = match opening {
             // A plain pg_dump file (PostgreSQL 17.6 and later) wraps itself in
             // `\restrict <key>` and `\unrestrict <key>`, which only keep psql from running
-            // other meta-commands, and SpelaionDB runs none: they are skipped. Any other is a
+            // other meta-commands, and SpelaionDB runs none: they are skipped, on lines of their
+            // own as pg_dump writes them (one after a `;` on its line is refused). Any other is a
             // statement of its own, which the session refuses (`refuse_statement`), never
             // glued to the next one. Its newline is code of what follows.
             Opening::MetaLine => {
                 let line = &self.script[range.clone()];
-                let statement = if is_restrict(line) {
-                    None
-                } else {
-                    trimmed(self.script, range.start, range.end)
-                };
+                let statement =
+                    if is_restrict(line) && at_line_start(self.script.as_bytes(), range.start) {
+                        None
+                    } else {
+                        trimmed(self.script, range.start, range.end)
+                    };
                 self.start = end;
                 self.words.clear();
                 RegionKind::MetaLine { statement }
@@ -1093,6 +1098,49 @@ mod tests {
         assert_eq!(
             parts("select 'a\n\\b';\nselect E'\\\\x'\n  , 1;"),
             ["select 'a\n\\b'", "select E'\\\\x'\n  , 1"]
+        );
+    }
+
+    #[test]
+    fn a_meta_command_after_a_semicolon_on_its_line_is_a_psql_line() {
+        // As psql reads it, up to the end of its line, so the statement reads alike in its
+        // script and on its own, where it starts with the `\` (SDB-514).
+        let d = PostgresDialect;
+        for (script, expected) in [
+            (
+                "select 1;\\echo 'x\nselect 2",
+                vec!["select 1", "\\echo 'x", "select 2"],
+            ),
+            ("E'E';\\/*!", vec!["E'E'", "\\/*!"]),
+            (
+                "select 1; /* c */ \\i x;\nselect 2",
+                vec!["select 1", "\\i x;", "select 2"],
+            ),
+        ] {
+            assert_eq!(parts(script), expected, "{script:?}");
+            for span in d.split_statements(script) {
+                let text = span.text(script);
+                let in_script: Vec<Range<usize>> = d
+                    .code_ranges(script)
+                    .into_iter()
+                    .filter_map(|r| {
+                        let (start, end) = (r.start.max(span.start), r.end.min(span.end));
+                        (start < end).then(|| start - span.start..end - span.start)
+                    })
+                    .collect();
+                assert_eq!(in_script, d.code_ranges(text), "{text:?} in {script:?}");
+            }
+        }
+        assert!(d.refuse_statement("\\echo 'x").is_some());
+        // pg_dump's `\restrict` is skipped only on a line of its own; after a `;` it is refused.
+        assert_eq!(
+            parts("select 1;\\restrict k\n"),
+            ["select 1", "\\restrict k"]
+        );
+        // After code in its statement, a `\` stays SQL, which the server refuses.
+        assert_eq!(
+            parts("select 1 \\echo x; select 2"),
+            ["select 1 \\echo x", "select 2"]
         );
     }
 

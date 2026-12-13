@@ -1081,14 +1081,6 @@ struct Known {
 }
 
 const KNOWN: &[Known] = &[
-    // `select 1;\echo 'x` : a `\` after a `;` on the same line is SQL to the splitter (a psql
-    // line starts a line), but the statement on its own starts with it, a psql line.
-    Known {
-        labels: &["postgres"],
-        property: "reads_alike_alone",
-        card: "SDB-514",
-        shape: |_, script, span| span.text(script).starts_with('\\'),
-    },
     // `a;@a'`: a `@` after a `;` on the same line is SQL in the script (a client command line
     // starts its line, ADR-078), but the statement on its own starts with it, a command line;
     // and in MySQL `a;DELIMITER $$` then a `@x` line reads a `DELIMITER` line, then a command
