@@ -51,7 +51,11 @@
   `DELIMITER` lines (a `MetaLine`, code as a whole, never a statement) and executable comments
   (`ExecutableComment`, which make their statement one); `split`, `code_ranges` and
   `first_word` read its regions. The classifier's raw-text check for executable comments
-  (`reject_mysql_executable_comments`, SDB-116) deliberately stays off the scanner.
+  (`reject_mysql_executable_comments`, SDB-116) deliberately stays off the scanner. Its `--`
+  opens a comment before exactly the bytes the server's lexer takes (`my_isspace` or
+  `my_iscntrl`): 0x00 to 0x20 and 0x7f, nothing else and nothing outside ASCII over utf8mb4
+  (`dashes_open_comment_before`, SDB-662, checked byte by byte on MySQL 8.4 and MariaDB 11.4);
+  a change there needs the same check on both servers.
   SQL Server has moved as well (SDB-455): `SqlServerScanner` in `sqlserver.rs` reads quotes,
   `[names]`, nested comments, `GO` lines (a statement end, code; a `--` comment after the `GO`
   is a comment), `BEGIN … END` blocks and the rest of a batch a `DECLARE` or a module takes;
