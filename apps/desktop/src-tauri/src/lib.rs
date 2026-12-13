@@ -3649,6 +3649,9 @@ pub(crate) async fn start_script(
                 spelaion_core::RunItem::Echo(spelaion_core::EchoLine::Included(file)) => {
                     ScriptEvent::Included { file }
                 }
+                spelaion_core::RunItem::Echo(spelaion_core::EchoLine::SetHoldsSemicolon(name)) => {
+                    ScriptEvent::SetHoldsSemicolon { name }
+                }
             };
             let _ = on_event.send(event);
         }

@@ -7921,7 +7921,9 @@ try {
     mkdirSync(join(includeDir, "parts"), { recursive: true });
     const mainPath = join(includeDir, "main.sql");
     writeFileSync(join(includeDir, "parts", "count.sql"), "@echo counting orders\nselect count(*) as included_n from orders;\n");
-    writeFileSync(mainPath, "@include parts/count.sql\nselect 'after_include' as a;\n");
+    // After a `;` on its line, `@set` takes the rest of the line as its value (ADR-110): the run
+    // says so, and `select 'never'` does not run (SDB-668).
+    writeFileSync(mainPath, "@include parts/count.sql\nselect 'after_include' as a; @set x = 1; select 'never';\n");
     // A console has no folder to include from: refused before anything runs.
     const consoleTab = await newQuery("Shop (SQLite)", "@include parts/count.sql");
     await run(consoleTab);
@@ -7939,6 +7941,8 @@ try {
     await messages.getByText("Running parts/count.sql", { exact: true }).waitFor();
     await messages.getByText("counting orders", { exact: true }).waitFor();
     await messages.getByText(/^Statement 2:/).waitFor();
+    await messages.getByText(/^@set x: the value holds a ";"/).waitFor();
+    assert.equal(await messages.getByText(/^Statement 3:/).count(), 0, "SQL after the @set's ; ran");
     await shot("sdb-468-include");
     await page.keyboard.press("Control+w");
     await mainLabel.waitFor({ state: "detached" });

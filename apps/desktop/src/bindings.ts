@@ -3776,7 +3776,9 @@ export type EchoLineItem =
 /**  An `@echo` line's text, as written. */
 { kind: "echo"; text: string } | 
 /**  An included file starts: its name. */
-{ kind: "included"; file: string };
+{ kind: "included"; file: string } | 
+/**  A `@set` gave this variable a value holding a `;` outside quotes and comments. */
+{ kind: "setHoldsSemicolon"; name: string };
 
 /**  Whether the page may offer to edit a result's rows, as the core decides it (ADR-099). */
 export type EditabilityItem = { kind: "editable" } | { kind: "readOnly"; reason: ReadOnlyReasonItem };
@@ -8151,7 +8153,12 @@ end: StatementEndItem } |
  *  An included file starts (ADR-078, point 7): its name, relative to the script's folder
  *  tree with `/`.
  */
-{ kind: "included"; file: string };
+{ kind: "included"; file: string } | 
+/**
+ *  A `@set` gave `name` a value holding a `;` outside quotes and comments (SDB-668): the
+ *  rest of its line is the value, so SQL written after that `;` is not run.
+ */
+{ kind: "setHoldsSemicolon"; name: string };
 
 export type ScriptEvent_Serialize = 
 /**
@@ -8195,7 +8202,12 @@ end: StatementEndItem } |
  *  An included file starts (ADR-078, point 7): its name, relative to the script's folder
  *  tree with `/`.
  */
-{ kind: "included"; file: string };
+{ kind: "included"; file: string } | 
+/**
+ *  A `@set` gave `name` a value holding a `;` outside quotes and comments (SDB-668): the
+ *  rest of its line is the value, so SQL written after that `;` is not run.
+ */
+{ kind: "setHoldsSemicolon"; name: string };
 
 /**  How scripts run from the editor, shared by every workspace. */
 export type ScriptPreferencesItem = {
