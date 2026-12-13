@@ -53,6 +53,16 @@
   out of time, and the outputs are read on threads of their own so a process that holds a pipe
   open cannot stretch the wait. `SystemBackendWithLimit` takes another limit: only tests set one
   (the MCP server's `ServerOptions::secret_command_limit`); a test never waits 30 seconds.
+  A Google access token from an `env:`, `op://` or `cmd:` reference is read again while its
+  session is open (ADR-095, point 4): the resolver puts a `PasswordRenewal` (`renewal.rs`) in
+  `ResolvedConnection::password_renewal`, only for Google's own Firestore and only when the
+  backend can be kept (`SecretBackend::for_renewal`: the system's backends can, test fakes
+  default to `None`). Each `resolve_again` re-reads the connection's file and, for a
+  repository's, the trust store from disk first: a changed file (any field but `name`), a
+  revoked trust or a change waiting for review is `RenewalError::Stopped`, and the command is
+  never run again for that session; a failed provider is `Failed`, tried again. Keychain and
+  `prompt` passwords get no renewal. Its errors and `Debug` never hold the reference's text or
+  output (`tests/password_renewal.rs`).
   A connection's `description` is the user's free text (the explorer's tooltip, and what
   `list_connections` tells agents a database is for) and its `tags` are short labels the
   explorer filters connections by (`normalize_tags` in `draft.rs`): both bounded and without
