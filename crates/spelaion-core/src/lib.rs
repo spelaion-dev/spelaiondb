@@ -112,6 +112,7 @@ pub mod tiles;
 mod tls_warning;
 mod transaction;
 mod transpose;
+mod tsql_inspection;
 mod value_pick;
 mod value_view;
 mod variables;

@@ -161,9 +161,10 @@ pub(crate) fn rollback_statement(engine: &str) -> &'static str {
 }
 
 /// Whether smart commit switches to manual before this statement: it is not a read, by the
-/// same classification that asks to confirm data changes on Production (`guard.rs`).
+/// same classification that asks to confirm data changes on Production (`guard.rs`), so the SQL
+/// Server statements that only show the server are not writes either (ADR-112).
 pub(crate) fn is_write(engine: &str, sql: &str) -> bool {
-    classify_read_only(engine, sql).is_err()
+    classify_read_only(engine, sql).is_err() && !crate::guard::only_shows_the_server(engine, sql)
 }
 
 /// How `sql` (one statement, or one T-SQL batch) relates to transactions on `engine`.
@@ -446,5 +447,12 @@ mod tests {
         assert!(is_write("postgres", "create table t (a int)"));
         assert!(is_write("mysql", "insert into t values (1)"));
         assert!(is_write("sqlserver", "delete from t where id = 1"));
+        // ADR-112: what only shows a SQL Server is not a write, a procedure that writes is.
+        assert!(!is_write("sqlserver", "exec sp_who"));
+        assert!(!is_write("sqlserver", "dbcc opentran"));
+        assert!(!is_write("sqlserver", "set statistics io on"));
+        assert!(is_write("sqlserver", "exec sp_rename 'a', 'b'"));
+        assert!(is_write("sqlserver", "set implicit_transactions on"));
+        assert!(is_write("postgres", "set statistics io on"));
     }
 }

@@ -187,12 +187,24 @@ fn statement_risk(
         .find_map(|reading| destructive(engine, reading))
         .or_else(|| {
             (safeguards.confirm_data_changes
-                && readings
-                    .iter()
-                    .any(|reading| classify_read_only(engine, reading).is_err()))
+                && readings.iter().any(|reading| {
+                    classify_read_only(engine, reading).is_err()
+                        && !only_shows_the_server(engine, reading)
+                }))
             .then_some(Risk::DataChange)
         })
         .or_else(|| safeguards.confirm_execution.then_some(Risk::Execution))
+}
+
+/// Whether `sql` is one of the SQL Server statements a person runs to look at a server (ADR-112):
+/// a system procedure that only reports, a `DBCC` command that only reports, or a `SET` that
+/// changes only what the session shows, written exactly (`tsql_inspection.rs`). The guard does
+/// not ask about them as data changes, and smart commit does not take them for writes; they are
+/// still not reads for agents or read-only connections, and every run still asks where the type
+/// confirms execution. Comments are blanked as the dialect reads them first.
+pub(crate) fn only_shows_the_server(engine: &str, sql: &str) -> bool {
+    engine == "sqlserver"
+        && crate::tsql_inspection::only_shows(&Lexical::of(engine, sql).without_comments())
 }
 
 /// The ways the server may read `sql`, each checked: a statement is risky if any of them is.
@@ -2015,6 +2027,108 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// ADR-112 (SDB-566): on SQL Server, the system procedures, `DBCC` commands and display
+    /// `SET`s a person runs to look at the server ask nothing where the type confirms data
+    /// changes; whatever only looks like them still asks, every run still asks where the type
+    /// confirms execution, and a read-only connection still refuses them.
+    #[test]
+    fn looking_at_a_sql_server_asks_nothing_where_data_changes_are_confirmed() {
+        let sqlserver = |script: &str, safeguards: &Safeguards| -> Vec<(usize, Risk)> {
+            script_risks(&SqlServerDialect, script, safeguards)
+                .into_iter()
+                .map(|r| (r.index, r.risk))
+                .collect()
+        };
+        let looks = [
+            "EXEC sp_who",
+            "exec sp_who2",
+            "sp_who",
+            "EXEC sp_help 'dbo.orders'",
+            "exec sp_helpindex 'dbo.orders'",
+            "exec sp_helptext N'dbo.v'",
+            "exec sp_columns orders",
+            "exec sp_spaceused 'dbo.orders'",
+            "exec sp_databases",
+            "EXEC sys.sp_who 'active'",
+            "EXEC /* who */ sp_who 'active'",
+            "DBCC OPENTRAN",
+            "DBCC OPENTRAN WITH TABLERESULTS, NO_INFOMSGS",
+            "DBCC SQLPERF(LOGSPACE)",
+            "DBCC INPUTBUFFER(52)",
+            "DBCC SHOW_STATISTICS ('dbo.orders', ix_orders)",
+            "SET SHOWPLAN_XML ON",
+            "SET STATISTICS IO ON",
+            "SET STATISTICS IO, TIME OFF",
+            "SET NOCOUNT ON",
+        ];
+        for sql in looks {
+            assert_eq!(sqlserver(sql, &PRODUCTION), [], "{sql}");
+            assert_eq!(sqlserver(sql, &EVERY_RUN), [(0, Risk::Execution)], "{sql}");
+            // `SET NOCOUNT ON` was a session setting a read-only connection runs already
+            // (ADR-053); nothing else here is.
+            assert_eq!(
+                check_read_only(&SqlServerDialect, sql).is_ok(),
+                sql == "SET NOCOUNT ON",
+                "{sql} on a read-only connection"
+            );
+            assert!(
+                classify_read_only("sqlserver", sql).is_err(),
+                "an agent may read {sql}"
+            );
+        }
+        // One script: only the write asks.
+        assert_eq!(
+            sqlserver(
+                "EXEC sp_who;\nDBCC OPENTRAN;\nINSERT INTO t VALUES (1);\nSET STATISTICS IO ON;",
+                &PRODUCTION
+            ),
+            [(2, Risk::DataChange)]
+        );
+        for sql in [
+            "exec sp_rename 'a', 'b'",
+            "exec sp_configure 'show advanced options', 1",
+            "exec dbo.sp_who",
+            "exec SP_WHO",
+            "exec sp_who @x",
+            "exec sp_who 'sa' output",
+            "exec sp_who at linked",
+            "exec sp_who with result sets ((a int))",
+            "exec @rc = sp_who",
+            "insert into t exec sp_who",
+            "exec sp_spaceused 'dbo.orders', 'true'",
+            "exec sp_spaceused @updateusage = 'true'",
+            "exec sp_who\ninsert into t values (1)",
+            "exec sp_who /* x */ insert into t values (1)",
+            "dbcc checkdb",
+            "dbcc checkident ('t', reseed, 0)",
+            "dbcc shrinkfile (1)",
+            "dbcc freeproccache",
+            "dbcc sqlperf ('sys.dm_os_wait_stats', clear)",
+            "dbcc opentran with stats_stream",
+            "set xact_abort on",
+            "set implicit_transactions on",
+            "set nocount, implicit_transactions on",
+            "set statistics io on insert into t values (1)",
+        ] {
+            assert_eq!(
+                sqlserver(sql, &PRODUCTION),
+                [(0, Risk::DataChange)],
+                "{sql}"
+            );
+        }
+        // Destructive statements behind one still ask as themselves.
+        let behind = sqlserver("exec sp_who delete from t", &NONE);
+        assert!(
+            matches!(
+                behind.as_slice(),
+                [(0, Risk::UncheckedWrite | Risk::DeleteAll)]
+            ),
+            "{behind:?}"
+        );
+        // Only SQL Server reads them so.
+        assert_eq!(risks("set statistics io on", true), [(0, Risk::DataChange)]);
     }
 
     /// ADR-098: a user's waivers turn off the type's data change and execution questions in

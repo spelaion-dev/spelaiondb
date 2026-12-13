@@ -246,6 +246,12 @@ const RESERVED: &[&str] = &[
     "writetext",
 ];
 
+/// Whether `word` is a T-SQL reserved keyword, in any case: one that cannot stand unquoted as a
+/// name.
+pub fn is_reserved(word: &str) -> bool {
+    RESERVED.contains(&word.to_ascii_lowercase().as_str())
+}
+
 /// Statements whose batch has a row count worth reporting when they return no rows: read from
 /// the statement's first word, after its comments, as the scanner reads them.
 pub fn counts_rows(sql: &str) -> bool {
