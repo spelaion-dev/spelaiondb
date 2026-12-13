@@ -1113,7 +1113,9 @@ impl<'a> Resolver<'a> {
                     Some(name) => named_account(layer.0, layer.1, name)
                         .map_err(|message| ConfigError::new(file, message))?,
                 };
-                match self.backend.keychain_get(&account) {
+                // Its own name, or the one before ADR-113 when only this folder could have
+                // written that one.
+                match crate::secrets::read_own(self.backend, layer.0, &account) {
                     Ok(Some(secret)) => secret,
                     // First time: ask and offer to store it.
                     Ok(None) => {

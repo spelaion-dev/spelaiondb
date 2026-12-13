@@ -833,7 +833,7 @@ pub fn connection_password_stored(
     backend: &dyn SecretBackend,
 ) -> bool {
     uses_default_keychain(&entry.file)
-        && crate::secrets::is_stored(backend, &connection_account(config, &entry.id))
+        && crate::secrets::is_stored_own(backend, config, &connection_account(config, &entry.id))
 }
 
 /// Sets (or removes, with `None`) one key of the document, creating parent tables as needed
@@ -1205,7 +1205,7 @@ pub fn update_connection(
             None => Ok(()),
         }
     } else if uses_default_keychain(old) {
-        crate::secrets::forget(backend, &account)
+        crate::secrets::forget_own(backend, config, &account)
     } else {
         Ok(())
     };
@@ -1247,9 +1247,11 @@ pub fn delete_connection(
     remove_empty_folders(&connections_dir(config, id.source)?, &entry.file_path);
     if uses_default_keychain(&entry.file) {
         let account = connection_account(config, &entry.id);
-        crate::secrets::forget(backend, &account).map_err(|message| ResolveError::Secret {
-            reference: format!("keychain:{account}"),
-            message,
+        crate::secrets::forget_own(backend, config, &account).map_err(|message| {
+            ResolveError::Secret {
+                reference: format!("keychain:{account}"),
+                message,
+            }
         })?;
     }
     Ok(())

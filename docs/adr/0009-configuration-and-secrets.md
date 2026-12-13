@@ -1,6 +1,7 @@
 # ADR-009: Shared configuration and secrets
 
-- **Status:** Accepted
+- **Status:** Accepted (keychain names amended by ADR-113: a repository's entries are
+  `repo:<root>//…`, with `//` after the root)
 - **Date:** 2026-11-02
 
 ## Context

@@ -130,13 +130,14 @@ pub fn move_connection(
     let mut password_moved = false;
     // Without a system keychain there is nothing to move: it asks, as it did.
     if uses_default_keychain(&entry.file) && backend.keychain_available() {
-        let stored = match backend.keychain_get(&old_account) {
+        let stored = match crate::secrets::read_own(backend, config, &old_account) {
             Ok(Some(secret)) => {
                 password_moved = true;
                 crate::secrets::store(backend, &new_account, &secret)
             }
-            // Nothing stored: an entry left under the new name must not reach this server.
-            Ok(None) => forget(backend, &new_account),
+            // Nothing stored: an entry left under the new name (or its name before ADR-113)
+            // must not reach this server.
+            Ok(None) => crate::secrets::forget_own(backend, config, &new_account),
             // A keychain that exists but fails (locked, refused) is an error.
             Err(message) => Err(message),
         };
@@ -174,9 +175,13 @@ pub fn move_connection(
 
     if password_moved {
         // The move is done: a failure here only leaves the old entry behind, said plainly.
-        forget(backend, &old_account).map_err(|message| ResolveError::Secret {
-            reference: format!("keychain:{old_account}"),
-            message: format!("the connection moved, but its old password entry stayed: {message}"),
+        crate::secrets::forget_own(backend, config, &old_account).map_err(|message| {
+            ResolveError::Secret {
+                reference: format!("keychain:{old_account}"),
+                message: format!(
+                    "the connection moved, but its old password entry stayed: {message}"
+                ),
+            }
         })?;
     }
     Ok(Moved {

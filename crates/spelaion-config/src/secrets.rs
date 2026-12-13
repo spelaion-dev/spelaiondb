@@ -199,6 +199,56 @@ pub(crate) fn forget(backend: &dyn SecretBackend, account: &str) -> Result<(), S
     backend.keychain_delete(account)
 }
 
+/// Reads an entry the app names for an item of `config`'s folders (a connection's, a hop's, a
+/// proxy's, a repository's named reference): under its name or, when there is none, under the
+/// name a repository's entry had before ADR-113, if only this repository could have written that
+/// one ([`crate::accounts::legacy_account`]). One found there is moved to its name; a failed move
+/// leaves it where it was, read the same way the next time.
+pub(crate) fn read_own(
+    backend: &dyn SecretBackend,
+    config: &crate::load::Config,
+    account: &str,
+) -> Result<Option<String>, String> {
+    if let Some(secret) = backend.keychain_get(account)? {
+        return Ok(Some(secret));
+    }
+    let Some(legacy) = crate::accounts::legacy_account(config, account) else {
+        return Ok(None);
+    };
+    let Some(secret) = backend.keychain_get(&legacy)? else {
+        return Ok(None);
+    };
+    if store(backend, account, &secret).is_ok() {
+        let _ = backend.keychain_delete(&legacy);
+    }
+    Ok(Some(secret))
+}
+
+/// [`is_stored`] for an entry [`read_own`] reads: under its name or its name before ADR-113.
+pub(crate) fn is_stored_own(
+    backend: &dyn SecretBackend,
+    config: &crate::load::Config,
+    account: &str,
+) -> bool {
+    is_stored(backend, account)
+        || crate::accounts::legacy_account(config, account)
+            .is_some_and(|legacy| is_stored(backend, &legacy))
+}
+
+/// [`forget`] for an entry [`read_own`] reads: its name, and its name before ADR-113 when that
+/// one can only be this repository's (never another's that shared the name).
+pub(crate) fn forget_own(
+    backend: &dyn SecretBackend,
+    config: &crate::load::Config,
+    account: &str,
+) -> Result<(), String> {
+    forget(backend, account)?;
+    match crate::accounts::legacy_account(config, account) {
+        Some(legacy) => forget(backend, &legacy),
+        None => Ok(()),
+    }
+}
+
 /// The passphrase remembered for the SSH key file at `key` (ADR-090), if there is a keychain
 /// and it holds one. A keychain that fails to answer holds nothing usable: the person is asked.
 pub fn remembered_key_passphrase(

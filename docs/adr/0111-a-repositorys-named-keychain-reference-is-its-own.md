@@ -1,6 +1,7 @@
 # ADR-111: A repository's named keychain reference is its own
 
-- **Status:** Accepted (implemented in SDB-569)
+- **Status:** Accepted (implemented in SDB-569; amended by ADR-113: a repository's reference
+  reads `repo:<canonical root>//<name>`, with `//` after the root)
 - **Date:** 2026-12-13
 - **Amends:** ADR-009 (`keychain:<name>` reads the entry named exactly `<name>`, in every layer)
 - **Builds on:** ADR-009 (entry names: `repo:<root>/…` and `~/…`), ADR-022 (trusting a

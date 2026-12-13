@@ -198,7 +198,7 @@ pub fn tunnel_passwords_stored(
     entry: &TunnelEntry,
     backend: &dyn SecretBackend,
 ) -> StoredTunnelPasswords {
-    let stored = |account: String| crate::secrets::is_stored(backend, &account);
+    let stored = |account: String| crate::secrets::is_stored_own(backend, config, &account);
     StoredTunnelPasswords {
         hops: (entry.file.hops.iter().enumerate())
             .map(|(i, hop)| {
@@ -840,7 +840,7 @@ pub fn update_tunnel(
             });
             if !keep {
                 let account = tunnel_account(config, source, name, i);
-                if let Err(message) = crate::secrets::forget(backend, &account) {
+                if let Err(message) = crate::secrets::forget_own(backend, config, &account) {
                     result = Err(ResolveError::Secret {
                         reference: format!("keychain:{account}"),
                         message,
@@ -861,7 +861,7 @@ pub fn update_tunnel(
                 || matches!((&old.proxy, &new.proxy), (Some(a), Some(b)) if same(a, b)));
         if !keep {
             let account = proxy_account(config, source, name);
-            if let Err(message) = crate::secrets::forget(backend, &account) {
+            if let Err(message) = crate::secrets::forget_own(backend, config, &account) {
                 result = Err(ResolveError::Secret {
                     reference: format!("keychain:{account}"),
                     message,
@@ -926,9 +926,11 @@ pub fn delete_tunnel(
         accounts.push(proxy_account(config, source, name));
     }
     for account in accounts {
-        crate::secrets::forget(backend, &account).map_err(|message| ResolveError::Secret {
-            reference: format!("keychain:{account}"),
-            message,
+        crate::secrets::forget_own(backend, config, &account).map_err(|message| {
+            ResolveError::Secret {
+                reference: format!("keychain:{account}"),
+                message,
+            }
         })?;
     }
     Ok(())
