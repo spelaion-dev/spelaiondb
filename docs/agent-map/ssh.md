@@ -88,7 +88,9 @@
   AWS SSM (ADR-050) is a tunnel file's `[ssm]` table: `ssm.rs` runs `aws ssm start-session` with
   an argument list (values checked, options as `--name=value`) and stops the CLI and its plugin
   together through `ProcessTree`, a close waiting until both
-  have exited; `tunnel.rs` uses it like the proxy. Its tests run the stand-in
+  have exited; `tunnel.rs` uses it like the proxy. The local port is chosen before the plugin binds it, so a
+  start that fails because the port is in use is tried again on another (`PORT_ATTEMPTS`); no
+  other failure is retried. Its tests run the stand-in
   `tests/support/fake_aws.rs` (the `spelaion-test-fake-aws` binary); a real AWS account is only
   tested by hand.
   Kubernetes (ADR-015) is a connection's `[kubernetes]` section, or a tunnel file's (a
