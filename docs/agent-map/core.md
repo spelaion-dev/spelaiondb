@@ -729,8 +729,15 @@
   `classify.rs`, any change there needs tests that try to get around it.
   `tests/write_estimates.rs` keeps what an estimated plan of a write does inside each engine's
   read barrier and what row figure it carries (SDB-484, ADR-071 point 9's note): PostgreSQL and
-  SQL Server let it through, MySQL, MariaDB and DuckDB refuse it, SQLite's has no numbers. A
-  change that shows an estimate in the approval dialog starts from those tests.
+  SQL Server let it through, MySQL, MariaDB and DuckDB refuse it, SQLite's has no numbers. The
+  approval dialog's figure (SDB-638) is `plan::estimate_write_rows` (`plan/run.rs`; which engines:
+  `estimates_write_rows`): `readonly.rs`'s `run_write_estimate`, the one write plan the agents'
+  read barrier accepts, after `classify.rs`'s `classify_write_estimate` (one INSERT, UPDATE,
+  DELETE or MERGE that passes `check_agent_write`; the text around it written by the core, never
+  ANALYZE) and only on PostgreSQL itself and SQL Server itself (`ServerFamily`). PostgreSQL's
+  figure is the `Outer` child of `ModifyTable`, SQL Server's the top step. `run_read_only` still
+  refuses an agent's plan of a write. Any change there keeps the same file's tests that try to
+  get around it (`tricks`) and the unit test in `classify.rs`.
   `agent_functions.rs` is the agents' function list (ADR-072): what an agent sends
   (`Session::run_read_only`, so `run_query` and `explain_query`, and `run_write` through
   `check_agent_write`) may call only the engine's listed built-ins and the connection's

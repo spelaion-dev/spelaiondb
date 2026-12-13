@@ -16,6 +16,10 @@
   last two failing closed. `SpelaionMcp::write` (`lib.rs`) then asks a person (SDB-481):
   `write_gate` says run, ask or refuse; `ask_person` first runs every barrier that needs no
   server (`check_write_before_approval`), so a refused statement never reaches the app, then
+  (`estimate_rows`, PostgreSQL and SQL Server only) the core's estimate of the rows it would
+  change on the connection's read session (`plan::estimate_write_rows`, ADR-071 point 9's note,
+  SDB-638): the request's `estimated_rows`, `None` on any failure or after `ESTIMATE_WAIT` for the
+  session and `ESTIMATE_PLAN_TIMEOUT` for the plan, never logged and never a reason not to ask; then
   `approval::ask_approval` over the instance channel, raced against the client's cancel
   (`RequestContext::ct`: dropping the ask withdraws it), waiting at most `mcp.approval_wait`.
   After an approval the call reads the configuration, the trust store and `agent_access` again
