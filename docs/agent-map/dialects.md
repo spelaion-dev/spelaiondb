@@ -41,7 +41,10 @@
   guard's fallback all read, instead of each scanning the text its own way. PostgreSQL has moved
   (SDB-453): `PostgresScanner` in `postgres.rs` is its only reader of quotes, comments, `$tag$`
   bodies, psql lines and COPY data; `split_statements`, `code_ranges` and `copy_stdio`'s word
-  reader read its regions, and a new PostgreSQL rule goes into the scanner alone. `copy_data`
+  reader read its regions, and a new PostgreSQL rule goes into the scanner alone. A psql line
+  starts at a `\` where a statement could begin (no code yet in it), wherever that is on its
+  line (`select 1;\echo x` too, as psql reads it), and runs to the line's end (SDB-514); a `\`
+  after code is SQL, which the server refuses. `copy_data`
   reads one span's text (the scanner on that text), never the whole script, so a dump is not
   scanned once per statement. MySQL and MariaDB have moved too (SDB-454): `MysqlScanner` in
   `mysql.rs` reads quotes as the session's `sql_mode` does (`Quoting`, from `with_sql_mode`),
