@@ -522,8 +522,14 @@
     else must look like an OAuth token, a path is refused), and `renewable` checks the plugin
     takes `renew_password` (protocol 1.5) right after connecting, then wraps the session in
     `Renewing`, whose task signs a new token every 50 minutes (a minute after a failure) until
-    the session drops. Access tokens are not renewed yet (re-resolving a `cmd:` reference is
-    ADR-095's point 4, SDB-556). `compact_service_account_key` is what a form stores in
+    the session drops. An access token from an `env:`, `op://` or `cmd:` reference is renewed
+    the same way: `prepare` takes the resolver's `PasswordRenewal` and the task reads it again
+    on a blocking thread every 50 minutes, stopping for good when trust or the file no longer
+    allow it (`spelaion-config`'s `renewal.rs`); a keychain or `prompt` token is not renewed.
+    The check right after connecting sends the token the plugin connected with, so nothing is
+    signed or run twice for one connect. `tests/google_renewal.rs` opens a `cmd:` session on a
+    recording driver past an hour with tokio's paused clock (the command prints a new token
+    each run). `compact_service_account_key` is what a form stores in
     the keychain. Bigtable takes this same model; Spanner keeps its own until SDB-557.
   - `spelaion-dialect`'s `firestore.rs`: the query builder of Firestore's libraries
     (`collection`, `collectionGroup`, `doc`, then `where`, `orderBy`, `limit`, `offset`,

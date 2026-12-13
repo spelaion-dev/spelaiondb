@@ -182,10 +182,22 @@ connection test may show it as the identity that connected.
   `compact_service_account_key` is what a form stores; the form comes with the plugin's pin.
 - **Point 4, as built:** a renewal that fails (a plugin's error) is tried again a minute later,
   and the session keeps its token meanwhile; it is not written to a log, since `connect_driver`
-  has none to write to. **Access tokens are not renewed yet**: resolving a `cmd:`, `env:` or
-  `op://` reference again needs the resolver's secret backend in the session, an item of its
-  own (SDB-556). Until then such a session ends when Google refuses its token, and reconnecting resolves
-  the reference again.
+  has none to write to.
+
+## Implementation (2026-12-13, SDB-556)
+- **Access tokens from `cmd:`, `env:` and `op://` are renewed** (point 4): the resolver hands the
+  core the reference with the connection (`spelaion-config`'s `renewal.rs`), with a backend that
+  outlives it; the core's renewal task reads it again every 50 minutes on a blocking thread,
+  with a secret command's time limit and process tree as at connect, and sends the new token
+  through `renew_password`. The check right after connecting resends the token the session
+  connected with instead of signing or running anything a second time.
+- **Trust is read again at each renewal**, not taken from when the session opened (ADR-009,
+  ADR-022): a repository that is no longer trusted, or a connection file that is not the one the
+  session opened with (any field but its display name, even a change the user accepted since),
+  ends the renewal for that session; the command is not run again. The session keeps its last
+  token until Google refuses it, and reconnecting resolves the connection again, with whatever
+  review it needs. A failed read (a variable unset, a command that fails or runs out of time)
+  is tried again a minute later, as for a key.
 
 ## Consequences
 - A Firestore connection works with a service account key stored once in the keychain, with
