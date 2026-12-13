@@ -135,6 +135,12 @@ pub trait SecretBackend: Send + Sync {
     fn keychain_available(&self) -> bool {
         true
     }
+    /// This backend as something that outlives the resolver, for reading a password again while
+    /// its session is open (a Google access token's reference, ADR-095 point 4). `None`, the
+    /// default: such passwords are not renewed.
+    fn for_renewal(&self) -> Option<std::sync::Arc<dyn SecretBackend>> {
+        None
+    }
     /// Reads an entry another application wrote in the system keychain (`service` and
     /// `account` as that application named them), to import its connections. Only for an
     /// import the user asked for, with passwords; `Ok(None)` when there is no such entry or
@@ -409,6 +415,10 @@ impl SecretBackend for SystemBackend {
     fn run_shell(&self, command: &str) -> Result<String, CommandError> {
         run_shell(command, SECRET_COMMAND_LIMIT)
     }
+
+    fn for_renewal(&self) -> Option<std::sync::Arc<dyn SecretBackend>> {
+        Some(std::sync::Arc::new(SystemBackend))
+    }
 }
 
 /// [`SystemBackend`] with the time limit for secrets' commands given by its caller (the MCP
@@ -453,6 +463,10 @@ impl SecretBackend for SystemBackendWithLimit {
 
     fn run_shell(&self, command: &str) -> Result<String, CommandError> {
         run_shell(command, self.command_limit)
+    }
+
+    fn for_renewal(&self) -> Option<std::sync::Arc<dyn SecretBackend>> {
+        Some(std::sync::Arc::new(*self))
     }
 }
 

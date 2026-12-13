@@ -364,6 +364,11 @@ impl TrustStore {
         })
     }
 
+    /// The folder the store was loaded from, to load it again ([`TrustStore::load`]).
+    pub(crate) fn dir(&self) -> &Path {
+        self.path.parent().unwrap_or(Path::new(""))
+    }
+
     pub fn is_trusted(&self, root: &Path) -> bool {
         self.trusted.contains(&canonical(root))
     }

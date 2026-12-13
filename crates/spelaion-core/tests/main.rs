@@ -45,6 +45,7 @@ mod firebird;
 mod flightsql;
 mod generated_sql;
 mod geometry;
+mod google_renewal;
 mod grid_engines;
 mod grid_million;
 mod health;

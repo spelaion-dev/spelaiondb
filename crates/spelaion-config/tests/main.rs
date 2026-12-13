@@ -41,6 +41,7 @@ mod moves;
 mod nested_repositories;
 mod network_profiles;
 mod orientdb;
+mod password_renewal;
 mod pgadmin;
 mod poolers;
 mod postgres_databases;

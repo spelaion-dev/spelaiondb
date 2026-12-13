@@ -73,6 +73,7 @@ async fn open(engine: Engine, path: &Path, read_only: bool) -> OpenConnection {
             ..Default::default()
         },
         password: Password::None,
+        password_renewal: None,
         tunnel: None,
         kubernetes: None,
         sqlite3: None,

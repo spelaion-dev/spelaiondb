@@ -46,6 +46,7 @@ async fn open(variable: &str, engine: Engine, read_only: bool) -> Option<OpenCon
             ..Default::default()
         },
         password: Password::Value(Secret::new("spelaion")),
+        password_renewal: None,
         tunnel: None,
         kubernetes: None,
         sqlite3: None,
