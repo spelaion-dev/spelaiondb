@@ -51,6 +51,11 @@ pub struct PendingApprovalItem {
     /// could not read them.
     pub kind: Option<String>,
     pub target: Option<String>,
+    /// How many rows the write would change, as the engine's estimated plan says (ADR-071,
+    /// point 9's note): an estimate, never a count. Only PostgreSQL and SQL Server have it; `None`
+    /// when the server could not get it in time.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub estimated_rows: Option<u64>,
     /// When the server stops waiting, in milliseconds since the Unix epoch.
     #[specta(type = specta_typescript::Number)]
     pub deadline_ms: u64,
@@ -260,6 +265,7 @@ async fn item(
         client_name: request.client_name,
         kind: pending.summary.kind,
         target: pending.summary.target,
+        estimated_rows: request.estimated_rows,
         deadline_ms: pending.deadline_unix_ms,
     }
 }
