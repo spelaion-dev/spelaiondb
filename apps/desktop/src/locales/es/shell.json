@@ -37,6 +37,8 @@
   "reviewAndTrust": "Revisar y confiar",
   "configurationErrors_one": "{{displayCount}} archivo de configuración con errores",
   "configurationErrors_other": "{{displayCount}} archivos de configuración con errores",
+  "personalConfigurationErrors_one": "Configuración personal: {{displayCount}} archivo con errores",
+  "personalConfigurationErrors_other": "Configuración personal: {{displayCount}} archivos con errores",
   "noConnections": "Todavía no hay conexiones. Usa el botón <strong>+</strong> de arriba para añadir una, o crea archivos en <code>.spelaion/connections/</code> o en tu carpeta personal.",
   "queryHistory": "Historial de consultas",
   "activityBar": "Barra de actividades",
@@ -80,6 +82,7 @@
     "openSql": "Abrir SQL",
     "otherDatabase": "Copia el SQL para abrirlo en una conexión a esta base de datos PostgreSQL.",
     "postgresSqlLimit": "PostgreSQL puede truncar el SQL que muestra.",
+    "sqlCut": "La sentencia es demasiado larga: solo se muestra el principio, así que no se puede abrir en una consulta.",
     "cancelQuery": "Cancelar consulta",
     "cancelUnavailable": "SQL Server solo permite finalizar otra sesión, no cancelar su consulta por separado.",
     "endConnection": "Finalizar conexión",
@@ -300,6 +303,33 @@
   "trustAdvice": "Confía solo en repositorios de tu equipo que conozcas.",
   "dontTrust": "No confiar",
   "trust": "Confiar",
+  "programs": {
+    "title": "Programas que este repositorio puede iniciar",
+    "loading": "Leyendo qué pueden iniciar los archivos del repositorio…",
+    "failed": "No se ha podido listar qué pueden iniciar los archivos del repositorio: {{detail}}",
+    "intro_one": "Sus archivos pueden iniciar este programa en este equipo (o, en el caso de sqlite3, en el servidor) en cuanto confíes en él. Todavía no se ha ejecutado nada.",
+    "intro_other": "Sus archivos pueden iniciar estos {{count}} programas en este equipo (o, en el caso de sqlite3, en el servidor) en cuanto confíes en él. Todavía no se ha ejecutado nada.",
+    "none": "Sus archivos de conexiones y túneles no inician ningún programa.",
+    "unread_one": "Este archivo no se ha podido leer, así que lo que inicia no aparece:",
+    "unread_other": "Estos {{count}} archivos no se han podido leer, así que lo que inician no aparece:",
+    "file": "Archivo",
+    "key": "Clave",
+    "starts": "Inicia",
+    "text": "Tal como está escrito",
+    "notSet": "(sin indicar: el programa habitual)",
+    "kind": {
+      "secretCommand": "Un comando de shell, para una contraseña",
+      "onePassword": "La CLI de 1Password (op), para una contraseña",
+      "hopCommand": "Un comando de shell, como camino al servidor SSH",
+      "kubectl": "kubectl",
+      "kubeconfig": "Un kubeconfig, cuyos plugins de credenciales ejecuta kubectl",
+      "awsCli": "La CLI de AWS, para una sesión de SSM",
+      "remoteSqlite3": "sqlite3, en el último servidor del túnel",
+      "localDb": "SqlLocalDB, para arrancar la instancia de LocalDB",
+      "java": "Java, a través del puente JDBC de SpelaionDB",
+      "externalPlugin": "Un plugin que añadiste tú, para este motor"
+    }
+  },
   "unknownSshServer": "Servidor SSH desconocido",
   "unknownHostPrompt": "Es la primera vez que te conectas a <strong>{{host}}</strong>:{{port}} (salto {{hop}}). Comprueba que la huella coincide con la del servidor antes de continuar:",
   "trustAndRemember": "Confiar y recordar",
@@ -694,6 +724,21 @@
       "disconnect": "Desconectar y descartar",
       "quit": "Salir y descartar",
       "folder": "Cerrar carpeta y descartar"
+    },
+    "titleDiagram": {
+      "close": "¿Cerrar la ventana con un diagrama sin guardar?",
+      "disconnect": "¿Desconectar con un diagrama sin guardar?",
+      "quit": "¿Salir con un diagrama sin guardar?",
+      "folder": "¿Cerrar la carpeta con un diagrama sin guardar?"
+    },
+    "diagram_one": "Este diagrama tiene cambios sin guardar. Se perderán:",
+    "diagram_other": "Estos diagramas tienen cambios sin guardar. Se perderán:",
+    "diagramHint": "Para conservarlos, cancela y pulsa Guardar en el diagrama antes.",
+    "proceedDiagram": {
+      "close": "Cerrar y descartar",
+      "disconnect": "Desconectar y descartar",
+      "quit": "Salir y descartar",
+      "folder": "Cerrar carpeta y descartar"
     }
   },
   "exportTable": "Exportar…",
@@ -781,6 +826,7 @@
     "binaryMatch": "(valor binario)"
   },
   "locks": {
+    "truncated": "El servidor tiene demasiados bloqueos para mostrarlos todos. Estos son los primeros, con los que están en espera delante.",
     "search": "Buscar bloqueos…",
     "show": "Mostrar",
     "allLocks": "Todos los bloqueos",

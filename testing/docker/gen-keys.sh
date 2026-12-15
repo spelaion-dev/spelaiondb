@@ -12,6 +12,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p keys
+# Docker used to make an empty directory where a key it was told to mount did not exist
+# (SDB-588): remove those, or the file cannot be written. `rmdir` leaves any that has content.
+for entry in keys/*; do
+  if [ -d "$entry" ]; then rmdir "$entry"; fi
+done
 # Git Bash on Windows rewrites arguments that start with "/" (like -subj "/CN=…").
 export MSYS_NO_PATHCONV=1
 

@@ -33,8 +33,8 @@
 - **Six engines:** PostgreSQL, MySQL, MariaDB, SQL Server, SQLite and DuckDB, including a
   SQLite file that lives on a server.
 - **SSH tunnels built in:** several hops, an SSH agent (Pageant included), keys, passwords and
-  2FA, SOCKS5 and HTTP proxies, and Kubernetes port-forwarding. A changed host key is always a
-  blocking error.
+  2FA, SOCKS5, SOCKS4 and HTTP proxies, and Kubernetes port-forwarding. A changed host key is
+  always a blocking error.
 - **Connections your team shares through git:** plain files in `.spelaion/` that never hold a
   password. A connection someone else changed is not used until you have seen what changed.
 - **An MCP server for AI agents:** read-only unless you allow writes on a connection, never

@@ -41,11 +41,86 @@ if (process.env.SPELAION_E2E_UNTIL && !readFileSync(import.meta.filename, "utf8"
 // Step selection (SDB-618, e2e/steps.mjs): --list prints the steps; --from, --only and --skip run
 // a copy of this file without the steps left out. Without them nothing here changes the run.
 const stepArguments = parseStepArguments(process.argv.slice(2));
-if (stepArguments.list || stepArguments.active) process.exit(await runSelectedSteps(import.meta.filename, stepArguments));
+if (stepArguments.list || stepArguments.active || stepArguments.checkNeeds || stepArguments.eachAlone) process.exit(await runSelectedSteps(import.meta.filename, stepArguments));
 
 const root = resolve(import.meta.dirname, "../../..");
-const exe = process.env.SPELAION_E2E_EXE ?? join(root, "target/release/spelaion-desktop" + (process.platform === "win32" ? ".exe" : ""));
+// The build under test (SDB-80): SPELAION_E2E_EXE, else the release build in CARGO_TARGET_DIR when
+// it is set (several checkouts may share one), else in this checkout's target. The CLI is
+// SPELAION_E2E_CLI, else the one beside the app: both are built by the same command.
+const executableSuffix = process.platform === "win32" ? ".exe" : "";
+const exe = resolve(process.env.SPELAION_E2E_EXE ?? join(resolve(root, process.env.CARGO_TARGET_DIR || "target"), "release", "spelaion-desktop" + executableSuffix));
+const cli = resolve(process.env.SPELAION_E2E_CLI ?? join(dirname(exe), "spelaiondb" + executableSuffix));
 const demo = join(root, "examples/demo");
+const dockerKeys = join(root, "testing", "docker", "keys");
+preflight();
+
+/** Says at once what the run would stop on later, and how to get it (SDB-80): the app, and,
+ *  when the run reaches the steps that need testing/docker, its test keys (not in git, so a
+ *  fresh checkout has none) and that they are the ones the running bastions accept. */
+function preflight() {
+  const problems = [];
+  if (!existsSync(exe)) {
+    problems.push(`${exe} is missing: in apps/desktop, run npx tauri build --no-bundle -- -p spelaion-desktop -p spelaion-cli -p spelaion-plugin-fetch --features spelaion-desktop/e2e (CONTRIBUTING.md), or point SPELAION_E2E_EXE at that build`);
+  }
+  if (reachesTestingDocker()) {
+    const running = testingDockerFolder();
+    const elsewhere = running && running.toLowerCase() !== resolve(root, "testing", "docker").toLowerCase() ? running : null;
+    const getKeys = elsewhere
+      ? `testing/docker is running from ${elsewhere}, whose bastions accept only that checkout's keys: copy ${join(elsewhere, "keys")} to ${dockerKeys}`
+      : "run bash testing/docker/gen-keys.sh, then docker compose -f testing/docker/compose.yaml up -d --wait (testing/docker/README.md)";
+    const missing = ["id_ed25519", "id_ed25519_pass", "ca.crt"].filter((file) => !existsSync(join(dockerKeys, file)));
+    if (missing.length) {
+      problems.push(`the test keys ${missing.map((file) => join(dockerKeys, file)).join(", ")} are missing (they are generated, not in git): ${getKeys}`);
+    } else if (elsewhere) {
+      const ours = readFileSync(join(dockerKeys, "id_ed25519.pub"), "utf8").trim().split(/\s+/)[1];
+      let accepted = null;
+      try {
+        accepted = readFileSync(join(elsewhere, "keys", "authorized_keys"), "utf8");
+      } catch {
+        // Not readable from here: the run finds out at its first tunnel.
+      }
+      if (ours && accepted !== null && !accepted.includes(ours)) {
+        problems.push(`${join(dockerKeys, "id_ed25519")} is not a key the running bastions accept: ${getKeys}`);
+      }
+    }
+  }
+  if (problems.length) {
+    for (const problem of problems) console.error(problem);
+    process.exit(2);
+  }
+}
+
+/** Whether this run reaches a step that needs testing/docker: one at or after "direct
+ *  PostgreSQL" (the first, as for CI's cut and full-smoke.ps1's -ManualHalf) that is still in the
+ *  file being run (a selection's copy keeps every line where it was, blanking the steps left out)
+ *  and not after SPELAION_E2E_UNTIL's step. */
+function reachesTestingDocker() {
+  const original = readFileSync(join(import.meta.dirname, "smoke.mjs"), "utf8").split("\n");
+  // A step's own line starts with its call (this function's lines never do).
+  const first = original.findIndex((line) => /^\s*(await )?step\("direct PostgreSQL/.test(line));
+  const running = readFileSync(import.meta.filename, "utf8").split("\n");
+  const until = process.env.SPELAION_E2E_UNTIL
+    ? running.findIndex((line) => line.includes(`step(${JSON.stringify(process.env.SPELAION_E2E_UNTIL).slice(0, -1)}`))
+    : -1;
+  const last = until >= 0 ? until : running.length - 1;
+  for (let at = Math.max(first, 0); at <= last; at++) if (/\bstep\(/.test(running[at])) return true;
+  return false;
+}
+
+/** The folder of the testing/docker whose containers run now (Compose's working_dir label), or
+ *  null when none runs or Docker does not answer. */
+function testingDockerFolder() {
+  const compose = readFileSync(join(root, "testing", "docker", "compose.yaml"), "utf8");
+  const project = process.env.COMPOSE_PROJECT_NAME ?? /^name:\s*(\S+)/m.exec(compose)?.[1];
+  if (!project) return null;
+  try {
+    const folders = execFileSync("docker", ["ps", "--filter", `label=com.docker.compose.project=${project}`, "--format", '{{.Label "com.docker.compose.project.working_dir"}}'], { encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "ignore"] });
+    const folder = folders.split(/\r?\n/).find((line) => line.trim());
+    return folder ? resolve(folder.trim()) : null;
+  } catch {
+    return null;
+  }
+}
 /** A 256 px map tile (PNG): a light square with a darker edge, served by the smoke's own tile
  *  server so tiles are tested without leaving this computer. */
 function tilePng() {
@@ -84,7 +159,15 @@ function tilePng() {
 
 const shots = resolve(stepArguments.screenshots ?? join(import.meta.dirname, "screenshots"));
 const userDir = mkdtempSync(join(tmpdir(), "spelaion-e2e-"));
-const port = await freePort();
+// Which checkout's run this folder is: scripts/full-smoke.ps1 removes only its own (SDB-80).
+writeFileSync(join(userDir, "e2e-checkout.txt"), root);
+// WebView2's debugging port: SPELAION_E2E_PORT, else a free one, so runs at the same time never
+// attach to each other's app (SDB-80).
+const port = process.env.SPELAION_E2E_PORT ? Number(process.env.SPELAION_E2E_PORT) : await freePort();
+if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+  console.error(`SPELAION_E2E_PORT="${process.env.SPELAION_E2E_PORT}" is not a port from 1024 to 65535`);
+  process.exit(2);
+}
 // The MCP page's AI clients: their files under this folder, and a stand-in for the CLI.
 const clientsHome = join(userDir, "ai-clients");
 // Files a real DataGrip wrote (crates/spelaion-config/tests/fixtures/datagrip/README.md).
@@ -218,7 +301,13 @@ restoreDemoConnections();
 
 // The run changes the demo's shop.db (the column editor rebuilds product, among others), so
 // every run starts from a fresh one: a later run would otherwise find nothing to change.
-execFileSync(process.platform === "win32" ? "python" : "python3", [join(demo, "make-shop-db.py")], { stdio: "inherit" });
+try {
+  execFileSync(process.platform === "win32" ? "python" : "python3", [join(demo, "make-shop-db.py")], { stdio: "inherit" });
+} catch (error) {
+  console.error(`The demo database ${join(demo, "data", "shop.db")} could not be made: every run makes it again with examples/demo/make-shop-db.py, which needs Python 3 on the PATH (${error.message})`);
+  rmSync(userDir, { recursive: true, force: true });
+  process.exit(2);
+}
 // The first start meets a local store it cannot open (SDB-283): the one 0.8.0 met, schema 10 by
 // its version with a development build's history table, without `cancelled`. The startup
 // dialog is answered "Start with a new local store" by SPELAION_E2E_STARTUP_CHOICE, so no
@@ -242,8 +331,7 @@ let app = startApp({ SPELAION_E2E_STARTUP_CHOICE: "start-over" });
  *  result (calls may wait at once: a write waiting for the person's approval); `end` closes it.
  *  Needs the CLI, built with the app (see the top). */
 async function startAgent(workspace = demo) {
-  const cli = process.env.SPELAION_E2E_CLI ?? join(root, "target/release/spelaiondb" + (process.platform === "win32" ? ".exe" : ""));
-  if (!existsSync(cli)) throw new Error(`${cli} is missing: in apps/desktop, run npx tauri build --no-bundle -- -p spelaion-desktop -p spelaion-cli`);
+  if (!existsSync(cli)) throw new Error(`${cli} is missing: in apps/desktop, run npx tauri build --no-bundle -- -p spelaion-desktop -p spelaion-cli, or point SPELAION_E2E_CLI at it`);
   const agent = spawn(cli, ["mcp", "--workspace", workspace], {
     env: { ...process.env, SPELAION_USER_DIR: userDir },
     stdio: ["pipe", "pipe", "inherit"],
@@ -503,6 +591,12 @@ try {
     await page.keyboard.insertText(sql);
     return panel;
   }
+  // The active tab when it is a query tab, else a new one on Shop: in a full run the steps before
+  // leave a query tab active, a step run alone may not (SDB-656).
+  async function shopQueryTab() {
+    const panel = page.locator(".tab-panel:not([hidden])");
+    if (!(await panel.locator(".cm-content").count())) await newQuery("Shop (SQLite)", "");
+  }
   async function run(panel) {
     // The tab ignores the shortcut while it cannot start a run: while it connects, and while a
     // server whose tabs choose a database (SQL Server, MySQL, MariaDB) lists its databases just
@@ -538,6 +632,18 @@ try {
       previous = box;
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     }
+  }
+  // Two frames drawn: what a key, a click or an answer already in the page changes is on screen
+  // by then (its handler ran when the event was dispatched, and React drew the state it set).
+  // A check that something did not happen waits for this instead of a fixed sleep (SDB-654).
+  const twoFrames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  // Scrolls a grid sideways and returns where it is once the browser has delivered the scroll
+  // and drawn two frames, not after a fixed sleep (SDB-624).
+  async function scrollGridTo(grid, left) {
+    return grid.evaluate((el, target) => new Promise((done) => {
+      el.scrollLeft = target;
+      requestAnimationFrame(() => requestAnimationFrame(() => done(el.scrollLeft)));
+    }), left);
   }
   /** Opens the result's side panel with the strip's one button (it opens on Cell) unless it is
    *  open, then shows `view` with the panel's tab of that name ("References", "Numbers"…). */
@@ -942,6 +1048,14 @@ try {
   step("trust the repository", { setup: true });
   await page.getByRole("button", { name: "Review and trust" }).click();
   await page.getByRole("dialog").getByText("Trust this repository?").waitFor();
+  {
+    // The dialog lists what the repository's files can start before Trust (ADR-076, point 7):
+    // the demo's start nothing, and it says so once the core has read them.
+    const trustDialog = page.getByRole("dialog", { name: "Trust this repository?" });
+    await trustDialog.getByText("Its connection and tunnel files start no program.").waitFor();
+    assert.equal(await trustDialog.getByRole("table").count(), 0, "no list when nothing starts");
+    assert.equal(await trustDialog.getByRole("alert").count(), 0, "every file of the demo was read");
+  }
   await shot("02-trust");
   await page.getByRole("button", { name: "Trust", exact: true }).click();
   // Trusted, the banner goes a moment later and the explorer moves up under it: what a person
@@ -965,13 +1079,24 @@ try {
   // The field stays in the header (ADR-099): Escape on an empty filter closes it.
   await page.locator(".explorer-filter.open").waitFor({ state: "detached" });
 
-  step("several folders open: a group per folder with its own trust, the same id in both, closing one (SDB-502)");
+  step("several folders open: a group per folder with its own trust, the same id in both, the add form reading the folder it saves into, another folder's profile edited from it, closing one (SDB-502, SDB-529, SDB-659)");
   {
     // A second repository with a connection of the same id and name as the demo's Shop
     // (SQLite), never trusted: its group says so, the demo's does not (ADR-075).
     const second = join(userDir, "second-repo");
     mkdirSync(join(second, ".spelaion", "connections"), { recursive: true });
     writeFileSync(join(second, ".spelaion", "connections", "shop.toml"), readFileSync(shopFile, "utf8"));
+    // A network profile and a connection type only this folder has (SDB-529).
+    mkdirSync(join(second, ".spelaion", "tunnels"), { recursive: true });
+    // Its first hop goes through a command, which the trust dialog lists before Trust
+    // (ADR-076, point 7). The profile is only chosen in a form here, never connected.
+    writeFileSync(join(second, ".spelaion", "tunnels", "second-only.toml"), 'schema_version = 1\n\n[[hops]]\nhost = "127.0.0.1"\nport = 2221\nuser = "spelaion"\nauth = ["agent"]\ncommand = "ssh -W %h:%p sdb-507.example"\n');
+    writeFileSync(join(second, ".spelaion", "connection-types.toml"), 'schema_version = 1\n\n[types.second_only]\nname = "Second only"\nconfirm_execution = true\n');
+    // A broken personal file: every folder loads the personal layer, but its problem is listed
+    // once, above the groups, never in a folder's group (SDB-530).
+    const brokenPersonal = join(userDir, "connections", "sdb-530-broken.toml");
+    mkdirSync(join(userDir, "connections"), { recursive: true });
+    writeFileSync(brokenPersonal, 'schema_version = 1\nengine = "sqlite"\n');
     const tabsBefore = await page.locator(".tabbar .tab").count();
     await addFolderFromMenu(second);
     const demoGroup = page.getByRole("group", { name: "Connections of demo" });
@@ -984,6 +1109,10 @@ try {
     await secondGroup.locator(".connection-row", { hasText: "Shop (SQLite)" }).waitFor();
     await secondGroup.getByText("This repository is not trusted", { exact: false }).waitFor();
     assert.equal(await demoGroup.getByText("This repository is not trusted", { exact: false }).count(), 0);
+    await page.locator(".personal-problems", { hasText: "Personal configuration: 1 file with errors" }).waitFor();
+    for (const group of [demoGroup, secondGroup]) {
+      assert.equal(await group.getByText("with errors", { exact: false }).count(), 0, "no folder lists the personal problem");
+    }
     await shot("sdb-502-two-folders");
     // The folder menu lists both open folders, each with its Close.
     await page.getByTitle("Add or close folders").click();
@@ -999,7 +1128,81 @@ try {
     assert.ok(options.some((text) => text.startsWith("Shop (SQLite) · second-repo")), options.join(" | "));
     await page.keyboard.press("Control+w");
     await page.waitForFunction((count) => document.querySelectorAll(".tabbar .tab").length === count, tabsBefore);
+    // The add form reads the folder chosen in "Save in", not the shown one (SDB-529): its
+    // network profiles and its types; what the newly chosen folder lacks is taken off and said.
+    await secondGroup.getByRole("button", { name: "Review and trust" }).click();
+    await page.getByRole("dialog").getByText("Trust this repository?").waitFor();
+    {
+      // The hop's command is listed with its file, its key and its text as written, before Trust.
+      const trustDialog = page.getByRole("dialog", { name: "Trust this repository?" });
+      await trustDialog.getByText("Its files can start this program", { exact: false }).waitFor();
+      const commandRow = trustDialog.getByRole("row").filter({ hasText: "hops.0.command" });
+      await commandRow.waitFor();
+      const cells = await commandRow.getByRole("cell").allInnerTexts();
+      assert.deepEqual(cells, [
+        ".spelaion/tunnels/second-only.toml",
+        "hops.0.command",
+        "A shell command, as the way to the SSH server",
+        "ssh -W %h:%p sdb-507.example",
+      ]);
+      assert.equal(await trustDialog.getByRole("row").count(), 2, "a header and the one program");
+      assert.equal(await trustDialog.getByText("start no program", { exact: false }).count(), 0);
+      await shot("sdb-507-trust-programs");
+    }
+    await page.getByRole("button", { name: "Trust", exact: true }).click();
+    await secondGroup.getByText("This repository is not trusted", { exact: false }).waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+    const form = page.getByRole("dialog", { name: "Add connection" });
+    await form.locator(".engine-card", { hasText: "PostgreSQL" }).first().click();
+    const profiles = form.getByRole("combobox", { name: "Network profile", exact: true }).locator("option");
+    const typeOptions = form.getByRole("combobox", { name: "Connection type", exact: true }).locator("option");
+    await form.getByRole("tab", { name: "Options" }).click();
+    // second-repo, opened last, is offered first.
+    assert.equal(await form.getByRole("radio", { name: "second-repo", exact: true }).isChecked(), true);
+    await typeOptions.filter({ hasText: "Second only" }).waitFor({ state: "attached" });
+    await form.getByRole("combobox", { name: "Connection type", exact: true }).selectOption({ label: "Second only" });
+    await form.getByRole("tab", { name: "SSH" }).click();
+    await profiles.filter({ hasText: "second-only" }).waitFor({ state: "attached" });
+    assert.equal(await profiles.filter({ hasText: "docker-bastions" }).count(), 0, "not demo's profile");
+    await form.getByRole("checkbox", { name: "Connect through a network profile (SSH tunnel or proxy)" }).check();
+    await form.getByRole("combobox", { name: "Network profile", exact: true }).selectOption("second-only");
+    // Saved in demo instead: demo's profile, never second-repo's, and neither choice is kept.
+    await form.getByRole("tab", { name: "Options" }).click();
+    await form.getByRole("radio", { name: "demo", exact: true }).check();
+    const dropped = form.locator('[data-dropped~="tunnel"][data-dropped~="type"]');
+    await dropped.filter({ hasText: "There is no network profile second-only in demo" }).waitFor();
+    await dropped.filter({ hasText: "There is no connection type Second only in demo" }).waitFor();
+    assert.equal(await typeOptions.filter({ hasText: "Second only" }).count(), 0);
+    assert.equal(await form.getByRole("combobox", { name: "Connection type", exact: true }).inputValue(), "", "no type now, not a label");
+    await shot("sdb-529-save-in-drops");
+    await form.getByRole("tab", { name: "SSH" }).click();
+    await profiles.filter({ hasText: "docker-bastions" }).waitFor({ state: "attached" });
+    assert.equal(await profiles.filter({ hasText: "second-only" }).count(), 0, "not second-repo's profile");
+    assert.equal(await form.getByRole("checkbox", { name: "Connect through a network profile (SSH tunnel or proxy)" }).isChecked(), false);
+    // A personal connection is offered every open folder's profiles, as connecting resolves
+    // them, each named with its folder; one of a folder that is not shown opens in the profile
+    // editor, read from that folder (SDB-659).
+    await form.getByRole("tab", { name: "Options" }).click();
+    await form.getByRole("radio", { name: "Personal", exact: true }).check();
+    await form.getByRole("tab", { name: "SSH" }).click();
+    await profiles.filter({ hasText: "second-only (second-repo)" }).waitFor({ state: "attached" });
+    await profiles.filter({ hasText: "docker-bastions (demo)" }).waitFor({ state: "attached" });
+    await form.getByRole("checkbox", { name: "Connect through a network profile (SSH tunnel or proxy)" }).check();
+    await form.getByRole("combobox", { name: "Network profile", exact: true }).selectOption("docker-bastions");
+    await form.getByRole("button", { name: "Edit profile…" }).click();
+    const otherFolderProfile = page.getByRole("dialog", { name: "Edit network profile docker-bastions" });
+    assert.equal(await otherFolderProfile.getByLabel("Hop 2 Host").inputValue(), "bastion2");
+    await otherFolderProfile.getByRole("radio", { name: "Project: demo", exact: true }).waitFor();
+    await shot("sdb-659-other-folder-profile");
+    await otherFolderProfile.getByRole("button", { name: "Cancel" }).click();
+    await otherFolderProfile.waitFor({ state: "detached" });
+    await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    await form.waitFor({ state: "detached" });
     // Closing the second folder from its group: only its connections go.
+    // The broken file goes, and both folders load again without it before one closes, so the
+    // folder left never shows it.
+    rmSync(brokenPersonal);
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("list_connections"));
     await secondGroup.getByRole("button", { name: "Close second-repo" }).click();
     await page.waitForFunction(() => document.querySelectorAll(".folder-group").length === 0);
     assert.equal(await page.locator(".connection-row", { hasText: "Shop (SQLite)" }).count(), 1);
@@ -1217,6 +1420,108 @@ try {
       return active !== null && active.getAttribute("data-result") !== old;
     }, before);
     await busy.locator(ROWS, { hasText: /^1 row$/ }).waitFor();
+    await page.keyboard.press("Control+w");
+  }
+  await setHistorySaving("Shop (SQLite)", true);
+  step("columns: a width set by hand stays when the same columns come back, and other columns start at their own (SDB-649)");
+  // Its runs stay out of the history, which the history step counts.
+  await setHistorySaving("Shop (SQLite)", false);
+  {
+    const kept = await newQuery("Shop (SQLite)", "select id, name from customer order by id limit 1;");
+    await run(kept);
+    await kept.locator(ROWS, { hasText: /^1 row$/ }).waitFor();
+    const keptGrid = kept.locator(".grid-scroller");
+    const widthsOf = async () => (await keptGrid.getAttribute("data-column-widths")).split(",").map(Number);
+    // The next result of the tab, shown: the row count alone is the same before and after.
+    const nextResult = async (action) => {
+      const before = await kept.locator(".result-tab-item.active").getAttribute("data-result");
+      await action();
+      await page.waitForFunction((old) => {
+        const active = document.querySelector(".tab-panel:not([hidden]) .result-tab-item.active");
+        return active !== null && active.getAttribute("data-result") !== old;
+      }, before);
+      await kept.locator(ROWS, { hasText: /^1 row$/ }).waitFor();
+    };
+    const [idWidth, nameWidth] = await widthsOf();
+    const keptBox = await keptGrid.boundingBox();
+    // Row numbers take 52 px while the result has under 10,000 rows.
+    const idEdge = keptBox.x + 52 + idWidth;
+    await page.mouse.move(idEdge - 1, keptBox.y + 18);
+    await page.mouse.down();
+    await page.mouse.move(idEdge + 60, keptBox.y + 18, { steps: 5 });
+    await page.mouse.up();
+    assert.deepEqual(await widthsOf(), [idWidth + 61, nameWidth]);
+    await nextResult(() => kept.locator(".result-tools").getByRole("button", { name: "Refresh", exact: true }).click());
+    assert.deepEqual(await widthsOf(), [idWidth + 61, nameWidth], "Refresh keeps the width set by hand");
+    await nextResult(() => run(kept));
+    assert.deepEqual(await widthsOf(), [idWidth + 61, nameWidth], "running the query again keeps the width set by hand");
+    // Other columns: each one at its automatic width, as in the first result.
+    await replaceQuery(kept, "select name, id from customer order by id limit 1;");
+    await nextResult(() => run(kept));
+    assert.deepEqual(await widthsOf(), [nameWidth, idWidth], "another set of columns starts at the automatic widths");
+    // And the first columns, back in the tab, take the width set on them.
+    await replaceQuery(kept, "select id, name from customer order by id limit 1;");
+    await nextResult(() => run(kept));
+    assert.deepEqual(await widthsOf(), [idWidth + 61, nameWidth], "the same columns again take the width set by hand");
+    await page.keyboard.press("Control+w");
+  }
+  await setHistorySaving("Shop (SQLite)", true);
+  step("columns: a hidden column and the frozen first column stay when the same columns come back, also after a failed run (SDB-650)");
+  // Its runs stay out of the history, which the history step counts.
+  await setHistorySaving("Shop (SQLite)", false);
+  {
+    const kept = await newQuery("Shop (SQLite)", "select id, name from customer order by id limit 1;");
+    await run(kept);
+    await kept.locator(ROWS, { hasText: /^1 row$/ }).waitFor();
+    const keptGrid = kept.locator(".grid-scroller");
+    const widthsOf = async () => (await keptGrid.getAttribute("data-column-widths")).split(",").map(Number);
+    const keptMenu = kept.locator(".result-grid-menu");
+    const nextResult = async (action) => {
+      // After a failed run no result is active: no id to compare with.
+      const before = await kept.locator(".result-tab-item.active").first().getAttribute("data-result", { timeout: 1000 }).catch(() => null);
+      await action();
+      await page.waitForFunction((old) => {
+        const active = document.querySelector(".tab-panel:not([hidden]) .result-tab-item.active");
+        return active !== null && active.getAttribute("data-result") !== old;
+      }, before);
+      await kept.locator(ROWS, { hasText: /^1 row$/ }).waitFor();
+    };
+    const [idWidth] = await widthsOf();
+    const box = await keptGrid.boundingBox();
+    // Row numbers take 52 px while the result has under 10,000 rows.
+    const idHeader = { x: box.x + 52 + 10, y: box.y + 18 };
+    const nameHeader = { x: box.x + 52 + idWidth + 10, y: box.y + 18 };
+    const frozenNow = async () => {
+      await page.mouse.click(idHeader.x, idHeader.y, { button: "right" });
+      const frozen = await keptMenu.getByRole("menuitemcheckbox", { name: "Freeze first column" }).getAttribute("aria-checked");
+      await page.keyboard.press("Escape");
+      await keptMenu.waitFor({ state: "detached" });
+      return frozen === "true";
+    };
+    await page.mouse.click(idHeader.x, idHeader.y, { button: "right" });
+    await keptMenu.getByRole("menuitemcheckbox", { name: "Freeze first column" }).click();
+    await page.mouse.click(nameHeader.x, nameHeader.y, { button: "right" });
+    await keptMenu.getByRole("menuitem", { name: "Hide name" }).click();
+    assert.equal((await widthsOf())[1], 0, "name is hidden");
+    assert.equal(await frozenNow(), true, "the first column is frozen");
+    await nextResult(() => kept.locator(".result-tools").getByRole("button", { name: "Refresh", exact: true }).click());
+    assert.equal((await widthsOf())[1], 0, "Refresh keeps the hidden column");
+    await nextResult(() => run(kept));
+    assert.equal((await widthsOf())[1], 0, "running the query again keeps the hidden column");
+    assert.equal(await frozenNow(), true, "running the query again keeps the frozen column");
+    // A run that fails leaves the tab with no result, so the grid unmounts.
+    await replaceQuery(kept, "select id, name from no_such_table_650;");
+    await run(kept);
+    await kept.locator(".grid-scroller").waitFor({ state: "detached" });
+    await replaceQuery(kept, "select id, name from customer order by id limit 1;");
+    await nextResult(() => run(kept));
+    assert.equal((await widthsOf())[1], 0, "the hidden column survives a failed run");
+    assert.equal(await frozenNow(), true, "the frozen column survives a failed run");
+    // Other columns start with everything shown.
+    await replaceQuery(kept, "select name, id from customer order by id limit 1;");
+    await nextResult(() => run(kept));
+    assert.ok((await widthsOf()).every((w) => w > 0), "another set of columns shows every column");
+    assert.equal(await frozenNow(), false, "another set of columns starts unfrozen");
     await page.keyboard.press("Control+w");
   }
   await setHistorySaving("Shop (SQLite)", true);
@@ -1636,7 +1941,6 @@ try {
 
     // The same task from the command line, as a scheduler would run it: a second file, never
     // over the first, with the same rows.
-    const cli = process.env.SPELAION_E2E_CLI ?? join(root, "target/release/spelaiondb" + (process.platform === "win32" ? ".exe" : ""));
     const printed = execFileSync(cli, ["task", "run", "smoke ORDERS"], { env: { ...process.env, SPELAION_USER_DIR: userDir }, encoding: "utf8" });
     assert.match(printed, /^6 rows/);
     const files = readdirSync(taskOut).filter((f) => f.endsWith(".csv"));
@@ -1806,8 +2110,8 @@ try {
   await run(panel);
   await panel.locator(ROWS, { hasText: "100 rows" }).waitFor();
   const edgeGrid = panel.locator(".grid-scroller");
-  const edgeBox = await edgeGrid.boundingBox();
-  await page.waitForTimeout(300);
+  // The grid's box once rows stop arriving and the layout has stopped moving (SDB-624).
+  const edgeBox = await settledBox(edgeGrid);
   await page.mouse.click(edgeBox.x + edgeBox.width - 30, edgeBox.y + edgeBox.height - 30, { button: "right" });
   const edgeMenu = panel.locator(".result-grid-menu");
   await edgeMenu.waitFor();
@@ -1931,15 +2235,8 @@ try {
   step("query pages: a header sort reads the query again in that order, by two columns", { needs: ["query pages: a page and a row past the ones loaded are read by keyset pages (SDB-386)"] });
   {
     const pagedGrid = () => panel.locator(".grid-scroller");
-    const pagedBox = async () => {
-      // A sort read from the server mounts a new grid: wait until it is laid out.
-      for (let i = 0; i < 60; i++) {
-        const box = await pagedGrid().boundingBox().catch(() => null);
-        if (box) return box;
-        await page.waitForTimeout(100);
-      }
-      throw new Error("the sorted result's grid never appeared");
-    };
+    // A sort read from the server mounts a new grid: wait until it is laid out.
+    const pagedBox = () => settledBox(pagedGrid());
     const pagedWidths = async () => (await pagedGrid().getAttribute("data-column-widths")).split(",").map(Number);
     // Row numbers take 52 px while the result has under 10,000 rows.
     const headerX = async (column) => 52 + (await pagedWidths()).slice(0, column).reduce((sum, width) => sum + width, 0) + 20;
@@ -2027,21 +2324,26 @@ try {
     el.scrollTop = 0;
     el.scrollLeft = 0;
   });
-  const sortBox = await sortGrid.boundingBox();
+  // A point of the grid, measured where the grid is when it is used: a step in between (the
+  // interface size, a panel opened over the results) can move it.
+  const sortAt = async (x, y) => {
+    const box = await settledBox(sortGrid);
+    return [box.x + x, box.y + y];
+  };
   // Row numbers take 60 px with 50,000 rows; read automatic widths from the real grid.
   const ROW_GUTTER_50K = 60;
   const ID_X = ROW_GUTTER_50K + 20;
   const initialWidths = (await sortGrid.getAttribute("data-column-widths")).split(",").map(Number);
   const TOTAL_X = ROW_GUTTER_50K + initialWidths.slice(0, 3).reduce((sum, width) => sum + width, 0) + 20;
   const sortedAs = (label) => panel.locator(`.grid-scroller[aria-label="Result with 50,000 rows${label}"]`).waitFor();
-  const clickHeader = (x) => page.mouse.click(sortBox.x + x, sortBox.y + 18);
+  const clickHeader = async (x) => page.mouse.click(...(await sortAt(x, 18)));
   const copyFirstRows = async (column, rows) => {
     const before = await page.evaluate(() => window.__copied.length);
     await sortGrid.evaluate((el) => {
       el.scrollTop = 0;
       el.scrollLeft = 0;
     });
-    await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12);
+    await page.mouse.click(...(await sortAt(ID_X, 34 + 12)));
     for (let i = 0; i < column; i++) await page.keyboard.press("ArrowRight");
     for (let i = 1; i < rows; i++) await page.keyboard.press("Shift+ArrowDown");
     await page.keyboard.press("Control+c");
@@ -2087,7 +2389,7 @@ try {
       el.scrollTop = 0;
       el.scrollLeft = 0;
     });
-    await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12);
+    await page.mouse.click(...(await sortAt(ID_X, 34 + 12)));
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("Shift+ArrowRight");
     await page.keyboard.press("Shift+ArrowRight");
@@ -2114,7 +2416,6 @@ try {
       const themeNow = await page.locator("html").getAttribute("data-theme");
       for (const theme of ["light", "dark"]) {
         await lookOf(theme);
-        await page.waitForTimeout(200);
         await shot(`04b1-grid-sorted-two-columns-${theme}`);
       }
       await lookOf(themeNow);
@@ -2157,7 +2458,6 @@ try {
       const themeNow = await page.locator("html").getAttribute("data-theme");
       for (const theme of ["light", "dark"]) {
         await lookOf(theme);
-        await page.waitForTimeout(200);
         await shot(`04c-grouping-panel-${theme}`);
       }
       await lookOf(themeNow);
@@ -2176,9 +2476,9 @@ try {
     // A header dragged to the panel joins the grouping; a click on a header still sorts.
     {
       const target = await groups.boundingBox();
-      await page.mouse.move(sortBox.x + TOTAL_X, sortBox.y + 18);
+      await page.mouse.move(...(await sortAt(TOTAL_X, 18)));
       await page.mouse.down();
-      await page.mouse.move(sortBox.x + TOTAL_X + 40, sortBox.y + 60, { steps: 4 });
+      await page.mouse.move(...(await sortAt(TOTAL_X + 40, 60)), { steps: 4 });
       await page.locator(".group-ghost", { hasText: "total" }).waitFor();
       await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 8 });
       await page.mouse.up();
@@ -2215,23 +2515,24 @@ try {
   step("columns: drag a header edge to resize, double-click it to fit the content", { needs: ["sort: header clicks sort the 50,000 rows"] });
   const widthsNow = async () => (await sortGrid.getAttribute("data-column-widths")).split(",").map(Number);
   const [idWidth, customerWidth, createdWidth] = await widthsNow();
-  const createdEdge = sortBox.x + ROW_GUTTER_50K + idWidth + customerWidth + createdWidth;
-  await page.mouse.move(createdEdge - 1, sortBox.y + 18);
+  const createdBox = await settledBox(sortGrid);
+  const createdEdge = createdBox.x + ROW_GUTTER_50K + idWidth + customerWidth + createdWidth;
+  await page.mouse.move(createdEdge - 1, createdBox.y + 18);
   await page.mouse.down();
-  await page.mouse.move(createdEdge + 60, sortBox.y + 18, { steps: 5 });
+  await page.mouse.move(createdEdge + 60, createdBox.y + 18, { steps: 5 });
   await page.mouse.up();
   assert.equal((await widthsNow())[2], createdWidth + 61);
   await sortedAs("");
   // "created" holds 10-character dates: fitting makes it narrower than its initial width.
-  await page.mouse.dblclick(sortBox.x + ROW_GUTTER_50K + idWidth + customerWidth + createdWidth + 61, sortBox.y + 18);
-  for (let i = 0; i < 20 && (await widthsNow())[2] >= createdWidth; i++) await page.waitForTimeout(100);
+  await page.mouse.dblclick(...(await sortAt(ROW_GUTTER_50K + idWidth + customerWidth + createdWidth + 61, 18)));
+  await page.waitForFunction(([el, width]) => Number(el.getAttribute("data-column-widths").split(",")[2]) < width, [await sortGrid.elementHandle(), createdWidth]);
   const fitted = (await widthsNow())[2];
   assert.ok(fitted < createdWidth && fitted > 60, `fitted width ${fitted}`);
   await sortedAs("");
 
   // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
   step("jump to column: Ctrl+Shift+J, type, Enter", { needs: ["sort: header clicks sort the 50,000 rows"] });
-  await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12);
+  await page.mouse.click(...(await sortAt(ID_X, 34 + 12)));
   await page.keyboard.press("Control+Shift+J");
   const jump = panel.getByRole("dialog", { name: "Jump to column" });
   await jump.getByRole("textbox").fill("tot");
@@ -2247,7 +2548,7 @@ try {
   // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
   step("grid: spreadsheet keys select cells, rows and columns, and the footer counts them", { needs: ["sort: header clicks sort the 50,000 rows"] });
   const selectionText = panel.locator(".grid-selection");
-  const topLeftCell = () => page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12);
+  const topLeftCell = async () => page.mouse.click(...(await sortAt(ID_X, 34 + 12)));
   await sortGrid.evaluate((el) => {
     el.scrollTop = 0;
     el.scrollLeft = 0;
@@ -2301,7 +2602,7 @@ try {
   // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
   step("grid: hide a column from its header, the footer shows it, the chooser brings it back", { needs: ["sort: header clicks sort the 50,000 rows"] });
   const CUSTOMER_X = ROW_GUTTER_50K + (await widthsNow())[0] + 20;
-  await page.mouse.click(sortBox.x + CUSTOMER_X, sortBox.y + 18, { button: "right" });
+  await page.mouse.click(...(await sortAt(CUSTOMER_X, 18)), { button: "right" });
   const headerMenu = panel.locator(".result-grid-menu");
   await headerMenu.getByRole("menuitem", { name: "Hide customer_id" }).click();
   await headerMenu.waitFor({ state: "detached" });
@@ -2339,41 +2640,39 @@ try {
   // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
   step("grid: freeze the first column, it stays while the others scroll", { needs: ["sort: header clicks sort the 50,000 rows"] });
   // "total" made wide enough for the grid to scroll sideways.
-  const totalEdge = sortBox.x + ROW_GUTTER_50K + (await widthsNow()).reduce((a, b) => a + b, 0);
-  await page.mouse.move(totalEdge - 1, sortBox.y + 18);
+  const totalBox = await settledBox(sortGrid);
+  const totalEdge = totalBox.x + ROW_GUTTER_50K + (await widthsNow()).reduce((a, b) => a + b, 0);
+  await page.mouse.move(totalEdge - 1, totalBox.y + 18);
   await page.mouse.down();
-  await page.mouse.move(totalEdge + 1200, sortBox.y + 18, { steps: 5 });
+  await page.mouse.move(totalEdge + 1200, totalBox.y + 18, { steps: 5 });
   await page.mouse.up();
   await sortedAs("");
   assert.ok((await sortGrid.evaluate((el) => el.scrollWidth - el.clientWidth)) > 400, "the grid scrolls sideways");
-  await page.mouse.click(sortBox.x + ID_X, sortBox.y + 18, { button: "right" });
+  await page.mouse.click(...(await sortAt(ID_X, 18)), { button: "right" });
   await headerMenu.getByRole("menuitemcheckbox", { name: "Freeze first column" }).click();
-  await sortGrid.evaluate((el) => (el.scrollLeft = 400));
-  await page.waitForTimeout(100);
-  assert.equal(await sortGrid.evaluate((el) => el.scrollLeft), 400);
-  await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12);
+  assert.equal(await scrollGridTo(sortGrid, 400), 400);
+  await page.mouse.click(...(await sortAt(ID_X, 34 + 12)));
   {
     const before = await page.evaluate(() => window.__copied.length);
     await page.keyboard.press("Control+c");
     assert.equal(await copied(before + 1), "1", "the frozen id column is still under the pointer");
   }
   await shot("04b4-grid-frozen");
-  await page.mouse.click(sortBox.x + ID_X, sortBox.y + 18, { button: "right" });
+  await page.mouse.click(...(await sortAt(ID_X, 18)), { button: "right" });
   const unfreeze = headerMenu.getByRole("menuitemcheckbox", { name: "Freeze first column" });
   assert.equal(await unfreeze.getAttribute("aria-checked"), "true");
   await unfreeze.click();
   // Unfrozen, the same place shows a column that scrolled in.
-  await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12);
+  await page.mouse.click(...(await sortAt(ID_X, 34 + 12)));
   {
     const before = await page.evaluate(() => window.__copied.length);
     await page.keyboard.press("Control+c");
     assert.notEqual((await copied(before + 1)).trimEnd(), "1", "id scrolled away");
   }
   // Fit "total" back to its content, from its edge at the far right.
-  const farLeft = await sortGrid.evaluate((el) => (el.scrollLeft = el.scrollWidth - el.clientWidth));
-  await page.waitForTimeout(100);
-  await page.mouse.dblclick(sortBox.x + ROW_GUTTER_50K + (await widthsNow()).reduce((a, b) => a + b, 0) - farLeft - 1, sortBox.y + 18);
-  for (let i = 0; i < 20 && (await widthsNow())[3] > 400; i++) await page.waitForTimeout(100);
+  const farLeft = await scrollGridTo(sortGrid, await sortGrid.evaluate((el) => el.scrollWidth - el.clientWidth));
+  await page.mouse.dblclick(...(await sortAt(ROW_GUTTER_50K + (await widthsNow()).reduce((a, b) => a + b, 0) - farLeft - 1, 18)));
+  await page.waitForFunction((el) => Number(el.getAttribute("data-column-widths").split(",")[3]) <= 400, await sortGrid.elementHandle());
   assert.ok((await widthsNow())[3] < 400, "total fitted back");
   await sortGrid.evaluate((el) => (el.scrollLeft = 0));
   await sortedAs("");
@@ -2530,7 +2829,7 @@ try {
     const zoomedTo = async (zoom) => {
       const size = Math.round((base.fontSize * zoom) / 100);
       await page.waitForFunction(([size]) => parseFloat(getComputedStyle(document.querySelector(".tab-panel:not([hidden]) .cm-editor")).fontSize) === size, [size]);
-      for (let i = 0; i < 50 && (await editorPreferences()).zoom !== zoom; i++) await page.waitForTimeout(100);
+      await page.waitForFunction(async (zoom) => (await window.__TAURI_INTERNALS__.invoke("get_editor_preferences")).zoom === zoom, zoom, { polling: 100 });
       assert.equal((await editorPreferences()).zoom, zoom, `zoom ${zoom} saved`);
     };
     assert.equal(await editorFont(), base.fontSize);
@@ -2549,8 +2848,9 @@ try {
     // Outside the editor the keys do nothing.
     await sortGrid.focus();
     await page.keyboard.press("Control+Equal");
-    await page.waitForTimeout(300);
-    assert.equal((await editorPreferences()).zoom, 125, "the grid does not zoom the editor");
+    await twoFrames();
+    assert.equal(await editorFont(), Math.round((base.fontSize * 125) / 100), "the grid does not zoom the editor");
+    assert.equal((await editorPreferences()).zoom, 125, "nor saves a zoom");
     assert.equal(await ratio(), normalRatio, "nor the webview");
     await panel.locator(".cm-content").click();
     await page.keyboard.press("Control+0");
@@ -2589,7 +2889,7 @@ try {
   await findStatus.getByText("15 of 15", { exact: true }).waitFor();
   await shot("04b5-grid-find");
   // Hidden columns are not searched.
-  await page.mouse.click(sortBox.x + ID_X, sortBox.y + 18, { button: "right" });
+  await page.mouse.click(...(await sortAt(ID_X, 18)), { button: "right" });
   await headerMenu.getByRole("menuitem", { name: "Hide id" }).click();
   await findStatus.getByText("No results", { exact: true }).waitFor();
   await hiddenButton.click();
@@ -2602,16 +2902,17 @@ try {
 
   // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
   step("copy: an HTML table, column names quoted, and every value of a column as an IN list", { needs: ["sort: header clicks sort the 50,000 rows", "grid: hide a column from its header"] });
-  // The search scrolled to its last match: back to the first rows.
-  await sortGrid.evaluate((el) => {
+  // The search scrolled to its last match: back to the first rows, once the browser has
+  // delivered the scroll and drawn two frames.
+  await sortGrid.evaluate((el) => new Promise((done) => {
     el.scrollTop = 0;
     el.scrollLeft = 0;
-  });
-  await page.waitForTimeout(100);
+    requestAnimationFrame(() => requestAnimationFrame(done));
+  }));
   await topLeftCell();
   await page.keyboard.press("Shift+ArrowRight");
   await page.keyboard.press("Shift+ArrowDown");
-  await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12, { button: "right" });
+  await page.mouse.click(...(await sortAt(ID_X, 34 + 12)), { button: "right" });
   const cellMenu = panel.locator(".result-grid-menu");
   {
     const before = await page.evaluate(() => window.__copied.length);
@@ -2621,14 +2922,14 @@ try {
     assert.ok(html.startsWith("<table>\n  <thead>\n    <tr><th>id</th><th>customer_id</th></tr>"), html);
     assert.match(html, /<tr><td>1<\/td><td>\d+<\/td><\/tr>\n    <tr><td>2<\/td>/);
   }
-  await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12, { button: "right" });
+  await page.mouse.click(...(await sortAt(ID_X, 34 + 12)), { button: "right" });
   {
     const before = await page.evaluate(() => window.__copied.length);
     await cellMenu.getByRole("menuitem", { name: "Copy column names ▸" }).hover();
     await panel.getByRole("menuitem", { name: "Quoted for this database" }).click();
     assert.equal(await copied(before + 1), '"id", "customer_id"');
   }
-  await page.mouse.click(sortBox.x + CUSTOMER_X, sortBox.y + 18, { button: "right" });
+  await page.mouse.click(...(await sortAt(CUSTOMER_X, 18)), { button: "right" });
   {
     const before = await page.evaluate(() => window.__copied.length);
     await headerMenu.getByRole("menuitem", { name: "Copy all values as SQL IN list" }).click();
@@ -2641,7 +2942,7 @@ try {
 
   // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
   step("filter by this value: contains, from the cell menu, on the loaded rows", { needs: ["sort: header clicks sort the 50,000 rows"] });
-  await page.mouse.click(sortBox.x + ID_X, sortBox.y + 34 + 12, { button: "right" });
+  await page.mouse.click(...(await sortAt(ID_X, 34 + 12)), { button: "right" });
   await openSubmenu(cellMenu.getByRole("menuitem", { name: "Filter ▸" }));
   await panel.getByRole("menuitem", { name: "id contains '1'" }).click();
   await panel.locator(".filter-chip", { hasText: "id contains '1'" }).waitFor();
@@ -2740,7 +3041,7 @@ try {
   await page.getByRole("button", { name: "Close query history" }).click();
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
-  step("Ctrl+Enter runs the statement under the cursor, Ctrl+Shift+Enter all of them", { needs: ["error with its position underlined"] });
+  step("Ctrl+Enter runs the statement under the cursor, Ctrl+Shift+Enter all of them", { needs: ["history: successes, error", "error with its position underlined"] });
   await replaceQuery(panel, "select 'first' as which;\nselect 'second;' as which;\n\n-- the third\nselect 'third' as which");
   // The active result's id, as its result tab carries it (`null` with none).
   const activeResult = () =>
@@ -2756,24 +3057,37 @@ try {
       return active !== null && active !== old && /^1 row(?! \(loading\))/.test(count) && tab?.querySelector(".editor-action-cancel") === null;
     }, [before, ROWS]);
   };
-  // The first cell of the grid shown, copied with Ctrl+C. A grid replaced by a new result
-  // between the click and the key copies nothing: the loops that wait for a value pass a short
-  // `timeout`, get "" and try again, instead of failing on the first copy that never came.
-  const firstCell = async (timeout = 30_000) => {
+  // The first cell of the grid shown, copied with Ctrl+C.
+  const firstCell = async () => {
     const grid = panel.locator(".grid-scroller");
-    await grid.waitFor();
-    let box = await grid.boundingBox();
-    for (let i = 0; i < 40 && !box; i++) {
-      await page.waitForTimeout(100);
-      box = await grid.boundingBox();
-    }
+    // The run has ended (its cancel button is gone) and the grid is on screen: a grid that
+    // a running statement is about to replace is not clicked (SDB-624).
+    await panel.locator(".editor-action-cancel").waitFor({ state: "detached" });
+    await grid.waitFor({ state: "visible" });
+    const box = await settledBox(grid);
     const before = await page.evaluate(() => window.__copied.length);
     await page.mouse.click(box.x + 80, box.y + 34 + 12);
     await page.keyboard.press("Control+c");
-    const arrived = await page
-      .waitForFunction((n) => window.__copied.length > n, before, { timeout })
-      .then(() => true, () => false);
-    return arrived ? (await page.evaluate(() => window.__copied[window.__copied.length - 1])).trimEnd() : "";
+    await page.waitForFunction((n) => window.__copied.length > n, before, { timeout: 30_000 });
+    return (await page.evaluate(() => window.__copied[window.__copied.length - 1])).trimEnd();
+  };
+  // The first cell of the grid shown, clicked, once the grid announces it with `expected` as its
+  // value (as SDB-619 waits): the grid writes the announcement only when the core has answered
+  // the cell's value, and points at it then. The run has ended and its grid is the one on
+  // screen before the click (SDB-624), so no new result replaces it after; a grid that went away
+  // all the same fails here, with the timeout, instead of being clicked again.
+  const firstCellShows = async (expected) => {
+    const grid = panel.locator(".grid-scroller");
+    await panel.locator(".editor-action-cancel").waitFor({ state: "detached" });
+    await grid.waitFor({ state: "visible" });
+    const box = await settledBox(grid);
+    const handle = await grid.elementHandle();
+    await page.mouse.click(box.x + 80, box.y + 34 + 12);
+    await page.waitForFunction(([el, value]) => {
+      const id = el.isConnected ? el.getAttribute("aria-activedescendant") : null;
+      const said = id === null ? "" : (document.getElementById(id)?.textContent ?? "");
+      return said.startsWith("Row 1, ") && said.endsWith(`): ${value}`);
+    }, [handle, expected]);
   };
   const sqlEditor = panel.locator(".cm-content");
   await sqlEditor.click();
@@ -2814,12 +3128,7 @@ try {
   await actions.locator(".editor-action-run[data-run-target]").click();
   await page.waitForFunction((button) => !button.isConnected, previousResult);
   await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
-  let selected = "";
-  for (let i = 0; i < 20 && selected !== "second;"; i++) {
-    selected = await firstCell(3_000);
-    if (selected !== "second;") await page.waitForTimeout(250);
-  }
-  assert.equal(selected, "second;");
+  await firstCellShows("second;");
   assert.equal(await panel.locator(".result-tabs button", { hasText: /^Result/ }).count(), 1);
   await sqlEditor.click();
   await page.keyboard.press("Control+Home");
@@ -2828,12 +3137,7 @@ try {
   await actions.locator(".editor-action-run[data-run-target]").click();
   await page.waitForFunction((button) => !button.isConnected, previousResult);
   await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
-  selected = "";
-  for (let i = 0; i < 20 && selected !== "first"; i++) {
-    selected = await firstCell(3_000);
-    if (selected !== "first") await page.waitForTimeout(250);
-  }
-  assert.equal(selected, "first");
+  await firstCellShows("first");
   await sqlEditor.click();
   await page.keyboard.press("Control+Home");
   await page.keyboard.press("Shift+End");
@@ -2855,14 +3159,7 @@ try {
     const tabNames = () => panel.locator(".result-tab-name").allInnerTexts();
     const resultTab = (name) => panel.locator(".result-tab-item").filter({ has: page.locator(".result-tab-name", { hasText: new RegExp(`^${name}$`) }) });
     // The grid of the result shown, once it shows this value in its first cell.
-    const cellIs = async (expected) => {
-      let cell = "";
-      for (let i = 0; i < 20 && cell !== expected; i++) {
-        cell = await firstCell(3_000);
-        if (cell !== expected) await page.waitForTimeout(250);
-      }
-      assert.equal(cell, expected);
-    };
+    const cellIs = (expected) => firstCellShows(expected);
     const tabMenu = (name) => page.getByRole("menu", { name: `Actions of ${name}`, exact: true });
     // The run has ended (Run is back in place of Cancel). Wait for the run's result tab first:
     // the button is also there before the run starts.
@@ -2994,14 +3291,7 @@ try {
   {
     const scriptBefore = await sqlEditor.innerText();
     const ended = () => panel.locator(".editor-action-run[data-run-target]").waitFor();
-    const cellIs = async (expected) => {
-      let cell = "";
-      for (let i = 0; i < 20 && cell !== expected; i++) {
-        cell = await firstCell(3_000);
-        if (cell !== expected) await page.waitForTimeout(250);
-      }
-      assert.equal(cell, expected);
-    };
+    const cellIs = (expected) => firstCellShows(expected);
     const variables = page.getByRole("dialog", { name: "Variables", exact: true });
     const openVariables = async () => {
       // In the editor menu's Run submenu (SDB-438).
@@ -3118,14 +3408,7 @@ try {
   // Result tabs by position: the third statement starts with the comment "-- the third",
   // which names its tab (SDB-378), so a tab is not always called "Result N".
   const resultTabs = panel.locator(".result-tabs .result-tab");
-  const firstCellIs = async (value) => {
-    let cell = "";
-    for (let i = 0; i < 20 && cell !== value; i++) {
-      cell = await firstCell(3_000);
-      if (cell !== value) await page.waitForTimeout(250);
-    }
-    assert.equal(cell, value);
-  };
+  const firstCellIs = (value) => firstCellShows(value);
   const picker = page.getByRole("dialog", { name: "Run which statements?" });
   await runButton.click();
   await picker.waitFor();
@@ -3197,7 +3480,7 @@ try {
   await firstCellIs("third");
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
-  step("run with no connection: only the whole script can be sent, and the button says so", { needs: ["error with its position underlined"] });
+  step("run with no connection: only the whole script can be sent, and the button says so", { needs: ["history: successes, error", "error with its position underlined"] });
   const tabsWithEditor = await page.getByRole("tab").count();
   await page.keyboard.press("Control+t");
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length === count + 1, tabsWithEditor);
@@ -3214,7 +3497,7 @@ try {
   await panel.locator(".editor-action-run[data-run-target]").waitFor();
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
-  step("risky statements: the core asks before a DELETE without WHERE runs", { needs: ["error with its position underlined"] });
+  step("risky statements: the core asks before a DELETE without WHERE runs", { needs: ["history: successes, error", "error with its position underlined"] });
   await replaceQuery(panel, "create temp table scratch (x);\ninsert into scratch values (1), (2);\ndelete from scratch;");
   await run(panel);
   let risk = page.getByRole("dialog", { name: "Run these statements?" });
@@ -3251,7 +3534,7 @@ try {
   await panel.getByText("Statement 3: 2 rows", { exact: false }).waitFor();
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
-  step("script runs: continue, ask (skip, stop), the summary, and the guard in every mode", { needs: ["error with its position underlined"] });
+  step("script runs: continue, ask (skip, stop), the summary, and the guard in every mode", { needs: ["history: successes, error", "error with its position underlined"] });
   // The tab's run options choose; the core runs the statements and counts them (ADR-035).
   async function runOptions(choose) {
     await actions.getByRole("button", { name: "Run options" }).click();
@@ -3356,9 +3639,14 @@ try {
     const askedB = page.getByRole("dialog", { name: `Statement 1 failed in ${labelB}` });
     await askedB.getByText("no such table: no_such_table_b", { exact: false }).waitFor();
     // Tab A fails while B's question is open: its question waits behind it.
-    // A paused run still counts as running, so there is nothing to wait for but its count
-    // (a few seconds); whenever it fails, its question can only come after B's is answered.
-    await page.waitForTimeout(15_000);
+    // Its panel (hidden) says when the core paused it at statement 2: its question is asked by
+    // then, and waits behind B's.
+    await page.waitForFunction(
+      (pane) => document.querySelector(`#${pane} .editor-tab > .sr-only[role="status"]`)?.textContent === "Paused at statement 2",
+      `pane-${idA.replace(/^workspace-/, "")}`,
+      { timeout: 60_000 },
+    );
+    await twoFrames();
     assert.equal(await page.getByRole("dialog", { name: `Statement 2 failed in ${labelA}` }).count(), 0, "A's question waits for its turn");
     await shot("sdb-139-two-paused-runs-first");
     await askedB.getByRole("button", { name: "Skip and continue" }).click();
@@ -3391,7 +3679,7 @@ try {
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step, with the run options of
   // the script runs step (functions, kept when it is left out).
-  step("script runs: the failed statements listed and marked, and the rest run past errors (SDB-570)", { needs: ["error with its position underlined"] });
+  step("script runs: the failed statements listed and marked, and the rest run past errors (SDB-570)", { needs: ["history: successes, error", "error with its position underlined"] });
   {
     // Ten statements, one per line; the 3rd and the 7th repeat a key, the 9th asks first.
     const tenStatements = (table) => [
@@ -3473,7 +3761,7 @@ try {
   }
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
-  step("SQL editor: VS Code line and multi-cursor shortcuts", { needs: ["error with its position underlined"] });
+  step("SQL editor: VS Code line and multi-cursor shortcuts", { needs: ["history: successes, error", "error with its position underlined"] });
   await replaceQuery(panel, "first\nsecond");
   await page.keyboard.press("Control+Home");
   await page.keyboard.press("Shift+Alt+ArrowDown");
@@ -3568,11 +3856,11 @@ try {
   assert.equal(await sqlEditor.innerText(), "Xaa\nXbb\nXcc");
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
-  step("format: Shift+Alt+F and the Format button, one undo step, errors shown", { needs: ["error with its position underlined"] });
+  step("format: Shift+Alt+F and the Format button, one undo step, errors shown", { needs: ["history: successes, error", "error with its position underlined"] });
   await replaceQuery(panel, "select id, total from orders where total > 100 and id < 5");
   await page.keyboard.press("Shift+Alt+F");
   const formatted = "select\n  id,\n  total\nfrom\n  orders\nwhere\n  total > 100\n  and id < 5";
-  for (let i = 0; i < 20 && (await sqlEditor.innerText()) !== formatted; i++) await page.waitForTimeout(100);
+  await page.waitForFunction(([el, text]) => el.innerText === text, [await sqlEditor.elementHandle(), formatted]);
   assert.equal(await sqlEditor.innerText(), formatted);
   await shot("05e-formatted");
   await page.keyboard.press("Control+z");
@@ -3583,7 +3871,7 @@ try {
   assert.equal(await sqlEditor.innerText(), "select 'unterminated");
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
-  step("editor actions: keyboard menu, snippets, comments, transforms and core statement selection", { needs: ["error with its position underlined"] });
+  step("editor actions: keyboard menu, snippets, comments, transforms and core statement selection", { needs: ["history: successes, error", "error with its position underlined"] });
   {
     const menu = page.getByRole("menu", { name: "Editor actions" });
     const editorText = async (text) => { await page.waitForFunction((expected) => [...document.querySelectorAll('.tab-panel:not([hidden]) .cm-content .cm-line')].map((line) => line.textContent).join("\n") === expected, text); };
@@ -3958,7 +4246,7 @@ try {
   }
 
   // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
-  step("your own snippets: made in Settings, expanded with Tab through its fields, over a built-in one, and a template for new scripts", { needs: ["SQLite: aggregation"] });
+  step("your own snippets: made in Settings, expanded with Tab through its fields, over a built-in one, and a template for new scripts", { needs: ["history: successes, error", "SQLite: aggregation"] });
   {
     const lines = () => page.evaluate(() => [...document.querySelectorAll(".tab-panel:not([hidden]) .cm-content .cm-line")].map((line) => line.textContent).join("\n"));
     const editorShows = (text) => page.waitForFunction((expected) => [...document.querySelectorAll(".tab-panel:not([hidden]) .cm-content .cm-line")].map((line) => line.textContent).join("\n") === expected, text);
@@ -4074,7 +4362,7 @@ try {
     assert.doesNotMatch(exportedLog, /password\s*[=:]\s*(?!\*\*\*)\S/i, "no password in the log");
   }
 
-  step("Settings › Keyboard shortcuts lists every command and finds one by its name or by its keys (SDB-447)");
+  step("Settings › Keyboard shortcuts lists every command and finds one by its name or by its keys (SDB-447)", { needs: ["history: successes, error"] });
   await withSettings("shortcuts", async (settings) => {
     const rows = settings.locator(".shortcut-table tr[data-command]");
     assert.ok((await rows.count()) > 50, "every command is listed");
@@ -4115,7 +4403,8 @@ try {
     await resultTab("shortcut 447").waitFor();
     await replaceQuery(panel, "-- old keys\nselect 1");
     await page.keyboard.press("Control+Shift+Enter");
-    await page.waitForTimeout(500);
+    await twoFrames();
+    assert.equal(await panel.locator(".editor-action-cancel").count(), 0, "the old keys start no run");
     assert.equal(await resultTab("old keys").count(), 0, "the old keys no longer run the script");
     await page.keyboard.press("Control+Shift+P");
     const palette = page.getByRole("dialog", { name: "Command palette" });
@@ -4174,7 +4463,7 @@ try {
   }
 
   // Needs (e2e/steps.mjs): closes and reopens a Shop query tab.
-  step("tabs: Ctrl+W closes, Ctrl+Shift+T reopens with the SQL, Ctrl+Tab goes back to the previous tab", { needs: ["error with its position underlined"] });
+  step("tabs: Ctrl+W closes, Ctrl+Shift+T reopens with the SQL, Ctrl+Tab goes back to the previous tab", { needs: ["history: successes, error", "error with its position underlined"] });
   const queryTabCount = await page.locator(".tabbar .tab").count();
   await sqlEditor.click();
   await page.keyboard.press("Control+w");
@@ -4520,9 +4809,9 @@ try {
     await duplicate.waitFor({ state: "detached" });
     const duplicatePanel = page.locator(".tab-panel:not([hidden])");
     assert.match(await duplicatePanel.locator(".cm-content").innerText(), /^CREATE TABLE customer_copy \(/);
-    await page.waitForTimeout(500);
-    await page.waitForFunction(() => !document.querySelector(".tab-panel:not([hidden]) .editor-action-cancel"));
+    // A new tab: its run time is there once its first run has ended.
     await duplicatePanel.locator(RUN_TIME, { hasText: /\d ms/ }).waitFor();
+    await page.waitForFunction(() => !document.querySelector(".tab-panel:not([hidden]) .editor-action-cancel"));
     assert.equal(await duplicatePanel.locator(".message-error").count(), 0, "the copy ran without an error");
     await replaceQuery(duplicatePanel, "select (select count(*) from main.customer_copy) = (select count(*) from main.customer) as same;");
     await run(duplicatePanel);
@@ -4534,7 +4823,9 @@ try {
     const dropRisk = page.getByRole("dialog", { name: "Run these statements?" });
     await dropRisk.getByRole("button", { name: "Run anyway", exact: true }).click();
     await dropRisk.waitFor({ state: "detached" });
-    await page.waitForTimeout(500);
+    // The drop has started once the select's grid is gone (a run replaces the results with its
+    // first event), and has ended once Cancel is gone.
+    await duplicatePanel.locator(".grid-scroller").waitFor({ state: "detached" });
     await page.waitForFunction(() => !document.querySelector(".tab-panel:not([hidden]) .editor-action-cancel"));
     await page.keyboard.press("Control+w");
     await tables.click();
@@ -5453,9 +5744,19 @@ try {
   );
   // Two quick clicks: the second lands while the first is saving and is saved after it, never
   // dropped (SDB-83), so the toggle ends where it started, shown and saved.
+  // The core held `true` before them too, so its value cannot say when their two saves have
+  // run: the core announces each saved explorer preference to the windows, so count those
+  // announcements (SDB-624).
+  await page.evaluate(async () => {
+    const internals = window.__TAURI_INTERNALS__;
+    window.__linkSaves = 0;
+    const handler = internals.transformCallback((event) => {
+      if (JSON.stringify(event.payload).includes("explorer")) window.__linkSaves += 1;
+    });
+    window.__linkSavesListener = await internals.invoke("plugin:event|listen", { event: "preferences-changed", target: { kind: "Any" }, handler });
+  });
   await linkWithEditor.dblclick();
-  // The core held `true` before them too: give their two saves (milliseconds each) time to run.
-  await page.waitForTimeout(500);
+  await page.waitForFunction(() => window.__linkSaves >= 2);
   await linkSaved(true);
   assert.equal(await linkWithEditor.getAttribute("aria-pressed"), "true");
   await linkWithEditor.click();
@@ -5572,7 +5873,7 @@ try {
   await setLanguage("en");
 
   // Needs (e2e/steps.mjs): in the catalog of Shop, which the explorer step loaded.
-  step("search: names from the explorer's catalog, and a value found in the chosen tables", { needs: ["explorer: view rows and generate SQL written by the core"] });
+  step("search: names from the explorer's catalog, and a value found in the chosen tables", { needs: ["history: successes, error", "explorer: view rows and generate SQL written by the core"] });
   {
     // Ctrl+H shows the search panel with its box focused.
     await page.keyboard.press("Control+h");
@@ -5645,7 +5946,7 @@ try {
   }
 
   // The orders table from the explorer, whose Tables folder the windows step left open.
-  step("table data: pages, WHERE and ORDER BY written and checked by the core", { needs: ["windows: a tab's results in their own window"] });
+  step("table data: pages, WHERE and ORDER BY written and checked by the core", { needs: ["history: successes, error", "windows: a tab's results in their own window"] });
   await ordersNode.locator(".label").dblclick();
   assert.equal(await ordersNode.getAttribute("aria-expanded"), "false");
   await activeTabNamed("orders").waitFor();
@@ -5872,7 +6173,7 @@ try {
   await panel.getByRole("button", { name: "Apply", exact: true }).click();
   await range.filter({ hasText: "rows 1–2" }).waitFor();
   await page.evaluate(() => window.__sdb141.pending.shift()());
-  await page.waitForTimeout(200);
+  await twoFrames();
   assert.equal(await range.innerText(), "rows 1–2", "a count for the old filter is discarded");
   assert.equal(await panel.getByRole("textbox", { name: "WHERE" }).inputValue(), "id > 49998");
   await page.evaluate(() => {
@@ -5919,11 +6220,7 @@ try {
     await transposed.getByText("Row 1,234 as a column", { exact: true }).waitFor();
     const transposedGrid = transposed.locator(".grid-scroller");
     await transposedGrid.waitFor();
-    let tbox = null;
-    for (let i = 0; i < 40 && !tbox; i++) {
-      tbox = await transposedGrid.boundingBox();
-      if (!tbox) await page.waitForTimeout(100);
-    }
+    let tbox = await settledBox(transposedGrid);
     await page.mouse.click(tbox.x + 52 + 10, tbox.y + 34 + 10);
     await transposed.getByRole("gridcell", { name: /^Row 1, Column \(text\): id$/ }).waitFor();
     await page.keyboard.press("ArrowRight");
@@ -5938,18 +6235,16 @@ try {
   // A header click sorts in the server: ORDER BY written with the engine's quoting.
   {
     // The new page mounts a new grid: wait until it is laid out.
-    let box = null;
-    for (let i = 0; i < 40 && !box; i++) {
-      box = await panel.locator(".grid-scroller").boundingBox();
-      if (!box) await page.waitForTimeout(100);
-    }
+    let box = await settledBox(panel.locator(".grid-scroller"));
     // Each click reads the page again, which replaces the grid: the second click waits for the
     // new one, or it lands on the grid going away and is lost (SDB-423).
     await tablePageReloadedBy(() => page.mouse.click(box.x + 52 + 20, box.y + 18));
     await panel.locator('.grid-scroller[aria-label$="sorted by id, ascending"]').waitFor();
     await tablePageReloadedBy(() => page.mouse.click(box.x + 52 + 20, box.y + 18));
     await panel.locator('.grid-scroller[aria-label$="sorted by id, descending"]').waitFor();
-    assert.equal(await panel.getByRole("textbox", { name: "ORDER BY" }).inputValue(), "id DESC");
+    // The grid shows the sort at once; the ORDER BY is the core's answer, waited for on the
+    // box itself (SDB-598).
+    await page.waitForFunction((box) => box.value === "id DESC", await panel.getByRole("textbox", { name: "ORDER BY" }).elementHandle());
     await range.filter({ hasText: "rows 1–500" }).waitFor();
     // Shift+click adds a second column: the core writes both into the ORDER BY, and two more
     // Shift+clicks turn it descending and take it out again.
@@ -6005,11 +6300,7 @@ try {
     await tablePageReloadedBy(() => panel.getByRole("menuitem", { name: "id = 50000", exact: true }).click());
     await range.filter({ hasText: "rows 1–1" }).waitFor();
     assert.equal(await panel.getByRole("textbox", { name: "WHERE" }).inputValue(), "id = 50000");
-    let box = null;
-    for (let i = 0; i < 40 && !box; i++) {
-      box = await panel.locator(".grid-scroller").boundingBox();
-      if (!box) await page.waitForTimeout(100);
-    }
+    let box = await settledBox(panel.locator(".grid-scroller"));
     const widths = (await panel.locator(".grid-scroller").getAttribute("data-column-widths")).split(",").map(Number);
     const createdX = box.x + 52 + widths[0] + widths[1] + 20;
     await page.mouse.click(createdX, box.y + 34 + 12, { button: "right" });
@@ -6057,7 +6348,7 @@ try {
     await page.waitForFunction(() => document.querySelector('.tab-panel:not([hidden]) input[aria-label="ORDER BY"]')?.value === "id");
     // Then the first click's, late: it changes nothing.
     await page.evaluate(() => window.__sdb409.pending[0]());
-    await page.waitForTimeout(500);
+    await twoFrames();
     assert.equal(await orderBy.inputValue(), "id", "an older click's answer does not replace the newer sort");
     await panel.locator('.grid-scroller[aria-label$="sorted by id, ascending"]').waitFor();
     await page.evaluate(() => {
@@ -6158,11 +6449,7 @@ try {
     await panel.locator(".statusline", { hasText: /rows · \d+ ms/ }).waitFor();
     // The custom filter's value, picked from the values the server counted with the tab's filter.
     {
-      let box = null;
-      for (let i = 0; i < 40 && !box; i++) {
-        box = await panel.locator(".grid-scroller").boundingBox();
-        if (!box) await page.waitForTimeout(100);
-      }
+      let box = await settledBox(panel.locator(".grid-scroller"));
       await page.mouse.click(box.x + 52 + 20, box.y + 34 + 12, { button: "right" });
       const cellMenu = panel.locator(".result-grid-menu");
       await cellMenu.waitFor();
@@ -6275,16 +6562,9 @@ try {
   }
 
   // Needs (e2e/steps.mjs): opens orders from Shop's Tables folder, which the windows step left expanded.
-  step("foreign keys: open the referenced row, and the rows that point back to it", { needs: ["windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)"] });
+  step("foreign keys: open the referenced row, and the rows that point back to it", { needs: ["history: successes, error", "windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)"] });
   {
-    const gridBox = async () => {
-      let box = null;
-      for (let i = 0; i < 40 && !box; i++) {
-        box = await panel.locator(".grid-scroller").boundingBox();
-        if (!box) await page.waitForTimeout(100);
-      }
-      return box;
-    };
+    const gridBox = () => settledBox(panel.locator(".grid-scroller"));
     await ordersNode.locator(".label").dblclick();
     await activeTabNamed("orders").waitFor();
     await range.filter({ hasText: "rows 1–500" }).waitFor();
@@ -6387,16 +6667,12 @@ try {
   }
 
   // Needs (e2e/steps.mjs): opens customer from Shop's Tables folder, which the windows step left expanded.
-  step("selection numbers and column statistics", { needs: ["windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)"] });
+  step("selection numbers and column statistics", { needs: ["foreign keys: open the re", "windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)"] });
   {
     await customerNode.locator(".label").dblclick();
     await activeTabNamed("customer").waitFor();
     await range.filter({ hasText: "rows 1–500" }).waitFor();
-    let box = null;
-    for (let i = 0; i < 40 && !box; i++) {
-      box = await panel.locator(".grid-scroller").boundingBox();
-      if (!box) await page.waitForTimeout(100);
-    }
+    let box = await settledBox(panel.locator(".grid-scroller"));
     const widths = (await panel.locator(".grid-scroller").getAttribute("data-column-widths")).split(",").map(Number);
     // The whole id column (Ctrl+Space): the core adds up 1 to 500.
     await page.mouse.click(box.x + 52 + 20, box.y + 34 + 12);
@@ -6458,9 +6734,10 @@ try {
     await activeTabNamed("customer").waitFor({ state: "detached" });
   }
 
-  // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
-  step("charts from a result: points prepared by the core, bar, line and pie, saved as PNG and SVG", { needs: ["SQLite: aggregation"] });
+  // Needs (e2e/steps.mjs): on a Shop query tab, opened if none is active.
+  step("charts from a result: points prepared by the core, bar, line and pie, saved as PNG and SVG", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
   {
+    await shopQueryTab();
     await replaceQuery(panel, "select c.country, count(*) as orders, round(sum(o.total), 2) as revenue from orders o join customer c on c.id = o.customer_id group by c.country order by revenue desc;");
     await run(panel);
     await panel.locator(ROWS, { hasText: "6 rows" }).waitFor();
@@ -6512,10 +6789,7 @@ try {
     // new points clear the tooltip (ResultChart's `setHover(null)` on `points`): a key pressed
     // in between showed it and lost it (SDB-342). Wait for the one-series points: six bars and
     // no legend swatches, where the two-series chart had 6 × 2 + 2.
-    for (let tries = 0; (await svg.locator("rect").count()) !== 6; tries++) {
-      assert.ok(tries < 100, "the chart never drew the revenue series alone");
-      await page.waitForTimeout(100);
-    }
+    await page.waitForFunction((el) => el.querySelectorAll("rect").length === 6, await svg.elementHandle());
     // The keyboard reaches every point: its tooltip names the country and its value.
     await svg.focus();
     await page.keyboard.press("Home");
@@ -6577,9 +6851,10 @@ try {
     await chart.waitFor({ state: "detached" });
   }
 
-  // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
-  step("geometry on a map: WKB read by the core, drawn with no network, tiles only from the user's server", { needs: ["SQLite: aggregation"] });
+  // Needs (e2e/steps.mjs): on a Shop query tab, opened if none is active.
+  step("geometry on a map: WKB read by the core, drawn with no network, tiles only from the user's server", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
   {
+    await shopQueryTab();
     // Plain WKB blobs (little endian): what DuckDB's spatial and any blob of WKB give.
     const wkb = (type, write) => {
       const parts = [];
@@ -6654,8 +6929,16 @@ try {
     await mapHost.focus();
     await page.keyboard.press("+");
     await page.waitForFunction((host) => host.dataset.fit === undefined, await mapHost.elementHandle());
-    await page.waitForTimeout(300);
-    const zoomed = await spread();
+    // The zoom animates: read it once the spread is the same over two frames, not after a
+    // fixed sleep (SDB-624).
+    let zoomed = await spread();
+    for (let i = 0; i < 100; i++) {
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const next = await spread();
+      const steady = Math.abs(next - zoomed) < 0.01;
+      zoomed = next;
+      if (steady) break;
+    }
     assert.ok(zoomed > before * 1.3, `zooming in should spread the points: ${before} → ${zoomed}`);
     await page.keyboard.press("0");
     await fittedToItsSize();
@@ -6814,8 +7097,7 @@ try {
         await otherWindow.waitForFunction(() => document.querySelector('input[name="mapTiles"]')?.checked === false);
         await otherWindow.locator('input[name="tileAttribution"]').fill("© OpenStreetMap contributors.");
         await otherWindow.keyboard.press("Enter");
-        await otherWindow.waitForFunction(() => !document.querySelector(".settings-page input:disabled"));
-        await otherWindow.waitForTimeout(300);
+        await otherWindow.waitForFunction(async () => (await window.__TAURI_INTERNALS__.invoke("get_map_preferences")).tileAttribution === "© OpenStreetMap contributors.", null, { polling: 100 });
       });
       assert.deepEqual(await storedMap(), { ...osmOff, tileAttribution: "© OpenStreetMap contributors." }, "a change in the other window does not turn tiles on again");
       // That window closes on its own command, with no SQL to ask about.
@@ -6834,7 +7116,7 @@ try {
       await viewerToggle.click();
       await page.mouse.click(box.x + 52 + widths[0] + 20, box.y + 34 + 12);
       await viewer.getByText(/^Plain background: no map tiles are loaded\./).waitFor();
-      await page.waitForTimeout(500);
+      await twoFrames();
       assert.equal(await mapHost.locator(".map-tiles").count(), 0);
       assert.equal(tileRequests.length, before, "with tiles off the core asks nothing");
     } finally {
@@ -6856,7 +7138,7 @@ try {
   // checked again after the restart below.
   let savedDiagramMarks = null;
   // Needs (e2e/steps.mjs): from orders in Shop's Tables folder, which the windows step left expanded.
-  step("ER diagram: read from the explorer's catalog, laid out once by the core, panned and zoomed, exported", { needs: ["windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)"] });
+  step("ER diagram: read from the explorer's catalog, laid out once by the core, panned and zoomed, exported", { needs: ["foreign keys: open the re", "windows: a tab's results in their own window without running the query again, and a connection in its own window whose closing leaves the main window's sessions (SDB-30)"] });
   {
     // Run alone (e2e/steps.mjs), a table data tab can be in front: the diagram's SQL below needs a
     // query tab, as the full run has here.
@@ -7296,7 +7578,7 @@ try {
   }
 
   // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
-  step("query parameters: :name values asked once, written in by the core", { needs: ["SQLite: aggregation"] });
+  step("query parameters: :name values asked once, written in by the core", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
   await replaceQuery(panel, "select :name as who, :n + 1 as next, :name || '!' as again;");
   await run(panel);
   const paramsDialog = page.getByRole("dialog", { name: "Query parameters" });
@@ -7323,7 +7605,7 @@ try {
   await page.getByRole("dialog", { name: "Query parameters" }).waitFor({ state: "detached" });
 
   // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
-  step("saved queries: Ctrl+S names the SQL, the panel opens and deletes it", { needs: ["SQLite: aggregation"] });
+  step("saved queries: Ctrl+S names the SQL, the panel opens and deletes it", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
   await replaceQuery(panel, "select 'snippet_marker' as saved;");
   await page.keyboard.press("Control+s");
   const saveDialog = page.getByRole("dialog", { name: "Save query" });
@@ -7360,7 +7642,7 @@ try {
   await page.getByRole("button", { name: "Close saved queries" }).click();
 
   // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
-  step("SQLite plan: Copy for an assistant shows the text without its literals, from the button and the palette, and copies it", { needs: ["SQLite: aggregation"] });
+  step("SQLite plan: Copy for an assistant shows the text without its literals, from the button and the palette, and copies it", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
   {
     await replaceQuery(panel, "select c.country, o.total from orders o join customer c on c.id = o.customer_id where c.country = 'smoke_secret_value' and o.total > 4242.5;");
     await panel.getByRole("button", { name: "Explain query", exact: true }).click();
@@ -7639,7 +7921,9 @@ try {
     mkdirSync(join(includeDir, "parts"), { recursive: true });
     const mainPath = join(includeDir, "main.sql");
     writeFileSync(join(includeDir, "parts", "count.sql"), "@echo counting orders\nselect count(*) as included_n from orders;\n");
-    writeFileSync(mainPath, "@include parts/count.sql\nselect 'after_include' as a;\n");
+    // After a `;` on its line, `@set` takes the rest of the line as its value (ADR-110): the run
+    // says so, and `select 'never'` does not run (SDB-668).
+    writeFileSync(mainPath, "@include parts/count.sql\nselect 'after_include' as a; @set x = 1; select 'never';\n");
     // A console has no folder to include from: refused before anything runs.
     const consoleTab = await newQuery("Shop (SQLite)", "@include parts/count.sql");
     await run(consoleTab);
@@ -7657,6 +7941,8 @@ try {
     await messages.getByText("Running parts/count.sql", { exact: true }).waitFor();
     await messages.getByText("counting orders", { exact: true }).waitFor();
     await messages.getByText(/^Statement 2:/).waitFor();
+    await messages.getByText(/^@set x: the value holds a ";"/).waitFor();
+    assert.equal(await messages.getByText(/^Statement 3:/).count(), 0, "SQL after the @set's ; ran");
     await shot("sdb-468-include");
     await page.keyboard.press("Control+w");
     await mainLabel.waitFor({ state: "detached" });
@@ -8746,7 +9032,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     assert.equal(await shown.getByRole("button", { name: "Add row" }).count(), 0, "the grid stays read-only, with no edit bar");
     const box = await shown.locator(".grid-scroller").boundingBox();
     await page.mouse.dblclick(box.x + 52 + 110 + 20, box.y + 34 + 12);
-    await page.waitForTimeout(300);
+    await twoFrames();
     assert.equal(await shown.locator("input.cell-editor").count(), 0, "a cell of the old rows cannot be edited");
     await shot("12a3-connection-changed-read-only-light");
     await darkShot("12a3-connection-changed-read-only-dark");
@@ -8834,10 +9120,14 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   step("process monitor: locks, who blocks whom, and the server's settings", { needs: ["process monitor: independent connection"] });
   await monitor.getByLabel("State", { exact: true }).selectOption("all");
   // Two psql sessions in the PostgreSQL container: one holds a row lock, the other waits for it.
-  const psql = (sql) => ["compose", "-f", join(root, "testing/docker/compose.yaml"), "exec", "-T", "postgres", "psql", "-U", "spelaion", "-d", "spelaion", "-X", "-q", "-c", sql];
+  const psql = (sql, ...flags) => ["compose", "-f", join(root, "testing/docker/compose.yaml"), "exec", "-T", "postgres", "psql", "-U", "spelaion", "-d", "spelaion", "-X", "-q", ...flags, "-c", sql];
   execFileSync("docker", psql("DROP TABLE IF EXISTS smoke_locks; CREATE TABLE smoke_locks (id int PRIMARY KEY, v int); INSERT INTO smoke_locks VALUES (1, 1);"), { stdio: "ignore" });
   const lockHolder = spawn("docker", psql("BEGIN; UPDATE smoke_locks SET v = 10 WHERE id = 1; SELECT pg_sleep(120); ROLLBACK;"), { stdio: "ignore" });
-  await page.waitForTimeout(1500);
+  // Start the waiter only once the holder has its lock (SDB-624): its UPDATE has run when the
+  // table has a granted row-exclusive lock, which it keeps until its transaction ends.
+  const holdsLock = () => execFileSync("docker", psql("SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE c.relname = 'smoke_locks' AND l.mode = 'RowExclusiveLock' AND l.granted", "-t", "-A"), { encoding: "utf8" }).trim() !== "0";
+  for (let i = 0; i < 60 && !holdsLock(); i++) await page.waitForTimeout(250);
+  assert.ok(holdsLock(), "the lock holder has its row lock");
   const lockWaiter = spawn("docker", psql("UPDATE smoke_locks SET v = 20 WHERE id = 1;"), { stdio: "ignore" });
   try {
     await monitor.getByRole("radio", { name: "Locks", exact: true }).click();
@@ -9021,8 +9311,10 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await panel.locator("input.cell-editor").and(panel.getByRole("textbox", { name: "New value for id" })).fill("901");
   await panel.locator("input.cell-editor").and(panel.getByRole("textbox", { name: "New value for id" })).press("Enter");
   assert.ok(await mysqlPages.getByLabel("Rows per page").isDisabled());
-  await mysqlGrid.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await page.waitForTimeout(300);
+  await mysqlGrid.evaluate((el) => new Promise((done) => {
+    el.scrollTop = el.scrollHeight;
+    requestAnimationFrame(() => requestAnimationFrame(done));
+  }));
   await panel.locator(ROWS, { hasText: "100 rows" }).waitFor();
   await panel.getByRole("button", { name: "Discard" }).click();
   await mysqlGrid.evaluate((el) => { el.scrollTop = 0; });
@@ -9273,11 +9565,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await panel.locator(ROWS, { hasText: "3 rows" }).waitFor();
   await panel.getByRole("button", { name: "Add row" }).and(panel.locator(":enabled")).waitFor();
   {
-    let box = null;
-    for (let i = 0; i < 40 && !box; i++) {
-      box = await panel.locator(".grid-scroller").boundingBox();
-      if (!box) await page.waitForTimeout(100);
-    }
+    let box = await settledBox(panel.locator(".grid-scroller"));
     // Read the grid's place each time: nothing above it may move, but if it does the
     // clicks still land on the intended cell.
     const cellAt = async (row, x) => {
@@ -9343,7 +9631,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await pageReloadedBy(() => panel.getByRole("button", { name: "Save changes" }).click());
     await appliedFive;
     await panel.locator(".table-range", { hasText: "rows 1–4" }).waitFor();
-    for (let i = 0; i < 40 && !(box = await panel.locator(".grid-scroller").boundingBox()); i++) await page.waitForTimeout(100);
+    box = await settledBox(panel.locator(".grid-scroller"));
     const before = await page.evaluate(() => window.__copied.length);
     await panel.getByRole("button", { name: "Select all cells", exact: true }).click();
     await page.keyboard.press("Control+c");
@@ -9360,8 +9648,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await appliedOne;
     await panel.locator(".table-range", { hasText: "rows 1–4" }).waitFor();
     assert.equal(await page.getByRole("dialog", { name: "Save query" }).count(), 0);
-    let after = null;
-    for (let i = 0; i < 40 && !(after = await panel.locator(".grid-scroller").boundingBox()); i++) await page.waitForTimeout(100);
+    const after = await settledBox(panel.locator(".grid-scroller"));
     assert.ok(after, "the grid is visible after saving");
     const before = await page.evaluate(() => window.__copied.length);
     await page.mouse.click(after.x + 52 + 110 + 20, after.y + 34 + 12);
@@ -10171,12 +10458,12 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await tagFilter.getByRole("button", { name: "#demo" }).waitFor();
   assert.equal(await tagFilter.getByRole("button", { name: "#demo" }).getAttribute("aria-pressed"), "true");
   assert.equal(await tagFilter.getByRole("button", { name: "#Testing" }).getAttribute("aria-pressed"), "false");
-  for (let i = 0; i < 40 && (await page.locator(".connection-row").count()) !== 1; i++) await page.waitForTimeout(50);
+  await page.waitForFunction(() => document.querySelectorAll(".connection-row").length === 1);
   assert.deepEqual(await page.locator(".connection-row .label").allTextContents(), ["Shop copy"]);
   await shot("12a0-filter-by-tag");
   // Off again from the filter's chip; closing the quick filter forgets the tags.
   await tagFilter.getByRole("button", { name: "#demo" }).click();
-  for (let i = 0; i < 40 && (await page.locator(".connection-row").count()) !== allConnections; i++) await page.waitForTimeout(50);
+  await page.waitForFunction((n) => document.querySelectorAll(".connection-row").length === n, allConnections);
   assert.equal(await page.locator(".connection-row").count(), allConnections);
   await tagFilter.getByRole("button", { name: "#Testing" }).click();
   assert.deepEqual(await page.locator(".connection-row .label").allTextContents(), ["Shop copy"]);
@@ -10202,7 +10489,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.evaluate((target) => (window.__spelaionSavePath = target), newDb);
   await wizard.getByRole("button", { name: "New database…" }).click();
   const fileInput = wizard.getByLabel("File", { exact: true });
-  for (let i = 0; i < 40 && (await fileInput.inputValue()) !== newDb; i++) await page.waitForTimeout(100);
+  await page.waitForFunction(([el, value]) => el.value === value, [await fileInput.elementHandle(), newDb]);
   assert.equal(await fileInput.inputValue(), newDb);
   assert.equal(await wizard.getByLabel("Name", { exact: true }).inputValue(), "scratch");
   assert.ok(readFileSync(newDb).subarray(0, 16).equals(Buffer.from("SQLite format 3\0")));
@@ -10227,7 +10514,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.evaluate((target) => (window.__spelaionSavePath = target), duckDb);
   await wizard.getByRole("button", { name: "New database…" }).click();
   const duckFile = wizard.getByLabel("File", { exact: true });
-  for (let i = 0; i < 40 && (await duckFile.inputValue()) !== duckDb; i++) await page.waitForTimeout(100);
+  await page.waitForFunction(([el, value]) => el.value === value, [await duckFile.elementHandle(), duckDb]);
   assert.equal(await duckFile.inputValue(), duckDb);
   assert.equal(await wizard.getByLabel("Name", { exact: true }).inputValue(), "analytics");
   await page.evaluate(() => delete window.__spelaionSavePath);
@@ -10306,6 +10593,10 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     const columns = copyDialog.getByRole("region", { name: "Columns" });
     await columns.getByRole("checkbox", { name: "Copy id", exact: true }).waitFor();
     await copyDialog.locator("pre.import-sql", { hasText: "CREATE TABLE" }).waitFor();
+    // DuckDB commits in batches: the plan asks how many rows each holds (ClickHouse's would say
+    // the rows are kept whole instead, SDB-512).
+    await copyDialog.getByRole("textbox", { name: "Commit every (rows)", exact: true }).waitFor();
+    assert.equal(await copyDialog.getByText(/^The rows load into a table of their own/).count(), 0);
     await shot("sdb-35-copy-review");
     await copyDialog.getByRole("button", { name: "Copy", exact: true }).click();
     await copyDialog.getByRole("status").filter({ hasText: /rows? copied to orders_copy_smoke/ }).waitFor({ timeout: 30_000 });
@@ -10337,7 +10628,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.evaluate((target) => (window.__spelaionSavePath = target), h2Db);
     await wizard.getByRole("button", { name: "New database…" }).click();
     const h2File = wizard.getByLabel("File", { exact: true });
-    for (let i = 0; i < 100 && (await h2File.inputValue()) !== h2Db; i++) await page.waitForTimeout(100);
+    await page.waitForFunction(([el, value]) => el.value === value, [await h2File.elementHandle(), h2Db]);
     assert.equal(await h2File.inputValue(), h2Db);
     assert.ok(existsSync(h2Db), "the bridge made the H2 file");
     // `inventory.mv.db` is the database `inventory`.
@@ -10792,7 +11083,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   {
     const box = await panel.locator(".grid-scroller").boundingBox();
     await page.mouse.dblclick(box.x + 52 + 110 + 20, box.y + 34 + 12);
-    await page.waitForTimeout(300);
+    await twoFrames();
     assert.equal(await panel.locator("input.cell-editor").count(), 0, "a cell read in tempdb cannot be edited in spelaion");
     await page.keyboard.type("x");
     assert.equal(await panel.locator("input.cell-editor").count(), 0, "typing cannot edit a read-only result");
@@ -11848,7 +12139,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await wizard.locator(".engine-card", { hasText: "PostgreSQL" }).click();
   const nameBox = wizard.getByLabel("Name", { exact: true });
   const waitName = async (expected) => {
-    for (let i = 0; i < 50 && (await nameBox.inputValue()) !== expected; i++) await page.waitForTimeout(100);
+    await page.waitForFunction(([el, value]) => el.value === value, [await nameBox.elementHandle(), expected]);
     assert.equal(await nameBox.inputValue(), expected);
   };
   // The host starts as localhost; no database yet: the pattern's second choice.
@@ -11858,7 +12149,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // A name of one's own stops it; emptying the field gives the name back to the pattern.
   await nameBox.fill("Mine");
   await wizard.getByLabel("Database", { exact: true }).fill("reports");
-  await page.waitForTimeout(300);
+  await twoFrames();
   assert.equal(await nameBox.inputValue(), "Mine");
   await nameBox.fill("");
   await waitName("PostgreSQL - reports");
@@ -12295,6 +12586,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   const log = wizard.locator(".test-log");
   assert.equal(await log.locator(".step.ok").count(), 4);
   await log.locator(".step.ok", { hasText: "SSH hop 2: " }).waitFor();
+  // Each hop says what it agreed with its server (SDB-564).
+  await log.locator(".step.ok", { hasText: "SSH hop 2: " }).locator(".agreed", { hasText: "Key exchange" }).waitFor();
   await log.locator(".step.failed", { hasText: "does not exist" }).waitFor();
   await log.locator(".step.failed", { hasText: "check its name" }).waitFor();
   await shot("14b-connection-test-log");
@@ -12307,6 +12600,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.match(diagnostics, /Result: failed at step 5/);
   assert.match(diagnostics, /5\. \[FAILED\] Log in to postgres/);
   assert.match(diagnostics, /Hint: /);
+  assert.match(diagnostics, /Agreed: key exchange \S+, host key \S+, cipher /);
   assert.doesNotMatch(diagnostics, /spelaion/);
   // Network only: the same route, without logging in.
   await wizard.getByRole("button", { name: "Test network only" }).click();
@@ -12410,7 +12704,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   const proxyEditor = page.getByRole("dialog", { name: "New network profile" });
   await proxyEditor.getByLabel("Profile name").fill("Corp proxy");
   await proxyEditor.getByRole("radio", { name: "Personal", exact: true }).check();
-  await proxyEditor.getByRole("checkbox", { name: "Go through a SOCKS5 or HTTP proxy" }).check();
+  await proxyEditor.getByRole("checkbox", { name: "Go through a SOCKS or HTTP proxy" }).check();
   await proxyEditor.getByLabel("Proxy host").fill("127.0.0.1");
   await proxyEditor.getByLabel("Port", { exact: true }).last().fill("11080");
   await proxyEditor.getByLabel("User", { exact: true }).last().fill("proxyuser");
@@ -12441,7 +12735,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await answerProxyPassword();
   await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
 
-  step("an encrypted SSH key's passphrase remembered in the system keychain, then forgotten (SDB-534)");
+  step("an encrypted SSH key's passphrase remembered in the system keychain, then forgotten (SDB-534)", { needs: ["SSH tunnel editor: two hops"] });
   await withSettings("network", async (settings) => {
     await settings.getByRole("button", { name: "New network profile…" }).click();
     const locked = page.getByRole("dialog", { name: "New network profile" });
@@ -12480,7 +12774,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   });
 
   // Needs (e2e/steps.mjs): lists corp-proxy, which the SOCKS5 step made.
-  step("Settings → Network: network profiles listed, created, edited and deleted there", { needs: ["a SOCKS5 proxy alone as the tunnel: its password asked, never stored in a file"] });
+  step("Settings → Network: network profiles listed, created, edited and deleted there", { needs: ["a SOCKS5 proxy alone as the tunnel: its password asked, never stored in a file", "SSH tunnel editor: two hops"] });
   await withSettings("network", async (settings) => {
     const corp = settings.getByRole("listitem", { name: "corp-proxy" });
     await corp.waitFor();
@@ -12774,7 +13068,23 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
         folders: {},
         connections: {
           "sqlite_jdbc-1": { provider: "sqlite", driver: "sqlite_jdbc", name: "Shop via DBeaver", configuration: { database: join(demo, "data", "shop.db"), type: "dev" } },
-          "postgres-jdbc-2": { provider: "postgresql", driver: "postgres-jdbc", name: "Docker PG via DBeaver", configuration: { host: "127.0.0.1", port: "15432", database: "spelaion", type: "dev" } },
+          "postgres-jdbc-2": {
+            provider: "postgresql",
+            driver: "postgres-jdbc",
+            name: "Docker PG via DBeaver",
+            configuration: {
+              host: "127.0.0.1",
+              port: "15432",
+              database: "spelaion",
+              type: "dev",
+              // Its shell commands (DataSourceSerializerModern's "events"): listed, never run.
+              events: {
+                BEFORE_CONNECT: { enabled: true, "show-panel": true, "wait-process": false, "terminate-at-disconnect": false, pauseAfterExecute: 0, command: "vpn-up.cmd --profile office" },
+                AFTER_CONNECT: { enabled: false, "show-panel": true, "wait-process": false, "terminate-at-disconnect": false, pauseAfterExecute: 0, command: "notify-send connected" },
+                AFTER_DISCONNECT: { enabled: true, "show-panel": true, "wait-process": false, "terminate-at-disconnect": false, pauseAfterExecute: 0, command: "psql postgresql://app:hunter2@127.0.0.1:15432/spelaion" },
+              },
+            },
+          },
           "postgres-jdbc-3": {
             provider: "postgresql",
             driver: "postgres-jdbc",
@@ -12831,6 +13141,13 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     assert.ok(await list.getByRole("checkbox", { name: "Shop via DBeaver" }).isChecked());
     await list.getByRole("listitem").filter({ hasText: "PG behind bastion via DBeaver" }).getByText("SSH tester@127.0.0.1:2221").waitFor();
     await list.getByRole("listitem").filter({ hasText: "Docker PG via DBeaver" }).getByText("password saved", { exact: false }).waitFor();
+    // Its enabled shell commands are listed as not imported, the one with a password without it.
+    const dockerPg = list.getByRole("listitem").filter({ hasText: "Docker PG via DBeaver" });
+    await dockerPg.getByText("2 settings are not imported").click();
+    await dockerPg.getByText("Shell command before connecting (never run here): vpn-up.cmd --profile office").waitFor();
+    await dockerPg.getByText("Shell command after disconnecting (never run here): a command (it seems to hold a password)").waitFor();
+    assert.equal(await dockerPg.getByText("hunter2", { exact: false }).count(), 0);
+    assert.equal(await dockerPg.getByText("notify-send", { exact: false }).count(), 0);
     await importer.getByRole("radio", { name: "Personal", exact: true }).check();
     // Both reach databases the personal connections already reach: left out until picked.
     await list.getByRole("listitem").filter({ hasText: "Docker PG via DBeaver" }).getByText("Already in SpelaionDB as Docker PG (edited)").waitFor();
@@ -12855,6 +13172,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
       readFileSync(join(userDir, "connections", f), "utf8"),
     );
     assert.ok(files.every((text) => !text.includes("spelaion\"\npassword") && !text.includes("not-saved")));
+    assert.ok(files.every((text) => !text.includes("vpn-up") && !text.includes("hunter2")));
     assert.ok(existsSync(join(userDir, "tunnels", "tester-127-0-0-1.toml")));
     panel = await newQuery("Shop via DBeaver", "select count(*) as products from product;");
     await run(panel);
@@ -13346,7 +13664,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.equal(await page.locator(".connection-row", { hasText: "Shop copy" }).count(), 0);
   assert.equal(await historySaving("Shop (SQLite)"), false);
   // Needs (e2e/steps.mjs): after the restart, with the export choices table data made before it.
-  step("a repository connection changed since it was trusted is shown before it is used", { needs: ["history, theme and per-connection preference survive an app restart", "table data: pages, WHERE and ORDER BY"] });
+  step("a repository connection changed since it was trusted is shown before it is used", { needs: ["ER diagram: read from the", "history, theme and per-connection preference survive an app restart", "table data: pages, WHERE and ORDER BY"] });
   // A new query on a connection connects as it opens: the change is shown then, before
   // anything of the connection is used. Until it is accepted the tab is not connected and
   // nothing has run in it.
@@ -13934,6 +14252,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // What the core read, and who asks, as the client says it.
     await dialog.getByText("INSERT", { exact: true }).waitFor();
     await dialog.locator("code", { hasText: /^product$/ }).waitFor();
+    // SQLite's plan has no figure of the rows a write changes: no estimate is shown (SDB-638).
+    assert.equal(await dialog.locator(".approval-estimate").count(), 0, "no estimate on SQLite");
     await dialog.getByText("smoke-agent", { exact: false }).first().waitFor();
     await dialog.getByText("Approval shop", { exact: false }).first().waitFor();
     assert.match(await dialog.locator(".approval-time").innerText(), /^[0-2]:\d\d$/);
@@ -14044,6 +14364,72 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
 
     await page.getByRole("button", { name: "Connections", exact: true }).click();
     await mcp.waitFor({ state: "detached" });
+    await invoke("close_folder", { root: folderRoot });
+  }
+
+  step("MCP server page: the approval of an agent's write on PostgreSQL shows the rows it would change, as an estimate (SDB-638)");
+  {
+    // ADR-071, point 9's note: on PostgreSQL (and SQL Server) the dialog shows the figure of the
+    // write's estimated plan, which the core asks for inside the agents' read barrier, labelled
+    // as an estimate. A table of 1,000 rows with fresh statistics, in testing/docker.
+    const psql = (sql) =>
+      execFileSync("docker", ["compose", "-f", join(root, "testing/docker/compose.yaml"), "exec", "-T", "postgres", "psql", "-U", "spelaion", "-d", "spelaion", "-X", "-q", "-t", "-A", "-c", sql], { encoding: "utf8" }).trim();
+    psql("DROP TABLE IF EXISTS smoke_estimate; CREATE TABLE smoke_estimate (id int PRIMARY KEY, grp int NOT NULL, val int NOT NULL); INSERT INTO smoke_estimate SELECT g, g % 10, g FROM generate_series(1, 1000) g; ANALYZE smoke_estimate;");
+    const folder = join(userDir, "approval-pg-folder");
+    mkdirSync(join(folder, ".spelaion", "connections"), { recursive: true });
+    writeFileSync(
+      join(folder, ".spelaion", "connections", "pg.toml"),
+      `schema_version = 1\nname = "Approval PostgreSQL"\nengine = "postgres"\nhost = "127.0.0.1"\nport = 15432\nuser = "spelaion"\ndatabase = "spelaion"\npassword = { secret = "env:SPELAION_E2E_APPROVAL_PG" }\n\n[mcp]\nexposed = true\nwrites = "confirm"\n`,
+    );
+    const invoke = (command, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [command, args]);
+    const opened = await invoke("add_folder", { path: folder });
+    const folderRoot = opened.folders.find((f) => f.path === folder).root;
+    await invoke("trust_workspace", { root: folder });
+    // No notification reaches the user's screen.
+    const approvalSettings = await invoke("mcp_approval_settings");
+    await invoke("set_mcp_approval_settings", { settings: { ...approvalSettings, notify: false } });
+    // The agent's server reads the test database's password from its environment.
+    process.env.SPELAION_E2E_APPROVAL_PG = "spelaion";
+    const agent = await startAgent(folder);
+    delete process.env.SPELAION_E2E_APPROVAL_PG;
+    const dialog = page.getByRole("dialog", { name: "Approve this write by an agent?" });
+    const sum = () => psql("SELECT sum(val) FROM smoke_estimate");
+
+    // An UPDATE of a tenth of the table: about 100 rows, said to be the database's estimate.
+    const updated = agent.call("execute_write", { connection: "pg", sql: "update smoke_estimate set val = val + 1 where grp = 3" });
+    await dialog.waitFor();
+    await dialog.getByText("Rows it would change", { exact: true }).waitFor();
+    assert.equal(await dialog.locator(".approval-estimate").innerText(), "About 100 rows");
+    await dialog.getByText("(the database's estimate from its plan, not a count)", { exact: true }).waitFor();
+    // Asking for it changed nothing.
+    assert.equal(sum(), "500500");
+    await shot("sdb-638-approval-estimate");
+    await dialog.getByRole("button", { name: "Deny", exact: true }).click();
+    assert.equal((await updated).structuredContent?.code, "approval_denied");
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(sum(), "500500", "a denied write changed nothing");
+
+    // A DELETE of a quarter, approved: the figure was the rows it changed.
+    const deleted = agent.call("execute_write", { connection: "pg", sql: "delete from smoke_estimate where id <= 250" });
+    await dialog.waitFor();
+    assert.equal(await dialog.locator(".approval-estimate").innerText(), "About 250 rows");
+    await dialog.getByRole("button", { name: "Approve", exact: true }).click();
+    assert.ok((await deleted).isError !== true, "the approved write ran");
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(psql("SELECT count(*) FROM smoke_estimate"), "750");
+
+    // A plan that fails (no such table): no figure, and the person is asked all the same.
+    const missing = agent.call("execute_write", { connection: "pg", sql: "insert into smoke_estimate_missing values (1)" });
+    await dialog.waitFor();
+    await dialog.getByText("INSERT", { exact: true }).waitFor();
+    assert.equal(await dialog.locator(".approval-estimate").count(), 0, "no figure without a plan");
+    await dialog.getByRole("button", { name: "Deny", exact: true }).click();
+    assert.equal((await missing).structuredContent?.code, "approval_denied");
+    await dialog.waitFor({ state: "detached" });
+
+    await agent.end();
+    await invoke("set_mcp_approval_settings", { settings: approvalSettings });
+    psql("DROP TABLE IF EXISTS smoke_estimate");
     await invoke("close_folder", { root: folderRoot });
   }
 
@@ -14337,6 +14723,67 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await shown.getByRole("button", { name: "Discard" }).click();
     await shown.getByText("No pending changes", { exact: true }).waitFor();
     await shown.getByRole("grid").press("Control+w");
+    await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 0);
+  }
+
+  step("quitting or closing a folder with an ER diagram not saved asks first; Cancel keeps it (SDB-521)");
+  {
+    // Diagram tabs are not restored, so an arrangement not saved would be lost with the app.
+    await newQuery("Shop (SQLite)", "");
+    await page.keyboard.press("Control+Shift+P");
+    const diagramPalette = page.getByRole("dialog", { name: "Command palette" });
+    await diagramPalette.getByRole("combobox").fill("ER diagram of the current");
+    await page.keyboard.press("Enter");
+    const diagramTab = page.locator(".tabbar .tab.active", { hasText: "main · ER diagram" });
+    await diagramTab.waitFor();
+    const diagramView = page.locator(".tab-panel:not([hidden]) .er-view");
+    const firstTable = diagramView.locator(".er-canvas .er-node").first();
+    await firstTable.waitFor();
+    // A table moved by hand: the tab says the diagram has changes not saved.
+    const from = await firstTable.locator(".er-box").boundingBox();
+    await page.mouse.move(from.x + 24, from.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 24 + 80, from.y + 8 + 80, { steps: 6 });
+    await page.mouse.up();
+    await diagramView.locator(".er-status", { hasText: "Unsaved changes" }).waitFor();
+    await diagramTab.locator(".tab-unsaved").waitFor();
+    const diagramLabel = (await diagramTab.locator(".tab-label").innerText()).trim();
+    requestClose(app.pid);
+    const quitDiagram = page.getByRole("dialog", { name: "Quit with a diagram that is not saved?" });
+    await quitDiagram.waitFor();
+    await quitDiagram.getByText("This diagram has changes that were not saved. They will be lost:", { exact: true }).waitFor();
+    assert.deepEqual(await quitDiagram.locator(".unsaved-diagram-list li").allInnerTexts(), [diagramLabel]);
+    await quitDiagram.getByRole("button", { name: "Quit and discard" }).waitFor();
+    await shot("sdb-521-quit-unsaved-diagram");
+    await quitDiagram.getByRole("button", { name: "Cancel", exact: true }).click();
+    await quitDiagram.waitFor({ state: "detached" });
+    assert.equal(app.exitCode, null, "Cancel keeps the app open");
+    await diagramTab.locator(".tab-unsaved").waitFor();
+    // Closing the folder asks the same; Cancel keeps the diagram as it was.
+    await closeFolderFromMenu("demo");
+    const folderDiagram = page.getByRole("dialog", { name: "Close the folder with a diagram that is not saved?" });
+    await folderDiagram.waitFor();
+    assert.deepEqual(await folderDiagram.locator(".unsaved-diagram-list li").allInnerTexts(), [diagramLabel]);
+    await folderDiagram.getByRole("button", { name: "Close folder and discard" }).waitFor();
+    await folderDiagram.getByRole("button", { name: "Cancel", exact: true }).click();
+    await folderDiagram.waitFor({ state: "detached" });
+    await diagramTab.locator(".tab-unsaved").waitFor();
+    await diagramView.locator(".er-status", { hasText: "Unsaved changes" }).waitFor();
+    // Leave nothing behind: saved, then deleted (the tab then closes without asking, as the
+    // native question closing an unsaved diagram asks is out of the smoke's reach).
+    await diagramView.getByRole("button", { name: "Save", exact: true }).click();
+    const saveDiagram = page.getByRole("dialog", { name: "Save the diagram" });
+    await saveDiagram.getByRole("textbox").fill("Quit check diagram");
+    await saveDiagram.getByRole("button", { name: "Save", exact: true }).click();
+    await diagramView.locator(".er-status", { hasText: "Saved as Quit check diagram" }).waitFor();
+    await diagramView.getByRole("button", { name: "More diagram actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete saved diagram…" }).click();
+    const deleteDiagram = page.getByRole("dialog", { name: "Delete saved diagram?" });
+    await deleteDiagram.getByRole("button", { name: "Delete diagram" }).click();
+    await diagramView.locator(".er-status", { hasText: "Deleted the saved diagram Quit check diagram" }).waitFor();
+    await page.keyboard.press("Control+w");
+    await page.locator(".tabbar .tab", { hasText: "main · ER diagram" }).waitFor({ state: "detached" });
+    await page.keyboard.press("Control+w");
     await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 0);
   }
 

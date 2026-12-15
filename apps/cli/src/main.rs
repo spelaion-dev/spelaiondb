@@ -8,7 +8,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use clap::{Parser, Subcommand};
 use spelaion_config::{
-    Severity, Source, TrustStore, check_workspace, default_user_dir, find_workspace, load,
+    ProgramKind, RepositoryPrograms, Severity, Source, TrustStore, check_workspace,
+    default_user_dir, find_workspace, load, repository_programs,
 };
 use spelaion_store::{Decision, Store};
 
@@ -140,6 +141,55 @@ fn check(path: Option<PathBuf>, strict: bool, personal: Option<PathBuf>) -> Resu
     Ok(())
 }
 
+/// What a repository's files can start, as `spelaiondb trust` prints it before trusting: the
+/// file, the key, what it starts and the text as written (bounded and with hidden characters
+/// escaped by the configuration crate). Files that did not load are said apart, so a list that
+/// may miss something never reads as "starts no program".
+fn programs_text(list: &RepositoryPrograms) -> String {
+    let mut out = String::new();
+    if list.programs.is_empty() {
+        if list.unread.is_empty() {
+            out.push_str("Its connection and tunnel files start no program.\n");
+        }
+    } else {
+        out.push_str("Its files can start these programs once it is trusted:\n");
+        for item in &list.programs {
+            let text = match &item.text {
+                Some(text) => text.as_str(),
+                None => "(not set: the usual program)",
+            };
+            out.push_str(&format!(
+                "  {} {}: {}: {text}\n",
+                item.file,
+                item.key,
+                program_kind_text(item.kind)
+            ));
+        }
+    }
+    if !list.unread.is_empty() {
+        out.push_str("These files could not be read, so what they start is not listed:\n");
+        for file in &list.unread {
+            out.push_str(&format!("  {}: {}\n", file.file, file.problem));
+        }
+    }
+    out
+}
+
+fn program_kind_text(kind: ProgramKind) -> &'static str {
+    match kind {
+        ProgramKind::SecretCommand => "a shell command, for a password",
+        ProgramKind::OnePassword => "1Password's CLI (op), for a password",
+        ProgramKind::HopCommand => "a shell command, as the way to the SSH server",
+        ProgramKind::Kubectl => "kubectl",
+        ProgramKind::Kubeconfig => "a kubeconfig, whose credential plugins kubectl runs",
+        ProgramKind::AwsCli => "the AWS CLI, for an SSM session",
+        ProgramKind::RemoteSqlite3 => "sqlite3, on the tunnel's last server",
+        ProgramKind::LocalDb => "SqlLocalDB, to start the LocalDB instance",
+        ProgramKind::Java => "Java, through SpelaionDB's JDBC bridge",
+        ProgramKind::ExternalPlugin => "a plugin you added, for this engine",
+    }
+}
+
 fn user_dir(cli: &Cli) -> Result<PathBuf> {
     let dir = match &cli.user_dir {
         Some(dir) => dir.clone(),
@@ -207,12 +257,16 @@ async fn main() -> Result<()> {
         } => {
             // stdout is the protocol channel: notices go to stderr. Where a panic happens goes
             // there and to the app log (SDB-163); the tool call that panicked answers an error.
-            spelaion_core::install_panic_log(Some(spelaion_core::AppLog::in_user_dir(&user_dir)));
+            // A plugin that fails to start or dies is written to the app log too (SDB-537).
+            let log = spelaion_core::AppLog::in_user_dir(&user_dir);
+            spelaion_core::install_panic_log(Some(log.clone()));
+            spelaion_core::plugins::log_plugin_events(log);
             let options = spelaion_mcp::ServerOptions {
                 workspace: Some(workspace_or_cwd(workspace)?),
                 user_dir,
                 timeout: Duration::from_secs(timeout),
                 read_only,
+                secret_command_limit: spelaion_config::SECRET_COMMAND_LIMIT,
             };
             spelaion_mcp::serve_stdio(options)
                 .await
@@ -272,6 +326,11 @@ async fn main() -> Result<()> {
                 println!("Trust revoked for {}", root.display());
             } else {
                 let config = load(Some(&root), &user_dir);
+                // What its files can start, read as written, before it is trusted (ADR-076,
+                // point 7): the same list the app's trust dialog shows.
+                if let Some(programs) = repository_programs(&config) {
+                    print!("{}", programs_text(&programs));
+                }
                 let changes = TrustStore::update(&user_dir, |trust| trust.trust(&config))?;
                 for change in &changes {
                     println!("Accepted: {change}");

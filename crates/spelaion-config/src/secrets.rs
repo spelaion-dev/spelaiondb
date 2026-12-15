@@ -1,9 +1,54 @@
 //! Secret references: the configuration stores where the secret is, never its value.
 
 use std::fmt;
+use std::io::Read;
+use std::process::{Command, Stdio};
 use std::str::FromStr;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use spelaion_driver_api::Secret;
+use spelaion_ssh::{OnDrop, ProcessTree};
+
+/// How long a secret's command may run (`cmd:`, which the cloud token presets are, and `op read`
+/// for `op://`) before it and every process it started are stopped. The connection's
+/// `connect_timeout` only covers the database's answer, so without this a command that waits
+/// for input, a browser sign-in or a network that does not answer would hang the connect, and an
+/// agent's MCP call with it. 30 seconds, as `kubectl`'s start has: a cloud CLI that refreshes its
+/// token (`aws`, `az`, `gcloud`) or a 1Password approval takes a few seconds, well within it.
+pub const SECRET_COMMAND_LIMIT: Duration = Duration::from_secs(30);
+
+/// How often a running command is looked at.
+const POLL: Duration = Duration::from_millis(10);
+
+/// Why a secret's command gave no secret. Never holds its standard output, which is the secret.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandError {
+    /// It could not start, it failed (its exit code and standard error) or it printed something
+    /// that is not text.
+    Failed(String),
+    /// It did not finish within `limit`: it was stopped, with every process it started.
+    TimedOut { limit: Duration },
+}
+
+impl fmt::Display for CommandError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CommandError::Failed(message) => f.write_str(message),
+            CommandError::TimedOut { limit } => write!(
+                f,
+                "did not finish within {} seconds and was stopped",
+                limit.as_secs()
+            ),
+        }
+    }
+}
+
+impl From<String> for CommandError {
+    fn from(message: String) -> Self {
+        CommandError::Failed(message)
+    }
+}
 
 /// Service under which secrets are stored in the system keychain.
 /// The brand's: a tunnel password saved once serves every product of the family (ADR-023).
@@ -77,16 +122,24 @@ pub trait SecretBackend: Send + Sync {
     /// Deletes an entry; does not fail if it does not exist.
     fn keychain_delete(&self, account: &str) -> Result<(), String>;
     fn env(&self, name: &str) -> Option<String>;
-    /// Runs a program and returns its standard output.
-    fn run(&self, program: &str, args: &[&str]) -> Result<String, String>;
-    /// Runs a shell command (`sh -c` or `cmd /C`) and returns its standard output.
-    fn run_shell(&self, command: &str) -> Result<String, String>;
+    /// Runs a program and returns its standard output, within the backend's time limit
+    /// ([`SECRET_COMMAND_LIMIT`] for the system's).
+    fn run(&self, program: &str, args: &[&str]) -> Result<String, CommandError>;
+    /// Runs a shell command (`sh -c` or `cmd /C`) and returns its standard output, within the
+    /// backend's time limit ([`SECRET_COMMAND_LIMIT`] for the system's).
+    fn run_shell(&self, command: &str) -> Result<String, CommandError>;
     /// Whether there is a system keychain at all. Without one (Linux with no Secret Service
     /// running) a keychain password is asked when connecting instead of read, and nothing
     /// can be remembered. A keychain that exists but fails (locked, refused) is still an
     /// error: only its absence is.
     fn keychain_available(&self) -> bool {
         true
+    }
+    /// This backend as something that outlives the resolver, for reading a password again while
+    /// its session is open (a Google access token's reference, ADR-095 point 4). `None`, the
+    /// default: such passwords are not renewed.
+    fn for_renewal(&self) -> Option<std::sync::Arc<dyn SecretBackend>> {
+        None
     }
     /// Reads an entry another application wrote in the system keychain (`service` and
     /// `account` as that application named them), to import its connections. Only for an
@@ -152,6 +205,56 @@ pub(crate) fn forget(backend: &dyn SecretBackend, account: &str) -> Result<(), S
     backend.keychain_delete(account)
 }
 
+/// Reads an entry the app names for an item of `config`'s folders (a connection's, a hop's, a
+/// proxy's, a repository's named reference): under its name or, when there is none, under the
+/// name a repository's entry had before ADR-113, if only this repository could have written that
+/// one ([`crate::accounts::legacy_account`]). One found there is moved to its name; a failed move
+/// leaves it where it was, read the same way the next time.
+pub(crate) fn read_own(
+    backend: &dyn SecretBackend,
+    config: &crate::load::Config,
+    account: &str,
+) -> Result<Option<String>, String> {
+    if let Some(secret) = backend.keychain_get(account)? {
+        return Ok(Some(secret));
+    }
+    let Some(legacy) = crate::accounts::legacy_account(config, account) else {
+        return Ok(None);
+    };
+    let Some(secret) = backend.keychain_get(&legacy)? else {
+        return Ok(None);
+    };
+    if store(backend, account, &secret).is_ok() {
+        let _ = backend.keychain_delete(&legacy);
+    }
+    Ok(Some(secret))
+}
+
+/// [`is_stored`] for an entry [`read_own`] reads: under its name or its name before ADR-113.
+pub(crate) fn is_stored_own(
+    backend: &dyn SecretBackend,
+    config: &crate::load::Config,
+    account: &str,
+) -> bool {
+    is_stored(backend, account)
+        || crate::accounts::legacy_account(config, account)
+            .is_some_and(|legacy| is_stored(backend, &legacy))
+}
+
+/// [`forget`] for an entry [`read_own`] reads: its name, and its name before ADR-113 when that
+/// one can only be this repository's (never another's that shared the name).
+pub(crate) fn forget_own(
+    backend: &dyn SecretBackend,
+    config: &crate::load::Config,
+    account: &str,
+) -> Result<(), String> {
+    forget(backend, account)?;
+    match crate::accounts::legacy_account(config, account) {
+        Some(legacy) => forget(backend, &legacy),
+        None => Ok(()),
+    }
+}
+
 /// The passphrase remembered for the SSH key file at `key` (ADR-090), if there is a keychain
 /// and it holds one. A keychain that fails to answer holds nothing usable: the person is asked.
 pub fn remembered_key_passphrase(
@@ -200,7 +303,8 @@ pub fn key_passphrase_remembered(backend: &dyn SecretBackend, key: &std::path::P
     is_stored(backend, &crate::accounts::key_passphrase_account(key))
 }
 
-/// The system's real keychain, environment and commands.
+/// The system's real keychain, environment and commands, which are stopped after
+/// [`SECRET_COMMAND_LIMIT`].
 pub struct SystemBackend;
 
 /// Picks the platform's keychain store. Only a success is kept: a Secret Service started
@@ -304,51 +408,232 @@ impl SecretBackend for SystemBackend {
         std::env::var(name).ok()
     }
 
-    fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
-        let mut command = std::process::Command::new(program);
-        command.args(args);
-        capture(program, command)
+    fn run(&self, program: &str, args: &[&str]) -> Result<String, CommandError> {
+        run_program(program, args, SECRET_COMMAND_LIMIT)
     }
 
-    fn run_shell(&self, command: &str) -> Result<String, String> {
-        // On Windows the command is passed without re-escaping: Rust escapes quotes as `\"`,
-        // which `cmd.exe` does not understand.
-        #[cfg(windows)]
-        let process = {
-            use std::os::windows::process::CommandExt;
-            let mut process = std::process::Command::new("cmd");
-            process.arg("/C").raw_arg(command);
-            process
-        };
-        #[cfg(not(windows))]
-        let process = {
-            let mut process = std::process::Command::new("sh");
-            process.args(["-c", command]);
-            process
-        };
-        capture(if cfg!(windows) { "cmd" } else { "sh" }, process)
+    fn run_shell(&self, command: &str) -> Result<String, CommandError> {
+        run_shell(command, SECRET_COMMAND_LIMIT)
+    }
+
+    fn for_renewal(&self) -> Option<std::sync::Arc<dyn SecretBackend>> {
+        Some(std::sync::Arc::new(SystemBackend))
     }
 }
 
-/// Runs and returns stdout; on failure, the exit code and stderr (never stdout, which could
-/// contain the secret).
-fn capture(program: &str, mut command: std::process::Command) -> Result<String, String> {
-    let output = command
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("could not run {program}: {e}"))?;
-    if !output.status.success() {
-        // The command's error may contain hints, but never the secret (stdout).
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "{program} exited with {}: {}",
-            output.status,
-            stderr.trim()
-        ));
+/// [`SystemBackend`] with the time limit for secrets' commands given by its caller (the MCP
+/// server's options): always [`SECRET_COMMAND_LIMIT`] except in tests, which cannot wait for it.
+#[derive(Debug, Clone, Copy)]
+pub struct SystemBackendWithLimit {
+    pub command_limit: Duration,
+}
+
+impl SecretBackend for SystemBackendWithLimit {
+    fn keychain_get(&self, account: &str) -> Result<Option<String>, String> {
+        SystemBackend.keychain_get(account)
     }
-    let stdout = String::from_utf8(output.stdout)
+
+    fn keychain_set(&self, account: &str, secret: &str) -> Result<(), String> {
+        SystemBackend.keychain_set(account, secret)
+    }
+
+    fn keychain_delete(&self, account: &str) -> Result<(), String> {
+        SystemBackend.keychain_delete(account)
+    }
+
+    fn keychain_available(&self) -> bool {
+        SystemBackend.keychain_available()
+    }
+
+    fn other_app_keychain_get(
+        &self,
+        service: &str,
+        account: &str,
+    ) -> Result<Option<String>, String> {
+        SystemBackend.other_app_keychain_get(service, account)
+    }
+
+    fn env(&self, name: &str) -> Option<String> {
+        SystemBackend.env(name)
+    }
+
+    fn run(&self, program: &str, args: &[&str]) -> Result<String, CommandError> {
+        run_program(program, args, self.command_limit)
+    }
+
+    fn run_shell(&self, command: &str) -> Result<String, CommandError> {
+        run_shell(command, self.command_limit)
+    }
+
+    fn for_renewal(&self) -> Option<std::sync::Arc<dyn SecretBackend>> {
+        Some(std::sync::Arc::new(*self))
+    }
+}
+
+fn run_program(program: &str, args: &[&str], limit: Duration) -> Result<String, CommandError> {
+    let mut command = Command::new(program);
+    command.args(args);
+    capture(program, command, limit).0
+}
+
+fn run_shell(command: &str, limit: Duration) -> Result<String, CommandError> {
+    let (program, process) = shell(command);
+    capture(program, process, limit).0
+}
+
+/// `cmd /C` on Windows, `sh -c` elsewhere, and the name its errors give it.
+fn shell(command: &str) -> (&'static str, Command) {
+    // On Windows the command is passed without re-escaping: Rust escapes quotes as `\"`,
+    // which `cmd.exe` does not understand.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut process = Command::new("cmd");
+        process.arg("/C").raw_arg(command);
+        ("cmd", process)
+    }
+    #[cfg(not(windows))]
+    {
+        let mut process = Command::new("sh");
+        process.args(["-c", command]);
+        ("sh", process)
+    }
+}
+
+/// Which of the command's outputs a reader thread read.
+enum Stream {
+    Out,
+    Err,
+}
+
+/// Runs and returns stdout; on failure, the exit code and stderr (never stdout, which could
+/// contain the secret). Once `limit` passes, the program and every process it started are
+/// killed and it fails with [`CommandError::TimedOut`], whatever it printed. Only what ran out
+/// of time is killed: a command that finishes leaves what it started as it always did
+/// ([`OnDrop::Leave`]). Also returns the program's process tree, for tests to see that nothing
+/// of it is left.
+fn capture(
+    program: &str,
+    mut command: Command,
+    limit: Duration,
+) -> (Result<String, CommandError>, Option<ProcessTree>) {
+    let could_not_run =
+        |e: std::io::Error| CommandError::Failed(format!("could not run {program}: {e}"));
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // No console window flashes up when the desktop app, which has none, runs it.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let deadline = Instant::now() + limit;
+    // The program heads a tree of its own: its process group on Unix, a job object on Windows
+    // (`taskkill /T` by its id when Windows refuses one).
+    let (mut child, tree) = match ProcessTree::spawn_sync(&mut command, OnDrop::Leave) {
+        Ok(started) => started,
+        Err(e) => return (Err(could_not_run(e)), None),
+    };
+    // Both outputs are read on threads of their own, so the wait has a bound: a process the
+    // program started may hold a pipe open after the program ended, or was killed (on Windows a
+    // grandchild inherits it), and a read to its end would wait as long as that process lives.
+    // A thread still reading when the command is given up ends when the pipe closes; what it
+    // read is dropped with it, never returned.
+    let (sender, outputs) = mpsc::channel();
+    let readers = [
+        child
+            .stdout
+            .take()
+            .map(|pipe| read_apart(pipe, Stream::Out, sender.clone())),
+        child
+            .stderr
+            .take()
+            .map(|pipe| read_apart(pipe, Stream::Err, sender.clone())),
+    ];
+    drop(sender);
+    if let Some(Err(e)) = readers.into_iter().flatten().find(Result::is_err) {
+        tree.stop_sync(&mut child);
+        return (Err(could_not_run(e)), Some(tree));
+    }
+    let mut stdout = None;
+    let mut stderr = None;
+    let mut status = None;
+    loop {
+        if status.is_none() {
+            match child.try_wait() {
+                Ok(exited) => status = exited,
+                Err(e) => {
+                    tree.stop_sync(&mut child);
+                    return (Err(could_not_run(e)), Some(tree));
+                }
+            }
+        }
+        // Done once it exited and both outputs were read to their end, as `output()` is.
+        match (status, stdout, stderr) {
+            (Some(status), Some(out), Some(err)) => {
+                return (finish(program, status, out, err), Some(tree));
+            }
+            (s, out, err) => (status, stdout, stderr) = (s, out, err),
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            tree.stop_sync(&mut child);
+            return (Err(CommandError::TimedOut { limit }), Some(tree));
+        }
+        match outputs.recv_timeout(POLL.min(deadline - now)) {
+            Ok((Stream::Out, read)) => stdout = Some(read),
+            Ok((Stream::Err, read)) => stderr = Some(read),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            // Both outputs were read: only the exit is waited for.
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                std::thread::sleep(POLL.min(deadline.saturating_duration_since(now)));
+            }
+        }
+    }
+}
+
+/// A command that ended, as `output()` would have told it: its standard output trimmed of its
+/// last line ending, or why not (never with its standard output).
+fn finish(
+    program: &str,
+    status: std::process::ExitStatus,
+    stdout: std::io::Result<Vec<u8>>,
+    stderr: std::io::Result<Vec<u8>>,
+) -> Result<String, CommandError> {
+    let could_not_run = |e: std::io::Error| format!("could not run {program}: {e}");
+    let stdout = stdout.map_err(could_not_run)?;
+    let stderr = stderr.map_err(could_not_run)?;
+    if !status.success() {
+        // The command's error may contain hints, but never the secret (stdout).
+        let stderr = String::from_utf8_lossy(&stderr);
+        return Err(CommandError::Failed(format!(
+            "{program} exited with {status}: {}",
+            stderr.trim()
+        )));
+    }
+    let stdout = String::from_utf8(stdout)
         .map_err(|_| format!("{program} returned bytes that are not text"))?;
     Ok(stdout.trim_end_matches(['\r', '\n']).to_string())
+}
+
+/// Reads `pipe` to its end on a thread of its own and sends what it read.
+fn read_apart(
+    mut pipe: impl Read + Send + 'static,
+    stream: Stream,
+    sender: mpsc::Sender<(Stream, std::io::Result<Vec<u8>>)>,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("secret-command-output".into())
+        .spawn(move || {
+            let mut bytes = Vec::new();
+            let read = pipe.read_to_end(&mut bytes).map(|_| bytes);
+            // Nobody listens any more once the command was given up.
+            let _ = sender.send((stream, read));
+        })
+        .map(drop)
 }
 
 #[cfg(test)]
@@ -402,6 +687,120 @@ mod tests {
         ] {
             assert_eq!(s.parse::<SecretRef>().unwrap().to_string(), s);
         }
+    }
+
+    /// Runs `command` in the shell a `cmd:` secret runs in, within `limit`, and how long it took.
+    fn shell_within(
+        command: &str,
+        limit: Duration,
+    ) -> (Result<String, CommandError>, ProcessTree, Duration) {
+        let started = Instant::now();
+        let (program, process) = shell(command);
+        let (result, tree) = capture(program, process, limit);
+        let tree = tree.expect("the command started");
+        (result, tree, started.elapsed())
+    }
+
+    /// What a test command that ran out of time must have left: an error that says so, in about
+    /// the limit, and no process at all.
+    fn assert_stopped(result: &Result<String, CommandError>, tree: &ProcessTree, took: Duration) {
+        assert_eq!(result, &Err(CommandError::TimedOut { limit: LIMIT }));
+        assert!(took >= LIMIT, "it ran its time: {took:?}");
+        assert!(
+            took < LIMIT + ProcessTree::STOP_WAIT,
+            "it stopped soon after the limit: {took:?}"
+        );
+        assert!(!tree.alive(), "a process of the command is still running");
+    }
+
+    /// Long enough for `cmd` or `sh` to start and print a line on a busy machine; the commands
+    /// that must run out of it run for a minute.
+    const LIMIT: Duration = Duration::from_secs(2);
+
+    #[cfg(windows)]
+    const HANG: &str = "ping -n 60 127.0.0.1 >nul";
+    // `; true` keeps the shell waiting for `sleep` instead of becoming it.
+    #[cfg(unix)]
+    const HANG: &str = "sleep 60; true";
+
+    #[test]
+    fn a_command_that_finishes_behaves_as_before() {
+        let (result, tree, _) = shell_within("echo fake-s3cret", Duration::from_secs(20));
+        assert_eq!(result, Ok("fake-s3cret".to_string()));
+        assert!(!tree.alive());
+        // Only the last line ending goes, as before.
+        #[cfg(windows)]
+        let two_lines = "echo one& echo two";
+        #[cfg(unix)]
+        let two_lines = "printf 'one\\ntwo\\n\\n'";
+        let (result, _, _) = shell_within(two_lines, Duration::from_secs(20));
+        #[cfg(windows)]
+        assert_eq!(result, Ok("one\r\ntwo".to_string()));
+        #[cfg(unix)]
+        assert_eq!(result, Ok("one\ntwo".to_string()));
+        // A failure says the exit code and standard error, never standard output.
+        #[cfg(windows)]
+        let failing = "echo fake-s3cret& echo no such entry 1>&2& exit 3";
+        #[cfg(unix)]
+        let failing = "echo fake-s3cret; echo no such entry >&2; exit 3";
+        let (result, _, _) = shell_within(failing, Duration::from_secs(20));
+        let Err(CommandError::Failed(message)) = result else {
+            panic!("the command failed: {result:?}");
+        };
+        let program = if cfg!(windows) { "cmd" } else { "sh" };
+        assert!(
+            message.starts_with(&format!("{program} exited with")),
+            "{message}"
+        );
+        assert!(message.ends_with("no such entry"), "{message}");
+        assert!(!message.contains("s3cret"), "{message}");
+        // A program that does not exist.
+        let result = run_program("spelaion-no-such-program", &[], LIMIT);
+        let Err(CommandError::Failed(message)) = result else {
+            panic!("it could not run: {result:?}");
+        };
+        assert!(
+            message.starts_with("could not run spelaion-no-such-program"),
+            "{message}"
+        );
+    }
+
+    /// The shell waits for a program it started: both are stopped.
+    #[test]
+    fn a_command_past_its_limit_is_stopped_with_what_it_started() {
+        let (result, tree, took) = shell_within(HANG, LIMIT);
+        assert_stopped(&result, &tree, took);
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "did not finish within 2 seconds and was stopped"
+        );
+    }
+
+    /// What it printed before it hung is part of the secret: none of it is told.
+    #[test]
+    fn a_command_that_prints_part_of_its_secret_and_hangs_shows_none_of_it() {
+        #[cfg(windows)]
+        let command = format!("echo fake-s3cret-part& {HANG}");
+        #[cfg(unix)]
+        let command = format!("printf fake-s3cret-part; {HANG}");
+        let (result, tree, took) = shell_within(&command, LIMIT);
+        assert_stopped(&result, &tree, took);
+        let error = result.unwrap_err();
+        assert!(!error.to_string().contains("s3cret"), "{error}");
+        assert!(!format!("{error:?}").contains("s3cret"), "{error:?}");
+    }
+
+    /// The shell ends at once, but a program it left in the background still holds its output
+    /// (on Windows a grandchild inherits the pipe): reading to its end would wait for that
+    /// program, so the limit stops it too.
+    #[test]
+    fn a_program_left_holding_the_output_is_stopped_at_the_limit() {
+        #[cfg(windows)]
+        let command = "start /b ping -n 60 127.0.0.1& echo fake-s3cret";
+        #[cfg(unix)]
+        let command = "sleep 60 & echo fake-s3cret";
+        let (result, tree, took) = shell_within(command, LIMIT);
+        assert_stopped(&result, &tree, took);
     }
 
     #[test]

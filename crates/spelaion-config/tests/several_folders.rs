@@ -559,3 +559,244 @@ fn one_folder_a_tunnelled_connections_definition_holds_its_folders_known_hosts()
     assert_eq!(added[2], changed[2]);
     assert_eq!(added[3], changed[3]);
 }
+
+/// SDB-530: every folder loads the same personal layer, so its broken files are among every
+/// folder's problems. Each problem says its layer: a page with several folders lists the
+/// personal ones once and each folder only its own; one folder open still has all of them.
+#[test]
+fn the_personal_layers_problems_are_told_apart_from_each_folders() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Folders::new("personal-problems");
+    let broken = "schema_version = 1\nengine = \"sqlite\"\n";
+    let mine = fx.write("user/connections/mine.toml", broken);
+    let user_toml = fx.write("user/user.toml", "not toml at all");
+    let types = fx.write("user/connection-types.toml", "schema_version = 0\n");
+    let in_a = fx.write("a/.spelaion/connections/orders.toml", broken);
+    let types_a = fx.write("a/.spelaion/connection-types.toml", "schema_version = 0\n");
+    fx.write("b/.spelaion/connections/fine.toml", &sqlite("dev"));
+    std::fs::create_dir_all(fx.path("a/.spelunk")).unwrap();
+
+    let files = |config: &Config, source: Source| {
+        let mut files: Vec<PathBuf> = config
+            .problems_of(source)
+            .map(|problem| problem.file.clone())
+            .collect();
+        files.sort();
+        files
+    };
+    let mut personal = vec![mine, user_toml, types];
+    personal.sort();
+    let a = fx.load("a");
+    let b = fx.load("b");
+    assert_eq!(files(&a, Source::User), personal);
+    assert_eq!(
+        files(&b, Source::User),
+        personal,
+        "the same in every folder"
+    );
+    let mut own_a = vec![in_a, types_a, fx.path("a/.spelunk")];
+    own_a.sort();
+    assert_eq!(
+        files(&a, Source::Workspace),
+        own_a,
+        "the old folder's notice too"
+    );
+    assert_eq!(files(&b, Source::Workspace), Vec::<PathBuf>::new());
+    // Nothing is lost: one folder open shows all of them, as before.
+    assert_eq!(a.problems.len(), personal.len() + own_a.len());
+    assert_eq!(
+        files(&fx.personal_only(), Source::User),
+        personal,
+        "no folder open"
+    );
+}
+
+/// A new repository connection through the network profile `tunnel`, as the connection form
+/// sends it.
+fn draft_through(tunnel: &str) -> spelaion_config::ConnectionDraft {
+    spelaion_config::ConnectionDraft {
+        source: Source::Workspace,
+        folder: String::new(),
+        name: "Orders".into(),
+        description: String::new(),
+        tags: Vec::new(),
+        engine: spelaion_config::Engine::Postgres,
+        env: String::new(),
+        host: "db.internal".into(),
+        port: Some(5432),
+        database: "orders".into(),
+        engine_kind: None,
+        external_engine: None,
+        file_folder: false,
+        pooler: None,
+        cleartext_password: false,
+        databases: Vec::new(),
+        all_databases: false,
+        user: "app".into(),
+        password: spelaion_config::PasswordChoice::Prompt,
+        tls_mode: spelaion_config::TlsModeConfig::Disable,
+        tls_ca: String::new(),
+        tls_cert: String::new(),
+        tls_key: String::new(),
+        tunnel: tunnel.into(),
+        local_port: None,
+        sqlite3: String::new(),
+        kubernetes: None,
+        read_only: false,
+        keepalive: None,
+        connect_timeout: None,
+        statement_timeout: None,
+        mcp_exposed: false,
+        mcp_writes: spelaion_config::WritePolicy::Deny,
+        mcp_functions: Vec::new(),
+        session: Default::default(),
+        masking: Default::default(),
+    }
+}
+
+/// SDB-529: the add-connection form reads the folder chosen in "Save in" as that folder's own
+/// `Config`: its network profiles with the personal ones (never another folder's), its team
+/// types only once it is trusted, and a draft through its profile resolves only there, asking
+/// to trust that folder first.
+#[test]
+fn several_folders_a_new_connection_draft_reads_only_the_folder_it_goes_into() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Folders::new("form-folder");
+    fx.write("a/.spelaion/tunnels/only-a.toml", &bastion("a.internal"));
+    fx.write("b/.spelaion/tunnels/only-b.toml", &bastion("b.internal"));
+    fx.write("user/tunnels/mine.toml", &bastion("mine.internal"));
+    fx.write(
+        "a/.spelaion/connection-types.toml",
+        "schema_version = 1\n\n[types.staging_a]\nname = \"Staging A\"\nconfirm_execution = true\n",
+    );
+    let (a, b) = (fx.load("a"), fx.load("b"));
+    let open = [&a, &b];
+    let names = |config: &Config| {
+        let mut names: Vec<String> = config.tunnels.iter().map(|t| t.name.clone()).collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(names(&a), ["mine", "only-a"]);
+    assert_eq!(names(&b), ["mine", "only-b"]);
+
+    let has_type = |config: &Config, trust: &TrustStore| {
+        spelaion_config::ConnectionTypes::load(config, trust)
+            .all()
+            .iter()
+            .any(|t| t.id == "staging_a")
+    };
+    let untrusted = TrustStore::load(&fx.path("user")).unwrap();
+    assert!(!has_type(&a, &untrusted), "an untrusted folder's types");
+    let draft = draft_through("only-a");
+    let resolve =
+        |config: &Config, trust: &TrustStore, draft: &spelaion_config::ConnectionDraft| {
+            Resolver::new(config, trust, &FakeBackend::default())
+                .with_open_folders(&open)
+                .resolve_draft(draft)
+        };
+    match resolve(&a, &untrusted, &draft) {
+        Err(ResolveError::Untrusted { root }) => assert_eq!(
+            std::fs::canonicalize(root).unwrap(),
+            std::fs::canonicalize(fx.path("a")).unwrap()
+        ),
+        other => panic!("expected folder a to need trust, got {:?}", other.err()),
+    }
+
+    let trust = fx.trust_both();
+    assert!(has_type(&a, &trust));
+    assert!(!has_type(&b, &trust), "never another folder's type");
+    let tunnel = resolve(&a, &trust, &draft).unwrap().tunnel.unwrap();
+    assert_eq!(tunnel.name, "only-a");
+    assert_eq!(tunnel.hops[0].host, "a.internal");
+    assert_eq!(
+        tunnel.folder.map(|f| std::fs::canonicalize(f).unwrap()),
+        Some(std::fs::canonicalize(fx.path("a")).unwrap())
+    );
+    // The shown folder (b) has no only-a, and a has no only-b: neither is reached.
+    assert!(resolve(&b, &trust, &draft).is_err());
+    assert!(resolve(&a, &trust, &draft_through("only-b")).is_err());
+}
+
+/// SDB-659: the network profiles the connection form offers a personal connection are the ones
+/// connecting would use with the open folders: every personal one, each repository one exactly
+/// one open folder has (from that folder), never one two folders have, and a personal one
+/// before a folder's of the same name. With one folder open, that folder's and the personal ones.
+#[test]
+fn several_folders_a_personal_connection_is_offered_the_profiles_connecting_would_use() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Folders::new("personal-profiles");
+    fx.write("a/.spelaion/tunnels/only-a.toml", &bastion("a.internal"));
+    fx.write(
+        "a/.spelaion/tunnels/shared.toml",
+        &bastion("jump.a.internal"),
+    );
+    fx.write(
+        "a/.spelaion/tunnels/mine.toml",
+        &bastion("not-mine.internal"),
+    );
+    fx.write("b/.spelaion/tunnels/only-b.toml", &bastion("b.internal"));
+    fx.write(
+        "b/.spelaion/tunnels/shared.toml",
+        &bastion("jump.b.internal"),
+    );
+    fx.write("user/tunnels/mine.toml", &bastion("mine.internal"));
+    let (a, b) = (fx.load("a"), fx.load("b"));
+    let offered = |own: &Config, open: &[&Config]| {
+        let mut offered: Vec<(String, Source, String)> =
+            spelaion_config::personal_connection_profiles(own, open)
+                .into_iter()
+                .map(|(_, tunnel)| {
+                    (
+                        tunnel.name.clone(),
+                        tunnel.source,
+                        tunnel.file.hops[0].host.clone(),
+                    )
+                })
+                .collect();
+        offered.sort();
+        offered
+    };
+    let config_root = spelaion_config::repository_scope;
+    let row = |name: &str, source: Source, host: &str| (name.to_string(), source, host.to_string());
+    assert_eq!(
+        offered(&b, &[&a, &b]),
+        [
+            row("mine", Source::User, "mine.internal"),
+            row("only-a", Source::Workspace, "a.internal"),
+            row("only-b", Source::Workspace, "b.internal"),
+        ],
+        "shared is in two folders: connecting refuses it, so it is not offered"
+    );
+    // Each one comes from the folder that has it.
+    for (config, tunnel) in spelaion_config::personal_connection_profiles(&b, &[&a, &b]) {
+        let expected = match tunnel.name.as_str() {
+            "only-a" => config_root(&a),
+            "only-b" | "mine" => config_root(&b),
+            other => panic!("not offered: {other}"),
+        };
+        assert_eq!(config_root(config), expected, "{}", tunnel.name);
+    }
+    // Every one offered resolves for a personal connection; the one left out does not.
+    let trust = fx.trust_both();
+    for (name, works) in [
+        ("only-a", true),
+        ("only-b", true),
+        ("mine", true),
+        ("shared", false),
+    ] {
+        fx.write("user/connections/through.toml", &through(name));
+        let (a, b) = (fx.load("a"), fx.load("b"));
+        let result = resolve(&b, &[&a, &b], &trust, &personal("through"));
+        assert_eq!(result.is_ok(), works, "{name}: {:?}", result.err());
+    }
+    // One folder open: its profiles and the personal ones, as before.
+    let (a, _) = (fx.load("a"), fx.load("b"));
+    assert_eq!(
+        offered(&a, &[&a]),
+        [
+            row("mine", Source::User, "mine.internal"),
+            row("only-a", Source::Workspace, "a.internal"),
+            row("shared", Source::Workspace, "jump.a.internal"),
+        ]
+    );
+}

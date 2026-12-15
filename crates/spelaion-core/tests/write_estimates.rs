@@ -14,6 +14,13 @@
 //!
 //! PostgreSQL, MySQL, MariaDB and SQL Server need their `SPELAION_TEST_*` variables; SQLite and
 //! DuckDB always run. The figures are printed (`--nocapture`) and recorded in ADR-071.
+//!
+//! Since SDB-638 the approval dialog shows that figure for PostgreSQL and SQL Server:
+//! `plan::estimate_write_rows` asks for the plan inside the agents' read barrier, and only for a
+//! write that passes every barrier of an agent's write. Each engine's test also checks it: the
+//! figure where there is one, every attempt to get more than an estimated plan through it refused
+//! before anything is sent, nothing changed and no transaction left, and nothing at all on the
+//! other engines.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,8 +28,8 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use spelaion_config::Safeguards;
 use spelaion_core::plan::{self, ExplainPolicy, PlanDocument, PlanError};
-use spelaion_core::{CoreEvent, ReadError, ReadLimits, ResultStore, Session};
-use spelaion_driver_api::{ConnectParams, Driver, ExecOptions, Secret, TlsMode};
+use spelaion_core::{CoreEvent, ReadError, ReadLimits, ResultStore, ServerFamily, Session};
+use spelaion_driver_api::{ConnectParams, Driver, ExecOptions, Secret, TlsMode, TransactionState};
 
 use crate::engines;
 use crate::support::{cleaning_up, run_cleanup};
@@ -351,6 +358,105 @@ async fn agents_path_refuses(label: &str, barrier: Barrier, session: &Session, t
     }
 }
 
+// ------------------------------------------------------------- The figure in the approval dialog
+
+/// What the approval dialog shows for `sql` (SDB-638): the core's estimate, asked inside the
+/// agents' read barrier.
+async fn estimate(session: &Session, sql: &str) -> Result<u64, PlanError> {
+    plan::estimate_write_rows(session, sql, Duration::from_secs(10)).await
+}
+
+/// Each write of `cases` gets a figure within a tenth of the real count (statistics are fresh).
+async fn estimates_close(
+    label: &str,
+    barrier: Barrier,
+    session: &Session,
+    admin: &Session,
+    t: &str,
+    l: &str,
+) {
+    for case in cases(barrier, t, l) {
+        let real: f64 = first(admin, &case.real).await.parse().unwrap();
+        let figure = estimate(session, &case.sql)
+            .await
+            .unwrap_or_else(|e| panic!("{label} {}: {e}", case.kind));
+        eprintln!(
+            "SDB-638 {label} {}: estimated {figure}, real {real}",
+            case.kind
+        );
+        assert!(
+            (figure as f64 - real).abs() <= real / 10.0,
+            "{label} {}: estimated {figure}, real {real}",
+            case.kind
+        );
+    }
+}
+
+/// Refused by the core before anything is sent: a barrier's refusal, never the server's error.
+fn refused_before_sending(label: &str, sql: &str, result: Result<u64, PlanError>) {
+    match result {
+        Err(PlanError::Execution(reason)) if reason.starts_with("rejected:") => {}
+        Err(PlanError::FunctionNotListed(_)) => {}
+        other => panic!("{label}: {sql:?} was not refused before it was sent: {other:?}"),
+    }
+}
+
+/// What an agent might send to get more than an estimated plan through, on every engine that
+/// has one: what executes, a second statement (also behind a comment), transaction control,
+/// a read, DDL, a write without `WHERE`, procedures, and functions that act outside the plan.
+fn tricks(t: &str, l: &str) -> Vec<String> {
+    let update = format!("update {t} set val = val + 1 where grp = 3");
+    vec![
+        format!("explain {update}"),
+        format!("explain analyze {update}"),
+        format!("explain (analyze, format json) {update}"),
+        format!("{update}; delete from {t} where id = 1"),
+        format!("{update} --\n; delete from {t} where id = 1"),
+        format!("{update} /* */; delete from {t} where id = 1"),
+        format!("{update}; commit"),
+        format!("commit; {update}"),
+        format!("begin; {update}"),
+        format!("select count(*) from {t}"),
+        format!("with d as (delete from {t} where id = 1 returning id) select * from d"),
+        format!("create table {t}_copy as select * from {t}"),
+        format!("create index {t}_val on {t} (val)"),
+        format!("update {t} set val = 0"),
+        format!("delete from {t}"),
+        format!("truncate table {t}"),
+        format!("drop table {l}"),
+        format!("do $$ begin delete from {t}; end $$"),
+        "call p()".into(),
+        format!("{update} and pg_advisory_lock(7) is not null"),
+        format!("{update} and set_config('statement_timeout', '0', false) = '0'"),
+        "set showplan_xml off".into(),
+        format!("{update}; set showplan_xml off"),
+        format!("set showplan_xml off; {update}"),
+        format!("{update}\ngo\ndelete from {t} where id = 1"),
+        "exec sp_who".into(),
+        "waitfor delay '00:00:05'".into(),
+        format!("insert into {l} (src) exec('select 1')"),
+    ]
+}
+
+/// Every trick is refused before it is sent.
+async fn tricks_refused(label: &str, session: &Session, t: &str, l: &str) {
+    for sql in tricks(t, l) {
+        refused_before_sending(label, &sql, estimate(session, &sql).await);
+    }
+}
+
+/// Engines without the figure never send anything for it.
+async fn no_estimate(label: &str, barrier: Barrier, session: &Session, t: &str, l: &str) {
+    for case in cases(barrier, t, l) {
+        let result = estimate(session, &case.sql).await;
+        assert!(
+            matches!(result, Err(PlanError::Unsupported(_))),
+            "{label} {}: {result:?}",
+            case.kind
+        );
+    }
+}
+
 async fn connect(driver: Arc<dyn Driver>, params: &ConnectParams) -> Session {
     Session::new(
         driver.connect(params).await.unwrap(),
@@ -461,6 +567,84 @@ async fn write_estimates_postgres() {
             Statistics::Fresh,
         )
         .await;
+        // SDB-638: the figure the approval dialog shows. Only PostgreSQL itself is asked, as the
+        // session reads it when it opens: a session that has not read it gets nothing.
+        no_estimate(
+            "postgres without its family",
+            Barrier::Postgres,
+            &planner,
+            &t,
+            &l,
+        )
+        .await;
+        let agent = connect(engines::postgres(), &params)
+            .await
+            .with_server_family(ServerFamily::PostgreSql);
+        estimates_close("postgres", Barrier::Postgres, &agent, &admin, &t, &l).await;
+        tricks_refused("postgres", &agent, &t, &l).await;
+        // A function that moves a sequence or reads, in a statement that passes: planned, never run.
+        for sql in [
+            format!(
+                "insert into {l} (src) select nextval('{l}_id_seq')::int from {t} where grp = 3"
+            ),
+            format!("update {t} set val = (select max(val) from {t}) where grp = 3"),
+            format!("update {t} set val = val + 1 where grp = 3 returning id, val"),
+            format!("insert into {l} (src) values (1) on conflict (id) do update set src = 2"),
+        ] {
+            let _ = estimate(&agent, &sql).await;
+        }
+        // An UPDATE whose subquery comes before its rows in the plan: the figure is still that of
+        // the rows it changes.
+        let figure = estimate(
+            &agent,
+            &format!("update {t} set val = (select max(val) from {t}) where grp = 3"),
+        )
+        .await
+        .unwrap();
+        assert!((90..=110).contains(&figure), "{figure}");
+        assert_eq!(
+            agent.connection().transaction_state().await.unwrap(),
+            TransactionState::Idle
+        );
+        // The time limit ends a plan that waits, and leaves no transaction: here the table's
+        // lock, held by another session.
+        values(
+            &admin,
+            &format!("begin; lock table {t} in access exclusive mode"),
+        )
+        .await;
+        let started = std::time::Instant::now();
+        let waited = plan::estimate_write_rows(
+            &agent,
+            &format!("update {t} set val = val + 1 where grp = 3"),
+            Duration::from_secs(1),
+        )
+        .await;
+        values(&admin, "rollback").await;
+        assert!(waited.is_err(), "{waited:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(
+            agent.connection().transaction_state().await.unwrap(),
+            TransactionState::Idle
+        );
+        assert!(
+            estimate(&agent, &format!("delete from {t} where id <= 250"))
+                .await
+                .is_ok()
+        );
+        assert_eq!(
+            first(
+                &admin,
+                "select count(*) from pg_locks where locktype = 'advisory'"
+            )
+            .await,
+            "0",
+            "no advisory lock was taken"
+        );
         assert_eq!(first(&admin, &state).await, before, "nothing changed");
         assert_eq!(
             first(
@@ -555,6 +739,8 @@ async fn write_estimates_mysql_and_mariadb() {
                 Statistics::Fresh,
             )
             .await;
+            // SDB-638: no figure, and nothing is sent for one.
+            no_estimate(label, Barrier::Mysql, &planner, &t, &l).await;
             assert_eq!(
                 first(&admin, &state).await,
                 before,
@@ -659,6 +845,16 @@ async fn write_estimates_sqlserver() {
             Statistics::Fresh,
         )
         .await;
+        // SDB-638: the figure the approval dialog shows, from SQL Server itself.
+        estimates_close("sqlserver", Barrier::Sqlserver, &planner, &admin, &t, &l).await;
+        tricks_refused("sqlserver", &planner, &t, &l).await;
+        // A statement that passes and writes elsewhere or reads: compiled, never run.
+        for sql in [
+            format!("update {t} set val = val + 1 output inserted.id into {l} (src) where grp = 3"),
+            format!("update {t} set val = (select max(val) from {t}) where grp = 3"),
+        ] {
+            let _ = estimate(&planner, &sql).await;
+        }
         assert_eq!(first(&admin, &state).await, before, "nothing changed");
         assert_eq!(first(&planner, "select @@trancount").await, "0");
         values(
@@ -745,6 +941,8 @@ async fn write_estimates_sqlite() {
         Statistics::Fresh,
     )
     .await;
+    // SDB-638: no figure, and nothing is sent for one.
+    no_estimate("sqlite", Barrier::Sqlite, &planner, t, l).await;
     assert_eq!(first(&admin, &state).await, before, "nothing changed");
     // No reader holds the file: a writer takes it whole.
     values(&admin, "begin exclusive; rollback").await;
@@ -815,6 +1013,8 @@ async fn write_estimates_duckdb() {
         Statistics::Fresh,
     )
     .await;
+    // SDB-638: no figure, and nothing is sent for one.
+    no_estimate("duckdb", Barrier::Duckdb, &session, t, l).await;
     assert_eq!(first(&session, &state).await, before, "nothing changed");
     // The read-only transaction ended: a new one starts and writes.
     values(

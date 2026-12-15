@@ -85,3 +85,30 @@ pub(crate) fn profile<'a>(
         _ => Profile::Several(found.into_iter().map(|(config, _)| config).collect()),
     }
 }
+
+/// The network profiles a personal connection loaded in `own` may name with `open` folders
+/// (ADR-075), each with the folder's configuration it comes from, as [`profile`] finds them:
+/// every personal one, then each repository one exactly one open folder has, once by name.
+/// A name two folders have is left out, since connecting refuses it. What the connection
+/// form offers a personal connection, so it never offers one connecting would refuse, nor
+/// leaves out one it would use.
+pub fn personal_connection_profiles<'a>(
+    own: &'a Config,
+    open: &[&'a Config],
+) -> Vec<(&'a Config, &'a TunnelEntry)> {
+    let mut names: Vec<&'a str> = Vec::new();
+    for config in std::iter::once(own).chain(folders_for(own, open, Source::User)) {
+        for tunnel in &config.tunnels {
+            if !names.contains(&tunnel.name.as_str()) {
+                names.push(&tunnel.name);
+            }
+        }
+    }
+    names
+        .into_iter()
+        .filter_map(|name| match profile(own, open, Source::User, name) {
+            Profile::Found(config, tunnel) => Some((config, tunnel)),
+            Profile::Missing | Profile::Several(_) => None,
+        })
+        .collect()
+}

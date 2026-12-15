@@ -500,6 +500,60 @@ fn set_and_unset_change_values_from_their_line_on_for_this_run_only() {
 }
 
 #[test]
+fn a_set_value_holding_a_semicolon_in_code_is_told() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let told = |name: &str, before| {
+        vec![spelaion_core::ScriptEcho {
+            before,
+            line: spelaion_core::EchoLine::SetHoldsSemicolon(name.into()),
+        }]
+    };
+    for &engine in SQL_ENGINES {
+        let d = dialect(engine);
+        // ADR-110: the rest of the line is the value, so `select 2` never runs (SDB-668).
+        let script = "select 1; @set x = 1; select 2\nselect 3";
+        let resolved = spelaion_core::resolve_script(d.as_ref(), script, &values(&[]), None)
+            .unwrap_or_else(|e| panic!("{engine}: {e}"));
+        let statements: Vec<&str> = d
+            .split_statements(&resolved.text)
+            .iter()
+            .map(|s| s.text(&resolved.text))
+            .collect();
+        assert_eq!(statements, ["select 1", "select 3"], "{engine}");
+        assert_eq!(resolved.echoes, told("x", 1), "{engine}");
+        // At a line's start too, and a `;` that only ends the line.
+        for script in ["@set y = a; delete from t", "@set y = 1;"] {
+            let resolved = spelaion_core::resolve_script(d.as_ref(), script, &values(&[]), None)
+                .unwrap_or_else(|e| panic!("{engine}: {script:?}: {e}"));
+            assert_eq!(resolved.echoes, told("y", 0), "{engine}: {script:?}");
+        }
+        // A `;` in a string or a comment is the value's text: nothing to tell.
+        for script in ["@set y = 'a;b'", "@set y = 1 -- a; b", "@set y = 1"] {
+            let resolved = spelaion_core::resolve_script(d.as_ref(), script, &values(&[]), None)
+                .unwrap_or_else(|e| panic!("{engine}: {script:?}: {e}"));
+            assert!(resolved.echoes.is_empty(), "{engine}: {script:?}");
+        }
+    }
+    // Quotes are the dialect's own: a quoted body in PostgreSQL, a quoted name in MySQL.
+    for (engine, value) in [("postgres", "$$a;b$$"), ("mysql", "`a;b`")] {
+        let script = format!("@set y = {value}");
+        let resolved =
+            spelaion_core::resolve_script(dialect(engine).as_ref(), &script, &values(&[]), None)
+                .unwrap();
+        assert!(resolved.echoes.is_empty(), "{engine}: {script:?}");
+    }
+    let postgres = dialect("postgres");
+    let resolved =
+        spelaion_core::resolve_script(postgres.as_ref(), "@set y = `a;b`", &values(&[]), None)
+            .unwrap();
+    assert_eq!(
+        resolved.echoes,
+        told("y", 0),
+        "postgres reads no backtick quotes"
+    );
+}
+
+#[test]
 fn a_read_only_connection_runs_commands_and_reads_and_refuses_a_write() {
     let _turn = crate::serial::file_turn(module_path!());
     for engine in [

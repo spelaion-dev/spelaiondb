@@ -6,7 +6,14 @@ only where to find one (the keychain, an environment variable, 1Password, any co
 personal values such as each person's database user go in `${user.…}` variables.
 
 A repository's connections are not used until you trust it, and trusting is not forever
-(ADR-022): SpelaionDB remembers each connection and tunnel as you trusted it. If a pull
+(ADR-022). Before you trust it, the dialog lists every program its connection and tunnel files
+can start, read from the files as written (nothing is run or read to list them): each with its
+file, its key and its text, such as a `cmd:` or `op://` password, a hop's `command`,
+`kubectl` and a kubeconfig, the AWS CLI for SSM, `sqlite3` on the server of a remote SQLite
+file, `SqlLocalDB` for a LocalDB instance, Java for H2 and HSQLDB files, and a plugin you added
+for an external engine. When none does it says so, and a file it could not read is named
+instead, never counted as starting nothing. `spelaiondb trust` prints the same list before it
+trusts. SpelaionDB then remembers each connection and tunnel as you trusted it. If a pull
 changes one (another server, secret, tunnel or command) or adds a new one, it is not used
 until you have seen what changed, field by field, and accepted it. Changes you make through
 the app's forms are yours and need no review. `spelaiondb trust <folder>` does the same from a
@@ -28,6 +35,16 @@ name of their key) goes in `${user.…}` variables, such as `user = "${user.db_u
 first time a connection needs one you have not defined, SpelaionDB asks for every missing
 value at once and saves it in the `[vars]` section of your `user.toml`, outside the
 repository; `spelaiondb mcp` says which ones to add instead.
+
+A password kept in the system keychain belongs to the repository (ADR-111). `password = { secret
+= "keychain" }` is the connection's own entry; `keychain:<name>` in a repository's file is an entry
+of that repository, kept under its folder's path, so two repositories that both write
+`keychain:shared-db` each have their own, and neither reads the one a personal connection named
+`shared-db`. A repository's file can never name another repository's, a personal connection's or
+an SSH key's entry: a name that starts with `~/`, `repo:`, `key:`, `ssh~/` or `ssh-repo:` is
+refused, in personal files too. The first time a repository's named entry is used, the password is
+asked and **Remember** keeps it there. Earlier versions read the bare name for a repository too:
+an entry saved that way is not read for the repository, so its password is asked once more.
 
 A connection lets agents call only its engine's harmless built-in functions plus the ones its
 file names in `[mcp] functions` (ADR-072; see [Functions agents may call](mcp.md#functions-agents-may-call)).

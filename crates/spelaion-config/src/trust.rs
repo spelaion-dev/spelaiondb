@@ -364,8 +364,23 @@ impl TrustStore {
         })
     }
 
+    /// The folder the store was loaded from, to load it again ([`TrustStore::load`]).
+    pub(crate) fn dir(&self) -> &Path {
+        self.path.parent().unwrap_or(Path::new(""))
+    }
+
     pub fn is_trusted(&self, root: &Path) -> bool {
         self.trusted.contains(&canonical(root))
+    }
+
+    /// Whether the store names `root` at all, exactly as written: trusted, trusted before
+    /// ADR-022, or with an item pinned. A repository that is no longer on disk is still known
+    /// here until its trust is revoked (ADR-113 reads an old keychain name only when no other
+    /// known repository could have written it).
+    pub(crate) fn knows(&self, root: &Path) -> bool {
+        self.trusted.contains(root)
+            || self.legacy.contains(root)
+            || self.pins.keys().any(|(pinned, _)| pinned == root)
     }
 
     /// Trusts the repository open in `config` and records each of its items as it is now.

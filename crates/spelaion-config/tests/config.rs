@@ -11,7 +11,8 @@ use spelaion_config::{
     SshAuth, SystemBackend, TlsModeConfig, TrustStore, TunnelDraft, TunnelDraftOptions, TunnelFile,
     TunnelPasswords, TunnelSettings, WritePolicy, add_connection, add_tunnel, connection_account,
     connection_password_stored, create_connection, delete_connection, delete_tunnel, load,
-    proxy_account, set_value, slug, tunnel_account, tunnel_passwords_stored, update_tunnel,
+    named_account, proxy_account, set_value, slug, tunnel_account, tunnel_passwords_stored,
+    update_tunnel,
 };
 use spelaion_driver_api::{Secret, TlsMode};
 
@@ -72,7 +73,7 @@ struct FakeBackend {
     /// The keychain is there, but reading fails (locked, refused).
     locked_read: bool,
     /// Simulates a helper failing with private command output.
-    run_error: Option<String>,
+    run_error: Option<spelaion_config::CommandError>,
     /// Writes answer `Ok` and keep nothing, as a Secret Service that accepts an item and
     /// loses it.
     drops_writes: bool,
@@ -125,7 +126,7 @@ impl SecretBackend for FakeBackend {
         self.env.get(name).cloned()
     }
 
-    fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
+    fn run(&self, program: &str, args: &[&str]) -> Result<String, spelaion_config::CommandError> {
         self.runs
             .lock()
             .unwrap()
@@ -133,7 +134,7 @@ impl SecretBackend for FakeBackend {
         Ok(format!("output-of-{program}"))
     }
 
-    fn run_shell(&self, command: &str) -> Result<String, String> {
+    fn run_shell(&self, command: &str) -> Result<String, spelaion_config::CommandError> {
         self.runs.lock().unwrap().push(format!("shell {command}"));
         if let Some(error) = &self.run_error {
             return Err(error.clone());
@@ -450,7 +451,9 @@ fn secrets_resolve_from_each_source() {
         })
     ));
     let failing_helper = FakeBackend {
-        run_error: Some("stderr PRIVATE_DIAGNOSTIC cmd:private-command".into()),
+        run_error: Some(spelaion_config::CommandError::Failed(
+            "stderr PRIVATE_DIAGNOSTIC cmd:private-command".into(),
+        )),
         ..FakeBackend::default()
     };
     let error = Resolver::new(
@@ -470,6 +473,31 @@ fn secrets_resolve_from_each_source() {
     assert!(public.contains("command"), "{public}");
     assert!(!public.contains("private-command"), "{public}");
     assert!(!public.contains("PRIVATE_DIAGNOSTIC"), "{public}");
+    // A command that ran out of time says so, still without its reference.
+    let hanging_helper = FakeBackend {
+        run_error: Some(spelaion_config::CommandError::TimedOut {
+            limit: spelaion_config::SECRET_COMMAND_LIMIT,
+        }),
+        ..FakeBackend::default()
+    };
+    let error = Resolver::new(
+        &with_password(&fx, "cmd:private-command"),
+        &fx.trusted(),
+        &hanging_helper,
+    )
+    .resolve(&ws("db"))
+    .unwrap_err();
+    assert!(matches!(
+        &error,
+        ResolveError::SecretProviderTimedOut {
+            provider: spelaion_config::SecretProviderKind::Command,
+            limit,
+        } if *limit == spelaion_config::SECRET_COMMAND_LIMIT
+    ));
+    assert_eq!(
+        error.to_string(),
+        "the configured command secret provider did not finish within 30 seconds and was stopped"
+    );
     assert!(matches!(
         password("vault://x"),
         Err(ResolveError::Config(_))
@@ -512,6 +540,189 @@ fn keychain_asks_the_first_time_and_remembers() {
         second.connect_params(None).password,
         Some(Secret::new("stored"))
     );
+}
+
+/// Names the app gives other entries, each with a value a repository's file must never read
+/// (ADR-111): another repository's connection, a personal connection, a key's remembered
+/// passphrase and SpelaionSSH's own entries.
+const OTHER_ENTRIES: [&str; 5] = [
+    "repo:/work/another-repo/orders/password",
+    "~/orders/password",
+    "key:/home/ana/.ssh/id_ed25519",
+    "ssh~/bastion/password",
+    "ssh-repo:/work/another-repo/bastion/password",
+];
+
+fn keychain_with_other_entries() -> FakeBackend {
+    let backend = FakeBackend::default();
+    let mut keychain = backend.keychain.lock().unwrap();
+    for (i, entry) in OTHER_ENTRIES.iter().enumerate() {
+        keychain.insert((*entry).into(), format!("other-secret-{i}"));
+    }
+    keychain.insert("shared-db".into(), "personal-shared".into());
+    drop(keychain);
+    backend
+}
+
+#[test]
+fn a_repository_named_keychain_entry_is_its_own() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("named-own");
+    let backend = keychain_with_other_entries();
+    let config = with_password(&fx, "keychain:shared-db");
+    let trust = fx.trusted();
+    let resolver = Resolver::new(&config, &trust, &backend);
+
+    // Under the repository's canonical path, as its own entries are.
+    let scoped = named_account(&config, Source::Workspace, "shared-db").unwrap();
+    let root = repo_account(&fx, "x");
+    let root = root.strip_suffix("x/password").unwrap();
+    assert_eq!(scoped, format!("{root}shared-db"));
+    assert!(scoped.starts_with("repo:"), "{scoped}");
+
+    // The raw name a personal file reads is not read: asked, and remembered under the
+    // repository's name.
+    let first = resolver.resolve(&ws("db")).unwrap();
+    assert_eq!(
+        first.password,
+        Password::Prompt {
+            save_to: Some(scoped.clone())
+        }
+    );
+    resolver
+        .remember_password(&scoped, &Secret::new("team-value"))
+        .unwrap();
+    let second = resolver.resolve(&ws("db")).unwrap();
+    assert_eq!(second.password, Password::Value(Secret::new("team-value")));
+    assert_eq!(
+        backend.keychain.lock().unwrap()["shared-db"],
+        "personal-shared",
+        "the personal entry of that name is left as it was"
+    );
+
+    // A name that climbs out of the repository's path is still under it: an entry's name is
+    // text, never a path.
+    let climbing = named_account(
+        &config,
+        Source::Workspace,
+        "../another-repo/orders/password",
+    )
+    .unwrap();
+    assert!(climbing.starts_with(root), "{climbing}");
+    assert!(!OTHER_ENTRIES.contains(&climbing.as_str()));
+}
+
+#[test]
+fn a_repository_cannot_name_another_repository_a_personal_or_a_key_entry() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("named-other");
+    let backend = keychain_with_other_entries();
+    for entry in OTHER_ENTRIES {
+        let config = with_password(&fx, &format!("keychain:{entry}"));
+        // Each reference is a new version of the file: trusted as written.
+        let trust = fx.trusted();
+        let error = Resolver::new(&config, &trust, &backend)
+            .resolve(&ws("db"))
+            .unwrap_err();
+        assert!(
+            matches!(error, ResolveError::Config(_)),
+            "{entry}: {error:?}"
+        );
+        let message = error.to_string();
+        assert!(message.contains("write \"keychain\""), "{entry}: {message}");
+        assert!(!message.contains("other-secret"), "{entry}: {message}");
+        assert!(
+            named_account(&config, Source::Workspace, entry).is_err(),
+            "{entry}"
+        );
+        // `spelaiondb check` says so before anyone connects.
+        let findings = spelaion_config::check_workspace(&fx.repo());
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.severity == spelaion_config::Severity::Error
+                    && f.message.contains(&format!("keychain:{entry}"))),
+            "{entry}: {findings:?}"
+        );
+    }
+
+    // Nor through a repository network profile's hop.
+    fx.write(
+        "repo/.spelaion/connections/db.toml",
+        "schema_version = 1\nengine = \"postgres\"\nhost = \"h\"\ndatabase = \"d\"\nuser = \"u\"\ntunnel = \"hop\"\n",
+    );
+    for entry in OTHER_ENTRIES {
+        fx.write(
+            "repo/.spelaion/tunnels/hop.toml",
+            &format!(
+                "schema_version = 1\n\n[[hops]]\nhost = \"jump\"\nuser = \"ops\"\nauth = [\"password\"]\npassword = {{ secret = \"keychain:{entry}\" }}\n"
+            ),
+        );
+        let config = load(Some(&fx.repo()), &fx.user());
+        let trust = fx.trusted();
+        let error = Resolver::new(&config, &trust, &backend)
+            .resolve(&ws("db"))
+            .unwrap_err();
+        assert!(
+            matches!(error, ResolveError::Config(_)),
+            "{entry}: {error:?}"
+        );
+    }
+    // A name of its own is under the repository's path there too.
+    fx.write(
+        "repo/.spelaion/tunnels/hop.toml",
+        "schema_version = 1\n\n[[hops]]\nhost = \"jump\"\nuser = \"ops\"\nauth = [\"password\"]\npassword = { secret = \"keychain:shared-db\" }\n",
+    );
+    let config = load(Some(&fx.repo()), &fx.user());
+    let trust = fx.trusted();
+    let resolved = Resolver::new(&config, &trust, &backend)
+        .resolve(&ws("db"))
+        .unwrap();
+    assert_eq!(
+        resolved.tunnel.unwrap().hops[0].password,
+        Password::Prompt {
+            save_to: Some(named_account(&config, Source::Workspace, "shared-db").unwrap())
+        }
+    );
+}
+
+#[test]
+fn a_personal_named_keychain_entry_is_the_name_itself() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("named-personal");
+    let backend = keychain_with_other_entries();
+    let mine = ConnectionId {
+        source: Source::User,
+        path: "mine".into(),
+    };
+    let write = |secret: &str| {
+        fx.write(
+            "user/connections/mine.toml",
+            &format!("schema_version = 1\nengine = \"postgres\"\nhost = \"h\"\ndatabase = \"d\"\nuser = \"u\"\npassword = {{ secret = \"{secret}\" }}\n"),
+        );
+        load(Some(&fx.repo()), &fx.user())
+    };
+    let config = write("keychain:shared-db");
+    let trust = fx.trusted();
+    let resolved = Resolver::new(&config, &trust, &backend)
+        .resolve(&mine)
+        .unwrap();
+    // Shared on purpose, as SpelaionSSH's personal files read it.
+    assert_eq!(
+        resolved.password,
+        Password::Value(Secret::new("personal-shared"))
+    );
+    // The app's own names are refused in the personal layer too.
+    for entry in OTHER_ENTRIES {
+        let config = write(&format!("keychain:{entry}"));
+        let error = Resolver::new(&config, &trust, &backend)
+            .resolve(&mine)
+            .unwrap_err();
+        assert!(
+            matches!(error, ResolveError::Config(_)),
+            "{entry}: {error:?}"
+        );
+    }
 }
 
 #[test]
@@ -2601,6 +2812,75 @@ fn proxies_are_written_without_their_password_and_resolved() {
     assert!(!backend.keychain.lock().unwrap().contains_key(&account));
 }
 
+/// SOCKS4 (shared with SpelaionSSH's profiles): the user is its user id and there is no
+/// password, so one given for it is refused, in a file and in the form.
+#[test]
+fn socks4_proxies_load_without_a_password_and_refuse_one() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("tunnel-socks4");
+    fx.write(
+        "user/tunnels/socks4.toml",
+        "schema_version = 1\n[proxy]\ntype = \"socks4\"\nhost = \"proxy.corp\"\nport = 1080\nuser = \"ops\"\n",
+    );
+    let config = load(Some(&fx.repo()), &fx.user());
+    assert!(config.problems.is_empty(), "{:?}", config.problems);
+    let backend = FakeBackend::default();
+    let entry = config.tunnel_for(Source::User, "socks4").unwrap();
+    let draft = TunnelDraft::from_entry(entry);
+    assert_eq!(draft.proxy.as_ref().unwrap().kind, ProxyType::Socks4);
+    let resolved = Resolver::new(&config, &fx.trusted(), &backend)
+        .resolve_tunnel_draft(&draft)
+        .unwrap();
+    let proxy = resolved.proxy.expect("a proxy");
+    assert_eq!(proxy.kind, ProxyType::Socks4);
+    assert_eq!(proxy.user.as_deref(), Some("ops"));
+    assert!(matches!(proxy.password, Password::None), "nothing to ask");
+
+    // A password in the file: the file does not load, and says why.
+    fx.write(
+        "user/tunnels/socks4.toml",
+        "schema_version = 1\n[proxy]\ntype = \"socks4\"\nhost = \"proxy.corp\"\nport = 1080\nuser = \"ops\"\npassword = { secret = \"keychain\" }\n",
+    );
+    let problems = load(Some(&fx.repo()), &fx.user()).problems;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        format!("{problems:?}").contains("SOCKS4 proxy has no password"),
+        "{problems:?}"
+    );
+    std::fs::remove_file(fx.user().join("tunnels/socks4.toml")).unwrap();
+
+    // From the form: written as `socks4` without a password, and refused with one, before
+    // anything is stored.
+    let config = load(Some(&fx.repo()), &fx.user());
+    let mut proxy = proxy_draft("proxy.corp");
+    proxy.kind = ProxyType::Socks4;
+    proxy.password = PasswordChoice::None;
+    let mut draft = TunnelDraft {
+        source: Source::User,
+        name: "Socks four".into(),
+        hops: Vec::new(),
+        options: TunnelDraftOptions::default(),
+        proxy: Some(proxy),
+        kubernetes: None,
+        ssm: None,
+    };
+    let name = add_tunnel(&config, &draft, &TunnelPasswords::default(), &backend).unwrap();
+    let content =
+        std::fs::read_to_string(fx.user().join("tunnels").join(format!("{name}.toml"))).unwrap();
+    assert!(content.contains("type = \"socks4\""), "{content}");
+    assert!(!content.contains("password"), "{content}");
+
+    draft.name = "Socks four with password".into();
+    draft.proxy.as_mut().unwrap().password = PasswordChoice::Keychain;
+    let passwords = TunnelPasswords {
+        hops: Vec::new(),
+        proxy: Some(Secret::new("never-stored")),
+    };
+    let error = add_tunnel(&config, &draft, &passwords, &backend).unwrap_err();
+    assert!(error.to_string().contains("SOCKS4"), "{error}");
+    assert!(backend.keychain.lock().unwrap().is_empty());
+}
+
 #[test]
 fn invalid_proxies_explain_what_is_wrong() {
     let _turn = crate::serial::file_turn(module_path!());
@@ -2634,8 +2914,13 @@ fn invalid_proxies_explain_what_is_wrong() {
         ),
         (
             "kind.toml",
-            "schema_version = 1\n\n[proxy]\ntype = \"socks4\"\nhost = \"p\"\nport = 1080\n",
-            "socks4",
+            "schema_version = 1\n\n[proxy]\ntype = \"https\"\nhost = \"p\"\nport = 1080\n",
+            "https",
+        ),
+        (
+            "socks4.toml",
+            "schema_version = 1\n\n[proxy]\ntype = \"socks4\"\nhost = \"p\"\nport = 1080\nuser = \"u\"\npassword = { secret = \"prompt\" }\n",
+            "SOCKS4 proxy has no password",
         ),
     ] {
         fx.write(&format!("user/tunnels/{file}"), content);

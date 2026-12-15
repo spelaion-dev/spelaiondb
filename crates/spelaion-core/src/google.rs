@@ -10,7 +10,9 @@
 //!   plugin is given a token, never the key, and [`Renewing`] gives it a new one before the last
 //!   one expires;
 //! - **an access token** (a user's login, as `gcloud auth print-access-token` prints it): given to
-//!   the plugin as it is.
+//!   the plugin as it is. When it came from an `env:`, `op://` or `cmd:` reference, [`Renewing`]
+//!   reads the reference again before the token expires (`spelaion-config`'s `renewal.rs`, which
+//!   checks trust and the file each time); from the keychain or `prompt` it is not renewed.
 //!
 //! Anything else is refused, with a reason that never repeats the secret.
 
@@ -23,7 +25,7 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use ring::rand::SystemRandom;
 use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
 use serde_json::{Value, json};
-use spelaion_config::Engine;
+use spelaion_config::{Engine, PasswordRenewal, RenewalError};
 use spelaion_driver_api::{
     CancelHandle, Capabilities, ConnectParams, Connection, Dependencies, DriverError, EventStream,
     ExecOptions, InsertTarget, KeepAlive, NameFilter, ObjectInfo, ObjectProperty, Partitioning,
@@ -34,7 +36,8 @@ use spelaion_driver_api::{
 /// How long a token the core signs lasts: the most Google takes.
 const TOKEN_LIFETIME: Duration = Duration::from_secs(3600);
 
-/// When a signed token is replaced: ten minutes before it would expire.
+/// When a token is replaced: ten minutes before a signed one would expire, and 50 minutes after
+/// a reference was last read (ADR-095, point 4).
 const RENEW_AFTER: Duration = Duration::from_secs(50 * 60);
 
 /// How long a failed renewal waits before it is tried again; the session keeps its token.
@@ -266,30 +269,72 @@ fn now() -> u64 {
 }
 
 /// What a Google engine's connection needs before its driver connects: its parameters with a
-/// token for a password, and the key that renews it.
+/// token for a password, and what renews it.
 pub(crate) struct Prepared {
     pub(crate) params: ConnectParams,
     pub(crate) renewal: Option<Renewal>,
 }
 
-/// Signs the next tokens of a session.
-pub(crate) struct Renewal {
-    key: Box<ServiceAccountKey>,
-    host: &'static str,
+/// Where a session's next tokens come from.
+pub(crate) enum Renewal {
+    /// A service account key the core signs with.
+    Key {
+        key: Box<ServiceAccountKey>,
+        host: &'static str,
+    },
+    /// An access token's reference, read again (`env:`, `op://`, `cmd:`).
+    Reference {
+        reference: PasswordRenewal,
+        host: &'static str,
+    },
+}
+
+/// What one renewal gave.
+enum Next {
+    Token(Secret),
+    /// Nothing this time: tried again after [`RETRY_AFTER`].
+    Retry,
+    /// Nothing ever again for this session (trust revoked, the file changed).
+    Stop,
 }
 
 impl Renewal {
-    fn next(&self) -> std::result::Result<Secret, String> {
-        self.key.token(self.host, now())
+    async fn next(&self) -> Next {
+        match self {
+            Renewal::Key { key, host } => match key.token(host, now()) {
+                Ok(token) => Next::Token(token),
+                Err(_) => Next::Retry,
+            },
+            Renewal::Reference { reference, host } => {
+                let reference = reference.clone();
+                // It reads files and may run a command (with its time limit): not on the runtime.
+                let read = tokio::task::spawn_blocking(move || reference.resolve_again()).await;
+                match read {
+                    // The value is read as at connect: a token, or a key the core signs with.
+                    Ok(Ok(secret)) => match parse(&secret) {
+                        Ok(Credential::Token(token)) => Next::Token(token),
+                        Ok(Credential::Key(key)) => match key.token(host, now()) {
+                            Ok(token) => Next::Token(token),
+                            Err(_) => Next::Retry,
+                        },
+                        Err(_) => Next::Retry,
+                    },
+                    Ok(Err(RenewalError::Stopped(_))) => Next::Stop,
+                    Ok(Err(RenewalError::Failed(_))) | Err(_) => Next::Retry,
+                }
+            }
+        }
     }
 }
 
 /// For a Google engine, the parameters its driver connects with (ADR-095, points 2, 5 and 6):
 /// on Google's host the password becomes a token (one the core signs, for a key); on an
 /// emulator nothing is sent. `None` for every other engine.
+/// `reference`: how the password is read again, when the resolver gave one.
 pub(crate) fn prepare(
     engine: Engine,
     params: &ConnectParams,
+    reference: Option<&PasswordRenewal>,
 ) -> Option<std::result::Result<Prepared, String>> {
     let host = google_host(engine)?;
     let label = engine.label();
@@ -317,11 +362,16 @@ pub(crate) fn prepare(
         let renewal = match parse(secret)? {
             Credential::Key(key) => {
                 params.password = Some(key.token(host, now())?);
-                Some(Renewal { key, host })
+                Some(Renewal::Key { key, host })
             }
+            // Renewed only when it came from a reference that can be read again: a keychain or
+            // `prompt` token is not (ADR-095, point 4).
             Credential::Token(token) => {
                 params.password = Some(token);
-                None
+                reference.map(|reference| Renewal::Reference {
+                    reference: reference.clone(),
+                    host,
+                })
             }
         };
         Ok(Prepared { params, renewal })
@@ -329,12 +379,13 @@ pub(crate) fn prepare(
 }
 
 /// Checks that a plugin takes renewed tokens, before the session is used: one that does not
-/// would lose its connection when the first token expires (ADR-095, point 4).
+/// would lose its connection when the first token expires (ADR-095, point 4). It is given
+/// `token`, the one it connected with, so nothing is signed or run twice for one connect.
 pub(crate) async fn renewable(
     connection: Box<dyn Connection>,
     renewal: Renewal,
+    token: Secret,
 ) -> std::result::Result<Box<dyn Connection>, String> {
-    let token = renewal.next()?;
     connection
         .renew_password(token)
         .await
@@ -364,18 +415,28 @@ impl Drop for Renewing {
 }
 
 async fn renew(connection: Weak<dyn Connection>, renewal: Renewal) {
+    let alive = |connection: &Weak<dyn Connection>| {
+        connection
+            .upgrade()
+            .filter(|connection| !connection.is_closed())
+    };
     let mut wait = RENEW_AFTER;
     loop {
         tokio::time::sleep(wait).await;
-        let Some(connection) = connection.upgrade() else {
-            return;
-        };
-        if connection.is_closed() {
+        // Nothing is read for a session that is gone, and the session is not held while its
+        // token is read: a command may take up to its time limit.
+        if alive(&connection).is_none() {
             return;
         }
-        let renewed = match renewal.next() {
-            Ok(token) => connection.renew_password(token).await.is_ok(),
-            Err(_) => false,
+        let renewed = match renewal.next().await {
+            Next::Token(token) => match alive(&connection) {
+                Some(connection) => connection.renew_password(token).await.is_ok(),
+                None => return,
+            },
+            Next::Retry => false,
+            // The session keeps its last token until Google refuses it; reconnecting resolves
+            // the connection again, with whatever review it needs.
+            Next::Stop => return,
         };
         // A failure keeps the last token, which is still good for ten minutes: tried again
         // soon. Nothing the user ran is run again because of it (ADR-037).
@@ -693,7 +754,7 @@ mod tests {
     fn google_host_gets_a_signed_token_and_verified_tls() {
         let mut params = firestore_params(Some(&key_json()));
         params.tls = spelaion_driver_api::TlsMode::Disable;
-        let prepared = prepare(Engine::Firestore, &params).unwrap().unwrap();
+        let prepared = prepare(Engine::Firestore, &params, None).unwrap().unwrap();
         assert_eq!(
             prepared.params.tls,
             spelaion_driver_api::TlsMode::VerifyFull
@@ -703,13 +764,17 @@ mod tests {
         assert_eq!(token.expose().split('.').count(), 3);
         assert!(prepared.renewal.is_some());
 
-        let prepared = prepare(Engine::Firestore, &firestore_params(Some("ya29.token")))
-            .unwrap()
-            .unwrap();
+        let prepared = prepare(
+            Engine::Firestore,
+            &firestore_params(Some("ya29.token")),
+            None,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(prepared.params.password.unwrap().expose(), "ya29.token");
         assert!(prepared.renewal.is_none());
 
-        let error = prepare(Engine::Firestore, &firestore_params(None))
+        let error = prepare(Engine::Firestore, &firestore_params(None), None)
             .unwrap()
             .err()
             .unwrap();
@@ -721,14 +786,17 @@ mod tests {
         let mut params = firestore_params(None);
         params.host = "127.0.0.1".into();
         params.port = 8080;
-        let prepared = prepare(Engine::Firestore, &params).unwrap().unwrap();
+        let prepared = prepare(Engine::Firestore, &params, None).unwrap().unwrap();
         assert!(prepared.params.password.is_none());
         params.password = Some(Secret::new("ya29.token"));
-        let error = prepare(Engine::Firestore, &params).unwrap().err().unwrap();
+        let error = prepare(Engine::Firestore, &params, None)
+            .unwrap()
+            .err()
+            .unwrap();
         assert!(error.contains("takes no credential"));
         assert!(!error.contains("ya29"));
-        assert!(prepare(Engine::Postgres, &params).is_none());
-        assert!(prepare(Engine::Spanner, &params).is_none());
+        assert!(prepare(Engine::Postgres, &params, None).is_none());
+        assert!(prepare(Engine::Spanner, &params, None).is_none());
     }
 
     /// A connection that records the passwords it was renewed with.
@@ -788,7 +856,7 @@ mod tests {
         let Credential::Key(key) = parse(&Secret::new(key_json())).unwrap() else {
             panic!("a key");
         };
-        Renewal {
+        Renewal::Key {
             key,
             host: spelaion_config::FIRESTORE_HOST,
         }
@@ -802,9 +870,11 @@ mod tests {
             refuse: false,
             capabilities: Capabilities::default(),
         });
-        let session = renewable(connection, renewal()).await.unwrap();
-        // The check right after connecting.
-        assert_eq!(renewed.lock().unwrap().len(), 1);
+        let session = renewable(connection, renewal(), Secret::new("connected.with.this"))
+            .await
+            .unwrap();
+        // The check right after connecting, with the token it connected with: nothing signed.
+        assert_eq!(*renewed.lock().unwrap(), ["connected.with.this"]);
         tokio::time::sleep(RENEW_AFTER + Duration::from_secs(1)).await;
         assert_eq!(renewed.lock().unwrap().len(), 2);
         tokio::time::sleep(RENEW_AFTER).await;
@@ -812,13 +882,8 @@ mod tests {
         drop(session);
         tokio::time::sleep(RENEW_AFTER * 3).await;
         assert_eq!(renewed.lock().unwrap().len(), 3);
-        assert!(
-            renewed
-                .lock()
-                .unwrap()
-                .iter()
-                .all(|t| t.split('.').count() == 3)
-        );
+        let renewed = renewed.lock().unwrap();
+        assert!(renewed[1..].iter().all(|t| t.split('.').count() == 3));
     }
 
     #[tokio::test]
@@ -828,7 +893,10 @@ mod tests {
             refuse: true,
             capabilities: Capabilities::default(),
         });
-        let error = renewable(connection, renewal()).await.err().unwrap();
+        let error = renewable(connection, renewal(), Secret::new("first"))
+            .await
+            .err()
+            .unwrap();
         assert!(error.contains("cannot renew"), "{error}");
     }
 }

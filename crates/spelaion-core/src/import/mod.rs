@@ -135,6 +135,13 @@ pub struct ImportPreview {
     pub kept_whole: bool,
 }
 
+/// Whether an import or a copy into `engine` (a dialect name) puts the rows in place whole or not
+/// at all, so that `commit_every` does not apply (ADR-066): what the copy's plan tells the copy
+/// dialog, as the preview's `kept_whole` tells the import dialog (SDB-460).
+pub(crate) fn keeps_whole(engine: &str) -> bool {
+    staged::applies_to(engine)
+}
+
 /// Reads the start of `source` (blocking: call it off the async runtime). `options: None`
 /// guesses them from the source. `engine` is the dialect name the new columns' types are for.
 pub fn preview(

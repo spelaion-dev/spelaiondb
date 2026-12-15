@@ -26,21 +26,29 @@ impl Dialect for PostgresDialect {
         if copy_stdio(span.text(script)) != Some(CopyStdio::FromStdin) {
             return None;
         }
-        let rest = &script[span.end..];
-        let semicolon = span.end + (rest.len() - rest.trim_start().len());
-        if script.as_bytes().get(semicolon) != Some(&b';') {
-            return None;
-        }
-        Some(copy_block(script, semicolon + 1).data)
+        held_copy_data(script, span)
     }
 
     /// A psql meta-command (`\connect`, `\i`, `\set`…) is psql's, not SQL, and a client command
-    /// line (ADR-078) is resolved only by the editor's run: neither is ever sent.
+    /// line (ADR-078) is resolved only by the editor's run: neither is ever sent. Nor is a
+    /// `COPY … FROM STDIN` behind punctuation, whose data the script holds apart (SDB-513).
     fn refuse_statement(&self, statement: &str) -> Option<spelaion_driver_api::RequestError> {
         if statement.starts_with('\\') {
             return Some(spelaion_driver_api::RequestError {
                 position: 0,
                 message: "this is a psql command, not SQL, and SpelaionDB only runs SQL".into(),
+            });
+        }
+        // A `COPY … FROM STDIN` behind punctuation (SDB-513): the lines after it were read as
+        // its data, which is never sent, so neither is the statement.
+        if read_copy(statement)
+            .is_some_and(|copy| copy.stdio == CopyStdio::FromStdin && !copy.starts_with_copy)
+        {
+            return Some(spelaion_driver_api::RequestError {
+                position: 0,
+                message: "this COPY … FROM STDIN does not start with COPY, so the server would \
+                          not read it as one: start the statement with COPY"
+                    .into(),
             });
         }
         crate::refuse_client_command(statement)
@@ -75,6 +83,22 @@ impl Dialect for PostgresDialect {
             format!("\"{}\"", ident.replace('"', "\"\""))
         }
     }
+}
+
+/// The data the script holds apart after the statement at `span`, as the splitter skips it:
+/// [`Dialect::copy_data`]'s, and also that of a `COPY … FROM STDIN` behind punctuation
+/// (`/\ncopy t from stdin;`, SDB-513), which no statement is given and which is no SQL either:
+/// that statement is refused, and neither it nor its data is ever sent.
+pub fn held_copy_data(script: &str, span: &StatementSpan) -> Option<Range<usize>> {
+    if !read_copy(span.text(script)).is_some_and(|copy| copy.stdio == CopyStdio::FromStdin) {
+        return None;
+    }
+    let rest = &script[span.end..];
+    let semicolon = span.end + (rest.len() - rest.trim_start().len());
+    if script.as_bytes().get(semicolon) != Some(&b';') {
+        return None;
+    }
+    Some(copy_block(script, semicolon + 1).data)
 }
 
 /// PostgreSQL reserved words that cannot be used unquoted as identifiers.
@@ -282,7 +306,8 @@ fn copy_block(script: &str, after: usize) -> CopyBlock {
 /// one, and a `;` inside a block ends nothing: a `BEGIN ATOMIC` body stays whole, and its `END`
 /// (a synonym of `COMMIT` on its own) is never sent alone. Elsewhere `BEGIN;` and `END;` are
 /// statements of their own. The data after a `COPY … FROM STDIN` (SDB-162) and each psql
-/// meta-command line are regions of their own: they are not SQL.
+/// meta-command line (from a `\` where a statement could begin to the end of its line) are
+/// regions of their own: they are not SQL.
 struct PostgresScanner<'a> {
     script: &'a str,
     /// Where the next region starts.
@@ -346,29 +371,32 @@ impl<'a> PostgresScanner<'a> {
         let b = script.as_bytes();
         let i = self.i;
         match b[i] {
-            // A psql meta-command, on a line of its own before a statement: not SQL.
-            b'\\' if !self.has_code && at_line_start(b, i) => {
-                Some((Opening::MetaLine, line_end(b, i)))
-            }
+            // A psql meta-command where a statement could begin, up to the end of its line,
+            // wherever on the line it starts: after a `;` too (`select 1;\echo x`), as psql
+            // reads it, so the statement after that `;` reads alike on its own, where it starts
+            // with the `\` (SDB-514). A `\` after code in a statement is SQL, which the server
+            // refuses (no PostgreSQL token starts with one).
+            b'\\' if !self.has_code => Some((Opening::MetaLine, line_end(b, i))),
             // A client command line (ADR-078), where a statement could begin: a statement of
             // its own, refused as psql's lines are.
-            b'@' if !self.has_code => {
-                crate::scanner::command_line(script, i).map(|end| (Opening::MetaLine, end))
-            }
+            b'@' if !self.has_code => crate::scanner::command_line(script, i, self.start)
+                .map(|end| (Opening::MetaLine, end)),
             // E'…' supports backslash escapes.
             b'\'' => Some((
                 Opening::String,
-                skip_quoted(b, i, b'\'', escape_string(b, i)),
+                skip_quoted(b, i, b'\'', escape_string(script, i)),
             )),
             b'"' => Some((Opening::QuotedName, skip_quoted(b, i, b'"', false))),
+            // To a carriage return or a line feed: the server's and psql's lexers read
+            // `non_newline` as `[^\n\r]` (SDB-551).
             b'-' if b.get(i + 1) == Some(&b'-') => {
-                Some((Opening::Comment, (line_end(b, i) + 1).min(b.len())))
+                Some((Opening::Comment, crate::through_line_break(b, i)))
             }
             b'/' if b.get(i + 1) == Some(&b'*') => {
                 Some((Opening::Comment, block_comment_end(b, i)))
             }
             // `$1` and a `$` that opens no tag are code.
-            b'$' if i == 0 || !is_ident_byte(b[i - 1]) => {
+            b'$' if i == 0 || !is_ident_byte(b[i - 1]) || white_space_before(script, i) => {
                 let tag_end = dollar_tag(b, i)?;
                 let tag = &script[i..=tag_end];
                 let end = script[tag_end + 1..]
@@ -387,16 +415,18 @@ impl<'a> PostgresScanner<'a> {
         let kind = match opening {
             // A plain pg_dump file (PostgreSQL 17.6 and later) wraps itself in
             // `\restrict <key>` and `\unrestrict <key>`, which only keep psql from running
-            // other meta-commands, and SpelaionDB runs none: they are skipped. Any other is a
+            // other meta-commands, and SpelaionDB runs none: they are skipped, on lines of their
+            // own as pg_dump writes them (one after a `;` on its line is refused). Any other is a
             // statement of its own, which the session refuses (`refuse_statement`), never
             // glued to the next one. Its newline is code of what follows.
             Opening::MetaLine => {
                 let line = &self.script[range.clone()];
-                let statement = if is_restrict(line) {
-                    None
-                } else {
-                    trimmed(self.script, range.start, range.end)
-                };
+                let statement =
+                    if is_restrict(line) && at_line_start(self.script.as_bytes(), range.start) {
+                        None
+                    } else {
+                        trimmed(self.script, range.start, range.end)
+                    };
                 self.start = end;
                 self.words.clear();
                 RegionKind::MetaLine { statement }
@@ -418,11 +448,15 @@ impl<'a> PostgresScanner<'a> {
                 let statement =
                     trimmed(self.script, self.start, range.start).filter(|_| self.has_code);
                 let mut next = end;
-                // Its data follows: a region of its own, never read as SQL.
+                // Its data follows: a region of its own, never read as SQL. A `COPY` behind
+                // punctuation (`/\ncopy t from stdin;`) has data too, which no statement is
+                // given (`copy_stdio` reads no `COPY` there, SDB-513): the server refuses that
+                // statement, and its data lines must not run as SQL instead.
                 if let Some(span) = statement
                     && self.reads_copy_data
                     && self.words.first().map(String::as_str) == Some("copy")
-                    && copy_stdio(span.text(self.script)) == Some(CopyStdio::FromStdin)
+                    && read_copy(span.text(self.script))
+                        .is_some_and(|copy| copy.stdio == CopyStdio::FromStdin)
                 {
                     let block = copy_block(self.script, end);
                     self.queue_copy(end, &block);
@@ -565,16 +599,47 @@ pub enum CopyStdio {
 /// and nor is psql's `\copy` (SDB-437): a meta-command, which the session refuses before
 /// anything is sent, never a `COPY` with data of its own. Read from the scanner's regions, so
 /// its words are the splitter's (SDB-439).
+///
+/// A statement whose first code is not a word (`/`, `0{`, `$é%`, a string or a quoted name
+/// before the `copy`) has no first word, so it is no `COPY` (SDB-513): the server reads that
+/// code first and refuses the statement.
 pub fn copy_stdio(sql: &str) -> Option<CopyStdio> {
+    read_copy(sql).and_then(|copy| copy.starts_with_copy.then_some(copy.stdio))
+}
+
+/// How a statement reads as a `COPY` through the connection: what [`copy_stdio`] reads, before
+/// it asks whether the statement's first code is the word `COPY`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CopyReading {
+    stdio: CopyStdio,
+    /// Whether `COPY` is the statement's first code, not only its first word: no punctuation,
+    /// string or name before it.
+    starts_with_copy: bool,
+}
+
+/// The words of `sql` as the scanner reads them, and whether they make a `COPY … FROM STDIN` or
+/// `COPY … TO STDOUT`, the first word taken after anything that is not a word (see
+/// [`CopyReading::starts_with_copy`]).
+///
+/// The scanner reads a script's COPY data with this, so that the data lines of a `COPY`
+/// behind punctuation (`/\ncopy t from stdin;`) are still never read as SQL: the statement
+/// gets no data ([`copy_stdio`] says `None`) and is refused, and its data is no statement.
+fn read_copy(sql: &str) -> Option<CopyReading> {
     let b = sql.as_bytes();
-    // Each word, lowercased, and an empty one for each string, name or `$tag$` body.
+    // Each word, lowercased, and an empty one for each string, name or `$tag$` body after the
+    // first word.
     let mut words: Vec<String> = Vec::new();
+    // Whether the first code is a word: false after any other code before the first word.
+    let mut word_first = true;
     let mut parens = 0usize;
     for region in PostgresScanner::statement(sql) {
         match region.kind {
             RegionKind::Code => {
                 let mut i = region.range.start;
                 while i < region.range.end {
+                    if words.is_empty() && !word_starts(sql, i) && !is_white_space_at(sql, i) {
+                        word_first = false;
+                    }
                     match b[i] {
                         b'\\' if words.is_empty() => return None,
                         b'(' => parens += 1,
@@ -584,6 +649,10 @@ pub fn copy_stdio(sql: &str) -> Option<CopyStdio> {
                             if words.is_empty() || parens == 0 {
                                 words.push(sql[i..end].to_ascii_lowercase());
                             }
+                            // Only a `COPY` reads on: any other statement is read no further.
+                            if words.len() == 1 && words[0] != "copy" {
+                                return None;
+                            }
                             i = end;
                             continue;
                         }
@@ -592,8 +661,13 @@ pub fn copy_stdio(sql: &str) -> Option<CopyStdio> {
                     i += 1;
                 }
             }
+            // Before the first word, they are code that is not a word, as punctuation is.
             RegionKind::String | RegionKind::QuotedName | RegionKind::QuotedBody => {
-                words.push(String::new());
+                if words.is_empty() {
+                    word_first = false;
+                } else {
+                    words.push(String::new());
+                }
             }
             // PostgreSQL's scanner gives no executable comments: MySQL's.
             RegionKind::Comment | RegionKind::ExecutableComment => {}
@@ -605,13 +679,17 @@ pub fn copy_stdio(sql: &str) -> Option<CopyStdio> {
     if words.first().map(String::as_str) != Some("copy") {
         return None;
     }
-    words
+    let stdio = words
         .windows(2)
         .find_map(|pair| match (pair[0].as_str(), pair[1].as_str()) {
             ("from", "stdin") => Some(CopyStdio::FromStdin),
             ("to", "stdout") => Some(CopyStdio::ToStdout),
             _ => None,
-        })
+        })?;
+    Some(CopyReading {
+        stdio,
+        starts_with_copy: word_first,
+    })
 }
 
 /// The byte after a block comment that starts at `i` (`/*`); block comments nest.
@@ -634,9 +712,13 @@ fn block_comment_end(b: &[u8], mut i: usize) -> usize {
     b.len()
 }
 
-/// Whether the `'` at `i` opens an `E'…'` string, where backslashes escape.
-fn escape_string(b: &[u8], i: usize) -> bool {
-    i > 0 && matches!(b[i - 1], b'E' | b'e') && (i < 2 || !is_ident_byte(b[i - 2]))
+/// Whether the `'` at `i` opens an `E'…'` string, where backslashes escape: the `E` starts a
+/// word, after white space outside ASCII too (SDB-515).
+fn escape_string(script: &str, i: usize) -> bool {
+    let b = script.as_bytes();
+    i > 0
+        && matches!(b[i - 1], b'E' | b'e')
+        && (i < 2 || !is_ident_byte(b[i - 2]) || white_space_before(script, i - 1))
 }
 
 /// Skips a quoted string starting at `i` (the opening quote).
@@ -872,6 +954,41 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_behind_punctuation_has_no_data_and_its_lines_are_no_sql() {
+        // The server reads the punctuation first and refuses the statement (SDB-513): it gets
+        // no data, is refused before anything is sent, and its data lines are no statements.
+        let d = PostgresDialect;
+        for script in [
+            "/\ncopy t (a) from stdin;\ndrop table t;\n\\.\nselect 1",
+            "0{copy t (a) from stdin;\ndrop table t;\n\\.\nselect 1",
+            "$é%copy t (a) from stdin;\ndrop table t;\n\\.\nselect 1",
+            "'x' copy t (a) from stdin;\ndrop table t;\n\\.\nselect 1",
+            "\"x\"copy t (a) from stdin;\ndrop table t;\n\\.\nselect 1",
+        ] {
+            let spans = d.split_statements(script);
+            let texts: Vec<&str> = spans.iter().map(|s| s.text(script)).collect();
+            assert_eq!(texts.len(), 2, "{script:?}: {texts:?}");
+            assert_eq!(texts[1], "select 1", "{script:?}");
+            assert_eq!(copy_stdio(texts[0]), None, "{script:?}");
+            assert_eq!(d.copy_data(script, &spans[0]), None, "{script:?}");
+            assert!(d.refuse_statement(texts[0]).is_some(), "{script:?}");
+            let code: String = d
+                .code_ranges(script)
+                .into_iter()
+                .map(|r| &script[r])
+                .collect();
+            assert!(!code.contains("drop"), "{script:?}: {code:?}");
+        }
+        // A `COPY` that starts its statement is neither refused nor changed.
+        assert!(d.refuse_statement("copy t (a) from stdin").is_none());
+        assert!(
+            d.refuse_statement("-- rows\ncopy t (a) from stdin")
+                .is_none()
+        );
+        assert!(d.refuse_statement("/ copy t to stdout").is_none());
+    }
+
+    #[test]
     fn quotes_identifiers_only_when_needed() {
         let d = PostgresDialect;
         assert_eq!(d.quote_identifier("orders"), "orders");
@@ -986,6 +1103,49 @@ mod tests {
     }
 
     #[test]
+    fn a_meta_command_after_a_semicolon_on_its_line_is_a_psql_line() {
+        // As psql reads it, up to the end of its line, so the statement reads alike in its
+        // script and on its own, where it starts with the `\` (SDB-514).
+        let d = PostgresDialect;
+        for (script, expected) in [
+            (
+                "select 1;\\echo 'x\nselect 2",
+                vec!["select 1", "\\echo 'x", "select 2"],
+            ),
+            ("E'E';\\/*!", vec!["E'E'", "\\/*!"]),
+            (
+                "select 1; /* c */ \\i x;\nselect 2",
+                vec!["select 1", "\\i x;", "select 2"],
+            ),
+        ] {
+            assert_eq!(parts(script), expected, "{script:?}");
+            for span in d.split_statements(script) {
+                let text = span.text(script);
+                let in_script: Vec<Range<usize>> = d
+                    .code_ranges(script)
+                    .into_iter()
+                    .filter_map(|r| {
+                        let (start, end) = (r.start.max(span.start), r.end.min(span.end));
+                        (start < end).then(|| start - span.start..end - span.start)
+                    })
+                    .collect();
+                assert_eq!(in_script, d.code_ranges(text), "{text:?} in {script:?}");
+            }
+        }
+        assert!(d.refuse_statement("\\echo 'x").is_some());
+        // pg_dump's `\restrict` is skipped only on a line of its own; after a `;` it is refused.
+        assert_eq!(
+            parts("select 1;\\restrict k\n"),
+            ["select 1", "\\restrict k"]
+        );
+        // After code in its statement, a `\` stays SQL, which the server refuses.
+        assert_eq!(
+            parts("select 1 \\echo x; select 2"),
+            ["select 1 \\echo x", "select 2"]
+        );
+    }
+
+    #[test]
     fn copy_data_is_not_code() {
         let d = PostgresDialect;
         let code: String = d.code_ranges(DUMP).into_iter().map(|r| &DUMP[r]).collect();
@@ -1033,5 +1193,17 @@ mod tests {
         let ranges = d.code_ranges(script);
         assert_eq!(ranges.len(), 1, "{ranges:?}");
         assert_eq!((ranges[0].start, ranges[0].end), (0, script.len()));
+    }
+
+    #[test]
+    fn dollar_bodies_and_escape_strings_open_after_white_space_outside_ascii() {
+        // SDB-515: the byte before is white space, not part of a name, so the statement reads
+        // the same in its script as it does alone.
+        for space in ["\u{a0}", "\u{85}", "\u{3000}"] {
+            let script = format!("select{space}$$a;b$$");
+            assert_eq!(parts(&script), [script.as_str()]);
+            let script = format!("select{space}E'\\';'");
+            assert_eq!(parts(&script), [script.as_str()]);
+        }
     }
 }

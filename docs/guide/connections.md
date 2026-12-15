@@ -61,6 +61,21 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   written to a file. To forget it, open the tunnel and choose **Forget remembered passphrase**
   under the key file; it is also forgotten when a hop stops using that file and no other does,
   and dropped when it no longer opens the key (it is then asked again).
+  A tunnel (a network profile) can also go through a **proxy**, in front of its first hop or
+  alone, with no hops: `type` is `socks5` (the proxy resolves the names), `socks4` (SOCKS4 for
+  an IPv4 address, SOCKS4a, where the proxy resolves the name, for a host name) or `http`
+  (`CONNECT`). SOCKS4 sends `user` as its user ID and has no password: a `password` for it is
+  refused, and so is an IPv6 address as the target (use a host name or SOCKS5).
+
+  ```toml
+  # .spelaion/tunnels/corp.toml
+  [proxy]
+  type = "socks5"            # or "socks4", "http"
+  host = "proxy.corp.example"
+  port = 1080
+  user = "${user.proxy_user}"
+  password = { secret = "keychain" } # not with socks4
+  ```
 - **SQLite and DuckDB:** pick an existing file with **Browse…**, or create an empty
   database with **New database…** (it never replaces an existing file).
 - **H2 and HSQLDB files:** pick **H2 (through JDBC)** or **HSQLDB (through JDBC)**, then an

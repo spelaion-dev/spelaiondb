@@ -47,6 +47,10 @@
     "otherDatabases": "Databases"
   },
   "fields": {
+    "droppedTunnel": "There is no network profile {{name}} in {{place}}: the connection no longer goes through a tunnel. Choose one of its profiles on the SSH tab.",
+    "droppedKubernetes": "There is no Kubernetes profile {{name}} in {{place}}: the connection keeps only its own Kubernetes settings. Choose one of its profiles on the Kubernetes tab.",
+    "droppedType": "There is no connection type {{name}} in {{place}}: the connection has no type now. Choose one of its types above.",
+    "personalPlace": "your personal settings",
     "name": "Name",
     "folder": "Folder",
     "folderPlaceholder": "Optional, e.g. prod/eu",
@@ -226,6 +230,15 @@
     "copy": "Copy diagnostics",
     "copied": "Copied",
     "close": "Close the test log",
+    "agreed": {
+      "label": "Algorithms agreed with the server",
+      "kex": "Key exchange",
+      "hostKey": "Host key",
+      "cipher": "Cipher",
+      "mac": "MAC",
+      "macInCipher": "None needed: the cipher authenticates the data",
+      "directions": "{{toServer}} to the server, {{fromServer}} from it"
+    },
     "status": {
       "pending": "Waiting",
       "running": "Running",
@@ -364,6 +377,7 @@
   "deletePersonalHint": "It is a personal connection: only this computer is affected.",
   "deleteBusy": "A query is running or connecting on it. Stop it first.",
   "tunnel": {
+    "folderProject": "Project: {{folder}}",
     "newButton": "New profile…",
     "editButton": "Edit profile…",
     "newTitle": "New network profile",
@@ -399,7 +413,7 @@
       "custom": "These methods are tried in order and kept as they are in the file."
     },
     "proxy": "Proxy",
-    "useProxy": "Go through a SOCKS5 or HTTP proxy",
+    "useProxy": "Go through a SOCKS or HTTP proxy",
     "proxyType": "Type",
     "proxyHost": "Proxy host",
     "proxyPort": "Port",
@@ -407,7 +421,9 @@
     "proxyUserPlaceholder": "Empty: no authentication",
     "proxyPassword": "Proxy password",
     "proxySavePassword": "Save the proxy password in the keychain",
-    "proxyHint": "The first hop is reached through the proxy. SOCKS5 resolves the hop's name on the proxy's side.",
+    "proxyHint": "The first hop is reached through the proxy. SOCKS5 and SOCKS4 resolve the hop's name on the proxy's side.",
+    "proxyUserId": "User ID",
+    "socks4Hint": "SOCKS4 sends the user as its user ID and has no password. It cannot reach an IPv6 address: use a host name or SOCKS5.",
     "proxyAloneHint": "Without hops, the proxy itself reaches the database: connections using this tunnel go through it.",
     "okProxy": "Proxy OK",
     "network": "Network",

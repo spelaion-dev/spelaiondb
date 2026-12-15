@@ -73,10 +73,10 @@ impl SecretBackend for NoSecrets {
     fn env(&self, _: &str) -> Option<String> {
         None
     }
-    fn run(&self, _: &str, _: &[&str]) -> Result<String, String> {
+    fn run(&self, _: &str, _: &[&str]) -> Result<String, spelaion_config::CommandError> {
         panic!("nothing is run here")
     }
-    fn run_shell(&self, _: &str) -> Result<String, String> {
+    fn run_shell(&self, _: &str) -> Result<String, spelaion_config::CommandError> {
         panic!("nothing is run here")
     }
 }

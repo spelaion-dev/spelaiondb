@@ -72,6 +72,10 @@ pub struct CopyPlan {
     pub not_copied: NotCopied,
     /// What runs on the target, as an import would show it.
     pub target: ImportPlan,
+    /// The target puts the rows in place whole or not at all, loaded aside and swapped in
+    /// (ClickHouse, ADR-066): nothing is committed in batches, and the request's `commit_every`
+    /// does not apply.
+    pub kept_whole: bool,
 }
 
 /// What of the source table a copy leaves behind, counted.
@@ -314,6 +318,7 @@ async fn prepare(
             primary_key,
             not_copied,
             target: resolved.plan.clone(),
+            kept_whole: crate::import::keeps_whole(target_engine),
         },
         resolved,
         select,

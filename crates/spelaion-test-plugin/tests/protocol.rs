@@ -5,7 +5,7 @@
 //! Every test is bounded: a lost answer fails in seconds instead of hanging.
 
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -88,13 +88,19 @@ async fn one(connection: &dyn Connection, sql: &str) -> String {
         .unwrap_or_else(|| panic!("{sql} returned nothing"))
 }
 
-/// A copy of the plugin's program under another name, which makes it another program (see
-/// its `main`).
+/// The plugin's program under another name, which makes it another program (see its `main`).
 fn program_named(name: &str) -> PathBuf {
     let extension = std::env::consts::EXE_SUFFIX;
-    let path =
-        std::env::temp_dir().join(format!("spelaion-{name}-{}{extension}", std::process::id()));
-    std::fs::copy(PROGRAM, &path).expect("copying the test plugin");
+    // Next to the build, on its file system, so it can be a hard link.
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("spelaion-{name}-{}{extension}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    // A hard link, not a copy: a copy is a file open for writing, and while another test's
+    // thread forks to start a process, its child holds that file open too, so running the copy
+    // can fail with "Text file busy" on Linux. A link opens nothing.
+    if std::fs::hard_link(PROGRAM, &path).is_err() {
+        std::fs::copy(PROGRAM, &path).expect("copying the test plugin");
+    }
     path
 }
 
@@ -1176,6 +1182,38 @@ async fn a_running_plugins_memory_processor_time_and_sessions_are_read() {
     );
     assert!(later.uptime >= usage.uptime);
     drop((first, second));
+}
+
+/// SDB-546: on Windows the JDBC bridge's launcher starts the Java runtime as a child, so what a
+/// plugin starts counts in its usage there. Elsewhere the launcher becomes the runtime, and the
+/// plugin's own process is all that is read.
+#[cfg(windows)]
+#[tokio::test]
+async fn on_windows_what_a_plugin_starts_counts_in_its_usage() {
+    let plugin = Plugin::new(PROGRAM);
+    let connection = connect(&plugin).await;
+    let before = within(plugin.usage()).await.expect("it runs");
+    let child: u32 = one(connection.as_ref(), "child 64")
+        .await
+        .parse()
+        .expect("a process id");
+    assert_ne!(child, before.pid);
+    let after = within(plugin.usage()).await.expect("it runs");
+    assert_eq!(
+        after.pid, before.pid,
+        "the plugin's own id, not its child's"
+    );
+    let memory = |usage: &spelaion_plugin_host::ProcessUsage| usage.memory_bytes.expect("memory");
+    assert!(
+        memory(&after) >= memory(&before) + 60 * 1024 * 1024,
+        "the child's 64 MiB: {before:?} then {after:?}"
+    );
+    let cpu = |usage: &spelaion_plugin_host::ProcessUsage| usage.cpu_seconds.expect("time");
+    assert!(
+        cpu(&after) >= cpu(&before) + 0.2,
+        "the child's processor time: {before:?} then {after:?}"
+    );
+    drop(connection);
 }
 
 #[tokio::test]

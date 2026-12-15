@@ -729,6 +729,8 @@ fn sql_text_functions(engine: &str) -> &'static [&'static str] {
         // A catalog's `system.query(query => '…')` (and `raw_query` in some connectors) sends
         // its text to the database behind the catalog, which may write.
         "trino" => &["query", "raw_query"],
+        // The `sqlite3` shell's (a file on a server): it runs the SQL it hashes.
+        "sqlite" => &["sha3_query"],
         _ => &[],
     }
 }
@@ -1117,6 +1119,72 @@ fn check_set_expr(body: &SetExpr) -> Result<(), String> {
             Err("contains a write".into())
         }
     }
+}
+
+/// What asks an engine for the estimated plan of an agent's write (ADR-071, point 9's note,
+/// SDB-638): the one exception the agents' read barrier makes for a write, and only for one that
+/// already passed every barrier of [`check_agent_write`](crate::write::check_agent_write). The
+/// text around the statement is written here, never taken from the agent: no option, no
+/// `ANALYZE`, nothing that executes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WriteEstimatePlan {
+    /// `EXPLAIN (FORMAT JSON)` and the statement, sent inside `BEGIN READ ONLY` with a
+    /// `statement_timeout` and always rolled back (`readonly.rs`).
+    Postgres(String),
+    /// The statement alone, compiled under `SHOWPLAN_XML` by the driver's estimated plan request
+    /// (`PlanMode::Estimated`), under which nothing runs. It ends in `;`, which SQL Server's
+    /// `MERGE` requires.
+    Sqlserver(String),
+}
+
+/// Whether the agents' read barrier asks `engine` for the estimated plan of the write `sql`, on a
+/// connection that lets agents call `functions` (ADR-072), and with what. Only PostgreSQL and SQL
+/// Server (ADR-071, point 9's note: the only engines where that plan runs inside the read barrier,
+/// changes nothing and carries a usable figure), only a statement that passes
+/// [`check_agent_write`](crate::write::check_agent_write) as it is, and only one `INSERT`,
+/// `UPDATE`, `DELETE` or `MERGE`: no DDL, no `WITH` around a write, no `EXPLAIN` of the agent's
+/// own. Nothing is sent when it refuses.
+pub(crate) fn classify_write_estimate(
+    dialect: &dyn spelaion_driver_api::Dialect,
+    sql: &str,
+    functions: &crate::AgentFunctions,
+) -> Result<WriteEstimatePlan, crate::ReadError> {
+    use crate::ReadError;
+    use crate::write::WriteError;
+    let engine = dialect.name();
+    if !matches!(engine, "postgres" | "sqlserver") {
+        return Err(ReadError::Unsupported(format!(
+            "{engine}: the estimated plan of a write is only asked of PostgreSQL and SQL Server"
+        )));
+    }
+    let sql = sql.trim().trim_end_matches(';').trim();
+    crate::write::check_agent_write(dialect, sql, functions).map_err(|error| match error {
+        WriteError::FunctionNotListed(reason) => ReadError::FunctionNotListed(reason),
+        WriteError::Rejected(reason) => ReadError::Rejected(reason),
+        other @ (WriteError::Timeout(_) | WriteError::Database(_) | WriteError::Unsupported(_)) => {
+            ReadError::Rejected(other.to_string())
+        }
+    })?;
+    let statements = Parser::parse_sql(sql_dialect(engine).as_ref(), sql)
+        .map_err(|e| ReadError::Rejected(format!("the statement could not be read: {e}")))?;
+    match statements.as_slice() {
+        [
+            Statement::Insert(_)
+            | Statement::Update(_)
+            | Statement::Delete(_)
+            | Statement::Merge(_),
+        ] => {}
+        _ => {
+            return Err(ReadError::Rejected(
+                "only the plan of one INSERT, UPDATE, DELETE or MERGE is estimated".into(),
+            ));
+        }
+    }
+    // A new line before what follows the statement: a `--` comment at its end stays a comment.
+    Ok(match engine {
+        "postgres" => WriteEstimatePlan::Postgres(format!("EXPLAIN (FORMAT JSON)\n{sql}")),
+        _ => WriteEstimatePlan::Sqlserver(format!("{sql}\n;")),
+    })
 }
 
 /// Counts statements in the tree: the first is the statement itself; any other is nested.
@@ -2422,5 +2490,97 @@ mod tests {
         }
         // Only MySQL's and MariaDB's.
         assert!(classify_read_only("postgres", "show create database d").is_err());
+    }
+
+    /// ADR-071, point 9's note (SDB-638): the read barrier asks for the estimated plan of a write
+    /// only for one INSERT, UPDATE, DELETE or MERGE that passed every write barrier, on PostgreSQL
+    /// and SQL Server, and writes the text around it itself.
+    #[test]
+    fn the_estimated_plan_of_a_write_is_asked_only_for_one_checked_data_change() {
+        use spelaion_dialect::{
+            DuckdbDialect, MysqlDialect, PostgresDialect, SqlServerDialect, SqliteDialect,
+        };
+        let none = crate::AgentFunctions::default();
+        let pg = |sql: &str| classify_write_estimate(&PostgresDialect, sql, &none);
+        let ms = |sql: &str| classify_write_estimate(&SqlServerDialect, sql, &none);
+
+        assert_eq!(
+            pg("update t set v = v + 1 where id = 3;").unwrap(),
+            WriteEstimatePlan::Postgres(
+                "EXPLAIN (FORMAT JSON)\nupdate t set v = v + 1 where id = 3".into()
+            )
+        );
+        assert_eq!(
+            ms("delete from t where id <= 250 -- the old ones").unwrap(),
+            WriteEstimatePlan::Sqlserver("delete from t where id <= 250 -- the old ones\n;".into())
+        );
+        for sql in [
+            "insert into t (v) values (1)",
+            "insert into l (src) select id from t where grp = 3",
+            "delete from t where id <= 250",
+            "merge into t as d using (select id from t where grp = 3) as s on d.id = s.id \
+             when matched then update set v = d.v + 1",
+            // A comment that hides a second statement is part of the one statement.
+            "update t set v = 1 where id = 1 /* ; drop table t */",
+        ] {
+            assert!(pg(sql).is_ok(), "{sql}: {:?}", pg(sql));
+            assert!(ms(sql).is_ok(), "{sql}: {:?}", ms(sql));
+        }
+
+        // Nothing else, on either engine: what executes, several statements, what is not a data
+        // change, what the write barriers refuse.
+        for sql in [
+            "explain update t set v = 1 where id = 1",
+            "explain analyze update t set v = 1 where id = 1",
+            "explain (analyze) update t set v = 1 where id = 1",
+            "explain (analyze true, format json) delete from t where id = 1",
+            "analyze t",
+            "update t set v = 1 where id = 1; delete from t where id = 2",
+            "update t set v = 1 where id = 1 --\n; delete from t where id = 2",
+            "update t set v = 1 where id = 1; commit",
+            "begin; update t set v = 1 where id = 1",
+            "commit",
+            "rollback",
+            "select * from t",
+            "select count(*) from t where id = 1",
+            "with d as (delete from t where id = 1 returning id) select * from d",
+            "create table c as select * from t",
+            "create table c (id int)",
+            "create index i on t (v)",
+            "alter table t add column w int",
+            "update t set v = 0",
+            "delete from t",
+            "drop table t",
+            "truncate t",
+            "call p()",
+            "do $$ begin delete from t; end $$",
+            "set statement_timeout = 0",
+            "set showplan_xml off",
+            "update t set v = 1 where id = 1; set showplan_xml off",
+            "set showplan_xml off; update t set v = 1 where id = 1",
+            "exec sp_who",
+            "update t set v = 1 where id = 1\ngo\ndelete from t where id = 2",
+            "copy t from '/etc/passwd'",
+            "update U&\"t\" set v = 1 where id = 1",
+            "update t set v = pg_sleep(10)::text::int where id = 1",
+            "update t set v = 1 where id = (select pg_advisory_lock(1))",
+            "update t set v = 1 where id = 1 and set_config('a.b', 'c', false) = 'c'",
+            "insert into t (v) select v from dblink('host=x', 'select 1') as r(v int)",
+            "\\! rm -rf /",
+            "",
+        ] {
+            assert!(pg(sql).is_err(), "PostgreSQL asked for the plan of {sql:?}");
+            assert!(ms(sql).is_err(), "SQL Server asked for the plan of {sql:?}");
+        }
+
+        // No other engine, whatever the statement.
+        let update = "update t set v = 1 where id = 1";
+        assert!(classify_write_estimate(&MysqlDialect, update, &none).is_err());
+        assert!(classify_write_estimate(&SqliteDialect, update, &none).is_err());
+        assert!(classify_write_estimate(&DuckdbDialect, update, &none).is_err());
+        assert!(matches!(
+            classify_write_estimate(&MysqlDialect, update, &none),
+            Err(crate::ReadError::Unsupported(_))
+        ));
     }
 }

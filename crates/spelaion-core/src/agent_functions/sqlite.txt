@@ -30,7 +30,6 @@ current_time
 current_timestamp
 date
 datetime
-dbstat table
 degrees shell
 dense_rank
 exp shell

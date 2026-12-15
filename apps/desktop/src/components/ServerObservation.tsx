@@ -16,6 +16,9 @@ export function formatBytes(n: number, language: string): string {
   return `${new Intl.NumberFormat(language, { maximumFractionDigits: unit === 0 ? 0 : 1 }).format(value)} ${units[unit]}`;
 }
 
+/** The characters of a statement a row shows: its details have the rest. */
+export const SQL_PREVIEW = 500;
+
 /** What the process actions need to know, decided by the monitor (same rules as its table). */
 export type ProcessActions = {
   disabled(row: ProcessItem, terminate: boolean): boolean;
@@ -80,7 +83,7 @@ export function LockView({ snapshot, processes, busy, actions }: {
                       {node.cycle ? t("locks.deadlock") : node.depth === 0 ? t("locks.blocksCount", { count: blocks(node.session).length }) : waited === null ? t("locks.waitingLabel") : t("locks.waitingFor", { seconds: waited })}
                     </span>
                     <span className="lock-node-who">{info ? `${info.user || "—"} @ ${info.host || "—"}` : ""}</span>
-                    <span className="lock-node-sql">{info?.sql ?? info?.state ?? ""}</span>
+                    <span className="lock-node-sql">{info?.sql?.slice(0, SQL_PREVIEW) ?? info?.state ?? ""}</span>
                   </button>
                 </li>;
               })}

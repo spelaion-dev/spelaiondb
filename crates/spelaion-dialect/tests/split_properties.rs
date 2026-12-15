@@ -211,7 +211,14 @@ fn left_out(label: &str, dialect: &dyn Dialect, script: &str) -> Option<String> 
     let mut covered: Vec<Range<usize>> = Vec::new();
     for span in dialect.split_statements(script) {
         covered.push(span.start..span.end);
-        if let Some(data) = dialect.copy_data(script, &span) {
+        // PostgreSQL also holds apart the data of a refused `COPY` behind punctuation
+        // (SDB-513): neither SQL nor data sent, and no more lost than the statement it follows.
+        let data = if dialect.name() == "postgres" {
+            spelaion_dialect::postgres::held_copy_data(script, &span)
+        } else {
+            dialect.copy_data(script, &span)
+        };
+        if let Some(data) = data {
             // With its `\.` line, which is neither SQL nor data.
             let rest = &script[data.end..];
             let end = if rest.starts_with("\\.") {
@@ -240,8 +247,11 @@ fn left_out(label: &str, dialect: &dyn Dialect, script: &str) -> Option<String> 
     // CQL and TDengine send no statement without a word (a lone string or `$$` body, a lone
     // sign), which their servers would refuse anyway.
     let wordless_allowed = matches!(label, "cassandra" | "tdengine");
-    // A custom delimiter can be any text: what is left between statements is not checked then.
-    let custom_delimiter = mysql && script.to_ascii_lowercase().contains("delimiter");
+    // A custom delimiter (MySQL's `DELIMITER`, Firebird's `SET TERM`) can be any text: what is
+    // left between statements is not checked then.
+    let lower = script.to_ascii_lowercase();
+    let custom_delimiter =
+        (mysql && lower.contains("delimiter")) || (label == "firebird" && lower.contains("term"));
     for gap in &gaps {
         if !custom_delimiter {
             let masked: String = script[gap.clone()]
@@ -459,6 +469,16 @@ fn extra_atoms(label: &str) -> Vec<(u32, S)> {
             (
                 1,
                 text_of(LINE, 10).prop_map(|b| format!("# {b}\n")).boxed(),
+            ),
+            // `--` before a control byte opens a comment too (SDB-662).
+            (
+                1,
+                (
+                    prop::sample::select(vec!['\0', '\u{1}', '\u{b}', '\u{1f}', '\u{7f}', '\r']),
+                    text_of(LINE, 10),
+                )
+                    .prop_map(|(c, b)| format!("--{c}{b}\n"))
+                    .boxed(),
             ),
         ],
         "mysql[NO_BACKSLASH_ESCAPES]" => vec![
@@ -759,10 +779,38 @@ fn orientdb_name() -> S {
         .boxed()
 }
 
+/// Line comments ended by a lone carriage return, for the dialects whose servers end them there
+/// as well as at a line feed (SDB-551). Dremio's are in its own atoms; HSQLDB's comment runs to
+/// the first carriage return after it, past line feeds, which these scripts do not model (its
+/// own tests in `standard.rs` do).
+fn carriage_return_comments(label: &str) -> Vec<(u32, S)> {
+    let openers: &[&'static str] = match label {
+        "postgres" | "duckdb" | "sqlserver" | "trino" | "presto" | "flightsql" | "gizmosql"
+        | "h2" | "firebird" | "hive" | "spark" | "kyuubi" | "impala" | "couchbase" | "harper" => {
+            &["--"]
+        }
+        "cassandra" => &["--", "//"],
+        "spanner" => &["--", "#"],
+        _ => &[],
+    };
+    openers
+        .iter()
+        .map(|&opener| {
+            (
+                1,
+                text_of(LINE, 10)
+                    .prop_map(move |b| format!("{opener} {b}\r"))
+                    .boxed(),
+            )
+        })
+        .collect()
+}
+
 fn atom(label: &str) -> S {
     let atoms: Vec<(u32, S)> = common_atoms(label)
         .into_iter()
         .chain(extra_atoms(label))
+        .chain(carriage_return_comments(label))
         .collect();
     Union::new_weighted(atoms).boxed()
 }
@@ -840,7 +888,14 @@ fn labelled_script() -> BoxedStrategy<(String, Vec<String>, String)> {
         .map(|label| {
             let l = label.clone();
             script_of(statement(&label))
-                .prop_map(move |(expected, script)| (l.clone(), expected, script))
+                .prop_map(move |(expected, mut script)| {
+                    // HSQLDB ends a `--` comment at the first carriage return after it, past
+                    // any line feed: a separator's would join statements (SDB-551).
+                    if l == "hsqldb" {
+                        script = script.replace('\r', "");
+                    }
+                    (l.clone(), expected, script)
+                })
                 .boxed()
         })
         .collect();
@@ -887,6 +942,9 @@ fn soup() -> S {
         "\nGO\n",
         "DELIMITER $$\n",
         "delimiter ;;\n",
+        "SET TERM ^ ;\n",
+        "set term ;^\n",
+        "^",
         "BEGIN",
         "begin atomic",
         "begin tran",
@@ -1073,136 +1131,7 @@ struct Known {
     shape: fn(&dyn Dialect, &str, &StatementSpan) -> bool,
 }
 
-const KNOWN: &[Known] = &[
-    // `/\ncopy t from stdin;` gets COPY data: PostgreSQL's splitter and `copy_stdio` take the
-    // first word after any leading punctuation, where the server reads the punctuation first.
-    Known {
-        labels: &["postgres"],
-        property: "copy_data_follows_copy",
-        card: "SDB-513",
-        shape: |dialect, script, span| {
-            // Before the `copy`, no word starts in the code: only punctuation and the like.
-            let code = code_bytes(dialect, script);
-            let lower = script[span.start..span.end].to_ascii_lowercase();
-            lower.find("copy").is_some_and(|at| {
-                (span.start..span.start + at).all(|i| !code[i] || !postgres_word_starts(script, i))
-            })
-        },
-    },
-    // `select 1;\echo 'x` : a `\` after a `;` on the same line is SQL to the splitter (a psql
-    // line starts a line), but the statement on its own starts with it, a psql line.
-    Known {
-        labels: &["postgres"],
-        property: "reads_alike_alone",
-        card: "SDB-514",
-        shape: |_, script, span| span.text(script).starts_with('\\'),
-    },
-    // `a;@a'`: a `@` after a `;` on the same line is SQL in the script (a client command line
-    // starts its line, ADR-078), but the statement on its own starts with it, a command line;
-    // and in MySQL `a;DELIMITER $$` then a `@x` line reads a `DELIMITER` line, then a command
-    // line, only on its own. A statement that starts in the middle of its line, with a command line in its
-    // text on its own. Such a line is refused wherever it is read, never sent.
-    Known {
-        labels: &[
-            "postgres",
-            "mysql",
-            "mariadb",
-            "mysql[NO_BACKSLASH_ESCAPES]",
-            "mysql[ANSI_QUOTES]",
-            "mysql[ANSI,NO_BACKSLASH_ESCAPES]",
-            "sqlite",
-            "libsql",
-            "sqlserver",
-            "duckdb",
-            "clickhouse",
-            "trino",
-            "presto",
-            "oracle",
-            "databend",
-            "spanner",
-            "flightsql",
-            "dremio",
-            "gizmosql",
-            "h2",
-            "hsqldb",
-            "firebird",
-            "hive",
-            "spark",
-            "kyuubi",
-            "impala",
-        ],
-        property: "reads_alike_alone",
-        card: "SDB-541",
-        shape: |_, script, span| {
-            let line_start = script[..span.start].rfind('\n').map_or(0, |p| p + 1);
-            let mid_line = !script[line_start..span.start]
-                .chars()
-                .all(char::is_whitespace);
-            let command_line = |line: &str| {
-                let line = line.trim_start().as_bytes();
-                line.first() == Some(&b'@') && line.get(1).is_some_and(u8::is_ascii_alphabetic)
-            };
-            mid_line && span.text(script).split('\n').any(command_line)
-        },
-    },
-    // `\u{a0}$$ … $$`: after white space outside ASCII, a `$` opens no `$tag$` body (nor an
-    // `N` or `q` one of Oracle's prefixed strings) in the script, because the byte before it
-    // counts as part of a name; the statement on its own starts with the `$`, which opens one.
-    Known {
-        labels: &["postgres", "duckdb", "clickhouse", "oracle"],
-        property: "reads_alike_alone",
-        card: "SDB-515",
-        shape: |_, script, span| unicode_space_before(script, span),
-    },
-    // `select 1 -- ;`: a comment that needs white space after its opener (MySQL's `-- `,
-    // ClickHouse's `# `) is a comment in the script, but the statement is trimmed of that
-    // white space, and on its own its last characters are code.
-    Known {
-        labels: &[
-            "clickhouse",
-            "mysql",
-            "mariadb",
-            "mysql[NO_BACKSLASH_ESCAPES]",
-            "mysql[ANSI_QUOTES]",
-            "mysql[ANSI,NO_BACKSLASH_ESCAPES]",
-        ],
-        property: "reads_alike_alone",
-        card: "SDB-516",
-        shape: |_, script, span| {
-            let text = span.text(script);
-            text.ends_with("--") || text.ends_with('#')
-        },
-    },
-];
-
-/// Whether a word starts at byte `i` by PostgreSQL's splitter's rule: a letter, `_` or a
-/// character outside ASCII that is not white space, after a byte no name holds or after white
-/// space.
-fn postgres_word_starts(script: &str, i: usize) -> bool {
-    if !script.is_char_boundary(i) {
-        return false;
-    }
-    let Some(c) = script[i..].chars().next() else {
-        return false;
-    };
-    let name_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80;
-    (c.is_ascii_alphabetic() || c == '_' || !c.is_ascii())
-        && !c.is_whitespace()
-        && (i == 0
-            || !name_byte(script.as_bytes()[i - 1])
-            || script[..i]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_whitespace))
-}
-
-/// Whether white space outside ASCII comes just before the statement `span`.
-fn unicode_space_before(script: &str, span: &StatementSpan) -> bool {
-    script[..span.start]
-        .chars()
-        .next_back()
-        .is_some_and(|c| c.is_whitespace() && !c.is_ascii())
-}
+const KNOWN: &[Known] = &[];
 
 /// Whether `span` of `script` fails `property` on `label` in a way a bug card already knows.
 fn known(
@@ -1212,13 +1141,54 @@ fn known(
     script: &str,
     span: &StatementSpan,
 ) -> bool {
-    KNOWN.iter().any(|k| {
+    KNOWN.iter().chain(HARMLESS).any(|k| {
         k.property == property
             && k.labels.contains(&label)
             && !k.card.is_empty()
             && (k.shape)(dialect, script, span)
     })
 }
+
+/// Disagreements that stay, unlike [`KNOWN`]'s: each says why it is harmless, and its card is
+/// the one that decided so.
+const HARMLESS: &[Known] = &[
+    // `DELIMITER $$\ncopy t from stdin;\n@E''#!`: under the custom delimiter the `@` line is
+    // SQL of the statement, but on its own, where `;` ends statements, it is a client command
+    // line (and a `DELIMITER` line there a line of its own). Harmless: a statement that holds
+    // such a line on its own is refused (`refuse_statement`) and never sent.
+    Known {
+        labels: &[
+            "mysql",
+            "mariadb",
+            "mysql[NO_BACKSLASH_ESCAPES]",
+            "mysql[ANSI_QUOTES]",
+            "mysql[ANSI,NO_BACKSLASH_ESCAPES]",
+        ],
+        property: "reads_alike_alone",
+        card: "SDB-657",
+        shape: |dialect, script, span| {
+            let text = span.text(script);
+            let alone = dialect.split_statements(text);
+            let itself = alone.len() == 1 && alone[0].start == 0 && alone[0].end == text.len();
+            !itself && dialect.refuse_statement(text).is_some()
+        },
+    },
+    // `SET TERM ^ ;\nselect 1;\n@x 'a\n'^`: under `^` the `@` line is SQL of the statement,
+    // but on its own, where `;` ends statements, it is a client command line (and a `SET TERM`
+    // line there a line of its own). Harmless: a statement that holds such a line on its own is
+    // refused (`refuse_statement`) and never sent.
+    Known {
+        labels: &["firebird"],
+        property: "reads_alike_alone",
+        card: "SDB-663",
+        shape: |dialect, script, span| {
+            let text = span.text(script);
+            let alone = dialect.split_statements(text);
+            let itself = alone.len() == 1 && alone[0].start == 0 && alone[0].end == text.len();
+            !itself && dialect.refuse_statement(text).is_some()
+        },
+    },
+];
 
 /// Whether each byte of `script` is code for the dialect's `code_ranges`.
 fn code_bytes(dialect: &dyn Dialect, script: &str) -> Vec<bool> {
@@ -1375,6 +1345,18 @@ fn readers_agree_on_the_disagreements_already_fixed() {
     ] {
         assert!(copy_data_follows_copy("postgres", postgres.as_ref(), script).is_ok());
     }
+    // SDB-541: a command line after a `;` on its line (ADR-110), on every SQL dialect.
+    for (label, dialect) in every_dialect() {
+        if dialect.reads_requests() {
+            continue;
+        }
+        for script in ["a;@a'", "a; @a'\nselect :x"] {
+            assert!(
+                reads_alike_alone(&label, dialect.as_ref(), script).is_ok(),
+                "{label}: {script:?}"
+            );
+        }
+    }
     let spans = postgres.split_statements("-- rows\n/* a /* b */ */ CoPy t from stdin;\n1\n");
     assert_eq!(
         first_word(
@@ -1384,6 +1366,29 @@ fn readers_agree_on_the_disagreements_already_fixed() {
         ),
         "copy"
     );
+}
+
+/// The examples of [`HARMLESS`]: each statement reads otherwise on its own, and is refused.
+#[test]
+fn harmless_disagreements_are_refused() {
+    let firebird = dialect("firebird");
+    let script = "SET TERM ^ ;\nselect 1;\n@x 'a\n'^";
+    let span = &firebird.split_statements(script)[0];
+    let in_script: Vec<Range<usize>> = firebird
+        .code_ranges(script)
+        .into_iter()
+        .filter(|r| r.start >= span.start && r.end <= span.end)
+        .map(|r| r.start - span.start..r.end - span.start)
+        .collect();
+    assert_ne!(in_script, firebird.code_ranges(span.text(script)));
+    assert!(known(
+        "firebird",
+        "reads_alike_alone",
+        firebird.as_ref(),
+        script,
+        span
+    ));
+    assert!(reads_alike_alone("firebird", firebird.as_ref(), script).is_ok());
 }
 
 proptest! {

@@ -20,7 +20,7 @@ use spelaion_core::{
     test_connection,
 };
 use spelaion_driver_api::Secret;
-use spelaion_ssh::{HostInfo, Interaction, KnownHosts, SecretRequest};
+use spelaion_ssh::{HostInfo, Interaction, KnownHosts, PacketMac, SecretRequest};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -626,11 +626,15 @@ impl spelaion_config::SecretBackend for FakeKeychain {
     fn env(&self, _: &str) -> Option<String> {
         None
     }
-    fn run(&self, _: &str, _: &[&str]) -> Result<String, String> {
-        Err("nothing runs in this test".into())
+    fn run(&self, _: &str, _: &[&str]) -> Result<String, spelaion_config::CommandError> {
+        Err(spelaion_config::CommandError::Failed(
+            "nothing runs in this test".into(),
+        ))
     }
-    fn run_shell(&self, _: &str) -> Result<String, String> {
-        Err("nothing runs in this test".into())
+    fn run_shell(&self, _: &str) -> Result<String, spelaion_config::CommandError> {
+        Err(spelaion_config::CommandError::Failed(
+            "nothing runs in this test".into(),
+        ))
     }
     fn keychain_available(&self) -> bool {
         self.available
@@ -962,7 +966,75 @@ async fn a_wrong_password_on_hop_2_is_hop_2s_ssh_authentication() {
         report.diagnostics
     );
     assert!(report.diagnostics.contains(FailureKind::SshAuth.hint()));
+    // The key exchange came before the password: what it agreed still shows (SDB-564).
+    assert!(report.steps[2].agreed.is_some(), "{}", report.diagnostics);
     assert_no_leak(&report, &seen, &["wrong-hop2-password"]);
+}
+
+/// SDB-564: each hop's step shows what its key exchange agreed. bastion2's listener on 2200 is
+/// an old server (only CTR ciphers, `hmac-sha1` and `hmac-md5`; ADR-097): HMAC-SHA1 is agreed.
+#[tokio::test]
+async fn each_hop_shows_the_algorithms_it_agreed() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some((host, port)) = bastion() else {
+        return;
+    };
+    let ws = Workspace::new("agreed");
+    ws.write(
+        ".spelaion/tunnels/bastions.toml",
+        &two_hops(&host, port, &format!("port = 2200\n{}", key_auth())),
+    );
+    ws.write(
+        ".spelaion/connections/db.toml",
+        "schema_version = 1\nengine = \"postgres\"\nhost = \"postgres\"\ndatabase = \"spelaion\"\nuser = \"spelaion\"\ntunnel = \"bastions\"\n",
+    );
+    let seen = Seen::default();
+    let report = run(
+        ws.resolve("db"),
+        ws.options(TestScope::Network, TestUi::answering(&[])),
+        &seen,
+    )
+    .await;
+    assert!(report.ok, "{}", report.diagnostics);
+    let hops: Vec<&TestStep> = report
+        .steps
+        .iter()
+        .filter(|s| matches!(s.kind, StepKind::Hop { .. }))
+        .collect();
+    assert_eq!(hops.len(), 2);
+    let first = hops[0].agreed.as_ref().expect("hop 1 agreed");
+    assert_eq!(first.to_server.mac, PacketMac::InCipher, "{first:?}");
+    let old = hops[1].agreed.as_ref().expect("hop 2 agreed");
+    assert_eq!(
+        old.to_server.mac,
+        PacketMac::Mac("hmac-sha1".into()),
+        "{old:?}"
+    );
+    assert_eq!(
+        old.from_server.mac,
+        PacketMac::Mac("hmac-sha1".into()),
+        "{old:?}"
+    );
+    // Nothing else carries algorithms.
+    assert!(
+        report
+            .steps
+            .iter()
+            .filter(|s| !matches!(s.kind, StepKind::Hop { .. }))
+            .all(|s| s.agreed.is_none())
+    );
+    assert!(
+        report
+            .diagnostics
+            .contains("MAC none needed (authenticated cipher)"),
+        "{}",
+        report.diagnostics
+    );
+    assert!(
+        report.diagnostics.contains(", MAC hmac-sha1\n"),
+        "{}",
+        report.diagnostics
+    );
 }
 
 #[tokio::test]
@@ -1421,4 +1493,38 @@ async fn the_oracle_read_barrier_step_names_each_answer() {
 
     // And once it is gone, the read-only user passes again.
     assert!(test("ro").await.ok);
+}
+
+/// What is typed in the form wins over what is stored (here a command's output stands for the
+/// keychain): otherwise a corrected password could never be tried before saving it (SDB-590).
+#[tokio::test]
+async fn a_typed_password_wins_over_the_stored_one() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Ok(addr) = std::env::var("SPELAION_TEST_PG") else {
+        eprintln!("SPELAION_TEST_PG not set: test skipped");
+        return;
+    };
+    let (host, port) = addr.rsplit_once(':').unwrap();
+    let ws = Workspace::new("typed-password");
+    let connection = postgres_connection(host, port.parse().unwrap(), "");
+    for (stored, typed, logs_in) in [
+        ("stored_wrong_5190", Some("spelaion"), true),
+        ("spelaion", Some("typed_wrong_5190"), false),
+        // Nothing typed: the stored one.
+        ("spelaion", None, true),
+    ] {
+        ws.write(
+            ".spelaion/connections/db.toml",
+            &connection.replace("cmd:echo spelaion", &format!("cmd:echo {stored}")),
+        );
+        let seen = Seen::default();
+        let mut options = ws.options(TestScope::Full, TestUi::answering(&[]));
+        options.password = typed.map(Secret::new);
+        let report = run(ws.resolve("db"), options, &seen).await;
+        assert_eq!(report.ok, logs_in, "{}", report.diagnostics);
+        if !logs_in {
+            assert_eq!(failure(&report).1, FailureKind::DbAuth);
+        }
+        assert_no_leak(&report, &seen, &["stored_wrong_5190", "typed_wrong_5190"]);
+    }
 }

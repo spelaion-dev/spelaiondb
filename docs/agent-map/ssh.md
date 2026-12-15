@@ -26,7 +26,14 @@
   every SHA-2 MAC), never anything older (MD5, `diffie-hellman-group1-sha1`, CBC, 3DES,
   arcfour); `a_hop_offers_what_openssh_offers_and_nothing_older` holds that against OpenSSH
   10.0's list, and testing/docker's `bastion2:2200` and `:2201` are old servers to reach and to
-  refuse. A tunnel's `TunnelState` is opening, up, down (with its reason) or
+  refuse. What each hop agreed (SDB-564): `HopHandler::kex_done` keeps russh's `Names` as a
+  `HopAlgorithms` (key exchange, host key type, each direction's cipher and `PacketMac`), and
+  `Tunnel::connect_observed` reports it as `TunnelEvent::Agreed` once the handshake returns,
+  before authenticating. Its `shared_secret` argument is key material: never read, kept or
+  logged. russh still names a shared MAC with an AEAD cipher, so the MAC is `InCipher` wherever
+  `authenticates_itself` says the cipher is ChaCha20-Poly1305 or AES-GCM; a cipher added to
+  `CIPHER_ORDER` must be classified there (`a_hop_names_the_mac_only_where_one_is_used`). Live
+  test: `each_hop_reports_the_algorithms_it_agreed` sees `hmac-sha1` on `bastion2:2200`. A tunnel's `TunnelState` is opening, up, down (with its reason) or
   closed, changed only through its `open`, `lose` and `close` (the first reason wins; closing
   keeps a lost tunnel's reason); SSH and Kubernetes tunnels share it, and every reader matches
   it exhaustively. A hop or SSM session lost while a later hop opens fails the opening with
@@ -48,13 +55,42 @@
   remembered passphrase too) forwards all of them. The `.ppk` test keys are committed in `tests/fixtures/ppk` (made with puttygen;
   `gen-keys.sh` lets their public keys into the bastions). Tests against the
   Docker bastions with `SPELAION_TEST_SSH=127.0.0.1:2221`. A tunnel may go through a
-  SOCKS5 or HTTP proxy (`proxy.rs`, ADR-027): its first hop, or the database itself with no
-  hops; tests against `testing/docker/proxy` with `SPELAION_TEST_SOCKS=127.0.0.1:11080` and
-  `SPELAION_TEST_HTTP_PROXY=127.0.0.1:13128`.
+  SOCKS5, SOCKS4 or HTTP proxy (`proxy.rs`, ADR-027): its first hop, or the database itself with
+  no hops; tests against `testing/docker/proxy` with `SPELAION_TEST_SOCKS=127.0.0.1:11080` and
+  `SPELAION_TEST_HTTP_PROXY=127.0.0.1:13128`. SOCKS4 (the format is shared with SpelaionSSH)
+  sends an IPv4 target as an address and a name as SOCKS4a, the user as its user id, and has no
+  password: `ProxyKind::has_password` and `ProxySpec::needs_password` keep every place that asks
+  for or sends one from doing so, a SOCKS4 proxy with a password is refused (`load.rs` and
+  `proxy::refuse_socks4_password`), and an IPv6 target is refused. Its tests run a fake SOCKS4
+  proxy in the test process (`tests/socks4.rs`); Docker has no SOCKS4 server. A new proxy type
+  is matched in `ProxyType` (config, schema), `ProxyKind`, `open.rs`, `conn_test.rs`,
+  `tunnel_draft.rs`, the desktop's `ProxyTypeItem` and `TunnelEditor.tsx`.
+  Every program a tunnel starts is stopped with its whole process tree (SDB-511): the first hop's
+  `command` (ADR-007's `ProxyCommand`, run through `sh -c` or `cmd /C`, which starts `ssh -W`,
+  `cloudflared` or `aws ssm`), the AWS CLI with its Session Manager plugin, and `kubectl
+  port-forward` with any credential plugin it starts. All three start through
+  `process_tree.rs`'s `ProcessTree::spawn` (a process group on Unix; on Windows a job object that
+  ends its processes when closed, with `taskkill /T` when Windows refuses a job; no `unsafe`, no
+  other dependency) and never get a copy of their own. A secret's command (spelaion-config's
+  `secrets.rs`, synchronous code) uses the same tree through `ProcessTree::spawn_sync` and
+  `stop_sync`, with `OnDrop::Leave`: its tree is killed only at the time limit, never on drop.
+  A close (and a hop or kubectl that fails while opening) waits until every process of the tree has exited (`ProcessTree::stop`); a drop,
+  such as a cancelled opening, stops it without waiting. A lost hop stops its command's tree at
+  once (a watcher in `Tunnel::new`), leaving the state and its reason as they are, and nothing
+  is restarted. On Windows a child the command starts usually inherits its output pipe, so
+  the end of that output is no sign that the command has exited: kubectl's exit is read with
+  `Child::wait`. `TunnelPool::close_all` (the app's exit) closes the SSH tunnels (hop commands
+  and SSM sessions) and the Kubernetes ones. Tests: `process_tree.rs`'s own; `tests/tunnel.rs`'s
+  SDB-511 section runs the stand-in `tests/support/fake_hop.rs` (`spelaion-test-fake-hop`, which
+  starts a child) for a failed, timed-out and cancelled opening with no server, and a close and a
+  lost hop against the bastions; `spelaion-core`'s `tests/kube.rs` uses the fake kubectl's
+  `+child` resources.
   AWS SSM (ADR-050) is a tunnel file's `[ssm]` table: `ssm.rs` runs `aws ssm start-session` with
   an argument list (values checked, options as `--name=value`) and stops the CLI and its plugin
-  together (their process group on Unix, a job object on Windows), a close waiting until both
-  have exited; `tunnel.rs` uses it like the proxy. Its tests run the stand-in
+  together through `ProcessTree`, a close waiting until both
+  have exited; `tunnel.rs` uses it like the proxy. The local port is chosen before the plugin binds it, so a
+  start that fails because the port is in use is tried again on another (`PORT_ATTEMPTS`); no
+  other failure is retried. Its tests run the stand-in
   `tests/support/fake_aws.rs` (the `spelaion-test-fake-aws` binary); a real AWS account is only
   tested by hand.
   Kubernetes (ADR-015) is a connection's `[kubernetes]` section, or a tunnel file's (a

@@ -524,10 +524,21 @@ impl TunnelPool {
         ssh + kube
     }
 
-    /// Stops every `kubectl port-forward` and waits for them to exit. Processes outlive a
-    /// program that exits without dropping its pool (Tauri ends with `process::exit`), so
-    /// the app calls this when it is about to exit.
+    /// Closes every tunnel: stops each `kubectl port-forward`, each hop's command and each AWS
+    /// SSM session, with every process they started, and waits for them to exit. Processes
+    /// outlive a program that exits without dropping its pool (Tauri ends with
+    /// `process::exit`), so the app calls this when it is about to exit.
     pub async fn close_all(&self) {
+        let ssh: Vec<Arc<Tunnel>> = self
+            .tunnels
+            .lock()
+            .await
+            .drain()
+            .filter_map(|(_, t)| t.upgrade())
+            .collect();
+        for tunnel in ssh {
+            tunnel.close().await;
+        }
         let kube: Vec<Arc<KubeTunnel>> = self
             .kube
             .lock()
@@ -1217,9 +1228,10 @@ pub(crate) async fn connect_driver(
     let params = bridged.as_ref().unwrap_or(params);
     // A Google engine's credential becomes a token the core signs or holds, sent only to
     // Google's own host; an emulator gets none (ADR-095).
-    let google = crate::google::prepare(resolved.engine, params)
-        .transpose()
-        .map_err(|reason| OpenError::Driver(crate::google::refused(reason)))?;
+    let google =
+        crate::google::prepare(resolved.engine, params, resolved.password_renewal.as_ref())
+            .transpose()
+            .map_err(|reason| OpenError::Driver(crate::google::refused(reason)))?;
     let (params, renewal) = match google {
         Some(prepared) => (std::borrow::Cow::Owned(prepared.params), prepared.renewal),
         None => (std::borrow::Cow::Borrowed(params), None),
@@ -1240,13 +1252,14 @@ pub(crate) async fn connect_driver(
         drop(connection);
         return Err(OpenError::RefusedServer(reason));
     }
-    // A token the core signed is renewed by the core for as long as the session lives; a plugin
-    // that cannot take a renewed one is refused now, not an hour later (ADR-095, point 4).
-    let connection = match renewal {
-        Some(renewal) => crate::google::renewable(connection, renewal)
+    // A token the core signed, or read from a reference it reads again, is renewed by the core
+    // for as long as the session lives; a plugin that cannot take a renewed one is refused now,
+    // not an hour later (ADR-095, point 4).
+    let connection = match (renewal, params.password.clone()) {
+        (Some(renewal), Some(token)) => crate::google::renewable(connection, renewal, token)
             .await
             .map_err(|reason| OpenError::Driver(crate::google::refused(reason)))?,
-        None => connection,
+        (Some(_), None) | (None, _) => connection,
     };
     Ok(connection)
 }
@@ -1255,6 +1268,7 @@ fn proxy_spec(proxy: &ResolvedProxy) -> ProxySpec {
     ProxySpec {
         kind: match proxy.kind {
             ProxyType::Socks5 => ProxyKind::Socks5,
+            ProxyType::Socks4 => ProxyKind::Socks4,
             ProxyType::Http => ProxyKind::Http,
         },
         host: proxy.host.clone(),

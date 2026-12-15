@@ -153,7 +153,7 @@ impl Iterator for SemicolonScanner<'_> {
         while self.i < len {
             let i = self.i;
             if !self.has_code
-                && let Some(end) = command_line(script, i)
+                && let Some(end) = command_line(script, i, self.start)
             {
                 if code < i {
                     return Some(Region {
@@ -231,11 +231,17 @@ impl Iterator for SemicolonScanner<'_> {
 }
 
 /// Where the client command line (ADR-078) that starts at byte `i` ends: `@` and an ASCII
-/// letter, with nothing but white space before it on its line, up to its newline (not
-/// included). `None` when no command line starts there. A scanner asks only where a statement
-/// could begin (no code yet in the current statement); the line is then a statement of its own,
-/// with no strings or comments in it, which the session refuses wherever nothing resolves it.
-pub(crate) fn command_line(script: &str, i: usize) -> Option<usize> {
+/// letter, up to its newline (not included). `None` when no command line starts there. A
+/// scanner asks only where a statement could begin (no code yet in the current statement), and
+/// gives `statement_start`, where that statement starts; the line is then a statement of its
+/// own, with no strings or comments in it, which the session refuses wherever nothing resolves
+/// it.
+///
+/// Before the `@` there is nothing but white space since its line's start or since
+/// `statement_start`, whichever is later (ADR-110): `a;@x 'b` is a command line after `a;`, as
+/// the statement after that `;` is one on its own, where it starts the text. A comment before
+/// the `@` on its line keeps it SQL, alone and in its script alike.
+pub(crate) fn command_line(script: &str, i: usize, statement_start: usize) -> Option<usize> {
     let b = script.as_bytes();
     if b.get(i) != Some(&b'@') || !b.get(i + 1).is_some_and(u8::is_ascii_alphabetic) {
         return None;
@@ -244,7 +250,8 @@ pub(crate) fn command_line(script: &str, i: usize) -> Option<usize> {
         .iter()
         .rposition(|&c| c == b'\n')
         .map_or(0, |p| p + 1);
-    if !script[line_start..i].chars().all(char::is_whitespace) {
+    let from = line_start.max(statement_start.min(i));
+    if !script[from..i].chars().all(char::is_whitespace) {
         return None;
     }
     Some(

@@ -75,7 +75,8 @@ still needs a lot of memory:
   jobs (`-j 8`) when DuckDB was compiled in; they now need less, but the figure has not been
   measured again.
 - **Release builds** optimize everything, and a 16 GB machine can run out of memory with
-  cargo's default of one job per thread. On 16 GB use **3 jobs** (`CARGO_BUILD_JOBS=3`).
+  cargo's default of one job per thread. On 16 GB use at most **4 jobs** (`CARGO_BUILD_JOBS=4`), and fewer
+  if it still runs out of memory.
 
 `CARGO_BUILD_JOBS` (or `-j`) caps cargo's jobs and the C compiler jobs together, because the
 build script shares cargo's job slots. On Linux, cap the build's memory too, so that the kernel
@@ -90,7 +91,7 @@ The smoke test needs both the app and the `spelaiondb` CLI. Build them **in one 
 `apps/desktop`. For the Windows smoke test, build with the `e2e` feature:
 
 ```bash
-CARGO_BUILD_JOBS=3 npx tauri build --no-bundle -- -p spelaion-desktop -p spelaion-cli -p spelaion-plugin-fetch --features spelaion-desktop/e2e
+CARGO_BUILD_JOBS=4 npx tauri build --no-bundle -- -p spelaion-desktop -p spelaion-cli -p spelaion-plugin-fetch --features spelaion-desktop/e2e
 ```
 
 (`npm run tauri build -- --no-bundle -- -p spelaion-desktop -p spelaion-cli -p spelaion-plugin-fetch --features spelaion-desktop/e2e`
@@ -125,9 +126,11 @@ Both drive the release build in `target/release` with `examples/demo` and a temp
 folder, so they never touch your configuration, AI clients, kubeconfig or keychain. Both need
 `python examples/demo/make-shop-db.py` run once (the Windows one runs it again at the start of
 every run, since the run changes that database) and the Docker services up
-(`docker compose -f testing/docker/compose.yaml up -d --wait`). The Windows test's Firestore,
-CouchDB and SurrealDB steps also need their servers, which are started by name
-(`… up -d --wait firestore couchdb surrealdb`).
+(`docker compose -f testing/docker/compose.yaml up -d --wait`). The Windows test also needs six
+servers from the `warehouse` and `documents` profiles (OrientDB, Couchbase, Harper, Firestore,
+CouchDB and SurrealDB), which that command leaves out. Start them by name
+(`… up -d --wait orientdb couchbase harper firestore couchdb surrealdb`); see
+`testing/docker/README.md`.
 
 **The manual Windows smoke in one command** (SDB-620): from the repository's root, in Windows
 PowerShell,
@@ -144,7 +147,8 @@ then cleans up after itself, also after a failure or Ctrl+C. It removes only wha
 created: the containers that did not exist before it started (by service name, with
 `docker compose … rm -s -f -v`; never `down`, and it refuses when a named service has a
 container it did not create), the project networks it created, and the
-`%TEMP%\spelaion-e2e-*` folders that appeared during the run, the screenshots it wrote in
+`%TEMP%\spelaion-e2e-*` folders that appeared during the run (not those another checkout's
+smoke wrote, which `e2e-checkout.txt` in each names), the screenshots it wrote in
 `e2e/screenshots` (`failure.png` stays when the smoke did not pass) and all but the last 10
 build and smoke logs. Containers that were there but stopped are stopped again. It ends with a
 summary, also written to `target/full-smoke/last-summary.txt`: build times, steps passed, the
@@ -159,6 +163,7 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
   are checked with `smoke.mjs --list` before the build.
 - `-ManualHalf` adds `--from "direct PostgreSQL"`: only the steps the pull request's Windows
   CI smoke does not run, once that job is green. It refuses `--from` and `--only`.
+- It builds into, and tests, `CARGO_TARGET_DIR\release` when `CARGO_TARGET_DIR` is set.
 - `-NoBuild` reuses `target/release`. Each build records the commit and the working tree it
   built in `target/full-smoke/build.json`; `-NoBuild` refuses a build of another commit or
   tree unless `-AllowStaleBuild` (the summary then warns), and warns without that record.
@@ -189,6 +194,19 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
   as a pass after that step. CI's Windows job uses it to stop before the steps that need
   `testing/docker` (`.github/workflows/smoke-windows.yml`), so run the rest yourself.
 
+  Runs from several checkouts at once (SDB-80): each run opens a free debugging port of its own
+  (`SPELAION_E2E_PORT` picks one) and its own temporary folder. It tests
+  `SPELAION_E2E_EXE`, else the release build in `CARGO_TARGET_DIR` when that is set, else in
+  `target/release`, and the CLI `SPELAION_E2E_CLI`, else the one beside the app. Before the
+  first step it stops, saying what to run, when the app is missing and, if the run reaches the
+  steps that need `testing/docker` (from "direct PostgreSQL" on), when
+  `testing/docker/keys` is missing (it is generated, not in git) or is not what the running
+  bastions accept. When `testing/docker` runs from another checkout, copy that checkout's
+  `testing/docker/keys` rather than running `gen-keys.sh`. Runs at the same time still share the
+  test servers and their tables (`smoke_part`, `smoke_locks`, the edited tables), so only the
+  steps before "direct PostgreSQL" are safe side by side; `scripts\full-smoke.ps1` stays one run
+  at a time.
+
   To check one step again without the whole run (40–50 minutes), select steps
   (`e2e/steps.mjs`, SDB-618). Without these flags the run is the same as before:
   - `node e2e/smoke.mjs --list` prints every step with its number and exits, without starting
@@ -207,8 +225,21 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
   refuses. A step that reads what an earlier one leaves declares it
   (`step("…", { needs: ["<part of its name>"] })`), and the steps it needs run with it. The run
   prints which steps were selected, added for a need or skipped, at the start and again at the
-  end. It also warns about a selected step that reads a variable a left-out step sets, which
-  may need a `needs`. The run executes `e2e/smoke.selected.mjs`, a copy of `smoke.mjs` without
+  end. It also warns about a selected step that reads a variable a left-out step sets (one
+  declared with a value that costs something, or assigned anywhere outside a function, like
+  `panel = await newQuery(…)`), which may need a `needs`. `node e2e/smoke.mjs --check-needs`
+  runs that check on every step alone, without starting the app, and exits 1 for each read
+  that no `needs` covers; `npm run build` runs it too (`scripts/smoke-steps.test.mjs`), so a
+  new step that reads `panel` without saying which step opens it fails in CI. What it cannot
+  see is state that is not a variable (a connection or a tab an earlier step opened): only
+  running the step alone finds that, which is `node e2e/smoke.mjs --each-alone` (SDB-655):
+  every step, or the ones `--from`, `--only` and `--skip` name, in a run of its own with only
+  what it needs; a failure is run once more, and a step that fails twice alone is listed as
+  missing a `needs`. `--shard i/n` takes every n-th of them and `--changed-since <ref>` the
+  steps whose lines differ from `<ref>`; `scripts\full-smoke.ps1 -EachAlone` does it with the
+  services up, and takes hours for all the steps. CI does it for the steps a pull request
+  changes (in `smoke-windows.yml`, up to the cut) and weekly for all of them before the cut, in
+  four shards (`smoke-windows-alone.yml`). The run executes `e2e/smoke.selected.mjs`, a copy of `smoke.mjs` without
   the left-out steps, with every line where it was, so stack traces keep `smoke.mjs`'s line
   numbers. `SPELAION_E2E_UNTIL` still works with a selection. For example:
   `node e2e/smoke.mjs --only "five million rows"` (runs the DuckDB step it needs first), or
@@ -261,7 +292,9 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
   [`.github/CODEOWNERS`](.github/CODEOWNERS)) also needs a maintainer's approval.
 - Merging goes through `dev`'s merge queue: CI runs again on your change on top of the current
   `dev` and of the pull requests queued before it, and the change is merged only if that is
-  green too. If it fails there, rebase on `dev`, fix it and it can be queued again.
+  green too. If it fails there, rebase on `dev`, fix it and it can be queued again. That run
+  is not repeated on the push to `dev` that follows, nor on the release pull request into
+  `main` (ADR-109).
 
 ## Reporting problems
 - **Bugs and ideas:** [open an issue](https://github.com/spelaion-dev/spelaiondb/issues/new/choose).

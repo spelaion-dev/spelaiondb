@@ -46,6 +46,7 @@ async fn open_with_setup(
             ..Default::default()
         },
         password: Password::Value(Secret::new("spelaion")),
+        password_renewal: None,
         tunnel: None,
         kubernetes: None,
         sqlite3: None,

@@ -14,7 +14,8 @@
   and this repository pins the release it ships (`plugins.toml`). What is the core's stays
   here: the dialect (`spelaion-dialect`'s `mysql.rs`), the session's `sql_mode`
   (`sql_mode.rs`), and how a MySQL string that holds a backslash is written
-  (`export::sql_literal`, `objects::ddl::mysql_string`). `DATE`, `DATETIME` and `TIMESTAMP`
+  (`export::sql_literal`, `objects::ddl::mysql_string`; only the clipboard's copies write it
+  as `'…'`, by the mode the session said, `export::copied_literal`). `DATE`, `DATETIME` and `TIMESTAMP`
   columns arrive as text with their native type (ADR-005 and ADR-006, 2026-11-12 notes): what
   needs them as dates reads them by native type through `temporal.rs`. Here, their tests run
   through that plugin, unchanged: the pinned build next to the program, or, in a development
@@ -275,7 +276,8 @@
   place by one atomic rename (ADR-066: `import/staged.rs`; new tables only, `Atomic`
   databases only); the preview's `kept_whole`, from `staged::applies_to`, is what makes the
   import dialog show that line instead of "Commit every" (SDB-460), never the engine's name
-  in React. Data search writes its
+  in React; a copy's plan carries the same answer as `CopyPlan::kept_whole`
+  (`import::keeps_whole`), and the copy dialog shows that line in its review step (SDB-512). Data search writes its
   ClickHouse forms (`toString`, `positionCaseInsensitiveUTF8`, `substringUTF8`; its `String`
   is searched as text) and binds `{pN:String}`. Its plans are estimated only
   (`plan/clickhouse.rs`, `tests/plans_clickhouse.rs`; no ANALYZE). Its
@@ -520,8 +522,14 @@
     else must look like an OAuth token, a path is refused), and `renewable` checks the plugin
     takes `renew_password` (protocol 1.5) right after connecting, then wraps the session in
     `Renewing`, whose task signs a new token every 50 minutes (a minute after a failure) until
-    the session drops. Access tokens are not renewed yet (re-resolving a `cmd:` reference is
-    ADR-095's point 4, SDB-556). `compact_service_account_key` is what a form stores in
+    the session drops. An access token from an `env:`, `op://` or `cmd:` reference is renewed
+    the same way: `prepare` takes the resolver's `PasswordRenewal` and the task reads it again
+    on a blocking thread every 50 minutes, stopping for good when trust or the file no longer
+    allow it (`spelaion-config`'s `renewal.rs`); a keychain or `prompt` token is not renewed.
+    The check right after connecting sends the token the plugin connected with, so nothing is
+    signed or run twice for one connect. `tests/google_renewal.rs` opens a `cmd:` session on a
+    recording driver past an hour with tokio's paused clock (the command prints a new token
+    each run). `compact_service_account_key` is what a form stores in
     the keychain. Bigtable takes this same model; Spanner keeps its own until SDB-557.
   - `spelaion-dialect`'s `firestore.rs`: the query builder of Firestore's libraries
     (`collection`, `collectionGroup`, `doc`, then `where`, `orderBy`, `limit`, `offset`,

@@ -174,6 +174,121 @@ fn open_folder_config(open: &[Arc<Config>], root: &str) -> CmdResult<Arc<Config>
         .ok_or_else(|| format!("the folder {root} is not open"))
 }
 
+/// The configuration the add / edit connection form reads (ADR-075 point 4, SDB-529): the open
+/// folder whose repository is `root` (the folder chosen in "Save in", or the edited
+/// connection's), alone with the personal layer; `None`: `shown`, the folder the page shows.
+/// Refused when that folder is not open.
+fn form_config(
+    open: &[Arc<Config>],
+    shown: &Arc<Config>,
+    root: Option<&str>,
+) -> CmdResult<Arc<Config>> {
+    match root {
+        None => Ok(shown.clone()),
+        Some(root) => open_folder_config(open, root),
+    }
+}
+
+/// The network profiles the form offers for `config`: its folder's and the personal ones.
+fn tunnel_items(config: &Config) -> Vec<TunnelItem> {
+    config
+        .tunnels
+        .iter()
+        .map(|t| TunnelItem::of(config, t))
+        .collect()
+}
+
+/// The network profiles the form offers a personal connection (ADR-075, SDB-659): the ones the
+/// resolver would use with the `open` folders, as the core lists them
+/// (`personal_connection_profiles`), each naming the folder it comes from.
+fn personal_tunnel_items(shown: &Config, open: &[&Config]) -> Vec<TunnelItem> {
+    spelaion_config::personal_connection_profiles(shown, open)
+        .into_iter()
+        .map(|(config, t)| TunnelItem::of(config, t))
+        .collect()
+}
+
+/// The connection types the form offers for `config`: built-in, its folder's when that folder
+/// is trusted (ADR-022, ADR-029) and the user's, with every layer applied.
+fn connection_type_items(config: &Config, trust: &TrustStore) -> Vec<ConnectionTypeItem> {
+    spelaion_config::ConnectionTypes::load(config, trust)
+        .all()
+        .iter()
+        .map(ConnectionTypeItem::from)
+        .collect()
+}
+
+/// The connection types the form offers a personal connection (ADR-075, SDB-659): the ones it
+/// sees with the `open` folders, every trusted folder's and the user's, as resolving reads them.
+fn personal_connection_type_items(
+    shown: &Config,
+    open: &[&Config],
+    trust: &TrustStore,
+) -> Vec<ConnectionTypeItem> {
+    let folders: Vec<&Config> = if open.is_empty() {
+        vec![shown]
+    } else {
+        open.to_vec()
+    };
+    spelaion_config::ConnectionTypes::load_open(&folders, shown, trust)
+        .all()
+        .iter()
+        .map(ConnectionTypeItem::from)
+        .collect()
+}
+
+/// Every network profile Settings → Network lists (ADR-027, ADR-075, SDB-659): each open
+/// folder's own, each with its folder's configuration (once per repository), then the personal
+/// ones once, from `shown` (every folder loads the same personal layer).
+fn network_profile_items(open: &[Arc<Config>], shown: &Config) -> Vec<NetworkProfileItem> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut items = Vec::new();
+    let folders: Vec<&Config> = if open.is_empty() {
+        vec![shown]
+    } else {
+        open.iter().map(|c| c.as_ref()).collect()
+    };
+    for config in folders {
+        let root = spelaion_config::repository_scope(config);
+        if root.is_empty() || seen.contains(&root) {
+            continue;
+        }
+        seen.push(root);
+        items.extend(
+            config
+                .tunnels
+                .iter()
+                .filter(|t| t.source == Source::Workspace)
+                .map(|t| NetworkProfileItem::of(config, t)),
+        );
+    }
+    items.extend(
+        shown
+            .tunnels
+            .iter()
+            .filter(|t| t.source == Source::User)
+            .map(|t| NetworkProfileItem::of(shown, t)),
+    );
+    items
+}
+
+/// Resolves the form's draft to test it, in `config` (the form's folder, `form_config`), as
+/// connecting would: a personal connection also takes from every `open` folder what tightens
+/// (ADR-075). `edited` is the connection being edited, if any.
+fn resolve_form_draft(
+    config: &Config,
+    open: &[&Config],
+    trust: &TrustStore,
+    edited: Option<&ConnectionId>,
+    draft: &ConnectionDraft,
+) -> Result<spelaion_config::ResolvedConnection, spelaion_config::ResolveError> {
+    let resolver = Resolver::new(config, trust, &SystemBackend).with_open_folders(open);
+    match edited {
+        Some(id) => resolver.resolve_edit(id, draft),
+        None => resolver.resolve_draft(draft),
+    }
+}
+
 /// The connections the explorer lists (ADR-075): every open folder's own, each with its
 /// folder's configuration, then the personal ones once, from `shown` (every folder loads the
 /// same personal layer).
@@ -332,10 +447,8 @@ impl AppState {
     /// identity and `OpenFolderItem::root` name it), where a new or imported repository
     /// connection goes (ADR-075); `None`: the shown folder's. Refused when it is not open.
     async fn folder_config(&self, root: Option<&str>) -> CmdResult<Arc<Config>> {
-        match root {
-            None => Ok(self.config().await),
-            Some(root) => open_folder_config(&self.open_configs().await, root),
-        }
+        let folders = self.folders.read().await;
+        form_config(&folders.configs(), &folders.shown(), root)
     }
 
     /// Closes the sessions of the folder of `root` (canonical). Personal connections' sessions
@@ -360,9 +473,9 @@ impl AppState {
     async fn open_folders_item(&self) -> CmdResult<OpenFoldersItem> {
         let trust = TrustStore::load(&self.user_dir).map_err(|e| e.to_string())?;
         let folders = self.folders.read().await;
+        let open = folders.folders();
         Ok(OpenFoldersItem {
-            folders: folders
-                .folders()
+            folders: open
                 .iter()
                 .map(|folder| OpenFolderItem {
                     path: folder.path.display().to_string(),
@@ -375,11 +488,16 @@ impl AppState {
                         .is_some_and(|root| trust.is_trusted(root)),
                     problems: folder
                         .config
-                        .problems
-                        .iter()
+                        .problems_of(Source::Workspace)
                         .map(ToString::to_string)
                         .collect(),
                 })
+                .collect(),
+            // The shown configuration's: every folder loads the same personal layer.
+            personal_problems: folders
+                .shown()
+                .problems_of(Source::User)
+                .map(ToString::to_string)
                 .collect(),
         })
     }
@@ -1022,6 +1140,29 @@ async fn trust_workspace(root: String, state: State<'_, AppState>) -> CmdResult<
     state.info().await
 }
 
+/// What the open repository `root`'s connection and tunnel files can start (ADR-022, ADR-076
+/// point 7), for the trust dialog to show before the user trusts it. Read from the files as
+/// loaded: nothing is resolved, read or run to build it.
+#[command]
+async fn repository_programs(
+    root: String,
+    state: State<'_, AppState>,
+) -> CmdResult<RepositoryProgramsItem> {
+    let config = state
+        .open_configs()
+        .await
+        .into_iter()
+        // Named as `trust_workspace` names it.
+        .find(|config| {
+            config.workspace_root.as_deref() == Some(Path::new(&root))
+                || (config.workspace_root.is_some()
+                    && spelaion_config::repository_scope(config) == root)
+        })
+        .ok_or("the folder is no longer open")?;
+    let list = spelaion_config::repository_programs(&config).ok_or("no repository is open")?;
+    Ok(list.into())
+}
+
 /// Saves values for `${user.…}` variables in the user's `user.toml` (ADR-022) and reloads
 /// the configuration. Only those entries change; the rest of the file stays as it was.
 #[command]
@@ -1036,17 +1177,29 @@ async fn set_user_vars(
 }
 
 /// Every connection type (ADR-029): built-in, the team's (from a trusted repository) and the
-/// user's, with every layer applied.
+/// user's, with every layer applied. `repository` is the open folder whose types to list (its
+/// root: the folder the connection form saves into, SDB-529); `None`, the shown folder's.
+/// `personal`: the types a personal connection sees with every open folder (ADR-075, SDB-659),
+/// whatever `repository` says.
 #[command]
-async fn list_connection_types(state: State<'_, AppState>) -> CmdResult<Vec<ConnectionTypeItem>> {
+async fn list_connection_types(
+    repository: Option<String>,
+    personal: bool,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<ConnectionTypeItem>> {
     state.reload().await;
     let trust = TrustStore::load(&state.user_dir).map_err(|e| e.to_string())?;
-    let config = state.config().await;
-    Ok(spelaion_config::ConnectionTypes::load(&config, &trust)
-        .all()
-        .iter()
-        .map(ConnectionTypeItem::from)
-        .collect())
+    if personal {
+        let shown = state.config().await;
+        let open = state.open_configs().await;
+        return Ok(personal_connection_type_items(
+            &shown,
+            &config_refs(&open),
+            &trust,
+        ));
+    }
+    let config = state.folder_config(repository.as_deref()).await?;
+    Ok(connection_type_items(&config, &trust))
 }
 
 /// Saves the user's definition of a connection type (a new one, or their changes to a
@@ -1551,35 +1704,48 @@ fn engine_catalog(state: State<'_, AppState>) -> Vec<EngineItem> {
         .collect()
 }
 
-/// Tunnels a new connection can use (from the repository and the personal directory).
+/// Tunnels a connection can use (from the repository and the personal directory).
+/// `repository` is the open folder the connection form reads (its root: the one it saves
+/// into, or the edited connection's, SDB-529); `None`, the shown folder. `personal`: the
+/// profiles a personal connection may use with every open folder (ADR-075, SDB-659), whatever
+/// `repository` says.
 #[command]
-async fn list_tunnels(state: State<'_, AppState>) -> CmdResult<Vec<TunnelItem>> {
-    let config = state.config().await;
-    Ok(config.tunnels.iter().map(TunnelItem::of).collect())
+async fn list_tunnels(
+    repository: Option<String>,
+    personal: bool,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<TunnelItem>> {
+    if personal {
+        let folders = state.folders.read().await;
+        let open = folders.configs();
+        return Ok(personal_tunnel_items(&folders.shown(), &config_refs(&open)));
+    }
+    let config = state.folder_config(repository.as_deref()).await?;
+    Ok(tunnel_items(&config))
 }
 
-/// Every tunnel file as a network profile (ADR-027), for Settings → Network.
+/// Every tunnel file of every open folder and the personal ones, as network profiles
+/// (ADR-027, ADR-075), for Settings → Network.
 #[command]
 async fn network_profiles(state: State<'_, AppState>) -> CmdResult<Vec<NetworkProfileItem>> {
-    let config = state.config().await;
-    Ok(config
-        .tunnels
-        .iter()
-        .map(|t| NetworkProfileItem::of(&config, t))
-        .collect())
+    let folders = state.folders.read().await;
+    Ok(network_profile_items(&folders.configs(), &folders.shown()))
 }
 
 /// Tests a connection that may not be saved yet, step by step (ADR-032): every change to its
 /// steps goes through `on_step`, its ticket to `job`, and `cancel_job` stops it. Nothing is
 /// written: neither the file nor the keychain. `editing` is the connection being edited, if
-/// any: its stored password is used when none is typed. `network_only` stops before logging
-/// in. The steps, their errors and the diagnostics come from the core, redacted.
+/// any: its stored password is used when none is typed. `repository` is the open folder a
+/// new connection would be saved into (its root, SDB-529); `None`, the shown folder.
+/// `network_only` stops before logging in. The steps, their errors and the diagnostics come
+/// from the core, redacted.
 #[command]
 #[allow(clippy::too_many_arguments)]
 async fn test_connection(
     draft: ConnectionDraftItem,
     password: Option<String>,
     editing: Option<ConnectionKeyItem>,
+    repository: Option<String>,
     network_only: bool,
     job: Channel<jobs::JobTicket>,
     on_step: Channel<Vec<TestStepItem>>,
@@ -1592,19 +1758,22 @@ async fn test_connection(
     let trust = TrustStore::load(&state.user_dir).map_err(|e| e.to_string())?;
     let resolved = {
         // An edited connection in its own folder's configuration (ADR-075); a new one in the
-        // shown folder's.
+        // folder it would be saved into (SDB-529).
         let (config, edited) = match &editing {
             Some(key) => {
                 let (config, id) = state.connection_config(key).await?;
                 (config, Some(id))
             }
-            None => (state.config().await, None),
+            None => (state.folder_config(repository.as_deref()).await?, None),
         };
-        let resolver = Resolver::new(&config, &trust, &SystemBackend);
-        let resolved = match &edited {
-            Some(id) => resolver.resolve_edit(id, &draft),
-            None => resolver.resolve_draft(&draft),
-        };
+        let open = state.open_configs().await;
+        let resolved = resolve_form_draft(
+            &config,
+            &config_refs(&open),
+            &trust,
+            edited.as_ref(),
+            &draft,
+        );
         match resolved {
             Err(spelaion_config::ResolveError::Untrusted { root }) => {
                 return Ok(ConnectionTestOutcome::Untrusted {
@@ -1659,14 +1828,16 @@ async fn test_connection(
 }
 
 /// The warning the add / edit connection form shows while it is filled in (SDB-395): the core
-/// decides it from what is typed, and the network profile named.
+/// decides it from what is typed, and the network profile named, in the open folder the form
+/// reads (`repository`, its root, SDB-529; `None`, the shown folder).
 #[command]
 async fn draft_tls_warning(
     draft: ConnectionDraftItem,
+    repository: Option<String>,
     state: State<'_, AppState>,
 ) -> CmdResult<Option<TlsWarningItem>> {
     let draft = ConnectionDraft::try_from(draft)?;
-    let config = state.config().await;
+    let config = state.folder_config(repository.as_deref()).await?;
     Ok(spelaion_core::connection_draft_tls_warning(&config, &draft).map(TlsWarningItem::from))
 }
 
@@ -2114,14 +2285,16 @@ fn tunnel_passwords(
     }
 }
 
-/// The form of an existing tunnel, to edit it.
+/// The form of an existing tunnel, to edit it. `repository` is the open folder whose profile
+/// it is (its root, `TunnelItem::repository`; `None`: the shown folder, ADR-075, SDB-659).
 #[command]
 async fn tunnel_draft(
     name: String,
     personal: bool,
+    repository: Option<String>,
     state: State<'_, AppState>,
 ) -> CmdResult<EditedTunnelItem> {
-    let config = state.config().await;
+    let config = state.folder_config(repository.as_deref()).await?;
     let entry = config
         .tunnels
         .iter()
@@ -2140,13 +2313,15 @@ async fn tunnel_draft(
 /// Tests a network profile step by step (ADR-032): its proxy and each hop, opened and closed
 /// again. Nothing is written. `passwords[i]` is the password typed for hop `i`; stored ones
 /// are used when none is typed. Steps go through `on_step`, its ticket to `job`; `cancel_job`
-/// stops it.
+/// stops it. `repository` is the open folder the profile belongs to (its root; `None`: the
+/// shown folder, ADR-075, SDB-659): its paths and its trust are that folder's.
 #[command]
 #[allow(clippy::too_many_arguments)]
 async fn test_tunnel(
     draft: TunnelDraftItem,
     passwords: Vec<Option<String>>,
     proxy_password: Option<String>,
+    repository: Option<String>,
     job: Channel<jobs::JobTicket>,
     on_step: Channel<Vec<TestStepItem>>,
     window: tauri::Window,
@@ -2156,7 +2331,7 @@ async fn test_tunnel(
     let draft = spelaion_config::TunnelDraft::from(draft);
     let trust = TrustStore::load(&state.user_dir).map_err(|e| e.to_string())?;
     let resolved = {
-        let config = state.config().await;
+        let config = state.folder_config(repository.as_deref()).await?;
         match Resolver::new(&config, &trust, &SystemBackend).resolve_tunnel_draft(&draft) {
             Err(spelaion_config::ResolveError::Untrusted { .. }) => {
                 return Ok(TunnelTestOutcome::Untrusted);
@@ -2267,7 +2442,13 @@ async fn check_kube_editor(
             )
             .map_err(|e| e.to_string())
         }
-        KubeEditor::Profile { personal, editing } => {
+        KubeEditor::Profile {
+            personal,
+            editing,
+            repository,
+        } => {
+            // The profile's own open folder (ADR-075, SDB-659), checked as the shown one is.
+            let config = state.folder_config(repository.as_deref()).await?;
             spelaion_config::Resolver::new(&config, &trust, &SystemBackend)
                 .check_tunnel_editor_access(source_of(personal), editing.as_deref())
                 .map_err(|e| e.to_string())?;
@@ -2331,17 +2512,20 @@ async fn kube_ports(
 }
 
 /// Saves a new tunnel (and its `keychain` passwords) and reloads the configuration.
+/// `repository` is the open folder a repository profile is saved into (its root; `None`: the
+/// shown folder, ADR-075, SDB-659), whose trust it is pinned in.
 #[command]
 async fn add_tunnel(
     draft: TunnelDraftItem,
     passwords: Vec<Option<String>>,
     proxy_password: Option<String>,
+    repository: Option<String>,
     state: State<'_, AppState>,
 ) -> CmdResult<TunnelItem> {
     let personal = draft.personal;
     let draft = spelaion_config::TunnelDraft::from(draft);
     let name = {
-        let config = state.config().await;
+        let config = state.folder_config(repository.as_deref()).await?;
         let file = draft.to_file(&config).map_err(|e| e.to_string())?;
         let name = spelaion_config::add_tunnel(
             &config,
@@ -2356,18 +2540,20 @@ async fn add_tunnel(
         name
     };
     state.reload().await;
-    let config = state.config().await;
+    let config = state.folder_config(repository.as_deref()).await?;
     let source = source_of(personal);
     config
         .tunnels
         .iter()
         .find(|t| t.source == source && t.name == name)
-        .map(TunnelItem::of)
+        .map(|t| TunnelItem::of(&config, t))
         .ok_or_else(|| format!("the network profile {name:?} was not found after saving"))
 }
 
-/// Saves an edited tunnel (same file and name) and reloads the configuration.
+/// Saves an edited tunnel (same file and name) and reloads the configuration. `repository` is
+/// the open folder whose profile it is (its root; `None`: the shown folder, ADR-075, SDB-659).
 #[command]
+#[allow(clippy::too_many_arguments)]
 async fn update_tunnel(
     name: String,
     personal: bool,
@@ -2375,11 +2561,12 @@ async fn update_tunnel(
     passwords: Vec<Option<String>>,
     proxy_password: Option<String>,
     revision: String,
+    repository: Option<String>,
     state: State<'_, AppState>,
 ) -> CmdResult<()> {
     let draft = spelaion_config::TunnelDraft::from(draft);
     {
-        let config = state.config().await;
+        let config = state.folder_config(repository.as_deref()).await?;
         let written = spelaion_config::update_tunnel_at_revision(
             &config,
             source_of(personal),
@@ -2398,11 +2585,17 @@ async fn update_tunnel(
     Ok(())
 }
 
-/// Deletes a tunnel that no connection uses, with its stored passwords.
+/// Deletes a tunnel that no connection uses, with its stored passwords. `repository` is the
+/// open folder whose profile it is (its root; `None`: the shown folder, ADR-075, SDB-659).
 #[command]
-async fn delete_tunnel(name: String, personal: bool, state: State<'_, AppState>) -> CmdResult<()> {
+async fn delete_tunnel(
+    name: String,
+    personal: bool,
+    repository: Option<String>,
+    state: State<'_, AppState>,
+) -> CmdResult<()> {
     {
-        let config = state.config().await;
+        let config = state.folder_config(repository.as_deref()).await?;
         spelaion_config::delete_tunnel(&config, source_of(personal), &name, &SystemBackend)
             .map_err(|e| e.to_string())?;
     }
@@ -2565,6 +2758,21 @@ async fn connect(
         },
     );
     drop(sessions);
+    // A tab whose session was lost connects again here (nothing reconnects on its own,
+    // ADR-007): the log says so, and whether its tunnel was the one that went down (SDB-537).
+    let lost_tunnel = old.as_ref().map(|old| {
+        old.open
+            .tunnel_state()
+            .is_some_and(|state| match &*state.borrow() {
+                spelaion_ssh::TunnelState::Down { .. } => true,
+                spelaion_ssh::TunnelState::Opening
+                | spelaion_ssh::TunnelState::Up
+                | spelaion_ssh::TunnelState::Closed => false,
+            })
+    });
+    let was_lost = old
+        .as_ref()
+        .is_some_and(|old| old.open.liveness().lost().is_some());
     if let Some(old) = old.and_then(|o| Arc::try_unwrap(o.open).ok()) {
         old.close().await;
     }
@@ -2574,7 +2782,12 @@ async fn connect(
         .history
         .use_recent_connection(history_workspace, id.to_string())
         .await;
-    state.log(LogLevel::Info, &format!("connected to {id}"));
+    let connected = match (was_lost, lost_tunnel) {
+        (true, Some(true)) => format!("reconnected to {id} through a new tunnel"),
+        (true, _) => format!("reconnected to {id}"),
+        (false, _) => format!("connected to {id}"),
+    };
+    state.log(LogLevel::Info, &connected);
     Ok(ConnectOutcome::Connected {
         server_version,
         engine_mark,
@@ -2797,6 +3010,31 @@ fn watch_session(app: &AppHandle, session: String, open: &Arc<OpenConnection>) {
             .is_some_and(|s| Arc::ptr_eq(&s.open, &watched));
         if !current {
             return;
+        }
+        // Into the app log by connection (SDB-537): an idle close is routine, a loss is not,
+        // and a tunnel that went down is named as such.
+        let id = &watched.resolved.id;
+        let tunnel_down = watched
+            .tunnel_state()
+            .and_then(|state| match &*state.borrow() {
+                spelaion_ssh::TunnelState::Down { reason } => Some(reason.clone()),
+                spelaion_ssh::TunnelState::Opening
+                | spelaion_ssh::TunnelState::Up
+                | spelaion_ssh::TunnelState::Closed => None,
+            });
+        match (idle, tunnel_down) {
+            (Some(after), _) => state.log(
+                LogLevel::Info,
+                &format!("closed the idle session of {id} after {after} s without use"),
+            ),
+            (None, Some(why)) => state.log(
+                LogLevel::Warning,
+                &format!("the tunnel of {id} went down: {why}"),
+            ),
+            (None, None) => state.log(
+                LogLevel::Warning,
+                &format!("lost the session of {id}: {reason}"),
+            ),
         }
         // An idle session is closed for real, freeing it on the server; the next use
         // reconnects only when the user asks.
@@ -3149,6 +3387,7 @@ async fn list_processes(
                 seconds: p.seconds,
                 state: p.state,
                 sql: p.sql,
+                sql_truncated: p.sql_truncated,
                 identity: p.identity,
                 activity: p.activity,
             })
@@ -3191,6 +3430,7 @@ async fn list_locks(session: String, state: State<'_, AppState>) -> CmdResult<Lo
     let snapshot = spelaion_core::list_locks(&open.session).await?;
     Ok(LockSnapshotItem {
         own_id: snapshot.own_id,
+        truncated: snapshot.truncated,
         locks: snapshot
             .locks
             .into_iter()
@@ -3408,6 +3648,9 @@ pub(crate) async fn start_script(
                 }
                 spelaion_core::RunItem::Echo(spelaion_core::EchoLine::Included(file)) => {
                     ScriptEvent::Included { file }
+                }
+                spelaion_core::RunItem::Echo(spelaion_core::EchoLine::SetHoldsSemicolon(name)) => {
+                    ScriptEvent::SetHoldsSemicolon { name }
                 }
             };
             let _ = on_event.send(event);
@@ -7037,16 +7280,26 @@ async fn answer_interaction(
     Ok(())
 }
 
-/// The key file a hop's `identity_file` names, as the core reads it, in the shown folder's
-/// personal layer or repository (ADR-090).
-async fn hop_key(state: &AppState, personal: bool, identity_file: &str) -> Option<PathBuf> {
-    let config = state.config().await;
+/// The key file a hop's `identity_file` names, as the core reads it, in the personal layer or
+/// the repository of the open folder `repository` (its root; `None`: the shown folder, ADR-075,
+/// SDB-659) (ADR-090).
+async fn hop_key(
+    state: &AppState,
+    personal: bool,
+    repository: Option<&str>,
+    identity_file: &str,
+) -> CmdResult<Option<PathBuf>> {
+    let config = state.folder_config(repository).await?;
     let source = if personal {
         Source::User
     } else {
         Source::Workspace
     };
-    spelaion_config::hop_key_path(&config, source, identity_file)
+    Ok(spelaion_config::hop_key_path(
+        &config,
+        source,
+        identity_file,
+    ))
 }
 
 /// Whether a passphrase is remembered for the key file a hop names (ADR-090): only whether,
@@ -7054,12 +7307,15 @@ async fn hop_key(state: &AppState, personal: bool, identity_file: &str) -> Optio
 #[command]
 async fn key_passphrase_remembered(
     personal: bool,
+    repository: Option<String>,
     identity_file: String,
     state: State<'_, AppState>,
 ) -> CmdResult<bool> {
-    Ok(hop_key(&state, personal, &identity_file)
-        .await
-        .is_some_and(|key| spelaion_config::key_passphrase_remembered(&SystemBackend, &key)))
+    Ok(
+        hop_key(&state, personal, repository.as_deref(), &identity_file)
+            .await?
+            .is_some_and(|key| spelaion_config::key_passphrase_remembered(&SystemBackend, &key)),
+    )
 }
 
 /// Forgets the passphrase remembered for the key file a hop names (ADR-090): it is asked the
@@ -7067,10 +7323,11 @@ async fn key_passphrase_remembered(
 #[command]
 async fn forget_key_passphrase(
     personal: bool,
+    repository: Option<String>,
     identity_file: String,
     state: State<'_, AppState>,
 ) -> CmdResult<()> {
-    match hop_key(&state, personal, &identity_file).await {
+    match hop_key(&state, personal, repository.as_deref(), &identity_file).await? {
         Some(key) => spelaion_config::forget_key_passphrase(&SystemBackend, &key),
         None => Ok(()),
     }
@@ -7428,6 +7685,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             close_folder,
             list_folders,
             trust_workspace,
+            repository_programs,
             accept_change,
             set_user_vars,
             list_connection_types,
@@ -7749,8 +8007,10 @@ pub fn run() {
         }
     };
     let log = AppLog::in_user_dir(&user_dir);
-    // From here on, where any panic happens goes to the log (SDB-163).
+    // From here on, where any panic happens goes to the log (SDB-163), and so does a plugin
+    // that fails to start or dies (SDB-537).
     panics::install(log.clone());
+    spelaion_core::plugins::log_plugin_events(log.clone());
     if let Some(message) = copy_failed {
         startup::note(&log, LogLevel::Warning, &message);
     }
@@ -7916,8 +8176,9 @@ pub fn run() {
         if let tauri::RunEvent::Opened { urls } = &event {
             launch::opened(app, urls);
         }
-        // Tauri exits without dropping the state: stop each `kubectl port-forward`
-        // first, or it would outlive the app (ADR-015).
+        // Tauri exits without dropping the state: close every tunnel first, or a
+        // `kubectl port-forward` (ADR-015), a hop's command or what they started would
+        // outlive the app.
         if let tauri::RunEvent::Exit = event {
             let state = app.state::<AppState>();
             // The open tabs the core already has are written now, not in a second
@@ -8057,5 +8318,302 @@ mod connection_identity_tests {
                 .contains("unknown connection")
         );
         let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+    }
+
+    /// Two repositories, `a` with a network profile `only-a` and a type `staging_a`, `b` with a
+    /// profile `only-b`, and a personal profile `mine`.
+    fn form_folders(name: &str) -> (Arc<Config>, Arc<Config>, PathBuf) {
+        let base =
+            std::env::temp_dir().join(format!("spelaion-form-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let hop = |host: &str| {
+            format!(
+                "schema_version = 1\n\n[[hops]]\nhost = \"{host}\"\nuser = \"ops\"\nauth = [\"agent\"]\n"
+            )
+        };
+        for (file, content) in [
+            ("a/.spelaion/tunnels/only-a.toml", hop("a.internal")),
+            ("b/.spelaion/tunnels/only-b.toml", hop("b.internal")),
+            ("user/tunnels/mine.toml", hop("mine.internal")),
+            (
+                "a/.spelaion/connection-types.toml",
+                "schema_version = 1\n\n[types.staging_a]\nname = \"Staging A\"\nconfirm_execution = true\n".into(),
+            ),
+        ] {
+            let path = base.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        }
+        let user = base.join("user");
+        let a = Arc::new(load(Some(&base.join("a")), &user));
+        let b = Arc::new(load(Some(&base.join("b")), &user));
+        assert!(a.problems.is_empty(), "{:?}", a.problems);
+        assert!(b.problems.is_empty(), "{:?}", b.problems);
+        (a, b, base)
+    }
+
+    /// A new repository connection through the network profile `tunnel`.
+    fn draft_through(tunnel: &str) -> ConnectionDraft {
+        ConnectionDraft {
+            source: Source::Workspace,
+            folder: String::new(),
+            name: "Orders".into(),
+            description: String::new(),
+            tags: Vec::new(),
+            engine: spelaion_config::Engine::Postgres,
+            env: String::new(),
+            host: "db.internal".into(),
+            port: Some(5432),
+            database: "orders".into(),
+            engine_kind: None,
+            external_engine: None,
+            file_folder: false,
+            pooler: None,
+            cleartext_password: false,
+            databases: Vec::new(),
+            all_databases: false,
+            user: "app".into(),
+            password: spelaion_config::PasswordChoice::Prompt,
+            tls_mode: spelaion_config::TlsModeConfig::Disable,
+            tls_ca: String::new(),
+            tls_cert: String::new(),
+            tls_key: String::new(),
+            tunnel: tunnel.into(),
+            local_port: None,
+            sqlite3: String::new(),
+            kubernetes: None,
+            read_only: false,
+            keepalive: None,
+            connect_timeout: None,
+            statement_timeout: None,
+            mcp_exposed: false,
+            mcp_writes: spelaion_config::WritePolicy::Deny,
+            mcp_functions: Vec::new(),
+            session: Default::default(),
+            masking: Default::default(),
+        }
+    }
+
+    /// ADR-075 point 4 (SDB-529): with two folders open, the connection form reads the folder
+    /// chosen in "Save in", not the shown one: its network profiles (with the personal ones),
+    /// its types only once it is trusted, and its test resolves in that folder, asking to
+    /// trust that folder first. Nothing of the other folder is offered or reached.
+    #[test]
+    fn the_connection_form_reads_the_folder_chosen_in_save_in() {
+        let (a, b, base) = form_folders("save-in");
+        let open = vec![a.clone(), b.clone()];
+        let root = |config: &Config| spelaion_config::repository_scope(config);
+        // `b` is shown (opened last); the form chose `a`.
+        let chosen = form_config(&open, &b, Some(&root(&a))).unwrap();
+        assert!(Arc::ptr_eq(&chosen, &a));
+        assert!(Arc::ptr_eq(&form_config(&open, &b, None).unwrap(), &b));
+        assert!(
+            form_config(&open[1..], &b, Some(&root(&a)))
+                .unwrap_err()
+                .contains("is not open")
+        );
+
+        let names = |config: &Config| {
+            let mut names: Vec<String> = tunnel_items(config).into_iter().map(|t| t.name).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(&chosen), ["mine", "only-a"]);
+        assert_eq!(names(&b), ["mine", "only-b"]);
+
+        // The folder's own type only from a trusted folder; never another folder's.
+        let has_type = |config: &Config, trust: &TrustStore| {
+            connection_type_items(config, trust)
+                .iter()
+                .any(|t| t.id == "staging_a")
+        };
+        let mut trust = TrustStore::load(&base.join("user")).unwrap();
+        assert!(
+            !has_type(&chosen, &trust),
+            "an untrusted folder's types are not offered"
+        );
+        assert!(!has_type(&b, &trust));
+
+        // The test: in the chosen folder, which must be trusted first; the shown folder has no
+        // such profile.
+        let refs = config_refs(&open);
+        let draft = draft_through("only-a");
+        match resolve_form_draft(&chosen, &refs, &trust, None, &draft) {
+            Err(spelaion_config::ResolveError::Untrusted { root: asked }) => {
+                assert_eq!(
+                    std::fs::canonicalize(asked).unwrap(),
+                    std::fs::canonicalize(base.join("a")).unwrap(),
+                    "the trust asked for is the chosen folder's"
+                );
+            }
+            other => panic!("expected the chosen folder to need trust, got {other:?}"),
+        }
+        trust.trust(&a).unwrap();
+        trust.trust(&b).unwrap();
+        assert!(has_type(&chosen, &trust));
+        assert!(!has_type(&b, &trust));
+        let resolved = resolve_form_draft(&chosen, &refs, &trust, None, &draft).unwrap();
+        let tunnel = resolved.tunnel.expect("through only-a");
+        assert_eq!(tunnel.name, "only-a");
+        assert_eq!(tunnel.hops[0].host, "a.internal");
+        assert!(
+            resolve_form_draft(&b, &refs, &trust, None, &draft).is_err(),
+            "the shown folder has no only-a"
+        );
+        assert!(
+            resolve_form_draft(&chosen, &refs, &trust, None, &draft_through("only-b")).is_err(),
+            "another folder's profile is never reached"
+        );
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// A secret backend with nothing in it: the profiles here authenticate with the agent, so
+    /// nothing is read or stored, and the real keychain is never touched.
+    struct NoSecrets;
+
+    impl spelaion_config::SecretBackend for NoSecrets {
+        fn keychain_get(&self, _: &str) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+        fn keychain_set(&self, _: &str, _: &str) -> Result<(), String> {
+            Err("no keychain in this test".into())
+        }
+        fn keychain_delete(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn env(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn run(&self, _: &str, _: &[&str]) -> Result<String, spelaion_config::CommandError> {
+            panic!("nothing runs in this test")
+        }
+        fn run_shell(&self, _: &str) -> Result<String, spelaion_config::CommandError> {
+            panic!("nothing runs in this test")
+        }
+    }
+
+    /// ADR-075, SDB-659: with two folders open, a folder's network profile is read, tested,
+    /// written and deleted in that folder's configuration (the editor commands' `repository`,
+    /// `folder_config`), not the shown folder's, and with that folder's trust: its test asks to
+    /// trust that folder, and an edit is pinned there only once it is trusted. Settings →
+    /// Network lists every open folder's profiles, each naming its folder, and the personal ones
+    /// once; a personal connection's pickers offer what connecting would use with every folder.
+    #[test]
+    fn another_open_folders_profiles_are_edited_in_that_folder() {
+        let (a, b, base) = form_folders("other-profile");
+        let user = base.join("user");
+        let open = vec![a.clone(), b.clone()];
+        let root = |config: &Config| spelaion_config::repository_scope(config);
+
+        // Settings → Network: each folder's own, with its folder, then the personal one once.
+        let listed: Vec<(String, Option<String>)> = network_profile_items(&open, &b)
+            .into_iter()
+            .map(|p| (p.name, p.repository))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("only-a".to_string(), Some(root(&a))),
+                ("only-b".to_string(), Some(root(&b))),
+                ("mine".to_string(), None),
+            ]
+        );
+
+        // A personal connection's pickers: every folder's profile and type, as resolving reads.
+        let mut offered: Vec<(String, Option<String>)> =
+            personal_tunnel_items(&b, &config_refs(&open))
+                .into_iter()
+                .map(|t| (t.name, t.repository))
+                .collect();
+        offered.sort();
+        assert_eq!(
+            offered,
+            [
+                ("mine".to_string(), None),
+                ("only-a".to_string(), Some(root(&a))),
+                ("only-b".to_string(), Some(root(&b))),
+            ]
+        );
+        let mut trust = TrustStore::load(&user).unwrap();
+
+        // `b` is shown; the editor names `a`'s profile.
+        let chosen = form_config(&open, &b, Some(&root(&a))).unwrap();
+        assert!(!b.tunnels.iter().any(|t| t.name == "only-a"));
+        let entry = chosen
+            .tunnels
+            .iter()
+            .find(|t| t.source == Source::Workspace && t.name == "only-a")
+            .expect("a's profile in a's configuration");
+        let draft = spelaion_config::TunnelDraft::from_entry(entry);
+        // Its test asks to trust `a`, as the shown folder's would.
+        assert!(matches!(
+            Resolver::new(&chosen, &trust, &NoSecrets).resolve_tunnel_draft(&draft),
+            Err(spelaion_config::ResolveError::Untrusted { .. })
+        ));
+        // The shown folder has no such profile to delete.
+        assert!(
+            spelaion_config::delete_tunnel(&b, Source::Workspace, "only-a", &NoSecrets).is_err()
+        );
+
+        // An edit while `a` is untrusted is written to `a`'s file but pins nothing.
+        let mut edited = draft.clone();
+        edited.hops[0].host = "a2.internal".into();
+        let revision = spelaion_config::tunnel_revision(entry).unwrap();
+        let written = spelaion_config::update_tunnel_at_revision(
+            &chosen,
+            Source::Workspace,
+            "only-a",
+            &edited,
+            &spelaion_config::TunnelPasswords::default(),
+            &NoSecrets,
+            &revision,
+        )
+        .unwrap();
+        trust
+            .accept_tunnel_edit(&chosen, "only-a", &written)
+            .unwrap();
+        let a_file = base.join("a/.spelaion/tunnels/only-a.toml");
+        assert!(
+            std::fs::read_to_string(&a_file)
+                .unwrap()
+                .contains("a2.internal")
+        );
+        assert!(!base.join("b/.spelaion/tunnels/only-a.toml").exists());
+        let a = Arc::new(load(Some(&base.join("a")), &user));
+        assert!(matches!(
+            Resolver::new(&a, &trust, &NoSecrets).resolve_tunnel_draft(&edited),
+            Err(spelaion_config::ResolveError::Untrusted { .. })
+        ));
+        // Trusted, it resolves from `a`'s folder.
+        trust.trust(&a).unwrap();
+        let resolved = Resolver::new(&a, &trust, &NoSecrets)
+            .resolve_tunnel_draft(&edited)
+            .unwrap();
+        assert_eq!(resolved.hops[0].host, "a2.internal");
+        // A personal connection sees the trusted folder's types too; `b`'s own connection not.
+        let has_type = |items: Vec<ConnectionTypeItem>| items.iter().any(|t| t.id == "staging_a");
+        assert!(has_type(personal_connection_type_items(
+            &b,
+            &[&*a, &*b],
+            &trust
+        )));
+        assert!(!has_type(connection_type_items(&b, &trust)));
+
+        // A new repository profile goes into `a`, and is deleted from there.
+        let mut added = edited.clone();
+        added.name = "new-a".into();
+        spelaion_config::add_tunnel(
+            &a,
+            &added,
+            &spelaion_config::TunnelPasswords::default(),
+            &NoSecrets,
+        )
+        .unwrap();
+        assert!(base.join("a/.spelaion/tunnels/new-a.toml").exists());
+        assert!(!base.join("b/.spelaion/tunnels/new-a.toml").exists());
+        let a = Arc::new(load(Some(&base.join("a")), &user));
+        spelaion_config::delete_tunnel(&a, Source::Workspace, "new-a", &NoSecrets).unwrap();
+        assert!(!base.join("a/.spelaion/tunnels/new-a.toml").exists());
+        let _ = std::fs::remove_dir_all(base);
     }
 }

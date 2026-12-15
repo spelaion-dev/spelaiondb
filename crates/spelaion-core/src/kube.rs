@@ -1,7 +1,7 @@
 //! Kubernetes tunnels (ADR-015): `kubectl port-forward` to a resource of a cluster, using the
 //! user's `kubectl` and kubeconfig (so their authentication plugins just work). One process
 //! per remote port, started on the first connection that needs it and stopped with the
-//! tunnel. The tunnel is opening until its first process listens; if one exits, the tunnel
+//! tunnel, together with every process it started (credential plugins). The tunnel is opening until its first process listens; if one exits, the tunnel
 //! goes down with kubectl's message, the others are stopped, and none is restarted on its
 //! own, like an SSH tunnel.
 
@@ -15,7 +15,7 @@ use spelaion_config::{
     Config, ConnectionId, ResolveError, ResolvedKubernetes, Resolver, Source, SystemBackend,
     TrustStore,
 };
-use spelaion_ssh::TunnelState;
+use spelaion_ssh::{ProcessTree, TunnelState};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{Mutex, oneshot, watch};
@@ -59,14 +59,14 @@ pub struct KubeTunnel {
 
 struct Forward {
     local: SocketAddr,
-    /// Stops the process (dropping it also does: `kill_on_drop`).
+    /// Stops `kubectl` and every process it started (dropping it also does).
     stop: Option<oneshot::Sender<()>>,
-    /// The task that owns the process; it ends once `kubectl` has exited.
+    /// The task that owns the process; it ends once `kubectl` and what it started have exited.
     task: Option<JoinHandle<()>>,
 }
 
 impl Forward {
-    /// Stops its `kubectl` and waits until it has exited.
+    /// Stops its `kubectl` and waits until it, and every process it started, has exited.
     async fn stop(mut self) {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
@@ -153,16 +153,17 @@ impl KubeTunnel {
             .args(["port-forward", "--address", "127.0.0.1"])
             .arg(&self.spec.resource)
             .arg(format!(":{remote_port}"));
-        let mut child = command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| KubeError::Spawn {
-                kubectl: self.spec.kubectl.clone(),
-                message: e.to_string(),
-            })?;
+        // kubectl and what it starts (credential plugins) are one tree, stopped together.
+        let (mut child, tree) = ProcessTree::spawn(
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+        )
+        .map_err(|e| KubeError::Spawn {
+            kubectl: self.spec.kubectl.clone(),
+            message: e.to_string(),
+        })?;
         let stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take().expect("piped stderr");
         // kubectl's last error line, for when it exits.
@@ -182,7 +183,7 @@ impl KubeTunnel {
         };
         let mut lines = BufReader::new(stdout).lines();
         // "Forwarding from 127.0.0.1:54321 -> 5432"
-        let local = tokio::time::timeout(START_TIMEOUT, async {
+        let forwarding = async {
             while let Ok(Some(line)) = lines.next_line().await {
                 if let Some(address) = line
                     .strip_prefix("Forwarding from ")
@@ -193,13 +194,23 @@ impl KubeTunnel {
                 }
             }
             None
+        };
+        let local = tokio::time::timeout(START_TIMEOUT, async {
+            tokio::select! {
+                local = forwarding => local,
+                // kubectl exited: what it started may still hold its output open, so the end of
+                // that output is no sign of it.
+                _ = child.wait() => None,
+            }
         })
         .await;
         let local = match local {
             Ok(Some(local)) => local,
             Ok(None) => {
-                // kubectl exited before forwarding: its own message says why.
+                // kubectl exited before forwarding: its own message says why. What it started
+                // is stopped too.
                 let _ = child.wait().await;
+                tree.stop(&mut child).await;
                 let _ = errors.await;
                 let message = last_error.lock().map(|m| m.clone()).unwrap_or_default();
                 return Err(KubeError::Kubectl(if message.is_empty() {
@@ -208,7 +219,10 @@ impl KubeTunnel {
                     message
                 }));
             }
-            Err(_) => return Err(KubeError::Timeout),
+            Err(_) => {
+                tree.stop(&mut child).await;
+                return Err(KubeError::Timeout);
+            }
         };
         let (stop, stopped) = oneshot::channel();
         let tunnel = Arc::downgrade(self);
@@ -216,10 +230,19 @@ impl KubeTunnel {
             // Keep reading stdout ("Handling connection…") so kubectl never blocks on it.
             let drain = async { while let Ok(Some(_)) = lines.next_line().await {} };
             tokio::select! {
+                // Stopped (or the forward dropped): kubectl and what it started, waited for.
                 _ = stopped => {
-                    let _ = child.kill().await;
+                    tree.stop(&mut child).await;
                 }
-                _ = async { drain.await; let _ = child.wait().await; } => {
+                // kubectl exited. Not the end of its output: what it started may hold that open.
+                _ = async {
+                    tokio::select! {
+                        _ = async { drain.await; std::future::pending::<()>().await } => {}
+                        _ = child.wait() => {}
+                    }
+                } => {
+                    // What kubectl left running.
+                    tree.stop(&mut child).await;
                     let _ = errors.await;
                     let message = last_error.lock().map(|m| m.clone()).unwrap_or_default();
                     if let Some(tunnel) = tunnel.upgrade() {

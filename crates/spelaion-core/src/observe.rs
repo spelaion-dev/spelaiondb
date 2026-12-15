@@ -2,11 +2,17 @@
 //! is written by the core and must pass the read-only classifier before it runs, so nothing
 //! here can change the server, whatever a later edit to the SQL does.
 
+use std::time::Duration;
+
 use futures_util::StreamExt;
 use spelaion_driver_api::Value;
 
 use crate::classify::classify_read_only;
 use crate::{CoreEvent, Session};
+
+/// The longest a read of the process monitor may run: past it the statement is cancelled and
+/// the view shows the error, instead of loading forever behind someone else's lock.
+pub(crate) const MONITOR_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The rows of one read, every cell as the server's text (`None` for `NULL`).
 pub(crate) struct Rows {
@@ -37,7 +43,7 @@ pub(crate) async fn read(session: &Session, sql: &str) -> Result<Rows, String> {
     classify_read_only(engine, sql).map_err(|reason| {
         format!("refused an observation statement that is not a read: {reason}")
     })?;
-    let mut events = session.run_metadata(sql);
+    let mut events = session.run_metadata_within(sql, MONITOR_TIMEOUT);
     let mut result = None;
     let mut failure = None;
     while let Some(event) = events.next().await {

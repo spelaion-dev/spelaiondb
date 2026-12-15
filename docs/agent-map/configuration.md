@@ -5,7 +5,12 @@
   connection and tunnel as trusted, and the resolver refuses one that changed, ADR-022: any
   change there needs tests that try to get around it). Every change to the trust store goes
   through `TrustStore::update`, one at a time, so none saves over another it did not see
-  (`tests/trust_updates.rs`); `TrustStore::load` is for reading. If you change `model.rs`,
+  (`tests/trust_updates.rs`); `TrustStore::load` is for reading. `programs.rs` lists what a
+  repository's connection and tunnel files can start, for the first trust question (ADR-076
+  point 7, SDB-507): from the loaded files as written, never resolved (no variable, secret,
+  program or path), texts through `load::shown_text`, and files that did not load in `unread`
+  so the list is never read as empty. A new key that starts or names a program (`[before]`
+  once ADR-076 lands) is added there and to `tests/repository_programs.rs`. If you change `model.rs`,
   regenerate the schema: `SPELAION_UPDATE_SCHEMA=1 cargo test -p spelaion-config`.
   A connection's identity is `identity.rs`'s `ConnectionKey` (ADR-075, SDB-495): its folder
   (the canonical root, none for a personal connection; `new` refuses a mismatch) and its
@@ -13,6 +18,22 @@
   The store's keys (`store_scope`, `folder_scope`, `repository_scope`) and the connection's
   keychain name (`keychain_account`, behind `accounts::connection_account`) come from it: never
   build one from `workspace_root` by hand. Never put a database in it (ADR-074).
+  A named reference `keychain:<name>` reads `accounts::named_account` (ADR-111, SDB-569): the
+  raw name in a personal file, `repo:<canonical root>//<name>` in a repository's (a profile's by
+  the folder it comes from), and a name starting with `~/`, `repo:`, `key:`, `ssh~/` or
+  `ssh-repo:` (`accounts::app_named_prefix`, which the encrypted transfer's
+  `names_another_entry` also uses) refused in every layer. `Resolver::password` is the one
+  reader and its `Prompt::save_to` is the scoped name, so "Remember" writes what the next read
+  finds; never read a named entry anywhere else. A change there needs tests in `tests/config.rs`
+  that try to read another repository's, a personal and a key's entry.
+  Every repository entry name is `repo:<canonical root>//<own part>` (`identity::keychain_prefix`,
+  ADR-113, SDB-669): the `//` keeps a repository nested in another's folder from sharing names
+  with it. The old `repo:<root>/…` name is read only through `accounts::legacy_account`, which
+  refuses one that another folder (on disk with `.spelaion/`/`.spelunk/`, or in the trust store)
+  could have written; so an item's own entry is read with `secrets::read_own` (which moves an
+  old one to its name), deleted with `forget_own` and checked with `is_stored_own`, never with
+  `keychain_get`, `forget` or `is_stored` on its name alone. A change there needs tests in
+  `tests/nested_repositories.rs` (two nested repositories, both ways, new and old names).
   A connection of an engine served by someone else's plugin (ADR-055, point 5) is `engine =
   "external"` with `external_engine`, the engine's name and never the plugin's (no file, address
   or hash): `check_external_engine` is its one rule (never one of ours, nothing starting with
@@ -22,6 +43,26 @@
   keychain, never to the file); editing touches only the changed keys with `toml_edit`.
   Every password written to the keychain goes through `secrets::store`, which reads it back
   (a store that answers `Ok` and keeps nothing is an error); never call `keychain_set` directly.
+  A secret's command (`cmd:`, so the cloud token presets too, and `op read` for `op://`) has
+  a time limit, `secrets::SECRET_COMMAND_LIMIT`, 30 seconds (SDB-510): past it, the program and
+  every process it started are killed (its process group on Unix, a job object on Windows,
+  through spelaion-ssh's `ProcessTree::spawn_sync` and `stop_sync`, `OnDrop::Leave`: a command
+  that finishes leaves what it started; no copy of its own, SDB-660) and
+  resolving fails with `ResolveError::SecretProviderTimedOut`, which like `SecretProvider` names
+  only the kind of provider. Standard output is the secret: never in an error, also when it ran
+  out of time, and the outputs are read on threads of their own so a process that holds a pipe
+  open cannot stretch the wait. `SystemBackendWithLimit` takes another limit: only tests set one
+  (the MCP server's `ServerOptions::secret_command_limit`); a test never waits 30 seconds.
+  A Google access token from an `env:`, `op://` or `cmd:` reference is read again while its
+  session is open (ADR-095, point 4): the resolver puts a `PasswordRenewal` (`renewal.rs`) in
+  `ResolvedConnection::password_renewal`, only for Google's own Firestore and only when the
+  backend can be kept (`SecretBackend::for_renewal`: the system's backends can, test fakes
+  default to `None`). Each `resolve_again` re-reads the connection's file and, for a
+  repository's, the trust store from disk first: a changed file (any field but `name`), a
+  revoked trust or a change waiting for review is `RenewalError::Stopped`, and the command is
+  never run again for that session; a failed provider is `Failed`, tried again. Keychain and
+  `prompt` passwords get no renewal. Its errors and `Debug` never hold the reference's text or
+  output (`tests/password_renewal.rs`).
   A connection's `description` is the user's free text (the explorer's tooltip, and what
   `list_connections` tells agents a database is for) and its `tags` are short labels the
   explorer filters connections by (`normalize_tags` in `draft.rs`): both bounded and without
@@ -117,7 +158,13 @@
   client's real files at random (and Beekeeper's database values) and checks that no reader,
   nor `paste_connection`, panics; a new reader gets a property there.
   `dbeaver.rs` reads DBeaver's connections and saved credentials (passwords only as `Secret`,
-  to the keychain; its connection types map to the closest built-in type); `datagrip.rs` reads
+  to the keychain; its connection types map to the closest built-in type). Its shell commands
+  (`configuration.events`, `shell_commands`) are only listed in `unmapped`: each enabled one with
+  its event and its text (bounded, hidden characters escaped), "a command (it seems to hold a
+  password)" where `check::password_in_command` says so, a malformed entry as such; never run,
+  never kept (ADR-039 point 4, ADR-076 point 2). Tested against a hand-written
+  `tests/fixtures/dbeaver` (`tests/dbeaver.rs`; its README says where the keys come from) and
+  the smoke's DBeaver import step. `datagrip.rs` reads
   DataGrip's (and other JetBrains IDEs') XML data sources and SSH configurations, tested against
   files a real DataGrip wrote (`tests/fixtures/datagrip`); `tableplus.rs` reads TablePlus's own
   `Connections.plist` (never its encrypted `.tpmaster` store) and its exported file, encrypted in

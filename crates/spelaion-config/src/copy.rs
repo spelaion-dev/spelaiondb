@@ -152,15 +152,16 @@ pub fn duplicate_connection(
         // Without a system keychain there is nothing to copy: the copy asks, as the original.
         if uses_default_keychain(&file) && backend.keychain_available() {
             let from = connection_account(config, id);
-            let stored = match backend.keychain_get(&from) {
+            let stored = match crate::secrets::read_own(backend, config, &from) {
                 Ok(Some(secret)) => {
                     let secret = Secret::new(secret);
                     password_copied = true;
                     crate::secrets::store(backend, &to, secret.expose())
                 }
                 // Nothing to copy: the copy asks. An entry left under the copy's name by an
-                // older connection must not be sent to this copy's server.
-                Ok(None) => forget(backend, &to),
+                // older connection (under its name before ADR-113 too) must not be sent to this
+                // copy's server.
+                Ok(None) => crate::secrets::forget_own(backend, config, &to),
                 // A keychain that exists but fails (locked, refused) is an error.
                 Err(message) => Err(message),
             };

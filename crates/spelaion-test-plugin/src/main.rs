@@ -43,9 +43,19 @@ static INSERTED: Mutex<Vec<(String, Vec<Option<String>>)>> = Mutex::new(Vec::new
 /// one is done: what a driver that keeps a file open for several connections does after the
 /// last one goes (DuckDB writes what it holds into the file as it closes it).
 static CLOSING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+/// The programs `child` started: kept, so their input stays open while the plugin runs.
+static CHILDREN: Mutex<Vec<std::process::Child>> = Mutex::new(Vec::new());
 
 #[tokio::main]
 async fn main() {
+    // A plugin is started with no arguments: `hold MIB` is the child `child` starts.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [word, mib] = args.as_slice()
+        && word == "hold"
+    {
+        hold(mib.parse().unwrap_or(0));
+        return;
+    }
     let name = std::env::current_exe()
         .ok()
         .and_then(|path| path.file_stem().map(|s| s.to_string_lossy().into_owned()))
@@ -69,6 +79,27 @@ async fn main() {
         drivers,
     ))
     .await
+}
+
+/// The child `child` starts (SDB-546): it holds `mib` MiB, takes some processor time, says
+/// `ready` on its output, and ends when its input closes, as the JDBC bridge's Java runtime
+/// ends with its launcher.
+fn hold(mib: usize) {
+    use std::io::Read as _;
+    let mut memory = vec![0u8; mib * 1024 * 1024];
+    // Every page written, so all of it is in the working set.
+    for page in memory.chunks_mut(4096) {
+        page[0] = 1;
+    }
+    let busy = std::time::Instant::now();
+    let mut spin = 0u64;
+    while busy.elapsed() < Duration::from_millis(300) {
+        spin = std::hint::black_box(spin.wrapping_add(1));
+    }
+    println!("ready");
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stdin().read_to_end(&mut Vec::new());
+    std::hint::black_box(&memory);
 }
 
 /// A plugin of protocol 2.x. `claims`: instead of refusing, it answers that it chose 2.0,
@@ -623,6 +654,31 @@ impl Connection for MadeConnection {
                 events(texts("started", rows))
             }
             ["pid"] => events(texts("pid", vec![Some(std::process::id().to_string())])),
+            // `child MIB`: starts a program of its own that holds MIB MiB and runs until the
+            // plugin ends (SDB-546), as the JDBC bridge's launcher starts a Java runtime on
+            // Windows; answers once it holds them, with its process id.
+            ["child", mib] => {
+                use std::io::BufRead as _;
+                let mib: usize = mib.parse().map_err(|_| other("child MIB"))?;
+                let program = std::env::current_exe().map_err(|e| other(&e.to_string()))?;
+                let mut child = std::process::Command::new(program)
+                    .args(["hold", &mib.to_string()])
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .map_err(|e| other(&e.to_string()))?;
+                let mut ready = String::new();
+                if let Some(out) = child.stdout.take() {
+                    let _ = std::io::BufReader::new(out).read_line(&mut ready);
+                }
+                if ready.trim() != "ready" {
+                    return Err(other("the child did not start"));
+                }
+                let pid = child.id().to_string();
+                CHILDREN.lock().expect("lock poisoned").push(child);
+                events(texts("child", vec![Some(pid)]))
+            }
             ["engine"] => events(texts("engine", vec![Some(self.engine.to_string())])),
             ["params"] => events(texts("params", vec![Some(self.params.clone())])),
             ["produced"] => events(texts(

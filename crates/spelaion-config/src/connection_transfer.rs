@@ -155,20 +155,20 @@ fn personal_profile<'a>(config: &'a Config, name: &str) -> Option<&'a TunnelEntr
         .find(|tunnel| tunnel.source == Source::User && tunnel.name == name)
 }
 
-/// Whether a named keychain entry (`keychain:<name>`) is one the app names after another
-/// connection or profile (`repo:…`, `~/…`) or after an SSH key file (`key:…`, ADR-090): an
-/// import never writes one nor a connection that reads one, and an export never carries one,
-/// so a file cannot send another connection's password or a key's passphrase to a server it
-/// chooses (ADR-009's names, ADR-088).
-fn names_another_entry(name: &str, default_account: &str) -> bool {
-    (name.starts_with("repo:") || name.starts_with("~/") || name.starts_with("key:"))
-        && name != default_account
+/// Whether a named keychain entry (`keychain:<name>`) is one the app names after a
+/// connection or profile (`repo:…`, `~/…`), after an SSH key file (`key:…`, ADR-090) or as
+/// SpelaionSSH does (`ssh~/…`, `ssh-repo:…`): an import never writes one nor a connection that
+/// reads one, and an export never carries one, so a file cannot send another connection's
+/// password or a key's passphrase to a server it chooses (ADR-009's names, ADR-088). No
+/// layer reads such a name (ADR-111), the item's own entry included.
+fn names_another_entry(name: &str) -> bool {
+    crate::accounts::app_named_prefix(name).is_some()
 }
 
 /// The keychain entry a password spec reads, if it reads one of its own.
 fn keychain_entry(spec: Option<&SecretSpec>, default_account: &str) -> Option<String> {
     match spec?.secret.parse::<SecretRef>().ok()? {
-        SecretRef::Keychain(Some(name)) if names_another_entry(&name, default_account) => None,
+        SecretRef::Keychain(Some(name)) if names_another_entry(&name) => None,
         SecretRef::Keychain(name) => Some(name.unwrap_or_else(|| default_account.to_string())),
         SecretRef::Env(_)
         | SecretRef::OnePassword(_)
@@ -181,7 +181,7 @@ fn keychain_entry(spec: Option<&SecretSpec>, default_account: &str) -> Option<St
 /// (`keychain:<name>`) rather than taking the connection's or profile's own entry.
 fn keychain_target(spec: Option<&SecretSpec>, default_account: &str) -> Option<(String, bool)> {
     match spec?.secret.parse::<SecretRef>().ok()? {
-        SecretRef::Keychain(Some(name)) if names_another_entry(&name, default_account) => None,
+        SecretRef::Keychain(Some(name)) if names_another_entry(&name) => None,
         SecretRef::Keychain(Some(name)) => {
             let named = name != default_account;
             Some((name, named))
@@ -393,9 +393,10 @@ fn valid_id(id: &str, nested: bool) -> bool {
 
 /// Why a password reference keeps an item out of an import: it runs a program, it reads a
 /// secret from somewhere else (the environment, 1Password) that a server the file chooses
-/// would then be sent, or it names another connection's keychain entry. `None` for the
-/// keychain entry of its own, a name of the user's, `prompt`, or no password.
-fn secret_refusal(spec: Option<&SecretSpec>, default_account: &str) -> Option<String> {
+/// would then be sent, or it names an entry the app names (another connection's, ADR-111).
+/// `None` for the keychain entry of its own (`keychain`), a name of the user's, `prompt`, or
+/// no password.
+fn secret_refusal(spec: Option<&SecretSpec>) -> Option<String> {
     let spec = spec?;
     match spec.secret.parse::<SecretRef>() {
         Err(_) => Some("its password reference cannot be read".into()),
@@ -404,7 +405,7 @@ fn secret_refusal(spec: Option<&SecretSpec>, default_account: &str) -> Option<St
             "a password is read from the environment (env:{var})"
         )),
         Ok(SecretRef::OnePassword(_)) => Some("a password is read from 1Password".into()),
-        Ok(SecretRef::Keychain(Some(name))) if names_another_entry(&name, default_account) => {
+        Ok(SecretRef::Keychain(Some(name))) if names_another_entry(&name) => {
             Some("a password names another connection's keychain entry".into())
         }
         Ok(SecretRef::Keychain(_) | SecretRef::Prompt) => None,
@@ -447,7 +448,7 @@ fn connection_refusal(
             path: id.to_string(),
         },
     );
-    if let Some(why) = secret_refusal(file.password.as_ref(), &own) {
+    if let Some(why) = secret_refusal(file.password.as_ref()) {
         return Some(why);
     }
     if let Some(why) = named_entry_refusal(
@@ -486,7 +487,7 @@ fn profile_refusal(
     }
     for (i, hop) in file.hops.iter().enumerate() {
         let own = tunnel_account(config, Source::User, name, i);
-        if let Some(why) = secret_refusal(hop.password.as_ref(), &own) {
+        if let Some(why) = secret_refusal(hop.password.as_ref()) {
             return Some(why);
         }
         let carried = item.secrets.get(&format!("hop:{}", i + 1));
@@ -496,7 +497,7 @@ fn profile_refusal(
     }
     if let Some(proxy) = &file.proxy {
         let own = proxy_account(config, Source::User, name);
-        if let Some(why) = secret_refusal(proxy.password.as_ref(), &own) {
+        if let Some(why) = secret_refusal(proxy.password.as_ref()) {
             return Some(why);
         }
         let carried = item.secrets.get("proxy");

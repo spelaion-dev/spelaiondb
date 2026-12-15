@@ -409,12 +409,6 @@ function CopyForm({ request }: { request: CopyRequest }) {
                     </label>
                   </>
                 )}
-                {how !== "structureOnly" && (
-                  <label className="field">
-                    {t("import.commitEvery")}
-                    <input type="text" inputMode="numeric" value={commitEvery} onChange={(e) => setCommitEvery(e.target.value.replace(/[^0-9]/g, ""))} />
-                  </label>
-                )}
               </>
             )}
           </fieldset>
@@ -497,6 +491,16 @@ function CopyForm({ request }: { request: CopyRequest }) {
               <pre className="import-sql">{[...plan.target.statements, plan.target.insert].join(";\n\n")}</pre>
               {plan.target.finish.length > 0 && <pre className="import-sql">{plan.target.finish.join(";\n\n")}</pre>}
               <p className="muted small">{t("import.bound")}</p>
+              {how !== "structureOnly" &&
+                (plan.keptWhole ? (
+                  // The core's plan says the target puts the rows in place in one step (ADR-066).
+                  <p className="muted small">{t("import.keptWhole")}</p>
+                ) : (
+                  <label className="field">
+                    {t("import.commitEvery")}
+                    <input type="text" inputMode="numeric" value={commitEvery} disabled={running} onChange={(e) => setCommitEvery(e.target.value.replace(/[^0-9]/g, ""))} />
+                  </label>
+                ))}
             </>
           )}
           {phase.kind === "running" && (

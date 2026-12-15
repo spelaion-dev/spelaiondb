@@ -25,7 +25,7 @@ import { latestOnly } from "../latestRequest";
 import { ExportButton } from "./ExportButton";
 import { ResultFilter } from "./ResultFilter";
 import { defaultChart, ResultChart, type ChartSettings } from "./ResultChart";
-import { editabilityStatus, ResultGrid, type GridEditing, type GridEditingState } from "./ResultGrid";
+import { editabilityStatus, ResultGrid, type ColumnView, type ColumnWidths, type GridEditing, type GridEditingState } from "./ResultGrid";
 import { TransposedView } from "./TransposedView";
 import { RunOptionsButton, runOptionsOf } from "./RunOptions";
 import { failureMessages, messagesSayMore, restAfter, showsSummary, summaryMessages, summaryShort, type ListedFailure } from "../scriptRun";
@@ -1820,6 +1820,10 @@ export function EditorTab({ tab }: { tab: Tab }) {
         // An included file starts (ADR-078).
         updateRun(tab.id, (r) => ({ ...r, messages: [...r.messages, { kind: "info", text: "", translation: { key: "messages.included", values: { file: event.file } } }] }));
         break;
+      case "setHoldsSemicolon":
+        // A `@set` value holds a `;` in code, as the core read it: SQL after it there never runs (SDB-668).
+        updateRun(tab.id, (r) => ({ ...r, messages: [...r.messages, { kind: "notice", text: "", translation: { key: "messages.setHoldsSemicolon", values: { name: event.name } } }] }));
+        break;
       case "historyWarning":
         updateRun(tab.id, (r) => ({ ...r, messages: [...r.messages, { kind: "notice", text: event.message, translation: { key: "messages.historySaveFailed", values: { detail: event.message } } }] }));
         break;
@@ -2551,6 +2555,11 @@ export function Results({
   const [filterError, setFilterError] = useState<{ result: number; message: string } | null>(null);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerWidth, setViewerWidth] = useState(420);
+  /** The column widths the user set in the grid (SDB-649), kept here because the grid unmounts
+   *  when a run starts, until its first result. */
+  const [columnWidths, setColumnWidths] = useState<ColumnWidths>({});
+  /** The hidden and frozen columns, kept the same way (SDB-650). */
+  const [columnView, setColumnView] = useState<ColumnView>({});
   /** Columns hidden in each result's grid (positions only), for the export dialog. */
   const [hiddenColumns, setHiddenColumns] = useState<Record<number, number[]>>({});
   /** Results shown as a chart instead of the grid, and what each chart draws (ADR-040). */
@@ -2775,6 +2784,10 @@ export function Results({
             onViewerOpen={setViewerOpen}
             viewerWidth={viewerWidth}
             onViewerWidth={setViewerWidth}
+            columnWidths={columnWidths}
+            onColumnWidths={setColumnWidths}
+            columnView={columnView}
+            onColumnView={setColumnView}
             pagingLocked={restoringView || pendingEdits || running || filteringResult === active.id || !!active.paging?.loading || !!editing?.busy}
             refresh={canRefresh && refreshSlot ? {
               target: refreshSlot,

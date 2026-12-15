@@ -115,7 +115,14 @@
   MySQL `SHOW`s as `ShowVariable`). The MySQL/MariaDB `SHOW CREATE` forms sqlparser 0.63 does
   not parse (`DATABASE`/`SCHEMA`, `SEQUENCE`, `PACKAGE [BODY]`) are read from the tokens by
   `mysql_show_create`, exactly and with no comment; `SHOW CREATE USER` stays a question, since
-  it prints a password hash. `tls_warning.rs` decides the warning about a
+  it prints a password hash. A SQL Server statement that only shows the server (ADR-112,
+  SDB-566: a few `sp_` procedures, reporting `DBCC`s, display `SET`s) is not a read: the guard
+  and smart commit skip it through `guard::only_shows_the_server` (`tsql_inspection.rs`, read
+  token by token after `Lexical` blanks comments), never `classify_read_only`, so agents and
+  read-only connections still refuse it. A new entry there comes with its refused shapes in
+  `tsql_inspection.rs`'s tests and guard.rs's
+  `looking_at_a_sql_server_asks_nothing_where_data_changes_are_confirmed`; name resolution is
+  checked live in `tests/tsql_batches.rs`. `tls_warning.rs` decides the warning about a
   TLS mode that does not check the server on a host that is not this machine, for the form, the
   connection test and the explorer (`tests/tls_warning.rs`).
   A MySQL/MariaDB statement with executable comments (`/*!50001 … */`, `/*M! … */`) is
@@ -222,8 +229,11 @@
   around it, on Windows and on Unix. `missing_variables` is what the page asks for (not a name
   an earlier `@set` gives or an `@unset` removed, included files read too). `script.rs`'s
   `with_echoes` yields each echo and included file's name just before the statement after it
-  starts (the trailing ones only when the run went through every statement). Any other `@` line
-  stays in the text, for the session to refuse.
+  starts (the trailing ones only when the run went through every statement). A `@set` whose
+  value holds a `;` in code, as the dialect's `code_ranges` read the value alone (never an
+  ad-hoc scan), adds `EchoLine::SetHoldsSemicolon` in the same place (SDB-668): since ADR-110
+  the rest of its line is the value, so SQL after that `;` never runs, and the run says so.
+  Any other `@` line stays in the text, for the session to refuse.
   `result_tabs.rs` (SDB-378) is each editor tab's result tabs over the `ResultStore`: which
   results a run replaces is decided there, never in the UI. A run frees the results that are
   not pinned, a run into a new tab frees none, a re-run of one result takes its place when
@@ -340,6 +350,11 @@
   `processes.rs`'s `control_process`), `server_settings.rs` the settings, variables and status,
   `table_stats.rs` a table's sizes and row estimate from the catalog; `tests/server_observation.rs`
   makes one session wait for another's row lock on every engine and checks the pair.
+  What the monitor hands the page is bounded (SDB-652): each lock statement asks for one more
+  than `LOCK_LIMIT`, waiting locks first (one `UPDATE` holds a lock per row), and says
+  `truncated`; a statement over `PROCESS_SQL_LIMIT` is cut and its digest goes into the
+  process's identity, so `control_process` still tells two apart (the page never opens a cut
+  statement in a query); every read is cancelled after `MONITOR_TIMEOUT`.
   `dashboard.rs` (SDB-192) is the monitor's live dashboard: a sampler job the core owns
   (ADR-060), one `DashboardState` with its `DashboardPhase` (sampling, paused, failed, stopped)
   published on a watch and moved only by its task. It reads one statement per sample through
@@ -512,7 +527,11 @@
   (`copy_stdio` is `None` for it), so the session refuses it before anything is sent (SDB-437).
   `copy_stdio` reads the words of PostgreSQL's one scanner (ADR-065, SDB-453), the splitter's
   own: if they disagreed on a statement's first word, text after its `;` could be taken both as
-  COPY data and as SQL (SDB-439).
+  COPY data and as SQL (SDB-439). A statement whose first code is not a word (punctuation, a
+  string or a quoted name before the `copy`: `/\ncopy t from stdin;`) has no first word and no
+  COPY data, since the server refuses it; its data lines are still held apart
+  (`postgres::held_copy_data`), never SQL, and `refuse_statement` refuses the statement
+  (SDB-513).
   `import/` loads a file or pasted text into a table (ADR-038): `source.rs` reads CSV, TSV, JSON
   arrays and Markdown tables as untrusted input (bounded records, columns and whole reads), and
   `xlsx.rs` a sheet of an XLSX file (SDB-390): every part's declared size, compression and
@@ -594,7 +613,11 @@
   `Tunnel::probe`, login and session setup with the same safeguards as opening a session), its own
   tunnel, Stop that closes what it opened, failures classified
   there and a `Redactor` every label, message and the diagnostics text pass through: any change
-  there needs tests that try to leak a secret (`tests/conn_test.rs`). A connection's
+  there needs tests that try to leak a secret (`tests/conn_test.rs`). A hop's step carries
+  what its key exchange agreed (`TestStep::agreed`, SDB-564), from `TunnelEvent::Agreed`, set
+  as soon as the exchange ends so a hop that then fails to authenticate still shows it; the
+  names pass through the `Redactor` too, and the diagnostics add an `Agreed:` line under the
+  hop. The dialog's `ConnectionTestLog` shows them, never derived in the page. A connection's
   `connect_timeout` is the database's (`ConnectParams::connect_timeout`, held whole by
   `open.rs`); a tunnel file's is per SSH hop.
   `panics.rs` (SDB-163): a panic is a bug, never swallowed. `install_panic_log` (the app and
@@ -645,7 +668,13 @@
   `password=`, `pwd:`, `token=`…), so a password an error message carried never reaches the file,
   the viewer or an export. Callers still never pass SQL, data or secrets: the scrub is a second
   line. The desktop writes the start (version and system), and each connection that opens, has
-  its login refused or fails, by id.
+  its login refused or fails, by id; and (SDB-537) a session lost (warning; "the tunnel of …
+  went down" when its tunnel did) or closed as idle (info), from `watch_session`, the one place
+  the app sees a session's health change; a reconnection of a lost tab (info, "through a new
+  tunnel" when its tunnel had gone down), from `connect`; an update check that fails
+  (warning, from `update.rs`'s `update_check`); and a
+  plugin that fails to start or dies while running (error, by its program's name:
+  `plugins::log_plugin_events`, installed by the app and `spelaiondb mcp`).
   `save_name.rs` keeps a save dialog's file name in step with the chosen file type (Linux's
   GTK dialogs, `apps/desktop/src-tauri/src/file_dialog.rs`).
   `sql_file.rs` reads and writes the editor's `.sql` files (ADR-036: UTF-8 with or without a
@@ -707,8 +736,15 @@
   `classify.rs`, any change there needs tests that try to get around it.
   `tests/write_estimates.rs` keeps what an estimated plan of a write does inside each engine's
   read barrier and what row figure it carries (SDB-484, ADR-071 point 9's note): PostgreSQL and
-  SQL Server let it through, MySQL, MariaDB and DuckDB refuse it, SQLite's has no numbers. A
-  change that shows an estimate in the approval dialog starts from those tests.
+  SQL Server let it through, MySQL, MariaDB and DuckDB refuse it, SQLite's has no numbers. The
+  approval dialog's figure (SDB-638) is `plan::estimate_write_rows` (`plan/run.rs`; which engines:
+  `estimates_write_rows`): `readonly.rs`'s `run_write_estimate`, the one write plan the agents'
+  read barrier accepts, after `classify.rs`'s `classify_write_estimate` (one INSERT, UPDATE,
+  DELETE or MERGE that passes `check_agent_write`; the text around it written by the core, never
+  ANALYZE) and only on PostgreSQL itself and SQL Server itself (`ServerFamily`). PostgreSQL's
+  figure is the `Outer` child of `ModifyTable`, SQL Server's the top step. `run_read_only` still
+  refuses an agent's plan of a write. Any change there keeps the same file's tests that try to
+  get around it (`tricks`) and the unit test in `classify.rs`.
   `agent_functions.rs` is the agents' function list (ADR-072): what an agent sends
   (`Session::run_read_only`, so `run_query` and `explain_query`, and `run_write` through
   `check_agent_write`) may call only the engine's listed built-ins and the connection's
@@ -785,10 +821,10 @@
   it (`generated_sqlite_agent_functions`); the shell's own functions are off until reviewed into
   `SHELL_ON` (today SQLite's math functions, which the bundled build leaves out, and
   `generate_series`). Its `NameRules::Sqlite`: every part in lower case, quoted or not, no
-  system schema. A virtual table read without arguments is a table, as ADR-072 point 6 says
-  (`pragma_optimize` is stopped by `query_only`, not by the list). The exception is
-  `EngineFunctions::refused_relations` (SQLite's `sqlite_dbpage`, the file's raw pages, by
-  Pablo's decision): `Calls::relation` refuses the name wherever a relation goes
+  system schema. A virtual table read without arguments is a table, as ADR-072 point 6 says.
+  The exceptions are `EngineFunctions::refused_relations` (SQLite's `sqlite_dbpage`, the file's
+  raw pages, by Pablo's decision; `pragma_optimize`, which writes and takes its argument as a
+  column too; and `dbstat`): `Calls::relation` refuses the name wherever a relation goes
   (`pre_visit_relation`: `FROM`, joins, CTEs, subqueries, a write's target) and before the call
   check where it has arguments, comparing the last part as the engine reads it, so a schema or
   quotes change nothing; it is `AgentFunctionRefusal::RefusedRelation`, a `Rejected` read or

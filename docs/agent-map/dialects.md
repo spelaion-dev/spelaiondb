@@ -20,7 +20,8 @@
   needs `remote.rs`'s tests too.
 - White space is one rule for every splitter (SDB-434): Unicode's, as `str::trim` reads it
   (a no-break space, a vertical tab, U+2028, U+3000 too). `lib.rs`'s `is_white_space_at` says
-  whether a byte is white space, `white_space_before` whether a word may start after it, and
+  whether a byte is white space, `white_space_before` whether a word may start after it (and
+  so a `$tag$` body, an `E'…'` string or a prefixed string such as Oracle's `q'…'`, SDB-515), and
   `trimmed` makes every span, `None` for a statement of white space alone. A new dialect
   uses them, never `is_ascii_whitespace` or a trim of its own.
 - `tests/split_properties.rs` (SDB-156) generates scripts from each dialect's tricky pieces
@@ -40,14 +41,21 @@
   guard's fallback all read, instead of each scanning the text its own way. PostgreSQL has moved
   (SDB-453): `PostgresScanner` in `postgres.rs` is its only reader of quotes, comments, `$tag$`
   bodies, psql lines and COPY data; `split_statements`, `code_ranges` and `copy_stdio`'s word
-  reader read its regions, and a new PostgreSQL rule goes into the scanner alone. `copy_data`
+  reader read its regions, and a new PostgreSQL rule goes into the scanner alone. A psql line
+  starts at a `\` where a statement could begin (no code yet in it), wherever that is on its
+  line (`select 1;\echo x` too, as psql reads it), and runs to the line's end (SDB-514); a `\`
+  after code is SQL, which the server refuses. `copy_data`
   reads one span's text (the scanner on that text), never the whole script, so a dump is not
   scanned once per statement. MySQL and MariaDB have moved too (SDB-454): `MysqlScanner` in
   `mysql.rs` reads quotes as the session's `sql_mode` does (`Quoting`, from `with_sql_mode`),
   `DELIMITER` lines (a `MetaLine`, code as a whole, never a statement) and executable comments
   (`ExecutableComment`, which make their statement one); `split`, `code_ranges` and
   `first_word` read its regions. The classifier's raw-text check for executable comments
-  (`reject_mysql_executable_comments`, SDB-116) deliberately stays off the scanner.
+  (`reject_mysql_executable_comments`, SDB-116) deliberately stays off the scanner. Its `--`
+  opens a comment before exactly the bytes the server's lexer takes (`my_isspace` or
+  `my_iscntrl`): 0x00 to 0x20 and 0x7f, nothing else and nothing outside ASCII over utf8mb4
+  (`dashes_open_comment_before`, SDB-662, checked byte by byte on MySQL 8.4 and MariaDB 11.4);
+  a change there needs the same check on both servers.
   SQL Server has moved as well (SDB-455): `SqlServerScanner` in `sqlserver.rs` reads quotes,
   `[names]`, nested comments, `GO` lines (a statement end, code; a `--` comment after the `GO`
   is a comment), `BEGIN … END` blocks and the rest of a batch a `DECLARE` or a module takes;
@@ -68,7 +76,12 @@
   `opening` too; the guard calls it). `skip_non_code` is `opening` without the kind.
   ClickHouse has moved (SDB-456): its `opening` in `clickhouse.rs` reads strings, names (both
   with backslash escapes), `--` and `# ` comments, nested block comments and `$tag$` heredocs,
-  for the `SemicolonScanner`.
+  for the `SemicolonScanner`. A comment opener that needs something after it is read where its
+  statement ends as the server reads the trimmed statement that is sent (SDB-516, checked
+  against ClickHouse 25.8, MySQL 8.4 and MariaDB 11.4): ClickHouse's `# ` with only white space
+  after it up to the statement's end is code (the server refuses a lone `#`), and MySQL's and
+  MariaDB's `--` with only white space before the statement's end is a comment (`--` at the end
+  of a query is one to the server).
   Trino has moved (SDB-456): `opening` in `trino.rs` is standard SQL's reading (`'…'`, `"…"`,
   `--`, block comments that do not nest), which the standard dialect (`standard.rs`, the Flight
   SQL engines) reads too, through `trino::split` and `trino::code_ranges`.
@@ -93,7 +106,11 @@
   statement's start as a `MetaLine` with no statement that changes the terminator, and, while the
   terminator is `;`, keeps a PSQL module whole (`is_psql`: `EXECUTE BLOCK`, `CREATE`/`ALTER`/
   `RECREATE` of a procedure, function, trigger or package) by its `BEGIN`/`CASE` … `END` depth;
-  before its body, a `;` ends it only without an `AS` or with `EXTERNAL`.
+  before its body, a `;` ends it only without an `AS` or with `EXTERNAL`. A statement that,
+  read on its own, holds a `SET TERM` line, or a command line after a `;`, is refused
+  (`refuse_client_lines`, SDB-663): under `SET TERM ^` that line is SQL of the statement, on
+  its own a client's, and neither is SQL the server runs. The property test keeps that
+  difference in `HARMLESS`, its list of disagreements that stay.
   CQL has moved (SDB-456): `CqlScanner` in `cql.rs` reads strings, names, `$$` bodies and `--`,
   `//` and block comments through `opening`, and keeps the statement's words as it goes, so it
   tells an unapplied `BEGIN … BATCH` (whose `;` do not end it) without reading the statement
@@ -149,15 +166,52 @@
   Every SQL dialect has moved: a rule a splitter learns (a quote, a meta line, white space)
   goes into its scanner alone, and every reader has it.
   Client command lines (ADR-078, SDB-466): every SQL dialect's scanner reads a line that starts
-  with `@` and an ASCII letter, with only white space before it on its line and no code yet in
-  the statement (`scanner::command_line`), as a `MetaLine` statement of its own, with no strings
-  or comments in it; anywhere else an `@` is what it was (a string, `SELECT` then `@x := 1`,
+  with `@` and an ASCII letter, with no code yet in the statement and only white space before
+  it since its line's start or since the statement's start, whichever is later
+  (`scanner::command_line`, given the scanner's `start`): `a;@x 'b` is one after `a;`, as the
+  statement reads on its own (ADR-110, SDB-541). It is a `MetaLine` statement of its own, with
+  no strings or comments in it, up to the line's end; anywhere else an `@` is what it was (a string, `SELECT` then `@x := 1`,
   Spanner's `@{…}` hint). Every SQL dialect's `refuse_statement` refuses it
   (`refuse_client_command`: a known command that nothing resolves, `@export` for good, an
   unknown `@word`). CQL, TDengine, OrientDB, SurrealDB, Couchbase and Harper, which are not SQL (ADR-056), have none. A new SQL dialect
   checks for the line where a statement could begin and refuses it the same way
-  (`tests/command_lines.rs`). Every dialect but SQL Server answers
+  (`tests/command_lines.rs`). A MySQL or MariaDB statement under a custom `DELIMITER` that,
+  read on its own, holds a command line or a `DELIMITER` line after a `;` is refused too
+  (`refuse_client_lines`, SDB-657): on its own `;` ends statements and the line is a client's,
+  in its script it is SQL of the statement, and neither is SQL the server runs. The property
+  test keeps that difference in `HARMLESS`, its list of disagreements that stay. Every dialect but SQL Server answers
   `None` to `first_word` for now, and the guard reads the word through its `code_ranges`.
+- **Where a line comment ends** (SDB-551) is each server's, checked by sending
+  `SELECT 1 AS a <comment> c\r, 2 AS b` (two columns: a lone carriage return ends it; one: it
+  does not), with `\n` and with no break as controls. `lib.rs`'s `line_break_from` and
+  `through_line_break` end a comment at either break; `lib.rs`'s
+  `a_line_comment_ends_at_a_carriage_return_where_its_server_ends_it` keeps the table below,
+  `split_properties.rs`'s `carriage_return_comments` gives each such dialect a `… \r` comment,
+  and guard.rs's `a_drop_behind_a_line_comment_ended_by_a_carriage_return_asks` a DROP behind
+  one. A new dialect is checked the same way, and a change here needs its server again.
+  - **At a carriage return or a line feed**: PostgreSQL 17 (`psql -c`), DuckDB 1.5.6 (its
+    Python API, and GizmoSQL over Flight SQL), SQL Server 2022 (`EXEC` of a string with
+    `NCHAR(13)`), Trino 479 and Presto 0.295 (`/v1/statement`), the Spanner emulator 1.5.28
+    (`--` and `#`, `executeSql`), Hive 4.0.1 (JDBC), Cassandra 5.0.9 (`--` and `//`, the
+    Python driver), Firebird 5.0.3 (`EXECUTE STATEMENT` with `ASCII_CHAR(13)`), Couchbase
+    8.0.2 (Query Service), Harper 5.4.3 (`sql` operation), Neo4j 5.26 (`//`, HTTP API) and
+    Dremio (SDB-472). From their lexers' source, not run: Spark's and Kyuubi's
+    (`SqlBaseLexer.g4`), Impala's (`sql-scanner.flex`) and H2's (`Tokenizer`), which also
+    reads `//` as a line comment that the standard reading does not.
+  - **At a line feed only**: MySQL 8.4 and MariaDB 11.4 (`--` and `#`, `PREPARE` of a string
+    with `CHAR(13)`), SQLite 3.37 and libSQL 0.24.33, Oracle 26ai (`DBMS_SQL.PARSE` with
+    `CHR(13)`), ClickHouse 25.8 (`--` and `#`), Databend 1.2.881, TDengine 3.3.6, SurrealDB
+    4.0.1 (`--`, `#`, `//`) and InfluxDB 3.12.2 (DataFusion).
+  - **A server not known** (`flightsql`, a plugin's engine) is read with `LineBreak`, as
+    GizmoSQL and H2 are: the side that fails closed. InfluxDB 3 connects as `flightsql`, so a
+    lone carriage return in its comments reads as ending them.
+  - **HSQLDB 2.7** (its `Scanner`'s source, not run) runs a `--` comment to the first
+    carriage return after it, past any line feed, and only with none to the first line feed
+    (`hsqldb_opening` in `standard.rs`). A carriage return the core does not send (only white
+    space after it up to a `;` or the end) does not count, so a statement reads alike alone
+    and in its script.
+  - Not read by a server: MongoDB's and Firestore's languages are the core's own (ADR-056),
+    and OrientDB has no line comments.
 - **The HTTP request language** (`http.rs`, ADR-056) is one `HttpDialect` named after each
   engine that speaks it: Elasticsearch, OpenSearch, Solr, Meilisearch and CouchDB. What they
   share is the reading (`split`: a request starts at a method at a line's start outside a JSON

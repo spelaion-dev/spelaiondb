@@ -58,6 +58,24 @@ export function StatementSummary({ request }: { request: PendingApprovalItem }) 
   );
 }
 
+/** How many rows the write would change, as the database's estimated plan says (ADR-071, point
+ *  9's note): computed by the core, labelled as an estimate, and only where the core sent one
+ *  (PostgreSQL and SQL Server). Nothing is drawn without it. */
+export function EstimatedRows({ request }: { request: PendingApprovalItem }) {
+  const { t, i18n } = useTranslation("mcp");
+  if (request.estimatedRows === null) return null;
+  const count = request.estimatedRows;
+  return (
+    <>
+      <dt>{t("approval.rowsChanged")}</dt>
+      <dd>
+        <span className="approval-estimate">{t("approval.estimatedRows", { count, formattedCount: count.toLocaleString(i18n.language) })}</span>{" "}
+        <span className="muted">{t("approval.estimateNote")}</span>
+      </dd>
+    </>
+  );
+}
+
 /** The connection with its type's badge. */
 export function ApprovalConnection({ request }: { request: PendingApprovalItem }) {
   return (
@@ -275,6 +293,7 @@ function AskingDialog({
         <dd>
           <StatementSummary request={request} />
         </dd>
+        <EstimatedRows request={request} />
         <dt>{t("approval.client")}</dt>
         <dd>
           {visibleName(request.clientName)} <span className="muted">{t("approval.clientSays")}</span>

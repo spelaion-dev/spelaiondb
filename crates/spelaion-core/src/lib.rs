@@ -112,6 +112,7 @@ pub mod tiles;
 mod tls_warning;
 mod transaction;
 mod transpose;
+mod tsql_inspection;
 mod value_pick;
 mod value_view;
 mod variables;
@@ -247,7 +248,9 @@ pub use load_rows::{
     LOAD_PAGE_ROWS, LoadCancel, LoadEstimate, LoadOutcome, LoadedRows, MAX_LOADED_ROWS,
     estimate_query_load, estimate_table_load, load_query_rows,
 };
-pub use locks::{BlockingNode, Lock, LockSnapshot, LockWait, blocking_tree, list_locks};
+pub use locks::{
+    BlockingNode, LOCK_LIMIT, Lock, LockSnapshot, LockWait, blocking_tree, list_locks,
+};
 pub use masking::{MASK, MaskPolicy};
 pub use mcp_server_state::{McpServerState, mcp_clients_set_up, mcp_server_state};
 pub use objects::{
@@ -288,7 +291,9 @@ pub use pending::{
     Block, BulkAction, CellEdit, EditOutcome, MAX_PASTE_BYTES, MAX_UNDO_STEPS, PendingEdit,
     PendingEdits, parse_block,
 };
-pub use processes::{Process, ProcessSnapshot, ProcessTarget, control_process, list_processes};
+pub use processes::{
+    PROCESS_SQL_LIMIT, Process, ProcessSnapshot, ProcessTarget, control_process, list_processes,
+};
 pub use progress::{ROWS_PROGRESS_INTERVAL, coalesce_rows};
 pub use query_page::{
     append_query_page, count_query_rows, editor_query_page_sql, first_query_page_sql,

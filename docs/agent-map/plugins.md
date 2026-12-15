@@ -28,7 +28,11 @@
     and its connection are the `Driver` and `Connection` the core already uses. Its process has
     one state, `Plugin::state()` (`ProcessState`: not started, starting, running, stopping, dead
     with why), changed only by `Plugin::process` and `Plugin::stop`; a process that dies on its
-    own reads as dead at once (`tests/process_state.rs`). A plugin that
+    own reads as dead at once (`tests/process_state.rs`). Inside, the process's own `Life`
+    (starting, alive, stopped, died) changes only in `Shared::started`, `stop` and `die`: a
+    start that fails and a death while alive are told to `Plugin::with_events`
+    (`PluginEvent::StartFailed`, `Died`; a stop asked for is neither), which the core writes to
+    the app log by the program's name (`plugins::log_plugin_events`, SDB-537). A plugin that
     stops loses its sessions (`is_closed`, ADR-028) and nothing is re-run. Stopping one
     (`Plugin::stop`, or the last of it dropped) closes its input and kills it only if it has
     not ended after `STOP_GRACE` (5 s): a plugin killed at once could leave a file half written. The password goes
@@ -36,7 +40,12 @@
     given taken out. What a running plugin's process uses (`Plugin::usage`, SDB-399: memory,
     processor time, sessions) is read for that one process with safe calls only (`usage.rs`: a
     job object through `win32job` on Windows, `/proc` on Linux, `ps` elsewhere), never by
-    starting it; the core lists them (`plugins::running`) and Settings › Plugins' Restart is
+    starting it. On Windows it counts every process of the plugin's job (SDB-546): the JDBC
+    bridge's launcher starts the Java runtime as a child there instead of becoming it, so the
+    job's processor time and the working sets of its processes (the others' from `tasklist`:
+    opening a process by its id has no safe call) are read; elsewhere a plugin that starts
+    another program must become it (`exec`), or only its own process is counted. The test plugin's
+    `child MIB` starts such a child. The core lists them (`plugins::running`) and Settings › Plugins' Restart is
     `plugins::stop`. `conformance.rs` is the set a plugin runs against itself in its own CI
     (ADR-042).
   `crates/spelaion-test-plugin` is a made-up engine served as a plugin, never shipped; its

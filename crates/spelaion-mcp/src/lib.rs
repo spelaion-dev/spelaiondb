@@ -64,7 +64,7 @@ use rmcp::{
 use serde::Deserialize;
 use spelaion_config::{
     Config, ConfigError, ConnectionDefinition, ConnectionEntry, ConnectionId, ConnectionKey,
-    ConnectionTypes, Engine, Resolver, Source, SystemBackend, TrustStore, WritePolicy,
+    ConnectionTypes, Engine, Resolver, Source, SystemBackendWithLimit, TrustStore, WritePolicy,
 };
 use spelaion_core::approval::{ApprovalOutcome, ApprovalRequest, WriteApproval, ask_approval};
 use spelaion_core::{
@@ -80,6 +80,13 @@ use spelaion_store::{AuditApproval, AuditEntry, Decision, Store, StoreError};
 /// Default rows if the connection does not set `mcp.max_rows`.
 pub const DEFAULT_MAX_ROWS: usize = 200;
 
+/// The longest the estimated plan of a write that waits for approval may take on the server
+/// (ADR-071, point 9's note): its `statement_timeout`, or its compile under `SHOWPLAN_XML`.
+const ESTIMATE_PLAN_TIMEOUT: Duration = Duration::from_secs(5);
+/// The longest the person's question waits for the read session that estimate is asked on (its
+/// opening, or another call that holds it): past it the dialog shows no figure.
+const ESTIMATE_WAIT: Duration = Duration::from_secs(10);
+
 #[derive(Debug, Clone)]
 pub struct ServerOptions {
     /// Directory from which `.spelaion/` is searched (usually the current one).
@@ -90,6 +97,18 @@ pub struct ServerOptions {
     /// `spelaiondb mcp --read-only`: every connection read-only for this server, whatever the
     /// user's setting says (it can only take writes away, like the setting).
     pub read_only: bool,
+    /// How long a connection's secret command (`cmd:`, `op://`) may run before the call fails:
+    /// [`spelaion_config::SECRET_COMMAND_LIMIT`], shorter only in tests.
+    pub secret_command_limit: Duration,
+}
+
+impl ServerOptions {
+    /// The system's keychain, environment and commands, with this server's limit.
+    fn secrets(&self) -> SystemBackendWithLimit {
+        SystemBackendWithLimit {
+            command_limit: self.secret_command_limit,
+        }
+    }
 }
 
 struct State {
@@ -105,6 +124,10 @@ struct State {
     /// stays exposed and defined the same. The Mutex serializes the statements of one session
     /// (each opens and closes its own transaction).
     sessions: tokio::sync::Mutex<HashMap<(String, Use), Cached>>,
+    /// One lock per connection, held while a call opens one of its sessions: two calls never
+    /// open two sessions of one connection at once, and a slow secret command or server holds
+    /// back only the calls to that connection, never `sessions` (SDB-661).
+    opening: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     plans: spelaion_core::plan::PlanStore,
 }
 
@@ -205,7 +228,8 @@ impl Snapshot {
             trusted,
             definitions: HashMap::new(),
         };
-        let resolver = Resolver::new(&snapshot.config, &snapshot.trust, &SystemBackend);
+        let secrets = options.secrets();
+        let resolver = Resolver::new(&snapshot.config, &snapshot.trust, &secrets);
         snapshot.definitions = snapshot
             .exposed()
             .into_iter()
@@ -619,6 +643,7 @@ impl SpelaionMcp {
                 store: Mutex::new(Some(store)),
                 audit_session: audit_session_id(),
                 sessions: tokio::sync::Mutex::new(HashMap::new()),
+                opening: Mutex::new(HashMap::new()),
                 plans: spelaion_core::plan::PlanStore::new(),
             }),
             tool_router: with_plan_engines(Self::tool_router()),
@@ -802,11 +827,13 @@ impl SpelaionMcp {
     async fn ask_person(
         &self,
         client: &Call,
+        access: &Access,
         snapshot: &Snapshot,
         entry: &ConnectionEntry,
         sql: &str,
         cancelled: impl std::future::Future<Output = ()>,
     ) -> Result<(WriteApproval, Asked), (Failure, Option<Asked>)> {
+        tokio::pin!(cancelled);
         let connection = entry.id.to_string();
         if let Err(error) =
             check_write_before_approval(entry.file.engine, sql, &entry.file.mcp.functions)
@@ -838,11 +865,29 @@ impl SpelaionMcp {
                 .map(|root| root.display().to_string()),
             client_name: client.client.clone(),
             audit_session: self.state.audit_session.clone(),
+            estimated_rows: None,
+        };
+        // How many rows it would change, where the engine's estimated plan says so: never
+        // waited on long, and without it the person is asked all the same.
+        let request = tokio::select! {
+            estimated_rows = self.estimate_rows(access, entry, &connection, sql) => ApprovalRequest {
+                estimated_rows,
+                ..request
+            },
+            () = &mut cancelled => {
+                return Err((
+                    Failure::new(
+                        AgentFailure::cancelled_before_running(),
+                        "the call was cancelled before the user was asked: nothing ran",
+                    ),
+                    None,
+                ));
+            }
         };
         let asked_ms = now_ms();
         let outcome = tokio::select! {
             outcome = ask_approval(&self.state.options.user_dir, request, self.approval_wait()) => Some(outcome),
-            () = cancelled => None,
+            () = &mut cancelled => None,
         };
         let asked = |approval| Asked {
             approval,
@@ -878,6 +923,34 @@ impl SpelaionMcp {
                 }
             }
         }
+    }
+
+    /// How many rows the write of `sql` on `entry` would change, as the engine's estimated plan
+    /// of it says, for the approval dialog (ADR-071, point 9's note): asked on the connection's
+    /// read session, inside its read barrier, by the core, and only where the engine has it
+    /// (PostgreSQL, SQL Server). `None` on any failure, or when the session is not had within
+    /// [`ESTIMATE_WAIT`] or the plan within [`ESTIMATE_PLAN_TIMEOUT`]: the person is asked all the
+    /// same, and nothing about it is logged.
+    async fn estimate_rows(
+        &self,
+        access: &Access,
+        entry: &ConnectionEntry,
+        connection: &str,
+        sql: &str,
+    ) -> Option<u64> {
+        if !spelaion_core::plan::estimates_write_rows(entry.file.engine) {
+            return None;
+        }
+        // Only the opening and the wait for the session are cut short from here: the plan ends
+        // by its own timer, which leaves the session with no transaction open.
+        let ready = async {
+            let (open, _) = self.session(access, connection).await.ok()?;
+            Some(open.lock_owned().await)
+        };
+        let open = tokio::time::timeout(ESTIMATE_WAIT, ready).await.ok()??;
+        spelaion_core::plan::estimate_write_rows(&open.session, sql, ESTIMATE_PLAN_TIMEOUT)
+            .await
+            .ok()
     }
 
     /// The user's default for a query's rows; JSON if it cannot be read.
@@ -968,9 +1041,33 @@ impl SpelaionMcp {
         self.session_for(access, id, Use::Read).await
     }
 
+    /// Whether the latest authorization still allows `definition` of `id`, checked when a
+    /// session is taken from the cache and again before a new one goes into it.
+    fn still_allowed(&self, id: &str, definition: &Definition) -> Result<(), Failure> {
+        if self
+            .state
+            .current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .allows(id, definition)
+        {
+            Ok(())
+        } else {
+            Err(Failure::new(
+                AgentFailure::not_exposed(),
+                "connection authorization changed during this call",
+            ))
+        }
+    }
+
     /// The session of `id` for `purpose`, as this call's snapshot defines it: a cached one
     /// opened from the same definition, or a new one (which replaces a cached one opened from
     /// another).
+    ///
+    /// A new one is opened holding only the connection's own lock (`State::opening`), never
+    /// `sessions`: its secret command (`cmd:`, `op://`, up to `SECRET_COMMAND_LIMIT`) runs on a
+    /// blocking thread and its server may be slow to answer, and calls to other connections go
+    /// on meanwhile (SDB-661).
     async fn session_for(
         &self,
         access: &Access,
@@ -985,33 +1082,60 @@ impl SpelaionMcp {
             .max_rows
             .map_or(DEFAULT_MAX_ROWS, |n| n as usize);
         let key = (id.to_string(), purpose);
-        let mut sessions = self.state.sessions.lock().await;
-        if !self
+        let reusable = |sessions: &HashMap<(String, Use), Cached>| {
+            sessions
+                .get(&key)
+                .filter(|cached| Arc::ptr_eq(&cached.definition, &definition) && cached.usable())
+                .map(|cached| cached.open.clone())
+        };
+        {
+            let sessions = self.state.sessions.lock().await;
+            self.still_allowed(id, &definition)?;
+            if let Some(open) = reusable(&sessions) {
+                return Ok((open, max_rows));
+            }
+        }
+        // Reads and writes of one connection share its lock: DuckDB opens a file in one mode
+        // per process (ADR-016), so they are never opened at the same time.
+        let opening = self
             .state
-            .current
+            .opening
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .allows(id, &definition)
-        {
-            return Err(Failure::new(
-                AgentFailure::not_exposed(),
-                "connection authorization changed during this call",
-            ));
-        }
-        if let Some(cached) = sessions.get(&key)
-            && Arc::ptr_eq(&cached.definition, &definition)
-            && cached.usable()
-        {
-            return Ok((cached.open.clone(), max_rows));
-        }
-        let replaced = sessions.remove(&key);
+            .entry(id.to_string())
+            .or_default()
+            .clone();
+        let _opening = opening.lock().await;
+        // Another call may have opened it while this one waited.
+        let replaced = {
+            let mut sessions = self.state.sessions.lock().await;
+            self.still_allowed(id, &definition)?;
+            if let Some(open) = reusable(&sessions) {
+                return Ok((open, max_rows));
+            }
+            sessions.remove(&key)
+        };
         // The old one goes first: DuckDB opens a file in one mode per process (ADR-016).
         if let Some(replaced) = replaced {
             close(replaced.open).await;
         }
-        let mut resolved = Resolver::new(&snapshot.config, &snapshot.trust, &SystemBackend)
-            .resolve(&entry.id)
-            .map_err(|e| Failure::new(AgentFailure::from_resolve(&e), e.to_string()))?;
+        let mut resolved = {
+            let snapshot = Arc::clone(access.as_ref().map_err(|reason| nothing_exposed(reason))?);
+            let connection = entry.id.clone();
+            let secrets = self.state.options.secrets();
+            tokio::task::spawn_blocking(move || {
+                Resolver::new(&snapshot.config, &snapshot.trust, &secrets)
+                    .resolve(&connection)
+                    .map_err(|e| Failure::new(AgentFailure::from_resolve(&e), e.to_string()))
+            })
+            .await
+            .map_err(|_| {
+                Failure::new(
+                    AgentFailure::internal(),
+                    "resolving the connection's settings failed",
+                )
+            })??
+        };
         // Native read-only where the engine has it (SQLite, DuckDB), except to write. DuckDB
         // opens a file in one mode per process: where agents may write, the reads share the
         // writable file and rely on the read-only transaction (ADR-020).
@@ -1049,6 +1173,14 @@ impl SpelaionMcp {
         if let Some(reason) = open.session.read_only_transaction_refusal() {
             open.close().await;
             return Err(Failure::new(AgentFailure::engine_without_barrier(), reason));
+        }
+        let mut sessions = self.state.sessions.lock().await;
+        // A call that began while this one was opening may have seen the connection hidden or
+        // changed: the session is not kept, and nothing ran on it.
+        if let Err(failure) = self.still_allowed(id, &definition) {
+            drop(sessions);
+            open.close().await;
+            return Err(failure);
         }
         let cached = Cached::new(open, definition);
         let open = cached.open.clone();
@@ -1172,7 +1304,7 @@ impl SpelaionMcp {
                 Ok(AgentAccess::ReadWrite) => None,
                 Ok(AgentAccess::WriteAfterApproval) => {
                     match self
-                        .ask_person(client, snapshot, entry, sql, cancelled)
+                        .ask_person(client, &first, snapshot, entry, sql, cancelled)
                         .await
                     {
                         Ok(approved) => Some(approved),

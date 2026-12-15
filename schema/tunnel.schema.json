@@ -37,7 +37,7 @@
       "minimum": 0
     },
     "proxy": {
-      "description": "A SOCKS5 or HTTP proxy (ADR-027): the first hop is reached through it or, with no\nhops, it reaches the database itself.",
+      "description": "A SOCKS5, SOCKS4 or HTTP proxy (ADR-027): the first hop is reached through it or, with\nno hops, it reaches the database itself.",
       "anyOf": [
         {
           "$ref": "#/$defs/ProxyConfig"
@@ -87,7 +87,7 @@
       "type": "object",
       "properties": {
         "type": {
-          "description": "`socks5` (the proxy resolves the target's name) or `http` (`CONNECT`).",
+          "description": "`socks5` (the proxy resolves the target's name), `socks4` (SOCKS4 for an IPv4 target,\nSOCKS4a for a name; no password, no IPv6 target) or `http` (`CONNECT`).",
           "$ref": "#/$defs/ProxyType"
         },
         "host": {
@@ -106,7 +106,7 @@
           ]
         },
         "password": {
-          "description": "Reference to the secret, never the value, as for hops. Only with `user`.",
+          "description": "Reference to the secret, never the value, as for hops. Only with `user`, and never\nfor `socks4`, which sends the user as its user id and has no password.",
           "anyOf": [
             {
               "$ref": "#/$defs/SecretSpec"
@@ -128,6 +128,7 @@
       "type": "string",
       "enum": [
         "socks5",
+        "socks4",
         "http"
       ]
     },

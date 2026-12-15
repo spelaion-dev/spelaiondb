@@ -37,6 +37,8 @@
   "reviewAndTrust": "Review and trust",
   "configurationErrors_one": "{{displayCount}} configuration file with errors",
   "configurationErrors_other": "{{displayCount}} configuration files with errors",
+  "personalConfigurationErrors_one": "Personal configuration: {{displayCount}} file with errors",
+  "personalConfigurationErrors_other": "Personal configuration: {{displayCount}} files with errors",
   "noConnections": "No connections yet. Use the <strong>+</strong> button above to add one, or create files in <code>.spelaion/connections/</code> or in your personal folder.",
   "queryHistory": "Query history",
   "activityBar": "Activity bar",
@@ -80,6 +82,7 @@
     "openSql": "Open SQL",
     "otherDatabase": "Copy the SQL to open it in a connection to this PostgreSQL database.",
     "postgresSqlLimit": "PostgreSQL may truncate the SQL it reports.",
+    "sqlCut": "The statement is too long: only its start is shown, so it cannot be opened in a query.",
     "cancelQuery": "Cancel query",
     "cancelUnavailable": "SQL Server can only end another session, not cancel its query separately.",
     "endConnection": "End connection",
@@ -300,6 +303,33 @@
   "trustAdvice": "Only trust repositories from your team that you know.",
   "dontTrust": "Don't trust",
   "trust": "Trust",
+  "programs": {
+    "title": "Programs this repository can start",
+    "loading": "Reading what the repository's files can start…",
+    "failed": "Could not list what the repository's files can start: {{detail}}",
+    "intro_one": "Its files can start this program on this computer (or, for sqlite3, on the server) once you trust it. Nothing has run yet.",
+    "intro_other": "Its files can start these {{count}} programs on this computer (or, for sqlite3, on the server) once you trust it. Nothing has run yet.",
+    "none": "Its connection and tunnel files start no program.",
+    "unread_one": "This file could not be read, so what it starts is not listed:",
+    "unread_other": "These {{count}} files could not be read, so what they start is not listed:",
+    "file": "File",
+    "key": "Key",
+    "starts": "Starts",
+    "text": "As written",
+    "notSet": "(not set: the usual program)",
+    "kind": {
+      "secretCommand": "A shell command, for a password",
+      "onePassword": "1Password's CLI (op), for a password",
+      "hopCommand": "A shell command, as the way to the SSH server",
+      "kubectl": "kubectl",
+      "kubeconfig": "A kubeconfig, whose credential plugins kubectl runs",
+      "awsCli": "The AWS CLI, for an SSM session",
+      "remoteSqlite3": "sqlite3, on the tunnel's last server",
+      "localDb": "SqlLocalDB, to start the LocalDB instance",
+      "java": "Java, through SpelaionDB's JDBC bridge",
+      "externalPlugin": "A plugin you added, for this engine"
+    }
+  },
   "unknownSshServer": "Unknown SSH server",
   "unknownHostPrompt": "This is the first time you connect to <strong>{{host}}</strong>:{{port}} (hop {{hop}}). Check that the fingerprint matches the server's before continuing:",
   "trustAndRemember": "Trust and remember",
@@ -694,6 +724,21 @@
       "disconnect": "Disconnect and discard",
       "quit": "Quit and discard",
       "folder": "Close folder and discard"
+    },
+    "titleDiagram": {
+      "close": "Close the window with a diagram that is not saved?",
+      "disconnect": "Disconnect with a diagram that is not saved?",
+      "quit": "Quit with a diagram that is not saved?",
+      "folder": "Close the folder with a diagram that is not saved?"
+    },
+    "diagram_one": "This diagram has changes that were not saved. They will be lost:",
+    "diagram_other": "These diagrams have changes that were not saved. They will be lost:",
+    "diagramHint": "To keep them, cancel and press Save in the diagram first.",
+    "proceedDiagram": {
+      "close": "Close and discard",
+      "disconnect": "Disconnect and discard",
+      "quit": "Quit and discard",
+      "folder": "Close folder and discard"
     }
   },
   "exportTable": "Export…",
@@ -781,6 +826,7 @@
     "binaryMatch": "(binary value)"
   },
   "locks": {
+    "truncated": "The server has too many locks to show them all. These are the first ones, with the waiting locks first.",
     "search": "Search locks…",
     "show": "Show",
     "allLocks": "All locks",

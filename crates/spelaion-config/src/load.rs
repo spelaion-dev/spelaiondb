@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use crate::error::ConfigError;
 use crate::model::{
     ConnectionFile, ConnectionTypeConfig, ConnectionTypesFile, Engine, KubernetesProfileConfig,
-    SCHEMA_VERSION, SessionConfig, SsmConfig, TunnelFile, UserFile,
+    ProxyType, SCHEMA_VERSION, SessionConfig, SsmConfig, TunnelFile, UserFile,
 };
 
 /// Configuration directory inside a repository.
@@ -160,6 +160,32 @@ impl Config {
                 .transpose()
                 .map(Option::flatten),
         }
+    }
+
+    /// The layer a problem of [`Config::problems`] is in (SDB-530): the personal layer's
+    /// files are under `user_dir`, the folder's under its repository's `.spelaion/` (or the old
+    /// `.spelunk/`). Every open folder loads the same personal layer, so a page with several
+    /// folders shows the personal problems once and each folder only its own. A file that is in
+    /// neither stays with the folder.
+    pub fn problem_source(&self, problem: &ConfigError) -> Source {
+        let in_repository = self.workspace_root.as_deref().is_some_and(|root| {
+            problem.file.starts_with(workspace_dir(root))
+                || problem
+                    .file
+                    .starts_with(root.join(crate::migrate::LEGACY_WORKSPACE_DIR))
+        });
+        if !in_repository && problem.file.starts_with(&self.user_dir) {
+            Source::User
+        } else {
+            Source::Workspace
+        }
+    }
+
+    /// The problems of one layer ([`Config::problem_source`]), in the order they were found.
+    pub fn problems_of(&self, source: Source) -> impl Iterator<Item = &ConfigError> {
+        self.problems
+            .iter()
+            .filter(move |problem| self.problem_source(problem) == source)
     }
 
     pub fn connection(&self, id: &ConnectionId) -> Option<&ConnectionEntry> {
@@ -1172,6 +1198,13 @@ pub(crate) fn validate_tunnel(path: &Path, file: TunnelFile) -> Result<TunnelFil
                 "the proxy's password goes with a user: add `user` or remove `password`",
             ));
         }
+        if proxy.kind == ProxyType::Socks4 && proxy.password.is_some() {
+            return Err(ConfigError::new(
+                path,
+                "a SOCKS4 proxy has no password, only a user id: remove the proxy's `password` \
+                 or use `type = \"socks5\"`",
+            ));
+        }
         if file.hops.first().is_some_and(|hop| hop.command.is_some()) {
             return Err(ConfigError::new(
                 path,
@@ -1224,6 +1257,25 @@ pub(crate) fn validate_tunnel(path: &Path, file: TunnelFile) -> Result<TunnelFil
 pub(crate) fn is_hidden_char(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+}
+
+/// Text from a file someone else wrote, to be shown: at most `max` characters (an ellipsis when
+/// cut), each hidden character (a line break, a direction mark…) written as its escape, never
+/// raw.
+pub(crate) fn shown_text(text: &str, max: usize) -> String {
+    let mut shown = String::new();
+    for (i, c) in text.chars().enumerate() {
+        if i == max {
+            shown.push('…');
+            break;
+        }
+        if is_hidden_char(c) {
+            shown.extend(c.escape_unicode());
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
 }
 
 /// Why a text is not plain text of a bounded length ([`check_plain_text`]).

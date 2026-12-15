@@ -17,10 +17,11 @@ use tokio::task::JoinHandle;
 
 use crate::auth::authenticate;
 use crate::hostkeys::{self, KnownHosts};
+use crate::process_tree::ProcessTree;
 use crate::ssm::SsmSession;
 use crate::{
-    HopSpec, HostInfo, Interaction, LocalPort, ProxySpec, SecretRequest, SshError, SsmSpec, Target,
-    TunnelSpec, TunnelStage,
+    Direction, HopAlgorithms, HopSpec, HostInfo, Interaction, LocalPort, PacketMac, ProxySpec,
+    SecretRequest, SshError, SsmSpec, Target, TunnelEvent, TunnelSpec, TunnelStage,
 };
 use spelaion_driver_api::Secret;
 
@@ -340,7 +341,8 @@ impl Lifecycle {
     }
 }
 
-/// Session handler for a hop: verifies the server key and reports if it goes down.
+/// Session handler for a hop: verifies the server key, keeps what the key exchange agreed and
+/// reports if it goes down.
 pub(crate) struct HopHandler {
     hop: usize,
     host: String,
@@ -349,6 +351,8 @@ pub(crate) struct HopHandler {
     ui: Arc<dyn Interaction>,
     outcome: Arc<Mutex<Option<crate::SshError>>>,
     lifecycle: Lifecycle,
+    /// The algorithms of its latest key exchange (SDB-564).
+    agreed: Arc<Mutex<Option<HopAlgorithms>>>,
 }
 
 impl client::Handler for HopHandler {
@@ -373,6 +377,18 @@ impl client::Handler for HopHandler {
             ) => Ok(trusted),
             _ = self.lifecycle.wait_lost_before(self.hop) => Ok(false),
         }
+    }
+
+    /// Keeps the names the key exchange agreed, for the connection test (SDB-564). The shared
+    /// secret is never read: it is key material.
+    async fn kex_done(
+        &mut self,
+        _shared_secret: Option<&[u8]>,
+        names: &russh::Names,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        *self.agreed.lock().expect("lock poisoned") = Some(agreed(names));
+        Ok(())
     }
 
     async fn disconnected(
@@ -438,7 +454,8 @@ pub struct Tunnel {
     forward_gate: Semaphore,
     /// Address of the first forward (the one from [`Tunnel::open`]).
     primary: std::sync::OnceLock<SocketAddr>,
-    child: Mutex<Option<Child>>,
+    /// The first hop's command, if it has one.
+    child: Mutex<Option<HopProcess>>,
 }
 
 impl Tunnel {
@@ -464,13 +481,15 @@ impl Tunnel {
     }
 
     /// Like [`Tunnel::connect`], telling `observe` each part as it starts, so the connection
-    /// test can say which one failed (ADR-032). An error belongs to the last part started.
+    /// test can say which one failed (ADR-032), and what each hop's key exchange agreed
+    /// (SDB-564). An error belongs to the last part started.
     pub async fn connect_observed(
         spec: &TunnelSpec,
         known_hosts: &KnownHosts,
         ui: Arc<dyn Interaction>,
-        observe: &(dyn Fn(TunnelStage) + Send + Sync),
+        observe: &(dyn Fn(TunnelEvent) + Send + Sync),
     ) -> Result<Tunnel, SshError> {
+        let started = |stage: TunnelStage| observe(TunnelEvent::Started(stage));
         if spec.hops.is_empty() && spec.proxy.is_none() && spec.ssm.is_none() {
             return Err(SshError::Other("the tunnel has no hops".into()));
         }
@@ -485,8 +504,11 @@ impl Tunnel {
                     .into(),
             ));
         }
+        if let Some(proxy) = &spec.proxy {
+            crate::proxy::refuse_socks4_password(proxy)?;
+        }
         if spec.hops.is_empty() && spec.ssm.is_some() {
-            observe(TunnelStage::Ssm);
+            started(TunnelStage::Ssm);
             return Self::ssm_only(spec);
         }
         if spec.proxy.is_some() && spec.hops.first().is_some_and(|h| h.command.is_some()) {
@@ -496,7 +518,7 @@ impl Tunnel {
             ));
         }
         if spec.hops.is_empty() {
-            observe(TunnelStage::Proxy);
+            started(TunnelStage::Proxy);
             return Self::proxy_only(spec, &ui).await;
         }
         if spec.hops.iter().skip(1).any(|h| h.command.is_some()) {
@@ -505,12 +527,13 @@ impl Tunnel {
             ));
         }
         if spec.proxy.is_some() {
-            observe(TunnelStage::Proxy);
+            started(TunnelStage::Proxy);
         }
         // Human interaction is not part of the network handshake timeout.
         let mut proxy = spec.proxy.clone();
         if let Some(proxy) = &mut proxy
-            && let (Some(user), None) = (&proxy.user, &proxy.password)
+            && proxy.needs_password()
+            && let Some(user) = &proxy.user
         {
             proxy.password = Some(
                 ui.ask_secret(&SecretRequest::ProxyPassword {
@@ -537,12 +560,14 @@ impl Tunnel {
         let known = Arc::new(known_hosts.clone());
         let lifecycle = Lifecycle::new();
         let mut sessions: Vec<Arc<Handle<HopHandler>>> = Vec::new();
-        let mut child = None;
+        // The first hop's command, once it runs. Stopped, and waited for, if the opening fails;
+        // a cancelled opening drops it, which stops it too.
+        let mut child: Option<HopProcess> = None;
         // AWS SSM to the first hop (ADR-050): its session leads there from a local port.
         let mut ssm_sessions = Vec::new();
         let mut ssm_first: Option<SocketAddr> = None;
         if let (Some(ssm), Some(first)) = (&spec.ssm, spec.hops.first()) {
-            observe(TunnelStage::Ssm);
+            started(TunnelStage::Ssm);
             let to = Target {
                 host: first.host.clone(),
                 port: first.port,
@@ -563,10 +588,11 @@ impl Tunnel {
         for (hop, hop_spec) in spec.hops.iter().enumerate() {
             // The first hop behind a proxy starts once the proxy has let us through.
             if hop > 0 || proxy.is_none() || ssm_first.is_some() {
-                observe(TunnelStage::Hop(hop));
+                started(TunnelStage::Hop(hop));
             }
             let (config, hybrid_pin) = hop_config(hop_spec);
             let outcome = Arc::new(Mutex::new(None));
+            let agreed = Arc::new(Mutex::new(None));
             // The questions of this hop's handshake (the unknown-host one) wait for the person:
             // their time is not counted against the connect timeout (ADR-007).
             let asking = Asking::new();
@@ -582,21 +608,29 @@ impl Tunnel {
                 ui: timed_ui.clone(),
                 outcome: outcome.clone(),
                 lifecycle: lifecycle.clone(),
+                agreed: agreed.clone(),
             };
             let timeout = spec.options.connect_timeout;
+            let mut command_io = None;
+            if sessions.is_empty()
+                && let Some(command) = &hop_spec.command
+            {
+                let (stream, process, stderr) = spawn_command(command, hop_spec, hop)?;
+                child = Some(process);
+                command_io = Some((stream, stderr));
+            }
+            let launched = child.as_ref();
             let handshake = async {
-                match (sessions.last(), &hop_spec.command) {
-                    (None, Some(command)) => {
-                        let (stream, mut process, stderr) = spawn_command(command, hop_spec, hop)?;
+                match (sessions.last(), command_io) {
+                    (None, Some((stream, stderr))) => {
                         match client::connect_stream(config.clone(), stream, handler).await {
-                            Ok(session) => {
-                                child = Some(process);
-                                Ok(Ok(session))
-                            }
+                            Ok(session) => Ok(Ok(session)),
                             Err(e) => {
                                 // A command that failed may have just exited: its error output
                                 // is still on its way. Stop it and wait (briefly) for the rest.
-                                let _ = process.start_kill();
+                                if let Some(process) = launched {
+                                    process.tree.kill();
+                                }
                                 let said = stderr.collect(COMMAND_STDERR_WAIT).await;
                                 let mut failed = HandshakeFailed::of(&e);
                                 if !said.is_empty() {
@@ -618,7 +652,7 @@ impl Tunnel {
                                 &timed_ui,
                             )
                             .await?;
-                            observe(TunnelStage::Hop(hop));
+                            started(TunnelStage::Hop(hop));
                             Ok(client::connect_stream(config.clone(), stream, handler)
                                 .await
                                 .map_err(|e| HandshakeFailed::of(&e)))
@@ -699,6 +733,10 @@ impl Tunnel {
                         });
                     }
                 };
+                // The key exchange is done: what it agreed shows while the hop authenticates.
+                if let Some(algorithms) = agreed.lock().expect("lock poisoned").clone() {
+                    observe(TunnelEvent::Agreed { hop, algorithms });
+                }
                 authenticate(&mut session, hop, hop_spec, &ui).await?;
                 Ok(session)
             };
@@ -707,6 +745,10 @@ impl Tunnel {
             let session = match lifecycle.unless_lost(hop, Box::pin(open_hop)).await {
                 Ok(session) => session,
                 Err(error) => {
+                    // A hop that failed (this one or a later one) leaves nothing running.
+                    if let Some(process) = child.take() {
+                        process.stop().await;
+                    }
                     // A changed key the handler found is never hidden behind another reason.
                     let changed = outcome
                         .lock()
@@ -721,6 +763,9 @@ impl Tunnel {
 
         // A hop (or the AWS SSM session) lost after its own opening, while a later one opened.
         if !lifecycle.opened() {
+            if let Some(process) = child.take() {
+                process.stop().await;
+            }
             return Err(lifecycle.loss().map_or_else(
                 || SshError::Other("the tunnel was closed while it opened".into()),
                 Loss::into_error,
@@ -744,8 +789,28 @@ impl Tunnel {
         lifecycle: Lifecycle,
         shape: Shape,
         ssm_sessions: Vec<(Target, SsmSession)>,
-        child: Option<Child>,
+        child: Option<HopProcess>,
     ) -> Tunnel {
+        if let Some(process) = &child {
+            // A lost hop is down for good (nothing restarts it): what its command left running,
+            // such as the program the shell started, is stopped at once rather than at close.
+            let tree = process.tree.clone();
+            let mut state = lifecycle.state.subscribe();
+            tokio::spawn(async move {
+                let ended = state
+                    .wait_for(|s| match s {
+                        TunnelState::Down { .. } | TunnelState::Closed => true,
+                        TunnelState::Opening | TunnelState::Up => false,
+                    })
+                    .await
+                    .map(|s| s.clone());
+                match ended {
+                    Ok(TunnelState::Down { .. }) => tree.kill(),
+                    // Closing stops it, and waits for it.
+                    Ok(TunnelState::Closed | TunnelState::Opening | TunnelState::Up) | Err(_) => {}
+                }
+            });
+        }
         Tunnel {
             lifecycle,
             shape,
@@ -762,7 +827,9 @@ impl Tunnel {
     async fn proxy_only(spec: &TunnelSpec, ui: &Arc<dyn Interaction>) -> Result<Tunnel, SshError> {
         let mut proxy = spec.proxy.clone().expect("a proxy-only tunnel has a proxy");
         let timeout = spec.options.connect_timeout;
-        if let (Some(user), None) = (&proxy.user, &proxy.password) {
+        if proxy.needs_password()
+            && let Some(user) = &proxy.user
+        {
             proxy.password = Some(
                 ui.ask_secret(&SecretRequest::ProxyPassword {
                     user: user.clone(),
@@ -1021,9 +1088,10 @@ the server refused to run a command (it may allow only port forwarding)
                     .await;
             }
         }
+        // The hop's command and everything it started, waited for until they have exited.
         let child = self.child.lock().expect("lock poisoned").take();
-        if let Some(mut child) = child {
-            let _ = child.kill().await;
+        if let Some(process) = child {
+            process.stop().await;
         }
         let ssm: Vec<(Target, SsmSession)> = self
             .ssm_sessions
@@ -1047,7 +1115,11 @@ impl Drop for Tunnel {
     fn drop(&mut self) {
         self.abort_forwards();
         self.lifecycle.close();
-        // The external command has kill_on_drop; sessions close when their Handle is dropped.
+        // The hop's command and what it started, without waiting (a drop cannot); sessions
+        // close when their Handle is dropped.
+        if let Ok(Some(process)) = self.child.get_mut() {
+            process.tree.kill();
+        }
     }
 }
 
@@ -1204,6 +1276,36 @@ const MAC_ORDER: &[mac::Name] = &[
     mac::HMAC_SHA1,
 ];
 
+/// The names a key exchange agreed (SDB-564). A MAC is only used with a cipher that does not
+/// authenticate the data itself: russh still names one both lists share, which is not used.
+fn agreed(names: &russh::Names) -> HopAlgorithms {
+    let direction = |cipher: &cipher::Name, mac: &mac::Name| Direction {
+        cipher: cipher.as_ref().to_string(),
+        mac: if authenticates_itself(cipher) {
+            PacketMac::InCipher
+        } else {
+            PacketMac::Mac(mac.as_ref().to_string())
+        },
+    };
+    HopAlgorithms {
+        kex: names.kex.as_ref().to_string(),
+        host_key: names.key.as_str().to_string(),
+        to_server: direction(&names.client_cipher, &names.client_mac),
+        from_server: direction(&names.server_cipher, &names.server_mac),
+    }
+}
+
+/// Whether `cipher` is authenticated encryption, which needs no MAC: those of [`CIPHER_ORDER`]
+/// that are (`a_hop_names_the_mac_only_where_one_is_used` holds every entry of it to this).
+fn authenticates_itself(cipher: &cipher::Name) -> bool {
+    [
+        cipher::CHACHA20_POLY1305,
+        cipher::AES_256_GCM,
+        cipher::AES_128_GCM,
+    ]
+    .contains(cipher)
+}
+
 /// What a hop offers its server (ADR-097): the algorithms above, the host key types `known_hosts`
 /// pins for it first, and russh's compression.
 fn preferred(pinned: &[Algorithm]) -> Preferred {
@@ -1306,27 +1408,41 @@ impl CommandStderr {
     }
 }
 
+/// A hop's command: the shell it runs in and every process it starts (`ssh -W`,
+/// `cloudflared`, `aws ssm`…), stopped together.
+struct HopProcess {
+    child: Child,
+    tree: ProcessTree,
+}
+
+impl HopProcess {
+    /// Stops it and waits until every process of it has exited.
+    async fn stop(mut self) {
+        self.tree.stop(&mut self.child).await;
+    }
+}
+
 /// Launches a hop's command (`ProxyCommand`) and uses its stdin/stdout as the connection.
 fn spawn_command(
     command: &str,
     spec: &HopSpec,
     hop: usize,
-) -> Result<(CommandStream, Child, CommandStderr), SshError> {
+) -> Result<(CommandStream, HopProcess, CommandStderr), SshError> {
     let command = command
         .replace("%h", &spec.host)
         .replace("%p", &spec.port.to_string());
     let mut process = shell_command(&command);
-    let mut child = process
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| SshError::Connect {
-            hop,
-            host: spec.host.clone(),
-            message: format!("could not launch the command: {e}"),
-        })?;
+    let (mut child, tree) = ProcessTree::spawn(
+        process
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .map_err(|e| SshError::Connect {
+        hop,
+        host: spec.host.clone(),
+        message: format!("could not launch the command: {e}"),
+    })?;
     let stdout = child.stdout.take().expect("piped stdout");
     let stdin = child.stdin.take().expect("piped stdin");
     // stderr is kept to explain failures (and must be read so the command does not block).
@@ -1348,7 +1464,7 @@ fn spawn_command(
     });
     Ok((
         tokio::io::join(stdout, stdin),
-        child,
+        HopProcess { child, tree },
         CommandStderr {
             text: stderr_text,
             reader,
@@ -1498,6 +1614,20 @@ mod tests {
         seen.sort_unstable();
         seen.dedup();
         assert_eq!(seen.len(), ours.len(), "a name is offered twice");
+    }
+
+    /// SDB-564: the connection test says no MAC was needed exactly for the authenticated
+    /// ciphers a hop offers; every other one it offers is a CTR mode, which needs a MAC.
+    #[test]
+    fn a_hop_names_the_mac_only_where_one_is_used() {
+        for cipher in CIPHER_ORDER {
+            let name = cipher.as_ref();
+            let aead = name.starts_with("chacha20-poly1305") || name.contains("-gcm");
+            assert_eq!(authenticates_itself(cipher), aead, "{name}");
+            if !aead {
+                assert!(name.ends_with("-ctr"), "{name} must be classified");
+            }
+        }
     }
 
     #[test]

@@ -55,6 +55,11 @@
   nothing is built twice: `npx tauri build --no-bundle -- -p spelaion-desktop -p
   spelaion-cli -p spelaion-plugin-fetch --features spelaion-desktop/e2e`; a release build on
   16 GB needs `CARGO_BUILD_JOBS=3`, see `CONTRIBUTING.md`).
+  Its steps wait on what the app shows (an element or attribute, the grid's announcement of
+  the selected cell as `firstCellShows` reads it, `settledBox` for a place to click,
+  `twoFrames` before checking that something did not happen), not on a fixed
+  `waitForTimeout`, which stays only where nothing observable says the moment has come
+  (SDB-654).
   It drives WebView2 over CDP, so the whole test runs on **Windows** only. The app opens the
   debugging port itself, but only in a build with the `e2e` feature, which only the smoke's
   builds turn on and never a release. `open_main_window` passes WebView2 the switches named in
@@ -103,6 +108,17 @@
   new it must remove belongs in that record too); `build.json` records the commit and tree
   hash of the last build, which `-NoBuild` checks (`-AllowStaleBuild` overrides).
   `-ManualHalf` is `--from "direct PostgreSQL"`: if the CI cut moves, move that name with it.
+  Runs from several checkouts at once (SDB-80): `smoke.mjs` picks a free debugging port
+  (`SPELAION_E2E_PORT` overrides), reads the build from `SPELAION_E2E_EXE`, else
+  `CARGO_TARGET_DIR`'s release, and the CLI beside it (`SPELAION_E2E_CLI` overrides). Its
+  `preflight()` stops before the first step when the app is missing or, if the file being run
+  still has a step from "direct PostgreSQL" on (up to `SPELAION_E2E_UNTIL`'s), when
+  `testing/docker/keys` is missing or not in the `authorized_keys` of the checkout whose
+  containers run (Compose's `working_dir` label); that name is the third copy of the CI cut.
+  Each run writes `e2e-checkout.txt` in its temporary folder, and `full-smoke.ps1` removes only
+  its own checkout's folders and stops only an app that opened its own `examples\demo`. Still
+  shared between concurrent runs: the test servers' fixed tables, and `examples/demo` within one
+  checkout.
   Step selection (SDB-618, `e2e/steps.mjs`, flags in `CONTRIBUTING.md`): `--list`, `--from`,
   `--only` and `--skip` parse `smoke.mjs` with TypeScript and run a copy without the steps left
   out. Without them nothing changes, and CI uses none (it keeps `SPELAION_E2E_UNTIL`). A step is
@@ -120,7 +136,11 @@
   `latest.json` from the latest GitHub release, so releases are never pre-releases;
   `SPELAION_NO_UPDATES` switches them off, as the smoke test does). Update artifacts are signed only in the release workflow
   (`tauri.release.conf.json`, secret `TAURI_SIGNING_PRIVATE_KEY`); never commit a private key.
-  Installers: `npx tauri build` (NSIS + MSI on Windows). Releases: pushing a tag `vX.Y.Z`
+  Installers: `npx tauri build` (NSIS + MSI on Windows). The NSIS installer's hooks
+  (`src-tauri/windows/installer-hooks.nsh`, SDB-648) close what runs the shipped `spelaiondb.exe`
+  (an AI client's `spelaiondb mcp`) before installing or uninstalling, found by its path through
+  the Restart Manager: Tauri's template only closes the app's own binary. Interactive installs ask;
+  passive ones (the updater) and silent ones close it. Releases: pushing a tag `vX.Y.Z`
   runs `.github/workflows/release.yml` (installers for every OS, the `spelaiondb` CLI built once
   per platform by that platform's app job, which ships it inside the app and uploads its archive,
   SDB-129, so a change to the CLI's packaging goes in both app jobs, notes from
@@ -258,13 +278,19 @@
   `announce_approval` sends the notification, the request for attention and the raise the
   user's settings ask for (nothing under `SPELAION_E2E_OFFSCREEN`). The page (`approvals.ts`'s
   `usePendingApprovals`, `components/ApprovalDialog.tsx`, the Activity tab's pending panel)
-  keeps no request in the store and reads every state as its generated type. What is drawn of
+  keeps no request in the store and reads every state as its generated type. The dialog's "Rows
+  it would change" (`EstimatedRows`) draws the request's `estimatedRows`, which the core computed
+  (SDB-638), labelled as an estimate, and nothing when it is `null` (every engine but PostgreSQL
+  and SQL Server). What is drawn of
   the statement is `approvalText.ts` (`statementPieces`: escapes for control, bidirectional and
   invisible characters, nothing cut), tested by `scripts/approval-text.test.mjs`, which also
   checks that Approve is never primary, focused or keyed and that the focus starts on Deny.
   Any change there keeps those tests and the smoke step "an agent's write waits for the
   person's approval" (Enter and Space deny, Approve runs, Deny returns the note, the Activity's
-  Approve and Deny, Deny and make every agent read-only, the agent that stopped waiting).
+  Approve and Deny, Deny and make every agent read-only, the agent that stopped waiting; no
+  estimate on SQLite), and the step "the approval of an agent's write on PostgreSQL shows the
+  rows it would change, as an estimate" (SDB-638: the figure, nothing changed by asking for it,
+  no figure when the plan fails).
 - Split view (SDB-30): the editor area's layout is `useApp`'s `layout`, a `SplitLayout` union
   (`src/splitView.ts`: one tab, or two in panes `first` / `second`, side by side or one above the
   other, with the first pane's share), changed only through its transitions (`split`, `show`,
@@ -375,8 +401,13 @@
   that folder. Each `DesktopSession` records its connection's folder; `close_folder` closes
   that folder's sessions and no other (`open_folders::sessions_of`), personal ones stay.
   Commands: `add_folder` (closes nothing; returns the folder's root and whether it was not
-  open before), `close_folder`, `list_folders` (each with its trust), `trust_workspace(root)`
-  for any open folder (as opened or its canonical root), and `open_workspace`, which closes
+  open before), `close_folder`, `list_folders` (each with its trust and its own problems; the
+  personal layer's once, as `personal_problems`, split by `Config::problems_of` in
+  `spelaion-config`, SDB-530: with several folders the explorer lists them in one banner above
+  the groups, with one folder `WorkspaceInfo::problems` still has all), `trust_workspace(root)`
+  for any open folder (as opened or its canonical root), `repository_programs(root)` (what that
+  folder's files can start, the list `TrustDialog` shows before Trust and waits for; the page
+  never builds or filters it, SDB-507), and `open_workspace`, which closes
   every other open folder first (the page no longer calls it; kept for raw callers). In the
   page (SDB-502), `folders.ts`'s `addFolder` and `closeFolder` are the only ways folders
   change: from the folder menu, a recent folder, the palette, a launch, an explorer group's
@@ -384,7 +415,10 @@
   first and sends none until the tabs on screen match the open folders again: adding puts the
   folder's kept tabs back (`restore_tabs_for_workspace(folder)`, each at its kept
   `position`), closing takes its tabs out without letting Ctrl+Shift+T reopen them. Closing
-  asks only about that folder's tabs (`confirmLeaving`'s `among`). The store's `openFolders`
+  asks only about that folder's tabs (`confirmLeaving`'s `among`). `confirmLeaving` (quitting,
+  a folder closing, a connection window closing) also lists diagram tabs whose `diagramModified`
+  is set, in their own words: diagram tabs are not restored, so their arrangement would be lost
+  (SDB-521); closing the tab itself asks through `closeTabs`. The store's `openFolders`
   is refreshed with the connections (`refreshConnections`). The explorer groups by folder only
   with two or more open; a connection's folder-tree keys and drops carry its scope (its
   folder's root, `""` for personal: `scopeOf`, `data-drop-scope`), so it moves only among its
@@ -406,7 +440,30 @@
   names (the shown one for a personal connection), then `connection_in`; never
   `connection_in(&state.config())`, which only knows the shown folder. Where a new or imported
   repository connection goes is `folder_config(repository)` (`add_connection`'s and the
-  import's `repository`, the shown folder when none). `list_connections` lists every open
+  import's `repository`, the shown folder when none). The add / edit form reads the same folder
+  (SDB-529, ADR-075 point 4): `AddConnection.tsx`'s `formFolder` (the edited connection's, the
+  one chosen in "Save in", null for a personal one) goes as
+  `repository` to `list_tunnels`, `list_connection_types`, `draft_tls_warning` and a new
+  connection's `test_connection`, which find it with `form_config` (`folder_config`) and test
+  with `resolve_form_draft` (`with_open_folders`, as connecting). A personal connection's
+  pickers (`personal: true` to `list_tunnels` and `list_connection_types`, SDB-659) list what
+  connecting would use with every open folder: `personal_connection_profiles` (`folders.rs`,
+  the resolver's own lookup: personal ones, then each profile exactly one open folder has) and
+  `ConnectionTypes::load_open`; never a list of its own. A profile or type the newly
+  chosen folder lacks is taken off and named in the form (`DroppedChoice`, `data-dropped`),
+  never kept or turned into a label; the Kubernetes trust question and `trusted` are that
+  folder's. The profile editor (`TunnelEditor`, `TunnelEditorMode.repository`) and every one of
+  its commands (`tunnel_draft`, `test_tunnel`, `add_tunnel`, `update_tunnel`, `delete_tunnel`,
+  the key passphrase commands, `KubeEditor::Profile`) take the open folder whose profile it is
+  (`TunnelItem::repository`, `NetworkProfileItem::repository`; null: the shown folder) and
+  work in `folder_config(repository)`, never `state.config()`, so that folder's trust and
+  paths apply (SDB-659); Settings → Network lists every open folder's profiles
+  (`network_profile_items`). Tests: `several_folders.rs`'s
+  `several_folders_a_new_connection_draft_reads_only_the_folder_it_goes_into` and
+  `several_folders_a_personal_connection_is_offered_the_profiles_connecting_would_use`,
+  `lib.rs`'s `the_connection_form_reads_the_folder_chosen_in_save_in` and
+  `another_open_folders_profiles_are_edited_in_that_folder` (Linux CI only), and the smoke's
+  "several folders open" step. `list_connections` lists every open
   folder's connections and the personal ones once (`listed_connections`), each with its own
   folder's types, and a connection's sessions are told apart by folder as well as id. An
   "untrusted" outcome (`ConnectOutcome`, `ConnectionTestOutcome`, `EditorAccessOutcome`) names
@@ -418,8 +475,9 @@
   the tab's file (`tab.file.path`, `null` for a console); `script_tree` (`lib.rs`) makes its
   `ScriptTree` from the open folders (`OpenFolders::paths`), and the reading runs on a blocking
   thread because `@include` reads files. Its `@echo` lines and included files' names travel in
-  the run's options (`RunOptionsItem::echoes`) and come back as `ScriptEvent::Echo` and
-  `ScriptEvent::Included` when the run reaches each (`start_script`, through
+  the run's options (`RunOptionsItem::echoes`) and come back as `ScriptEvent::Echo`,
+  `ScriptEvent::Included` and `ScriptEvent::SetHoldsSemicolon` (a notice, SDB-668) when the run
+  reaches each (`start_script`, through
   `spelaion_core::with_echoes`); the files it read travel as `RunOptionsItem::files`, and
   `start_script` refuses the run with `check_included_files` when one changed after the guard's
   question. The statements' origins stay in the page for the run: the risk dialog and a failed

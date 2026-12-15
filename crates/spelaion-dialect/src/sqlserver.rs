@@ -246,6 +246,12 @@ const RESERVED: &[&str] = &[
     "writetext",
 ];
 
+/// Whether `word` is a T-SQL reserved keyword, in any case: one that cannot stand unquoted as a
+/// name.
+pub fn is_reserved(word: &str) -> bool {
+    RESERVED.contains(&word.to_ascii_lowercase().as_str())
+}
+
 /// Statements whose batch has a row count worth reporting when they return no rows: read from
 /// the statement's first word, after its comments, as the scanner reads them.
 pub fn counts_rows(sql: &str) -> bool {
@@ -424,21 +430,21 @@ impl<'a> SqlServerScanner<'a> {
             b'"' => Some((Opening::Quoted { string: false }, skip_quoted(b, i, b'"'))),
             b'[' => Some((Opening::Quoted { string: false }, skip_quoted(b, i, b']'))),
             b'-' if b.get(i + 1) == Some(&b'-') => {
-                // With its newline, which starts a line where a `GO` may be.
-                let end = b[i..]
-                    .iter()
-                    .position(|&c| c == b'\n')
-                    .map_or(b.len(), |p| i + p + 1);
-                Some((Opening::Comment { line: true }, end))
+                // To a carriage return or a line feed, as the server ends it (SDB-551). With
+                // a line feed, which starts a line where a `GO` may be; a lone carriage
+                // return starts none.
+                Some((
+                    Opening::Comment { line: true },
+                    crate::through_line_break(b, i),
+                ))
             }
             // Block comments nest in T-SQL; a `GO` line inside one does not end the batch.
             b'/' if b.get(i + 1) == Some(&b'*') => {
                 Some((Opening::Comment { line: false }, block_comment_end(b, i)))
             }
             b';' if self.depth == 0 && !self.rest_of_batch => Some((Opening::StatementEnd, i + 1)),
-            b'@' if !self.has_code => {
-                crate::scanner::command_line(self.script, i).map(|end| (Opening::Command, end))
-            }
+            b'@' if !self.has_code => crate::scanner::command_line(self.script, i, self.start)
+                .map(|end| (Opening::Command, end)),
             _ => None,
         }
     }
@@ -453,6 +459,14 @@ impl<'a> SqlServerScanner<'a> {
                 // The next batch starts after the line, which is never sent.
                 self.start = line_end;
                 self.reset();
+                // A `--` comment after the `GO` runs to the line's end, with its newline: the
+                // whole line is the client's, a carriage return in it too.
+                if end < line_end {
+                    self.pending = Some((
+                        Opening::Comment { line: true },
+                        (line_end + 1).min(self.script.len()),
+                    ));
+                }
                 RegionKind::StatementEnd { statement }
             }
             Opening::Comment { line } => {
@@ -837,6 +851,17 @@ mod tests {
         assert_eq!(
             code("select :a\nGO -- :b\nselect :c"),
             "select :a\nGO select :c"
+        );
+        // That comment runs to the line's newline, past a carriage return: the line is the
+        // client's. Anywhere else a `--` comment ends at a carriage return, as the server's
+        // does (SDB-551), and a `GO` after one is no `GO` line.
+        assert_eq!(
+            code("select :a\nGO -- :b\r:d\nselect :c"),
+            "select :a\nGO select :c"
+        );
+        assert_eq!(
+            parts("select 1 -- c\rdrop table t\nGO\nselect 2 -- d\rGO"),
+            ["select 1 -- c\rdrop table t", "select 2 -- d\rGO"]
         );
         // Strings, names and nested comments are not code; a `GO` inside one ends nothing.
         assert_eq!(

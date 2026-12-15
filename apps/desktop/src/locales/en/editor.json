@@ -285,6 +285,7 @@
     "statementRows_other": "Statement {{index}}: {{formattedCount}} rows ({{duration}} ms: {{execution}} ms execute, {{fetch}} ms fetch)",
     "statementFailed": "Statement {{index}}: {{reason}}",
     "included": "Running {{file}}",
+    "setHoldsSemicolon": "@set {{name}}: the value holds a \";\". The rest of an @set line is its value, so nothing written after that \";\" runs.",
     "inFile": "{{file}}, line {{line}}",
     "statementCancelled": "Statement {{index}}: Query cancelled",
     "cancelled": "Query cancelled",

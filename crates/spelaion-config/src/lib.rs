@@ -40,7 +40,9 @@ mod migrate;
 mod model;
 mod name_pattern;
 mod pgadmin;
+mod programs;
 mod relocate;
+mod renewal;
 mod resolve;
 mod secrets;
 mod settings_files;
@@ -52,7 +54,9 @@ mod types_edit;
 mod vars;
 mod workbench;
 
-pub use accounts::{connection_account, key_passphrase_account, proxy_account, tunnel_account};
+pub use accounts::{
+    connection_account, key_passphrase_account, named_account, proxy_account, tunnel_account,
+};
 pub use agent_functions::{
     FunctionEntry, MAX_AGENT_FUNCTION, MAX_AGENT_FUNCTIONS, check_agent_functions,
 };
@@ -85,6 +89,7 @@ pub use edit::{
 };
 pub use engine_change::EngineChange;
 pub use error::{ConfigError, ProblemKind, ResolveError, SecretProviderKind};
+pub use folders::personal_connection_profiles;
 pub(crate) use google::check_firestore;
 pub use google::{FIRESTORE_HOST, GOOGLE_PORT, firestore_database_ok};
 pub use heidisql::{HeidiSqlError, heidisql_has_registry, read_heidisql, read_heidisql_registry};
@@ -118,15 +123,20 @@ pub use name_pattern::{
     NameValues,
 };
 pub use pgadmin::{PgadminError, pgadmin_dir, read_pgadmin};
+pub use programs::{
+    PROGRAM_TEXT_SHOWN, ProgramKind, RepositoryProgram, RepositoryPrograms, UnreadFile,
+    repository_programs,
+};
 pub use relocate::{Moved, connection_move_target, move_connection};
+pub use renewal::{PasswordRenewal, RenewalError};
 pub use resolve::{
     LocalPort, OtherDatabases, Password, ResolvedConnection, ResolvedHop, ResolvedKubernetes,
     ResolvedProxy, ResolvedSession, ResolvedSsm, ResolvedTunnel, Resolver, TunnelSettings,
 };
 pub use secrets::{
-    KEYCHAIN_NOT_KEPT, KEYCHAIN_SERVICE, KEYCHAIN_UNAVAILABLE, SecretBackend, SecretRef,
-    SystemBackend, forget_key_passphrase, key_passphrase_remembered, remember_key_passphrase,
-    remembered_key_passphrase,
+    CommandError, KEYCHAIN_NOT_KEPT, KEYCHAIN_SERVICE, KEYCHAIN_UNAVAILABLE, SECRET_COMMAND_LIMIT,
+    SecretBackend, SecretRef, SystemBackend, SystemBackendWithLimit, forget_key_passphrase,
+    key_passphrase_remembered, remember_key_passphrase, remembered_key_passphrase,
 };
 pub use settings_files::{
     PERSONAL_FILE_MAX, PersonalFiles, PersonalFilesBefore, PersonalFilesPlan, apply_personal_files,

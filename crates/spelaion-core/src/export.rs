@@ -306,6 +306,8 @@ pub(crate) struct RowWriter {
     csv: CsvOptions,
     json: JsonOptions,
     engine: &'static str,
+    /// For the clipboard: how the session copied from reads `\` ([`copied_literal`]).
+    backslash: Option<bool>,
     metas: Vec<ColumnMeta>,
     names: Vec<String>,
     /// What starts a SQL statement, up to its first row: `INSERT INTO t (a, b) VALUES `, or
@@ -338,6 +340,7 @@ impl RowWriter {
             csv,
             json: JsonOptions::default(),
             engine: dialect.name(),
+            backslash: None,
             metas,
             names,
             statement_head: String::new(),
@@ -350,6 +353,13 @@ impl RowWriter {
         };
         writer.set_sql(dialect, &SqlOptions::default(), &SqlTarget::default());
         writer
+    }
+
+    /// Writes SQL literals for the clipboard, to be read and run where they were copied from
+    /// ([`copied_literal`]). Files never get this: where they are loaded is not known.
+    fn for_clipboard(mut self, dialect: &dyn Dialect) -> Self {
+        self.backslash = dialect.backslash_in_strings();
+        self
     }
 
     /// How JSON and NDJSON write values.
@@ -652,7 +662,10 @@ impl RowWriter {
     }
 
     fn literals(&self, values: &[Value]) -> Vec<String> {
-        values.iter().map(|v| sql_literal(v, self.engine)).collect()
+        values
+            .iter()
+            .map(|v| copied_literal(v, self.engine, self.backslash))
+            .collect()
     }
 
     fn separator(&self) -> char {
@@ -730,6 +743,17 @@ pub fn write_result(
     dialect: &dyn Dialect,
     out: &mut dyn Write,
 ) -> io::Result<usize> {
+    write_selection(result, options, dialect, false, out)
+}
+
+/// [`write_result`], or with `clipboard` its text for the clipboard.
+fn write_selection(
+    result: &StoredResult,
+    options: &ExportOptions,
+    dialect: &dyn Dialect,
+    clipboard: bool,
+    out: &mut dyn Write,
+) -> io::Result<usize> {
     let schema = result.schema();
     let total_columns = schema.columns.len();
     let columns: Vec<usize> = options
@@ -740,13 +764,16 @@ pub fn write_result(
         .collect();
     let rows = options.rows.start.min(result.rows())..options.rows.end.min(result.rows());
     let metas: Vec<ColumnMeta> = columns.iter().map(|&c| schema.columns[c].clone()).collect();
-    let writer = RowWriter::new(
+    let mut writer = RowWriter::new(
         options.format.clone(),
         options.header,
         options.csv.clone(),
         dialect,
         metas,
     );
+    if clipboard {
+        writer = writer.for_clipboard(dialect);
+    }
     write_rows(result, rows, &columns, writer, out)
 }
 
@@ -784,7 +811,7 @@ fn write_rows(
 /// (TSV without a header) is its value exactly: no quotes and no line break after it, so pasted
 /// into a terminal it does not run and pasted into a search box or a form it does not submit.
 /// A line break that is part of the value is kept. Anything else is [`write_result`]'s text,
-/// byte for byte: rows (one row of several cells too) keep their final line break, which a
+/// byte for byte except SQL literals ([`copied_literal`]): rows (one row of several cells too) keep their final line break, which a
 /// spreadsheet expects when pasting rows.
 pub fn copy_text(
     result: &StoredResult,
@@ -799,7 +826,7 @@ pub fn copy_text(
         });
     }
     let mut out = Vec::new();
-    write_result(result, options, dialect, &mut out)?;
+    write_selection(result, options, dialect, true, &mut out)?;
     String::from_utf8(out).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
@@ -839,7 +866,8 @@ pub fn copy_selected_rows(
         options.csv.clone(),
         dialect,
         metas,
-    );
+    )
+    .for_clipboard(dialect);
     let mut out = Vec::new();
     writer.begin(&mut out)?;
     for row in rows {
@@ -1414,7 +1442,7 @@ pub fn column_in_list(
         let (batch, row) = result.locate(result.original_row(position));
         let value = Value::from_array(batch.column(column).as_ref(), row, meta.logical)
             .unwrap_or(Value::Null);
-        let literal = sql_literal(&value, dialect.name());
+        let literal = copied_literal(&value, dialect.name(), dialect.backslash_in_strings());
         if seen.insert(literal.clone()) {
             if items.len() == MAX_IN_LIST {
                 return Err(CopyError::TooManyValues);
@@ -1472,6 +1500,7 @@ pub fn copy_updates(
     }
     let name = qualified(dialect, &table.object.schema, &table.object.name);
     let engine = dialect.name();
+    let literal = |value: &Value| copied_literal(value, engine, dialect.backslash_in_strings());
     let mut out = String::new();
     let mut done = HashSet::new();
     for &row in rows {
@@ -1488,7 +1517,7 @@ pub fn copy_updates(
             assignments.push(format!(
                 "{} = {}",
                 dialect.quote_identifier(&metas[column].name),
-                sql_literal(&value(column)?, engine)
+                literal(&value(column)?)
             ));
         }
         let mut conditions = Vec::with_capacity(keys.len());
@@ -1500,7 +1529,7 @@ pub fn copy_updates(
             conditions.push(format!(
                 "{} = {}",
                 dialect.quote_identifier(key),
-                sql_literal(&value, engine)
+                literal(&value)
             ));
         }
         out.push_str(&format!(
@@ -1876,6 +1905,45 @@ pub(crate) fn sql_literal(value: &Value, dialect: &str) -> String {
             tsql_date_literal(value).unwrap_or_else(|| quoted(&value.to_string()))
         }
         other => quoted(&other.to_string()),
+    }
+}
+
+/// A literal for the clipboard, which a person reads and edits: [`sql_literal`], except that a
+/// MySQL string with a backslash stays `'…'` when the session it was copied from has said how
+/// it reads one (`backslash`, [`Dialect::backslash_in_strings`]; SDB-595). Run under the other
+/// mode, such a literal means another value: what the app runs itself and what it writes to a
+/// file keep [`sql_literal`].
+fn copied_literal(value: &Value, dialect: &str, backslash: Option<bool>) -> String {
+    let portable = sql_literal(value, dialect);
+    let Some(escapes) = backslash else {
+        return portable;
+    };
+    if !portable.starts_with("_utf8mb4 X'") {
+        return portable;
+    }
+    let text = value.to_string();
+    if escapes {
+        // Line breaks and control characters are escaped too: an editor that rewrites line
+        // breaks, or a clipboard that stops at NUL, would change the value.
+        let mut out = String::from("'");
+        for c in text.chars() {
+            match c {
+                '\\' => out.push_str("\\\\"),
+                '\'' => out.push_str("\\'"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\0' => out.push_str("\\0"),
+                '\x1a' => out.push_str("\\Z"),
+                other => out.push(other),
+            }
+        }
+        out.push('\'');
+        out
+    } else if text.contains(['\r', '\0', '\x1a']) {
+        // This mode has no way to escape them.
+        portable
+    } else {
+        format!("'{}'", text.replace('\'', "''"))
     }
 }
 

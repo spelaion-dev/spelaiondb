@@ -32,9 +32,10 @@ Several people and agents work at the same time: nobody pushes to `dev` or `main
 - Still run the local checks below before each commit: CI confirms them, it does not replace
   them.
 - On a pull request that changes nothing Rust reads (only documentation, or only the frontend
-  outside `src-tauri` and `bindings.ts`), CI's two Rust jobs pass without running; the push to
-  `dev` after the merge runs them. `.github/workflows/needs-rust.sh` has the list: if Rust
-  starts reading a new place outside its crates, name it there in the same pull request.
+  outside `src-tauri` and `bindings.ts`), CI's two Rust jobs pass without running; the merge
+  queue's run is not repeated on the push to `dev` after the merge (ADR-109).
+  `.github/workflows/needs-rust.sh` has the list: if Rust starts reading a new place outside its
+  crates, name it there in the same pull request.
 - **Pull requests target `dev`** (see `CONTRIBUTING.md`) and **merge through `dev`'s merge
   queue**, never straight: CI on a pull request only proves it against the `dev` it was opened
   on. Once it is green and follows these rules, put it in the queue: `gh pr merge --auto <N>`
@@ -55,6 +56,8 @@ Several people and agents work at the same time: nobody pushes to `dev` or `main
   then fast-forwards `dev` to `main` (`git merge --ff-only origin/main`, the one push to `dev`
   that is not a pull request), so they stay in step, and tags `main` with `vX.Y.Z`. Never turn
   on "delete branch on merge": it would delete `dev`.
+  Before tagging, a person runs `docs/release-checklist.md` on real Linux and macOS and writes the
+  results in the release pull request, or who could not run which part.
 
 ## Work tracking
 The team's tracker is **Plane**: workspace `spelaion`, project `spelaiondb`, identifier `SDB`

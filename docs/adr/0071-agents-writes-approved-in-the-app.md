@@ -158,6 +158,37 @@ closed, editing before approving, the audit, and how it adds up with connection 
    - **MySQL, MariaDB, SQLite and DuckDB stay without an estimate.** A figure planned outside
      the read barrier would need a writable transaction, and the dialog would show it only on
      some engines anyway.
+
+   **2026-12-13, the estimate in the dialog (SDB-638).** The dialog shows the figure for
+   PostgreSQL and SQL Server, as "About N rows", marked as the database's estimate from its
+   plan and not a count; every other engine shows nothing.
+   - **Computed by the core, sent by the server.** Before asking, `spelaiondb mcp` asks
+     `plan::estimate_write_rows` on the connection's read session, after every barrier that
+     needs no server has passed, and sends the figure in the request (`estimated_rows`, which an
+     app or a server that does not know it does without). The app only draws it. Opening or
+     waiting for the read session is cut short after 10 seconds and the plan after 5; a
+     failure or a timeout leaves the dialog without a figure and changes nothing else about the
+     question.
+   - **The one write the read barrier lets through.** `classify.rs`'s
+     `classify_write_estimate` accepts only one `INSERT`, `UPDATE`, `DELETE` or `MERGE` that
+     passes `check_agent_write` as it is, the function list included, and writes the text
+     around it itself: `EXPLAIN (FORMAT JSON)` on PostgreSQL, never `ANALYZE` or any option,
+     and the statement alone for SQL Server's estimated plan request. `readonly.rs` asks it
+     only of PostgreSQL itself and SQL Server itself (the session's `ServerFamily`): inside
+     `BEGIN READ ONLY` with `statement_timeout`, always rolled back, and under `SHOWPLAN_XML`.
+     The agents' own reads still refuse the plan of a write: `run_read_only` is unchanged.
+     `tests/write_estimates.rs` keeps the figures, the attempts to get around it (an agent's
+     `EXPLAIN` or `ANALYZE`, a second statement, also behind a comment or a `GO`, transaction
+     control, `SET SHOWPLAN_XML OFF`, DDL, procedures, functions that act), that nothing
+     changes and that no transaction is left after a plan that times out.
+   - **SQL Server's statistics: accepted.** Compiling the plan may create the statistics of a
+     column in the `WHERE` (`AUTO_CREATE_STATISTICS`), outside any transaction, as the plan of
+     a read with the same `WHERE` already does. The user accepted this side effect for the
+     estimate on both engines (PostgreSQL's plan creates nothing). It changes no row and takes
+     no lock that stays, and a database that must not have it turns `AUTO_CREATE_STATISTICS`
+     off.
+   - **The label matters.** On a table never analyzed PostgreSQL's figure is a guess (10 for
+     100 rows, 680 for 250 in the experiment above), so the dialog never calls it a count.
 10. **The dialog shows what will run, as text nobody else chose.**
     - It shows the whole statement as it will run, the connection with its type's badge, the
       workspace, the kind of statement and its target as the core's parser read them, the

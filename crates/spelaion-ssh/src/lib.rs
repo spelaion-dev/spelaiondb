@@ -14,6 +14,7 @@
 
 mod auth;
 mod hostkeys;
+mod process_tree;
 mod proxy;
 mod ssm;
 mod tunnel;
@@ -25,9 +26,9 @@ use async_trait::async_trait;
 use spelaion_driver_api::Secret;
 
 pub use hostkeys::{KnownHosts, KnownHostsFile};
+pub use process_tree::{OnDrop, ProcessTree};
 pub use ssm::{SsmTools, find_tools as find_ssm_tools, ssm_arguments};
 pub use tunnel::{RemoteExec, RemoteSignals, Tunnel, TunnelState};
-
 /// A tunnel: hops in order. The last one is the one that reaches the target. With a proxy,
 /// the first hop is reached through it; with a proxy and no hops, the proxy alone reaches the
 /// target (ADR-027). AWS SSM works the same way as a proxy does (ADR-050).
@@ -69,23 +70,45 @@ pub enum SsmFailure {
     Timeout,
 }
 
-/// A SOCKS5 or HTTP proxy (ADR-027).
+/// A SOCKS5, SOCKS4 or HTTP proxy (ADR-027).
 #[derive(Debug, Clone)]
 pub struct ProxySpec {
     pub kind: ProxyKind,
     pub host: String,
     pub port: u16,
     pub user: Option<String>,
-    /// Asked through [`Interaction`] when there is a user and no password.
+    /// Asked through [`Interaction`] when there is a user and no password, except for SOCKS4,
+    /// which has none: a SOCKS4 proxy with a password is refused.
     pub password: Option<Secret>,
+}
+
+impl ProxySpec {
+    /// Whether the proxy's password must be asked before connecting: it has a user, no
+    /// password, and its protocol has one (SOCKS4 sends only a user id).
+    pub fn needs_password(&self) -> bool {
+        self.user.is_some() && self.password.is_none() && self.kind.has_password()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProxyKind {
     /// SOCKS5; the proxy resolves the target's name.
     Socks5,
+    /// SOCKS4 for an IPv4 target, SOCKS4a (the proxy resolves the name) for a host name. The
+    /// user is sent as the user id; there is no password, and no IPv6 target.
+    Socks4,
     /// HTTP `CONNECT`.
     Http,
+}
+
+impl ProxyKind {
+    /// Whether the protocol carries a password with the user.
+    pub fn has_password(self) -> bool {
+        match self {
+            Self::Socks5 | Self::Http => true,
+            Self::Socks4 => false,
+        }
+    }
 }
 
 /// How every session of a tunnel behaves on the network.
@@ -289,6 +312,50 @@ pub enum TunnelStage {
     Ssm,
     /// Connecting to and authenticating on a hop (0-based).
     Hop(usize),
+}
+
+/// What [`Tunnel::connect_observed`] tells its observer while a tunnel opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TunnelEvent {
+    /// A part started; the previous part finished well.
+    Started(TunnelStage),
+    /// A hop (0-based) finished its key exchange, before it authenticates (SDB-564).
+    Agreed {
+        hop: usize,
+        algorithms: HopAlgorithms,
+    },
+}
+
+/// What a hop agreed with its server in its key exchange (SDB-564), so a person can judge an
+/// old server and see what ADR-097's lists change. Names only: the exchange's shared secret is
+/// never read, kept or logged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HopAlgorithms {
+    /// The key exchange, such as `mlkem768x25519-sha256`.
+    pub kex: String,
+    /// The type of host key the server signed with, such as `ssh-ed25519` or `rsa-sha2-512`.
+    pub host_key: String,
+    /// Client to server.
+    pub to_server: Direction,
+    /// Server to client.
+    pub from_server: Direction,
+}
+
+/// How one direction of a hop's traffic is protected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Direction {
+    pub cipher: String,
+    pub mac: PacketMac,
+}
+
+/// How each packet of one direction is authenticated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PacketMac {
+    /// The cipher authenticates the data itself (ChaCha20-Poly1305, AES-GCM): no MAC is used,
+    /// whatever names the two lists shared.
+    InCipher,
+    /// This MAC, such as `hmac-sha2-256-etm@openssh.com` or `hmac-sha1`.
+    Mac(String),
 }
 
 /// Headless: rejects unknown hosts and answers no question.

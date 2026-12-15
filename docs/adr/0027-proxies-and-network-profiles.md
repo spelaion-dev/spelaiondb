@@ -1,7 +1,7 @@
 # ADR-027: SOCKS and HTTP proxies go in tunnel files, and tunnel files are the network profiles
 
 - **Status:** Accepted (implemented; amended by ADR-076: a network profile may also name a
-  program to run before its route opens)
+  program to run before its route opens; SOCKS4 added on 2026-12-12, see "SOCKS4" below)
 - **Date:** 2026-11-05
 - **Builds on:** ADR-007 (in-process SSH), ADR-009 (configuration and secrets), ADR-022 (trust
   pinned to content)
@@ -110,6 +110,21 @@ Two questions have to be answered first:
     entry stored and forgotten.
   - The smoke test builds a proxy-only tunnel in the editor and connects through it,
     answering the proxy password dialog.
+
+## SOCKS4 (2026-12-12)
+SOCKS4 was left out "until someone needs" it. SpelaionSSH shares the network profile format and
+lets a proxy be SOCKS4, so `type = "socks4"` now loads and connects instead of making the
+shared file unreadable here:
+- SOCKS4 when the target is an IPv4 address, SOCKS4a (the address `0.0.0.1` and the name, which
+  the proxy resolves) when it is a host name, so names only the proxy knows work as with
+  SOCKS5. An IPv6 target cannot be sent in SOCKS4 and is refused with that reason.
+- `user` is sent as the SOCKS4 user id. SOCKS4 has no password: a `password` in a SOCKS4
+  `[proxy]` is refused when the file loads (and by `spelaion-ssh` if one reaches it), never
+  silently dropped, and no password is ever asked for one.
+- A proxy-only SOCKS4 tunnel can only check that the proxy answers when it opens: SOCKS4 checks
+  its user id with the first `CONNECT`, which reports a rejection as such.
+- Tested against a fake SOCKS4 proxy in the test process (`spelaion-ssh/tests/socks4.rs`);
+  `testing/docker/proxy` has no SOCKS4 server.
 
 ## Alternatives
 - **A `[proxy]` section in each connection (DBeaver's model).** Easy to explain, but the same

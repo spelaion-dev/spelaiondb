@@ -17,6 +17,7 @@ use spelaion_driver_api::Secret;
 use crate::draft::SessionDraft;
 use crate::import::{ImportedConnection, ImportedProxy, ImportedSsh, SavedSecrets};
 use crate::linux_dirs::{LinuxHome, first_found};
+use crate::load::shown_text;
 use crate::model::{Engine, IsolationLevel, SshAuth, TunnelFile};
 
 /// The key DBeaver ships with to obscure `credentials-config.json`.
@@ -420,9 +421,9 @@ const SHOW_ALL_DATABASES: &str =
     "Show all databases (turn on all databases in the connection form)";
 
 /// What a DBeaver connection sets that the import leaves out, for the preview: other network
-/// handlers (its SSL settings, HTTP tunnels…), driver properties and other ways to log in. A
-/// property that may hold a secret shows its name only. Its bootstrap is the session setup
-/// (`session_of`).
+/// handlers (its SSL settings, HTTP tunnels…), driver properties, other ways to log in and its
+/// shell commands (`shell_commands`). A property that may hold a secret shows its name only.
+/// Its bootstrap is the session setup (`session_of`).
 fn unmapped_of(json: &Json, config: &Json) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(handlers) = config.get("handlers").and_then(Json::as_object) {
@@ -455,7 +456,98 @@ fn unmapped_of(json: &Json, config: &Json) -> Vec<String> {
     if json.get("lockPasswordHash").is_some() {
         out.push("A DBeaver lock password".into());
     }
+    shell_commands(config, &mut out);
     out
+}
+
+/// DBeaver's connection events (`DBPConnectionEventType`) as its "Shell Commands" page names
+/// them. An unknown key is one DBeaver itself would read as `BEFORE_CONNECT`.
+const SHELL_EVENTS: [(&str, &str); 4] = [
+    ("BEFORE_CONNECT", "before connecting"),
+    ("AFTER_CONNECT", "after connecting"),
+    ("BEFORE_DISCONNECT", "before disconnecting"),
+    ("AFTER_DISCONNECT", "after disconnecting"),
+];
+
+/// The most characters of a shell command the preview shows.
+const SHELL_COMMAND_SHOWN: usize = 200;
+
+/// The most events of one connection listed; a file with more is listed as such.
+const SHELL_EVENTS_LISTED: usize = 16;
+
+/// DBeaver's per-connection shell commands (`configuration.events`, written by
+/// `DataSourceSerializerModern`: `{"BEFORE_CONNECT": {"enabled": true, "command": "…", …}}`):
+/// each enabled one is listed with its event and its command as text, and never run or kept
+/// (ADR-039 point 4, ADR-076 point 2). A command that seems to hold a password is not shown; a
+/// malformed entry is listed as such and the import goes on.
+fn shell_commands(config: &Json, out: &mut Vec<String>) {
+    let Some(events) = config.get("events") else {
+        return;
+    };
+    let Some(events) = events.as_object() else {
+        if !events.is_null() {
+            out.push("Shell commands: not readable (a malformed entry)".into());
+        }
+        return;
+    };
+    // DBeaver's own events in the order its page shows them, then any other key.
+    let known = SHELL_EVENTS
+        .iter()
+        .filter_map(|(id, _)| events.get_key_value(*id));
+    let others = events
+        .iter()
+        .filter(|(key, _)| !SHELL_EVENTS.iter().any(|(id, _)| id == key));
+    for (key, event) in known.chain(others).take(SHELL_EVENTS_LISTED) {
+        let what = match SHELL_EVENTS.iter().find(|(id, _)| id == key) {
+            Some((_, label)) => format!("Shell command {label} (never run here)"),
+            None => format!(
+                "Shell command for an unknown event {} (never run here)",
+                shown_text(key, 40)
+            ),
+        };
+        let Some(event) = event.as_object() else {
+            out.push(format!("{what}: a malformed entry"));
+            continue;
+        };
+        let enabled = match event.get("enabled") {
+            Some(Json::Bool(on)) => *on,
+            Some(Json::String(on)) => on.trim().eq_ignore_ascii_case("true"),
+            _ => false,
+        };
+        if !enabled {
+            continue;
+        }
+        let command = match event.get("command") {
+            None | Some(Json::Null) => continue,
+            Some(Json::String(command)) => command.trim(),
+            Some(_) => {
+                out.push(format!("{what}: a malformed entry"));
+                continue;
+            }
+        };
+        if command.is_empty() {
+            continue;
+        }
+        let secret_name = ["password", "secret", "token", "credential"]
+            .iter()
+            .any(|w| key.to_lowercase().contains(w));
+        if secret_name {
+            out.push(format!("{what} (value not shown)"));
+        } else if crate::check::password_in_command(command).is_some() {
+            out.push(format!("{what}: a command (it seems to hold a password)"));
+        } else {
+            out.push(format!(
+                "{what}: {}",
+                shown_text(command, SHELL_COMMAND_SHOWN)
+            ));
+        }
+    }
+    if events.len() > SHELL_EVENTS_LISTED {
+        out.push(format!(
+            "Shell commands: {} more entries, not read",
+            events.len() - SHELL_EVENTS_LISTED
+        ));
+    }
 }
 
 fn proxy_of(config: &Json, credentials: Option<&Json>) -> Option<ImportedProxy> {
@@ -1029,6 +1121,65 @@ mod tests {
         let off =
             serde_json::json!({"provider-properties": {"@dbeaver-show-non-default-db@": "false"}});
         assert!(unmapped_of(&none, &off).is_empty());
+    }
+
+    /// Shell commands come from an untrusted file: bounded, hidden characters escaped, a
+    /// malformed entry listed without stopping the import, a secret-named key shown by name.
+    #[test]
+    fn shell_commands_from_a_crafted_file_are_listed_safely() {
+        let listed =
+            |events: Json| unmapped_of(&Json::Null, &serde_json::json!({"events": events}));
+        let long = "x".repeat(5000);
+        let lines = listed(serde_json::json!({
+            "BEFORE_CONNECT": {"enabled": true, "command": "echo a\u{202E}b\nrm -rf /"},
+            "AFTER_CONNECT": {"enabled": "true", "command": long},
+            "BEFORE_DISCONNECT": "not an object",
+            "AFTER_DISCONNECT": {"enabled": true, "command": 42},
+            "SOMETHING_NEW": {"enabled": true, "command": "PGPASSWORD=x psql"},
+            "PASSWORD_HOOK": {"enabled": true, "command": "echo"},
+            "EMPTY": {"enabled": true, "command": "  "},
+            "OFF": {"command": "never listed"}
+        }));
+        assert_eq!(lines.len(), 6, "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .all(|l| !l.chars().any(crate::load::is_hidden_char))
+        );
+        assert_eq!(
+            lines[0],
+            "Shell command before connecting (never run here): echo a\\u{202e}b\\u{a}rm -rf /"
+        );
+        assert!(lines[1].starts_with("Shell command after connecting (never run here): xxx"));
+        assert!(lines[1].ends_with('…') && lines[1].chars().count() < 300);
+        assert_eq!(
+            lines[2],
+            "Shell command before disconnecting (never run here): a malformed entry"
+        );
+        assert_eq!(
+            lines[3],
+            "Shell command after disconnecting (never run here): a malformed entry"
+        );
+        assert!(lines.contains(
+            &"Shell command for an unknown event SOMETHING_NEW (never run here): a command (it seems to hold a password)".into()
+        ));
+        assert!(lines.contains(
+            &"Shell command for an unknown event PASSWORD_HOOK (never run here) (value not shown)"
+                .into()
+        ));
+        assert!(!lines.iter().any(|l| l.contains("never listed")));
+        assert_eq!(
+            listed(serde_json::json!(["x"])),
+            ["Shell commands: not readable (a malformed entry)"]
+        );
+        let many: serde_json::Map<String, Json> = (0..40)
+            .map(|i| (format!("E{i:02}"), serde_json::json!({"enabled": false})))
+            .collect();
+        assert_eq!(
+            listed(Json::Object(many)),
+            ["Shell commands: 24 more entries, not read"]
+        );
+        assert!(listed(Json::Null).is_empty());
     }
 
     /// A DBeaver SQL Server connection lists every database unless told not to: the preview

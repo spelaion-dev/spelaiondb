@@ -58,6 +58,14 @@ const MAX_COL = 420;
 /** Limits when the user resizes a column (wider than the automatic maximum). */
 const MIN_RESIZE = 48;
 const MAX_RESIZE = 2000;
+/** The widths the user set in a tab's grids: by the columns' names, then by column. What shows
+ *  the grid keeps them, so they outlive it (SDB-649). */
+export type ColumnWidths = Readonly<Record<string, Readonly<Record<number, number>>>>;
+const NO_RESIZED: Readonly<Record<number, number>> = {};
+/** The hidden columns (by position) and the frozen first column the user set in a tab's grids,
+ *  by the columns' names, kept by the tab like the widths (SDB-650). */
+export type ColumnView = Readonly<Record<string, { readonly hidden: readonly number[]; readonly frozen: boolean }>>;
+const NO_VIEW: { readonly hidden: readonly number[]; readonly frozen: boolean } = { hidden: [], frozen: false };
 /** Pixels on each side of a header edge that grab it. */
 const EDGE = 4;
 /** The size of the grid's values in pixels, the user's setting (SDB-385). */
@@ -464,6 +472,10 @@ export function ResultGrid({
   onViewerOpen: setViewer,
   viewerWidth,
   onViewerWidth,
+  columnWidths,
+  onColumnWidths,
+  columnView,
+  onColumnView,
   pagingLocked,
   onLoadMore,
   onCountQuery,
@@ -501,6 +513,13 @@ export function ResultGrid({
   onViewerOpen(open: boolean): void;
   viewerWidth: number;
   onViewerWidth(width: number): void;
+  /** The widths the user set, kept by the tab, and how the grid changes them. Without them the
+   *  grid keeps its own, which last as long as it is mounted. */
+  columnWidths?: ColumnWidths;
+  onColumnWidths?(update: (kept: ColumnWidths) => ColumnWidths): void;
+  /** The same for the hidden and the frozen columns (SDB-650). */
+  columnView?: ColumnView;
+  onColumnView?(update: (kept: ColumnView) => ColumnView): void;
   pagingLocked: boolean;
   onLoadMore(): Promise<number>;
   onCountQuery(): void;
@@ -578,10 +597,6 @@ export function ResultGrid({
   /** The context menu, with the cell it was opened on (for the Filter submenu), or the column
    *  whose header it was opened on. */
   const [menu, setMenu] = useState<{ x: number; y: number; cell: Cell | null; header?: number } | null>(null);
-  /** Columns hidden in this result tab (in memory), by position in the result. */
-  const [hidden, setHidden] = useState<ReadonlySet<number>>(() => new Set());
-  /** The first shown column stays on the left while scrolling sideways. */
-  const [frozen, setFrozen] = useState(false);
   /** The column chooser, where it was opened. */
   const [chooser, setChooser] = useState<{ x: number; y: number } | null>(null);
   /** A table data tab column's statistics popover, where it was opened. */
@@ -899,8 +914,42 @@ export function ResultGrid({
   cache.grewTo(result.rows);
 
   // Widths: header and type, bounded. (Fitting to content: next iteration.)
-  // Widths the user set by dragging (or fitted with a double-click), per column.
-  const [resized, setResized] = useState<Record<number, number>>({});
+  // Widths the user set by dragging (or fitted with a double-click), per column. They belong to
+  // the tab, by its columns' names: a result with the same columns takes them (the query run
+  // again, a refresh, another page), and another set of columns starts at the automatic widths.
+  // The tab keeps them (`columnWidths`), since this grid unmounts when a run starts, until its
+  // first result. A grid shown without them (a notebook cell, the transposed view) keeps its own.
+  const columnNames = result.columns.map((c) => c.name).join("\u0000");
+  const [ownWidths, setOwnWidths] = useState<ColumnWidths>({});
+  const resized = (columnWidths ?? ownWidths)[columnNames] ?? NO_RESIZED;
+  // Read by `setResized`, which the pointer listeners keep from the first render.
+  const widthsTarget = useRef({ columns: columnNames, set: onColumnWidths ?? setOwnWidths });
+  widthsTarget.current = { columns: columnNames, set: onColumnWidths ?? setOwnWidths };
+  const setResized = useCallback((update: (widths: Readonly<Record<number, number>>) => Readonly<Record<number, number>>) => {
+    const { columns, set } = widthsTarget.current;
+    set((kept) => {
+      const widths = kept[columns] ?? NO_RESIZED;
+      const next = update(widths);
+      return next === widths ? kept : { ...kept, [columns]: next };
+    });
+  }, []);
+  // Hidden columns (by position in the result) and the frozen first column, kept the same way:
+  // the first shown column stays on the left while scrolling sideways.
+  const [ownView, setOwnView] = useState<ColumnView>({});
+  const keptView = (columnView ?? ownView)[columnNames] ?? NO_VIEW;
+  const viewTarget = useRef({ columns: columnNames, set: onColumnView ?? setOwnView });
+  viewTarget.current = { columns: columnNames, set: onColumnView ?? setOwnView };
+  const hidden = useMemo<ReadonlySet<number>>(() => new Set(keptView.hidden), [keptView.hidden]);
+  const frozen = keptView.frozen;
+  const changeView = useCallback((change: (view: typeof NO_VIEW) => typeof NO_VIEW) => {
+    const { columns, set } = viewTarget.current;
+    set((kept) => ({ ...kept, [columns]: change(kept[columns] ?? NO_VIEW) }));
+  }, []);
+  const setHidden = useCallback(
+    (next: ReadonlySet<number>) => changeView((view) => ({ ...view, hidden: [...next].sort((a, b) => a - b) })),
+    [changeView],
+  );
+  const setFrozen = useCallback((next: boolean) => changeView((view) => ({ ...view, frozen: next })), [changeView]);
   const resizing = useRef<{ col: number; startX: number; startWidth: number } | null>(null);
   const automatic = useMemo(() => {
     const ctx = document.createElement("canvas").getContext("2d");
@@ -1318,29 +1367,33 @@ export function ResultGrid({
     setSelection((current) => current?.rows ? null : current);
   }, [view]);
 
-  // Hidden and frozen columns belong to the tab: running the query again (the same columns)
-  // keeps them; another set of columns starts with every column shown.
-  const columnNames = result.columns.map((c) => c.name).join("\u0000");
+  // Hidden and frozen columns belong to the tab, by the columns' names (`columnView`): running
+  // the query again (the same columns) keeps them; another set of columns starts with every
+  // column shown.
   const shownColumnNames = useRef(columnNames);
   useEffect(() => {
     if (shownColumnNames.current === columnNames) return;
     shownColumnNames.current = columnNames;
-    setHidden(new Set());
-    setFrozen(false);
     setChooser(null);
   }, [columnNames]);
 
   useEffect(() => {
     // A selection on a column just hidden would act on what is not shown.
     setSelection((current) => (current && (hidden.has(current.anchor.col) || hidden.has(current.focus.col)) ? null : current));
-    onHiddenColumns?.([...hidden].sort((a, b) => a - b));
     // Only when the hidden columns change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hidden]);
 
+  // The export dialog reads the hidden columns of the result shown, also when a new result
+  // (another id) takes the columns hidden before.
+  useEffect(() => {
+    onHiddenColumns?.([...hidden].sort((a, b) => a - b));
+    // Only when the hidden columns or the result change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hidden, result.id]);
+
   useEffect(() => {
     // New result: scroll to the top and clear the selection.
-    setResized({});
     setSelection(null);
     setMenu(null);
     setQueryPage(0);

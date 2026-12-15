@@ -63,6 +63,7 @@ pub use redis::RedisDialect;
 pub use spanner::SpannerDialect;
 pub use sqlite::SqliteDialect;
 pub use sqlserver::SqlServerDialect;
+use standard::LineCommentEnd;
 pub use standard::StandardDialect;
 pub use surrealdb::SurrealdbDialect;
 pub use tdengine::TdengineDialect;
@@ -155,6 +156,24 @@ pub(crate) fn white_space_before(script: &str, i: usize) -> bool {
             .is_some_and(char::is_whitespace)
 }
 
+/// Where a line comment that starts at byte `i` ends on a server whose lexer ends it at a
+/// carriage return as well as at a line feed: the first `\r` or `\n` from `i`, or the end of the
+/// script (SDB-551). PostgreSQL and most others read it so: `SELECT 1 AS a -- c\r, 2 AS b`
+/// returns two columns there, one on MySQL. Each dialect says whether its comment includes the
+/// break.
+pub(crate) fn line_break_from(b: &[u8], i: usize) -> usize {
+    b[i..]
+        .iter()
+        .position(|&c| c == b'\n' || c == b'\r')
+        .map_or(b.len(), |p| i + p)
+}
+
+/// The byte after a line comment that starts at `i` and ends at a carriage return or a line
+/// feed, which it includes ([`line_break_from`]).
+pub(crate) fn through_line_break(b: &[u8], i: usize) -> usize {
+    (line_break_from(b, i) + 1).min(b.len())
+}
+
 /// The span of `script[start..end]` without the white space around it, or `None` when there is
 /// nothing else: a statement that is only white space, of any kind, is no statement (SDB-434).
 pub(crate) fn trimmed(script: &str, start: usize, end: usize) -> Option<StatementSpan> {
@@ -214,11 +233,21 @@ pub fn for_engine(engine: &str) -> Option<Arc<dyn Dialect>> {
         // Standard SQL with Calcite's line comments, checked against Dremio (SDB-472); no
         // barrier answers to it either.
         "dremio" => Some(Arc::new(DremioDialect)),
-        "gizmosql" => Some(Arc::new(StandardDialect::named("gizmosql"))),
+        // DuckDB's `--` comment ends at a carriage return too (SDB-551).
+        "gizmosql" => Some(Arc::new(StandardDialect::reading(
+            "gizmosql",
+            LineCommentEnd::LineBreak,
+        ))),
         // The JDBC bridge's engines (ADR-059): standard SQL under each engine's own name, which
-        // no barrier answers to (ADR-079).
-        "h2" => Some(Arc::new(StandardDialect::named("h2"))),
-        "hsqldb" => Some(Arc::new(StandardDialect::named("hsqldb"))),
+        // no barrier answers to (ADR-079), with each one's end of a `--` comment (SDB-551).
+        "h2" => Some(Arc::new(StandardDialect::reading(
+            "h2",
+            LineCommentEnd::LineBreak,
+        ))),
+        "hsqldb" => Some(Arc::new(StandardDialect::reading(
+            "hsqldb",
+            LineCommentEnd::FirstCarriageReturn,
+        ))),
         // `SET TERM` and PSQL modules (SDB-319).
         "firebird" => Some(Arc::new(FirebirdDialect)),
         // HiveServer2's engines: HiveQL's lexical rules under each engine's own name.
@@ -356,6 +385,65 @@ mod tests {
         }
         // MySQL's depends on the session: its literals with a backslash are hex.
         assert!(!backslash_escapes("mysql"));
+    }
+
+    /// Where each server ends a line comment (SDB-551): whether `select 1 <comment> c\r, 2`
+    /// holds the `, 2` as code, as each server's answer said (two columns or one;
+    /// `docs/agent-map/dialects.md` has the statements and versions).
+    #[test]
+    fn a_line_comment_ends_at_a_carriage_return_where_its_server_ends_it() {
+        for (engine, opener, ends_there) in [
+            ("postgres", "--", true),
+            ("duckdb", "--", true),
+            ("gizmosql", "--", true),
+            ("sqlserver", "--", true),
+            ("trino", "--", true),
+            ("presto", "--", true),
+            ("h2", "--", true),
+            ("hsqldb", "--", true),
+            ("dremio", "--", true),
+            ("dremio", "//", true),
+            ("spanner", "--", true),
+            ("spanner", "#", true),
+            ("hive", "--", true),
+            ("spark", "--", true),
+            ("kyuubi", "--", true),
+            ("impala", "--", true),
+            ("cassandra", "--", true),
+            ("cassandra", "//", true),
+            ("firebird", "--", true),
+            ("couchbase", "--", true),
+            ("harper", "--", true),
+            ("neo4j", "//", true),
+            ("mysql", "--", false),
+            ("mysql", "#", false),
+            ("mariadb", "--", false),
+            ("sqlite", "--", false),
+            ("libsql", "--", false),
+            ("oracle", "--", false),
+            ("clickhouse", "--", false),
+            ("clickhouse", "#", false),
+            ("databend", "--", false),
+            ("tdengine", "--", false),
+            ("surrealdb", "--", false),
+            ("surrealdb", "#", false),
+            ("surrealdb", "//", false),
+            // A server not known, InfluxDB 3 among them: the side that fails closed.
+            ("flightsql", "--", true),
+        ] {
+            let dialect = for_engine(engine).unwrap();
+            let script = format!("select 1 {opener} c\r, 2");
+            let code: String = dialect
+                .code_ranges(&script)
+                .into_iter()
+                .map(|r| &script[r])
+                .collect();
+            assert_eq!(
+                code.contains(", 2"),
+                ends_there,
+                "{engine} {opener}: {code:?}"
+            );
+        }
     }
 
     #[test]

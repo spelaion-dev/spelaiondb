@@ -20,10 +20,12 @@ use spelaion_plugin_protocol::{
 };
 use tokio::sync::{mpsc as events, oneshot};
 
-use crate::{LogSink, REDACTED};
+use crate::{EventSink, LogSink, PluginEvent, REDACTED};
 
-/// How long a plugin has to answer `initialize`.
-const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a plugin has to answer `initialize`. A Java plugin (the JDBC bridge) starts a JVM
+/// first, which on a loaded machine (a CI runner running other jobs) took more than 15 s
+/// (SDB-653); a program that never answers is still ended, a minute later.
+const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(60);
 /// What is read from or written to a pipe at once when it is there: several small frames.
 const PIPE_BUFFER: usize = 64 * 1024;
 /// The most of one line of a plugin's standard error that is kept.
@@ -110,7 +112,7 @@ impl Drop for Running {
 impl Drop for Process {
     fn drop(&mut self) {
         // Dead before it is asked to end, as `kill` does, so nothing can still be sent to it.
-        self.shared.die("the plugin was stopped");
+        self.shared.stop("the plugin was stopped");
         // Asked to end first, as `kill` does: killed at once, a plugin could leave a file it
         // was writing half written.
         self.shared.close_input();
@@ -133,7 +135,8 @@ pub(crate) struct Shared {
     streams: Mutex<HashMap<StreamId, Receiving>>,
     /// Each session's "the connection is known to be closed".
     sessions: Mutex<HashMap<u64, Arc<AtomicBool>>>,
-    /// Whether it can still be talked to; changed only by [`Shared::die`].
+    /// Whether it can still be talked to; changed only by [`Shared::started`], [`Shared::stop`]
+    /// and [`Shared::die`].
     life: Mutex<Life>,
     next_id: AtomicU64,
     next_stream: AtomicU64,
@@ -141,13 +144,25 @@ pub(crate) struct Shared {
     secrets: Mutex<Vec<String>>,
     /// Whose plugin it is, when it is not part of SpelaionDB: put before its errors.
     attribution: Option<Arc<str>>,
+    /// Where a plugin that dies while it runs is told.
+    events: Option<EventSink>,
 }
 
-/// Whether a process can still be talked to. It only moves from alive to dead, and dead
-/// always says why: the first reason given.
+/// Whether a process can still be talked to. It only moves forward, from starting to alive
+/// and from either to stopped or died, and an ended one always says why: the first reason
+/// given. Every change goes through [`Shared::started`], [`Shared::stop`] and [`Shared::die`].
 enum Life {
+    /// It was started and is being asked what it serves.
+    Starting,
     Alive,
-    Dead { why: String },
+    /// It was stopped on purpose.
+    Stopped {
+        why: String,
+    },
+    /// It ended on its own, or could not go on.
+    Died {
+        why: String,
+    },
 }
 
 /// Why a call got no result.
@@ -161,6 +176,7 @@ impl Process {
     pub(crate) async fn start(
         program: &Path,
         log: Option<LogSink>,
+        events: Option<EventSink>,
         attribution: Option<Arc<str>>,
     ) -> Result<Arc<Self>> {
         let name = program
@@ -200,11 +216,12 @@ impl Process {
             pending: Mutex::new(HashMap::new()),
             streams: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
-            life: Mutex::new(Life::Alive),
+            life: Mutex::new(Life::Starting),
             next_id: AtomicU64::new(1),
             next_stream: AtomicU64::new(1),
             secrets: Mutex::new(Vec::new()),
             attribution,
+            events,
         });
         let thread = |what: &str| std::thread::Builder::new().name(format!("plugin {name} {what}"));
         thread("in")
@@ -220,6 +237,10 @@ impl Process {
             .map_err(|e| could_not_start(&e))?;
 
         let info = shared.initialize().await?;
+        if !shared.started() {
+            // It ended between its answer and now: it did not start.
+            return Err(could_not_start(&shared.why()));
+        }
         Ok(Arc::new(Self {
             shared,
             info,
@@ -277,8 +298,8 @@ impl Process {
     /// Why it died, if it did.
     pub(crate) fn why_dead(&self) -> Option<String> {
         match &*self.shared.life.lock().expect("lock poisoned") {
-            Life::Alive => None,
-            Life::Dead { why } => Some(why.clone()),
+            Life::Starting | Life::Alive => None,
+            Life::Stopped { why } | Life::Died { why } => Some(why.clone()),
         }
     }
 
@@ -287,7 +308,7 @@ impl Process {
     /// if it has not ended after [`STOP_GRACE`].
     pub(crate) async fn kill(&self, why: &str) {
         // First, so everything that waits fails with this reason and not with "it exited".
-        self.shared.die(why);
+        self.shared.stop(why);
         self.shared.close_input();
         // Waited for on a thread of its own, with blocking calls, as the pipes are: not on
         // the caller's runtime, which may be about to end.
@@ -591,16 +612,16 @@ impl Shared {
 
     fn is_dead(&self) -> bool {
         match *self.life.lock().expect("lock poisoned") {
-            Life::Alive => false,
-            Life::Dead { .. } => true,
+            Life::Starting | Life::Alive => false,
+            Life::Stopped { .. } | Life::Died { .. } => true,
         }
     }
 
     /// Why it died; asked only of a plugin that did.
     fn why(&self) -> String {
         match &*self.life.lock().expect("lock poisoned") {
-            Life::Alive => "it is still running".to_string(),
-            Life::Dead { why } => why.clone(),
+            Life::Starting | Life::Alive => "it is still running".to_string(),
+            Life::Stopped { why } | Life::Died { why } => why.clone(),
         }
     }
 
@@ -613,21 +634,51 @@ impl Shared {
         )))
     }
 
-    /// The plugin is gone: every request fails, every result ends with an error and every
-    /// session's connection is closed. Nothing is retried.
-    pub(crate) fn die(&self, why: &str) {
-        {
-            let mut life = self.life.lock().expect("lock poisoned");
-            match *life {
-                Life::Alive => {
-                    *life = Life::Dead {
-                        why: why.to_string(),
-                    }
-                }
-                // The first reason stays, and the rest was done then.
-                Life::Dead { .. } => return,
+    /// Starting → alive, once it has answered `initialize`. False if it ended meanwhile.
+    fn started(&self) -> bool {
+        let mut life = self.life.lock().expect("lock poisoned");
+        match *life {
+            Life::Starting => {
+                *life = Life::Alive;
+                true
             }
+            Life::Alive | Life::Stopped { .. } | Life::Died { .. } => false,
         }
+    }
+
+    /// The plugin was stopped on purpose: as [`Shared::die`], but it is not a failure.
+    pub(crate) fn stop(&self, why: &str) {
+        self.end(Life::Stopped {
+            why: why.to_string(),
+        });
+    }
+
+    /// The plugin ended on its own, or cannot go on. One that was running is told to the
+    /// plugin's events ([`PluginEvent::Died`]); one still starting fails its start instead.
+    pub(crate) fn die(&self, why: &str) {
+        self.end(Life::Died {
+            why: why.to_string(),
+        });
+    }
+
+    /// The plugin is gone, as `ended` says: every request fails, every result ends with an
+    /// error and every session's connection is closed. Nothing is retried.
+    fn end(&self, ended: Life) {
+        let died_running = {
+            let mut life = self.life.lock().expect("lock poisoned");
+            let was_running = match *life {
+                Life::Starting => false,
+                Life::Alive => true,
+                // The first reason stays, and the rest was done then.
+                Life::Stopped { .. } | Life::Died { .. } => return,
+            };
+            let died_running = match &ended {
+                Life::Died { why } if was_running => Some(why.clone()),
+                Life::Starting | Life::Alive | Life::Stopped { .. } | Life::Died { .. } => None,
+            };
+            *life = ended;
+            died_running
+        };
         // Dropping the senders fails the requests that wait.
         self.pending.lock().expect("lock poisoned").clear();
         let streams: Vec<Receiving> = self
@@ -642,6 +693,11 @@ impl Shared {
         }
         for closed in self.sessions.lock().expect("lock poisoned").values() {
             closed.store(true, Ordering::SeqCst);
+        }
+        if let (Some(why), Some(events)) = (died_running, &self.events) {
+            events(PluginEvent::Died {
+                why: self.scrub(&why),
+            });
         }
     }
 

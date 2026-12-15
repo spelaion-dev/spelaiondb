@@ -5,8 +5,9 @@
 //! again after a statement that names `sql_mode`; the next run splits as the session now
 //! reads text. A script is split once, when it starts, as the `mysql` client does.
 //!
-//! Literals the core writes do not depend on it: `export::sql_literal` writes a MySQL string
-//! that holds a backslash in a form every mode reads the same way.
+//! Literals the core runs or writes to a file do not depend on it: `export::sql_literal`
+//! writes a MySQL string that holds a backslash in a form every mode reads the same way. Only
+//! the clipboard's follow the session's mode, to be readable (SDB-595).
 
 use std::sync::{Arc, RwLock};
 

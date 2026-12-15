@@ -549,6 +549,13 @@ async fn a_table_of_every_common_type_copies_between_every_pair_of_engines() {
             );
             let with_bytes = has_bytes(source);
             assert!(plan.blocked.is_empty(), "{pair}: {:?}", plan.blocked);
+            // ClickHouse puts the rows in place whole (ADR-066): the plan says so, so the dialog
+            // asks for no batches (SDB-512).
+            assert_eq!(
+                plan.kept_whole,
+                target.session.dialect().name() == "clickhouse",
+                "{pair}"
+            );
             // A zone the target cannot keep is said.
             let tz = plan.columns.iter().find(|c| c.name == "tz").unwrap();
             let zoned_source = matches!(tz.kind, spelaion_core::table_copy::Portable::TimestampTz);

@@ -5,7 +5,8 @@
 // - no argument (or only the screenshots folder) leaves the run as it was;
 // - the steps that must run alone bring what they need, and the copy written for each selection
 //   is valid JavaScript with every line where smoke.mjs has it;
-// - every step run alone reads no variable that only a left-out step sets;
+// - every step run alone reads no variable that only a left-out step sets, also one declared
+//   cheaply and reassigned by the steps (`--check-needs` is that check, run from the command line);
 // - CI's SPELAION_E2E_UNTIL still names the start of a step.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -13,7 +14,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { parseStepArguments, readSteps, selectedSource, selectSteps, unmetReads } from "../e2e/steps.mjs";
+import { aloneEnv, parseStepArguments, readSteps, runSelectedSteps, selectedSource, selectSteps, unmetReads } from "../e2e/steps.mjs";
 
 const desktop = resolve(import.meta.dirname, "..");
 const smoke = join(desktop, "e2e/smoke.mjs");
@@ -46,7 +47,7 @@ test("the steps that must run alone bring what they need", () => {
     ["explorer: a PostgreSQL connection's databases", []],
     ["editing table data: cells, NULL", ["SHOW FULL PROCESSLIST", "MySQL query pages", "explorer: open a connected query"]],
     ["five million rows", ["DuckDB: a new database file"]],
-    ["table data: a page by its number", ["explorer: view rows and generate SQL", "windows: a tab's results", "table data: pages, WHERE"]],
+    ["table data: a page by its number", ["SQLite: aggregation", "error with its position underlined", "history: successes, errors", "explorer: view rows and generate SQL", "windows: a tab's results", "table data: pages, WHERE"]],
     ["windows: a tab's results", ["explorer: view rows and generate SQL"]],
   ];
   for (const [step, needs] of cases) {
@@ -63,6 +64,92 @@ test("every step run alone reads no variable a left-out step sets", () => {
     assert.ok(run.has(unit), unit.name);
     assert.deepEqual(unmetReads(steps, run).map(({ unit: reader, name, from }) => `#${reader.index} reads ${name} from #${from.index}`), [], unit.name);
   }
+});
+
+test("a variable a step reassigns is a link between steps, even when it was declared cheaply (SDB-623)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "smoke-steps-"));
+  try {
+    const file = join(dir, "fixture.mjs");
+    writeFileSync(file, [
+      "try {",
+      '  step("a");',
+      "  let panel;",
+      "  panel = await open();",
+      '  step("b");',
+      "  await panel.run();",
+      '  step("c", { needs: ["a"] });',
+      "  await panel.run();",
+      '  step("d");',
+      "  panel = await open();",
+      "  await panel.run();",
+      '  step("x");',
+      "  const helper = () => { panel = 1; };",
+      '  step("e");',
+      "  await panel.run();",
+      "} finally {}",
+    ].join("\n"));
+    const fixture = await readSteps(file);
+    const only = (...names) => new Set(fixture.units.filter((unit) => names.includes(unit.name)));
+    const unmet = (run) => unmetReads(fixture, run).map(({ unit, name, from }) => `${unit.name} reads ${name} from ${from.name}`);
+    // b reads what a assigned; c's need of a covers its read; d sets it before it reads it.
+    assert.deepEqual(unmet(only("b")), ["b reads panel from a"]);
+    assert.deepEqual(unmet(only("a", "b")), []);
+    assert.deepEqual(unmet(only("c")), ["c reads panel from a"]);
+    assert.deepEqual(unmet(only("a", "c")), []);
+    assert.deepEqual(unmet(only("d")), []);
+    // e reads what d assigned last: x's assignment is inside a function, which is not x's.
+    assert.deepEqual(unmet(only("e")), ["e reads panel from d"]);
+    assert.deepEqual(unmet(only("d", "e")), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--check-needs passes on smoke.mjs and starts no app", async () => {
+  // In this process: smoke.mjs itself stops early on a machine that is not Windows.
+  const lines = [];
+  const log = console.log;
+  console.log = (...parts) => void lines.push(parts.join(" "));
+  let code;
+  try {
+    code = await runSelectedSteps(smoke, parseStepArguments(["--check-needs"]));
+  } finally {
+    console.log = log;
+  }
+  assert.equal(code, 0, lines.join("\n"));
+  assert.match(lines.join("\n"), /^All \d+ steps read only what they declare or need\./m);
+});
+
+test("--each-alone --list names every step but the setup, and the shards split them with none twice", async () => {
+  const listed = async (...args) => {
+    const lines = [];
+    const log = console.log;
+    console.log = (...parts) => void lines.push(parts.join(" "));
+    try {
+      assert.equal(await runSelectedSteps(smoke, parseStepArguments(["--each-alone", "--list", ...args])), 0);
+    } finally {
+      console.log = log;
+    }
+    return lines.filter((line) => /^ {2}#\d+ /.test(line)).map((line) => Number(/^ {2}#(\d+) /.exec(line)[1]));
+  };
+  const all = await listed();
+  assert.deepEqual(all, steps.units.filter((unit) => !unit.setup).map((unit) => unit.index));
+  const shards = [await listed("--shard", "1/3"), await listed("--shard", "2/3"), await listed("--shard", "3/3")];
+  assert.deepEqual(shards.flat().sort((a, b) => a - b), all);
+  assert.ok(shards.every((shard) => Math.abs(shard.length - all.length / 3) < 1), shards.map((shard) => shard.length).join(", "));
+  // The steps before the cut CI runs: the first "direct PostgreSQL" step and later ones are left out.
+  process.env.SPELAION_E2E_UNTIL = "direct PostgreSQL";
+  try {
+    const before = await listed();
+    assert.ok(before.length > 40 && before.length < all.length, `${before.length} of ${all.length}`);
+    assert.ok(Math.max(...before) < named("direct PostgreSQL"));
+  } finally {
+    delete process.env.SPELAION_E2E_UNTIL;
+  }
+});
+
+test("a step's run alone does not get SPELAION_E2E_UNTIL, which its trimmed copy could not find (SDB-656)", () => {
+  assert.deepEqual(aloneEnv({ SPELAION_E2E_UNTIL: "direct PostgreSQL", PATH: "p" }), { PATH: "p" });
 });
 
 test("a table data tab is found by its exact name, never by a part of it (orders and big_orders)", () => {

@@ -533,16 +533,24 @@ export const commands = {
 	 *  forms cannot offer to save a password: it is asked when connecting.
 	 */
 	keychainAvailable: () => typedError<boolean, string>(__TAURI_INVOKE("keychain_available")),
-	/**  Tunnels a new connection can use (from the repository and the personal directory). */
-	listTunnels: () => typedError<TunnelItem_Serialize[], string>(__TAURI_INVOKE("list_tunnels")),
+	/**
+	 *  Tunnels a connection can use (from the repository and the personal directory).
+	 *  `repository` is the open folder the connection form reads (its root: the one it saves
+	 *  into, or the edited connection's, SDB-529); `None`, the shown folder. `personal`: the
+	 *  profiles a personal connection may use with every open folder (ADR-075, SDB-659), whatever
+	 *  `repository` says.
+	 */
+	listTunnels: (repository: string | null, personal: boolean) => typedError<TunnelItem_Serialize[], string>(__TAURI_INVOKE("list_tunnels", { repository, personal })),
 	/**
 	 *  Tests a connection that may not be saved yet, step by step (ADR-032): every change to its
 	 *  steps goes through `on_step`, its ticket to `job`, and `cancel_job` stops it. Nothing is
 	 *  written: neither the file nor the keychain. `editing` is the connection being edited, if
-	 *  any: its stored password is used when none is typed. `network_only` stops before logging
-	 *  in. The steps, their errors and the diagnostics come from the core, redacted.
+	 *  any: its stored password is used when none is typed. `repository` is the open folder a
+	 *  new connection would be saved into (its root, SDB-529); `None`, the shown folder.
+	 *  `network_only` stops before logging in. The steps, their errors and the diagnostics come
+	 *  from the core, redacted.
 	 */
-	testConnection: (draft: ConnectionDraftItem_Deserialize, password: string | null, editing: ConnectionKeyItem_Deserialize | null, networkOnly: boolean, job: Channel<JobTicket>, onStep: Channel<TestStepItem_Deserialize[]>) => typedError<ConnectionTestOutcome_Serialize, string>(__TAURI_INVOKE("test_connection", { draft, password, editing, networkOnly, job, onStep })),
+	testConnection: (draft: ConnectionDraftItem_Deserialize, password: string | null, editing: ConnectionKeyItem_Deserialize | null, repository: string | null, networkOnly: boolean, job: Channel<JobTicket>, onStep: Channel<TestStepItem_Deserialize[]>) => typedError<ConnectionTestOutcome_Serialize, string>(__TAURI_INVOKE("test_connection", { draft, password, editing, repository, networkOnly, job, onStep })),
 	/**
 	 *  Saves a new connection file (and, for `keychain`, its password) and reloads the
 	 *  configuration. Returns the new connection's identity (its folder and id). A repository
@@ -592,21 +600,35 @@ export const commands = {
 	 *  when the pattern is empty (no suggestions).
 	 */
 	suggestConnectionName: (draft: ConnectionDraftItem_Deserialize) => typedError<string | null, string>(__TAURI_INVOKE("suggest_connection_name", { draft })),
-	/**  The form of an existing tunnel, to edit it. */
-	tunnelDraft: (name: string, personal: boolean) => typedError<EditedTunnelItem_Serialize, string>(__TAURI_INVOKE("tunnel_draft", { name, personal })),
+	/**
+	 *  The form of an existing tunnel, to edit it. `repository` is the open folder whose profile
+	 *  it is (its root, `TunnelItem::repository`; `None`: the shown folder, ADR-075, SDB-659).
+	 */
+	tunnelDraft: (name: string, personal: boolean, repository: string | null) => typedError<EditedTunnelItem_Serialize, string>(__TAURI_INVOKE("tunnel_draft", { name, personal, repository })),
 	/**
 	 *  Tests a network profile step by step (ADR-032): its proxy and each hop, opened and closed
 	 *  again. Nothing is written. `passwords[i]` is the password typed for hop `i`; stored ones
 	 *  are used when none is typed. Steps go through `on_step`, its ticket to `job`; `cancel_job`
-	 *  stops it.
+	 *  stops it. `repository` is the open folder the profile belongs to (its root; `None`: the
+	 *  shown folder, ADR-075, SDB-659): its paths and its trust are that folder's.
 	 */
-	testTunnel: (draft: TunnelDraftItem_Deserialize, passwords: (string | null)[], proxyPassword: string | null, job: Channel<JobTicket>, onStep: Channel<TestStepItem_Deserialize[]>) => typedError<TunnelTestOutcome_Serialize, string>(__TAURI_INVOKE("test_tunnel", { draft, passwords, proxyPassword, job, onStep })),
-	/**  Saves a new tunnel (and its `keychain` passwords) and reloads the configuration. */
-	addTunnel: (draft: TunnelDraftItem_Deserialize, passwords: (string | null)[], proxyPassword: string | null) => typedError<TunnelItem_Serialize, string>(__TAURI_INVOKE("add_tunnel", { draft, passwords, proxyPassword })),
-	/**  Saves an edited tunnel (same file and name) and reloads the configuration. */
-	updateTunnel: (name: string, personal: boolean, draft: TunnelDraftItem_Deserialize, passwords: (string | null)[], proxyPassword: string | null, revision: string) => typedError<null, string>(__TAURI_INVOKE("update_tunnel", { name, personal, draft, passwords, proxyPassword, revision })),
-	/**  Deletes a tunnel that no connection uses, with its stored passwords. */
-	deleteTunnel: (name: string, personal: boolean) => typedError<null, string>(__TAURI_INVOKE("delete_tunnel", { name, personal })),
+	testTunnel: (draft: TunnelDraftItem_Deserialize, passwords: (string | null)[], proxyPassword: string | null, repository: string | null, job: Channel<JobTicket>, onStep: Channel<TestStepItem_Deserialize[]>) => typedError<TunnelTestOutcome_Serialize, string>(__TAURI_INVOKE("test_tunnel", { draft, passwords, proxyPassword, repository, job, onStep })),
+	/**
+	 *  Saves a new tunnel (and its `keychain` passwords) and reloads the configuration.
+	 *  `repository` is the open folder a repository profile is saved into (its root; `None`: the
+	 *  shown folder, ADR-075, SDB-659), whose trust it is pinned in.
+	 */
+	addTunnel: (draft: TunnelDraftItem_Deserialize, passwords: (string | null)[], proxyPassword: string | null, repository: string | null) => typedError<TunnelItem_Serialize, string>(__TAURI_INVOKE("add_tunnel", { draft, passwords, proxyPassword, repository })),
+	/**
+	 *  Saves an edited tunnel (same file and name) and reloads the configuration. `repository` is
+	 *  the open folder whose profile it is (its root; `None`: the shown folder, ADR-075, SDB-659).
+	 */
+	updateTunnel: (name: string, personal: boolean, draft: TunnelDraftItem_Deserialize, passwords: (string | null)[], proxyPassword: string | null, revision: string, repository: string | null) => typedError<null, string>(__TAURI_INVOKE("update_tunnel", { name, personal, draft, passwords, proxyPassword, revision, repository })),
+	/**
+	 *  Deletes a tunnel that no connection uses, with its stored passwords. `repository` is the
+	 *  open folder whose profile it is (its root; `None`: the shown folder, ADR-075, SDB-659).
+	 */
+	deleteTunnel: (name: string, personal: boolean, repository: string | null) => typedError<null, string>(__TAURI_INVOKE("delete_tunnel", { name, personal, repository })),
 	/**
 	 *  A selection of a result as text (TSV, CSV, JSON or INSERT), formatted by the core from
 	 *  the typed data, for the clipboard. One cell copied as plain text is its value alone,
@@ -1197,6 +1219,12 @@ export const commands = {
 	 */
 	trustWorkspace: (root: string) => typedError<WorkspaceInfo_Serialize, string>(__TAURI_INVOKE("trust_workspace", { root })),
 	/**
+	 *  What the open repository `root`'s connection and tunnel files can start (ADR-022, ADR-076
+	 *  point 7), for the trust dialog to show before the user trusts it. Read from the files as
+	 *  loaded: nothing is resolved, read or run to build it.
+	 */
+	repositoryPrograms: (root: string) => typedError<RepositoryProgramsItem_Serialize, string>(__TAURI_INVOKE("repository_programs", { root })),
+	/**
 	 *  Accepts a reviewed change to a repository connection or tunnel (ADR-022): it is recorded
 	 *  as it is now, and connecting can go on.
 	 */
@@ -1208,9 +1236,12 @@ export const commands = {
 	setUserVars: (values: { [key in string]: string }) => typedError<null, string>(__TAURI_INVOKE("set_user_vars", { values })),
 	/**
 	 *  Every connection type (ADR-029): built-in, the team's (from a trusted repository) and the
-	 *  user's, with every layer applied.
+	 *  user's, with every layer applied. `repository` is the open folder whose types to list (its
+	 *  root: the folder the connection form saves into, SDB-529); `None`, the shown folder's.
+	 *  `personal`: the types a personal connection sees with every open folder (ADR-075, SDB-659),
+	 *  whatever `repository` says.
 	 */
-	listConnectionTypes: () => typedError<ConnectionTypeItem_Serialize[], string>(__TAURI_INVOKE("list_connection_types")),
+	listConnectionTypes: (repository: string | null, personal: boolean) => typedError<ConnectionTypeItem_Serialize[], string>(__TAURI_INVOKE("list_connection_types", { repository, personal })),
 	/**
 	 *  Saves the user's definition of a connection type (a new one, or their changes to a
 	 *  built-in or team type) in their `connection-types.toml`. Safeguards only add up: the core
@@ -1231,7 +1262,10 @@ export const commands = {
 	deleteConnectionType: (id: string) => typedError<null, string>(__TAURI_INVOKE("delete_connection_type", { id })),
 	/**  The personal range of local ports for SSH tunnels (`[tunnels]` in `user.toml`), if set. */
 	tunnelPorts: () => typedError<TunnelPortsItem | null, string>(__TAURI_INVOKE("tunnel_ports")),
-	/**  Every tunnel file as a network profile (ADR-027), for Settings → Network. */
+	/**
+	 *  Every tunnel file of every open folder and the personal ones, as network profiles
+	 *  (ADR-027, ADR-075), for Settings → Network.
+	 */
 	networkProfiles: () => typedError<NetworkProfileItem_Serialize[], string>(__TAURI_INVOKE("network_profiles")),
 	/**
 	 *  Sets (or clears, with null) the personal range of local ports for SSH tunnels. It applies
@@ -1385,9 +1419,10 @@ export const commands = {
 	transposeRows: (result: number, rows: number[], firstNumber: number, columnLabel: string, typeLabel: string) => typedError<TransposedItem, string>(__TAURI_INVOKE("transpose_rows", { result, rows, firstNumber, columnLabel, typeLabel })),
 	/**
 	 *  The warning the add / edit connection form shows while it is filled in (SDB-395): the core
-	 *  decides it from what is typed, and the network profile named.
+	 *  decides it from what is typed, and the network profile named, in the open folder the form
+	 *  reads (`repository`, its root, SDB-529; `None`, the shown folder).
 	 */
-	draftTlsWarning: (draft: ConnectionDraftItem_Deserialize) => typedError<TlsWarningItem | null, string>(__TAURI_INVOKE("draft_tls_warning", { draft })),
+	draftTlsWarning: (draft: ConnectionDraftItem_Deserialize, repository: string | null) => typedError<TlsWarningItem | null, string>(__TAURI_INVOKE("draft_tls_warning", { draft, repository })),
 	/**
 	 *  What the core refuses in the functions the connection form holds (ADR-072, point 3), one
 	 *  entry per line, with why: the form shows each message beside its entry. Saving checks the
@@ -1506,12 +1541,12 @@ export const commands = {
 	 *  Whether a passphrase is remembered for the key file a hop names (ADR-090): only whether,
 	 *  never the passphrase.
 	 */
-	keyPassphraseRemembered: (personal: boolean, identityFile: string) => typedError<boolean, string>(__TAURI_INVOKE("key_passphrase_remembered", { personal, identityFile })),
+	keyPassphraseRemembered: (personal: boolean, repository: string | null, identityFile: string) => typedError<boolean, string>(__TAURI_INVOKE("key_passphrase_remembered", { personal, repository, identityFile })),
 	/**
 	 *  Forgets the passphrase remembered for the key file a hop names (ADR-090): it is asked the
 	 *  next time the key is used.
 	 */
-	forgetKeyPassphrase: (personal: boolean, identityFile: string) => typedError<null, string>(__TAURI_INVOKE("forget_key_passphrase", { personal, identityFile })),
+	forgetKeyPassphrase: (personal: boolean, repository: string | null, identityFile: string) => typedError<null, string>(__TAURI_INVOKE("forget_key_passphrase", { personal, repository, identityFile })),
 	/**  An editor tab's transaction, as the core last read it (ADR-031). */
 	transactionStatus: (session: string) => typedError<TransactionStatusItem, string>(__TAURI_INVOKE("transaction_status", { session })),
 	/**
@@ -3186,6 +3221,11 @@ export type CopyPlanItem_Deserialize = {
 	notCopied: NotCopiedItem,
 	/**  What runs on the target, as an import shows it. */
 	target: ImportPlanItem,
+	/**
+	 *  The target keeps the rows whole or not at all (ClickHouse, ADR-066): no batches to
+	 *  commit, so the dialog asks for none.
+	 */
+	keptWhole: boolean,
 };
 
 /**  What a copy will do, written by the core, to show before it runs. */
@@ -3195,6 +3235,11 @@ export type CopyPlanItem_Serialize = {
 	notCopied: NotCopiedItem,
 	/**  What runs on the target, as an import shows it. */
 	target: ImportPlanItem,
+	/**
+	 *  The target keeps the rows whole or not at all (ClickHouse, ADR-066): no batches to
+	 *  commit, so the dialog asks for none.
+	 */
+	keptWhole: boolean,
 };
 
 /**  One table to copy, from a connection's explorer session to another's. */
@@ -3731,7 +3776,9 @@ export type EchoLineItem =
 /**  An `@echo` line's text, as written. */
 { kind: "echo"; text: string } | 
 /**  An included file starts: its name. */
-{ kind: "included"; file: string };
+{ kind: "included"; file: string } | 
+/**  A `@set` gave this variable a value holding a `;` outside quotes and comments. */
+{ kind: "setHoldsSemicolon"; name: string };
 
 /**  Whether the page may offer to edit a result's rows, as the core decides it (ADR-099). */
 export type EditabilityItem = { kind: "editable" } | { kind: "readOnly"; reason: ReadOnlyReasonItem };
@@ -4571,6 +4618,23 @@ export type HistoryPageItem_Serialize = {
 
 export type HistoryStatusItem = "success" | "error" | "cancelled";
 
+/**  What an SSH hop agreed with its server, as the core reports it (SDB-564). */
+export type HopAlgorithmsItem = {
+	kex: string,
+	hostKey: string,
+	toServer: HopDirectionItem,
+	fromServer: HopDirectionItem,
+};
+
+/**
+ *  One direction of a hop's traffic: its cipher, and its MAC unless the cipher authenticates
+ *  the data itself.
+ */
+export type HopDirectionItem = {
+	cipher: string,
+	mac: PacketMacItem,
+};
+
 /**  One hop of the tunnel editor. The password travels apart and never reaches the file. */
 export type HopDraftItem = HopDraftItem_Serialize | HopDraftItem_Deserialize;
 
@@ -5119,8 +5183,11 @@ export type KubeEditor_Deserialize =
  *  `profile` the Kubernetes network profile it uses, whose settings come first.
  */
 { kind: "connection"; personal: boolean; editing?: ConnectionKeyItem_Deserialize | null; profile?: string | null } | 
-/**  The network profile editor; `editing` is the profile's name. */
-{ kind: "profile"; personal: boolean; editing?: string | null };
+/**
+ *  The network profile editor; `editing` is the profile's name, and `repository` the open
+ *  folder whose profile it edits (its root; `None`: the shown folder, ADR-075).
+ */
+{ kind: "profile"; personal: boolean; editing?: string | null; repository?: string | null };
 
 /**
  *  Which editor asks `kubectl` for its lists, so its values are checked against trust before
@@ -5132,8 +5199,11 @@ export type KubeEditor_Serialize =
  *  `profile` the Kubernetes network profile it uses, whose settings come first.
  */
 { kind: "connection"; personal: boolean; editing: ConnectionKeyItem_Serialize | null; profile: string | null } | 
-/**  The network profile editor; `editing` is the profile's name. */
-{ kind: "profile"; personal: boolean; editing: string | null };
+/**
+ *  The network profile editor; `editing` is the profile's name, and `repository` the open
+ *  folder whose profile it edits (its root; `None`: the shown folder, ADR-075).
+ */
+{ kind: "profile"; personal: boolean; editing: string | null; repository: string | null };
 
 /**  A port of a Kubernetes resource, for the port picker. */
 export type KubePortItem = KubePortItem_Serialize | KubePortItem_Deserialize;
@@ -5300,6 +5370,8 @@ export type LockSnapshotItem = LockSnapshotItem_Serialize | LockSnapshotItem_Des
 export type LockSnapshotItem_Deserialize = {
 	ownId: string,
 	locks: LockItem_Deserialize[],
+	/**  The server has more locks or waits than these. */
+	truncated: boolean,
 	waits: LockWaitItem[],
 	tree: BlockingNodeItem[],
 };
@@ -5307,6 +5379,8 @@ export type LockSnapshotItem_Deserialize = {
 export type LockSnapshotItem_Serialize = {
 	ownId: string,
 	locks: LockItem_Serialize[],
+	/**  The server has more locks or waits than these. */
+	truncated: boolean,
 	waits: LockWaitItem[],
 	tree: BlockingNodeItem[],
 };
@@ -5747,7 +5821,12 @@ export type NetworkProfileItem = NetworkProfileItem_Serialize | NetworkProfileIt
 export type NetworkProfileItem_Deserialize = {
 	name: string,
 	personal: boolean,
-	/**  `socks5 host:port` or `http host:port`. */
+	/**
+	 *  The open folder a repository profile belongs to (its root, as `OpenFolderItem::root`
+	 *  names it), whose editor commands it is edited with (ADR-075); `None` for a personal one.
+	 */
+	repository?: string | null,
+	/**  `socks5 host:port`, `socks4 host:port` or `http host:port`. */
 	proxy?: string | null,
 	/**  `user@host:port` per hop, in order. */
 	hops: string[],
@@ -5769,7 +5848,12 @@ export type NetworkProfileItem_Deserialize = {
 export type NetworkProfileItem_Serialize = {
 	name: string,
 	personal: boolean,
-	/**  `socks5 host:port` or `http host:port`. */
+	/**
+	 *  The open folder a repository profile belongs to (its root, as `OpenFolderItem::root`
+	 *  names it), whose editor commands it is edited with (ADR-075); `None` for a personal one.
+	 */
+	repository: string | null,
+	/**  `socks5 host:port`, `socks4 host:port` or `http host:port`. */
 	proxy: string | null,
 	/**  `user@host:port` per hop, in order. */
 	hops: string[],
@@ -6096,7 +6180,10 @@ export type OpenFolderItem = {
 	repository: boolean,
 	/**  The repository is trusted (ADR-022). */
 	trusted: boolean,
-	/**  Its configuration files with errors, with file:line:column. */
+	/**
+	 *  Its own configuration files with errors, with file:line:column: the personal layer's
+	 *  are `OpenFoldersItem::personal_problems`.
+	 */
 	problems: string[],
 };
 
@@ -6106,6 +6193,12 @@ export type OpenFolderItem = {
  */
 export type OpenFoldersItem = {
 	folders: OpenFolderItem[],
+	/**
+	 *  The personal layer's configuration files with errors, with file:line:column: every
+	 *  folder loads the same personal layer, so they are listed once, not in each folder's
+	 *  `problems` (SDB-530).
+	 */
+	personalProblems: string[],
 };
 
 /**  The file behind a kept file tab. */
@@ -6191,6 +6284,10 @@ export type OutlineItem = {
 	/**  How many statements the script has. */
 	total: number,
 };
+
+export type PacketMacItem = 
+/**  An authenticated cipher (ChaCha20-Poly1305, AES-GCM): no MAC is used. */
+{ kind: "inCipher" } | { kind: "mac"; name: string };
 
 export type PartComparisonItem = PartComparisonItem_Serialize | PartComparisonItem_Deserialize;
 
@@ -6334,6 +6431,12 @@ export type PendingApprovalItem_Deserialize = {
 	 */
 	kind?: string | null,
 	target?: string | null,
+	/**
+	 *  How many rows the write would change, as the engine's estimated plan says (ADR-071,
+	 *  point 9's note): an estimate, never a count. Only PostgreSQL and SQL Server have it; `None`
+	 *  when the server could not get it in time.
+	 */
+	estimatedRows?: number | null,
 	/**  When the server stops waiting, in milliseconds since the Unix epoch. */
 	deadlineMs: number,
 };
@@ -6359,6 +6462,12 @@ export type PendingApprovalItem_Serialize = {
 	 */
 	kind: string | null,
 	target: string | null,
+	/**
+	 *  How many rows the write would change, as the engine's estimated plan says (ADR-071,
+	 *  point 9's note): an estimate, never a count. Only PostgreSQL and SQL Server have it; `None`
+	 *  when the server could not get it in time.
+	 */
+	estimatedRows: number | null,
 	/**  When the server stops waiting, in milliseconds since the Unix epoch. */
 	deadlineMs: number,
 };
@@ -7172,6 +7281,8 @@ export type ProcessItem_Deserialize = {
 	seconds?: string | null,
 	state?: string | null,
 	sql?: string | null,
+	/**  `sql` is only the statement's start. */
+	sqlTruncated: boolean,
 	identity?: string | null,
 	activity: string,
 };
@@ -7185,6 +7296,8 @@ export type ProcessItem_Serialize = {
 	seconds: string | null,
 	state: string | null,
 	sql: string | null,
+	/**  `sql` is only the statement's start. */
+	sqlTruncated: boolean,
 	identity: string | null,
 	activity: string,
 };
@@ -7222,6 +7335,9 @@ export type ProcessTargetItem_Serialize = {
 	sql: string | null,
 	identity: string | null,
 };
+
+/**  What a key makes this computer start (`spelaion_config::ProgramKind`). */
+export type ProgramKindItem = "secretCommand" | "onePassword" | "hopCommand" | "kubectl" | "kubeconfig" | "awsCli" | "remoteSqlite3" | "localDb" | "java" | "externalPlugin";
 
 export type PropertyChangeItem = PropertyChangeItem_Serialize | PropertyChangeItem_Deserialize;
 
@@ -7262,7 +7378,8 @@ export type ProxyDraftItem_Serialize = {
 	passwordOther: string,
 };
 
-export type ProxyTypeItem = "socks5" | "http";
+/**  A proxy's protocol; `socks4` (SOCKS4a for a host name) has a user id and no password. */
+export type ProxyTypeItem = "socks5" | "socks4" | "http";
 
 /**
  *  A query result's table, if its rows are matched to one, and whether they can be edited
@@ -7416,6 +7533,64 @@ export type RefusedFunctionItem_Serialize = {
 export type RelationRefItem = {
 	schema: string,
 	name: string,
+};
+
+/**
+ *  One key of a repository file that starts or names a program. Texts are the repository's,
+ *  bounded and with hidden characters escaped; `text` is `None` when the key is not written
+ *  and the kind's own program runs.
+ */
+export type RepositoryProgramItem = RepositoryProgramItem_Serialize | RepositoryProgramItem_Deserialize;
+
+/**
+ *  One key of a repository file that starts or names a program. Texts are the repository's,
+ *  bounded and with hidden characters escaped; `text` is `None` when the key is not written
+ *  and the kind's own program runs.
+ */
+export type RepositoryProgramItem_Deserialize = {
+	file: string,
+	key: string,
+	kind: ProgramKindItem,
+	text?: string | null,
+};
+
+/**
+ *  One key of a repository file that starts or names a program. Texts are the repository's,
+ *  bounded and with hidden characters escaped; `text` is `None` when the key is not written
+ *  and the kind's own program runs.
+ */
+export type RepositoryProgramItem_Serialize = {
+	file: string,
+	key: string,
+	kind: ProgramKindItem,
+	text: string | null,
+};
+
+/**
+ *  What a repository's connection and tunnel files can start, shown before it is trusted
+ *  (ADR-022, ADR-076 point 7). The core builds it from the files as written; the page only
+ *  shows it. `unread` files did not load: with any, the list may be missing something.
+ */
+export type RepositoryProgramsItem = RepositoryProgramsItem_Serialize | RepositoryProgramsItem_Deserialize;
+
+/**
+ *  What a repository's connection and tunnel files can start, shown before it is trusted
+ *  (ADR-022, ADR-076 point 7). The core builds it from the files as written; the page only
+ *  shows it. `unread` files did not load: with any, the list may be missing something.
+ */
+export type RepositoryProgramsItem_Deserialize = {
+	programs: RepositoryProgramItem_Deserialize[],
+	unread: UnreadFileItem[],
+};
+
+/**
+ *  What a repository's connection and tunnel files can start, shown before it is trusted
+ *  (ADR-022, ADR-076 point 7). The core builds it from the files as written; the page only
+ *  shows it. `unread` files did not load: with any, the list may be missing something.
+ */
+export type RepositoryProgramsItem_Serialize = {
+	programs: RepositoryProgramItem_Serialize[],
+	unread: UnreadFileItem[],
 };
 
 /**  What the export dialog says before running a query again (see `spelaion_core::RerunCheck`). */
@@ -7990,7 +8165,12 @@ end: StatementEndItem } |
  *  An included file starts (ADR-078, point 7): its name, relative to the script's folder
  *  tree with `/`.
  */
-{ kind: "included"; file: string };
+{ kind: "included"; file: string } | 
+/**
+ *  A `@set` gave `name` a value holding a `;` outside quotes and comments (SDB-668): the
+ *  rest of its line is the value, so SQL written after that `;` is not run.
+ */
+{ kind: "setHoldsSemicolon"; name: string };
 
 export type ScriptEvent_Serialize = 
 /**
@@ -8034,7 +8214,12 @@ end: StatementEndItem } |
  *  An included file starts (ADR-078, point 7): its name, relative to the script's folder
  *  tree with `/`.
  */
-{ kind: "included"; file: string };
+{ kind: "included"; file: string } | 
+/**
+ *  A `@set` gave `name` a value holding a `;` outside quotes and comments (SDB-668): the
+ *  rest of its line is the value, so SQL written after that `;` is not run.
+ */
+{ kind: "setHoldsSemicolon"; name: string };
 
 /**  How scripts run from the editor, shared by every workspace. */
 export type ScriptPreferencesItem = {
@@ -8912,6 +9097,8 @@ export type TestStepItem_Deserialize = {
 	elapsedMs?: number | null,
 	/**  The core's English line, for anything the UI does not translate. */
 	title: string,
+	/**  An SSH hop's: what its key exchange agreed (SDB-564). */
+	agreed?: HopAlgorithmsItem | null,
 };
 
 /**  One line of the connection test's log. */
@@ -8922,6 +9109,8 @@ export type TestStepItem_Serialize = {
 	elapsedMs: number | null,
 	/**  The core's English line, for anything the UI does not translate. */
 	title: string,
+	/**  An SSH hop's: what its key exchange agreed (SDB-564). */
+	agreed: HopAlgorithmsItem | null,
 };
 
 export type TestStepKindItem = TestStepKindItem_Serialize | TestStepKindItem_Deserialize;
@@ -9221,6 +9410,11 @@ export type TunnelItem_Deserialize = {
 	name: string,
 	personal: boolean,
 	/**
+	 *  The open folder a repository profile belongs to (its root, as `OpenFolderItem::root`
+	 *  names it), for the profile editor to open it there (ADR-075); `None` for a personal one.
+	 */
+	repository?: string | null,
+	/**
 	 *  A Kubernetes profile (ADR-050): what it sets, for the Kubernetes tab to show; `None`
 	 *  for an SSH one (hops, a proxy, or both).
 	 */
@@ -9231,6 +9425,11 @@ export type TunnelItem_Deserialize = {
 export type TunnelItem_Serialize = {
 	name: string,
 	personal: boolean,
+	/**
+	 *  The open folder a repository profile belongs to (its root, as `OpenFolderItem::root`
+	 *  names it), for the profile editor to open it there (ADR-075); `None` for a personal one.
+	 */
+	repository: string | null,
 	/**
 	 *  A Kubernetes profile (ADR-050): what it sets, for the Kubernetes tab to show; `None`
 	 *  for an SSH one (hops, a proxy, or both).
@@ -9256,6 +9455,12 @@ export type TunnelTestOutcome_Deserialize = { kind: "tested"; report: TestReport
 export type TunnelTestOutcome_Serialize = { kind: "tested"; report: TestReportItem_Serialize } | 
 /**  The repository is not trusted: ask before resolving anything. */
 { kind: "untrusted" };
+
+/**  A repository connection or tunnel file that did not load. */
+export type UnreadFileItem = {
+	file: string,
+	problem: string,
+};
 
 /**
  *  The update's state changed outside a command's answer: a download started, moved, or

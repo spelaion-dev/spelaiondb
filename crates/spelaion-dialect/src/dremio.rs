@@ -53,7 +53,7 @@ fn opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
     let b = script.as_bytes();
     match (*b.get(i)?, b.get(i + 1)) {
         (b'-', Some(b'-')) | (b'/', Some(b'/')) => Some((RegionKind::Comment, line_end(b, i))),
-        _ => crate::trino::opening(script, i),
+        _ => crate::trino::standard_opening(script, i),
     }
 }
 

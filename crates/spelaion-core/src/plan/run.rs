@@ -420,6 +420,98 @@ pub async fn explain_read_only(
     parse_plan_from(&raw, "Execution plan", flavor)
 }
 
+/// Whether the approval of an agent's write on `engine` can show how many rows it would change
+/// (ADR-071, point 9's note): PostgreSQL and SQL Server only. MySQL's, MariaDB's and DuckDB's read
+/// barriers refuse the plan of a write, and SQLite's plan has no numbers.
+pub fn estimates_write_rows(engine: spelaion_config::Engine) -> bool {
+    use spelaion_config::Engine;
+    matches!(engine, Engine::Postgres | Engine::Sqlserver)
+}
+
+/// How many rows an agent's write would change, as the engine's estimated plan of it says, for
+/// the dialog where a person approves it (ADR-071, point 9's note, SDB-638). The plan is asked
+/// inside the agents' read barrier (`Session::run_write_estimate`), only for a statement that
+/// passes every barrier of an agent's write, and never executes it; `timeout` bounds it. It is an
+/// estimate: on a table never analyzed, PostgreSQL's can be off by ten times.
+///
+/// - PostgreSQL: `ModifyTable` estimates the rows it returns (0 without `RETURNING`), so the
+///   figure is that of the step that feeds it (its `Outer` child). A plan of more than one
+///   query (a rule) has no figure.
+/// - SQL Server: the top step is the write itself (`Clustered Index Update`…).
+///
+/// Any error means no figure; it never says why in terms of the statement's text.
+pub async fn estimate_write_rows(
+    session: &Session,
+    sql: &str,
+    timeout: std::time::Duration,
+) -> Result<u64, PlanError> {
+    let engine = session.dialect().name();
+    let limits = crate::ReadLimits {
+        max_rows: 1,
+        timeout,
+    };
+    let result = session
+        .run_write_estimate(sql, &limits)
+        .await
+        .map_err(|e| match e {
+            crate::ReadError::FunctionNotListed(_) => PlanError::FunctionNotListed(e.to_string()),
+            crate::ReadError::Unsupported(_) => PlanError::Unsupported(engine.into()),
+            other => PlanError::Execution(other.to_string()),
+        })?;
+    if result.truncated {
+        return Err(PlanError::Invalid(
+            "EXPLAIN did not return one complete plan cell".into(),
+        ));
+    }
+    let raw = raw_plan(
+        engine,
+        result.columns.len(),
+        result.rows.len(),
+        |row, column| result.rows.get(row)?.get(column).cloned(),
+    )?;
+    let figure = match engine {
+        "postgres" => postgres_rows_changed(&raw)?,
+        "sqlserver" => parse_plan_from(&raw, "Estimated write", None)?
+            .nodes()
+            .first()
+            .and_then(|root| root.metrics.estimated_rows),
+        other => return Err(PlanError::Unsupported(other.into())),
+    };
+    match figure {
+        // `as` saturates: a figure beyond u64 is u64::MAX.
+        Some(rows) if rows.is_finite() && rows >= 0.0 => Ok(rows.round() as u64),
+        Some(_) | None => Err(PlanError::Invalid(
+            "the plan has no estimate of the rows the write changes".into(),
+        )),
+    }
+}
+
+/// PostgreSQL's estimate of the rows a write changes: the `Plan Rows` of the `Outer` child of
+/// its one plan's `ModifyTable`.
+fn postgres_rows_changed(raw: &str) -> Result<Option<f64>, PlanError> {
+    let json: serde_json::Value =
+        serde_json::from_str(raw).map_err(|e| PlanError::Invalid(e.to_string()))?;
+    let [query] = json.as_array().map(Vec::as_slice).unwrap_or_default() else {
+        return Err(PlanError::Invalid(
+            "the plan of a write is not one query's".into(),
+        ));
+    };
+    let root = &query["Plan"];
+    if root["Node Type"].as_str() != Some("ModifyTable") {
+        return Err(PlanError::Invalid(
+            "the plan of a write does not start with ModifyTable".into(),
+        ));
+    }
+    Ok(root["Plans"]
+        .as_array()
+        .and_then(|children| {
+            children
+                .iter()
+                .find(|child| child["Parent Relationship"].as_str() == Some("Outer"))
+        })
+        .and_then(|outer| outer["Plan Rows"].as_f64()))
+}
+
 /// The most rows an engine's EXPLAIN answers with: SQLite writes one row per step.
 fn max_result_rows(engine: &str) -> usize {
     match engine {

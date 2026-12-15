@@ -5,7 +5,7 @@ branch, and leaves the machine as it found it (SDB-620, SDB-622).
 
 .DESCRIPTION
   scripts\full-smoke.ps1 [-NoBuild [-AllowStaleBuild]] [-ManualHalf] [-KeepContainers]
-                         [-KeepArtifacts] [-SkipH2WithoutJava17] [-BuildJobs N] [-DryRun]
+                         [-KeepArtifacts] [-SkipH2WithoutJava17] [-EachAlone] [-BuildJobs N] [-DryRun]
                          [-RemoveKeptContainers] [smoke.mjs arguments...]
 
 In order:
@@ -17,7 +17,8 @@ In order:
  1. Checks the smoke's step names (smoke.mjs --list), then builds the frontend (npm run build),
     the release e2e build of the app, the CLI and the plugin fetcher in one command
     (CONTRIBUTING.md), with CARGO_BUILD_JOBS=4 unless -BuildJobs or CARGO_BUILD_JOBS says
-    otherwise, then fetches the pinned plugins into target/release. It records the commit and
+    otherwise, then fetches the pinned plugins into target/release (CARGO_TARGET_DIR\release
+    when that is set, which smoke.mjs also reads). It records the commit and
     the state of the working tree it built in target/full-smoke/build.json.
     -NoBuild reuses what target/release has, and refuses when build.json says it was built from
     another commit or another working tree, unless -AllowStaleBuild (then the summary warns).
@@ -28,7 +29,8 @@ In order:
     (--from, --only, --skip, --list, a screenshots folder), logging to target/full-smoke.
  4. Always, also after a failure or Ctrl+C: removes only the containers this run created, by
     service name, and the networks it created; stops again the containers it started that
-    were stopped; removes only the %TEMP%\spelaion-e2e-* folders that appeared during the run,
+    were stopped; removes only the %TEMP%\spelaion-e2e-* folders that appeared during the run
+    and that no other checkout's smoke wrote (its e2e-checkout.txt names another folder),
     the screenshots the run wrote in apps\desktop\e2e\screenshots (failure.png stays when the
     smoke did not pass) and all but the last 10 build and smoke logs. It never runs
     `docker compose down`. Then it deletes run.json.
@@ -44,6 +46,11 @@ without -KeepContainers removes them too; -RemoveKeptContainers removes them and
 else (besides finishing an interrupted run's cleanup).
 
 -KeepArtifacts keeps the screenshots the run wrote and every log.
+
+-EachAlone runs every step alone (smoke.mjs --each-alone, SDB-655): each in a run of its own
+with only what it needs, so a step that passes in the whole run and fails alone is listed; it
+is run once more first, to leave out flakes. Take only some with --only, --from, --skip,
+--shard i/n or --changed-since <ref>. It starts the app once per step: a full pass takes hours.
 
 -SkipH2WithoutJava17 adds --skip "H2 through the JDBC bridge" when `java -version` is missing
 or older than 17 (the JDBC bridge needs Java 17).
@@ -71,6 +78,7 @@ param(
     [switch]$KeepContainers,
     [switch]$KeepArtifacts,
     [switch]$SkipH2WithoutJava17,
+    [switch]$EachAlone,
     [switch]$DryRun,
     [switch]$RemoveKeptContainers,
     [int]$BuildJobs = $(if ($env:CARGO_BUILD_JOBS) { [int]$env:CARGO_BUILD_JOBS } else { 4 }),
@@ -89,7 +97,9 @@ $smokeFile = Join-Path $desktop 'e2e\smoke.mjs'
 $selectedCopy = Join-Path $desktop 'e2e\smoke.selected.mjs'
 # smoke.mjs's default screenshots folder. One given as an argument is the tester's: left alone.
 $screenshotsDir = Join-Path $desktop 'e2e\screenshots'
-$release = Join-Path $root 'target\release'
+# Where cargo builds: CARGO_TARGET_DIR when set (several checkouts may share one), as smoke.mjs
+# also reads it (SDB-80).
+$release = if ($env:CARGO_TARGET_DIR) { Join-Path ([IO.Path]::GetFullPath([IO.Path]::Combine($root, $env:CARGO_TARGET_DIR))) 'release' } else { Join-Path $root 'target\release' }
 $stateDir = Join-Path $root 'target\full-smoke'
 $keptFile = Join-Path $stateDir 'kept.json'
 $runFile = Join-Path $stateDir 'run.json'
@@ -465,6 +475,13 @@ function Remove-RunTempFolders {
     param([string[]]$TempBefore = @(), [bool]$SelectedCopyExisted)
     $new = @(Get-E2eTempFolders | Where-Object { $TempBefore -notcontains $_ })
     foreach ($dir in $new) {
+        # A smoke run from another checkout at the same time (SDB-80) keeps its folder: smoke.mjs
+        # writes which checkout it ran from into e2e-checkout.txt.
+        $owner = Join-Path $dir 'e2e-checkout.txt'
+        if ((Test-Path -LiteralPath $owner) -and ([IO.File]::ReadAllText($owner).Trim() -ne $root)) {
+            $notes.Add("kept $dir (a smoke run from $([IO.File]::ReadAllText($owner).Trim()))")
+            continue
+        }
         # WebView2 lets go of its profile a moment after the app exits.
         for ($i = 0; $i -lt 20 -and (Test-Path -LiteralPath $dir); $i++) {
             try { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction Stop } catch { Start-Sleep -Milliseconds 500 }
@@ -505,11 +522,14 @@ function Remove-OldLogs {
 }
 
 # This build's app, started since -Since, still running: after Ctrl+C node exits without
-# smoke.mjs's own cleanup, and the app may still hold its temporary folder.
+# smoke.mjs's own cleanup, and the app may still hold its temporary folder. Only the one this
+# checkout's smoke started (it opens this checkout's examples\demo): a run from another checkout
+# may use the same build when they share CARGO_TARGET_DIR (SDB-80).
 function Stop-LeftoverApp([datetime]$Since) {
     $exe = (Join-Path $release 'spelaion-desktop.exe').ToLowerInvariant()
+    $demo = (Join-Path $root 'examples\demo').ToLowerInvariant()
     foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name = 'spelaion-desktop.exe'")) {
-        if ("$($p.ExecutablePath)".ToLowerInvariant() -eq $exe -and $p.CreationDate -ge $Since) {
+        if ("$($p.ExecutablePath)".ToLowerInvariant() -eq $exe -and $p.CreationDate -ge $Since -and "$($p.CommandLine)".ToLowerInvariant().Contains($demo)) {
             Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
             $notes.Add("stopped the app the interrupted smoke left (pid $($p.ProcessId))")
         }
@@ -589,7 +609,9 @@ function Get-SmokeSummary([string]$output) {
         Error = $(if ($errorLine) { $errorLine[0].Trim() })
         Where = $(if ($where) { $where[0].Trim() })
         # A full run ends with "OK."; one with a step selection prints its plan again instead.
-        Ok = [bool]($lines | Where-Object { $_ -match '^OK\.' -or $_ -match '^Passed with a step selection' })
+        Ok = [bool]($lines | Where-Object { $_ -match '^OK\.' -or $_ -match '^Passed with a step selection' -or $_ -match '^All \d+ steps pass alone\.' })
+        # -EachAlone: the steps that failed alone twice, and the ones that passed on the second run.
+        Alone = @($lines | Where-Object { $_ -match 'fail alone twice' -or $_ -match '^  #\d+ ' -or $_ -match '^Passed only on the second run alone' })
     }
 }
 
@@ -610,6 +632,7 @@ if ($ManualHalf) {
     }
     $smokeArguments += @('--from', $manualHalfStep)
 }
+if ($EachAlone) { $smokeArguments += '--each-alone' }
 $h2Note = $null
 if ($SkipH2WithoutJava17) {
     $java = Get-Command java -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -695,7 +718,7 @@ if ($DryRun) {
             Write-Host "  containers that existed stopped and that the run started are stopped again (docker stop <id>)."
             Write-Host "  networks: project networks that did not exist before are removed (docker refuses one in use)."
         }
-        Write-Host "  temporary folders: only $tempRoot\spelaion-e2e-* folders that appear during the run are removed."
+        Write-Host "  temporary folders: only $tempRoot\spelaion-e2e-* folders that appear during the run, and that no other checkout's smoke wrote, are removed."
         if ($KeepArtifacts) {
             Write-Host "  -KeepArtifacts: screenshots and logs stay."
         } else {
@@ -842,7 +865,7 @@ try {
         $times['app, CLI and fetcher (tauri build)'] = (Invoke-Checked -What 'tauri build' -File (Get-Command npx.cmd).Source -WorkDir $desktop -Log $buildLog -Arguments @(
             'tauri', 'build', '--no-bundle', '--', '-p', 'spelaion-desktop', '-p', 'spelaion-cli', '-p', 'spelaion-plugin-fetch', '--features', 'spelaion-desktop/e2e')).Seconds
         Write-Phase 'Plugins: spelaion-fetch-plugins --into target/release'
-        $times['plugins (fetch)'] = (Invoke-Checked -What 'spelaion-fetch-plugins' -File (Join-Path $release 'spelaion-fetch-plugins.exe') -Arguments @('--into', 'target/release') -Log $buildLog).Seconds
+        $times['plugins (fetch)'] = (Invoke-Checked -What 'spelaion-fetch-plugins' -File (Join-Path $release 'spelaion-fetch-plugins.exe') -Arguments @('--into', $release) -Log $buildLog).Seconds
         $treeAfter = Get-TreeState
         if ($treeAfter.Head -ne $treeBefore.Head -or $treeAfter.DirtyHash -ne $treeBefore.DirtyHash) {
             $notes.Add("WARNING: the working tree changed during the build (from $(Format-TreeState $treeBefore) to $(Format-TreeState $treeAfter)); build.json records the second")
@@ -926,6 +949,9 @@ try {
             if ($s.Error) { Write-Summary "    $($s.Error)" }
             if ($s.Where) { Write-Summary "    $($s.Where)" }
             Write-Summary "    screenshot: $(Join-Path $screenshotsDir 'failure.png')"
+        } elseif ($s.Alone.Count) {
+            Write-Summary '  EACH STEP ALONE:' $(if ($passed) { 'Yellow' } else { 'Red' })
+            foreach ($a in $s.Alone) { Write-Summary "    $($a.Trim())" }
         } elseif ($passed) {
             # Counted from the step lines printed: nested steps print a line of their own, so this can
             # differ from smoke.mjs --list.

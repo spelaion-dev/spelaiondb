@@ -1725,6 +1725,10 @@ pub struct WorkspaceInfo {
 #[serde(rename_all = "camelCase")]
 pub struct OpenFoldersItem {
     pub folders: Vec<OpenFolderItem>,
+    /// The personal layer's configuration files with errors, with file:line:column: every
+    /// folder loads the same personal layer, so they are listed once, not in each folder's
+    /// `problems` (SDB-530).
+    pub personal_problems: Vec<String>,
 }
 
 /// A folder `add_folder` opened, or found open already (ADR-075).
@@ -1750,7 +1754,8 @@ pub struct OpenFolderItem {
     pub repository: bool,
     /// The repository is trusted (ADR-022).
     pub trusted: bool,
-    /// Its configuration files with errors, with file:line:column.
+    /// Its own configuration files with errors, with file:line:column: the personal layer's
+    /// are `OpenFoldersItem::personal_problems`.
     pub problems: Vec<String>,
 }
 
@@ -2039,6 +2044,8 @@ pub struct ProcessItem {
     pub seconds: Option<String>,
     pub state: Option<String>,
     pub sql: Option<String>,
+    /// `sql` is only the statement's start.
+    pub sql_truncated: bool,
     pub identity: Option<String>,
     pub activity: String,
 }
@@ -2097,6 +2104,8 @@ pub struct BlockingNodeItem {
 pub struct LockSnapshotItem {
     pub own_id: String,
     pub locks: Vec<LockItem>,
+    /// The server has more locks or waits than these.
+    pub truncated: bool,
     pub waits: Vec<LockWaitItem>,
     pub tree: Vec<BlockingNodeItem>,
 }
@@ -2391,6 +2400,89 @@ pub enum EditorAccessOutcome {
     },
 }
 
+/// What a repository's connection and tunnel files can start, shown before it is trusted
+/// (ADR-022, ADR-076 point 7). The core builds it from the files as written; the page only
+/// shows it. `unread` files did not load: with any, the list may be missing something.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryProgramsItem {
+    pub programs: Vec<RepositoryProgramItem>,
+    pub unread: Vec<UnreadFileItem>,
+}
+
+/// One key of a repository file that starts or names a program. Texts are the repository's,
+/// bounded and with hidden characters escaped; `text` is `None` when the key is not written
+/// and the kind's own program runs.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryProgramItem {
+    pub file: String,
+    pub key: String,
+    pub kind: ProgramKindItem,
+    pub text: Option<String>,
+}
+
+/// What a key makes this computer start (`spelaion_config::ProgramKind`).
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProgramKindItem {
+    SecretCommand,
+    OnePassword,
+    HopCommand,
+    Kubectl,
+    Kubeconfig,
+    AwsCli,
+    RemoteSqlite3,
+    LocalDb,
+    Java,
+    ExternalPlugin,
+}
+
+/// A repository connection or tunnel file that did not load.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UnreadFileItem {
+    pub file: String,
+    pub problem: String,
+}
+
+impl From<spelaion_config::RepositoryPrograms> for RepositoryProgramsItem {
+    fn from(list: spelaion_config::RepositoryPrograms) -> Self {
+        use spelaion_config::ProgramKind;
+        Self {
+            programs: list
+                .programs
+                .into_iter()
+                .map(|p| RepositoryProgramItem {
+                    file: p.file,
+                    key: p.key,
+                    kind: match p.kind {
+                        ProgramKind::SecretCommand => ProgramKindItem::SecretCommand,
+                        ProgramKind::OnePassword => ProgramKindItem::OnePassword,
+                        ProgramKind::HopCommand => ProgramKindItem::HopCommand,
+                        ProgramKind::Kubectl => ProgramKindItem::Kubectl,
+                        ProgramKind::Kubeconfig => ProgramKindItem::Kubeconfig,
+                        ProgramKind::AwsCli => ProgramKindItem::AwsCli,
+                        ProgramKind::RemoteSqlite3 => ProgramKindItem::RemoteSqlite3,
+                        ProgramKind::LocalDb => ProgramKindItem::LocalDb,
+                        ProgramKind::Java => ProgramKindItem::Java,
+                        ProgramKind::ExternalPlugin => ProgramKindItem::ExternalPlugin,
+                    },
+                    text: p.text,
+                })
+                .collect(),
+            unread: list
+                .unread
+                .into_iter()
+                .map(|u| UnreadFileItem {
+                    file: u.file,
+                    problem: u.problem,
+                })
+                .collect(),
+        }
+    }
+}
+
 /// One field of a changed repository item. Repository files hold secret references, never
 /// secrets.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -2523,6 +2615,11 @@ pub enum ScriptEvent {
     /// tree with `/`.
     Included {
         file: String,
+    },
+    /// A `@set` gave `name` a value holding a `;` outside quotes and comments (SDB-668): the
+    /// rest of its line is the value, so SQL written after that `;` is not run.
+    SetHoldsSemicolon {
+        name: String,
     },
 }
 
@@ -2837,6 +2934,8 @@ pub enum EchoLineItem {
     Echo { text: String },
     /// An included file starts: its name.
     Included { file: String },
+    /// A `@set` gave this variable a value holding a `;` outside quotes and comments.
+    SetHoldsSemicolon { name: String },
 }
 
 /// A line for the Messages tab, by the statement it comes before.
@@ -2856,6 +2955,9 @@ impl From<spelaion_core::ScriptEcho> for ScriptEchoItem {
             line: match echo.line {
                 spelaion_core::EchoLine::Echo(text) => EchoLineItem::Echo { text },
                 spelaion_core::EchoLine::Included(file) => EchoLineItem::Included { file },
+                spelaion_core::EchoLine::SetHoldsSemicolon(name) => {
+                    EchoLineItem::SetHoldsSemicolon { name }
+                }
             },
         }
     }
@@ -2868,6 +2970,9 @@ impl From<ScriptEchoItem> for spelaion_core::ScriptEcho {
             line: match echo.line {
                 EchoLineItem::Echo { text } => spelaion_core::EchoLine::Echo(text),
                 EchoLineItem::Included { file } => spelaion_core::EchoLine::Included(file),
+                EchoLineItem::SetHoldsSemicolon { name } => {
+                    spelaion_core::EchoLine::SetHoldsSemicolon(name)
+                }
             },
         }
     }
@@ -4413,16 +4518,30 @@ impl From<spelaion_core::EngineInfo> for EngineItem {
 pub struct TunnelItem {
     pub name: String,
     pub personal: bool,
+    /// The open folder a repository profile belongs to (its root, as `OpenFolderItem::root`
+    /// names it), for the profile editor to open it there (ADR-075); `None` for a personal one.
+    pub repository: Option<String>,
     /// A Kubernetes profile (ADR-050): what it sets, for the Kubernetes tab to show; `None`
     /// for an SSH one (hops, a proxy, or both).
     pub kubernetes: Option<KubernetesDraftItem>,
 }
 
+/// The open folder a repository profile loaded in `config` belongs to; `None` for a personal one.
+fn profile_repository(
+    config: &spelaion_config::Config,
+    entry: &spelaion_config::TunnelEntry,
+) -> Option<String> {
+    (entry.source == spelaion_config::Source::Workspace)
+        .then(|| spelaion_config::repository_scope(config))
+}
+
 impl TunnelItem {
-    pub fn of(entry: &spelaion_config::TunnelEntry) -> Self {
+    /// `entry` as loaded in `config`, the folder's configuration it comes from.
+    pub fn of(config: &spelaion_config::Config, entry: &spelaion_config::TunnelEntry) -> Self {
         Self {
             name: entry.name.clone(),
             personal: entry.source == spelaion_config::Source::User,
+            repository: profile_repository(config, entry),
             kubernetes: entry.file.kubernetes.as_ref().map(|k| KubernetesDraftItem {
                 context: k.context.clone().unwrap_or_default(),
                 namespace: k.namespace.clone().unwrap_or_default(),
@@ -4889,10 +5008,12 @@ pub struct EditedTunnelItem {
     pub proxy_password_stored: bool,
 }
 
+/// A proxy's protocol; `socks4` (SOCKS4a for a host name) has a user id and no password.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ProxyTypeItem {
     Socks5,
+    Socks4,
     Http,
 }
 
@@ -4944,10 +5065,12 @@ pub enum KubeEditor {
         editing: Option<ConnectionKeyItem>,
         profile: Option<String>,
     },
-    /// The network profile editor; `editing` is the profile's name.
+    /// The network profile editor; `editing` is the profile's name, and `repository` the open
+    /// folder whose profile it edits (its root; `None`: the shown folder, ADR-075).
     Profile {
         personal: bool,
         editing: Option<String>,
+        repository: Option<String>,
     },
 }
 
@@ -4997,7 +5120,10 @@ pub struct TunnelPortsItem {
 pub struct NetworkProfileItem {
     pub name: String,
     pub personal: bool,
-    /// `socks5 host:port` or `http host:port`.
+    /// The open folder a repository profile belongs to (its root, as `OpenFolderItem::root`
+    /// names it), whose editor commands it is edited with (ADR-075); `None` for a personal one.
+    pub repository: Option<String>,
+    /// `socks5 host:port`, `socks4 host:port` or `http host:port`.
     pub proxy: Option<String>,
     /// `user@host:port` per hop, in order.
     pub hops: Vec<String>,
@@ -5015,9 +5141,11 @@ impl NetworkProfileItem {
         Self {
             name: entry.name.clone(),
             personal: entry.source == spelaion_config::Source::User,
+            repository: profile_repository(config, entry),
             proxy: entry.file.proxy.as_ref().map(|proxy| {
                 let kind = match proxy.kind {
                     spelaion_config::ProxyType::Socks5 => "socks5",
+                    spelaion_config::ProxyType::Socks4 => "socks4",
                     spelaion_config::ProxyType::Http => "http",
                 };
                 format!("{kind} {}:{}", proxy.host, proxy.port)
@@ -5159,6 +5287,7 @@ impl From<TunnelDraftItem> for spelaion_config::TunnelDraft {
             proxy: item.proxy.map(|proxy| spelaion_config::ProxyDraft {
                 kind: match proxy.kind {
                     ProxyTypeItem::Socks5 => spelaion_config::ProxyType::Socks5,
+                    ProxyTypeItem::Socks4 => spelaion_config::ProxyType::Socks4,
                     ProxyTypeItem::Http => spelaion_config::ProxyType::Http,
                 },
                 host: proxy.host,
@@ -5223,6 +5352,7 @@ impl From<spelaion_config::TunnelDraft> for TunnelDraftItem {
                 ProxyDraftItem {
                     kind: match proxy.kind {
                         spelaion_config::ProxyType::Socks5 => ProxyTypeItem::Socks5,
+                        spelaion_config::ProxyType::Socks4 => ProxyTypeItem::Socks4,
                         spelaion_config::ProxyType::Http => ProxyTypeItem::Http,
                     },
                     host: proxy.host,
@@ -6561,6 +6691,59 @@ pub struct TestStepItem {
     pub elapsed_ms: Option<u32>,
     /// The core's English line, for anything the UI does not translate.
     pub title: String,
+    /// An SSH hop's: what its key exchange agreed (SDB-564).
+    pub agreed: Option<HopAlgorithmsItem>,
+}
+
+/// What an SSH hop agreed with its server, as the core reports it (SDB-564).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HopAlgorithmsItem {
+    pub kex: String,
+    pub host_key: String,
+    pub to_server: HopDirectionItem,
+    pub from_server: HopDirectionItem,
+}
+
+/// One direction of a hop's traffic: its cipher, and its MAC unless the cipher authenticates
+/// the data itself.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HopDirectionItem {
+    pub cipher: String,
+    pub mac: PacketMacItem,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PacketMacItem {
+    /// An authenticated cipher (ChaCha20-Poly1305, AES-GCM): no MAC is used.
+    InCipher,
+    Mac {
+        name: String,
+    },
+}
+
+impl From<&spelaion_ssh::HopAlgorithms> for HopAlgorithmsItem {
+    fn from(agreed: &spelaion_ssh::HopAlgorithms) -> Self {
+        let direction = |d: &spelaion_ssh::Direction| HopDirectionItem {
+            cipher: d.cipher.clone(),
+            mac: match &d.mac {
+                spelaion_ssh::PacketMac::InCipher => PacketMacItem::InCipher,
+                spelaion_ssh::PacketMac::Mac(name) => PacketMacItem::Mac { name: name.clone() },
+            },
+        };
+        Self {
+            kex: agreed.kex.clone(),
+            host_key: agreed.host_key.clone(),
+            to_server: direction(&agreed.to_server),
+            from_server: direction(&agreed.from_server),
+        }
+    }
 }
 
 impl From<&spelaion_core::TestStep> for TestStepItem {
@@ -6639,6 +6822,7 @@ impl From<&spelaion_core::TestStep> for TestStepItem {
                 .elapsed
                 .map(|e| u32::try_from(e.as_millis()).unwrap_or(u32::MAX)),
             title: step.title(),
+            agreed: step.agreed.as_ref().map(HopAlgorithmsItem::from),
         }
     }
 }

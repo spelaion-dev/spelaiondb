@@ -4,7 +4,8 @@
 // for the smoke. These tests read the sources and the workflows:
 // - reading SPELAION_E2E_WEBVIEW2_ARGUMENTS is compiled only with the feature;
 // - the feature is off by default, and no workflow but the Windows smoke turns it on (never the
-//   release workflow);
+//   release workflow): the weekly run of each step alone (smoke-windows-alone.yml, SDB-655) is
+//   the same smoke, with the same build and nothing published;
 // - the Windows smoke builds with it, and smoke.mjs asks for its switches through it.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -16,6 +17,8 @@ const root = resolve(desktop, "../..");
 const workflows = join(root, ".github/workflows");
 const read = (path) => readFileSync(path, "utf8");
 const GATE = '#[cfg(feature = "e2e")]';
+// The workflows that build the app for the smoke test and publish none of it.
+const SMOKE_WORKFLOWS = ["smoke-windows.yml", "smoke-windows-alone.yml"];
 
 /** The attribute lines right above line `index`, skipping doc comments and other attributes. */
 function attributesAbove(lines, index) {
@@ -68,14 +71,42 @@ test("the feature is off by default and only the Windows smoke turns it on", () 
   for (const name of readdirSync(workflows).filter((file) => file.endsWith(".yml"))) {
     const text = read(join(workflows, name));
     const mentions = /spelaion-desktop\/e2e|--features[^\n]*\be2e\b/.test(text);
-    if (name === "smoke-windows.yml") continue;
+    if (SMOKE_WORKFLOWS.includes(name)) {
+      // What these upload is the smoke's screenshots and logs, never the build with the port.
+      const lines = text.split("\n");
+      lines.forEach((line, index) => {
+        if (!/uses:\s*actions\/upload-artifact@/.test(line)) return;
+        const paths = [];
+        let inPaths = false;
+        for (const next of lines.slice(index + 1)) {
+          if (/^\s*-\s/.test(next) && !inPaths) break; // the next step
+          if (/^\s*path:/.test(next)) {
+            inPaths = true;
+            if (next.split("path:")[1].trim() !== "|") paths.push(next.split("path:")[1].trim());
+            continue;
+          }
+          if (inPaths) {
+            if (!/^\s{12,}\S/.test(next)) break;
+            paths.push(next.trim());
+          }
+        }
+        assert.ok(paths.length > 0, `${name}:${index + 1} uploads something this test can read`);
+        for (const path of paths) {
+          assert.ok(path === "apps/desktop/e2e/screenshots/" || /^\$\{\{ runner\.temp \}\}\/[\w-]+\.log$/.test(path), `${name}:${index + 1} uploads ${path}, not only the smoke's screenshots and logs`);
+        }
+      });
+      assert.match(text, /npx tauri build --no-bundle -- /, `${name} builds without a bundle`);
+      continue;
+    }
     assert.ok(!mentions, `${name} must not build with the e2e feature`);
   }
 });
 
 test("the Windows smoke builds with the feature and hands its switches through it", () => {
-  const smokeWorkflow = read(join(workflows, "smoke-windows.yml"));
-  assert.match(smokeWorkflow, /npx tauri build --no-bundle -- [^\n]*--features spelaion-desktop\/e2e/);
+  for (const name of SMOKE_WORKFLOWS) {
+    const smokeWorkflow = read(join(workflows, name));
+    assert.match(smokeWorkflow, /npx tauri build --no-bundle -- [^\n]*--features spelaion-desktop\/e2e/, name);
+  }
   const smoke = read(join(desktop, "e2e/smoke.mjs"));
   assert.ok(smoke.includes("SPELAION_E2E_WEBVIEW2_ARGUMENTS: ["), "smoke.mjs passes its switches through the app");
   assert.ok(!/WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:/.test(smoke), "smoke.mjs no longer relies on WebView2's own variable");

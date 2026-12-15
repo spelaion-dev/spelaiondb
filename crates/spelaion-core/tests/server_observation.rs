@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use spelaion_core::{
-    CoreEvent, LockSnapshot, ProcessTarget, ResultStore, Session, SettingKind, control_process,
-    list_locks, list_processes, server_settings, table_stats,
+    CoreEvent, LOCK_LIMIT, LockSnapshot, PROCESS_SQL_LIMIT, ProcessTarget, ResultStore, Session,
+    SettingKind, control_process, list_locks, list_processes, server_settings, table_stats,
 };
 use spelaion_driver_api::{ConnectParams, Driver, Secret, TlsMode};
 
@@ -378,6 +378,110 @@ async fn mysql_shows_who_blocks_whom() {
         begin: "START TRANSACTION",
     })
     .await;
+}
+
+/// One statement can lock hundreds of thousands of rows, and one can be megabytes long: what
+/// the monitor hands the page is bounded and says it was cut (SDB-652).
+#[tokio::test(flavor = "multi_thread")]
+async fn mysql_bounds_what_the_monitor_returns() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some((host, port)) = server("SPELAION_TEST_MYSQL") else {
+        return;
+    };
+    let user = login(&host, port, "spelaion", "spelaion", "spelaion");
+    let holder = session(&*engines::mysql(), &user).await;
+    let waiter = session(&*engines::mysql(), &user).await;
+    let monitor = session(
+        &*engines::mysql(),
+        &login(&host, port, "root", "spelaion-root", "spelaion"),
+    )
+    .await;
+    try_run(&holder, "DROP TABLE obs_many_locks").await;
+    run(
+        "mysql",
+        &holder,
+        &[
+            "CREATE TABLE obs_many_locks (id INT PRIMARY KEY AUTO_INCREMENT, v INT)",
+            "INSERT INTO obs_many_locks (v) VALUES (1), (1), (1), (1), (1), (1), (1), (1)",
+        ],
+    )
+    .await;
+    // 8 rows doubled 8 times: 2,048, each locked by the update below.
+    for _ in 0..8 {
+        run(
+            "mysql",
+            &holder,
+            &["INSERT INTO obs_many_locks (v) SELECT v FROM obs_many_locks"],
+        )
+        .await;
+    }
+    let holder_id = list_processes(&holder).await.unwrap().own_id;
+    let waiter_id = list_processes(&waiter).await.unwrap().own_id;
+    run(
+        "mysql",
+        &holder,
+        &["START TRANSACTION", "UPDATE obs_many_locks SET v = 2"],
+    )
+    .await;
+    // A waiter whose statement is far longer than the page is given.
+    let long = format!(
+        "UPDATE obs_many_locks SET v = 3 WHERE id = 1 AND '{}' <> ''",
+        "x".repeat(PROCESS_SQL_LIMIT * 2)
+    );
+    let update = waiter.run_script(&long);
+    let waiting = tokio::spawn(async move { update.collect::<Vec<CoreEvent>>().await });
+
+    let started = Instant::now();
+    let snapshot = loop {
+        let snapshot = list_locks(&monitor).await.unwrap();
+        if snapshot.waits.iter().any(|w| w.waiting == waiter_id) {
+            break snapshot;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "no wait shown");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    assert_eq!(snapshot.locks.len(), LOCK_LIMIT);
+    assert!(snapshot.truncated, "the page is told the list was cut");
+    assert!(
+        snapshot
+            .locks
+            .iter()
+            .any(|l| l.session == waiter_id && !l.granted),
+        "the waiting lock is kept before the thousands granted"
+    );
+
+    let process = list_processes(&monitor)
+        .await
+        .unwrap()
+        .processes
+        .into_iter()
+        .find(|p| p.id == waiter_id)
+        .expect("the monitor sees the waiter");
+    assert!(process.sql_truncated);
+    let sql = process.sql.clone().unwrap();
+    assert!(
+        sql.chars().count() < PROCESS_SQL_LIMIT + 100,
+        "{}",
+        sql.len()
+    );
+    // The cut statement still identifies the process: ending it passes the recheck.
+    let target = ProcessTarget {
+        id: process.id,
+        user: process.user,
+        host: process.host,
+        command: process.command,
+        sql: process.sql,
+        identity: process.identity,
+    };
+    control_process(&monitor, &target, false, false, true)
+        .await
+        .unwrap_or_else(|e| panic!("cancelling {waiter_id}: {e}"));
+    tokio::time::timeout(Duration::from_secs(20), waiting)
+        .await
+        .expect("the cancelled update ends")
+        .unwrap();
+    assert_ne!(holder_id, waiter_id);
+    run("mysql", &holder, &["ROLLBACK", "DROP TABLE obs_many_locks"]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

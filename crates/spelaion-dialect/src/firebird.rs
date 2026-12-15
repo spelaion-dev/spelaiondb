@@ -1,7 +1,7 @@
 use spelaion_driver_api::{Dialect, StatementSpan};
 
 use crate::scanner::{self, Region, RegionKind};
-use crate::{is_white_space_at, trimmed};
+use crate::{is_white_space_at, trimmed, white_space_before};
 
 /// Firebird's dialect, as `isql` and the editors people use with Firebird read a script
 /// (SDB-319):
@@ -26,9 +26,10 @@ impl Dialect for FirebirdDialect {
         "firebird"
     }
 
-    /// A client command line (ADR-078) is resolved only by the editor's run: never sent.
+    /// A client command line (ADR-078) is resolved only by the editor's run: never sent. Nor is
+    /// a statement that holds a client's line of its own after a `;` ([`refuse_client_lines`]).
     fn refuse_statement(&self, statement: &str) -> Option<spelaion_driver_api::RequestError> {
-        crate::refuse_client_command(statement)
+        crate::refuse_client_command(statement).or_else(|| refuse_client_lines(statement))
     }
 
     fn split_statements(&self, script: &str) -> Vec<StatementSpan> {
@@ -46,6 +47,49 @@ impl Dialect for FirebirdDialect {
     }
 }
 
+/// Refuses a statement that, read on its own, holds a client's line: a `SET TERM` line, or a
+/// client command line (ADR-078) after a `;` (SDB-663). Under a `SET TERM ^` of its script such
+/// a line is SQL of the statement (`select 1;` then a line `@x 'a`, in one statement up to
+/// `^`), but on its own, where `;` ends statements, it is a line of its own, with no strings or
+/// comments in it: the two readings of the statement differ. Neither line is SQL the server
+/// runs (no Firebird statement starts with `@`, and `SET TERM` is `isql`'s), so the statement
+/// is never sent, whichever reading its checks took.
+fn refuse_client_lines(statement: &str) -> Option<spelaion_driver_api::RequestError> {
+    let mut after_end = false;
+    for region in FirebirdScanner::new(statement) {
+        match region.kind {
+            RegionKind::StatementEnd { .. } => after_end = true,
+            // A `SET TERM` line (no statement of its own) anywhere, or a command line after a
+            // `;`: one that starts the statement is `refuse_client_command`'s.
+            RegionKind::MetaLine { statement } if statement.is_none() || after_end => {
+                return Some(spelaion_driver_api::RequestError {
+                    position: region.range.start,
+                    message: "this statement holds a line isql reads as its own (a SET TERM \
+                              line, or a line starting with @ after a ;), which is never sent \
+                              to the server as SQL"
+                        .into(),
+                });
+            }
+            RegionKind::Code
+            | RegionKind::String
+            | RegionKind::QuotedName
+            | RegionKind::Comment
+            | RegionKind::ExecutableComment
+            | RegionKind::QuotedBody
+            | RegionKind::CopyData
+            | RegionKind::CopyEnd
+            | RegionKind::MetaLine { .. } => {}
+        }
+    }
+    None
+}
+
+/// Whether a word can start at byte `i`: no byte of a name is before it. White space outside
+/// ASCII is none, though its bytes look like a name's.
+fn starts_word(script: &str, i: usize) -> bool {
+    i == 0 || !is_word_byte(script.as_bytes()[i - 1]) || white_space_before(script, i)
+}
+
 /// The string, quoted name or comment that starts at byte `i`, with the byte after it; `None`
 /// when none starts there. The scanner's one reading of them.
 fn opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
@@ -56,7 +100,7 @@ fn opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
         b'-' if b.get(i + 1) == Some(&b'-') => Some((RegionKind::Comment, line_end(b, i))),
         b'/' if b.get(i + 1) == Some(&b'*') => Some((RegionKind::Comment, block_comment_end(b, i))),
         // `q'…'`, only where a word starts.
-        b'q' | b'Q' if b.get(i + 1) == Some(&b'\'') && !(i > 0 && is_word_byte(b[i - 1])) => {
+        b'q' | b'Q' if b.get(i + 1) == Some(&b'\'') && starts_word(script, i) => {
             Some((RegionKind::String, skip_q_quote(b, i + 1)))
         }
         _ => None,
@@ -108,11 +152,10 @@ fn skip_q_quote(b: &[u8], quote: usize) -> usize {
     b.len()
 }
 
+/// Where the line comment that starts at `i` ends: at a carriage return or a line feed, as
+/// Firebird's lexer ends it (SDB-551).
 fn line_end(b: &[u8], i: usize) -> usize {
-    b[i..]
-        .iter()
-        .position(|&c| c == b'\n')
-        .map_or(b.len(), |n| i + n)
+    crate::line_break_from(b, i)
 }
 
 fn block_comment_end(b: &[u8], i: usize) -> usize {
@@ -325,7 +368,7 @@ impl Iterator for FirebirdScanner<'_> {
         while self.i < len {
             let i = self.i;
             if !self.has_code {
-                let meta = scanner::command_line(script, i)
+                let meta = scanner::command_line(script, i, self.start)
                     .map(|end| (end, None))
                     .or_else(|| {
                         set_term(script, i, &self.terminator).map(|(term, end)| (end, Some(term)))
@@ -401,7 +444,7 @@ impl Iterator for FirebirdScanner<'_> {
                 continue;
             }
             self.has_code = true;
-            if is_word_byte(b[i]) && !(i > 0 && is_word_byte(b[i - 1])) {
+            if is_word_byte(b[i]) && starts_word(script, i) {
                 let (word, end) = word_at(script, i);
                 if self.module {
                     self.module_word(word);
@@ -547,6 +590,52 @@ mod tests {
         );
         assert!(FirebirdDialect.refuse_statement("@set x = 1").is_some());
         assert!(FirebirdDialect.refuse_statement("select 1").is_none());
+    }
+
+    #[test]
+    fn a_statement_holding_a_client_line_is_refused() {
+        // Under `SET TERM ^` the `@` line is part of the statement; on its own, where `;` ends
+        // statements, it is a command line (SDB-663): never sent, whichever reading.
+        let script = "SET TERM ^ ;\nselect 1 from rdb$database;\n@x 'a\n'^";
+        let spans = FirebirdDialect.split_statements(script);
+        assert_eq!(spans.len(), 1);
+        let text = spans[0].text(script);
+        assert_eq!(text, "select 1 from rdb$database;\n@x 'a\n'");
+        assert!(FirebirdDialect.refuse_statement(text).is_some(), "{text:?}");
+        // A `SET TERM` line read on its own anywhere in a statement.
+        assert!(
+            FirebirdDialect
+                .refuse_statement("select 1 from rdb$database;\nset term ;")
+                .is_some()
+        );
+        // A `;` alone, an `@` in a string or a module's body are no reason.
+        for fine in [
+            "select 1 from rdb$database;\nselect 2 from rdb$database",
+            "select 'x;\n@y' from rdb$database",
+            "execute block as begin x = 1;\nsuspend; end",
+            "select 1 from rdb$database",
+        ] {
+            assert!(FirebirdDialect.refuse_statement(fine).is_none(), "{fine:?}");
+        }
+    }
+
+    #[test]
+    fn words_and_q_strings_start_after_white_space_outside_ascii() {
+        for space in ['\u{a0}', '\u{85}', '\u{3000}'] {
+            assert_eq!(
+                split(&format!("select{space}q'[it's;]' from t; select 2")),
+                [
+                    format!("select{space}q'[it's;]' from t").as_str(),
+                    "select 2"
+                ]
+            );
+            // The word that opens a module's body is read after it too.
+            let block = "execute block as begin suspend; end";
+            assert_eq!(
+                split(&format!("{space}{block}; select 2")),
+                [block, "select 2"]
+            );
+        }
     }
 
     #[test]

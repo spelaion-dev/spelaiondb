@@ -8,21 +8,32 @@
 //!   forwards, so a test can look at a tunnel whose kubectl has not listened yet.
 //! - Anything else forwards at once.
 //!
+//! A resource ending in `+child` (`svc/postgres+child`, `svc/missing+child`) does the same
+//! after it has started a child of its own, as kubectl starts a credential plugin: the child
+//! listens on a local port and writes it to `child-<port>` next to the kubeconfig, so a test can
+//! tell when it is gone.
+//!
 //! Forwarding, it listens on a free local port and says so as kubectl does. A connection to the
 //! remote port 6379 ends it as a lost pod connection ends kubectl; any other connection is
 //! closed and it keeps listening.
 
 use std::io::Write;
 use std::net::TcpListener;
-use std::path::PathBuf;
-use std::process::ExitCode;
+use std::path::{Path, PathBuf};
+use std::process::{ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 /// The remote port whose first connection ends the forward.
 const ENDS_ON_CONNECTION: &str = "6379";
 
+/// The argument that makes it the child: `__child <file>`.
+const CHILD: &str = "__child";
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some(CHILD) {
+        return child(args.get(1).map(PathBuf::from));
+    }
     let kubeconfig = args
         .iter()
         .position(|a| a == "--kubeconfig")
@@ -46,6 +57,20 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let port = port.trim_start_matches(':').to_string();
+    let resource = match resource.strip_suffix("+child") {
+        Some(resource) => {
+            let Some(dir) = kubeconfig.as_deref().and_then(Path::parent) else {
+                eprintln!("fake kubectl: +child needs --kubeconfig");
+                return ExitCode::from(2);
+            };
+            if let Err(e) = start_child(&dir.join(format!("child-{port}"))) {
+                eprintln!("fake kubectl: could not start its child: {e}");
+                return ExitCode::from(1);
+            }
+            resource
+        }
+        None => resource.as_str(),
+    };
     if resource == "svc/missing" {
         eprintln!("Error from server (NotFound): services \"missing\" not found");
         return ExitCode::from(1);
@@ -91,5 +116,58 @@ fn main() -> ExitCode {
         println!("Handling connection for {port}");
         let _ = std::io::stdout().flush();
     }
+    ExitCode::SUCCESS
+}
+
+/// Starts this program as a child that writes its port to `file`, and waits until it has.
+fn start_child(file: &Path) -> std::io::Result<()> {
+    let _ = std::fs::remove_file(file);
+    let mut command = std::process::Command::new(std::env::current_exe()?);
+    command
+        .arg(CHILD)
+        .arg(file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    // Not waited for: it is left to whoever stops this program's tree.
+    let _child = command.spawn()?;
+    let started = Instant::now();
+    while !file.exists() {
+        if started.elapsed() > Duration::from_secs(20) {
+            return Err(std::io::Error::other("the child never said its port"));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
+/// The child: listens on a free port, writes it to `file`, and stays (at most two minutes, so
+/// a failing test leaves nothing for long).
+fn child(file: Option<PathBuf>) -> ExitCode {
+    let Some(file) = file else {
+        return ExitCode::from(2);
+    };
+    let Ok(listener) = TcpListener::bind("127.0.0.1:0") else {
+        return ExitCode::from(1);
+    };
+    let Ok(local) = listener.local_addr() else {
+        return ExitCode::from(1);
+    };
+    // Written whole, then renamed: the file never holds half a port.
+    let partial = file.with_extension("partial");
+    if std::fs::write(&partial, local.port().to_string()).is_err()
+        || std::fs::rename(&partial, &file).is_err()
+    {
+        return ExitCode::from(1);
+    }
+    // Connections are accepted and closed, so a test's checks never fill the queue.
+    std::thread::spawn(move || for _ in listener.incoming() {});
+    std::thread::sleep(Duration::from_secs(120));
     ExitCode::SUCCESS
 }

@@ -268,6 +268,33 @@ async fn ssm_reaches_another_host_through_the_node() {
     assert!(stopped, "the plugin outlived a dropped tunnel");
 }
 
+/// Another program may take the port between its choice and the plugin's bind: the session then
+/// starts on another one.
+#[tokio::test]
+async fn a_port_taken_before_the_plugin_binds_it_is_replaced() {
+    let fake = FakeAws::new("taken");
+    let echo = echo_server();
+    let tunnel = Tunnel::connect(
+        &ssm_only(&fake, "i-port-taken-once"),
+        &known(),
+        std::sync::Arc::new(NonInteractive),
+    )
+    .await
+    .unwrap();
+    let local = tunnel
+        .forward(Target {
+            host: "localhost".into(),
+            port: echo.port(),
+        })
+        .await
+        .expect("a session on another port");
+    let answer = tokio::task::spawn_blocking(move || round_trip(local, "again"))
+        .await
+        .unwrap();
+    assert_eq!(answer, "AGAIN");
+    tunnel.close().await;
+}
+
 /// What the CLI says when AWS refuses is what the user sees; the tunnel stays usable for
 /// nothing else and is never restarted.
 #[tokio::test]

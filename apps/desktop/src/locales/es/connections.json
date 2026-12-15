@@ -47,6 +47,10 @@
     "otherDatabases": "Bases de datos"
   },
   "fields": {
+    "droppedTunnel": "No hay ningún perfil de red {{name}} en {{place}}: la conexión ya no pasa por un túnel. Elige uno de sus perfiles en la pestaña SSH.",
+    "droppedKubernetes": "No hay ningún perfil de Kubernetes {{name}} en {{place}}: la conexión conserva solo sus propios ajustes de Kubernetes. Elige uno de sus perfiles en la pestaña Kubernetes.",
+    "droppedType": "No hay ningún tipo de conexión {{name}} en {{place}}: la conexión ya no tiene tipo. Elige uno de sus tipos arriba.",
+    "personalPlace": "tus ajustes personales",
     "name": "Nombre",
     "folder": "Carpeta",
     "folderPlaceholder": "Opcional, p. ej. prod/eu",
@@ -226,6 +230,15 @@
     "copy": "Copiar diagnóstico",
     "copied": "Copiado",
     "close": "Cerrar el registro de la prueba",
+    "agreed": {
+      "label": "Algoritmos acordados con el servidor",
+      "kex": "Intercambio de claves",
+      "hostKey": "Clave del servidor",
+      "cipher": "Cifrado",
+      "mac": "MAC",
+      "macInCipher": "No hace falta: el cifrado autentica los datos",
+      "directions": "{{toServer}} hacia el servidor, {{fromServer}} desde él"
+    },
     "status": {
       "pending": "En espera",
       "running": "En curso",
@@ -364,6 +377,7 @@
   "deletePersonalHint": "Es una conexión personal: solo afecta a este equipo.",
   "deleteBusy": "Hay una consulta ejecutándose o conectando con ella. Detenla primero.",
   "tunnel": {
+    "folderProject": "Proyecto: {{folder}}",
     "newButton": "Nuevo perfil…",
     "editButton": "Editar perfil…",
     "newTitle": "Nuevo perfil de red",
@@ -399,7 +413,7 @@
       "custom": "Estos métodos se prueban en orden y se conservan tal como están en el fichero."
     },
     "proxy": "Proxy",
-    "useProxy": "Pasar por un proxy SOCKS5 o HTTP",
+    "useProxy": "Pasar por un proxy SOCKS o HTTP",
     "proxyType": "Tipo",
     "proxyHost": "Host del proxy",
     "proxyPort": "Puerto",
@@ -407,7 +421,9 @@
     "proxyUserPlaceholder": "Vacío: sin autenticación",
     "proxyPassword": "Contraseña del proxy",
     "proxySavePassword": "Guardar la contraseña del proxy en el llavero",
-    "proxyHint": "El primer salto se alcanza a través del proxy. SOCKS5 resuelve el nombre del salto en el lado del proxy.",
+    "proxyHint": "El primer salto se alcanza a través del proxy. SOCKS5 y SOCKS4 resuelven el nombre del salto en el lado del proxy.",
+    "proxyUserId": "ID de usuario",
+    "socks4Hint": "SOCKS4 envía el usuario como su ID de usuario y no tiene contraseña. No puede llegar a una dirección IPv6: usa un nombre de host o SOCKS5.",
     "proxyAloneHint": "Sin saltos, el propio proxy llega a la base de datos: las conexiones que usan este túnel pasan por él.",
     "okProxy": "Proxy correcto",
     "network": "Red",

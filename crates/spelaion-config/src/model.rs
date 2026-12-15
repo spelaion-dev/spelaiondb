@@ -1228,8 +1228,8 @@ pub struct TunnelFile {
     /// which may wait for the person, is not counted). 15 when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connect_timeout: Option<u32>,
-    /// A SOCKS5 or HTTP proxy (ADR-027): the first hop is reached through it or, with no
-    /// hops, it reaches the database itself.
+    /// A SOCKS5, SOCKS4 or HTTP proxy (ADR-027): the first hop is reached through it or, with
+    /// no hops, it reaches the database itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy: Option<ProxyConfig>,
     /// AWS SSM Session Manager port forwarding through a managed node (ADR-050): the first hop
@@ -1292,14 +1292,16 @@ pub struct KubernetesProfileConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProxyConfig {
-    /// `socks5` (the proxy resolves the target's name) or `http` (`CONNECT`).
+    /// `socks5` (the proxy resolves the target's name), `socks4` (SOCKS4 for an IPv4 target,
+    /// SOCKS4a for a name; no password, no IPv6 target) or `http` (`CONNECT`).
     #[serde(rename = "type")]
     pub kind: ProxyType,
     pub host: String,
     pub port: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
-    /// Reference to the secret, never the value, as for hops. Only with `user`.
+    /// Reference to the secret, never the value, as for hops. Only with `user`, and never
+    /// for `socks4`, which sends the user as its user id and has no password.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password: Option<SecretSpec>,
 }
@@ -1308,6 +1310,7 @@ pub struct ProxyConfig {
 #[serde(rename_all = "lowercase")]
 pub enum ProxyType {
     Socks5,
+    Socks4,
     Http,
 }
 

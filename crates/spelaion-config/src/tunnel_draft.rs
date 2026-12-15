@@ -46,7 +46,7 @@ pub struct TunnelDraft {
     /// In order; the last one reaches the database.
     pub hops: Vec<HopDraft>,
     pub options: TunnelDraftOptions,
-    /// A SOCKS5 or HTTP proxy in front of the first hop, or instead of hops (ADR-027).
+    /// A SOCKS5, SOCKS4 or HTTP proxy in front of the first hop, or instead of hops (ADR-027).
     pub proxy: Option<ProxyDraft>,
     /// AWS SSM in front of the first hop, or instead of hops (ADR-050).
     pub ssm: Option<SsmDraft>,
@@ -198,7 +198,7 @@ pub fn tunnel_passwords_stored(
     entry: &TunnelEntry,
     backend: &dyn SecretBackend,
 ) -> StoredTunnelPasswords {
-    let stored = |account: String| crate::secrets::is_stored(backend, &account);
+    let stored = |account: String| crate::secrets::is_stored_own(backend, config, &account);
     StoredTunnelPasswords {
         hops: (entry.file.hops.iter().enumerate())
             .map(|(i, hop)| {
@@ -626,6 +626,7 @@ fn write_options(table: &mut Table, old: &TunnelFile, new: &TunnelFile) {
                     let text = |v: &Option<String>| v.clone().map(Value::from);
                     let kind = match proxy.kind {
                         ProxyType::Socks5 => "socks5",
+                        ProxyType::Socks4 => "socks4",
                         ProxyType::Http => "http",
                     };
                     put(section, "type", Some(Value::from(kind)));
@@ -839,7 +840,7 @@ pub fn update_tunnel(
             });
             if !keep {
                 let account = tunnel_account(config, source, name, i);
-                if let Err(message) = crate::secrets::forget(backend, &account) {
+                if let Err(message) = crate::secrets::forget_own(backend, config, &account) {
                     result = Err(ResolveError::Secret {
                         reference: format!("keychain:{account}"),
                         message,
@@ -860,7 +861,7 @@ pub fn update_tunnel(
                 || matches!((&old.proxy, &new.proxy), (Some(a), Some(b)) if same(a, b)));
         if !keep {
             let account = proxy_account(config, source, name);
-            if let Err(message) = crate::secrets::forget(backend, &account) {
+            if let Err(message) = crate::secrets::forget_own(backend, config, &account) {
                 result = Err(ResolveError::Secret {
                     reference: format!("keychain:{account}"),
                     message,
@@ -925,9 +926,11 @@ pub fn delete_tunnel(
         accounts.push(proxy_account(config, source, name));
     }
     for account in accounts {
-        crate::secrets::forget(backend, &account).map_err(|message| ResolveError::Secret {
-            reference: format!("keychain:{account}"),
-            message,
+        crate::secrets::forget_own(backend, config, &account).map_err(|message| {
+            ResolveError::Secret {
+                reference: format!("keychain:{account}"),
+                message,
+            }
         })?;
     }
     Ok(())

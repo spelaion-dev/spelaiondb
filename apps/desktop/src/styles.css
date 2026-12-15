@@ -2272,9 +2272,11 @@ select {
   border-radius: var(--radius-md);
   background: var(--bg);
 }
-/* The run's time and connection, after the tabs; the first thing to give way to the toolbar. */
+/* The run's time and connection, after the tabs; the first thing to give way to the toolbar.
+   The order a narrow header shrinks in is in these flex-shrink numbers: this (1000000), the
+   toolbar (1000), and only then the tabs (1), which scroll (SDB-629). */
 .result-run-meta {
-  flex: 0 1000 auto;
+  flex: 0 1000000 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2291,6 +2293,14 @@ select {
   min-width: 0;
   margin-inline-start: auto;
 }
+/* In the results' header the toolbar gives way before the tabs: its filter narrows and the
+   filter's scope note is cut, down to the room its controls need. */
+.result-tabs > .result-tools {
+  flex-shrink: 1000;
+  min-width: min(264px, 55%);
+}
+.result-tabs > .result-tools > :not(.result-filter-control) { flex-shrink: 0; }
+.result-tabs .result-filter { min-width: 72px; }
 /* Only the result tabs look like tabs (SDB-523): the toolbar beside them is in the same bar, and
    its buttons are ghost icon buttons and toggles, never tabs. */
 .result-tab-list button {
@@ -3757,6 +3767,25 @@ select {
 .test-log .step.pending {
   color: var(--muted);
 }
+/* What an SSH hop agreed with its server (SDB-564): labels, then the names as code. */
+.test-log .agreed {
+  grid-column: 2 / 4;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 var(--space-md);
+  margin: 0;
+  padding: 0 0 var(--space-xs);
+  color: var(--muted);
+}
+.test-log .agreed div {
+  display: contents;
+}
+.test-log .agreed dd {
+  margin: 0;
+}
+.test-log .agreed dd.code {
+  font-family: var(--font-code);
+}
 .test-log .failure {
   grid-column: 2 / 4;
   padding: 4px 0 6px;
@@ -4375,7 +4404,10 @@ span.pick-key {
   padding: 3px 8px;
 }
 .result-filter-scope {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--muted);
   font-size: var(--text-xs);
   white-space: nowrap;
@@ -5496,6 +5528,13 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
+
+/* The programs a repository's files can start, before it is trusted (ADR-076, point 7). */
+.trust-programs-unread {
+  margin: 0;
+  padding-left: var(--space-xl);
+}
+.trust-programs-unread li { overflow-wrap: anywhere; }
 
 /* Personal variables asked before connecting (ADR-022). */
 .variables-form {
@@ -7170,7 +7209,7 @@ textarea.tasks-sql { width: 100%; max-height: none; resize: vertical; background
 .approval-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-xs) var(--space-lg); margin: 0 0 var(--space-lg); }
 .approval-facts dt { color: var(--muted); font-size: var(--text-sm); }
 .approval-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.approval-time { font-variant-numeric: tabular-nums; }
+.approval-time, .approval-estimate { font-variant-numeric: tabular-nums; }
 .approval-connection { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-md); min-width: 0; }
 .approval-statement {
   margin: 0;

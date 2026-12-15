@@ -246,6 +246,18 @@ fn check_secret(path: &Path, what: &str, secret: &SecretSpec, add: &mut Add<'_>)
                 );
             }
         }
+        // Refused in every layer when resolving (ADR-111): said here before connecting.
+        Ok(SecretRef::Keychain(Some(name)))
+            if crate::accounts::app_named_prefix(&name).is_some() =>
+        {
+            add(
+                path,
+                Severity::Error,
+                format!(
+                    "{what}: keychain:{name} names an entry SpelaionDB keeps for another connection, network profile or key: write \"keychain\" for this one's own entry, or choose a name of your own"
+                ),
+            );
+        }
         Ok(
             SecretRef::Keychain(_)
             | SecretRef::Env(_)
@@ -255,8 +267,9 @@ fn check_secret(path: &Path, what: &str, secret: &SecretSpec, add: &mut Add<'_>)
     }
 }
 
-/// Why a `cmd:` looks like it has a password written in it, if it does.
-fn password_in_command(command: &str) -> Option<&'static str> {
+/// Why a `cmd:` looks like it has a password written in it, if it does. Readers use it too, to
+/// keep such a command out of an import's preview (ADR-039 point 4).
+pub(crate) fn password_in_command(command: &str) -> Option<&'static str> {
     let lower = command.to_ascii_lowercase();
     // The specific ones first, so the message names what was found.
     for (needle, why) in [

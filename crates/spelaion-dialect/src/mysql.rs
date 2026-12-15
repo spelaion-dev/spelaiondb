@@ -38,14 +38,10 @@ impl Quoting {
 
     /// The dialect for `sql_mode`, which this quoting was read from.
     fn dialect(self, sql_mode: &str) -> Arc<dyn Dialect> {
-        if self == Quoting::DEFAULT {
-            Arc::new(MysqlDialect)
-        } else {
-            Arc::new(MysqlModeDialect {
-                quoting: self,
-                sql_mode: sql_mode.to_string(),
-            })
-        }
+        Arc::new(MysqlModeDialect {
+            quoting: self,
+            sql_mode: sql_mode.to_string(),
+        })
     }
 }
 
@@ -54,9 +50,11 @@ impl Dialect for MysqlDialect {
         "mysql"
     }
 
-    /// A client command line (ADR-078) is resolved only by the editor's run: never sent.
+    /// A client command line (ADR-078) is resolved only by the editor's run: never sent. Nor is
+    /// a statement that holds a client's line of its own after a `;` ([`refuse_client_lines`]).
     fn refuse_statement(&self, statement: &str) -> Option<spelaion_driver_api::RequestError> {
         crate::refuse_client_command(statement)
+            .or_else(|| refuse_client_lines(statement, Quoting::DEFAULT))
     }
 
     fn split_statements(&self, script: &str) -> Vec<StatementSpan> {
@@ -76,8 +74,8 @@ impl Dialect for MysqlDialect {
     }
 }
 
-/// The dialect of a session whose `sql_mode` reads quoted text another way
-/// (`NO_BACKSLASH_ESCAPES`, `ANSI_QUOTES`).
+/// The dialect of a session that has said its `sql_mode`: the default one, or one that reads
+/// quoted text another way (`NO_BACKSLASH_ESCAPES`, `ANSI_QUOTES`).
 struct MysqlModeDialect {
     quoting: Quoting,
     sql_mode: String,
@@ -88,9 +86,11 @@ impl Dialect for MysqlModeDialect {
         "mysql"
     }
 
-    /// A client command line (ADR-078) is resolved only by the editor's run: never sent.
+    /// A client command line (ADR-078) is resolved only by the editor's run: never sent. Nor is
+    /// a statement that holds a client's line of its own after a `;` ([`refuse_client_lines`]).
     fn refuse_statement(&self, statement: &str) -> Option<spelaion_driver_api::RequestError> {
         crate::refuse_client_command(statement)
+            .or_else(|| refuse_client_lines(statement, self.quoting))
     }
 
     fn split_statements(&self, script: &str) -> Vec<StatementSpan> {
@@ -110,8 +110,52 @@ impl Dialect for MysqlModeDialect {
     }
 
     fn sql_mode(&self) -> Option<String> {
-        Some(self.sql_mode.clone())
+        (self.quoting != Quoting::DEFAULT).then(|| self.sql_mode.clone())
     }
+
+    fn backslash_in_strings(&self) -> Option<bool> {
+        Some(self.quoting.backslash_escapes)
+    }
+}
+
+/// Refuses a statement that, read on its own, holds a client's line after a `;`: a client
+/// command line (ADR-078) or a `DELIMITER` line (SDB-657). Under a `DELIMITER $$` of its script
+/// such a line is SQL of the statement (`select 1;` then a line `@x 'a'`, in one statement up to
+/// `$$`), but on its own, where `;` ends statements, it is a line of its own, with no strings or
+/// comments in it: the two readings of the statement differ. Neither line is SQL the server
+/// runs (no MySQL statement starts with `@`, and `DELIMITER` is the `mysql` client's), so the
+/// statement is never sent, whichever reading its checks took.
+fn refuse_client_lines(
+    statement: &str,
+    quoting: Quoting,
+) -> Option<spelaion_driver_api::RequestError> {
+    let mut after_end = false;
+    for region in MysqlScanner::new(statement, quoting) {
+        match region.kind {
+            RegionKind::StatementEnd { .. } => after_end = true,
+            // A `DELIMITER` line (no statement of its own) anywhere, or a command line after a
+            // `;`: one that starts the statement is `refuse_client_command`'s.
+            RegionKind::MetaLine { statement } if statement.is_none() || after_end => {
+                return Some(spelaion_driver_api::RequestError {
+                    position: region.range.start,
+                    message: "this statement holds a line the mysql client reads as its own (a \
+                              DELIMITER line, or a line starting with @ after a ;), which is \
+                              never sent to the server as SQL"
+                        .into(),
+                });
+            }
+            RegionKind::Code
+            | RegionKind::String
+            | RegionKind::QuotedName
+            | RegionKind::Comment
+            | RegionKind::ExecutableComment
+            | RegionKind::QuotedBody
+            | RegionKind::CopyData
+            | RegionKind::CopyEnd
+            | RegionKind::MetaLine { .. } => {}
+        }
+    }
+    None
 }
 
 /// First word of a statement, after comments (to recognise its kind), read from the scanner's
@@ -143,8 +187,19 @@ pub fn first_word(sql: &str) -> &str {
     ""
 }
 
-/// If a comment starts at `i`, the byte after it. `-- ` needs a space (or end of line) after
-/// the dashes, as in MySQL. An executable comment (`/*! … */`, `/*M! … */`) ends the same way.
+/// Whether `--` followed by byte `b` opens a comment: white space or any ASCII control byte, as
+/// the server's lexer reads it (`my_isspace` or `my_iscntrl`). Checked against MySQL 8.4 and
+/// MariaDB 11.4 over a utf8mb4 connection: every byte from 0x00 to 0x20 and 0x7f, and nothing
+/// else (no other ASCII byte, no character outside ASCII). Followed by anything else, `--` is
+/// code (`1--1` is arithmetic).
+#[inline]
+fn dashes_open_comment_before(b: u8) -> bool {
+    b <= 0x20 || b == 0x7f
+}
+
+/// If a comment starts at `i`, the byte after it. `--` needs white space or a control byte (or
+/// the end of the text) after the dashes, as in MySQL. An executable comment (`/*! … */`,
+/// `/*M! … */`) ends the same way.
 #[inline]
 fn comment_end(bytes: &[u8], i: usize) -> Option<usize> {
     let rest = &bytes[i.min(bytes.len())..];
@@ -157,7 +212,7 @@ fn comment_end(bytes: &[u8], i: usize) -> Option<usize> {
     if rest.starts_with(b"#") {
         return Some(line_end(i));
     }
-    if rest.starts_with(b"--") && rest.get(2).is_none_or(|b| b.is_ascii_whitespace()) {
+    if rest.starts_with(b"--") && rest.get(2).is_none_or(|&b| dashes_open_comment_before(b)) {
         return Some(line_end(i));
     }
     if rest.starts_with(b"/*") {
@@ -249,13 +304,22 @@ impl<'a> MysqlScanner<'a> {
             }
         }
         if !self.has_code
-            && let Some(end) = crate::scanner::command_line(script, i)
+            && let Some(end) = crate::scanner::command_line(script, i, self.start)
         {
             return Some((Opening::Command, end));
         }
         if let Some(end) = comment_end(bytes, i) {
             let executable = is_executable_comment(&bytes[i..]);
             return Some((Opening::Comment { executable }, end));
+        }
+        if bytes[i..].starts_with(b"--") && self.ends_statement_after_white_space(i + 2) {
+            // `--` with nothing but white space before the statement's end (`select --;`):
+            // the statement is sent trimmed, so the server reads `--` at its end, where it opens
+            // a comment, and so does the statement on its own (SDB-516). Only the `--`: the
+            // delimiter after it still ends the statement. Before a `;` under another delimiter
+            // too, as the statement reads on its own: such a comment is two dashes and never
+            // hides anything else.
+            return Some((Opening::Comment { executable: false }, i + 2));
         }
         match bytes[i] {
             quote @ (b'\'' | b'"' | b'`') => Some((
@@ -322,6 +386,18 @@ impl<'a> MysqlScanner<'a> {
         };
         self.i = end;
         Region { kind, range }
+    }
+
+    /// Whether only white space stands between byte `i` and the end of a statement: the
+    /// delimiter, a `;` (which ends the statement when it is read on its own, where the
+    /// delimiter is `;`) or the end of the text.
+    fn ends_statement_after_white_space(&self, mut i: usize) -> bool {
+        let script = self.script;
+        while i < script.len() && crate::is_white_space_at(script, i) {
+            i += 1;
+        }
+        let rest = &script.as_bytes()[i..];
+        rest.is_empty() || rest[0] == b';' || rest.starts_with(self.delimiter.as_bytes())
     }
 
     /// Whether something other than code may start at ASCII byte `b`: a quote, a comment's
@@ -604,6 +680,36 @@ mod tests {
     }
 
     #[test]
+    fn a_statement_holding_a_client_line_after_a_semicolon_is_refused() {
+        // Under `DELIMITER $$` the `@` line is part of the statement; on its own, where `;`
+        // ends statements, it is a command line (SDB-657): never sent, whichever reading.
+        let script = "DELIMITER $$\ncopy t from stdin;\n@E''#!";
+        let spans = MysqlDialect.split_statements(script);
+        assert_eq!(spans.len(), 1);
+        let text = spans[0].text(script);
+        assert_eq!(text, "copy t from stdin;\n@E''#!");
+        for dialect in [
+            Arc::new(MysqlDialect) as Arc<dyn Dialect>,
+            MysqlDialect.with_sql_mode("ANSI_QUOTES").unwrap(),
+        ] {
+            assert!(dialect.refuse_statement(text).is_some(), "{text:?}");
+            assert!(
+                dialect
+                    .refuse_statement("select 1;\nDELIMITER ;;\nselect 2")
+                    .is_some()
+            );
+            // A `;` alone, or an `@` that is SQL, is no reason.
+            assert!(dialect.refuse_statement("select 1;\nselect @a").is_none());
+            assert!(
+                dialect
+                    .refuse_statement("set @a = 1; select 'x;\n@y'")
+                    .is_none()
+            );
+            assert!(dialect.refuse_statement("select 1").is_none());
+        }
+    }
+
+    #[test]
     fn first_word_skips_comments() {
         assert_eq!(first_word("  /* x */ -- y\n# z\nUPDATE t"), "UPDATE");
         assert_eq!(first_word("select 1"), "select");
@@ -650,6 +756,82 @@ mod tests {
                 crate::is_white_space_at(&text, 0),
                 "byte {b:#x}"
             );
+        }
+    }
+
+    #[test]
+    fn dashes_with_nothing_after_them_read_alike_at_a_statements_end() {
+        // The statement is sent trimmed (`select --`), where the server reads `--` at its end as
+        // a comment: so does the script, and the statement on its own (SDB-516).
+        let code = |script: &str| -> Vec<String> {
+            MysqlDialect
+                .code_ranges(script)
+                .into_iter()
+                .map(|r| script[r].to_string())
+                .collect()
+        };
+        for script in ["select --;", "select --\u{a0};select 2", "select --\u{a0}"] {
+            assert_eq!(parts(script)[0], "select --", "{script:?}");
+            assert!(!code(script)[0].contains('-'), "{script:?}");
+        }
+        assert_eq!(code("select --"), ["select "]);
+        // Under another delimiter, before a `;` too, as the statement reads on its own.
+        let script = "DELIMITER $$\n--;";
+        let text = parts(script)[0];
+        assert_eq!(text, "--;");
+        assert_eq!(code(text), [";"]);
+        assert!(code(script).iter().all(|c| !c.contains('-')), "{script:?}");
+        assert_eq!(
+            parts("DELIMITER $$\nselect --$$ select 2"),
+            ["select --", "select 2"]
+        );
+        // Followed by anything else, `--` is code, and followed by white space a comment.
+        assert_eq!(parts("select 1--1; select 2"), ["select 1--1", "select 2"]);
+        assert_eq!(code("select --\u{a0}x;"), ["select --\u{a0}x;"]);
+        assert_eq!(parts("select 1 -- ;\n, 2"), ["select 1 -- ;\n, 2"]);
+    }
+
+    /// MySQL 8.4 and MariaDB 11.4 read `--` as a comment when white space or any ASCII control
+    /// byte follows it (0x00 to 0x20 and 0x7f), and as code otherwise (SDB-662, checked on both
+    /// servers byte by byte). Read otherwise, a quote after `--\x01` would open a string where
+    /// the server reads a comment, hiding the statement's end and what follows it.
+    #[test]
+    fn dashes_open_a_comment_on_the_bytes_the_server_reads_as_one() {
+        let code = |script: &str| -> Vec<String> {
+            MysqlDialect
+                .code_ranges(script)
+                .into_iter()
+                .map(|r| script[r].to_string())
+                .collect()
+        };
+        for b in (0u8..=0x20).chain([0x7f]) {
+            if b == b'\n' {
+                // The comment ends at once: what follows is the next line's code.
+                continue;
+            }
+            let c = b as char;
+            let script = format!("select 1 --{c}' :x\n; select 2");
+            assert_eq!(
+                parts(&script),
+                [format!("select 1 --{c}' :x"), "select 2".to_string()],
+                "byte {b:#04x}"
+            );
+            // The comment takes its newline.
+            assert_eq!(code(&script), ["select 1 ", "; select 2"], "byte {b:#04x}");
+            // At the end of the text, and before the statement's end (which it hides).
+            assert_eq!(code(&format!("select 1 --{c}")), ["select 1 "], "{b:#04x}");
+            assert_eq!(
+                parts(&format!("select 1 --{c}; select 2")).len(),
+                1,
+                "byte {b:#04x}"
+            );
+        }
+        // Any other byte, and anything outside ASCII, leaves `--` code: the quote opens a
+        // string that runs to the end.
+        for c in ['a', '1', '!', '~', '\u{80}', '\u{85}', '\u{a0}', '\u{2028}'] {
+            let script = format!("select 1 --{c}' x\n; select 2");
+            assert_eq!(parts(&script), [script.as_str()], "{c:?}");
+            assert_eq!(code(&script), [format!("select 1 --{c}")], "{c:?}");
         }
     }
 
