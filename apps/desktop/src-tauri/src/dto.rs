@@ -7552,6 +7552,28 @@ impl From<spelaion_core::RefusedFunctionCount> for RefusedFunctionItem {
     }
 }
 
+/// Whether the connection form's name is free where it would be saved (ADR-116): the core's
+/// answer, with saving's own rule; `name` is the other connection's name.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ConnectionNameCheckItem {
+    Free,
+    Taken { name: String },
+}
+
+impl From<spelaion_config::ConnectionNameCheck> for ConnectionNameCheckItem {
+    fn from(check: spelaion_config::ConnectionNameCheck) -> Self {
+        match check {
+            spelaion_config::ConnectionNameCheck::Free => Self::Free,
+            spelaion_config::ConnectionNameCheck::Taken { name } => Self::Taken { name },
+        }
+    }
+}
+
 /// An entry of the connection form's functions the core refuses (ADR-072, point 3).
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]

@@ -19,7 +19,8 @@ use spelaion_driver_api::Secret;
 use crate::accounts::connection_account;
 use crate::conn_url::parse_connection_url;
 use crate::draft::{
-    ConnectionDraft, add_connection, connections_dir, put, slug, uses_default_keychain,
+    ConnectionDraft, ConnectionNameCheck, add_connection, connection_name_taken, connections_dir,
+    put, slug, uses_default_keychain,
 };
 use crate::edit::{CONNECTION_SCHEMA_URL, read_doc};
 use crate::error::{ConfigError, ResolveError};
@@ -457,7 +458,13 @@ pub fn paste_connection(
             n => format!("{base} (copy {})", n - 1),
         };
         let id = draft.id().map_err(from_clipboard)?;
-        if config.connection(&id).is_some() || here.join(format!("{}.toml", id.path)).exists() {
+        // The rule saving applies (ADR-116), and a file that is there in any case.
+        let taken = connection_name_taken(config, Source::User, "", &draft.name, None)
+            != ConnectionNameCheck::Free;
+        if taken
+            || config.connection(&id).is_some()
+            || here.join(format!("{}.toml", id.path)).exists()
+        {
             continue;
         }
         // The form's own checks and writing; no password is typed, so the keychain is not

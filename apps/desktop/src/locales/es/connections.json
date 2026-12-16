@@ -120,6 +120,7 @@
     "mcpWriteHint": "Los agentes pueden ejecutar una escritura cada vez (INSERT, UPDATE, DELETE con WHERE, CREATE o ALTER de tablas, vistas e índices…), cada una en su propia transacción. DROP, TRUNCATE, los cambios a todas las filas, los procedimientos y los permisos se rechazan siempre, y todo queda auditado.",
     "mcpProdWarning": "El tipo de esta conexión pide confirmar los cambios de datos: los agentes podrán cambiar sus datos sin preguntar. Elige «Escribir cuando yo apruebe» para aprobar antes cada escritura.",
     "namePlaceholder": "Mi base de datos {{engine}}",
+    "nameTaken": "Ya hay una conexión llamada «{{name}}» aquí. Elige otro nombre.",
     "authentication": "Método",
     "savePassword": "Guardar contraseña",
     "tlsHint": "Con «Verificar», si el certificado está vacío se usan los certificados de confianza del sistema.",

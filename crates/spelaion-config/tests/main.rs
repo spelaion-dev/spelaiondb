@@ -15,6 +15,7 @@ mod beekeeper;
 mod cassandra;
 mod config;
 mod configuration_page;
+mod connection_names;
 mod connection_transfer;
 mod connection_types;
 mod copies;

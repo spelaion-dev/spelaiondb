@@ -20,7 +20,7 @@ import {
 } from "../api";
 import { tagsInUse } from "../connectionInfo";
 import { tlsWarningText } from "../tlsWarning";
-import type { AgentWritesItem, ConnectionTypeItem, FunctionEntryProblemItem, TlsWarningItem } from "../bindings";
+import type { AgentWritesItem, ConnectionNameCheckItem, ConnectionTypeItem, FunctionEntryProblemItem, TlsWarningItem } from "../bindings";
 import { Icon } from "./Icons";
 import { type ConnectionDialog, useApp, useDialogs } from "../store";
 import { DISCONNECTED, questionOpen } from "../tabState";
@@ -604,8 +604,10 @@ function ConnectionForm(props: {
   const [kubeProfile, setKubeProfile] = useState("");
   const initialProfileSeen = useRef(false);
   const [password, setPassword] = useState(prefill?.password ?? props.initialPassword ?? "");
-  /** The user typed a name: the pattern stops filling it (for a new connection, until the field is emptied). */
+  /** The user edited the name: the pattern never writes it again in this form, even emptied
+   *  (ADR-116); its suggestion is then the field's placeholder. */
   const [nameTyped, setNameTyped] = useState(Boolean(editing));
+  const [nameSuggestion, setNameSuggestion] = useState<string | null>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
   // The step-by-step test (ADR-032); `testError` is a failure before any step could run.
   const test = useConnectionTest();
@@ -889,21 +891,59 @@ function ConnectionForm(props: {
       </p>
     );
 
-  // A new connection is named by the personal pattern (ADR-030) until the user types a name.
+  // A new connection is named by the personal pattern (ADR-030) until the user edits the name;
+  // from then on the suggestion is only the placeholder (ADR-116).
   const suggestKey = JSON.stringify([request.engine, request.host, request.port, request.database, request.user, request.env]);
   useEffect(() => {
-    // An existing connection keeps its name: emptying the field while renaming must not refill it.
-    if (nameTyped || editing) return;
+    // An existing connection keeps its name: the pattern never names it.
+    if (editing) return;
     let current = true;
     call(commands.suggestConnectionName(request))
       .then((name) => {
-        if (current && name !== null) setDraft((d) => ({ ...d, name }));
+        if (!current) return;
+        setNameSuggestion(name);
+        if (!nameTyped && name !== null) setDraft((d) => ({ ...d, name }));
       })
       .catch(() => undefined);
     return () => {
       current = false;
     };
+    // Only what the pattern reads, and whether the user took the name over.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [suggestKey, nameTyped, editing]);
+
+  // Whether the name is taken where the connection would be saved: the core's answer (ADR-116),
+  // asked as the name is typed, kept with what it was asked for so an answer about an older
+  // name is never shown. Saving checks the same again.
+  const nameCheckKey = JSON.stringify([draft.name, draft.personal, draft.folder, editing?.id ?? null, editing?.folder ?? null, draft.personal ? null : repository]);
+  const [nameCheck, setNameCheck] = useState<{ key: string; check: ConnectionNameCheckItem } | null>(null);
+  useEffect(() => {
+    let current = true;
+    const timer = window.setTimeout(() => {
+      call(commands.connectionNameCheck(draft.name, draft.personal, draft.folder, editing ?? null, draft.personal ? null : repository))
+        .then((check) => {
+          if (current) setNameCheck({ key: nameCheckKey, check });
+        })
+        // Saving gives the error itself.
+        .catch(() => undefined);
+    }, 250);
+    return () => { current = false; window.clearTimeout(timer); };
+    // Only what the check reads.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nameCheckKey]);
+  const nameTaken: string | null = (() => {
+    if (!nameCheck || nameCheck.key !== nameCheckKey) return null;
+    switch (nameCheck.check.kind) {
+      case "free":
+        return null;
+      case "taken":
+        return nameCheck.check.name;
+      default: {
+        const unknown: never = nameCheck.check;
+        return unknown;
+      }
+    }
+  })();
 
   /** Trusts the open folder `root` (null: the shown one) after the trust dialog, before a
    *  Kubernetes route is used for a connection saved there (ADR-075: that folder only). */
@@ -1092,17 +1132,27 @@ function ConnectionForm(props: {
       }}
     >
       <div className="form-top">
-        <Field label={t("fields.name")} className="grow">
+        <Field label={t("fields.name")} className="grow" labelId="connection-name-label">
           <input
             type="text"
             autoFocus
             value={draft.name}
-            placeholder={t("fields.namePlaceholder", { engine: engine.name })}
+            placeholder={nameSuggestion || t("fields.namePlaceholder", { engine: engine.name })}
+            aria-labelledby="connection-name-label"
+            aria-invalid={nameTaken !== null}
+            aria-describedby={nameTaken !== null ? "connection-name-taken" : undefined}
             onChange={(e) => {
               update({ name: e.target.value });
-              setNameTyped(e.target.value.trim() !== "");
+              // Typed, deleted or pasted: the name is the user's from now on (ADR-116).
+              setNameTyped(true);
             }}
           />
+          {nameTaken !== null && (
+            <span id="connection-name-taken" className="field-error small" role="alert">
+              <Icon name="warning" />
+              <span>{t("fields.nameTaken", { name: nameTaken })}</span>
+            </span>
+          )}
         </Field>
         {props.engines && props.onChangeEngine && (
           <Field label={t("fields.engine")}>
@@ -1931,7 +1981,7 @@ function ConnectionForm(props: {
         <button type="button" onClick={props.onCancel} disabled={saving}>
           {t("cancel")}
         </button>
-        <button type="submit" className="primary" disabled={busy}>
+        <button type="submit" className="primary" disabled={busy || nameTaken !== null}>
           {saving ? t("saving") : editing ? t("saveChanges") : t("save")}
         </button>
       </div>

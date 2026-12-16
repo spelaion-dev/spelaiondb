@@ -1852,6 +1852,41 @@ fn connection_function_problems(lines: Vec<String>) -> Vec<FunctionEntryProblemI
         .collect()
 }
 
+/// Whether the form's name is free where the connection would be saved (ADR-116), with the
+/// rule saving applies: for a new connection, `personal`'s layer (else the open folder
+/// `repository`, or the shown one) and `folder`; for `editing`, its own layer and folder, where
+/// it never collides with itself. The form asks as the name is typed; saving checks again.
+#[command]
+async fn connection_name_check(
+    name: String,
+    personal: bool,
+    folder: String,
+    editing: Option<ConnectionKeyItem>,
+    repository: Option<String>,
+    state: State<'_, AppState>,
+) -> CmdResult<ConnectionNameCheckItem> {
+    let check = match editing {
+        Some(key) => {
+            let (config, id) = state.connection_config(&key).await?;
+            let folder = config
+                .connection(&id)
+                .map(|entry| entry.folders().join("/"))
+                .unwrap_or_default();
+            spelaion_config::connection_name_taken(&config, id.source, &folder, &name, Some(&id))
+        }
+        None => {
+            let source = if personal {
+                Source::User
+            } else {
+                Source::Workspace
+            };
+            let config = state.folder_config(repository.as_deref()).await?;
+            spelaion_config::connection_name_taken(&config, source, &folder, &name, None)
+        }
+    };
+    Ok(check.into())
+}
+
 /// Saves a new connection file (and, for `keychain`, its password) and reloads the
 /// configuration. Returns the new connection's identity (its folder and id). A repository
 /// connection goes into the open folder `repository` (its root, ADR-075), or the shown one.
@@ -7819,6 +7854,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             transpose_rows,
             draft_tls_warning,
             connection_function_problems,
+            connection_name_check,
             set_session_read_only,
             load_estimate,
             load_query_rows,
