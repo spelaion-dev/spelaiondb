@@ -131,4 +131,5 @@
   clearing's record without a session never is). It never claims the server runs: the app
   does not run it. Its tests are in the module; the smoke step is "the header says what this
   computer proves".
+- CLI reference (SDB-684): `docs/reference/cli.md` is written from clap's definition (`Cli` and `Command` in `apps/cli/src/lib.rs`, `TaskCommand` in `task.rs`) by `spelaion_cli::reference`; `apps/cli/tests/reference.rs` fails when the page differs. After changing a command, a flag, an environment variable or a doc comment on one, run `SPELAION_UPDATE_DOCS=1 cargo test -p spelaion-cli --test reference` and commit the page (`docs/reference/README.md`). A new flag needs a doc comment: it is the page's description.
 - User guide (ADR-114): a change to a command, a flag, an environment variable, an MCP tool or what agents may do updates `docs/guide/mcp.md` (or the page that covers it, see `docs/guide/README.md`) in the same pull request; when no page applies, the pull request says why.
