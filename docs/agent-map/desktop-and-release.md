@@ -175,7 +175,14 @@
   (`usePreviewThenApply`, `useJobPhase`, `confirmShown`): a new dialog uses them, not its own
   preview, error, busy or id flags. The hooks only show: what may run is still the core's
   check (ADR-047, ADR-008). The search panel's data search is one phase in `src/searchRun.ts`.
-  Schema compare (ADR-070) is `SchemaCompareDialog.tsx`, opened from a schema's explorer menu
+  "New database…" / "New schema…" (ADR-117, SDB-698) is `NewSchemaDialog.tsx`, opened from the
+  connection menu when `ObjectActionsItem.newSchema` is not `template` (the menu's label follows
+  it); it loads the core's lists once (`new_schema_choices`), and its preview and Create go
+  through `usePreviewThenApply` and `confirmShown` like the create table form; Create calls
+  `apply_new_schema`, which records the history with the session's `HistoryScope`, then the
+  explorer reads the connection again. The smoke step "new database" grants the test user that
+  one database through root and takes it back.
+Schema compare (ADR-070) is `SchemaCompareDialog.tsx`, opened from a schema's explorer menu
   and the palette (`src/schemaCompare.ts`): the menu item is disabled with the core's reason
   (`schema_compare_support`); `src-tauri/src/schema_compare.rs` opens a read-only session per
   side under one job, keeps the core's comparison by its job id until the dialog forgets it, and
