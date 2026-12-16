@@ -4,7 +4,13 @@ How to use SpelaionDB, one page per part of the app.
 
 | Page | What it covers |
 | --- | --- |
-| [Adding connections](connections.md) | The connection form, passwords, SSH tunnels, Kubernetes, SQLite and DuckDB files, connections read as standard SQL, importing from other clients |
+| [Adding connections](connections.md) | The connection form, passwords, AI agent access, SQLite, DuckDB and CSV files, several databases of one server |
+| [SSH tunnels, proxies, Kubernetes and AWS SSM](connections-tunnels.md) | Reaching a database that is not directly open to you |
+| [Importing from other clients](connections-import.md) | Bringing in connections from DBeaver, DataGrip, TablePlus and others |
+| [Firebird, OrientDB, Couchbase, SurrealDB and Harper](connections-http-engines.md) | Setup, query language and limits of each |
+| [MongoDB Atlas, Firestore and CouchDB](connections-document-stores.md) | DNS seeds, Google credentials, the query forms |
+| [Connections read as standard SQL](connections-standard-sql.md) | Flight SQL, GizmoSQL, InfluxDB 3, H2 and HSQLDB: what is read, what is not offered |
+| [Oracle: read-only mode and AI agents](connections-oracle.md) | What a DBA must set up before agents can read an Oracle database |
 | [Sharing connections with a team](team.md) | Connections as files in git, repository trust, `${user.…}` variables, shared SSH host keys, `spelaiondb check` |
 | [Schema explorer](explorer.md) | Objects by type, filters, generated SQL, table data tabs, searching names and data, and editing data |
 | [Running SQL](editor.md) | Running statements and scripts, placeholders, confirmations, keyboard shortcuts, tabs and `.sql` files |
