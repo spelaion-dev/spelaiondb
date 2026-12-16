@@ -41,6 +41,7 @@ mod model;
 mod name_pattern;
 mod pgadmin;
 mod programs;
+pub mod reference;
 mod relocate;
 mod renewal;
 mod resolve;
