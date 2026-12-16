@@ -39,6 +39,8 @@ the refusal says which answer was wrong. A link created while agents are connect
 next read; a user changed while connected needs a reconnect. Agents never write on Oracle,
 whatever the connection allows.
 
+Every tool, its arguments and its answers are in the [MCP tools reference](../reference/mcp-tools.md), written from the server itself.
+
 Every tool call, run or refused, is recorded on your computer: the MCP page's Activity tab
 shows, filters, exports and clears it (secrets masked), and so does `spelaiondb audit`.
 
