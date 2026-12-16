@@ -1,25 +1,22 @@
 # Importing from other clients
 
-SpelaionDB can read the connections other database clients already hold, so you do not retype
-them. Choose **Import from DBeaver…** in the Add connection window; the same window imports from the other clients.
-
-Supported clients: DBeaver, DataGrip (and the other JetBrains IDEs), TablePlus, HeidiSQL, MySQL
+SpelaionDB can bring in the connections other database clients already have, so you do not type
+them again: DBeaver, DataGrip (and the other JetBrains IDEs), TablePlus, HeidiSQL, MySQL
 Workbench 8.0, pgAdmin and Beekeeper Studio.
 
-## Import from DBeaver
+Choose **Import connections from another client…**, in the Add connection window, the sidebar or
+the command palette. The window shows how many connections each client has on this computer.
+Pick one, or choose its folder or export file when SpelaionDB does not find it (HeidiSQL on
+Linux and macOS needs a settings file exported from HeidiSQL).
 
-SpelaionDB reads DBeaver's workspace, or a folder you choose, and lists its connections.
-PostgreSQL, MySQL, MariaDB, SQL Server, SQLite and DuckDB ones can be imported. Each keeps:
+Then choose the connections to import:
 
-- its folder;
-- its environment (DBeaver's connection type);
-- its SSH tunnel: one SpelaionDB tunnel per bastion and user, shared by the connections that
-  use it.
+- **Folder:** where they go, and whether to keep the client's folders inside it.
+- **Passwords:** tick **Store the passwords … saved in the system keychain** to keep them;
+  otherwise they are asked when connecting.
+- **A name already taken:** skip it, import it as a copy or replace the existing one.
 
-The user names and passwords DBeaver saved are read from its credentials file. The passwords go
-to the system keychain only if you tick that option, and are asked when connecting otherwise.
+SSH tunnels and SOCKS proxies come along as network profiles, shared by the connections that use
+them. Settings SpelaionDB has no place for are listed as not imported.
 
-A name already taken gets ` (DBeaver)` added; nothing existing is overwritten. As when adding a
-connection, importing asks where to save them (project or personal).
-
-Once imported, connections are ordinary connections: see [Adding connections](connections.md).
+Once imported, they are ordinary connections: see [Adding connections](connections.md).

@@ -32,10 +32,8 @@ common user (`C##…`).
 A read-only user cannot write, but code owned by a writable user can write for it. Each of
 these is such a way, and the database must have none:
 
-- **No database link**, public or private. A link opens a session of its own as the link's
-  user, who is not read-only. A writable user's code reaches that user's own private link even
-  when the read-only session cannot see it, so every link counts. A database that uses links is
-  not offered.
+- **No database link**, public or private: a link opens a session as another user, who is not
+  read-only. A database that uses links is not offered.
 - **No Java outside Oracle's own schemas.** A writable user's Java can open a connection back
   into the database and commit.
 - **No network access entry (`connect` host ACE) for a user outside Oracle's own schemas.**
@@ -44,19 +42,12 @@ these is such a way, and the database must have none:
 
 ## What SpelaionDB checks
 
-Every time a session opens, after a reconnect too, SpelaionDB asks the database whether the
-user is read-only (the dictionary's answer, and a `ROLLBACK` it must refuse) and whether any of
-the above exists. Before each agent's read it asks again about links, Java, network entries and
-libraries, because a writable user can create one at any time.
+SpelaionDB checks all of the above every time a session opens, and checks again for links, Java,
+network entries and libraries before each agent's read. If a check fails, the session does not
+open or the agent's read is refused, and the message says which check failed. **Test
+connection** runs the same checks and says what to ask the DBA.
 
-If an answer is not the right one, the session does not open, or the agent's read is refused,
-and the message says which answer it was. **Test connection** shows the same check and what to
-ask the DBA. It counts links and the rest, and never lists their names.
-
-- A user made read-only, or writable again, while the app is connected: the session keeps what
-  the user was when it connected. Reconnect to check again.
-- A link (or Java, a network entry, a library) created later stops agents' reads at their next
-  read.
+- A user made read-only, or writable again, while the app is connected: reconnect to check again.
 - **Agents never write on Oracle**, whatever the connection allows.
 
 For the agent side, see [For AI agents (MCP)](mcp.md).
