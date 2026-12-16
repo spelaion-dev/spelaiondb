@@ -101,7 +101,7 @@ The reasons, and what would reopen the decision, are in
   release notes, for the latest release.
 - **[User guide](docs/guide/README.md):** [connections](docs/guide/connections.md),
   [sharing them with a team](docs/guide/team.md), the [explorer](docs/guide/explorer.md),
-  [running SQL](docs/guide/editor.md) (with the [keyboard shortcuts](docs/guide/editor-shortcuts.md)),
+  [running SQL](docs/guide/editor.md) (with the [keyboard shortcuts](docs/reference/shortcuts.md)),
   [results](docs/guide/results.md), [saved queries and history](docs/guide/saved-queries-and-history.md),
   [AI agents](docs/guide/mcp.md) and [settings](docs/guide/settings.md).
 - **[Release notes](docs/releases/):** what each version added.

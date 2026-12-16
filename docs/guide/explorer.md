@@ -3,6 +3,9 @@
 Expanding a connection in the sidebar lists its schemas (databases in MySQL) and, inside each,
 folders by type. Only the folders with something in them appear.
 
+Double-click a table to [open its data](explorer-table-data.md) and [edit it](explorer-editing.md),
+and [hide what you do not need](explorer-filters.md).
+
 ## What the explorer lists
 
 | Level | Contents |
@@ -10,8 +13,6 @@ folders by type. Only the folders with something in them appear.
 | Schemas | System schemas and the roles, users and logins built into each engine appear only with **Settings → Explorer → Show system objects**. |
 | Folders of a schema | **Tables** (partitioned ones marked P), **Foreign tables**, **Views**, **Materialized views**, **Functions**, **Procedures**, **Aggregate functions**, **Sequences**, **Triggers**, **Data types** (enums, domains and other types), **Events** (MySQL) and **Synonyms** (SQL Server). |
 | After the schemas | **Roles**, **Users**, **Logins**, **Tablespaces** and **Extensions**, as the engine has them (MySQL's accounts only for users that may read `mysql.user`). |
-
-Objects that belong to a PostgreSQL extension are not listed: the extension stands for them.
 
 Expanding a table shows its **Columns** (the primary key marked 🔑), and folders of its
 **Constraints** (primary key, unique and check; SQLite keeps check constraints only in its
@@ -57,23 +58,9 @@ has a level more: under it, its databases, its own first, each with its schemas 
 to that database. PostgreSQL's **Roles** and **Tablespaces**, and SQL Server's **Logins**, belong
 to the server and stay under the connection.
 
-- Another database connects only when its row is first expanded, in a session of its own with
-  the connection's settings.
-- Its row's menu has **New query** (a tab on that database), **Back up…** and **Restore…** (of
-  that database, through the connection's route; refused on a read-only connection) and
+- Another database connects when you first expand it, with the connection's settings.
+- Its menu has **New query** (a tab on that database), **Back up…**, **Restore…** and
   **Disconnect**.
-- A diagram or table details opened under it read that database, and the data search lists it
-  as "connection · database".
-- A role's **Privileges** dialog has **Grants in database** to read and change the grants of
-  another database it has open; each dialog names the database it acts on.
-- A database that another connection with the same login has as its own shows **Open in** that
-  connection instead: it opens there, with that connection's settings.
-- If the server's databases cannot be listed (an older PostgreSQL plugin), the connection's own
-  database is shown and the reason under the connection.
-
-## More about the explorer
-
-- [Filtering what the explorer shows](explorer-filters.md)
-- [Opening table data and generating SQL](explorer-table-data.md)
-- [Searching names and data](explorer-search.md)
-- [Editing data in a table](explorer-editing.md)
+- What you open under it (a diagram, table details, a role's grants) reads that database.
+- A database that another of your connections has as its own shows **Open in** that connection
+  instead.
