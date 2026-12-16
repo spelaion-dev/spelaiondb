@@ -19,7 +19,7 @@
   registered once in `src/commandRegistry.ts` and run through `src/commands.ts`: the tab and
   file menus, the activity bar, the welcome screen, the global shortcuts and the command palette
   (`CommandPalette.tsx`, Ctrl+Shift+P) all read it, and `scripts/commands.test.mjs` checks the
-  menus against it. The welcome screen (`components/WelcomeScreen.tsx`, ADR-100) writes its
+  menus against it. The keyboard shortcuts page (SDB-687): `docs/reference/shortcuts.md` is written from `COMMANDS` in `src/commandRegistry.ts` and the English locale by `scripts/docs-reference.mjs`; `scripts/docs-reference.test.mjs` (part of `npm run build`) fails when the page differs. After adding a command, renaming one or changing its keys, run `node scripts/docs-reference.mjs` in `apps/desktop` and commit the page. A command's name must be a plain English string (no `{{placeholder}}`), or the generator refuses it. The welcome screen (`components/WelcomeScreen.tsx`, ADR-100) writes its
   actions only as `<WelcomeButton command="…">` (the test reads them there) and its keys with
   `commandShortcut`; its recent lists are the core's recent connections (SDB-603:
   `recent_connections`, joined with the explorer's list by `recentConnections.ts`, tested by
@@ -152,7 +152,6 @@
   `spelaiondb` with its pinned hash). Its jobs only read the repository, never name a secret and
   build without update artifacts (`tauri.rehearsal.conf.json`); only the tagged jobs have
   `contents: write`. Pushing such a branch is a maintainer's step, never an agent's.
-- Keyboard shortcuts reference (SDB-687): `docs/reference/shortcuts.md` is written from `COMMANDS` in `src/commandRegistry.ts` and the English locale by `scripts/docs-reference.mjs`; `scripts/docs-reference.test.mjs` (part of `npm run build`) fails when the page differs. After adding a command, renaming one or changing its keys, run `node scripts/docs-reference.mjs` in `apps/desktop` and commit the page. A command's name must be a plain English string (no `{{placeholder}}`), or the generator refuses it.
 - `docs/code-signing-policy.md` (ADR-063, SignPath Foundation's terms) lists what is signed,
   who builds and approves, and every system the app contacts by itself. A change that makes
   the app or `spelaiondb` contact a new host, or contact one at another moment, updates its
