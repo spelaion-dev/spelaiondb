@@ -634,3 +634,4 @@
   `describedBy` names a live part of the body as the description (ShortcutSettings' state,
   TheirPlugins' add warning). Only the wizards (AddConnection, TunnelEditor, Settings) and the
   command palette keep their own layout.
+- User guide (ADR-114): a change to what a user sees in the app (a screen, a dialog, a menu, a shortcut, a setting) updates the matching page of `docs/guide/` in the same pull request; `docs/guide/README.md` says which page covers what. A new shortcut also goes into `docs/ui-guidelines.md`. When no page applies, the pull request says why.
