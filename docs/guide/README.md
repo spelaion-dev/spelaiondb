@@ -13,7 +13,12 @@ How to use SpelaionDB, one page per part of the app.
 | [Oracle: read-only mode and AI agents](connections-oracle.md) | What a DBA must set up before agents can read an Oracle database |
 | [Sharing connections with a team](team.md) | Connections as files in git, repository trust, `${user.…}` variables, shared SSH host keys, `spelaiondb check` |
 | [Schema explorer](explorer.md) | Objects by type, filters, generated SQL, table data tabs, searching names and data, and editing data |
-| [Running SQL](editor.md) | Running statements and scripts, placeholders, confirmations, keyboard shortcuts, tabs and `.sql` files |
+| [Running SQL](editor.md) | Running statements and scripts, what happens when one fails, placeholders |
+| [Keyboard shortcuts](editor-shortcuts.md) | Every shortcut of the editor, tabs and results |
+| [Tabs and `.sql` files](editor-tabs-and-files.md) | Managing tabs, opening and saving files, tabs that survive a restart |
+| [Variables and included files in scripts](editor-scripts.md) | `@set`, `@echo` and `@include` in a script |
+| [Confirmations before risky statements](editor-confirmations.md) | What asks first, turning questions off for yourself, smart commit |
+| [Choosing the database of a tab](editor-databases.md) | The database selector on MySQL, MariaDB, SQL Server and PostgreSQL |
 | [Working with results](results.md) | Selecting, copying, exporting, sorting and filtering the grid, the cell viewer |
 | [Watching the server](server.md) | The process monitor: sessions, locks and who blocks whom, server settings, and table statistics |
 | [Saved queries and query history](saved-queries-and-history.md) | Saving SQL under a name, searching what ran |
