@@ -149,6 +149,10 @@ outside the team.
 - A change that users can see (a screen, a dialog, a shortcut, a command, a flag, an MCP tool, a
   setting, a configuration key) updates the matching page of `docs/guide/` in the same pull
   request, or the description says why no page applies (ADR-114).
+- The guide is for people who use the app: what they do and what they see, in the app's own
+  words. How it works inside, why it is safe, and codes or JSON for people who write agents go to
+  the ADRs, `docs/agent-map/` or the generated `docs/reference/`. Each idea is explained in one
+  page and linked from the others.
 - If something could not be tested (for example Pageant or WebKitGTK), say so explicitly.
 
 ## Development environment
