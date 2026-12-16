@@ -30,8 +30,9 @@
 
 ## What it does
 
-- **Six engines:** PostgreSQL, MySQL, MariaDB, SQL Server, SQLite and DuckDB, including a
-  SQLite file that lives on a server.
+- **Many engines:** relational, analytical and NoSQL, from PostgreSQL, MySQL and SQL Server to
+  ClickHouse, MongoDB and Redis, including a SQLite file that lives on a server. The
+  [supported engines](docs/reference/engines.md) page lists them all and what each supports.
 - **SSH tunnels built in:** several hops, an SSH agent (Pageant included), keys, passwords and
   2FA, SOCKS5, SOCKS4 and HTTP proxies, and Kubernetes port-forwarding. A changed host key is
   always a blocking error.

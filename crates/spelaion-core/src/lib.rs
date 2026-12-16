@@ -70,6 +70,7 @@ mod processes;
 mod progress;
 mod query_page;
 mod readonly;
+pub mod reference;
 mod references;
 mod refused_functions;
 mod resolve;
