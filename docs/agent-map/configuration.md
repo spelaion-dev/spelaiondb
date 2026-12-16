@@ -12,6 +12,10 @@
   so the list is never read as empty. A new key that starts or names a program (`[before]`
   once ADR-076 lands) is added there and to `tests/repository_programs.rs`. If you change `model.rs`,
   regenerate the schema: `SPELAION_UPDATE_SCHEMA=1 cargo test -p spelaion-config`.
+  The schemas also write `docs/reference/configuration.md` (SDB-688, `spelaion_config::reference`;
+  `tests/configuration_page.rs` fails when it differs): after changing a key or its doc comment, run
+  `SPELAION_UPDATE_DOCS=1 cargo test -p spelaion-config configuration_page` and commit the page. A
+  key's doc comment is its description there, so write it for the person editing the file.
   A connection's identity is `identity.rs`'s `ConnectionKey` (ADR-075, SDB-495): its folder
   (the canonical root, none for a personal connection; `new` refuses a mismatch) and its
   `ConnectionId`, whose text form is `ConnectionId::parse` / `Display` and never holds a folder.
