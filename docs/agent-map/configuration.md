@@ -45,6 +45,13 @@
   (`tests/external_engines.rs`, which also tries files that name a plugin or an address).
   `draft.rs` turns the add/edit connection form into a validated file (secrets go to the
   keychain, never to the file); editing touches only the changed keys with `toml_edit`.
+  Whether a name is taken is `connection_name_taken` (ADR-116), one rule for the form's check
+  as it is typed (`connection_name_check`), `add_connection`, an `update_connection` that
+  changes the name, and paste's next free name: in the layer and folder it is saved in,
+  another connection's file stem or another connection's name with the same `slug`, or a file
+  there that did not load; the edited connection never collides with itself. Its refusal says
+  "already exists", which the import's next-name loop relies on (`connection_import.rs`).
+  Tests: `tests/connection_names.rs`.
   Every password written to the keychain goes through `secrets::store`, which reads it back
   (a store that answers `Ok` and keeps nothing is an error); never call `keychain_set` directly.
   A secret's command (`cmd:`, so the cloud token presets too, and `op read` for `op://`) has
