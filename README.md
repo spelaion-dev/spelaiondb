@@ -97,6 +97,8 @@ The reasons, and what would reopen the decision, are in
 
 ## Documentation
 
+- **[Documentation site](https://spelaion.dev/db/docs/):** the guide, the reference and the
+  release notes, for the latest release.
 - **[User guide](docs/guide/README.md):** [connections](docs/guide/connections.md),
   [sharing them with a team](docs/guide/team.md), the [explorer](docs/guide/explorer.md),
   [running SQL](docs/guide/editor.md) (with the keyboard shortcuts),
