@@ -30,7 +30,9 @@ pub enum TaskCommand {
     },
     /// Shows a task's latest runs, from the app and from the command line.
     History {
+        /// The task's name (case does not matter).
         name: String,
+        /// Number of runs to show.
         #[arg(long, default_value_t = 20)]
         limit: usize,
         /// Prints each run's log under it.
