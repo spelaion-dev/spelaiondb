@@ -566,6 +566,14 @@
   read-only connection.
   `objects/duplicate.rs` (SDB-394) writes the copy of a table in each engine's own form and says
   what it keeps; `tests/object_actions.rs` checks what it keeps on every engine.
+  `objects/new_schema.rs` (ADR-117, SDB-698) is the new database form (MySQL, MariaDB: character
+  set and collation) and new schema form (PostgreSQL: owner): `new_schema_form` says which an
+  engine has (the others keep ADR-026's template), `new_schema_choices` reads the server's lists
+  (MariaDB's `COLLATION_CHARACTER_SET_APPLICABILITY` and `@@character_set_collations` first), and
+  `new_schema_plan` refuses any choice those lists lack before writing the statement. The
+  statement runs only as shown (`apply_new_schema`), never read-only, confirmed where the
+  safeguards ask, and goes into the history through `observe_run` around a generated run (no
+  managed `BEGIN`). `tests/object_actions.rs` runs it on MySQL, MariaDB and PostgreSQL.
   `objects/users.rs` (ADR-048) creates roles, users and logins, changes their password, locks
   and drops them: the script shown and compared has `'***'` for the password, the real one is
   written only into the statement that runs (never recorded) and scrubbed from its errors; any
