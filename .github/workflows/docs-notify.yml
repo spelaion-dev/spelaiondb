@@ -1,0 +1,62 @@
+# Asks the docs site to rebuild (ADR-114, point 4). The site lives in `spelaion-dev/spelaiondb-doc`,
+# which reads this repository when it builds, so it only needs to be told that something changed:
+#
+# - a push to `dev` that touches the guide, the release notes, the generated reference or the
+#   schemas rebuilds the unreleased docs (`/db/docs/next/`);
+# - a `v*` tag rebuilds the stable docs (`/db/docs/`). GitHub does not evaluate `paths` for a
+#   tag push, so every tag is sent.
+#
+# The message is a `repository_dispatch` of type `spelaiondb-docs` whose `client_payload.ref` is the
+# branch or tag to build. `spelaiondb-doc` also rebuilds on its own every day, so a message that is
+# lost is caught up, which is why a failure here only fails this workflow, never a release, and
+# it is not a required check.
+#
+# - It needs the secret `DOCS_DISPATCH_TOKEN`, a token that may write to `spelaiondb-doc`
+#   (SDB-682). Without it the run only says so and passes: the daily rebuild still happens.
+# - Nothing from a pull request runs here, and the token is only read on pushes to `dev` and tags.
+# - It runs no third-party action: one `curl` to the GitHub API.
+name: Docs notify
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - docs/guide/**
+      - docs/releases/**
+      - docs/reference/**
+      - schema/**
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# A newer message makes an older one pointless, but never cancel one already being sent.
+concurrency:
+  group: docs-notify
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    name: Ask the docs site to rebuild
+    if: github.repository == 'spelaion-dev/spelaiondb'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send repository_dispatch to spelaiondb-doc
+        env:
+          TOKEN: ${{ secrets.DOCS_DISPATCH_TOKEN }}
+          REF: ${{ github.ref_name }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::warning::DOCS_DISPATCH_TOKEN is not set: the docs site was not asked to rebuild (its daily rebuild will pick $REF up)."
+            exit 0
+          fi
+          body=$(jq -cn --arg ref "$REF" '{event_type: "spelaiondb-docs", client_payload: {ref: $ref}}')
+          curl --fail-with-body --silent --show-error \
+            --request POST \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer $TOKEN" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --data "$body" \
+            https://api.github.com/repos/spelaion-dev/spelaiondb-doc/dispatches
+          echo "Asked spelaiondb-doc to rebuild $REF."
