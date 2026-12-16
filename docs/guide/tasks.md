@@ -3,7 +3,7 @@
 The same export, import or backup often runs every week with the same options. Save it once as
 a task, then run it again with one click from the **Tasks** view, or from the command line,
 where your own scheduler can call it. SpelaionDB never runs a task on its own: there is no
-schedule inside the app and no background service (ADR-089).
+schedule inside the app and no background service.
 
 ## Saving a task
 
