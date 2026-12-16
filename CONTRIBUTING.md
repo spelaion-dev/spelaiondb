@@ -283,6 +283,10 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
 - One change per pull request, with tests that would fail without it. Changes to the security
   barriers (read-only mode, agents' writes, repository trust) need tests that try to get around
   them.
+- A change that users can see updates the matching page of [`docs/guide/`](docs/guide/README.md)
+  in the same pull request (the guide's README says which page covers what), or the description
+  says why no page applies. Reference pages in `docs/reference/` are generated, not edited by
+  hand (ADR-114).
 - Commit subjects go into the release notes as they are, so write them to be read there.
 - **Sign off every commit** (`git commit -s`): the `Signed-off-by` line certifies the
   [Developer Certificate of Origin](https://developercertificate.org/), that you have the right
