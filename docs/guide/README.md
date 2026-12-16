@@ -40,7 +40,7 @@ How to use SpelaionDB, one page per part of the app.
 | [Prompts for AI agents](mcp-prompts.md) | The three prompts and the clients that show them |
 | [Settings](settings.md) | Appearance, language, history, editor and automatic updates |
 
-Every command, flag and environment variable of `spelaiondb` is in the [command-line reference](../reference/cli.md), written from the program itself.
+Every command, flag and environment variable of `spelaiondb` is in the [command-line reference](../reference/cli.md), written from the program itself, and the [keyboard shortcuts](../reference/shortcuts.md) are in a page of their own.
 
 The newest features may be described only in the [release notes](../releases/) until their
 page here catches up.
