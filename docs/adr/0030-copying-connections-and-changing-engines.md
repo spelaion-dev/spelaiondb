@@ -1,6 +1,7 @@
 # ADR-030: Copying connections, changing their engine, and naming new ones
 
-- **Status:** Accepted (implemented)
+- **Status:** Accepted (implemented; point 4 superseded in part by ADR-116: an emptied name is
+  not given back to the pattern, whose suggestion becomes the placeholder)
 - **Date:** 2026-11-07
 - **Builds on:** ADR-009 (configuration and secrets), ADR-022 (team sharing)
 
@@ -85,7 +86,7 @@ lacked:
    `{{`/`}}` are braces. An unknown variable is an error that names it. **The default is
    `{database|host}`**, what the form did before. The add-connection form fills the name from
    it as fields change until the user types a name (emptying the field gives it back to the
-   pattern); an empty pattern suggests nothing. Editing and the DBeaver import keep their
+   pattern; superseded by ADR-116: once touched, the pattern never writes it again); an empty pattern suggests nothing. Editing and the DBeaver import keep their
    names.
 
 ## Alternatives
