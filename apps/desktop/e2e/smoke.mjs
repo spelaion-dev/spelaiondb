@@ -12186,7 +12186,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.match(edited, /\[mcp\]\nexposed = true\nwrites = "confirm"/);
   assert.doesNotMatch(edited, /\[tls\]|spelaion"\s*\n\s*password = "/);
 
-  step("name pattern: Settings checks and previews it, the add-connection form fills the name from it");
+  step("name pattern: Settings checks and previews it, the add-connection form fills the name from it until it is touched, and a name in use is said while typing");
   await withSettings("connections", async (settings) => {
     const patternBox = settings.getByLabel("Pattern", { exact: true });
     assert.equal(await patternBox.inputValue(), "{database|host}");
@@ -12216,13 +12216,30 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await waitName("PostgreSQL - localhost");
   await wizard.getByLabel("Database", { exact: true }).fill("sales");
   await waitName("PostgreSQL - sales");
-  // A name of one's own stops it; emptying the field gives the name back to the pattern.
+  // A name of one's own stops it, and so does emptying the field: the pattern never writes a
+  // name the user touched; its suggestion becomes the placeholder (ADR-116).
   await nameBox.fill("Mine");
   await wizard.getByLabel("Database", { exact: true }).fill("reports");
   await twoFrames();
   assert.equal(await nameBox.inputValue(), "Mine");
   await nameBox.fill("");
-  await waitName("PostgreSQL - reports");
+  await wizard.getByLabel("Database", { exact: true }).fill("archive");
+  await page.waitForFunction((el) => el.placeholder === "PostgreSQL - archive", await nameBox.elementHandle());
+  assert.equal(await nameBox.inputValue(), "");
+  // A name in use where it would be saved (the repository's root here, where "Shop (SQLite)" is)
+  // is said under the field before Save, which it disables; a free name clears it (ADR-116).
+  const saveNew = wizard.getByRole("button", { name: "Save", exact: true });
+  const nameTaken = wizard
+    .getByRole("alert")
+    .filter({ hasText: "A connection named “Shop (SQLite)” already exists here. Choose another name." });
+  await nameBox.fill("shop (sqlite)");
+  await nameTaken.waitFor();
+  assert.ok(await saveNew.isDisabled());
+  assert.equal(await nameBox.getAttribute("aria-invalid"), "true");
+  await shot("13c-name-taken");
+  await nameBox.fill("Shop reports");
+  await nameTaken.waitFor({ state: "detached" });
+  assert.ok(!(await saveNew.isDisabled()));
   await wizard.getByRole("button", { name: "Cancel", exact: true }).click();
   await wizard.waitFor({ state: "detached" });
   await withSettings("connections", async (settings) => {

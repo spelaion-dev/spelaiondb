@@ -1446,6 +1446,13 @@ export const commands = {
 	 */
 	connectionFunctionProblems: (lines: string[]) => __TAURI_INVOKE<FunctionEntryProblemItem[]>("connection_function_problems", { lines }),
 	/**
+	 *  Whether the form's name is free where the connection would be saved (ADR-116), with the
+	 *  rule saving applies: for a new connection, `personal`'s layer (else the open folder
+	 *  `repository`, or the shown one) and `folder`; for `editing`, its own layer and folder, where
+	 *  it never collides with itself. The form asks as the name is typed; saving checks again.
+	 */
+	connectionNameCheck: (name: string, personal: boolean, folder: string, editing: ConnectionKeyItem_Deserialize | null, repository: string | null) => typedError<ConnectionNameCheckItem, string>(__TAURI_INVOKE("connection_name_check", { name, personal, folder, editing, repository })),
+	/**
 	 *  "Read-only for this session" (SDB-395): the tab's session refuses every write, as a
 	 *  read-only connection's does, until it reconnects or this turns it off. Turning it off never
 	 *  makes a read-only connection writable; the core refuses with a transaction open.
@@ -2999,6 +3006,12 @@ export type ConnectionKeyItem_Serialize = {
 	folder: string | null,
 	id: string,
 };
+
+/**
+ *  Whether the connection form's name is free where it would be saved (ADR-116): the core's
+ *  answer, with saving's own rule; `name` is the other connection's name.
+ */
+export type ConnectionNameCheckItem = { kind: "free" } | { kind: "taken"; name: string };
 
 /**
  *  What testing a connection from its form gives (ADR-032). The steps arrive as they change

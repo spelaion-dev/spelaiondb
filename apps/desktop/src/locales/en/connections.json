@@ -120,6 +120,7 @@
     "mcpWriteHint": "Agents can run one write at a time (INSERT, UPDATE, DELETE with WHERE, CREATE or ALTER of tables, views and indexes…), each in its own transaction. DROP, TRUNCATE, changes to every row, procedures and permissions are always refused, and everything is audited.",
     "mcpProdWarning": "This connection's type asks before data changes: agents will be able to change its data without asking. Choose “Write after I approve” to approve each write first.",
     "namePlaceholder": "My {{engine}} database",
+    "nameTaken": "A connection named “{{name}}” already exists here. Choose another name.",
     "authentication": "Method",
     "savePassword": "Save password",
     "tlsHint": "With “Verify”, an empty certificate field uses the system’s trusted certificates.",

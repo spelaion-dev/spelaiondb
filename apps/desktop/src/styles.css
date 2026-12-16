@@ -3632,6 +3632,18 @@ select {
   font-size: var(--text-sm);
   color: var(--muted);
 }
+/* An error under a field (ui-guidelines "Forms"): red, with its icon, the input kept as typed. */
+.connection-form .field > .field-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  color: var(--danger);
+  line-height: 1.5;
+}
+.connection-form .field > .field-error .icon {
+  flex: none;
+  margin-top: var(--space-2xs);
+}
 .connection-form input[type="text"],
 .connection-form input[type="password"],
 .connection-form input[type="number"],
