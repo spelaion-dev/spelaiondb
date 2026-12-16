@@ -328,7 +328,9 @@ animate data, the grid, layout changes or anything while the user types. Under
   neutral chips or icons with a tooltip.
 - **Forms.** Labels above their fields in `--text-sm`; help under the field in `--muted`; an
   error under the field in red with an icon, saying what is wrong and how to fix it, keeping
-  what was typed. A compact technical control without a visible label has an accessible name.
+  what was typed. A name another item already has is said there as it is typed, from the core's
+  check, and disables Save ("A connection named “Orders” already exists here. Choose another
+  name.", ADR-116); Save still checks it. A compact technical control without a visible label has an accessible name.
   Group fields with a heading and space rather than boxes: a `<fieldset>` keeps its meaning for
   assistive technology but draws no border.
 - **Dialogs.** 400, 560 (a short form) or 760px wide; the connection form and other

@@ -450,8 +450,8 @@ Schema compare (ADR-070) is `SchemaCompareDialog.tsx`, opened from a schema's ex
   import's `repository`, the shown folder when none). The add / edit form reads the same folder
   (SDB-529, ADR-075 point 4): `AddConnection.tsx`'s `formFolder` (the edited connection's, the
   one chosen in "Save in", null for a personal one) goes as
-  `repository` to `list_tunnels`, `list_connection_types`, `draft_tls_warning` and a new
-  connection's `test_connection`, which find it with `form_config` (`folder_config`) and test
+  `repository` to `list_tunnels`, `list_connection_types`, `draft_tls_warning`,
+  `connection_name_check` and a new connection's `test_connection`, which find it with `form_config` (`folder_config`) and test
   with `resolve_form_draft` (`with_open_folders`, as connecting). A personal connection's
   pickers (`personal: true` to `list_tunnels` and `list_connection_types`, SDB-659) list what
   connecting would use with every open folder: `personal_connection_profiles` (`folders.rs`,
@@ -475,6 +475,15 @@ Schema compare (ADR-070) is `SchemaCompareDialog.tsx`, opened from a schema's ex
   folder's types, and a connection's sessions are told apart by folder as well as id. An
   "untrusted" outcome (`ConnectOutcome`, `ConnectionTestOutcome`, `EditorAccessOutcome`) names
   the folder it is about (`root`), which the page trusts: not always the shown one.
+- The add / edit form's name (ADR-116, SDB-697): `nameTyped` turns on at the first edit of the
+  field (typed, deleted or pasted, never reset), and from then on the pattern
+  (`suggest_connection_name`) only sets the placeholder (`nameSuggestion`), never the value, so an
+  emptied name stays empty; an edited connection never asks the pattern. A name in use comes
+  from the core's `connection_name_check` (debounced, answer `ConnectionNameCheckItem`), kept
+  with the inputs it was asked for (`nameCheckKey`) so an answer about an older name is never
+  shown; the form never compares names. It shows under the field (`.field-error`, `role="alert"`,
+  `aria-invalid` and `aria-describedby` on the input, whose name comes from its label alone
+  through `labelId`) and disables Save. Smoke: the "name pattern" step.
 - The editor's run reads a script's variables and client commands through the core before
   anything else (ADR-078, SDB-467 and SDB-468): `EditorTab.tsx`'s `withVariables` asks
   `script_variables` which values are missing (`missing_variables`) and then `resolve_script`,
