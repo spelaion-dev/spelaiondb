@@ -9,6 +9,15 @@ A database behind a bastion, a proxy, Kubernetes or AWS SSM is reached through a
 [tunnel](connections-tunnels.md), and connections other clients already have can be
 [imported](connections-import.md).
 
+## Name the connection
+
+While you fill in the form, the name follows the pattern set in **Settings → Name of new
+connections** (by default the database, or the host when there is none). Once you type, delete
+or paste in the name field, the pattern stops writing there, even if you empty it; its
+suggestion stays visible as the field's placeholder. If the name is already used by another
+connection in the place you save it to (ignoring case, accents and punctuation), the form says
+so under the field while you type and **Save** stays disabled until you change it.
+
 ## Paste a connection URL
 
 Paste a URL instead of filling the form, and SpelaionDB picks the engine and fills in the host,
