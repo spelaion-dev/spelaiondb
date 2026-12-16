@@ -7,6 +7,7 @@ changes a page fails `cargo test` until the page is rewritten and committed with
 | Page | Written from | Test |
 | --- | --- | --- |
 | [Command line](cli.md) | The clap definition in `apps/cli` (`spelaion_cli::reference`) | `cargo test -p spelaion-cli --test reference` |
+| [MCP tools](mcp-tools.md) | The tool router of `crates/spelaion-mcp` (`spelaion_mcp::reference`) | `cargo test -p spelaion-mcp --test reference` |
 
 ## Updating a page
 
@@ -15,6 +16,8 @@ Run the test with `SPELAION_UPDATE_DOCS=1`: it rewrites the page instead of comp
 ```powershell
 $env:SPELAION_UPDATE_DOCS = "1"; cargo test -p spelaion-cli --test reference; Remove-Item Env:SPELAION_UPDATE_DOCS
 ```
+
+(or `-p spelaion-mcp` for the MCP tools page).
 
 Then read the diff of the page: it is what users will read. Do not edit a generated page by
 hand; change the doc comment or the definition it comes from.
