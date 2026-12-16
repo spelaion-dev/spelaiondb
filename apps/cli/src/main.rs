@@ -6,95 +6,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
-use clap::{Parser, Subcommand};
+use clap::Parser;
+use spelaion_cli::{Cli, Command, task};
 use spelaion_config::{
     ProgramKind, RepositoryPrograms, Severity, Source, TrustStore, check_workspace,
     default_user_dir, find_workspace, load, repository_programs,
 };
 use spelaion_store::{Decision, Store};
-
-mod task;
-
-#[derive(Parser)]
-#[command(
-    name = "spelaiondb",
-    version,
-    about = "SpelaionDB from the command line"
-)]
-struct Cli {
-    /// Personal configuration directory (defaults to the system one).
-    #[arg(long, global = true, env = "SPELAION_USER_DIR")]
-    user_dir: Option<PathBuf>,
-
-    #[command(subcommand)]
-    command: Command,
-}
-
-#[derive(Subcommand)]
-enum Command {
-    /// Opens a saved PostgreSQL, MySQL, MariaDB, SQL Server, SQLite or DuckDB execution plan
-    /// locally, without connecting or executing SQL.
-    Plan {
-        path: PathBuf,
-        /// Export the complete normalized table as formula-safe CSV instead of JSON.
-        #[arg(long)]
-        csv: Option<PathBuf>,
-        /// Node offset of the bounded JSON page.
-        #[arg(long, default_value_t = 0)]
-        offset: usize,
-        #[arg(long, default_value_t = 100)]
-        limit: usize,
-    },
-    /// Read-only MCP server over stdio, for AI agents.
-    Mcp {
-        /// Directory from which to search for `.spelaion/` (defaults to the current one).
-        #[arg(long)]
-        workspace: Option<PathBuf>,
-        /// Maximum time per query, in seconds.
-        #[arg(long, default_value_t = 30)]
-        timeout: u64,
-        /// Every connection read-only for this server, whatever each one allows (ADR-033).
-        #[arg(long)]
-        read_only: bool,
-    },
-    /// Lists the visible connections and whether they are exposed to the MCP.
-    Connections {
-        #[arg(long)]
-        workspace: Option<PathBuf>,
-    },
-    /// Trusts a repository: allows resolving the secrets and commands of its `.spelaion/`.
-    Trust {
-        /// Repository directory (defaults to the one containing the current directory).
-        path: Option<PathBuf>,
-        /// Revokes trust instead of granting it.
-        #[arg(long)]
-        revoke: bool,
-    },
-    /// Checks a repository's `.spelaion/` for a team's CI or pre-commit hook: files that do
-    /// not load, passwords written in commands, private keys in the repository… Exits with 1
-    /// when it finds an error (or a warning, with --strict). It reads nothing personal for its
-    /// findings; it then notes, from your own connection-types.toml, each Production-like type
-    /// on which you turned a question off (ADR-098), which never fails it.
-    Check {
-        /// Repository directory (defaults to the one containing the current directory).
-        path: Option<PathBuf>,
-        /// Fail on warnings too.
-        #[arg(long)]
-        strict: bool,
-    },
-    /// Shows the latest entries of the MCP audit log.
-    Audit {
-        #[arg(long, default_value_t = 20)]
-        limit: usize,
-    },
-    /// Tasks saved in the app: list them, run one now, or show its runs (ADR-089). Nothing
-    /// runs on its own: to repeat a task, call `spelaiondb task run NAME` from cron or the
-    /// Windows Task Scheduler.
-    Task {
-        #[command(subcommand)]
-        action: task::TaskCommand,
-    },
-}
 
 /// `spelaiondb check`: prints each finding and fails when it must (ADR-022), then a note for
 /// each Production-like type on which this user turned a question off (ADR-098). The notes

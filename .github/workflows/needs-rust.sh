@@ -30,7 +30,8 @@
 # the tests run. `needs-rust.test.sh` tests it, and ci.yml's Linux job runs that test. The list
 # of what is *not* Rust input is short on purpose, and anything it does not name counts as Rust
 # input:
-#   - `docs/`, `LICENSE`, the issue templates and the Markdown files at the repository root
+#   - `docs/`, except `docs/reference/` (pages the Rust tests compare with what the code
+#     generates, SDB-684), `LICENSE`, the issue templates and the Markdown files at the repository root
 #     (a Markdown file inside a crate may be a test fixture);
 #   - the frontend, `apps/desktop/`, except `src-tauri/` (the Rust side of the app) and
 #     `src/bindings.ts` (generated from Rust, and compared with it by the Linux job).
@@ -48,6 +49,7 @@ classify() {
     case "$path" in
       *..*) ;;
       apps/desktop/src-tauri/* | apps/desktop/src/bindings.ts) ;;
+      docs/reference/*) ;;
       docs/* | LICENSE | .github/ISSUE_TEMPLATE/* | apps/desktop/*) continue ;;
       */*) ;;
       *.md) continue ;;
