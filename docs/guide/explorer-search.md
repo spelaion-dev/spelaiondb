@@ -8,9 +8,8 @@ The magnifying glass in the activity bar (or **Ctrl+H**) opens **Search**. It ha
 contains the text. Case is ignored, and `orders.cust` finds the column by table and name. It
 searches every schema the explorer has read, on every connection at once.
 
-- It answers from what the explorer already read and never asks a database while you type.
-- The first search with **Include columns** reads each loaded schema's columns once, with one
-  catalog query, and keeps them until the explorer reads that schema again.
+- It searches what the explorer has already read, without asking the databases as you type.
+  **Include columns** reads the columns once, the first time.
 - Click a table, view or column to open its table data tab, or a routine to open its
   definition. **Enter** opens the first match.
 
@@ -29,8 +28,7 @@ every table the filter shows.
 
 Dates, booleans and other types are not searched.
 
-SpelaionDB runs one `SELECT` per table with the value bound as a parameter, never written into
-the SQL, each as a read in a session of its own, so it also works on read-only connections.
+A data search only reads, so it also works on read-only connections.
 
 - The panel says which table it is on and how many hits it has found.
 - **Cancel search** stops the running statement and the tables after it.

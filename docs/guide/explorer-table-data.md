@@ -9,17 +9,15 @@ Double-click a table or view (or **View rows**) to open its **table data tab**:
 - header clicks that sort in the server;
 - **Count** for the exact number of matching rows.
 
-SpelaionDB writes `SELECT * … LIMIT n OFFSET m` and checks it is still one plain `SELECT` of
-that table, so nothing typed in the filter can run another statement or load the whole table.
+Nothing typed in the filter can run another statement or load the whole table.
 
 **Open as SQL** puts `SELECT * … LIMIT 100` in a new SQL tab instead. To change the rows in the
 tab, see [Editing data in a table](explorer-editing.md).
 
 ## Generate SQL for a table or view
 
-Right-click a table or view and choose what to generate. Nothing runs until you replace the
-placeholders and run it. SpelaionDB writes each statement with the engine's quoting and `:name`
-placeholders for the values.
+Right-click a table or view and choose what to generate. The statement opens in a tab, with
+`:name` placeholders for the values; nothing runs until you run it.
 
 | Choose | You get |
 | --- | --- |
@@ -43,8 +41,7 @@ output ones collected (`NULL` in PostgreSQL's `CALL`, `@variables` in MySQL and 
 
 ## Read the definition of an object
 
-- **Generate DDL** in the right-click menu of a table or view opens its `CREATE` statement: the
-  engine's own text where it keeps one (MySQL, MariaDB, SQLite, DuckDB), composed from the
-  catalog for PostgreSQL and SQL Server, with constraints, indexes and comments.
+- **Generate DDL** in the right-click menu of a table or view opens its `CREATE` statement, with
+  its constraints, indexes and comments.
 - Double-click a function, trigger, sequence or type (or **Generate DDL** in its menu) to open
   its `CREATE` statement in a new tab. Nothing runs.

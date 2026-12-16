@@ -1,6 +1,7 @@
 # Filtering what the explorer shows
 
-Filters work as in DBeaver. They change only what the explorer shows, not autocompletion.
+Filters hide schemas, objects or columns you do not need. They change only what the explorer
+shows, not autocompletion.
 
 ## Set a filter
 
@@ -33,10 +34,8 @@ The right-click menu of a schema, an object or a column also has:
 
 A filtered folder says **filtered**. **Show everything** removes its filter.
 
-## Where filters live
+## Where filters are kept
 
-- Filters are personal: they are kept on this computer, not in the connection's file.
-- They go into each engine's catalog query, so a server with thousands of schemas or tables
-  sends only what passes them.
-- **Settings → Explorer → Use server-side filters** can turn that off: every name is then read
-  and filtered on this computer, with the same result.
+Filters are personal: they are kept on this computer, not in the connection's file. They are
+applied on the server, so one with thousands of tables sends only what passes them
+(**Settings → Explorer → Use server-side filters** turns that off).
