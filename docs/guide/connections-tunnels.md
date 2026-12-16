@@ -1,9 +1,8 @@
 # SSH tunnels, proxies, Kubernetes and AWS SSM
 
 A connection can reach its database through an SSH tunnel, a proxy, Kubernetes or an AWS SSM
-session. Tunnels are shared by the connections that use them, and a tunnel a connection uses
-cannot be deleted. Project tunnels are files in `.spelaion/tunnels/` (see
-[Sharing connections with a team](team.md)).
+session. A tunnel is shared by the connections that use it, and project tunnels are shared with
+your team (see [Sharing connections with a team](team.md)).
 
 ## Connect through an SSH tunnel
 
@@ -17,22 +16,13 @@ database. Each hop has a host, a user and one authentication method:
 - keyboard-interactive 2FA.
 
 **Test tunnel** opens every hop. Hop passwords go to the keychain or are asked when connecting.
-Key paths in project tunnels are stored relative to the repository or as `~/…`, so they work
-for the whole team.
 
 ### Keys with a passphrase
 
-An encrypted key (OpenSSH or PuTTY `.ppk`) asks for its passphrase when a tunnel opens. An agent
-is tried first.
-
-Tick **Remember in the system keychain** in that question to keep the passphrase there
-(Credential Manager on Windows, Keychain on macOS, the Secret Service on Linux), under the key
-file's path: every tunnel that uses the same file then opens without asking. It is off by
-default and never written to a file.
-
-To forget it, open the tunnel and choose **Forget remembered passphrase** under the key file.
-It is also forgotten when no hop uses that file any more, and dropped when it no longer opens
-the key (you are then asked again).
+An encrypted key (OpenSSH or PuTTY `.ppk`) asks for its passphrase when the tunnel opens, unless
+your SSH agent has it. Tick **Remember in the system keychain** to keep it there: every tunnel
+that uses the same key file then opens without asking. **Forget remembered passphrase**, under
+the key file in the tunnel, forgets it.
 
 ## Go through a proxy
 
@@ -41,7 +31,7 @@ A tunnel can also go through a **proxy**, in front of its first hop or alone, wi
 | `type` | Notes |
 | --- | --- |
 | `socks5` | The proxy resolves the names. |
-| `socks4` | SOCKS4 for an IPv4 address, SOCKS4a (the proxy resolves the name) for a host name. Sends `user` as its user ID; has no password, so a `password` is refused, and so is an IPv6 address as the target (use a host name or SOCKS5). |
+| `socks4` | SOCKS4, or SOCKS4a for a host name. No password and no IPv6 target: use SOCKS5 for those. |
 | `http` | `CONNECT`. |
 
 ```toml
@@ -60,10 +50,8 @@ Instead of an SSH tunnel, a connection can go through **Kubernetes**, in its own
 form. Pick a context of your kubeconfig, a namespace, the resource type (service, pod or
 deployment), its name and its port; every list is read from `kubectl` as you go.
 
-SpelaionDB runs `kubectl port-forward` with your kubeconfig, so EKS, GKE or AKS authentication
-works as in your terminal. Connections to the same resource and port share one `kubectl`,
-stopped with the last one. If it exits, the connection shows `kubectl`'s message and is not
-restarted on its own.
+SpelaionDB runs `kubectl port-forward` with your kubeconfig, so EKS, GKE or AKS sign-in works as
+in your terminal. If `kubectl` stops, the connection shows its message.
 
 ```toml
 [kubernetes]
@@ -101,9 +89,8 @@ A network profile can start with an **AWS SSM** Session Manager session instead 
 In the network profile editor choose the **AWS SSM** route and give the managed node (`i-…` or
 `mi-…`), and optionally the region, the AWS profile and the AWS CLI program.
 
-SpelaionDB runs `aws ssm start-session` with your AWS credentials, so sign in first (for
-example with `aws sso login`). It needs the AWS CLI v2 and the Session Manager plugin, and says
-which is missing.
+Sign in to AWS first (for example with `aws sso login`). It needs the AWS CLI v2 and the Session
+Manager plugin, and says which is missing.
 
 - **Without hops**, the connection's host is reached from the managed node: `localhost` is a
   port on the node itself, and any other host (an RDS or ElastiCache endpoint) is reached
