@@ -50,7 +50,7 @@ asked and **Remember** keeps it there. Earlier versions read the bare name for a
 an entry saved that way is not read for the repository, so its password is asked once more.
 
 A connection lets agents call only its engine's harmless built-in functions plus the ones its
-file names in `[mcp] functions` (ADR-072; see [Functions agents may call](mcp.md#functions-agents-may-call)).
+file names in `[mcp] functions` (ADR-072; see [Functions agents may call](mcp-functions.md)).
 That list is how a team extends what agents may call without loosening Production: it lives in
 the connection's file, so it is reviewed in pull requests and pinned by trust like any other
 field. Nothing personal can add to a repository's connection, and no connection type can add

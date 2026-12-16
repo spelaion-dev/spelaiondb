@@ -27,7 +27,7 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   - **Write after I approve** (`writes = "confirm"`): each write an agent sends waits until you
     approve it in SpelaionDB; you see the statement as it will run, and deny it or let it run.
     With the app closed nobody can be asked, so agents' writes on the connection are refused at
-    once. See [Approving writes](mcp.md#approving-writes).
+    once. See [Approving writes](mcp-approving-writes.md).
   - **Read and write** (`writes = "allow"`): agents write without asking anyone. On a
     connection whose type confirms data changes, such as Production, the form warns that
     agents will change its data unattended and points at **Write after I approve**.
@@ -46,7 +46,7 @@ port, database, user, SSL mode and the password field (which is saved like a typ
   core's reason beside an entry it refuses, such as a bare `*`, and saves the list trimmed, each
   entry once; an empty field removes the key. On a repository's connection the list is written
   to the repository's file, and the repository's trust asks for the change to be reviewed. See
-  [Functions agents may call](mcp.md#functions-agents-may-call).
+  [Functions agents may call](mcp-functions.md).
 - **SSH:** choose a tunnel, or create and edit one with **New tunnel…** / **Edit tunnel…**:
   the hops in order (the last one reaches the database), each with its host, user and
   authentication (SSH agent, including Pageant, a private key file, a password or

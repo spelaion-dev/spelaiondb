@@ -13,6 +13,12 @@ How to use SpelaionDB, one page per part of the app.
 | [Saved queries and query history](saved-queries-and-history.md) | Saving SQL under a name, searching what ran |
 | [Saved tasks](tasks.md) | Exports, imports, backups and SQL file runs saved with their options, run again from the Tasks view or `spelaiondb task run`, on your own schedule |
 | [For AI agents (MCP)](mcp.md) | What agents may do through `spelaiondb mcp`, and how to set it up |
+| [Approving agents' writes](mcp-approving-writes.md) | How a write waits for you, the approval dialog and its settings |
+| [Functions agents may call](mcp-functions.md) | The rule, and how a connection adds functions |
+| [Function lists by engine](mcp-function-lists.md) | What each engine's list holds and leaves off |
+| [Refusals and failures](mcp-refusals.md) | The code in every refusal, and what each means |
+| [Activity log of AI agents](mcp-activity.md) | Every call, run or refused, and how to read it |
+| [Prompts for AI agents](mcp-prompts.md) | The three prompts and the clients that show them |
 | [Settings](settings.md) | Appearance, language, history, editor and automatic updates |
 
 Every command, flag and environment variable of `spelaiondb` is in the [command-line reference](../reference/cli.md), written from the program itself.
