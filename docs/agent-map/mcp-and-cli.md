@@ -49,14 +49,16 @@
   (`list_objects`, `search_schema`, `describe_table`) are built in `catalog.rs` (SDB-120): their
   lines stop within `format::MAX_RESPONSE` and end with an "N more" line, comments and defaults
   are cut to one line (`format::one_line`), and the structured content is `{"complete",
-  "shown", "omitted", "narrow_with"}`, described in `catalog_limit!` and `docs/guide/mcp-refusals.md`.
+  "shown", "omitted", "narrow_with"}`, described in `catalog_limit!` (and so in the generated
+  `docs/reference/mcp-tools.md`).
   Every refusal and failure answers its sentence unchanged (clients may match on it) and, as
   `structuredContent`, `{"code", "retry"}` (SDB-374). The code and `retry` are decided in the
   core (`agent_state.rs`, `AgentFailure`) from the core's error types, never from text; the
   code enum is `spelaion_store::FailureCode`, kept by the audit (`audit.code`, a migration
   and an insert trigger listing the codes). A new code goes in `FailureCode::WRITTEN`, the
   trigger (in a new migration), `failure_codes!` in `lib.rs` (every tool's description; a test
-  checks it) and `docs/guide/mcp-refusals.md`. A failed write never says `retry: true` unless its
+  checks it) and the codes table of `docs/guide/mcp-activity.md`, in the words of a person who
+  reads the activity log, not an agent's author. A failed write never says `retry: true` unless its
   transaction is known to be rolled back. `not_exposed` covers a connection that does not
   exist too, so a code never reveals a hidden one. A missing or refused plugin's engine has a
   driver that only says why (its error is a `DriverError::Connection`), so `plugin_missing` is
