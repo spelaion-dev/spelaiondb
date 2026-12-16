@@ -63,7 +63,7 @@ Oracle is served only where the database itself keeps agents from writing:
 - no database link, and no Java, network access entry or library outside Oracle's own schemas.
 
 A DBA sets these. The statements, and why each matters, are in
-[Oracle: read-only mode and AI agents](connections.md#oracle-read-only-mode-and-ai-agents).
+[Oracle: read-only mode and AI agents](connections-oracle.md).
 
 SpelaionDB checks them when each session opens, and asks again about links, Java, network
 entries and libraries before every agent's read. A session that does not pass is refused, and
