@@ -3,7 +3,10 @@
 Project connections and tunnels are plain files in `.spelaion/`: commit them, review them in
 pull requests, and every colleague gets them with `git pull`. They never hold a password,
 only where to find one (the keychain, an environment variable, 1Password, any command), and
-personal values such as each person's database user go in `${user.…}` variables.
+personal values such as each person's database user go in `${user.…}` variables. Every key
+of these files, with its type and default, is in the
+[configuration files reference](../reference/configuration.md), written from the schemas that
+your editor can validate them with.
 
 A repository's connections are not used until you trust it, and trusting is not forever
 (ADR-022). Before you trust it, the dialog lists every program its connection and tunnel files
