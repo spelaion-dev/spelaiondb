@@ -6599,6 +6599,81 @@ async fn create_sql(
     ))
 }
 
+/// What the new schema form offers on this session's server: its character sets and
+/// collations (MySQL, MariaDB) or its roles (PostgreSQL), read by the core (SDB-698).
+#[command]
+async fn new_schema_choices(
+    session: String,
+    state: State<'_, AppState>,
+) -> CmdResult<NewSchemaChoicesItem> {
+    let open = state.session(&session).await?;
+    spelaion_core::new_schema_choices(&open.session)
+        .await
+        .map(Into::into)
+        .map_err(|e| e.to_string())
+}
+
+/// The statement the new schema form would run, written by the core from the server's lists,
+/// and what the connection's safeguards ask to confirm. Nothing runs.
+#[command]
+async fn preview_new_schema(
+    session: String,
+    request: NewSchemaItem,
+    state: State<'_, AppState>,
+) -> CmdResult<AlterationPreviewItem> {
+    let open = state.session(&session).await?;
+    let dialect = open.session.dialect();
+    let plan = spelaion_core::preview_new_schema(&open.session, &request.into())
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(AlterationPreviewItem::new(
+        &plan,
+        dialect.as_ref(),
+        &open.resolved.safeguards(),
+    ))
+}
+
+/// Creates the schema of the form, only as the script `sql` the user was shown: refused on a
+/// read-only connection or session, confirmed where the connection's type asks, and recorded in
+/// the connection's history (SDB-698).
+#[command]
+async fn apply_new_schema(
+    session: String,
+    request: NewSchemaItem,
+    sql: String,
+    confirmed: bool,
+    state: State<'_, AppState>,
+) -> CmdResult<()> {
+    let (open, workspace) = {
+        let sessions = state.sessions.lock().await;
+        let entry = sessions
+            .get(&session)
+            .ok_or_else(|| format!("there is no open connection for {session}"))?;
+        (entry.open.clone(), entry.history_workspace.clone())
+    };
+    let scope = spelaion_core::HistoryScope {
+        workspace,
+        connection: open.resolved.id.to_string(),
+        database: (!open.resolved.params.database.is_empty())
+            .then(|| open.resolved.params.database.clone()),
+        switchable_database: spelaion_core::statement_database::switches_database(
+            open.resolved.engine,
+        ),
+    };
+    spelaion_core::apply_new_schema(
+        &open.session,
+        &request.into(),
+        &sql,
+        // The connection's read-only, or the session's (SDB-395).
+        open.session.is_read_only(),
+        &open.resolved.safeguards(),
+        confirmed,
+        Some((&state.history, scope)),
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// An index or constraint on the columns chosen in the explorer, in their order, written by
 /// the core, to finish in a new tab: nothing runs (ADR-026).
 #[command]
@@ -7643,6 +7718,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             apply_create_table,
             editable_source,
             create_sql,
+            new_schema_choices,
+            preview_new_schema,
+            apply_new_schema,
             new_index_sql,
             new_table_element_sql,
             search_objects,

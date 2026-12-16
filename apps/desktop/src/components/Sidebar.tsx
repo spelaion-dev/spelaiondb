@@ -67,6 +67,7 @@ import { ObjectChangeDialog } from "./ObjectChangeDialog";
 import { DuplicateTableDialog } from "./DuplicateTableDialog";
 import { StructureDialog } from "./StructureDialog";
 import { CreateTableDialog } from "./CreateTableDialog";
+import { NewSchemaDialog, type NewSchemaKind } from "./NewSchemaDialog";
 import { AccountDialog, usePrincipalActions, type AccountAction } from "./AccountDialog";
 import { PrivilegesDialog } from "./PrivilegesDialog";
 import type { ConnectionDatabasesItem_Serialize as ConnectionDatabasesItem, ExplorerDatabaseItem_Serialize as ExplorerDatabaseItem, MaintenanceKindItem, OpenFolderItem, PrincipalActionsItem, PrincipalKindItem, PrincipalTargetItem } from "../bindings";
@@ -2161,6 +2162,8 @@ function ConnectionNode({
   const principalActions = usePrincipalActions(session, schemas !== null);
   /** The account dialog that is open (ADR-048). */
   const [account, setAccount] = useState<AccountRequest | null>(null);
+  /** The new database or schema form, while it is open (SDB-698). */
+  const [newSchema, setNewSchema] = useState<NewSchemaKind | null>(null);
   useEffect(() => {
     const refresh = (event: Event) => {
       if (sameConnection((event as CustomEvent<ConnectionKey>).detail, key) && schemas) void refreshAll();
@@ -2491,7 +2494,18 @@ function ConnectionNode({
             refresh: () => void refreshAll(),
             configureFilters: () => configureFilter(),
             createSchema: actions?.create.includes("schema")
-              ? () => openCreate(key, session, "schema", "").catch((e: unknown) => setError(errorText(e)))
+              ? {
+                  form: actions.newSchema,
+                  open: () => {
+                    // A form where the core has one (SDB-698), otherwise the template in a tab.
+                    const form = actions.newSchema;
+                    if (form === "template") {
+                      openCreate(key, session, "schema", "").catch((e: unknown) => setError(errorText(e)));
+                    } else {
+                      setNewSchema(form);
+                    }
+                  },
+                }
               : undefined,
             backup: backupFamily(connection.engine)
               ? () => openBackup(connection, session, "backup")
@@ -2542,6 +2556,18 @@ function ConnectionNode({
           onClose={() => setAccount(null)}
           onDone={() => {
             setAccount(null);
+            void refreshAll();
+          }}
+        />
+      )}
+      {newSchema && (
+        <NewSchemaDialog
+          session={session}
+          identity={key}
+          kind={newSchema}
+          onClose={() => setNewSchema(null)}
+          onDone={() => {
+            setNewSchema(null);
             void refreshAll();
           }}
         />

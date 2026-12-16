@@ -1030,6 +1030,22 @@ export const commands = {
 	 */
 	createSql: (session: string, kind: CreateKindItem, schema: string) => typedError<string, string>(__TAURI_INVOKE("create_sql", { session, kind, schema })),
 	/**
+	 *  What the new schema form offers on this session's server: its character sets and
+	 *  collations (MySQL, MariaDB) or its roles (PostgreSQL), read by the core (SDB-698).
+	 */
+	newSchemaChoices: (session: string) => typedError<NewSchemaChoicesItem_Serialize, string>(__TAURI_INVOKE("new_schema_choices", { session })),
+	/**
+	 *  The statement the new schema form would run, written by the core from the server's lists,
+	 *  and what the connection's safeguards ask to confirm. Nothing runs.
+	 */
+	previewNewSchema: (session: string, request: NewSchemaItem_Deserialize) => typedError<AlterationPreviewItem, string>(__TAURI_INVOKE("preview_new_schema", { session, request })),
+	/**
+	 *  Creates the schema of the form, only as the script `sql` the user was shown: refused on a
+	 *  read-only connection or session, confirmed where the connection's type asks, and recorded in
+	 *  the connection's history (SDB-698).
+	 */
+	applyNewSchema: (session: string, request: NewSchemaItem_Deserialize, sql: string, confirmed: boolean) => typedError<null, string>(__TAURI_INVOKE("apply_new_schema", { session, request, sql, confirmed })),
+	/**
 	 *  An index or constraint on the columns chosen in the explorer, in their order, written by
 	 *  the core, to finish in a new tab: nothing runs (ADR-026).
 	 */
@@ -2262,6 +2278,13 @@ export type CellViewItem_Serialize = {
 /**  `withheld`: past the limit, shown when asked; `tooBig`: only saved to a file. */
 export type CellViewKind = "null" | "text" | "bytes" | "withheld" | "tooBig";
 
+/**  A character set the server lists, for the new database form. */
+export type CharacterSetItem = {
+	name: string,
+	description: string,
+	defaultCollation: string,
+};
+
 /**  How the rows that share a point are combined. */
 export type ChartAggregateItem = "sum" | "avg" | "min" | "max" | "count";
 
@@ -2375,6 +2398,12 @@ export type ClipboardConnectionItem = {
 	text: string,
 	/**  Settings left out of the text, by the file's field names. */
 	leftOut: string[],
+};
+
+/**  A collation the server lists, and its character set. */
+export type CollationItem = {
+	name: string,
+	charset: string,
 };
 
 export type ColumnDetails = ColumnDetails_Serialize | ColumnDetails_Deserialize;
@@ -5924,6 +5953,43 @@ export type NewPrincipalItem = {
 	defaultSchema: string,
 };
 
+/**  What the new schema form offers, as the server lists it (SDB-698). */
+export type NewSchemaChoicesItem = NewSchemaChoicesItem_Serialize | NewSchemaChoicesItem_Deserialize;
+
+/**  What the new schema form offers, as the server lists it (SDB-698). */
+export type NewSchemaChoicesItem_Deserialize = { kind: "database"; charsets: CharacterSetItem[]; collations: CollationItem[]; defaultCharset?: string | null; defaultCollation?: string | null } | { kind: "schema"; owners: string[]; currentOwner?: string | null };
+
+/**  What the new schema form offers, as the server lists it (SDB-698). */
+export type NewSchemaChoicesItem_Serialize = { kind: "database"; charsets: CharacterSetItem[]; collations: CollationItem[]; defaultCharset: string | null; defaultCollation: string | null } | { kind: "schema"; owners: string[]; currentOwner: string | null };
+
+/**  How "New schema" works on an engine (see `spelaion_core::NewSchemaForm`). */
+export type NewSchemaFormItem = 
+/**  MySQL and MariaDB: a database with its character set and collation. */
+"database" | 
+/**  PostgreSQL: a schema with its owner. */
+"schema" | 
+/**  The statement opens in the editor (ADR-026). */
+"template";
+
+/**  What the new schema form asks for; the core checks it against the server's lists. */
+export type NewSchemaItem = NewSchemaItem_Serialize | NewSchemaItem_Deserialize;
+
+/**  What the new schema form asks for; the core checks it against the server's lists. */
+export type NewSchemaItem_Deserialize = {
+	name: string,
+	charset?: string | null,
+	collation?: string | null,
+	owner?: string | null,
+};
+
+/**  What the new schema form asks for; the core checks it against the server's lists. */
+export type NewSchemaItem_Serialize = {
+	name: string,
+	charset: string | null,
+	collation: string | null,
+	owner: string | null,
+};
+
 export type NewTableElementItem = { kind: "column"; name: string; dataType: string; nullable: boolean; default: string } | { kind: "constraint"; name: string; constraintKind: string; columns: string[]; expression: string } | { kind: "foreignKey"; name: string; columns: string[]; referencedSchema: string; referencedTable: string; referencedColumns: string[] } | { kind: "index"; name: string; columns: string[]; unique: boolean } | { kind: "trigger"; name: string; timing: string; event: string; body: string };
 
 /**  What the create table form asks for; the core writes the SQL. */
@@ -6034,6 +6100,8 @@ export type ObjectActionsItem = {
 	routineSource: boolean,
 	routineCalls: boolean,
 	create: CreateKindItem[],
+	/**  How "New schema" works: a form (SDB-698) or the template in the editor. */
+	newSchema: NewSchemaFormItem,
 	newIndex: NewIndexKindItem[],
 	activeSchema: boolean,
 	addConstraints: boolean,

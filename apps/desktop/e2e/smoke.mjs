@@ -9421,6 +9421,50 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   }
 
   // Uses the explorer's MySQL session (and its password) that MySQL query pages opened.
+  step("new database: the server's character sets and collations, its SQL shown first, created and listed in the explorer (SDB-698)", { needs: ["MySQL query pages"] });
+  {
+    // The test user may create this one database only: root grants it here and takes it back.
+    const mysqlRoot = (sql) =>
+      execFileSync("docker", ["compose", "-f", join(root, "testing/docker/compose.yaml"), "exec", "-T", "mysql", "mysql", "-uroot", "-pspelaion-root", "-N", "-e", sql], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    mysqlRoot("DROP DATABASE IF EXISTS smoke_sdb698; GRANT ALL ON `smoke\\_sdb698`.* TO 'spelaion'@'%'");
+    try {
+      await (await connectionMenu("MySQL (Docker)")).getByRole("menuitem", { name: "New database…" }).click();
+      const dialog = page.getByRole("dialog", { name: "New database" });
+      const charset = dialog.getByLabel("Character set", { exact: true });
+      const collation = dialog.getByLabel("Collation", { exact: true });
+      // The server's defaults are chosen first.
+      await charset.waitFor();
+      const [serverCharset, serverCollation] = mysqlRoot("SELECT @@character_set_server, @@collation_server").split(/\s+/);
+      await page.waitForFunction(([el, want]) => el.value === want, [await charset.elementHandle(), serverCharset]);
+      assert.equal(await collation.inputValue(), serverCollation);
+      // A character set narrows the collations to its own and takes its default one.
+      await charset.selectOption("latin1");
+      assert.equal(await collation.inputValue(), "latin1_swedish_ci");
+      const offered = await collation.evaluate((el) => [...el.options].map((o) => o.value));
+      assert.ok(offered.length > 1 && offered.every((name) => name.startsWith("latin1_")), offered.join(", "));
+      await collation.selectOption("latin1_general_ci");
+      // Nothing to create, and no SQL, before a name is typed.
+      assert.ok(await dialog.getByRole("button", { name: "Create database", exact: true }).isDisabled());
+      await dialog.getByLabel("Database name", { exact: true }).fill("smoke_sdb698");
+      await dialog.getByLabel("SQL that will run").filter({ hasText: "CREATE DATABASE `smoke_sdb698` CHARACTER SET latin1 COLLATE latin1_general_ci;" }).waitFor();
+      await shot("sdb-698-new-database");
+      await darkShot("sdb-698-new-database-dark");
+      await dialog.getByRole("button", { name: "Create database", exact: true }).click();
+      await dialog.waitFor({ state: "detached" });
+      // The explorer reads the databases again, and the server has it as it was shown.
+      await page.getByRole("button", { name: "Expand or collapse schema smoke_sdb698", exact: true }).waitFor();
+      assert.equal(
+        mysqlRoot("SELECT CONCAT(DEFAULT_CHARACTER_SET_NAME, ' ', DEFAULT_COLLATION_NAME) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'smoke_sdb698'"),
+        "latin1 latin1_general_ci",
+      );
+    } finally {
+      mysqlRoot("DROP DATABASE IF EXISTS smoke_sdb698; REVOKE ALL ON `smoke\\_sdb698`.* FROM 'spelaion'@'%'");
+    }
+    await (await connectionMenu("MySQL (Docker)")).getByRole("menuitem", { name: "Refresh all schemas" }).click();
+    await page.getByRole("button", { name: "Expand or collapse schema smoke_sdb698", exact: true }).waitFor({ state: "detached" });
+  }
+
+  // Uses the explorer's MySQL session (and its password) that MySQL query pages opened.
   step("explorer: open a connected query for the selected database without asking again", { needs: ["MySQL query pages"] });
   await page.locator('.connection-row:has-text("MySQL (Docker)") .label').dblclick();
   await panel.locator(".status-connected").waitFor();
