@@ -1,5 +1,6 @@
 # Engines
 
+- Engines reference (SDB-686): `docs/reference/engines.md` is written from `engine_catalog()` and from what the core says each engine can do (`Engine::is_sql`, `reads_as_standard_sql`, `has_read_barrier`, `runs_agent_writes`, `agent_plan_engines`) by `spelaion_core::reference`; `crates/spelaion-core/tests/engines_page.rs` fails when the page differs. A new engine in the catalog, or a change in one of those answers, needs `SPELAION_UPDATE_DOCS=1 cargo test -p spelaion-core --test core engines_page` and the page committed with it. The page is the same on every platform (LocalDB is always written as on Windows).
 - **PostgreSQL is a plugin** (ADR-041, ADR-042): its driver is not in this workspace. It lives
   in `spelaion-dev/spelaiondb-plugin-postgres` with its type zoo (each type's text identical
   to `psql`'s; a new type is added there first), its TLS and client certificates (ADR-022)
