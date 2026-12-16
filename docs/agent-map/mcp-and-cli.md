@@ -131,3 +131,4 @@
   clearing's record without a session never is). It never claims the server runs: the app
   does not run it. Its tests are in the module; the smoke step is "the header says what this
   computer proves".
+- User guide (ADR-114): a change to a command, a flag, an environment variable, an MCP tool or what agents may do updates `docs/guide/mcp.md` (or the page that covers it, see `docs/guide/README.md`) in the same pull request; when no page applies, the pull request says why.
