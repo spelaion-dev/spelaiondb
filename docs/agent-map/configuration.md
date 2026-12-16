@@ -250,4 +250,4 @@
   several have it. A tunnel carries the folder whose profile it is (`ResolvedTunnel::folder`).
   Without `with_open_folders`, or with one folder, it is today's resolver. Any change there
   needs tests that try to get around it (`tests/several_folders.rs`).
-- User guide (ADR-114): a change to a configuration key, a schema in `schema/` or how repository files are read updates `docs/guide/connections.md` or `docs/guide/team.md` in the same pull request; when no page applies, the pull request says why.
+- User guide (ADR-114): a change to a configuration key, a schema in `schema/` or how repository files are read updates `docs/guide/connections.md` (or its `connections-*.md` pages) or `docs/guide/team.md` in the same pull request; when no page applies, the pull request says why.
