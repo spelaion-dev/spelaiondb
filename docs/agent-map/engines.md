@@ -464,7 +464,7 @@
   engine whose manifest names no core dialect; not `dremio`, whose dialect is its own) is the
   engine list's `standard_reading`,
   and the form adds a sentence under *Safety* for them only. The guide's "Connections read as
-  standard SQL" (`docs/guide/connections.md`) says what is read, what is not offered and the
+  standard SQL" (`docs/guide/connections-standard-sql.md`) says what is read, what is not offered and the
   known differences of ADR-079, point 6. A new engine read with `StandardDialect` goes into that
   match too (`catalog.rs`'s test lists them).
 - **Neo4j is a plugin whose language is not SQL** (ADR-056): `spelaion-dev/spelaiondb-plugin-neo4j`
