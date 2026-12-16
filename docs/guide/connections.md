@@ -7,7 +7,8 @@ double-click the edge to reset its width. The focused edge can also be moved wit
 The **+** button at the top of the sidebar opens **Add connection**: pick a database from the
 catalog (grouped as relational, analytical and NoSQL; engines without a driver yet are shown
 as *coming soon*; some engines' SQL is read as standard SQL, see
-[Connections read as standard SQL](#connections-read-as-standard-sql)), fill in its form, **Test connection** and **Save**. You can also paste a
+[Connections read as standard SQL](#connections-read-as-standard-sql); the
+[supported engines reference](../reference/engines.md) lists every engine and what each supports), fill in its form, **Test connection** and **Save**. You can also paste a
 connection URL (`postgres://user:pass@host:5432/db?sslmode=require`, `mysql://…`,
 `mariadb://…`, `sqlserver://…`, their `jdbc:` forms, `sqlite:path` or `duckdb:path`): it
 picks the engine and fills host,
