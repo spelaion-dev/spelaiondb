@@ -107,7 +107,7 @@ its own database:
 
 Each database opens in a session of its own with this connection's settings (read-only mode,
 type, masking, route), logged into that database. The explorer and a tab's database selector
-show them (see [Explorer](explorer.md) and [Running SQL](editor-databases.md)). AI agents only ever reach
+show them (see [Explorer](explorer.md#other-databases-of-the-server-postgresql-and-sql-server) and [Running SQL](editor-databases.md)). AI agents only ever reach
 the connection's own database.
 
 On SQL Server, **Only** its database keeps the tab's selector listing every database, changing

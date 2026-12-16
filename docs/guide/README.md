@@ -16,7 +16,11 @@ How to use SpelaionDB, one page per part of the app.
 | [Rules for AI agents on team connections](team-agent-rules.md) | Functions agents may call, requiring approval of every agent write |
 | [Shared SSH host keys](team-ssh-host-keys.md) | `.spelaion/known_hosts` and post-quantum host keys |
 | [Checking the team repository](team-check.md) | `spelaiondb check` in CI and as a git hook |
-| [Schema explorer](explorer.md) | Objects by type, filters, generated SQL, table data tabs, searching names and data, and editing data |
+| [Schema explorer](explorer.md) | The objects it lists, quick filter, refresh, sorting, other databases of a server |
+| [Filtering what the explorer shows](explorer-filters.md) | Include and exclude patterns, Hide and Show only |
+| [Opening table data and generating SQL](explorer-table-data.md) | The table data tab, generated statements, DDL |
+| [Searching names and data](explorer-search.md) | Finding objects and values across connections |
+| [Editing data in a table](explorer-editing.md) | Changing cells, applying changes, picking values |
 | [Running SQL](editor.md) | Running statements and scripts, what happens when one fails, placeholders |
 | [Keyboard shortcuts](editor-shortcuts.md) | Every shortcut of the editor, tabs and results |
 | [Tabs and `.sql` files](editor-tabs-and-files.md) | Managing tabs, opening and saving files, tabs that survive a restart |
