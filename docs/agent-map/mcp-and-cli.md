@@ -49,14 +49,14 @@
   (`list_objects`, `search_schema`, `describe_table`) are built in `catalog.rs` (SDB-120): their
   lines stop within `format::MAX_RESPONSE` and end with an "N more" line, comments and defaults
   are cut to one line (`format::one_line`), and the structured content is `{"complete",
-  "shown", "omitted", "narrow_with"}`, described in `catalog_limit!` and `docs/guide/mcp.md`.
+  "shown", "omitted", "narrow_with"}`, described in `catalog_limit!` and `docs/guide/mcp-refusals.md`.
   Every refusal and failure answers its sentence unchanged (clients may match on it) and, as
   `structuredContent`, `{"code", "retry"}` (SDB-374). The code and `retry` are decided in the
   core (`agent_state.rs`, `AgentFailure`) from the core's error types, never from text; the
   code enum is `spelaion_store::FailureCode`, kept by the audit (`audit.code`, a migration
   and an insert trigger listing the codes). A new code goes in `FailureCode::WRITTEN`, the
   trigger (in a new migration), `failure_codes!` in `lib.rs` (every tool's description; a test
-  checks it) and `docs/guide/mcp.md`. A failed write never says `retry: true` unless its
+  checks it) and `docs/guide/mcp-refusals.md`. A failed write never says `retry: true` unless its
   transaction is known to be rolled back. `not_exposed` covers a connection that does not
   exist too, so a code never reveals a hidden one. A missing or refused plugin's engine has a
   driver that only says why (its error is a `DriverError::Connection`), so `plugin_missing` is
@@ -78,7 +78,7 @@
   tests are at the end of `tests.rs`, over the protocol itself (`over_the_protocol`: a duplex
   pipe, no client crate); one checks that the plan fields a prompt names are in
   `explain_query`'s structured answer, so renaming one there fails it. The clients that show
-  prompts are listed in `docs/guide/mcp.md`.
+  prompts are listed in `docs/guide/mcp-prompts.md`.
   `spelaion-config::mcp_clients` finds each AI client's file and writes our entry there for the
   app's MCP page (ADR-033): only our entry changes, JSON edited as text at the spans it finds,
   Codex's TOML with `toml_edit`, a backup first, and only the change the user saw (its
