@@ -11,7 +11,11 @@ How to use SpelaionDB, one page per part of the app.
 | [MongoDB Atlas, Firestore and CouchDB](connections-document-stores.md) | DNS seeds, Google credentials, the query forms |
 | [Connections read as standard SQL](connections-standard-sql.md) | Flight SQL, GizmoSQL, InfluxDB 3, H2 and HSQLDB: what is read, what is not offered |
 | [Oracle: read-only mode and AI agents](connections-oracle.md) | What a DBA must set up before agents can read an Oracle database |
-| [Sharing connections with a team](team.md) | Connections as files in git, repository trust, `${user.…}` variables, shared SSH host keys, `spelaiondb check` |
+| [Sharing connections with a team](team.md) | Connections as files in git, `${user.…}` variables, passwordless logins, several repositories |
+| [Trusting a repository and keeping its passwords](team-trust.md) | The trust dialog, reviewing changes after a pull, per-repository keychain entries |
+| [Rules for AI agents on team connections](team-agent-rules.md) | Functions agents may call, requiring approval of every agent write |
+| [Shared SSH host keys](team-ssh-host-keys.md) | `.spelaion/known_hosts` and post-quantum host keys |
+| [Checking the team repository](team-check.md) | `spelaiondb check` in CI and as a git hook |
 | [Schema explorer](explorer.md) | Objects by type, filters, generated SQL, table data tabs, searching names and data, and editing data |
 | [Running SQL](editor.md) | Running statements and scripts, placeholders, confirmations, keyboard shortcuts, tabs and `.sql` files |
 | [Working with results](results.md) | Selecting, copying, exporting, sorting and filtering the grid, the cell viewer |
