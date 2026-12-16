@@ -5,6 +5,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ConnectionItem } from "../api";
+import type { NewSchemaFormItem } from "../bindings";
 import { useApp } from "../store";
 import { keyOf } from "../connectionKey";
 import { disconnectAll, hasSessions } from "../connectionControl";
@@ -12,14 +13,32 @@ import { ariaKeyShortcuts, shortcutText } from "../shortcuts";
 import { openConnectionWindow } from "../resultsWindow";
 import { windowConnection } from "../windowContext";
 
+/** "New database…" or "New schema…" when a form asks for more (SDB-698), "New schema" when the
+ *  template opens in the editor. */
+function createSchemaLabel(form: NewSchemaFormItem): "create.databaseForm" | "create.schemaForm" | "create.schema" {
+  switch (form) {
+    case "database":
+      return "create.databaseForm";
+    case "schema":
+      return "create.schemaForm";
+    case "template":
+      return "create.schema";
+    default: {
+      const unexpected: never = form;
+      return unexpected;
+    }
+  }
+}
+
 /** The actions that need the explorer node's own state; the rest only need the store. */
 export interface ConnectionMenuActions {
   newQuery(): void;
   /** Reloads everything the explorer shows of this connection. */
   refresh(): void;
   configureFilters(): void;
-  /** Absent when the engine cannot create a schema from here. */
-  createSchema?: () => void;
+  /** Absent when the engine cannot create a schema from here; `form` says whether it opens the
+   *  new database or schema form (SDB-698) or the template in the editor. */
+  createSchema?: { form: NewSchemaFormItem; open(): void };
   /** Absent when the engine's backups have no client tool (ADR-049). */
   backup?: () => void;
   restore?: () => void;
@@ -130,7 +149,7 @@ export function ConnectionMenu({
       {/* The connection's own settings and what the explorer shows of it. */}
       {item(t("connections:edit"), () => app().setConnectionDialog({ kind: "edit", connection: keyOf(connection) }))}
       {item(t("connections:configureFilters"), actions.configureFilters)}
-      {connected && actions.createSchema && item(t("create.schema"), actions.createSchema)}
+      {connected && actions.createSchema && item(t(createSchemaLabel(actions.createSchema.form)), actions.createSchema.open)}
       {connected && actions.backup && (
         <>
           <hr />

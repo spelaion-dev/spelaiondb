@@ -628,7 +628,31 @@
     "view": "New view",
     "materializedView": "New materialized view",
     "sequence": "New sequence",
-    "schema": "New schema"
+    "schema": "New schema",
+    "databaseForm": "New database…",
+    "schemaForm": "New schema…"
+  },
+  "newSchema": {
+    "database": {
+      "title": "New database",
+      "name": "Database name",
+      "create": "Create database",
+      "failed": "Could not create the database: {{detail}}"
+    },
+    "schema": {
+      "title": "New schema",
+      "name": "Schema name",
+      "create": "Create schema",
+      "failed": "Could not create the schema: {{detail}}"
+    },
+    "on": "On {{connection}}.",
+    "charset": "Character set",
+    "collation": "Collation",
+    "serverDefault": "The server's default",
+    "owner": "Owner",
+    "currentOwner": "You ({{name}})",
+    "noOwner": "You",
+    "listsFailed": "Could not read the server's lists: {{detail}}"
   },
   "newIndex": {
     "index": "New index on ({{columns}})",

@@ -269,6 +269,10 @@ pub use objects::{
     supports_added_checks, table_structure,
 };
 pub use objects::{
+    CharacterSet, Collation, NewSchema, NewSchemaChoices, NewSchemaForm, apply_new_schema,
+    new_schema_choices, new_schema_form, new_schema_plan, preview_new_schema,
+};
+pub use objects::{
     CheckMode, DuplicateOptions, DuplicatePlan, DuplicateTable, IndexCleanup, MaintenanceKind,
     MaintenanceOptions, MaintenancePlan, MaintenanceRequest, TablePart, duplicate_options,
     duplicate_plan, maintenance_kinds, maintenance_plan, maintenance_statement,

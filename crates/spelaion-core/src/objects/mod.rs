@@ -11,6 +11,7 @@ mod create;
 pub(crate) mod ddl;
 mod duplicate;
 mod maintenance;
+mod new_schema;
 mod privileges;
 mod rebuild;
 pub(crate) mod source;
@@ -29,6 +30,10 @@ pub use duplicate::{
 pub use maintenance::{
     CheckMode, IndexCleanup, MaintenanceKind, MaintenanceOptions, MaintenancePlan,
     MaintenanceRequest, maintenance_kinds, maintenance_plan, maintenance_statement,
+};
+pub use new_schema::{
+    CharacterSet, Collation, NewSchema, NewSchemaChoices, NewSchemaForm, apply_new_schema,
+    new_schema_choices, new_schema_form, new_schema_plan, preview_new_schema,
 };
 pub use privileges::{
     GrantedPrivilege, PrivilegeChange, PrivilegeScope, PrivilegeScopeFields, PrivilegeTarget,
@@ -620,6 +625,8 @@ pub struct ObjectActions {
     pub routine_calls: bool,
     /// What "Create" offers, in menu order.
     pub create: Vec<CreateKind>,
+    /// How [`CreateKind::Schema`] works: a form (SDB-698), or the template in the editor.
+    pub new_schema: NewSchemaForm,
     /// What can be added on chosen columns: SQLite and DuckDB add constraints only when the
     /// table is created, so they get indexes.
     pub new_index: Vec<NewIndexKind>,
@@ -644,6 +651,7 @@ pub fn object_actions(dialect: &dyn Dialect) -> ObjectActions {
             routine_source: false,
             routine_calls: false,
             create: Vec::new(),
+            new_schema: NewSchemaForm::Template,
             new_index: Vec::new(),
             active_schema: false,
             add_constraints: false,
@@ -680,6 +688,7 @@ pub fn object_actions(dialect: &dyn Dialect) -> ObjectActions {
         routine_source: engine != "sqlite",
         routine_calls: engine != "sqlite",
         create,
+        new_schema: new_schema_form(dialect),
         active_schema: matches!(engine, "postgres" | "mysql" | "duckdb"),
         add_constraints: matches!(engine, "postgres" | "mysql" | "sqlserver"),
         add_triggers: matches!(engine, "postgres" | "mysql" | "sqlserver" | "sqlite"),
