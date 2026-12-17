@@ -53,4 +53,4 @@ In the MCP server page's Security tab, **Approval of agents' writes**:
 - **Bring the window to the front when a write waits** (off by default).
 
 A team can require approval on its connections: see
-[Rules for AI agents on team connections](team-agent-rules.md).
+[Rules for AI agents](team.md#rules-for-ai-agents).
