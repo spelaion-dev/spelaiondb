@@ -256,9 +256,10 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
 
   The step "docs screenshots" takes the pictures the docs site shows (SDB-691): PNGs named
   `query-results-light` and `-dark` in `e2e/screenshots/docs-shots/`, with a `manifest.json` that
-  lists each one and the window's size. A tagged release runs only that step (`release.yml`, job
-  "Docs screenshots") on a 1400×900 window and uploads them as release assets named
-  `docs-<name>.png` and `docs-manifest.json`; they are never committed. A new picture is a new
+  lists each one and the window's size. Pushing a `v*` tag runs `smoke-windows.yml` (the release
+  workflow never builds with the `e2e` feature, which opens a debugging port), which checks the
+  window was 1400×900 and attaches them to the release as `docs-<name>.png` and
+  `docs-manifest.json`; they are never committed. A new picture is a new
   `page.screenshot` in that step, in the demo's Shop connection, with nothing on it that names a
   person, a host or a secret (the step already fails if the page shows the user's name or the
   machine's).
