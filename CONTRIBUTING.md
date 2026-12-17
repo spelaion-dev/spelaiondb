@@ -259,7 +259,10 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
   lists each one and the window's size. Pushing a `v*` tag runs `smoke-windows.yml` (the release
   workflow never builds with the `e2e` feature, which opens a debugging port), which checks the
   window was 1400×900 and attaches them to the release as `docs-<name>.png` and
-  `docs-manifest.json`; they are never committed. A new picture is a new
+  `docs-manifest.json`; they are never committed.
+  A guide page shows one with an image pointing at `../release-pictures/<name>.png`, a folder
+  that is not in git: the docs site resolves it against the release's manifest, and leaves the
+  image out for a release without pictures. A new picture is a new
   `page.screenshot` in that step, in the demo's Shop connection, with nothing on it that names a
   person, a host or a secret (the step already fails if the page shows the user's name or the
   machine's).

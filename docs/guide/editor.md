@@ -2,6 +2,9 @@
 
 Write SQL in a query tab and run it against the tab's connection.
 
+![The editor with a query and its result, in the light theme](../release-pictures/query-results-light.png)
+![The editor with a query and its result, in the dark theme](../release-pictures/query-results-dark.png)
+
 ## Run a statement or a script
 
 | Keys | Action |
