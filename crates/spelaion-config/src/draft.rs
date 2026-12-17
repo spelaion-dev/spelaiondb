@@ -764,6 +764,37 @@ pub fn connection_name_taken(
     ConnectionNameCheck::Free
 }
 
+/// Whether the edited connection `id` would be saved under `name` without renaming it: saving
+/// checks a name only when it changes it (ADR-116), so a pair of names that already clash can
+/// still be edited. The form and [`update_connection`] decide it here, so they cannot drift.
+fn keeps_name(entry: &ConnectionEntry, name: &str) -> bool {
+    entry.file.name == non_empty(name)
+}
+
+/// Whether `name` is free for the edited connection `id`, as saving the edit decides (ADR-116):
+/// a name it keeps is always free; a new one is checked in the connection's own layer and
+/// folder, where it never collides with itself. A connection that no longer exists is left to
+/// saving's own error.
+pub fn edited_connection_name_taken(
+    config: &Config,
+    id: &ConnectionId,
+    name: &str,
+) -> ConnectionNameCheck {
+    let Some(entry) = config.connection(id) else {
+        return ConnectionNameCheck::Free;
+    };
+    if keeps_name(entry, name) {
+        return ConnectionNameCheck::Free;
+    }
+    connection_name_taken(
+        config,
+        id.source,
+        &entry.folders().join("/"),
+        name,
+        Some(id),
+    )
+}
+
 /// Saving's refusal of a name in use (ADR-116). Says "already exists", as creating the file
 /// does, so a caller that tries the next name on that answer keeps doing so.
 fn refuse_taken_name(
@@ -1026,7 +1057,7 @@ pub fn update_connection(
     let old = &entry.file;
     // Renaming it to a name another connection there has is refused (ADR-116); keeping its
     // name is not checked, so connections whose names already clash can still be edited.
-    if old.name != new.name {
+    if !keeps_name(entry, &draft.name) {
         refuse_taken_name(
             config,
             id.source,
