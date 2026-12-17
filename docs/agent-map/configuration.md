@@ -49,7 +49,10 @@
   as it is typed (`connection_name_check`), `add_connection`, an `update_connection` that
   changes the name, and paste's next free name: in the layer and folder it is saved in,
   another connection's file stem or another connection's name with the same `slug`, or a file
-  there that did not load; the edited connection never collides with itself. Its refusal says
+  there that did not load; the edited connection never collides with itself. An edit's check
+  is `edited_connection_name_taken`: a name the edit keeps (`keeps_name`, the comparison
+  `update_connection` makes) is free, so the form never disables Save on connections whose
+  names already clash and the user did not rename. Saving's refusal says
   "already exists", which the import's next-name loop relies on (`connection_import.rs`).
   Tests: `tests/connection_names.rs`.
   Every password written to the keychain goes through `secrets::store`, which reads it back
