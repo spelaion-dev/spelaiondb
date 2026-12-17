@@ -19,7 +19,7 @@ import { createServer as createHttpServer } from "node:http";
 import { crc32, deflateSync, gunzipSync } from "node:zlib";
 import { createCipheriv } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { commandLines, requestClose } from "./processes.mjs";
@@ -1350,6 +1350,32 @@ try {
   assert.equal(await editorDivider.getAttribute("aria-valuenow"), "42");
   await run(panel);
   await panel.locator(ROWS, { hasText: "6 rows" }).waitFor();
+  // The pictures the docs site shows (SDB-691): named, taken in the demo repository's Shop
+  // connection and nothing else, in both themes, and listed in docs-shots/manifest.json with the
+  // window's size. The release workflow runs only this step on a tagged build, checks the size
+  // and uploads the folder as release assets (CONTRIBUTING.md names them). They leave
+  // nothing behind: the aggregation tab stays as it was and the theme goes back.
+  // Needs (e2e/steps.mjs): the aggregation tab the step before opened.
+  step("docs screenshots: the editor with its result, in both themes", { needs: ["SQLite: aggregation"] });
+  {
+    const docsShots = join(shots, "docs-shots");
+    mkdirSync(docsShots, { recursive: true });
+    const taken = [];
+    for (const theme of ["light", "dark"]) {
+      const putBack = await lookOf(theme);
+      await settled();
+      const name = `query-results-${theme}`;
+      await page.screenshot({ path: join(docsShots, `${name}.png`) });
+      taken.push({ name: `${name}.png`, theme, ...(await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))) });
+      await putBack();
+    }
+    writeFileSync(join(docsShots, "manifest.json"), `${JSON.stringify({ shots: taken }, null, 2)}\n`);
+    // Nothing on a picture may name a person or a real host: the page's text is the demo's.
+    const text = await page.evaluate(() => document.body.innerText);
+    for (const own of [userInfo().username, hostname()]) {
+      assert.ok(own.length < 4 || !text.toLowerCase().includes(own.toLowerCase()), `the page shows "${own}", which does not belong on a documentation picture`);
+    }
+  }
   step("results: elapsed time, cancellation and toolbar Refresh (SDB-430)");
   // Its runs stay out of the history, which the history step counts.
   await setHistorySaving("Shop (SQLite)", false);

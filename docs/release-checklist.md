@@ -43,6 +43,9 @@ Start from an account or a machine without SpelaionDB settings, or say that it h
    version's release notes and its reference pages (command line, MCP tools, engines, shortcuts,
    configuration files). If it still shows the previous version, run `spelaiondb-doc`'s deploy
    workflow by hand and give it the tag, then look again.
+9. **The docs pictures.** The release carries `docs-manifest.json` and the `docs-*.png` files it
+   lists. If the "Docs screenshots" job of the release run failed, run it again from the
+   Actions page; the release is not held back by it.
 
 ## Never checked on these systems
 

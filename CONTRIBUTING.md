@@ -253,6 +253,15 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
   step, or run it in a full run, before you treat it as a regression. Then add the missing `needs`.
   A selected run sets `SPELAION_E2E_SELECTED=1` for the test. One step uses it: the history step
   counts the history from what it finds.
+
+  The step "docs screenshots" takes the pictures the docs site shows (SDB-691): PNGs named
+  `query-results-light` and `-dark` in `e2e/screenshots/docs-shots/`, with a `manifest.json` that
+  lists each one and the window's size. A tagged release runs only that step (`release.yml`, job
+  "Docs screenshots") on a 1400×900 window and uploads them as release assets named
+  `docs-<name>.png` and `docs-manifest.json`; they are never committed. A new picture is a new
+  `page.screenshot` in that step, in the demo's Shop connection, with nothing on it that names a
+  person, a host or a secret (the step already fails if the page shows the user's name or the
+  machine's).
 - **Linux**: `node e2e/smoke-linux.mjs` (from `apps/desktop`). WebKitGTK has no debugging port,
   so this pass speaks WebDriver to `tauri-driver` (which it starts itself), in front of
   WebKitWebDriver. It is shorter: start, repository trust, a query on SQLite, DuckDB, PostgreSQL,

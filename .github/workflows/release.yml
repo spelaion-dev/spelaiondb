@@ -15,6 +15,10 @@
 # never name a secret, and build without update artifacts (`tauri.rehearsal.conf.json`), so
 # nothing is signed and no `latest.json` is written.
 #
+# Docs pictures: on a tag, the job `docs-shots` takes them with the smoke test's step "docs
+# screenshots" and `docs-shots-upload` adds them to the release (SDB-691). They do not hold the
+# release back.
+#
 # Versions: actions are pinned to a commit (the comment names the release) and Rust to a
 # version, the same ones as `ci.yml`, so a release is built with what CI tested: bump both
 # together.
@@ -188,6 +192,97 @@ jobs:
           # packages as the build step above, so the CLI's features match and nothing but the
           # app's crate is built again.
           args: --config src-tauri/tauri.release.conf.json ${{ matrix.args }} -- --locked -p spelaion-desktop -p spelaion-cli
+
+  # The pictures the docs site shows (SDB-691). The smoke test's step "docs screenshots" runs
+  # alone against an e2e build of the tagged commit (the release installers have no debugging
+  # port) and its PNGs go up as release assets named `docs-<name>.png`, plus
+  # `docs-manifest.json` (name, theme and window size of each); they are never committed.
+  # Not a need of `publish`: a failed picture must not hold a release back, the run just
+  # shows red and the pictures are uploaded by hand or by running the job again. The build
+  # only reads the repository; the job that holds `contents: write` only uploads files.
+  docs-shots:
+    name: Docs screenshots
+    needs: create
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: 1.99.1
+      - run: npm ci
+        working-directory: apps/desktop
+      # The same build as smoke-windows.yml's (it is never published).
+      - name: Build the app and CLI with the e2e feature
+        working-directory: apps/desktop
+        env:
+          CARGO_BUILD_JOBS: 3
+        run: npx tauri build --no-bundle -- --locked -p spelaion-desktop -p spelaion-cli -p spelaion-plugin-fetch --features spelaion-desktop/e2e
+      - name: Put the pinned plugins next to the app
+        shell: bash
+        run: target/release/spelaion-fetch-plugins.exe --into target/release > /dev/null
+      # The window is 1400×900 only on a screen that holds it (the runner's is 1024×768).
+      - name: Give the runner a 1920×1080 screen
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Add-Type -AssemblyName System.Windows.Forms
+          $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          if ($screen.Width -lt 1920 -or $screen.Height -lt 1080) { throw "the screen is still $($screen.Width)×$($screen.Height)" }
+      - name: Take the docs screenshots
+        working-directory: apps/desktop
+        shell: bash
+        run: node e2e/smoke.mjs --only "docs screenshots"
+      - name: Check the pictures are all there and the window was 1400×900
+        working-directory: apps/desktop/e2e/screenshots/docs-shots
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const { shots } = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+            if (shots.length === 0) throw new Error("no pictures in manifest.json");
+            for (const s of shots) {
+              if (!fs.existsSync(s.name)) throw new Error(`${s.name} is missing`);
+              if (s.width !== 1400 || s.height !== 900) throw new Error(`${s.name}: the window was ${s.width}×${s.height}, not 1400×900`);
+            }
+            console.log(`${shots.length} pictures, all 1400×900`);'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-shots
+          path: apps/desktop/e2e/screenshots/docs-shots/
+          if-no-files-found: error
+          retention-days: 7
+
+  docs-shots-upload:
+    name: Docs screenshots · upload to the release
+    needs: docs-shots
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docs-shots
+          path: docs-shots
+      - name: Upload them as release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd docs-shots
+          for f in *.png; do mv "$f" "docs-$f"; done
+          mv manifest.json docs-manifest.json
+          gh release upload "$GITHUB_REF_NAME" docs-*.png docs-manifest.json --clobber --repo "$GITHUB_REPOSITORY"
 
   publish:
     name: Publish
