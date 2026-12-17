@@ -286,7 +286,10 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
 - A change that users can see updates the matching page of [`docs/guide/`](docs/guide/README.md)
   in the same pull request (the guide's README says which page covers what), or the description
   says why no page applies. Reference pages in `docs/reference/` are generated, not edited by
-  hand (ADR-114).
+  hand (ADR-114). A pull request that touches those folders or `schema/` also runs the "Docs
+  check", which builds the docs site with your changes: a broken link or a page without a title
+  fails it. To try it, run `node scripts/sync-content.mjs <this checkout>` and `npm run build`
+  in a checkout of `spelaion-dev/spelaiondb-doc`.
 - Commit subjects go into the release notes as they are, so write them to be read there.
 - **Sign off every commit** (`git commit -s`): the `Signed-off-by` line certifies the
   [Developer Certificate of Origin](https://developercertificate.org/), that you have the right
