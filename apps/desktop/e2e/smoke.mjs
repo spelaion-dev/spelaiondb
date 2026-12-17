@@ -1352,8 +1352,8 @@ try {
   await panel.locator(ROWS, { hasText: "6 rows" }).waitFor();
   // The pictures the docs site shows (SDB-691): named, taken in the demo repository's Shop
   // connection and nothing else, in both themes, and listed in docs-shots/manifest.json with the
-  // window's size. The release workflow runs only this step on a tagged build, checks the size
-  // and uploads the folder as release assets (CONTRIBUTING.md names them). They leave
+  // window's size. On a tag, smoke-windows.yml runs it (with the rest, up to the cut), checks the
+  // size and attaches the folder to the release as assets (CONTRIBUTING.md names them). They leave
   // nothing behind: the aggregation tab stays as it was and the theme goes back.
   // Needs (e2e/steps.mjs): the aggregation tab the step before opened.
   step("docs screenshots: the editor with its result, in both themes", { needs: ["SQLite: aggregation"] });
