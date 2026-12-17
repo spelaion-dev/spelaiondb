@@ -1854,8 +1854,9 @@ fn connection_function_problems(lines: Vec<String>) -> Vec<FunctionEntryProblemI
 
 /// Whether the form's name is free where the connection would be saved (ADR-116), with the
 /// rule saving applies: for a new connection, `personal`'s layer (else the open folder
-/// `repository`, or the shown one) and `folder`; for `editing`, its own layer and folder, where
-/// it never collides with itself. The form asks as the name is typed; saving checks again.
+/// `repository`, or the shown one) and `folder`; for `editing`, the core's
+/// `edited_connection_name_taken` (a name it keeps is free). The form asks as the name is
+/// typed; saving checks again.
 #[command]
 async fn connection_name_check(
     name: String,
@@ -1868,11 +1869,7 @@ async fn connection_name_check(
     let check = match editing {
         Some(key) => {
             let (config, id) = state.connection_config(&key).await?;
-            let folder = config
-                .connection(&id)
-                .map(|entry| entry.folders().join("/"))
-                .unwrap_or_default();
-            spelaion_config::connection_name_taken(&config, id.source, &folder, &name, Some(&id))
+            spelaion_config::edited_connection_name_taken(&config, &id, &name)
         }
         None => {
             let source = if personal {

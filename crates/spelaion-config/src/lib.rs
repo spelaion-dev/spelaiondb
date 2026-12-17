@@ -82,7 +82,7 @@ pub use draft::{
     CloudToken, ConnectionDraft, ConnectionNameCheck, FunctionEntryProblem, KubernetesDraft,
     PasswordChoice, SessionDraft, add_connection, connection_name_taken,
     connection_password_stored, connection_revision, connections_dir, delete_connection,
-    function_entry_problems, normalize_tags, slug, update_connection,
+    edited_connection_name_taken, function_entry_problems, normalize_tags, slug, update_connection,
     update_connection_at_revision,
 };
 pub use edit::{

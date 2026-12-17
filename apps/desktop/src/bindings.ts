@@ -1448,8 +1448,9 @@ export const commands = {
 	/**
 	 *  Whether the form's name is free where the connection would be saved (ADR-116), with the
 	 *  rule saving applies: for a new connection, `personal`'s layer (else the open folder
-	 *  `repository`, or the shown one) and `folder`; for `editing`, its own layer and folder, where
-	 *  it never collides with itself. The form asks as the name is typed; saving checks again.
+	 *  `repository`, or the shown one) and `folder`; for `editing`, the core's
+	 *  `edited_connection_name_taken` (a name it keeps is free). The form asks as the name is
+	 *  typed; saving checks again.
 	 */
 	connectionNameCheck: (name: string, personal: boolean, folder: string, editing: ConnectionKeyItem_Deserialize | null, repository: string | null) => typedError<ConnectionNameCheckItem, string>(__TAURI_INVOKE("connection_name_check", { name, personal, folder, editing, repository })),
 	/**

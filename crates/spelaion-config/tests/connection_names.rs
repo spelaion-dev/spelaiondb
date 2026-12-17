@@ -6,7 +6,7 @@ use crate::common;
 use common::{FakeBackend, Fixture, personal, team};
 use spelaion_config::{
     ConnectionDraft, ConnectionNameCheck, Source, add_connection, connection_name_taken,
-    paste_connection, update_connection,
+    edited_connection_name_taken, paste_connection, update_connection,
 };
 
 const ORDERS: &str = r#"schema_version = 1
@@ -73,6 +73,47 @@ fn connection_names_never_collide_with_the_connection_being_edited() {
     assert_eq!(check("Orders"), ConnectionNameCheck::Free);
     assert_eq!(check("ORDERS"), ConnectionNameCheck::Free);
     assert_eq!(check("Billing"), taken("Billing"));
+}
+
+#[test]
+fn connection_names_kept_by_an_edit_are_free_as_saving_decides() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("names-edit-check");
+    let backend = FakeBackend::default();
+    // Two connections whose names already clash, as an older version could save them.
+    fx.write("user/connections/orders.toml", ORDERS);
+    fx.write("user/connections/orders-copy.toml", ORDERS);
+    fx.write("user/connections/billing.toml", &named("Billing"));
+    fx.write("user/connections/prod/orders.toml", ORDERS);
+    let config = fx.config();
+    let copy = personal("orders-copy");
+    let check = |name: &str| edited_connection_name_taken(&config, &copy, name);
+
+    // The form opened on the copy, its name untouched: free, and saving agrees.
+    assert_eq!(check("Orders"), ConnectionNameCheck::Free);
+    assert_eq!(check("  Orders "), ConnectionNameCheck::Free);
+    let mut draft = ConnectionDraft::from_entry(config.connection(&copy).unwrap());
+    draft.host = "other.internal".into();
+    update_connection(&config, &copy, &draft, None, &backend).unwrap();
+
+    // A changed name is checked in its own folder, and saving refuses the same.
+    let config = fx.config();
+    let check = |name: &str| edited_connection_name_taken(&config, &copy, name);
+    assert_eq!(check("ORDERS"), taken("Orders"));
+    assert_eq!(check("Billing"), taken("Billing"));
+    assert_eq!(check("Stock"), ConnectionNameCheck::Free);
+    let mut draft = ConnectionDraft::from_entry(config.connection(&copy).unwrap());
+    draft.name = "ORDERS".into();
+    let refused = update_connection(&config, &copy, &draft, None, &backend)
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("already exists here"), "{refused}");
+
+    // A connection that no longer exists is left to saving's own error.
+    assert_eq!(
+        edited_connection_name_taken(&config, &personal("gone"), "Orders"),
+        ConnectionNameCheck::Free
+    );
 }
 
 #[test]
