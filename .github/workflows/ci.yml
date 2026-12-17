@@ -386,4 +386,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+      # A prebuilt cargo-deny binary (the same version cargo-deny-action v2.1.1 ran), not that
+      # action: it builds a Docker image, and Docker Hub's rate limit failed this required job.
+      # install-action checks the download against the checksums it ships.
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-deny@0.20.2
+      - run: cargo deny --all-features --log-level warn check
