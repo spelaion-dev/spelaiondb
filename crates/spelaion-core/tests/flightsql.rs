@@ -241,7 +241,7 @@ async fn gizmosql_through_two_bastions() {
 // What each backend reads and runs when the Flight SQL plugin sends it one text as one query
 // request, as SpelaionDB does (ADR-079, point 7). The DuckDB backend is testing/docker's GizmoSQL
 // (`SPELAION_TEST_GIZMOSQL`); the SQLite backend is `SPELAION_TEST_GIZMOSQL_SQLITE`, the same
-// image with `DATABASE_BACKEND=sqlite`. The findings are in docs/agent-map/engines.md.
+// image with `DATABASE_BACKEND=sqlite`. The findings are in docs/agent-map/engines-standard-sql-and-more.md.
 
 fn sqlite_backend() -> Option<(String, u16)> {
     let Ok(addr) = std::env::var("SPELAION_TEST_GIZMOSQL_SQLITE") else {
