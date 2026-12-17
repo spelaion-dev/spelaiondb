@@ -145,7 +145,7 @@
   per platform by that platform's app job, which ships it inside the app and uploads its archive,
   SDB-129, so a change to the CLI's packaging goes in both app jobs, notes from
   `docs/releases/vX.Y.Z.md` plus every commit since the previous tag, from
-  `scripts/release-notes.sh`, so commit subjects must read well in a changelog); the tag must
+  `scripts/release-notes.sh`, so commit subjects must read well in a changelog; it leaves out `fixup!`/`squash!` subjects and commits that only touch `docs/agent-map/` or `docs/ui-guidelines.md`); the tag must
   match the version in `Cargo.toml` and `tauri.conf.json`. Pushing a branch `release-test/<x>`
   runs the same workflow as a rehearsal: the same installers and CLI archives, uploaded as the
   run's artifacts and checked by `scripts/check-release-plugins.sh` (each pinned plugin next to

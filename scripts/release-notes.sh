@@ -29,9 +29,12 @@ cat "$notes"
 echo
 echo "## Everything in this release"
 echo
-# Oldest first; merge commits and the version bump say nothing new.
-git log --no-merges --reverse --format="- %s ([%h]($repo/commit/%H))" "$range" |
-  grep -v '^- Release [0-9]' || true
+# Oldest first; merge commits, the version bump, fixups left in a branch and commits that only
+# touch the agents' own notes (`docs/agent-map/`, `docs/ui-guidelines.md`) say nothing new to
+# a user (SDB-625). A commit that also touches anything else stays.
+git log --no-merges --reverse --format="- %s ([%h]($repo/commit/%H))" "$range" \
+  -- . ':(exclude)docs/agent-map' ':(exclude)docs/ui-guidelines.md' |
+  grep -v -e '^- Release [0-9]' -e '^- \(fixup\|squash\)! ' || true
 if [ -n "$previous" ]; then
   echo
   echo "**Full changelog:** [$previous...$tag]($repo/compare/$previous...$tag)"
