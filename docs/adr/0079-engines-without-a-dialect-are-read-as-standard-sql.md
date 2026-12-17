@@ -118,7 +118,7 @@ are in the same place (ADR-041, point 5; ADR-065, point 5: they keep the standar
    keeps the standard reading: its differences from the standard (`E'…'` strings, dollar quotes,
    nested comments) are point 6's markers. It runs every statement of one request, which is what
    those markers guard against. Neither backend has a read barrier SpelaionDB could rely on
-   (`docs/agent-map/engines.md`).
+   (`docs/agent-map/engines-standard-sql-and-more.md`).
 
 ## Options not taken
 - **An explicitly selected core dialect** (the investigation's first option, and the most
