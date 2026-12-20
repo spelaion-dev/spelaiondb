@@ -3,9 +3,12 @@
 // with a stop at the first cell that does not succeed, and an HTML export.
 //
 // Opening a notebook runs nothing and connects nothing: a cell runs only on the user's click.
-// A cell runs as an editor script: the core expands its `{{name}}` references into CTEs, asks
+// A cell runs as an editor query: the core writes in its `${name}` variables and `:name`
+// parameters and expands its `{{name}}` references into CTEs (`expand_notebook_cell`), asks
 // which statements need a confirmation, and runs it through the same `check_run` (the read-only
-// barrier and the guard). The page holds the cells and what each run said, never a row.
+// barrier and the guard), its first page only when the core can page it exactly (ADR-054). The
+// tab has the editor's database and schema pickers (SDB-536). The page holds the cells and what
+// each run said, never a row.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -25,7 +28,9 @@ import { chooseSavePath } from "../dialogs";
 import { useConnectionName } from "../folders";
 import { cellId, newNotebookCellName, notebookCellsReferenced, notebookOf, readNotebookCells, setCells, syncNotebookText } from "../notebook";
 import { endResult } from "../runResults";
-import { useApp, useDialogs, type NotebookCell, type ResultMeta, type Tab } from "../store";
+import type { Job } from "../jobs";
+import { cancelRowLoad, countQueryResult, goToQueryRow, loadMoreQueryRows, loadQueryRowsUntil, type PagingHost } from "../queryPaging";
+import { DEFAULT_PAGE_SIZE, useApp, useDialogs, type NotebookCell, type ResultMeta, type SortState, type Tab } from "../store";
 import { CONNECTING, DISCONNECTED, connectFailed, connectedWith, isRunning, lostSession, serverVersion, statusName } from "../tabState";
 import { byteToIndex } from "../text";
 import { ResultChart, standaloneSvg } from "./ResultChart";
@@ -36,6 +41,8 @@ import { sqlEditorColors, sqlEditorTheme } from "./SqlEditor";
 import { TransactionControls } from "./TransactionControls";
 import { ObjectSource } from "./ObjectBar";
 import { Icon } from "./Icons";
+import { SessionPickersView, useSessionPickers } from "./SessionPickers";
+import { VariablesDialog } from "./VariablesDialog";
 
 /** The SQL cell's own key: runs the cell (the region's own key, as the guidelines' map says). */
 const RUN_CELL_KEY = "Mod-Enter";
@@ -51,7 +58,18 @@ type CellRun =
   | { kind: "failed"; results: ResultMeta[]; messages: string[]; error: string };
 
 /** How a cell's run ended, for Run all. */
-type Outcome = { kind: "ok" } | { kind: "failed"; error: string } | { kind: "declined" } | { kind: "cancelled" } | { kind: "notConnected" };
+type Outcome = { kind: "ok" } | { kind: "failed"; error: string } | { kind: "declined" } | { kind: "valuesCancelled" } | { kind: "cancelled" } | { kind: "notConnected" };
+
+/** What a cell's grid asks of the notebook to move through a paged result (ADR-054), by result. */
+type CellPages = {
+  loadMore(result: number): Promise<number>;
+  count(result: number): void;
+  pageSize(result: number, size: number): void;
+  sort(result: number, sort: SortState[]): Promise<boolean>;
+  goToRow(result: number, row: number): void;
+  loadRows(result: number, until: number | null): Promise<number | null>;
+  cancelLoad(): void;
+};
 
 /** Run all's state on the page: idle, going (which cell), or ended with its summary. */
 type RunAll =
@@ -90,6 +108,25 @@ export function NotebookTab({ tab }: { tab: Tab }) {
   const busy = useRef(false);
   const stopAll = useRef(false);
   const running = sessionRunning || runAll.kind === "running" || Object.values(runs).some((run) => run.kind === "running");
+  const [variablesOpen, setVariablesOpen] = useState(false);
+  /** The rows a cell's first page holds, and each page after it (ADR-054). */
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  /** The runs as last drawn, for the paging's reads between renders. */
+  const runsRef = useRef(runs);
+  runsRef.current = runs;
+  /** One page load at a time in the notebook, and a load of many pages for its Cancel. */
+  const pageBusy = useRef(false);
+  const rowLoad = useRef<{ job: Job; result: number } | null>(null);
+  const pageLoading = Object.values(runs).some((run) => run.results.some((result) => result.paging?.loading));
+
+  // The database and schema pickers, as an editor tab has them (ADR-037, ADR-074, SDB-536).
+  const pickers = useSessionPickers(tab, connection, {
+    running,
+    blocked: () => (pageBusy.current ? t("notebook.pageLoading") : null),
+    // The rows on screen were read in the other database: their pages can no longer be fetched.
+    onMoved: () => setRuns((current) => Object.fromEntries(Object.entries(current).map(([id, run]) => [id, { ...run, results: run.results.map((result) => ({ ...result, paging: undefined })) }]))),
+    onNotice: setNotice,
+  });
 
   // An opened or restored notebook's cells are read from its text; nothing runs.
   useEffect(() => {
@@ -205,9 +242,47 @@ export function NotebookTab({ tab }: { tab: Tab }) {
     setRuns((current) => ({ ...current, [cell]: update(current[cell]) }));
   }
 
-  /** Runs one SQL cell as the editor runs a script, after the core expanded its references. */
+  /** The cell at `index` ready to run, as the core writes it (`expand_notebook_cell`): its
+   *  `${name}` variables (the tab's over its connection's; one without a value is asked for and
+   *  kept for this tab, SDB-383), its `:name` parameters (asked every run, their last values in
+   *  this tab offered again) and its references expanded. `null` when the user cancels a
+   *  question; throws what the core refuses. */
+  async function prepareCell(index: number, current: NotebookCell[]): Promise<string | null> {
+    let variables = tabNow()?.variables ?? {};
+    let params: Record<string, string> | null = null;
+    // The variables asked, then the parameters, then the cell is ready: three answers at most.
+    for (let step = 0; step < 3; step++) {
+      const prepared = await call(commands.expandNotebookCell(tab.id, notebookOf(tabNow() ?? tab, current), index, variables, params));
+      switch (prepared.kind) {
+        case "ready":
+          return prepared.sql;
+        case "needsVariables": {
+          const asked = await useDialogs.getState().askParams(prepared.missing, {}, true);
+          if (!asked) return null;
+          variables = { ...variables, ...asked };
+          updateTab(tab.id, { variables });
+          break;
+        }
+        case "needsParams": {
+          const remembered = tabNow()?.params ?? {};
+          const values = await useDialogs.getState().askParams(prepared.names, remembered);
+          if (!values) return null;
+          updateTab(tab.id, { params: { ...remembered, ...values } });
+          params = values;
+          break;
+        }
+        default: {
+          const never: never = prepared;
+          return never;
+        }
+      }
+    }
+    throw new Error(t("notebook.valuesUnsettled"));
+  }
+
+  /** Runs one SQL cell as the editor runs a query, once the core prepared it. */
   async function runCell(id: string): Promise<Outcome> {
-    if (busy.current) return { kind: "cancelled" };
+    if (busy.current || pageBusy.current) return { kind: "cancelled" };
     busy.current = true;
     try {
       if (!(await ensureConnected())) return { kind: "notConnected" };
@@ -218,101 +293,174 @@ export function NotebookTab({ tab }: { tab: Tab }) {
       if (!cell.text.trim()) return { kind: "ok" };
       let sql: string;
       try {
-        sql = (await call(commands.expandNotebookCell(tab.id, notebookOf(tabNow() ?? tab, current), index))).sql;
+        const prepared = await prepareCell(index, current);
+        if (prepared === null) return { kind: "valuesCancelled" };
+        sql = prepared;
       } catch (e) {
         const error = message(e);
         setRun(id, (run) => ({ kind: "failed", results: run?.results ?? [], messages: [], error }));
         return { kind: "failed", error };
       }
-      // The core says which statements need a confirmation; without it, it refuses the run.
-      const risky = await call(commands.scriptRisks(tab.id, sql)).catch(() => []);
-      let confirmed = false;
-      if (risky.length > 0) {
-        const statements = risky.map((r) => ({ sql: sql.slice(byteToIndex(sql, r.start), byteToIndex(sql, r.end)), risk: r.risk }));
-        if (!(await useDialogs.getState().askRisks(connection?.name ?? "", statements))) return { kind: "declined" };
-        confirmed = true;
-      }
-      const startedAt = performance.now();
-      let failure: string | null = null;
-      let cancelled = false;
-      setRun(id, (run) => ({ kind: "running", results: run?.results ?? [], messages: [] }));
-      const channel = new Channel<ScriptEvent>();
-      let finish: (() => void) | undefined;
-      const finished = new Promise<void>((resolve) => { finish = resolve; });
-      const failures = new Map<number, string>();
-      channel.onmessage = (event) => {
-        switch (event.kind) {
-          case "runStarted":
-            setRun(id, (run) => ({ kind: "running", results: (run?.results ?? []).filter((r) => !event.closed.includes(r.id)), messages: [] }));
-            break;
-          case "resultStarted": {
-            const started: ResultMeta = { id: event.result, statement: event.index, columns: event.columns, rows: 0, end: { kind: "loading" }, ...(event.name ? { name: event.name } : {}) };
-            setRun(id, (run) => ({ kind: "running", messages: run?.messages ?? [], results: [...(run?.results ?? []).filter((r) => r.id !== event.replaces && !event.closed.includes(r.id)), started] }));
-            setShown((s) => ({ ...s, [id]: event.result }));
-            break;
-          }
-          case "rows":
-            setRun(id, (run) => (run ? { ...run, results: run.results.map((r) => (r.id === event.result ? { ...r, rows: event.totalRows } : r)) } : run!));
-            break;
-          case "resultEnded":
-            setRun(id, (run) => (run ? { ...run, results: endResult(run.results, event.result, event.end) } : run!));
-            break;
-          case "notice":
-            setRun(id, (run) => (run ? { ...run, messages: [...run.messages, `${event.severity}: ${event.message}`] } : run!));
-            break;
-          case "statementFinished": {
-            const text = event.rowsAffected == null
-              ? t("notebook.statementOk", { index: event.index + 1 })
-              : t("notebook.statementRows", { index: event.index + 1, count: event.rowsAffected, rows: numbers.format(event.rowsAffected) });
-            setRun(id, (run) => (run ? { ...run, messages: [...run.messages, text] } : run!));
-            break;
-          }
-          case "statementFailed":
-            failures.set(event.index, event.message);
-            failure ??= event.message;
-            if (event.end === "cancelled") cancelled = true;
-            break;
-          case "errorPaused": {
-            // The core waits for the answer to this ticket; the dialog only asks (ADR-035).
-            const ticket = event.ticket;
-            void useDialogs.getState()
-              .askScriptError({ tab: tab.id, statement: event.index + 1, message: failures.get(event.index) ?? "", remaining: event.remaining })
-              .then((answer) => call(commands.answerScriptError(tab.id, ticket, answer)))
-              .catch(() => undefined);
-            break;
-          }
-          case "scriptFinished": {
-            const elapsedMs = performance.now() - startedAt;
-            if (event.summary.stop?.kind === "cancelled") cancelled = true;
-            const error = failure ?? (event.summary.stop ? t(`messages.stop.${event.summary.stop.kind}`, { index: event.summary.stop.index + 1 }) : null);
-            if (failure === null && error) failure = error;
-            setRun(id, (run) => error
-              ? { kind: "failed", results: run?.results ?? [], messages: run?.messages ?? [], error }
-              : { kind: "done", results: run?.results ?? [], messages: run?.messages ?? [], elapsedMs });
-            useApp.getState().refreshHistory();
-            finish?.();
-            break;
-          }
-          case "statementStarted":
-          case "historyWarning":
-            break;
-        }
-      };
-      try {
-        await call(commands.runNotebookCell(tab.id, id, sql, confirmed, runOptionsOf(tabNow() ?? tab), channel));
-        // The command returns once the run started; Run all goes on only when it has ended.
-        await finished;
-      } catch (e) {
-        // Refused before it started (the read-only barrier, the guard): nothing ran.
-        const error = message(e);
-        setRun(id, (run) => ({ kind: "failed", results: run?.results ?? [], messages: [], error }));
-        return { kind: "failed", error };
-      }
-      if (cancelled) return { kind: "cancelled" };
-      return failure ? { kind: "failed", error: failure } : { kind: "ok" };
+      return await runPrepared(id, sql, pageSize, []);
     } finally {
       busy.current = false;
     }
+  }
+
+  /** Runs a cell's prepared SQL: its first page of `size` rows when the core can page it
+   *  exactly, ordered by the grid's `sort` first (ADR-054), else as written. The caller holds
+   *  `busy`. */
+  async function runPrepared(id: string, sql: string, size: number, sort: SortState[]): Promise<Outcome> {
+    // The core says which statements need a confirmation; without it, it refuses the run.
+    const risky = await call(commands.scriptRisks(tab.id, sql)).catch(() => []);
+    let confirmed = false;
+    if (risky.length > 0) {
+      const statements = risky.map((r) => ({ sql: sql.slice(byteToIndex(sql, r.start), byteToIndex(sql, r.end)), risk: r.risk }));
+      if (!(await useDialogs.getState().askRisks(connection?.name ?? "", statements))) return { kind: "declined" };
+      confirmed = true;
+    }
+    const startedAt = performance.now();
+    let failure: string | null = null;
+    let cancelled = false;
+    // The page the run reads, when the core paged it: the cell's own SQL is what later pages read.
+    let page: NonNullable<ResultMeta["paging"]> | null = null;
+    setRun(id, (run) => ({ kind: "running", results: run?.results ?? [], messages: [] }));
+    const channel = new Channel<ScriptEvent>();
+    let finish: (() => void) | undefined;
+    const finished = new Promise<void>((resolve) => { finish = resolve; });
+    const failures = new Map<number, string>();
+    channel.onmessage = (event) => {
+      switch (event.kind) {
+        case "runStarted":
+          if (event.pageSort != null) page = { sql, pageSize: size, hasMore: false, loading: false, ...(event.pageSort.length ? { sort: event.pageSort } : {}) };
+          setRun(id, (run) => ({ kind: "running", results: (run?.results ?? []).filter((r) => !event.closed.includes(r.id)), messages: [] }));
+          break;
+        case "resultStarted": {
+          const started: ResultMeta = { id: event.result, statement: event.index, columns: event.columns, rows: 0, end: { kind: "loading" }, ...(event.name ? { name: event.name } : {}), ...(page ? { paging: page } : {}) };
+          setRun(id, (run) => ({ kind: "running", messages: run?.messages ?? [], results: [...(run?.results ?? []).filter((r) => r.id !== event.replaces && !event.closed.includes(r.id)), started] }));
+          setShown((s) => ({ ...s, [id]: event.result }));
+          break;
+        }
+        case "rows":
+          setRun(id, (run) => (run ? { ...run, results: run.results.map((r) => (r.id === event.result ? { ...r, rows: event.totalRows } : r)) } : run!));
+          break;
+        case "resultEnded":
+          setRun(id, (run) => (run ? { ...run, results: endResult(run.results, event.result, event.end) } : run!));
+          break;
+        case "notice":
+          setRun(id, (run) => (run ? { ...run, messages: [...run.messages, `${event.severity}: ${event.message}`] } : run!));
+          break;
+        case "statementFinished": {
+          const text = event.rowsAffected == null
+            ? t("notebook.statementOk", { index: event.index + 1 })
+            : t("notebook.statementRows", { index: event.index + 1, count: event.rowsAffected, rows: numbers.format(event.rowsAffected) });
+          setRun(id, (run) => (run ? { ...run, messages: [...run.messages, text] } : run!));
+          break;
+        }
+        case "statementFailed":
+          failures.set(event.index, event.message);
+          failure ??= event.message;
+          if (event.end === "cancelled") cancelled = true;
+          break;
+        case "errorPaused": {
+          // The core waits for the answer to this ticket; the dialog only asks (ADR-035).
+          const ticket = event.ticket;
+          void useDialogs.getState()
+            .askScriptError({ tab: tab.id, statement: event.index + 1, message: failures.get(event.index) ?? "", remaining: event.remaining })
+            .then((answer) => call(commands.answerScriptError(tab.id, ticket, answer)))
+            .catch(() => undefined);
+          break;
+        }
+        case "scriptFinished": {
+          const elapsedMs = performance.now() - startedAt;
+          if (event.summary.stop?.kind === "cancelled") cancelled = true;
+          const error = failure ?? (event.summary.stop ? t(`messages.stop.${event.summary.stop.kind}`, { index: event.summary.stop.index + 1 }) : null);
+          if (failure === null && error) failure = error;
+          setRun(id, (run) => error
+            ? { kind: "failed", results: run?.results ?? [], messages: run?.messages ?? [], error }
+            : { kind: "done", results: run?.results ?? [], messages: run?.messages ?? [], elapsedMs });
+          useApp.getState().refreshHistory();
+          finish?.();
+          break;
+        }
+        case "statementStarted":
+        case "historyWarning":
+        case "echo":
+        case "included":
+        case "setHoldsSemicolon":
+          break;
+      }
+    };
+    try {
+      await call(commands.runNotebookCell(tab.id, id, sql, size, sort, confirmed, runOptionsOf(tabNow() ?? tab), channel));
+      // The command returns once the run started; Run all goes on only when it has ended.
+      await finished;
+    } catch (e) {
+      // Refused before it started (the read-only barrier, the guard): nothing ran.
+      const error = message(e);
+      setRun(id, (run) => ({ kind: "failed", results: run?.results ?? [], messages: [], error }));
+      return { kind: "failed", error };
+    }
+    if (cancelled) return { kind: "cancelled" };
+    return failure ? { kind: "failed", error: failure } : { kind: "ok" };
+  }
+
+  /** A paged result of a cell read again from its first page: with another page size, or ordered
+   *  by the grid's header sort (ADR-054). The cell's prepared SQL runs again, as the editor runs a
+   *  result's query again; its values are not asked again. `false` when it is not paged. */
+  async function rerunPages(id: string, resultId: number, size: number, sort: SortState[]): Promise<boolean> {
+    const paging = runsRef.current[id]?.results.find((result) => result.id === resultId)?.paging;
+    if (!paging) return false;
+    if (busy.current || pageBusy.current || running) throw new Error(t("results.sortBusy"));
+    busy.current = true;
+    try {
+      if (!(await ensureConnected())) return false;
+      await runPrepared(id, paging.sql, size, sort);
+      return true;
+    } finally {
+      busy.current = false;
+    }
+  }
+
+  /** A cell's results as `queryPaging.ts` moves through them. */
+  function pagesOf(id: string): PagingHost {
+    return {
+      session: tab.id,
+      result: (resultId) => runsRef.current[id]?.results.find((result) => result.id === resultId),
+      patch: (resultId, update) => setRuns((current) => {
+        const run = current[id];
+        return run ? { ...current, [id]: { ...run, results: run.results.map((result) => (result.id === resultId ? update(result) : result)) } } : current;
+      }),
+      busy: pageBusy,
+      load: rowLoad,
+      blocked: () => busy.current || isRunning(tabNow()),
+      notice: setNotice,
+      t,
+      numbers,
+      language: i18n.language,
+    };
+  }
+
+  function cellPages(id: string): CellPages {
+    return {
+      loadMore: (result) => loadMoreQueryRows(pagesOf(id), result),
+      count: (result) => void countQueryResult(pagesOf(id), result),
+      pageSize: (result, size) => {
+        setPageSize(size);
+        // The grid's sort of the pages stays: the new pages are read in the same order.
+        const sort = runsRef.current[id]?.results.find((r) => r.id === result)?.paging?.sort ?? [];
+        void rerunPages(id, result, size, sort).catch((e: unknown) => setNotice({ text: message(e), error: true }));
+      },
+      sort: async (result, sort) => {
+        const paging = runsRef.current[id]?.results.find((r) => r.id === result)?.paging;
+        if (!paging) return false;
+        if (sort.length > 0 && !(await call(commands.queryPageSupported(tab.id, paging.sql, sort)).catch(() => false))) return false;
+        return rerunPages(id, result, paging.pageSize, sort);
+      },
+      goToRow: (result, row) => void goToQueryRow(pagesOf(id), result, row),
+      loadRows: (result, until) => loadQueryRowsUntil(pagesOf(id), result, until),
+      cancelLoad: () => cancelRowLoad(pagesOf(id)),
+    };
   }
 
   /** Every SQL cell from the top, one after another, stopping at the first that does not
@@ -339,13 +487,16 @@ export function NotebookTab({ tab }: { tab: Tab }) {
     await call(commands.cancel(tab.id)).catch(() => undefined);
   }
 
+  /** "Show the SQL that runs": the cell as the core prepares it, its values asked as a run asks
+   *  them. Nothing runs. */
   async function showExpanded(id: string) {
     if (expanded[id] !== undefined) { setExpanded(({ [id]: _closed, ...rest }) => rest); return; }
     const current = cellsNow();
     const index = current.findIndex((cell) => cell.id === id);
     if (!(await ensureConnected())) return;
     try {
-      const sql = (await call(commands.expandNotebookCell(tab.id, notebookOf(tabNow() ?? tab, current), index))).sql;
+      const sql = await prepareCell(index, current);
+      if (sql === null) return;
       setExpanded((s) => ({ ...s, [id]: sql }));
     } catch (e) {
       setRun(id, (run) => ({ kind: "failed", results: run?.results ?? [], messages: [], error: message(e) }));
@@ -396,7 +547,7 @@ export function NotebookTab({ tab }: { tab: Tab }) {
                 onChange={(e) => void changeConnection(e.target.value)}
                 aria-label={t("connection")}
                 title={connection ? connectionTooltip(connection) : t("connection")}
-                disabled={running || status === "connecting" || workspaceChanging}
+                disabled={running || pageLoading || pickers.databaseBusy || status === "connecting" || workspaceChanging}
               >
                 <option value="">{t("noConnection")}</option>
                 {connections.map((c) => (
@@ -407,6 +558,7 @@ export function NotebookTab({ tab }: { tab: Tab }) {
               </select>
             }
           />
+          <SessionPickersView tab={tab} pickers={pickers} disabled={running || pageLoading || workspaceChanging} onConnect={() => void ensureConnected()} />
           {lost ? (
             <span className="status status-lost" role="alert" title={lost.reason}>
               {t("status.lost")}
@@ -427,9 +579,13 @@ export function NotebookTab({ tab }: { tab: Tab }) {
             )}
             <button className="ghost" disabled={!cells} onClick={() => void addCell("sql")} aria-label={t("notebook.addSql")} title={t("notebook.addSql")}><Icon name="plus" /> {t("notebook.sqlCell")}</button>
             <button className="ghost" disabled={!cells} onClick={() => void addCell("markdown")} aria-label={t("notebook.addMarkdown")} title={t("notebook.addMarkdown")}><Icon name="plus" /> {t("notebook.markdownCell")}</button>
+            <button className="ghost" disabled={!cells} onClick={() => setVariablesOpen(true)} title={t("notebook.variablesHint")}>{t("variables.command")}</button>
             <button className="ghost" disabled={!cells || running} onClick={() => void exportHtml()}>{t("notebook.export")}</button>
           </div>
         </div>
+        {variablesOpen && (
+          <VariablesDialog tabId={tab.id} connection={ownConnection} connectionName={connection?.name ?? null} onClose={() => setVariablesOpen(false)} />
+        )}
         {notice && (
           <div className="object-row">
             <span className={notice.error ? "error" : undefined} role={notice.error ? "alert" : "status"}>{notice.text}</span>
@@ -506,6 +662,7 @@ export function NotebookTab({ tab }: { tab: Tab }) {
                   onChart={(result, settings) => setCharts((s) => ({ ...s, [result]: settings }))}
                   onChartShown={(on) => setChartShown((s) => ({ ...s, [cell.id]: on }))}
                   onResults={(update) => setRun(cell.id, (run) => (run ? { ...run, results: update(run.results) } : run!))}
+                  pages={cellPages(cell.id)}
                   viewerOpen={viewerOpen}
                   onViewerOpen={setViewerOpen}
                   viewerWidth={viewerWidth}
@@ -552,6 +709,7 @@ function outcomeText(outcome: Outcome, t: (key: string, values?: Record<string, 
     case "ok": return "";
     case "failed": return outcome.error;
     case "declined": return t("notebook.declined");
+    case "valuesCancelled": return t("notebook.valuesCancelled");
     case "cancelled": return t("notebook.cancelled");
     case "notConnected": return t("notebook.notConnected");
   }
@@ -625,6 +783,7 @@ function SqlCell(props: {
   onChart(result: number, settings: ChartSettings | null): void;
   onChartShown(on: boolean): void;
   onResults(update: (results: ResultMeta[]) => ResultMeta[]): void;
+  pages: CellPages;
   viewerOpen: boolean;
   onViewerOpen(open: boolean): void;
   viewerWidth: number;
@@ -748,9 +907,13 @@ function SqlCell(props: {
                   viewerWidth={props.viewerWidth}
                   onViewerWidth={props.onViewerWidth}
                   pagingLocked={props.running}
-                  onLoadMore={async () => 0}
-                  onCountQuery={() => undefined}
-                  onQueryPageSize={() => undefined}
+                  onLoadMore={() => props.pages.loadMore(active.id)}
+                  onCountQuery={() => props.pages.count(active.id)}
+                  onQueryPageSize={(size) => props.pages.pageSize(active.id, size)}
+                  onQuerySort={(sort) => props.pages.sort(active.id, sort)}
+                  onGoToRow={(row) => props.pages.goToRow(active.id, row)}
+                  onLoadRows={(until) => props.pages.loadRows(active.id, until)}
+                  onCancelLoad={props.pages.cancelLoad}
                   onChart={(columns) => { props.onChart(active.id, defaultChart(active.columns, columns)); props.onChartShown(true); }}
                 />
               )}

@@ -3719,31 +3719,46 @@ async fn run_query_page(
     on_event: Channel<ScriptEvent>,
     state: State<'_, AppState>,
 ) -> CmdResult<()> {
+    let (sql, page) = first_query_page(&state, &session, sql, limit, sort).await?;
+    start_script(
+        &state, &session, sql, confirmed, options, placement, on_event, page, None,
+    )
+    .await
+}
+
+/// What a run of `sql` sends: its first page of `limit` rows when the core can page it exactly
+/// (ADR-054), with the original text and the grid's sort it used; else `sql` as written. An
+/// editor query's and a notebook cell's (SDB-536).
+pub(crate) async fn first_query_page(
+    state: &AppState,
+    session: &str,
+    sql: String,
+    limit: u32,
+    sort: Vec<SortKeyItem>,
+) -> CmdResult<(String, Option<(String, Vec<SortKeyItem>)>)> {
     if !(1..=spelaion_core::MAX_PAGE_ROWS).contains(&u64::from(limit)) {
         return Err(format!(
             "a page holds from 1 to {} rows",
             spelaion_core::MAX_PAGE_ROWS
         ));
     }
-    let open = state.session(&session).await?;
-    let (sql, page) = match spelaion_core::editor_query_page_sql(
-        &open.session,
-        &sql,
-        limit.into(),
-        &sort_keys(sort.clone()),
+    let open = state.session(session).await?;
+    Ok(
+        match spelaion_core::editor_query_page_sql(
+            &open.session,
+            &sql,
+            limit.into(),
+            &sort_keys(sort.clone()),
+        )
+        .await
+        {
+            Some((paged, used_sort)) => (
+                paged,
+                Some((sql, if used_sort { sort } else { Vec::new() })),
+            ),
+            None => (sql, None),
+        },
     )
-    .await
-    {
-        Some((paged, used_sort)) => (
-            paged,
-            Some((sql, if used_sort { sort } else { Vec::new() })),
-        ),
-        None => (sql, None),
-    };
-    start_script(
-        &state, &session, sql, confirmed, options, placement, on_event, page, None,
-    )
-    .await
 }
 
 /// The UI requests subsequent pages of the read it already confirmed. The core only permits

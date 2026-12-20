@@ -6,17 +6,19 @@
 //! the servers need `SPELAION_TEST_PG`, `SPELAION_TEST_MYSQL`, `SPELAION_TEST_MARIADB` and
 //! `SPELAION_TEST_MSSQL` (skipped without them, which does not count as tested).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use futures_util::StreamExt;
 use spelaion_config::Safeguards;
 use spelaion_core::notebook::references::{ReferenceError, expand_cell};
+use spelaion_core::notebook::values::{PreparedCell, prepare_cell};
 use spelaion_core::notebook::{Cell, Notebook, read_notebook_file, write_notebook_file};
 
 use spelaion_core::{
-    CoreEvent, FileFormat, Placement, ResultStore, ResultTabs, SaveCheck, Session, check_read_only,
-    check_run,
+    CoreEvent, FileFormat, Placement, ResultStore, ResultTabs, SaveCheck, Session,
+    append_query_page, check_read_only, check_run, editor_query_page_sql,
 };
 use spelaion_driver_api::{ConnectParams, Driver, Secret, TlsMode, Value};
 
@@ -305,6 +307,114 @@ async fn notebook_cells_reference_each_other_on_every_engine() {
             "{}",
             engine.name
         );
+        let _ = engine.run(&format!("DROP TABLE {t}")).await;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// SDB-536: a cell's `${name}` variables and `:name` parameters are written by the core into each
+/// cell the run brings along before its references expand, and the prepared cell runs and pages
+/// as an editor query does (ADR-054).
+#[tokio::test]
+async fn notebook_cells_take_values_and_page_on_every_engine() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let dir = std::env::temp_dir().join(unique("spelaion-notebook-values"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    for engine in engines(&dir).await {
+        let t = unique("nb_values");
+        engine
+            .run(&format!(
+                "CREATE TABLE {t} (id int NOT NULL PRIMARY KEY, region varchar(20), amount int)"
+            ))
+            .await
+            .unwrap_or_else(|e| panic!("{}: {e}", engine.name));
+        engine
+            .run(&format!(
+                "INSERT INTO {t} VALUES (1, 'north', 10), (2, 'north', 5), (3, 'south', 30), (4, 'south', 99), (5, 'west', 1)"
+            ))
+            .await
+            .unwrap_or_else(|e| panic!("{}: {e}", engine.name));
+        let nb = Notebook {
+            connection: None,
+            cells: vec![
+                sql(
+                    "base",
+                    "SELECT id, region, amount FROM ${tbl} WHERE amount >= :min",
+                ),
+                sql(
+                    "report",
+                    "SELECT region, COUNT(*) AS n FROM {{base}} GROUP BY region ORDER BY region",
+                ),
+                sql("all_rows", "SELECT * FROM ${tbl} ORDER BY id"),
+            ],
+        };
+        let dialect = engine.session.dialect();
+        let none = HashMap::new();
+        assert_eq!(
+            prepare_cell(&nb, 1, dialect.as_ref(), &none, None).unwrap(),
+            PreparedCell::NeedsVariables(vec!["tbl".into()]),
+            "{}",
+            engine.name
+        );
+        let variables = HashMap::from([("tbl".to_string(), t.clone())]);
+        assert_eq!(
+            prepare_cell(&nb, 1, dialect.as_ref(), &variables, None).unwrap(),
+            PreparedCell::NeedsParams(vec!["min".into()]),
+            "{}",
+            engine.name
+        );
+        let params = HashMap::from([("min".to_string(), "10".to_string())]);
+        let PreparedCell::Ready(report) =
+            prepare_cell(&nb, 1, dialect.as_ref(), &variables, Some(&params)).unwrap()
+        else {
+            panic!("{}: not ready", engine.name);
+        };
+        let tabs = Arc::new(ResultTabs::new(engine.store.clone()));
+        let rows = engine
+            .run_cell(&tabs, "report", &report.sql)
+            .await
+            .unwrap_or_else(|e| panic!("{}: {e}\n{}", engine.name, report.sql));
+        assert_eq!(
+            rows,
+            vec![vec![
+                vec![Some("north".into()), Some("1".into())],
+                vec![Some("south".into()), Some("2".into())],
+            ]],
+            "{}: {}",
+            engine.name,
+            report.sql
+        );
+
+        // A cell of one table with a primary key pages exactly, as the editor's query does.
+        let PreparedCell::Ready(all) =
+            prepare_cell(&nb, 2, dialect.as_ref(), &variables, None).unwrap()
+        else {
+            panic!("{}: not ready", engine.name);
+        };
+        match editor_query_page_sql(&engine.session, &all.sql, 2, &[]).await {
+            Some((first_page, _)) => {
+                let first = engine
+                    .run_cell(&tabs, "all_rows", &first_page)
+                    .await
+                    .unwrap_or_else(|e| panic!("{}: {e}\n{first_page}", engine.name));
+                assert_eq!(first[0].len(), 2, "{}", engine.name);
+                let result = tabs.list("all_rows")[0].result;
+                let added = append_query_page(&engine.session, result, &all.sql, 2, 2, &[])
+                    .await
+                    .unwrap_or_else(|e| panic!("{}: {e}", engine.name));
+                assert_eq!(added, 2, "{}", engine.name);
+                let stored = engine.store.get(result).expect("a kept result");
+                assert_eq!(stored.read().unwrap().rows(), 4, "{}", engine.name);
+            }
+            // Keys only some servers enforce (ADR-054): their queries run as written.
+            None => assert!(
+                !matches!(engine.name, "sqlite" | "duckdb" | "sqlserver"),
+                "{}: a cell of one table with a primary key is paged",
+                engine.name
+            ),
+        }
         let _ = engine.run(&format!("DROP TABLE {t}")).await;
     }
     let _ = std::fs::remove_dir_all(&dir);

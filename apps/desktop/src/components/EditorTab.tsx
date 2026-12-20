@@ -8,10 +8,9 @@ import { Channel } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { call, commands, type CellEditItem, type ConnectionTypeItem, type CellInputItem, type ColumnFilterItem, type PendingEditItem, type PendingEdits, type ScriptEvent } from "../api";
-import { startJob, type Job } from "../jobs";
+import type { Job } from "../jobs";
 import type { IncludedFileItem, OnErrorItem, ResolvedScriptItem, ScriptEchoItem, ScriptSummaryItem, StatementOriginItem } from "../bindings";
-import type { EditabilityItem, ExplorerDatabaseItem_Serialize as ExplorerDatabaseItem, KeyTableItem, LoadEstimateItem_Serialize as LoadEstimateItem, LoadSourceItem, PlanSummary_Serialize as PlanSummary, PlanCapabilities_Serialize as PlanCapabilities, ResultPlacementItem, StatementEndItem } from "../bindings";
-import { byteSize } from "../plugins";
+import type { EditabilityItem, KeyTableItem, LoadSourceItem, PlanSummary_Serialize as PlanSummary, PlanCapabilities_Serialize as PlanCapabilities, ResultPlacementItem, StatementEndItem } from "../bindings";
 import { PlanViewer } from "./PlanViewer";
 import { DEFAULT_PAGE_SIZE, EDITOR_COMMAND_EVENT, EDITS_COMMAND_EVENT, SAVE_QUERY_EVENT, useApp, type EditorCommand, useDialogs, type FilterMode, type ResultMeta, type ResultTabCommand, type RiskWaiver, type FailureMark, type Message, type RunState, type SortState, type TableView, type Tab, type Translation } from "../store";
 import { confirmOpenTransactions, connectTabFromExplorer, explorerDatabase, openTabSession, schemasRefreshed, SET_ACTIVE_SCHEMA_EVENT, tabLabel } from "../connect";
@@ -48,32 +47,14 @@ import { Icon } from "./Icons";
 import { MissingPlugin } from "./MissingPlugin";
 import { useCompletionCatalog } from "../useCompletionCatalog";
 import { mayChangeCompletionCatalog } from "../sqlCompletion";
-import { useEngineInfo } from "../engines";
+import { SessionPickersView, useSessionPickers } from "./SessionPickers";
+import { cancelRowLoad as cancelLoad, confirmLoadAll as confirmLoadAllRows, countQueryResult as countRows, goToQueryRow as goToRow, loadMoreQueryRows as loadMore, loadQueryRowsUntil as loadRowsUntil, type PagingHost } from "../queryPaging";
 import { ended, partialText, rowCountText } from "../resultEnd";
 
-/** Engines whose sessions can change database with `USE` (a selector per tab). */
 /** No header sort: one list, so the grid sees the same value between renders. */
 const NO_TABLE_SORT: SortState[] = [];
 /** No failure marks: one array, so the editor keeps its marks between renders (SDB-570). */
 const NO_MARKS: FailureMark[] = [];
-
-function databaseSwitching(engine: string | undefined): boolean {
-  // SurrealDB's picker moves a session to another namespace's database (SDB-334).
-  return engine === "mysql" || engine === "mariadb" || engine === "sqlserver" || engine === "surrealdb";
-}
-
-/** Engines whose connection may open other databases of its server, each in a session of its own
- *  (ADR-074, ADR-094): whether it does is the core's answer (`connectionDatabases`). */
-function opensOtherDatabases(engine: string | undefined): boolean {
-  return engine === "postgres" || engine === "sqlserver";
-}
-
-/** The databases a tab can open a session on, as the core lists them once it connects (its
- *  connection's own first): still being asked, none to choose from, or several. */
-type TabDatabases =
-  | { kind: "asking" }
-  | { kind: "none" }
-  | { kind: "several"; databases: ExplorerDatabaseItem[] };
 
 /** No pending edits, as the core answers for a page it never edited. */
 function emptyPending(): PendingEdits {
@@ -207,33 +188,18 @@ export function EditorTab({ tab }: { tab: Tab }) {
   const workspaceChanging = useApp((s) => s.workspaceChanging);
   const ownConnection = tabConnection(tab);
   const connection = (ownConnection ? listedConnection(connections, ownConnection) : undefined) ?? null;
-  const supportsDatabase = !tab.table && databaseSwitching(connection?.engine);
-  // A schema picker where the session has a schema of its own and no database picker does it
-  // (PostgreSQL, DuckDB): it shows, and changes, where unqualified names are found (ADR-037).
-  const engineInfo = useEngineInfo(connection?.engine);
-  const supportsSchema = !tab.table && !supportsDatabase && Boolean(engineInfo?.sessionSchema);
-  // Behind a pooler in transaction mode the session keeps no schema of its own (SDB-396): the
-  // picker shows where names are found but cannot change it (the core refuses too).
-  const schemaPooled = connection?.pooler === "transaction";
-  const [schemas, setSchemas] = useState<string[]>([]);
-  const [schema, setSchema] = useState<string | null>(null);
-  const [schemaBusy, setSchemaBusy] = useState(false);
-  const [schemaRefresh, setSchemaRefresh] = useState(0);
-  const [databases, setDatabases] = useState<string[]>([]);
-  const [database, setDatabase] = useState<string | null>(null);
-  const [databaseBusy, setDatabaseBusy] = useState(false);
-  const [databaseError, setDatabaseError] = useState(false);
-  /** A PostgreSQL or SQL Server connection that opens several databases (ADR-074, SDB-505,
-   *  ADR-094): the databases the tab can be on. While it is asked, a SQL Server tab offers no
-   *  `USE` picker, which such a connection never uses. */
-  const [tabDatabaseChoice, setTabDatabases] = useState<TabDatabases>({ kind: "asking" });
-  const tabDatabases = tabDatabaseChoice.kind === "several" ? tabDatabaseChoice.databases : null;
-  /** The `USE` picker: on MySQL and MariaDB, and on a SQL Server connection that opens only its own
-   *  database (ADR-094 point 2). */
-  const usePicker = supportsDatabase && tabDatabaseChoice.kind === "none";
-  const [tabDatabaseBusy, setTabDatabaseBusy] = useState(false);
-  const [databaseRefresh, setDatabaseRefresh] = useState(0);
-  const databaseBusyRef = useRef(false);
+  // The database and schema pickers (ADR-037, ADR-074, ADR-094), shared with notebook tabs. What
+  // they ask of this tab is read when they act: its edits and pages are declared below.
+  const pickers = useSessionPickers(tab, connection, {
+    running,
+    blocked: () => (pendingCount > 0 || saving.now() || queryPageBusy.current ? t("edit.applyFirst") : null),
+    onMoved: () => {
+      updateRun(tab.id, (r) => ({ ...r, results: r.results.map((result) => ({ ...result, paging: undefined })) }));
+      setQueryTarget(null);
+    },
+    onNotice: (notice) => setNotice(notice),
+  });
+  const { supportsDatabase, database, databaseBusy, databaseBusyRef, usePicker } = pickers;
   const workspace = useApp((s) => s.workspace?.workspace ?? null);
   // SQL completion only where the language is SQL (ADR-056).
   const completion = useCompletionCatalog(tab.id, ownConnection ? connectionTag(ownConnection) : null, workspace, database, tabStatus === "connected" && !tab.table && connection?.sql !== false && (!supportsDatabase || database !== null), tab.sql, connection?.engine ?? null);
@@ -788,36 +754,26 @@ export function EditorTab({ tab }: { tab: Tab }) {
     }
   }
 
-  /** Asks before loading every row (SDB-386): how many rows the server counts and roughly how
-   *  much memory they take, from what the rows loaded take now (both the core's). */
-  async function confirmLoadAll(resultId: number, source: LoadSourceItem): Promise<boolean> {
-    setNotice({ text: t("pages.counting"), error: false });
-    let estimate: LoadEstimateItem;
-    try {
-      estimate = await call(commands.loadEstimate(tab.id, resultId, source));
-    } catch (e) {
-      setNotice({ text: t("pages.loadFailed", { detail: message(e) }), error: true });
-      return false;
-    }
-    setNotice(null);
-    // Counts cross as f64, which the bindings type as nullable.
-    const rows = estimate.total ?? 0;
-    if (estimate.tooMany) {
-      setNotice({ text: t("pages.tooMany", { total: numbers.format(rows), max: numbers.format(estimate.maxRows ?? 0) }), error: true });
-      return false;
-    }
-    const total = numbers.format(rows);
-    const choice = await useDialogs.getState().askChoice({
-      title: t("pages.loadAllTitle"),
-      message: estimate.bytes === null
-        ? t("pages.loadAllBodyUnknown", { total })
-        : t("pages.loadAllBody", { total, size: byteSize(estimate.bytes, i18n.language) }),
-      choices: [
-        { id: "cancel", label: t("results.cancel") },
-        { id: "load", label: t("pages.loadAllConfirm", { count: rows, formattedCount: total }), primary: true },
-      ],
-    });
-    return choice === "load";
+  /** A load of many keyset pages of a paged query ("Load every row", or a page or a row past
+   *  the ones loaded; SDB-386), and its job for Cancel (SDB-369). */
+  const rowLoad = useRef<{ job: Job; result: number } | null>(null);
+  /** This tab's results as `queryPaging.ts` moves through them (ADR-054, SDB-386). */
+  const pages: PagingHost = {
+    session: tab.id,
+    result: (id) => useApp.getState().tabs.find((item) => item.id === tab.id)?.run?.results.find((item) => item.id === id),
+    patch: (id, update) => updateRun(tab.id, (run) => ({ ...run, results: run.results.map((item) => (item.id === id ? update(item) : item)) })),
+    busy: queryPageBusy,
+    load: rowLoad,
+    blocked: () => isRunning(useApp.getState().tabs.find((item) => item.id === tab.id)) || saving.now() || pendingCount > 0,
+    notice: setNotice,
+    t,
+    numbers,
+    language: i18n.language,
+  };
+
+  /** Asks before loading every row (SDB-386), as `queryPaging.ts` asks. */
+  function confirmLoadAll(resultId: number, source: LoadSourceItem): Promise<boolean> {
+    return confirmLoadAllRows(pages, resultId, source);
   }
 
   /** "Load every row" of a table data tab: every row the filter keeps, in its pages' order. */
@@ -863,105 +819,28 @@ export function EditorTab({ tab }: { tab: Tab }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [firstResult?.id, ended(firstResult), running]);
 
-  /** A load of many keyset pages of a paged query ("Load every row", or a page or a row past
-   *  the ones loaded; SDB-386), and its job for Cancel (SDB-369). */
-  const rowLoad = useRef<{ job: Job; result: number } | null>(null);
-
-  /** Loads a paged query's rows until the result holds `until` rows (every row when `null`,
-   *  after asking), by keyset pages in order (ADR-054). Resolves to the rows held. */
-  async function loadQueryRowsUntil(resultId: number, until: number | null): Promise<number | null> {
-    const current = useApp.getState().tabs.find((item) => item.id === tab.id);
-    const result = current?.run?.results.find((item) => item.id === resultId);
-    const paging = result?.paging;
-    if (!result || !ended(result) || !paging || paging.loading || isRunning(current) || queryPageBusy.current ||
-        saving.now() || pendingCount > 0 || result.sort?.length || result.filter || result.columnFilters?.length) return null;
-    if (!paging.hasMore || (until !== null && result.rows >= until)) return result.rows;
-    if (until === null && !(await confirmLoadAll(resultId, { kind: "query", sql: paging.sql }))) return null;
-    if (queryPageBusy.current) return null;
-    queryPageBusy.current = true;
-    const job = startJob();
-    rowLoad.current = { job, result: resultId };
-    const setPaging = (patch: Partial<NonNullable<ResultMeta["paging"]>>, rows?: number) =>
-      updateRun(tab.id, (run) => ({ ...run, results: run.results.map((item) => item.id === resultId && item.paging
-        ? { ...item, ...(rows === undefined ? {} : { rows }), paging: { ...item.paging, ...patch } } : item) }));
-    setPaging({ loading: true, progress: result.rows });
-    const channel = new Channel<number>();
-    channel.onmessage = (rows) => { if (rowLoad.current?.job === job) setPaging({ progress: rows }); };
-    try {
-      const loaded = await call(commands.loadQueryRows(tab.id, job.channel, resultId, paging.sql, result.rows, paging.sort ?? [], until, channel));
-      const outcome = loaded.outcome;
-      setPaging({ hasMore: outcome.kind !== "complete" }, loaded.rows);
-      if (outcome.kind === "cancelled") setNotice({ text: t("pages.loadCancelled", { rows: numbers.format(loaded.rows) }), error: false });
-      else if (outcome.kind === "failed") setNotice({ text: t("pages.loadFailed", { detail: outcome.message }), error: true });
-      return loaded.rows;
-    } catch (e) {
-      setNotice({ text: t("pages.loadFailed", { detail: message(e) }), error: true });
-      return null;
-    } finally {
-      rowLoad.current = null;
-      queryPageBusy.current = false;
-      setPaging({ loading: false, progress: undefined });
-    }
+  /** Loads a paged query's rows until the result holds `until` rows (`queryPaging.ts`). */
+  function loadQueryRowsUntil(resultId: number, until: number | null): Promise<number | null> {
+    return loadRowsUntil(pages, resultId, until);
   }
 
   /** Stops a load of query rows: the page being read and every page after it. */
   function cancelRowLoad() {
-    rowLoad.current?.job.cancel();
+    cancelLoad(pages);
   }
 
   /** "Go to row" past the rows of a paged query that are loaded: they are loaded up to it. */
-  async function goToQueryRow(resultId: number, row: number) {
-    const rows = await loadQueryRowsUntil(resultId, row);
-    if (rows === null) return;
-    if (row > rows) setNotice({ text: t("goToRow.past", { rows: numbers.format(rows), row: numbers.format(row) }), error: false });
-    if (rows === 0) return;
-    updateRun(tab.id, (run) => ({ ...run, results: run.results.map((item) => item.id === resultId ? { ...item, goToRow: { row: Math.min(row, rows) - 1, seq: Date.now() } } : item) }));
+  function goToQueryRow(resultId: number, row: number) {
+    return goToRow(pages, resultId, row);
   }
 
   /** Fetch the next block of the original SELECT without replacing the rows already shown. */
-  async function loadMoreQueryRows(resultId: number): Promise<number> {
-    const current = useApp.getState().tabs.find((item) => item.id === tab.id);
-    const result = current?.run?.results.find((item) => item.id === resultId);
-    const paging = result?.paging;
-    if (!result || !ended(result) || !paging || !paging.hasMore || paging.loading || isRunning(current) ||
-        queryPageBusy.current || saving.now() || pendingCount > 0 || result.sort?.length || result.filter || result.columnFilters?.length ||
-        (paging.total !== undefined && result.rows >= paging.total)) return 0;
-    queryPageBusy.current = true;
-    updateRun(tab.id, (run) => ({ ...run, results: run.results.map((item) => item.id === resultId && item.paging
-      ? { ...item, paging: { ...item.paging, loading: true } } : item) }));
-    try {
-      const added = await call(commands.appendQueryPage(tab.id, resultId, paging.sql, paging.pageSize, result.rows, paging.sort ?? []));
-      updateRun(tab.id, (run) => ({ ...run, results: run.results.map((item) => item.id === resultId && item.paging
-        ? { ...item, rows: item.rows + added, paging: { ...item.paging, hasMore: added === paging.pageSize } } : item) }));
-      return added;
-    } catch (e) {
-      setNotice({ text: message(e), error: true });
-      return 0;
-    } finally {
-      queryPageBusy.current = false;
-      updateRun(tab.id, (run) => ({ ...run, results: run.results.map((item) => item.id === resultId && item.paging
-        ? { ...item, paging: { ...item.paging, loading: false } } : item) }));
-    }
+  function loadMoreQueryRows(resultId: number): Promise<number> {
+    return loadMore(pages, resultId);
   }
 
-  async function countQueryResult(resultId: number) {
-    const result = useApp.getState().tabs.find((item) => item.id === tab.id)?.run?.results.find((item) => item.id === resultId);
-    if (!result || !ended(result) || !result.paging || running || queryPageBusy.current || saving.now() || pendingCount > 0 || result.sort?.length || result.filter || result.columnFilters?.length) return;
-    queryPageBusy.current = true;
-    updateRun(tab.id, (run) => ({ ...run, results: run.results.map((item) => item.id === resultId && item.paging
-      ? { ...item, paging: { ...item.paging, loading: true } } : item) }));
-    try {
-      const total = await call(commands.countQueryRows(tab.id, result.paging.sql));
-      if (total === null) throw new Error(t("queryPaging.countFailed"));
-      updateRun(tab.id, (run) => ({ ...run, results: run.results.map((item) => item.id === resultId && item.paging
-        ? { ...item, paging: { ...item.paging, total } } : item) }));
-    } catch (e) {
-      setNotice({ text: message(e), error: true });
-    } finally {
-      queryPageBusy.current = false;
-      updateRun(tab.id, (run) => ({ ...run, results: run.results.map((item) => item.id === resultId && item.paging
-        ? { ...item, paging: { ...item.paging, loading: false } } : item) }));
-    }
+  function countQueryResult(resultId: number) {
+    return countRows(pages, resultId);
   }
 
   function changeQueryPageSize(size: number) {
@@ -1123,156 +1002,6 @@ export function EditorTab({ tab }: { tab: Tab }) {
     return () => window.removeEventListener(EDITOR_COMMAND_EVENT, onCommand);
   }, [tab.id]);
 
-  // Read the server state after connecting and after each script, including failed scripts:
-  // a USE earlier in a script can succeed even when a later statement fails.
-  useEffect(() => {
-    if (!supportsDatabase || tabStatus !== "connected") {
-      setDatabase(null);
-      setDatabases([]);
-      setDatabaseError(false);
-      databaseBusyRef.current = false;
-      setDatabaseBusy(false);
-      return;
-    }
-    if (running) return;
-    let cancelled = false;
-    databaseBusyRef.current = true;
-    setDatabaseBusy(true);
-    Promise.all([call(commands.listDatabases(tab.id)), call(commands.currentDatabase(tab.id))])
-      .then(([names, current]) => {
-        if (cancelled) return;
-        setDatabases(names);
-        setDatabase(current);
-        setDatabaseError(false);
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) {
-          setDatabase(null);
-          setDatabases([]);
-          setDatabaseError(true);
-          setNotice({ text: message(e), error: true });
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          databaseBusyRef.current = false;
-          setDatabaseBusy(false);
-        }
-      });
-    return () => { cancelled = true; };
-  }, [supportsDatabase, tab.id, tabStatus, tab.connectionId, tab.connectionFolder, running, databaseRefresh]);
-
-  // The session's schema, read after connecting and after each script (a SET search_path in
-  // it changes it), as the database is.
-  useEffect(() => {
-    if (!supportsSchema || tabStatus !== "connected") {
-      setSchema(null);
-      setSchemas([]);
-      return;
-    }
-    if (running) return;
-    let cancelled = false;
-    Promise.all([call(commands.listSchemas(tab.id, null, false)), call(commands.activeSchema(tab.id))])
-      .then(([list, current]) => {
-        if (cancelled) return;
-        setSchemas(list.filter((item) => !item.system || item.name === current).map((item) => item.name));
-        setSchema(current);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setSchemas([]);
-          setSchema(null);
-        }
-      });
-    return () => { cancelled = true; };
-  }, [supportsSchema, tab.id, tabStatus, tab.connectionId, tab.connectionFolder, running, schemaRefresh]);
-
-  async function changeSchema(next: string) {
-    if (!next || schemaBusy) return;
-    setSchemaBusy(true);
-    try {
-      await call(commands.setActiveSchema(tab.id, next));
-      setSchema(next);
-    } catch (e) {
-      setNotice({ text: message(e), error: true });
-    } finally {
-      setSchemaBusy(false);
-      setSchemaRefresh((n) => n + 1);
-    }
-  }
-
-  // Which databases a PostgreSQL or SQL Server tab can be on is the core's answer, read once it
-  // connects.
-  useEffect(() => {
-    if (tab.table || tabStatus !== "connected" || !opensOtherDatabases(connection?.engine)) {
-      setTabDatabases({ kind: "none" });
-      return;
-    }
-    let cancelled = false;
-    setTabDatabases((current) => current.kind === "several" ? current : { kind: "asking" });
-    void call(commands.connectionDatabases(tab.id))
-      .then((listed) => { if (!cancelled) setTabDatabases(listed.kind === "several" ? { kind: "several", databases: listed.databases } : { kind: "none" }); })
-      .catch(() => { if (!cancelled) setTabDatabases({ kind: "none" }); });
-    return () => { cancelled = true; };
-  }, [tab.id, tab.table, tabStatus, connection?.engine, tab.database]);
-
-  /** The database the tab's picker shows: on SQL Server the one its session is in (a `USE` typed in
-   *  the editor moves it, ADR-094 point 4), on PostgreSQL the one it connected to. */
-  const tabDatabaseShown = connection?.engine === "sqlserver" && database !== null
-    ? database
-    : tab.database ?? tabDatabases?.find((d) => d.own)?.name ?? "";
-
-  /** Another database for a PostgreSQL or SQL Server tab (ADR-074 point 4, ADR-094 point 4): a
-   *  disconnect and a connect, never a switch (on SQL Server never a `USE`). Refused while a
-   *  script runs (the core refuses too), asked about like any disconnect while a transaction is
-   *  open (ADR-031); nothing is run again, and the rows on screen, read by the old session, stop
-   *  being editable (ADR-061). The old session stays if the new one fails. */
-  async function changeTabDatabase(next: string) {
-    const own = tabDatabases?.find((d) => d.own)?.name ?? null;
-    if (!next || next === tabDatabaseShown || running || tabDatabaseBusy) return;
-    if (pendingCount > 0 || saving.now() || queryPageBusy.current) { setNotice({ text: t("edit.applyFirst"), error: true }); return; }
-    if (!(await confirmOpenTransactions([tab.id], "disconnect"))) return;
-    // The old session stays if the new one fails: the tab is still connected to it.
-    const current = useApp.getState().tabs.find((item) => item.id === tab.id);
-    const before = current ? serverVersion(current) : null;
-    setTabDatabaseBusy(true);
-    setConnection(tab.id, CONNECTING);
-    try {
-      const version = await call(commands.changeTabDatabase(tab.id, next));
-      updateTab(tab.id, { database: next === own ? null : next });
-      // The connection's new query tabs open on it from now on (SDB-636); local data only.
-      if (tab.connectionId) void call(commands.rememberTabDatabase(tabConnectionOf(tab.connectionId, tab.connectionFolder), next === own ? null : next)).catch(() => undefined);
-      setConnection(tab.id, connectedWith({ version }));
-      updateRun(tab.id, (r) => ({ ...r, results: r.results.map((result) => ({ ...result, paging: undefined })) }));
-      setQueryTarget(null);
-    } catch (e) {
-      setConnection(tab.id, before !== null ? connectedWith({ version: before }) : DISCONNECTED);
-      setNotice({ text: t("databaseChangeFailed", { database: next, detail: message(e) }), error: true });
-    } finally {
-      setTabDatabaseBusy(false);
-    }
-  }
-
-  async function changeDatabase(next: string) {
-    if (pendingCount > 0 || saving.now() || queryPageBusy.current) { setNotice({ text: t("edit.applyFirst"), error: true }); return; }
-    if (!next || databaseBusyRef.current) return;
-    databaseBusyRef.current = true;
-    setDatabaseBusy(true);
-    try {
-      await call(commands.selectDatabase(tab.id, next));
-      setDatabase(next);
-      updateRun(tab.id, (r) => ({ ...r, results: r.results.map((result) => ({ ...result, paging: undefined })) }));
-      // The rows on screen were read in the other database: read-only until run again
-      // (SDB-137; the core refuses their edits too).
-      setQueryTarget(null);
-    } catch (e) {
-      setNotice({ text: message(e), error: true });
-    } finally {
-      databaseBusyRef.current = false;
-      setDatabaseBusy(false);
-    }
-  }
-
   // "Set as the editor's schema" in the explorer, for this tab: through the database list where
   // it has one, so the list shows it; otherwise the core sets the session's schema.
   const [schemaRequest, setSchemaRequest] = useState<{ schema: string; n: number } | null>(null);
@@ -1287,13 +1016,13 @@ export function EditorTab({ tab }: { tab: Tab }) {
   useEffect(() => {
     if (!schemaRequest) return;
     if (usePicker) {
-      void changeDatabase(schemaRequest.schema);
+      void pickers.changeDatabase(schemaRequest.schema);
       return;
     }
     call(commands.setActiveSchema(tab.id, schemaRequest.schema))
       .then(() => setNotice({ text: t("activeSchemaSet", { schema: schemaRequest.schema }), error: false }))
       .catch((e: unknown) => setNotice({ text: message(e), error: true }))
-      .finally(() => setSchemaRefresh((n) => n + 1));
+      .finally(() => pickers.refreshSchema());
     // Once per request.
   }, [schemaRequest]);
 
@@ -2188,49 +1917,12 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
             </option>
           ))}
         </select>
-        {usePicker && (tabStatus === "connected" ? (
-          <><select aria-label={t("database")} title={t("database")} value={database ?? ""} onChange={(e) => void changeDatabase(e.target.value)} disabled={running || databaseBusy || databaseError || historySaving || workspaceChanging || activeResult?.paging?.loading}>
-            <option value="" disabled>{databaseBusy ? t("loadingDatabases") : databaseError ? t("databaseLoadFailed") : t("noDatabase")}</option>
-            {database && !databases.includes(database) && <option value={database}>{database}</option>}
-            {databases.map((name) => <option key={name} value={name}>{name}</option>)}
-          </select>{databaseError && <button className="ghost" disabled={running || databaseBusy} onClick={() => setDatabaseRefresh((n) => n + 1)}>{t("retryDatabases")}</button>}</>
-        ) : (
-          <button className="ghost" disabled={tabStatus === "connecting" || workspaceChanging} onClick={() => void ensureConnected()}>{t("connectToChooseDatabase")}</button>
-        ))}
-        {tabDatabases && tabStatus === "connected" && (
-          <select
-            aria-label={t("database")}
-            title={t("databasePostgresHint")}
-            name="tab-database"
-            value={tabDatabaseShown}
-            onChange={(e) => void changeTabDatabase(e.target.value)}
-            disabled={running || tabDatabaseBusy || historySaving || workspaceChanging || activeResult?.paging?.loading}
-          >
-            {/* A database a `USE` moved the SQL Server session to, which the connection does not
-                open: shown as where the session is, never offered (ADR-094 point 4). */}
-            {tabDatabaseShown && !tabDatabases.some((d) => d.name === tabDatabaseShown) && (
-              <option value={tabDatabaseShown} disabled>{tabDatabaseShown}</option>
-            )}
-            {/* A database with a connection of its own opens only there (ADR-074 point 3). */}
-            {tabDatabases.filter((d) => !d.ownedBy).map((d) => (
-              <option key={d.name} value={d.name}>{d.own ? t("databaseOwn", { name: d.name }) : d.name}</option>
-            ))}
-          </select>
-        )}
-        {supportsSchema && tabStatus === "connected" && (
-          <select
-            aria-label={t("schema")}
-            title={schemaPooled ? t("schemaPooled") : t("schemaHint")}
-            name="schema"
-            value={schema ?? ""}
-            onChange={(e) => void changeSchema(e.target.value)}
-            disabled={schemaPooled || running || schemaBusy || historySaving || workspaceChanging || activeResult?.paging?.loading}
-          >
-            <option value="" disabled>{t("noSchema")}</option>
-            {schema && !schemas.includes(schema) && <option value={schema}>{schema}</option>}
-            {schemas.map((name) => <option key={name} value={name}>{name}</option>)}
-          </select>
-        )}
+        <SessionPickersView
+          tab={tab}
+          pickers={pickers}
+          disabled={running || historySaving || workspaceChanging || !!activeResult?.paging?.loading}
+          onConnect={() => void ensureConnected()}
+        />
         {statusNode}
         {kind && <TypeBadge type={kind} />}
         {!tab.table && tabStatus === "connected" && <TransactionControls tab={tab} running={running} onNotice={setNotice} />}
