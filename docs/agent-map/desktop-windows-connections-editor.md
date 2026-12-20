@@ -47,14 +47,18 @@
   it to its database with `change_tab_database` (the core's `change_session_database`: refused
   mid-run, then `open_other_database`), or leaves it disconnected, never on another database.
   A new query on a connection (`newQueryOnConnection`) opens on the last database chosen in a
-  tab's picker (SDB-636): `EditorTab` records the choice with `remember_tab_database` (its own
+  tab's picker (SDB-636): the picker (`SessionPickers.tsx`, an editor's or a notebook's) records
+  the choice with `remember_tab_database` (its own
   forgets it) into the store's `last_databases`; `last_tab_database` gives it back only while
   the core's `file_opens_database` still says the file opens it, and otherwise forgets it and
   answers `missing` (the tab gets the `databaseMissing` note). The tab connects to its own
   database first and `moveToLastDatabase` moves it; a move that fails leaves it connected on its
   own, with a notice, never disconnected. A tab from a database's row or a restored tab is not
   affected. `last_databases` follows `move_connection_settings` and is forgotten on delete.
-  `EditorTab`'s `TabDatabases` (`asking`, `none`, `several`) is the core's answer for PostgreSQL
+  The database, `USE` and schema pickers are one hook, `useSessionPickers` in
+  `SessionPickers.tsx`, which `EditorTab` and `NotebookTab` share (SDB-536): its host says when a
+  move must wait (`blocked`) and what a move drops (`onMoved`: the results' paging). Its
+  `TabDatabases` (`asking`, `none`, `several`) is the core's answer for PostgreSQL
   and SQL Server tabs; the `USE` picker (`usePicker`) shows only on MySQL, MariaDB and a SQL
   Server connection that answers `none`, so a SQL Server connection with other databases never
   offers `USE`, and its session picker shows the database the session is in
@@ -210,12 +214,20 @@
   `sqlFiles.ts`'s and ADR-036's; an opened or restored notebook reads its cells from its text
   (`parse_notebook`) and is not written again until a cell changes. `.md` paths open as notebooks
   (`openFilePath`). `NotebookTab.tsx` runs a cell as the editor runs a script: `expand_notebook_cell`
-  (the core's CTE expansion with the session's dialect), `script_risks` and the confirmation,
-  then `run_notebook_cell` (`notebook.rs`), which is `start_script` with the cell's results key
-  (`cell_results_key`), so `check_run`, the history and the run options are the editor's; never
-  run a cell's text any other way. Each cell's results are freed with the tab (`close_editor`
-  frees its cells' keys too) or when the cell goes (`release_notebook_cell`). Markdown is drawn
-  from `notebook_markdown`'s blocks as React text; links and images are never followed or
-  fetched. The HTML export (`export_notebook_html`) sends result ids and a shown chart's SVG,
-  never rows. A command that acts on an editor tab excludes notebooks (`editorTab` in
-  `commands.ts` and the other kind checks); `fileTab` is the editor's or a notebook's.
+  (the core's `notebook::values::prepare_cell` with the session's dialect: it answers
+  `needsVariables` or `needsParams`, which the page asks in the editor's dialogs and sends back,
+  or `ready` with the values written in and the references as CTEs), `script_risks` and the
+  confirmation, then `run_notebook_cell` (`notebook.rs`), which is `start_script` with the cell's
+  results key (`cell_results_key`) and the editor's first query page (`first_query_page`, ADR-054),
+  so `check_run`, the history, the run options and paging are the editor's; never run a cell's
+  text any other way. The values live in the tab (`tab.variables`, `tab.params`) and never in
+  the file or a kept tab (SDB-536). Load more, Count, Go to row and Load all are
+  `queryPaging.ts`, shared with `EditorTab`; a page size or sort change runs the cell's
+  prepared SQL again (`paging.sql`) without asking its values again. The database and schema
+  pickers are `SessionPickers.tsx`'s (above), shown only for a connected engine that has them.
+  Each cell's results are freed with the tab (`close_editor` frees its cells' keys too) or
+  when the cell goes (`release_notebook_cell`). Markdown is drawn from `notebook_markdown`'s
+  blocks as React text; links and images are never followed or fetched. The HTML export
+  (`export_notebook_html`) sends result ids and a shown chart's SVG, never rows. A
+  command that acts on an editor tab excludes notebooks (`editorTab` in `commands.ts` and the
+  other kind checks); `fileTab` is the editor's or a notebook's.
