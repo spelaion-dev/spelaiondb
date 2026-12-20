@@ -203,19 +203,27 @@
   on it, pinned in `plugins.toml` (0.1.0). The picker's cards are `catalog.rs`'s; the form
   says what the bridge needs (`AddConnection.tsx`'s `JDBC_BRIDGED`, `fields.jdbcHint`), and the
   Windows smoke has a step that makes an H2 file through it (it needs a Java runtime). What
-  the core has of them: `Engine::H2` and
-  `Engine::Hsqldb` (`is_file`: `database` is the file's path, no host, tunnel or login in the
-  form), standard SQL under each name (`spelaion-dialect`, ADR-079), and **`jdbc.rs`, which
-  builds every JDBC URL**: the engine's `file:` prefix and the file's absolute path without its
+  the core has of them: `Engine::H2` and `Engine::Hsqldb` (`is_file`: `database` is the file's
+  path, no host or tunnel), standard SQL under each name (`spelaion-dialect`, ADR-079), and
+  **`jdbc.rs`, which builds every JDBC URL**: the engine's `file:` prefix and the file's absolute path without its
   extension (`.mv.db`; `.script`, `.properties`…), refusing a `;` (H2's `INIT` and every other
   setting come after one), a relative path, a shared folder or a control character before the
   plugin sees it (`connect_driver`, `create_file_database`); a connection without a user logs
-  in as the engine's administrator (`sa`, `SA`). Any change to `jdbc.rs` needs a test that tries
-  to get around it. **No read-only mode and no agents** (`has_read_barrier`): no dialect of ours
-  and no barrier tested. What the bridge turns off inside a file (Java functions and triggers,
-  H2's source code and linked tables, H2's file and network functions and HSQLDB's paths outside
-  the database's folder, ADR-093) is the plugin's, with its own adversarial tests there. Its
-  tests here: `spelaion-core`'s `tests/jdbc_bridge.rs` and `spelaion-config`'s
-  `tests/jdbc_bridge.rs`, with `SPELAION_DEV_PLUGIN_H2` and `SPELAION_DEV_PLUGIN_HSQLDB` pointing at
-  a build of the plugin, or the pinned build fetched (and a Java runtime); without the plugin the
-  core's are skipped.
+  in as the engine's administrator (`sa`, `SA`). **Their files have users of their own**
+  (SDB-544): `Engine::file_has_users` (H2, HSQLDB) and `Engine::takes_login` (every server and
+  those two) decide where `user` and `password` go. The loader refuses either on SQLite and
+  DuckDB; the draft keeps them and `add_connection` stores a `keychain` password only where
+  `takes_login`; an engine change between files keeps the login for H2 ↔ HSQLDB and drops it
+  for SQLite or DuckDB. The form shows its login fieldset from `EngineItem.file_admin` (the
+  administrator's name, from `jdbc::default_user`), and shares the password fields with the
+  server form (`secretFields`). The user and password go to the plugin beside the URL, never in
+  it. Tests: both crates' `tests/jdbc_bridge.rs` (a file whose administrator has a password,
+  another user, the keychain, the refusals) and the Windows smoke's H2 step. Any change to
+  `jdbc.rs` needs a test that tries to get around it. **No read-only mode and no agents**
+  (`has_read_barrier`): no dialect of ours and no barrier tested. What the bridge turns off
+  inside a file (Java functions and triggers, H2's source code and linked tables, H2's file and
+  network functions and HSQLDB's paths outside the database's folder, ADR-093) is the
+  plugin's, with its own adversarial tests there. Its tests here: `spelaion-core`'s
+  `tests/jdbc_bridge.rs` and `spelaion-config`'s `tests/jdbc_bridge.rs`, with
+  `SPELAION_DEV_PLUGIN_H2` and `SPELAION_DEV_PLUGIN_HSQLDB` pointing at a build of the plugin, or
+  the pinned build fetched (and a Java runtime); without the plugin the core's are skipped.
