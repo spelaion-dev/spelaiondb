@@ -25,6 +25,7 @@ How to use SpelaionDB, one page per part of the app.
 | [Variables and included files in scripts](editor-scripts.md) | `@set`, `@echo` and `@include` in a script |
 | [Confirmations before risky statements](editor-confirmations.md) | What asks first, turning questions off for yourself, smart commit |
 | [Choosing the database of a tab](editor-databases.md) | The database selector on MySQL, MariaDB, SQL Server and PostgreSQL |
+| [SQL notebooks](editor-notebooks.md) | Markdown and SQL cells, cells that use each other, the database and schema, variables and parameters, large results |
 | [Working with results](results.md) | Selecting, copying, exporting, sorting and filtering the grid, the side panel |
 | [Watching the server](server.md) | The process monitor: sessions, locks and who blocks whom, server settings, and table statistics |
 | [Saved queries and query history](saved-queries-and-history.md) | Saving SQL under a name, searching what ran |
