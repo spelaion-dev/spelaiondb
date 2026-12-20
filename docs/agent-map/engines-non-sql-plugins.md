@@ -114,7 +114,7 @@
     picker lists the namespaces' databases the user may see and moves the session, and
     `databases` narrows it; names are case-sensitive), `spelaion-dialect`'s `surrealdb.rs` (see
     `dialects.md`), `backslash_escapes` and the picker's card. The frontend's `databaseSwitching`
-    (EditorTab.tsx) names it, so a tab shows the database picker.
+    (SessionPickers.tsx) names it, so a tab shows the database picker.
   - Found against the server, and kept by the tests: nothing lasts past a request (`USE`, `LET`,
     a transaction), so the core sends a transaction whole and refuses a lone `USE`; the server
     parses a whole request before it runs any of it, so a request it cannot read runs nothing;

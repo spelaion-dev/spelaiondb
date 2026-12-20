@@ -84,9 +84,14 @@
   CTEs of the referenced cells' SQL, found with the dialect's `code_ranges`; a referenced cell
   must be one statement that `classify_read_only` reads as a query, so a reference never
   repeats a write; the expanded statement is what `check_run` and the history see. Never run a
-  cell any other way. `markdown.rs` reads Markdown cells into blocks that the page and
-  `html.rs`'s export draw, never as HTML (raw HTML stays text, links are not followed); its
-  readers are bounded (depth, a cell's size, searches for closing marks) and a change keeps the
+  cell any other way. `values.rs` (SDB-536) is the one way in for a run: `prepare_cell` writes
+  `${name}` variables (`variables::substitute_variables`) and then `:name` parameters
+  (`params::bind_params`) into the target cell and every cell it references, before the CTE
+  expansion, so point 9's check reads the final text; it answers which variables or parameters
+  are missing first, and refuses a value that would add or remove a `{{reference}}`.
+  `markdown.rs` reads Markdown cells into blocks that the page and `html.rs`'s export draw,
+  never as HTML (raw HTML stays text, links are not followed); its readers are bounded (depth,
+  a cell's size, searches for closing marks) and a change keeps the
   `deep_or_huge_input_stays_bounded` test. `html.rs` writes the export with every text escaped,
   a no-script policy, at most `MAX_EXPORT_ROWS` per result from the stored (masked) results,
   and a chart only as a `data:` image that passed `chart::is_plain_svg`. Results are never
