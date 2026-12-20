@@ -566,6 +566,10 @@ function ConnectionForm(props: {
   const connections = useApp((s) => s.connections);
   const knownTags = tagsInUse(connections);
   const network = engine.access === "network";
+  // An H2 or HSQLDB file has users of its own (SDB-544): an optional user and password, and
+  // without a user the core logs in as the administrator it names.
+  const fileAdmin = engine.access === "file" ? engine.fileAdmin : null;
+  const fileLogin = fileAdmin !== null;
   // SQL Server LocalDB (ADR-068): the instance is named in place of a host and reached through
   // its pipe on this machine, so there is no port, tunnel, Kubernetes or certificate to set.
   const localdb = (props.initial?.engineKind ?? props.engineKind) === "localdb";
@@ -794,7 +798,7 @@ function ConnectionForm(props: {
   const firestoreEmulator = firestore && draft.host.trim() !== "";
   // What the core receives: the form's choices mapped to the configuration format.
   const passwordMode: PasswordMode =
-    !network || auth === "none"
+    (!network && !fileLogin) || auth === "none"
       ? "none"
       : auth === "env"
         ? "env"
@@ -1086,6 +1090,55 @@ function ConnectionForm(props: {
   }
 
   const onServer = remoteFile && useTunnel;
+  // Where the password comes from, as a server's form and an H2 or HSQLDB file's ask it: typed
+  // and kept in the keychain or asked each time, a variable, or a reference the file already has.
+  const secretFields = (
+    <>
+      {auth === "password" && (
+        <>
+          <Field label={firestore ? t("fields.firestoreCredential") : t("fields.password")}>
+            <input
+              type="password"
+              name="password"
+              value={password}
+              autoComplete="off"
+              placeholder={editing && initial?.passwordMode === "keychain" && savePassword
+                ? props.passwordStored ? t("auth.keepPlaceholder") : keychain === false ? "" : t("auth.notStoredPlaceholder")
+                : ""}
+              onChange={(e) => { setPassword(e.target.value); changed(); }}
+            />
+          </Field>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={savePassword}
+              disabled={keychain === false && !savePassword}
+              onChange={(e) => { setSavePassword(e.target.checked); changed(); }}
+            />
+            {t("fields.savePassword")}
+          </label>
+          <p className="muted small">{keychain === false ? t("auth.noKeychainHint") : savePassword ? t("auth.savedHint") : t("auth.askHint")}</p>
+          {firestore && <p className="muted small">{t("fields.firestoreCredentialHint")}</p>}
+        </>
+      )}
+      {auth === "other" && (
+        <>
+          <Field label={t("fields.passwordOther")}>
+            <input type="text" value={draft.passwordOther} readOnly />
+          </Field>
+          <p className="muted small">{t("auth.otherHint")}</p>
+        </>
+      )}
+      {auth === "env" && (
+        <>
+          <Field label={t("fields.passwordEnv")}>
+            <input type="text" value={draft.passwordEnv} placeholder="PGPASSWORD" onChange={(e) => update({ passwordEnv: e.target.value })} />
+          </Field>
+          <p className="muted small">{t("auth.envHint")}</p>
+        </>
+      )}
+    </>
+  );
   // An engine whose language is not SQL runs no session setup (ADR-056).
   const tabs: FormTab[] = (network && localdb
     ? ["main", "session", "options"] as FormTab[]
@@ -1314,48 +1367,7 @@ function ConnectionForm(props: {
                 {localdb && <p className="muted small">{t("fields.localdbWindowsAccount")}</p>}
                 {/* The core's rule: a SQL login's password crosses LocalDB's pipe without TLS (ADR-068). */}
                 {localdb && tlsNote(tlsWarning)}
-                {auth === "password" && (
-                  <>
-                    <Field label={firestore ? t("fields.firestoreCredential") : t("fields.password")}>
-                      <input
-                        type="password"
-                        value={password}
-                        autoComplete="off"
-                        placeholder={editing && initial?.passwordMode === "keychain" && savePassword
-                          ? props.passwordStored ? t("auth.keepPlaceholder") : keychain === false ? "" : t("auth.notStoredPlaceholder")
-                          : ""}
-                        onChange={(e) => { setPassword(e.target.value); changed(); }}
-                      />
-                    </Field>
-                    <label className="check">
-                      <input
-                        type="checkbox"
-                        checked={savePassword}
-                        disabled={keychain === false && !savePassword}
-                        onChange={(e) => { setSavePassword(e.target.checked); changed(); }}
-                      />
-                      {t("fields.savePassword")}
-                    </label>
-                    <p className="muted small">{keychain === false ? t("auth.noKeychainHint") : savePassword ? t("auth.savedHint") : t("auth.askHint")}</p>
-                    {firestore && <p className="muted small">{t("fields.firestoreCredentialHint")}</p>}
-                  </>
-                )}
-                {auth === "other" && (
-                  <>
-                    <Field label={t("fields.passwordOther")}>
-                      <input type="text" value={draft.passwordOther} readOnly />
-                    </Field>
-                    <p className="muted small">{t("auth.otherHint")}</p>
-                  </>
-                )}
-                {auth === "env" && (
-                  <>
-                    <Field label={t("fields.passwordEnv")}>
-                      <input type="text" value={draft.passwordEnv} placeholder="PGPASSWORD" onChange={(e) => update({ passwordEnv: e.target.value })} />
-                    </Field>
-                    <p className="muted small">{t("auth.envHint")}</p>
-                  </>
-                )}
+                {secretFields}
                 {cleartext && (
                   <>
                     <label className="check">
@@ -1473,6 +1485,24 @@ function ConnectionForm(props: {
               {JDBC_BRIDGED.has(engine.id) && <p className="muted small">{t("fields.jdbcHint")}</p>}
             </fieldset>
             )
+          )}
+          {!network && fileLogin && (
+            <fieldset>
+              <legend>{t("sections.authentication")}</legend>
+              <Field label={t("fields.authentication")}>
+                <select aria-label={t("fields.authentication")} value={auth} onChange={(e) => { setAuth(e.target.value as AuthMethod); changed(); }}>
+                  <option value="none">{t("auth.none")}</option>
+                  <option value="password">{t("auth.password")}</option>
+                  <option value="env">{t("auth.env")}</option>
+                  {initial?.passwordMode === "other" && <option value="other">{t("auth.other")}</option>}
+                </select>
+              </Field>
+              <Field label={t("fields.user")}>
+                <input type="text" name="user" value={draft.user} placeholder={fileAdmin ?? ""} autoComplete="off" onChange={(e) => update({ user: e.target.value })} />
+              </Field>
+              <p className="muted small">{t("fields.fileLoginHint", { admin: fileAdmin })}</p>
+              {secretFields}
+            </fieldset>
           )}
         </div>
 

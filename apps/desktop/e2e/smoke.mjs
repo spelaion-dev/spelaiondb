@@ -10798,7 +10798,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     }
   }
 
-  step("H2 through the JDBC bridge (ADR-059): a new database file, the form's note, a table written and read, a stored file function refused (ADR-093)");
+  step("H2 through the JDBC bridge (ADR-059): a new database file, the form's note, a table written and read, a stored file function refused (ADR-093), a second connection with the file's own user and password (SDB-544)");
   {
     // The bridge runs in this machine's Java runtime (17 or later), as a user's would.
     await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
@@ -10842,6 +10842,50 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await replaceQuery(h2Panel, "select file_read('" + h2Db.replaceAll("\\", "/") + "') as bytes;");
     await run(h2Panel);
     await h2Panel.getByText(/SpelaionDB's JDBC bridge reads and writes no file/).first().waitFor({ timeout: 30_000 });
+    // SDB-544: a file with its own user and password. As the file's owner would: another user,
+    // with a password, in the same file; then a second connection logs in as that user.
+    await replaceQuery(h2Panel, "create user if not exists owner password 'owner-pw' admin;\nselect 1 as created;");
+    await run(h2Panel);
+    await h2Panel.locator(ROWS, { hasText: "1 row" }).waitFor({ timeout: 60_000 });
+    await page.keyboard.press("Control+w");
+    await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+    wizard = page.locator(".modal.wizard");
+    await wizard.locator(".engine-card", { hasText: "H2 (through JDBC)" }).click();
+    await wizard.getByLabel("File", { exact: true }).fill(h2Db);
+    await wizard.getByLabel("Name", { exact: true }).fill("Parts owner");
+    // Without a user the file's administrator logs in, which the form says by its name.
+    const ownerUser = wizard.getByLabel("User", { exact: true });
+    assert.equal(await ownerUser.getAttribute("placeholder"), "sa");
+    await wizard.getByText(/^Most files have only their administrator, sa, with no password/).waitFor();
+    await wizard.getByLabel("Method", { exact: true }).selectOption("password");
+    await ownerUser.fill("OWNER");
+    await wizard.getByLabel("Password", { exact: true }).fill("owner-pw");
+    // Asked each time: the smoke test never writes the user's real keychain.
+    await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+    await shot("sdb-544-h2-login-form");
+    // The dark theme, drawn by its tokens (Settings cannot open over a modal).
+    const ownerTheme = await page.evaluate(() => document.documentElement.dataset.theme ?? "");
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await shot("sdb-544-h2-login-form-dark");
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, ownerTheme);
+    await wizard.getByRole("tab", { name: "Options" }).click();
+    await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+    await wizard.getByRole("button", { name: "Test connection" }).click();
+    await wizard.locator(".test-result", { hasText: /Connected · H2 2\./ }).waitFor({ timeout: 60_000 });
+    await wizard.getByRole("button", { name: "Save", exact: true }).click();
+    await wizard.waitFor({ state: "detached" });
+    const ownerText = readFileSync(join(userDir, "connections", "parts-owner.toml"), "utf8");
+    assert.match(ownerText, /user = "OWNER"/);
+    assert.match(ownerText, /secret = "prompt"/);
+    assert.doesNotMatch(ownerText, /owner-pw/);
+    const ownerPanel = await newQuery("Parts owner", "select count(*) as parts from parts;");
+    await run(ownerPanel);
+    await page.getByRole("dialog").getByText("Password for Parts owner").waitFor();
+    await page.getByRole("checkbox", { name: "Remember in the system keychain" }).uncheck();
+    await page.getByLabel("Password", { exact: true }).fill("owner-pw");
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await ownerPanel.locator(ROWS, { hasText: "1 row" }).waitFor({ timeout: 60_000 });
+    await page.keyboard.press("Control+w");
   }
 
   // Needs (e2e/steps.mjs): on the DuckDB connection analytics.

@@ -29,7 +29,7 @@ Schema: `https://spelaion.dev/schema/db/connection.schema.json`
 | `masking` | `MaskingConfig` | no |  | Columns whose values the app shows as `••••••` (ADR-051): in the grid, copies, exports, statistics and agents' answers. |
 | `mcp` | `McpConfig` | no |  |  |
 | `name` | text | no |  | Display name. If missing, the identifier (the file path) is used. |
-| `password` | `SecretSpec` | no |  | Reference to the secret, never the value: `{ secret = "keychain" }`. |
+| `password` | `SecretSpec` | no |  | Reference to the secret, never the value: `{ secret = "keychain" }`. As `user`: a server's, or an H2 or HSQLDB file's; never SQLite's or DuckDB's. |
 | `pooler` | `PoolerMode` | no |  | PostgreSQL only: a connection pooler such as PgBouncer stands between the app and the server (SDB-396). `transaction` (its transaction mode): each transaction may run on another server connection, so no prepared statement and no session state is relied on; what is session state cannot be kept and is refused (`[session]`, `read_only`) or says so (the editor's schema). `session`: as a direct connection. Direct when absent. |
 | `port` | integer, 0 to 65535 | no |  |  |
 | `read_only` | true or false | no |  | Read-only (ADR-053): only reads, session settings and transaction control run, and the engine's own read-only mode is set where it has one (the file opened read-only on SQLite and DuckDB, read-only transactions on PostgreSQL, MySQL and MariaDB). |
@@ -39,7 +39,7 @@ Schema: `https://spelaion.dev/schema/db/connection.schema.json`
 | `tags` | list of text | no |  | Short labels to find and group connections (`billing`, `eu`, `reporting`…): at most 20, of up to 32 characters each, without commas, and unique ignoring case. |
 | `tls` | `TlsConfig` | no |  |  |
 | `tunnel` | text | no |  | Name of a tunnel (a network profile) in `.spelaion/tunnels/`. With a Kubernetes profile (ADR-050), `[kubernetes]` may set what the profile leaves out, such as the resource. |
-| `user` | text | no |  |  |
+| `user` | text | no |  | The user it logs in as: a server's, or one of an H2 or HSQLDB file's own users (without one, the file's administrator: `sa` on H2, `SA` on HSQLDB). SQLite and DuckDB files have no users and take none (SDB-544). |
 
 ### `Engine`
 
