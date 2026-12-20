@@ -38,8 +38,24 @@ or a new one with **New database…**: an H2 database is its `.mv.db` file, an H
 
 - They need **Java 17 or later** on your computer (found through `JAVA_HOME`, `PATH` or the
   usual install folders). **Test connection** says when there is none.
-- The connection logs in as the file's administrator (`sa` on H2, `SA` on HSQLDB) with no
-  password; a file with another user or a password does not open.
+- Most files have only their administrator (`sa` on H2, `SA` on HSQLDB), with no password:
+  leave **User** empty and **Method** on *No password*, and the connection logs in as that
+  administrator.
+- A file whose owner gave the administrator a password, or added other users, opens with that
+  user and password: choose *User and password* under **Method**, type the user (empty is the
+  administrator) and the password. As with a server, **Save password** keeps it in your system
+  keychain, never in the connection file; unticked, SpelaionDB asks for it each time it opens.
+  A connection file may say the same by hand:
+
+  ```toml
+  engine = "h2"
+  database = "~/data/shop.mv.db"
+  user = "OWNER"
+  password = { secret = "keychain" }
+  ```
+
+  SQLite and DuckDB files have no users: a connection of theirs with `user` or `password` is
+  refused when it loads.
 - A file someone sent cannot run code on your computer: its Java functions, triggers and linked
   tables do nothing, and H2's file and network functions (`FILE_READ`, `CSVREAD`…) are refused.
 - Derby is not supported.

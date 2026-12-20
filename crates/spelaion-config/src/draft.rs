@@ -438,6 +438,8 @@ impl ConnectionDraft {
             return Err(ConfigError::new(path, "the name cannot be empty"));
         }
         let network = !self.engine.is_file();
+        // A server's login, and an H2 or HSQLDB file's (SDB-544); SQLite and DuckDB have none.
+        let login = self.engine.takes_login();
         let password = match &self.password {
             PasswordChoice::None => None,
             PasswordChoice::Keychain => Some("keychain".to_string()),
@@ -639,9 +641,9 @@ impl ConnectionDraft {
                     }
                 }),
             all_databases: self.all_databases && self.engine.opens_other_databases(),
-            user: non_empty(&self.user).filter(|_| network),
+            user: non_empty(&self.user).filter(|_| login),
             password: password
-                .filter(|_| network)
+                .filter(|_| login)
                 .map(|secret| SecretSpec { secret }),
             local_port: self
                 .local_port
@@ -827,7 +829,7 @@ pub fn add_connection(
     let dir = connections_dir(config, draft.source)?;
     let path = create_connection(&dir, draft.source, &entry.id.path, &entry.file)?;
     if draft.password == PasswordChoice::Keychain
-        && !draft.engine.is_file()
+        && draft.engine.takes_login()
         && let Some(secret) = password.filter(|s| !s.expose().is_empty())
     {
         let account = connection_account(config, &entry.id);

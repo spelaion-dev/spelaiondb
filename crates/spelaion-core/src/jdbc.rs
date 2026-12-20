@@ -9,7 +9,8 @@
 //!
 //! A database of these engines has users; the files people open almost always have the
 //! engine's administrator without a password (`sa` on H2, `SA` on HSQLDB), which is the user a
-//! connection without one logs in as.
+//! connection without one logs in as. A connection may name its own user and password (SDB-544):
+//! they reach the plugin as they are, beside the URL and never in it.
 
 use spelaion_config::Engine;
 use spelaion_driver_api::{ConnectParams, DriverError};
@@ -195,6 +196,7 @@ pub fn bridged_params(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use spelaion_driver_api::Secret;
 
     fn root(rest: &str) -> String {
         if cfg!(windows) {
@@ -282,5 +284,39 @@ mod tests {
             ..Default::default()
         };
         assert!(bridged_params(Engine::H2, &sneaky).is_err());
+    }
+
+    /// SDB-544: a connection's own user and password reach the plugin as they are, beside the
+    /// URL and never in it, where H2 and HSQLDB would read what follows a `;` as settings.
+    #[test]
+    fn a_connections_own_login_goes_beside_the_url_never_in_it() {
+        let params = ConnectParams {
+            database: root("shop.mv.db"),
+            user: "owner;INIT=x".into(),
+            password: Some(Secret::new("pa;ss=INIT")),
+            ..Default::default()
+        };
+        for engine in [Engine::H2, Engine::Hsqldb] {
+            let bridged = bridged_params(engine, &params).unwrap().unwrap();
+            assert_eq!(bridged.user, "owner;INIT=x", "{engine:?}");
+            assert_eq!(
+                bridged.password.as_ref().map(Secret::expose),
+                Some("pa;ss=INIT"),
+                "{engine:?}"
+            );
+            assert!(!bridged.database.contains("owner"), "{engine:?}");
+            assert!(!bridged.database.contains("pa;ss"), "{engine:?}");
+        }
+        // A password without a user is the administrator's.
+        let admin = ConnectParams {
+            user: String::new(),
+            ..params
+        };
+        let bridged = bridged_params(Engine::H2, &admin).unwrap().unwrap();
+        assert_eq!(bridged.user, "sa");
+        assert_eq!(
+            bridged.password.as_ref().map(Secret::expose),
+            Some("pa;ss=INIT")
+        );
     }
 }

@@ -4017,6 +4017,12 @@ export type EngineItem_Deserialize = {
 	/**  What a new connection of a kind starts from: its server's usual user and database. */
 	defaultUser?: string | null,
 	defaultDatabase?: string | null,
+	/**
+	 *  For a file engine whose files have users of their own (H2, HSQLDB, SDB-544): the
+	 *  administrator a connection without a user logs in as. The form offers such a file an
+	 *  optional user and password; `None` for every other engine.
+	 */
+	fileAdmin?: string | null,
 	/**  `relational`, `analytical` or `nosql`. */
 	category: string,
 	/**  `network`, `file` or `folder` (a folder of files read through DuckDB, SDB-316). */
@@ -4073,6 +4079,12 @@ export type EngineItem_Serialize = {
 	/**  What a new connection of a kind starts from: its server's usual user and database. */
 	defaultUser: string | null,
 	defaultDatabase: string | null,
+	/**
+	 *  For a file engine whose files have users of their own (H2, HSQLDB, SDB-544): the
+	 *  administrator a connection without a user logs in as. The form offers such a file an
+	 *  optional user and password; `None` for every other engine.
+	 */
+	fileAdmin: string | null,
 	/**  `relational`, `analytical` or `nosql`. */
 	category: string,
 	/**  `network`, `file` or `folder` (a folder of files read through DuckDB, SDB-316). */

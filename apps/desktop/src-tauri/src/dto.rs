@@ -4514,6 +4514,10 @@ pub struct EngineItem {
     /// What a new connection of a kind starts from: its server's usual user and database.
     pub default_user: Option<String>,
     pub default_database: Option<String>,
+    /// For a file engine whose files have users of their own (H2, HSQLDB, SDB-544): the
+    /// administrator a connection without a user logs in as. The form offers such a file an
+    /// optional user and password; `None` for every other engine.
+    pub file_admin: Option<String>,
     /// `relational`, `analytical` or `nosql`.
     pub category: String,
     /// `network`, `file` or `folder` (a folder of files read through DuckDB, SDB-316).
@@ -4569,6 +4573,7 @@ impl EngineItem {
             engine: Some(spelaion_config::Engine::External.as_str().into()),
             default_user: None,
             default_database: None,
+            file_admin: None,
             category: "external".into(),
             access: "network".into(),
             default_port: None,
@@ -4604,6 +4609,11 @@ impl From<spelaion_core::EngineInfo> for EngineItem {
             engine: info.engine.map(|engine| engine.as_str().to_string()),
             default_user: info.default_user.map(str::to_string),
             default_database: info.default_database.map(str::to_string),
+            file_admin: info
+                .engine
+                .filter(|engine| engine.file_has_users())
+                .and_then(spelaion_core::jdbc::default_user)
+                .map(str::to_string),
             category: info.category.as_str().into(),
             access: match info.access {
                 spelaion_core::EngineAccess::Network => "network",

@@ -55,9 +55,13 @@ pub struct ConnectionFile {
     /// the folder can be read and nothing is written to it; agents never see it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub file_folder: bool,
+    /// The user it logs in as: a server's, or one of an H2 or HSQLDB file's own users (without
+    /// one, the file's administrator: `sa` on H2, `SA` on HSQLDB). SQLite and DuckDB files have
+    /// no users and take none (SDB-544).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
-    /// Reference to the secret, never the value: `{ secret = "keychain" }`.
+    /// Reference to the secret, never the value: `{ secret = "keychain" }`. As `user`: a
+    /// server's, or an H2 or HSQLDB file's; never SQLite's or DuckDB's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password: Option<SecretSpec>,
     /// Name of a tunnel (a network profile) in `.spelaion/tunnels/`. With a Kubernetes profile
@@ -806,7 +810,61 @@ impl Engine {
         }
     }
 
-    /// Embedded engines: `database` is a file, and there is no server, user or tunnel.
+    /// Whether a connection of this engine logs in with a user and a password: every server, and
+    /// the embedded engines whose files have users of their own (H2 and HSQLDB, SDB-544). SQLite
+    /// and DuckDB have no users: a connection of theirs takes neither.
+    pub fn takes_login(self) -> bool {
+        !self.is_file() || self.file_has_users()
+    }
+
+    /// An embedded engine whose database file has users of its own, each with a password
+    /// (H2 and HSQLDB, SDB-544): a connection may name one, and without one the core logs in as
+    /// the engine's administrator (`spelaion-core`'s `jdbc.rs`).
+    pub fn file_has_users(self) -> bool {
+        match self {
+            Engine::H2 | Engine::Hsqldb => true,
+            Engine::Sqlite
+            | Engine::Duckdb
+            | Engine::Postgres
+            | Engine::Mysql
+            | Engine::Mariadb
+            | Engine::Sqlserver
+            | Engine::Mongodb
+            | Engine::Clickhouse
+            | Engine::Redis
+            | Engine::Trino
+            | Engine::Presto
+            | Engine::Oracle
+            | Engine::Libsql
+            | Engine::Cassandra
+            | Engine::Tdengine
+            | Engine::Orientdb
+            | Engine::Couchbase
+            | Engine::Surrealdb
+            | Engine::Harper
+            | Engine::Flightsql
+            | Engine::Dremio
+            | Engine::Gizmosql
+            | Engine::Neo4j
+            | Engine::Elasticsearch
+            | Engine::Couchdb
+            | Engine::Opensearch
+            | Engine::Solr
+            | Engine::Meilisearch
+            | Engine::Databend
+            | Engine::Spanner
+            | Engine::Firestore
+            | Engine::Hive
+            | Engine::Spark
+            | Engine::Kyuubi
+            | Engine::Impala
+            | Engine::External
+            | Engine::Firebird => false,
+        }
+    }
+
+    /// Embedded engines: `database` is a file, and there is no server or tunnel. Only the ones
+    /// whose files have users ([`Self::file_has_users`]) take a user and a password.
     pub fn is_file(self) -> bool {
         match self {
             Engine::Sqlite | Engine::Duckdb | Engine::H2 | Engine::Hsqldb => true,
