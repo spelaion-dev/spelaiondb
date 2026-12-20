@@ -52,6 +52,16 @@ fn writable_connection(db: &Path, extra: &str) -> String {
     )
 }
 
+/// A server connection for the tests of a password's provider: SQLite has no users and takes no
+/// password (SDB-544). Nothing listens at its address; the provider fails or hangs while the
+/// connection is resolved, before anything connects.
+fn secret_connection(extra: &str) -> String {
+    format!(
+        "schema_version = 1\nname = \"Notes\"\nengine = \"postgres\"\nhost = \"127.0.0.1\"\nport = 1\n\
+         database = \"notes\"\nuser = \"agent\"\n{extra}\n[mcp]\nexposed = true\nwrites = \"allow\"\n"
+    )
+}
+
 fn server(workspace: Option<&Path>, user_dir: &Path, read_only: bool) -> SpelaionMcp {
     SpelaionMcp::new(ServerOptions {
         workspace: workspace.map(Path::to_path_buf),
@@ -3077,10 +3087,7 @@ async fn secret_provider_failure_is_safe_in_the_mcp_result_and_persisted_audit()
     let file = p.user_dir.join("connections/notes.toml");
     rewrite(
         &file,
-        &writable_connection(
-            &p.db,
-            &format!("password = {{ secret = \"env:{reference}\" }}"),
-        ),
+        &secret_connection(&format!("password = {{ secret = \"env:{reference}\" }}")),
     );
     let result = query(&p.server, "~/notes", "select 1").await;
 
@@ -3111,7 +3118,6 @@ async fn secret_provider_failure_is_safe_in_the_mcp_result_and_persisted_audit()
 #[tokio::test]
 async fn a_hanging_secret_command_fails_the_call_in_bounded_time() {
     let user_dir = temp("hanging-secret");
-    let db = database(&user_dir);
     std::fs::create_dir_all(user_dir.join("connections")).unwrap();
     #[cfg(windows)]
     let command = "echo fake-s3cret-part& ping -n 60 127.0.0.1 >nul";
@@ -3119,7 +3125,7 @@ async fn a_hanging_secret_command_fails_the_call_in_bounded_time() {
     let command = "printf fake-s3cret-part; sleep 60; true";
     std::fs::write(
         user_dir.join("connections/notes.toml"),
-        writable_connection(&db, &format!("password = {{ secret = 'cmd:{command}' }}")),
+        secret_connection(&format!("password = {{ secret = 'cmd:{command}' }}")),
     )
     .unwrap();
     let limit = Duration::from_secs(2);
@@ -3169,7 +3175,7 @@ async fn a_hanging_secret_command_holds_back_no_other_call() {
     let command = "sleep 60; true";
     std::fs::write(
         user_dir.join("connections/slow.toml"),
-        writable_connection(&db, &format!("password = {{ secret = 'cmd:{command}' }}")),
+        secret_connection(&format!("password = {{ secret = 'cmd:{command}' }}")),
     )
     .unwrap();
     std::fs::write(
