@@ -7941,6 +7941,68 @@ try {
     await page.keyboard.press("Control+w");
   }
 
+  step("SQL notebooks (SDB-536): a cell's ${name} variables and :name parameters are written in by the core, and its result pages like the editor's (Count, next page)");
+  {
+    await newQuery("Shop (SQLite)", "select 1;");
+    await page.getByRole("button", { name: "Open a file or a recent one" }).click();
+    await page.getByRole("menu", { name: "Open a file or a recent one" }).getByRole("menuitem", { name: "New notebook" }).click();
+    const notebook = page.locator(".tab-panel:not([hidden]) .notebook-tab");
+    await notebook.waitFor();
+    const cell = (name) => notebook.locator(`section.notebook-cell[data-cell="${name}"]`);
+    // The variable is asked for and kept for the tab; the parameter is asked on every run.
+    await cell("cell_1").locator(".cm-content").click();
+    await page.keyboard.insertText("select * from ${nb_table} where id > :nb_min order by id");
+    const asksVariables = page.getByRole("dialog", { name: "Values for the variables", exact: true });
+    const asksParams = page.getByRole("dialog", { name: "Query parameters", exact: true });
+    await page.keyboard.press("Control+Enter");
+    await asksVariables.waitFor();
+    assert.deepEqual(await asksVariables.locator(".params-list .field span").allInnerTexts(), ["${nb_table}"]);
+    await asksVariables.locator(".params-list input").fill("orders");
+    await asksVariables.getByRole("button", { name: "Run", exact: true }).click();
+    await asksParams.waitFor();
+    assert.deepEqual(await asksParams.locator(".params-list .field span").allInnerTexts(), [":nb_min"]);
+    await asksParams.locator(".params-list input").fill("0");
+    await asksParams.getByRole("button", { name: "Run", exact: true }).click();
+    // 50,000 orders: the cell shows its first page, and pages like an editor's result (ADR-054).
+    const pages = cell("cell_1").getByRole("group", { name: "Query result pages" });
+    await pages.getByText("rows 1–500").waitFor();
+    await cell("cell_1").locator(".notebook-result .statusline", { hasText: "500 rows" }).waitFor();
+    await pages.getByRole("button", { name: "Count", exact: true }).click();
+    await pages.getByText("rows 1–500 of 50,000").waitFor();
+    await pages.getByRole("button", { name: "Next page" }).click();
+    await cell("cell_1").locator(".notebook-result .statusline", { hasText: "1,000 rows" }).waitFor();
+    await pages.getByText("rows 501–1,000 of 50,000").waitFor();
+    await shot("sdb-536-notebook-pages");
+    // What runs, with the values written in: the parameter is asked again, the variable is kept.
+    await cell("cell_1").getByRole("button", { name: "Cell actions" }).click();
+    await page.getByRole("menu", { name: "Cell actions" }).getByRole("menuitem", { name: "Show the SQL that runs" }).click();
+    await asksParams.waitFor();
+    assert.equal(await asksVariables.count(), 0, "the variable's value is kept for the tab");
+    assert.equal(await asksParams.locator(".params-list input").inputValue(), "0", "the parameter's last value is offered");
+    await asksParams.getByRole("button", { name: "Run", exact: true }).click();
+    await cell("cell_1").locator(".notebook-expanded pre", { hasText: "select * from orders where id > 0 order by id" }).waitFor();
+    await setTheme("dark", "dark");
+    await shot("sdb-536-notebook-pages-dark");
+    await setTheme("light", "light");
+    // Saved, the file keeps the cell as written and never a value (as an editor tab, SDB-383).
+    const valuesDir = join(userDir, "notebooks");
+    mkdirSync(valuesDir, { recursive: true });
+    const valuesPath = join(valuesDir, "values.md");
+    const valuesLabel = page.locator(".tabbar .tab .tab-label", { hasText: /^values\.md$/ });
+    await page.evaluate((path) => { window.__spelaionSavePath = path; }, valuesPath);
+    await cell("cell_1").locator(".cm-content").click();
+    await page.keyboard.press("Control+s");
+    await valuesLabel.waitFor();
+    await page.evaluate(() => { delete window.__spelaionSavePath; });
+    const saved = readFileSync(valuesPath, "utf8");
+    assert.match(saved, /select \* from \$\{nb_table\} where id > :nb_min order by id/);
+    assert.ok(!saved.includes("orders"), "the variable's value is not written into the notebook");
+    await page.keyboard.press("Control+w");
+    await valuesLabel.waitFor({ state: "detached" });
+    // The query tab on Shop that the notebook took its connection from.
+    await page.keyboard.press("Control+w");
+  }
+
   step("@include (ADR-078): a file tab runs another file of its folder in place, named in the Messages tab; a console refuses it");
   {
     const includeDir = join(userDir, "include files");
@@ -8112,6 +8174,55 @@ try {
   // A new session starts from its type's default: auto-commit.
   await autoCommit.waitFor();
   assert.ok(await autoCommit.isChecked());
+
+  step("SQL notebooks (SDB-536): the notebook's schema picker, as an editor tab's, moves where its cells find unqualified names (ADR-037)");
+  {
+    await newQuery("Postgres (Docker)", "select 1;");
+    await page.getByRole("button", { name: "Open a file or a recent one" }).click();
+    await page.getByRole("menu", { name: "Open a file or a recent one" }).getByRole("menuitem", { name: "New notebook" }).click();
+    const notebook = page.locator(".tab-panel:not([hidden]) .notebook-tab");
+    await notebook.waitFor();
+    const cell = (name) => notebook.locator(`section.notebook-cell[data-cell="${name}"]`);
+    // A schema of its own, made by a cell: the DROP is asked about first, as in the editor.
+    await cell("cell_1").locator(".cm-content").click();
+    await page.keyboard.insertText("drop schema if exists smoke_nb536 cascade;\ncreate schema smoke_nb536;\ncreate table smoke_nb536.where_am_i as select 'in smoke_nb536'::text as here;");
+    await page.keyboard.press("Control+Enter");
+    await page.getByRole("dialog").getByText("Password for Postgres (Docker)").waitFor();
+    await page.getByLabel("Password", { exact: true }).fill("spelaion");
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    const dropFirst = page.getByRole("dialog", { name: "Run these statements?" });
+    await dropFirst.getByRole("button", { name: "Run anyway" }).click();
+    await dropFirst.waitFor({ state: "detached" });
+    await cell("cell_1").getByText("Statement 3 ran.", { exact: true }).waitFor();
+    // The picker is read again once the run ends; choosing the schema moves the session there.
+    await notebook.locator('select[name="schema"] option[value="smoke_nb536"]').waitFor({ state: "attached" });
+    await notebook.getByRole("combobox", { name: "Schema", exact: true }).selectOption("smoke_nb536");
+    await page.waitForFunction(() => document.querySelector('.tab-panel:not([hidden]) .notebook-tab select[name="schema"]')?.value === "smoke_nb536");
+    await notebook.getByRole("button", { name: "Add a SQL cell at the end" }).click();
+    await cell("cell_2").locator(".cm-content").click();
+    await page.keyboard.insertText("select here from where_am_i");
+    await page.keyboard.press("Control+Enter");
+    await cell("cell_2").locator(".notebook-result .statusline", { hasText: "1 row" }).waitFor();
+    await shot("sdb-536-notebook-schema");
+    await setTheme("dark", "dark");
+    await shot("sdb-536-notebook-schema-dark");
+    await setTheme("light", "light");
+    // Left as it was: the schema goes, then the notebook and its query tab.
+    await notebook.getByRole("button", { name: "Add a SQL cell at the end" }).click();
+    await cell("cell_3").locator(".cm-content").click();
+    await page.keyboard.insertText("drop schema smoke_nb536 cascade");
+    await page.keyboard.press("Control+Enter");
+    const dropAfter = page.getByRole("dialog", { name: "Run these statements?" });
+    await dropAfter.getByRole("button", { name: "Run anyway" }).click();
+    await dropAfter.waitFor({ state: "detached" });
+    await cell("cell_3").getByText("Statement 1 ran.", { exact: true }).waitFor();
+    await page.keyboard.press("Control+w");
+    const unsavedNotebook = page.getByRole("dialog", { name: /^Save the changes to / });
+    await Promise.race([unsavedNotebook.waitFor().catch(() => undefined), notebook.waitFor({ state: "detached" }).catch(() => undefined)]);
+    if (await unsavedNotebook.count()) await unsavedNotebook.getByRole("button", { name: "Don't save" }).click();
+    await notebook.waitFor({ state: "detached" });
+    await page.keyboard.press("Control+w");
+  }
 
   step("accounts: a new role with its password masked, locked and dropped from the explorer");
   // ADR-048. The core writes the SQL with '***' in place of the password; it runs as shown.

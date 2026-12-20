@@ -370,14 +370,21 @@ export const commands = {
 	newNotebookCellName: (notebook: Notebook_Deserialize) => typedError<string, string>(__TAURI_INVOKE("new_notebook_cell_name", { notebook })),
 	/**  Whether the SQL cell at `index` may be called `name`. */
 	checkNotebookCellName: (notebook: Notebook_Deserialize, index: number, name: string) => typedError<null, string>(__TAURI_INVOKE("check_notebook_cell_name", { notebook, index, name })),
-	expandNotebookCell: (session: string, notebook: Notebook_Deserialize, index: number) => typedError<ExpandedCellItem, string>(__TAURI_INVOKE("expand_notebook_cell", { session, notebook, index })),
 	/**
-	 *  Runs a cell's expanded SQL on the notebook tab's session, as the editor runs a script: the
-	 *  same `check_run` (the read-only barrier, then the guard's confirmations), the history, the
-	 *  tab's run options. Its results go to the cell's own result tabs (`cell_results_key`),
-	 *  replacing the cell's previous ones.
+	 *  The cell at `index` ready to run: `variables` are the tab's, over its connection's (the core
+	 *  reads those, as for an editor tab); `params` is `null` until the user was asked. The core
+	 *  writes the values into each cell the run brings along, then expands its references
+	 *  (`spelaion_core::notebook::values`). Never runs anything.
 	 */
-	runNotebookCell: (session: string, cell: string, sql: string, confirmed: boolean, options: RunOptionsItem_Deserialize, onEvent: Channel<ScriptEvent_Deserialize>) => typedError<null, string>(__TAURI_INVOKE("run_notebook_cell", { session, cell, sql, confirmed, options, onEvent })),
+	expandNotebookCell: (session: string, notebook: Notebook_Deserialize, index: number, variables: { [key in string]: string }, params: { [key in string]: string } | null) => typedError<PreparedCellItem, string>(__TAURI_INVOKE("expand_notebook_cell", { session, notebook, index, variables, params })),
+	/**
+	 *  Runs a cell's prepared SQL on the notebook tab's session, as the editor runs a query: its
+	 *  first page of `page_size` rows when the core can page it exactly (ADR-054; `sort` is the
+	 *  grid's), the same `check_run` (the read-only barrier, then the guard's confirmations), the
+	 *  history, the tab's run options. Its results go to the cell's own result tabs
+	 *  (`cell_results_key`), replacing the cell's previous ones.
+	 */
+	runNotebookCell: (session: string, cell: string, sql: string, pageSize: number, sort: SortKeyItem[], confirmed: boolean, options: RunOptionsItem_Deserialize, onEvent: Channel<ScriptEvent_Deserialize>) => typedError<null, string>(__TAURI_INVOKE("run_notebook_cell", { session, cell, sql, pageSize, sort, confirmed, options, onEvent })),
 	/**  Frees one cell's results (the cell was deleted, or its results cleared). */
 	releaseNotebookCell: (session: string, cell: string) => typedError<null, string>(__TAURI_INVOKE("release_notebook_cell", { session, cell })),
 	/**  Writes the notebook as one self-contained HTML file to `path` (ADR-087, point 17). */
@@ -4118,17 +4125,6 @@ export type ExistingItem = {
 	name: string,
 };
 
-/**
- *  A cell ready to run on the notebook tab's session: its references expanded into CTEs by the
- *  session's own dialect (ADR-087, points 8 and 9).
- */
-export type ExpandedCellItem = {
-	/**  What runs, and what the guard and the history see. */
-	sql: string,
-	/**  The referenced cells, in the order their CTEs are written. */
-	references: string[],
-};
-
 export type ExplainCheck = {
 	sql: string,
 	risks: RiskyItem[],
@@ -7280,6 +7276,25 @@ export type PreferenceKind = "language" | "theme" | "interfaceSize" | "explorer"
 export type PreferencesChanged = {
 	settings: PreferenceKind[],
 };
+
+/**  A cell ready to run on the notebook tab's session, or what it needs first (SDB-536). */
+export type PreparedCellItem = 
+/**
+ *  Its values written in and its references expanded into CTEs by the session's own dialect
+ *  (ADR-087, points 8 and 9).
+ */
+{ kind: "ready"; 
+/**  What runs, and what the guard and the history see. */
+sql: string; 
+/**  The referenced cells, in the order their CTEs are written. */
+references: string[] } | 
+/**
+ *  `${name}` variables without a value, in the cells the run brings along: asked for, then
+ *  kept for the tab as an editor tab keeps them (SDB-383).
+ */
+{ kind: "needsVariables"; missing: string[] } | 
+/**  The `:name` parameters of those cells: asked for every run, their last values offered. */
+{ kind: "needsParams"; names: string[] };
 
 export type PreviewColumnItem = {
 	name: string,

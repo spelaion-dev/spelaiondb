@@ -3,6 +3,8 @@
 //! - [`format`]: the file format, version 1, and its round trip.
 //! - [`references`]: a cell's `{{name}}` references, expanded into CTEs of the referenced
 //!   cells' SQL before the guard sees anything.
+//! - [`values`]: a cell's `${name}` variables and `:name` parameters, written into each cell
+//!   it brings along before its references are expanded (SDB-536).
 //! - [`markdown`]: Markdown cells read into a small block model that the page and the HTML
 //!   export draw, never as HTML.
 //! - [`html`]: the HTML export, with each cell's results read from the stored results.
@@ -15,6 +17,7 @@ pub mod format;
 pub mod html;
 pub mod markdown;
 pub mod references;
+pub mod values;
 
 use std::path::Path;
 
