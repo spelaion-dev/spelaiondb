@@ -20,6 +20,22 @@ Expanding a table shows its **Columns** (the primary key marked 🔑), and folde
 definition. Tables and views show their estimated rows; **Count rows** in the right-click menu
 gets the exact number.
 
+## Create a database or a schema
+
+A connection's menu offers a new database or schema:
+
+- **MySQL and MariaDB: New database…** asks for a name, a character set and a collation. Both
+  lists come from the server, with its defaults chosen; picking a character set offers its own
+  collations.
+- **PostgreSQL: New schema…** asks for a name and, if you want one, an owner from the server's
+  roles.
+- **Other engines: New schema** opens a `CREATE SCHEMA` statement in the editor to finish by hand.
+
+The dialog shows the statement it will run; **Open in editor** takes it there instead. **Create**
+runs it once, as you would: a Production connection asks for confirmation first, a read-only
+connection refuses, and it is saved in the connection's history. The explorer then lists the new
+database or schema.
+
 ## Show only connected connections, or find a name
 
 - **The plug** over the explorer shows only the connected connections (those opened in the
