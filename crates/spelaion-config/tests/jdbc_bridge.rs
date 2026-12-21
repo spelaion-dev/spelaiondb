@@ -192,6 +192,30 @@ fn an_h2_files_login_from_the_form_keeps_its_password_in_the_keychain() {
         resolved.password,
         Password::Value(Secret::new("kept-in-the-keychain"))
     );
+    // With nothing in the keychain yet, it is asked for and offered to be remembered there, as a
+    // server's is; `prompt` asks each time and offers no keychain.
+    let empty = FakeBackend::default();
+    let resolved = Resolver::new(&config, &fx.untrusted(), &empty)
+        .resolve(&id)
+        .unwrap();
+    assert_eq!(
+        resolved.password,
+        Password::Prompt {
+            save_to: Some(connection_account(&config, &id))
+        }
+    );
+    fx.write(
+        "user/connections/asked.toml",
+        &format!(
+            "{}user = \"OWNER\"\npassword = {{ secret = \"prompt\" }}\n",
+            base("h2")
+        ),
+    );
+    let config = fx.config();
+    let asked = Resolver::new(&config, &fx.untrusted(), &empty)
+        .resolve(&personal("asked"))
+        .unwrap();
+    assert_eq!(asked.password, Password::Prompt { save_to: None });
 
     // The same form for SQLite writes no login and keeps nothing.
     let sqlite = ConnectionDraft {
