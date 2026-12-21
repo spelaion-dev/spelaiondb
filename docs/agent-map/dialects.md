@@ -196,8 +196,12 @@
     Python driver), Firebird 5.0.3 (`EXECUTE STATEMENT` with `ASCII_CHAR(13)`), Couchbase
     8.0.2 (Query Service), Harper 5.4.3 (`sql` operation), Neo4j 5.26 (`//`, HTTP API) and
     Dremio (SDB-472). From their lexers' source, not run: Spark's and Kyuubi's
-    (`SqlBaseLexer.g4`), Impala's (`sql-scanner.flex`) and H2's (`Tokenizer`), which also
-    reads `//` as a line comment that the standard reading does not.
+    (`SqlBaseLexer.g4`) and Impala's (`sql-scanner.flex`). H2 2.5.252 was run (SDB-665).
+  - **H2 has a reading of its own** (`StandardDialect::h2`, SDB-665, run against 2.5.252):
+    `//` is a line comment, block comments nest and backquotes quote a name. Each hid a `DROP`
+    from the standard reading. HSQLDB 2.7.4 scans `//` too, but its parser refuses every
+    statement that holds it, a nested comment or a backquote, so it keeps the standard reading.
+    Not read: H2's `[…]` names, which only `MODE=MSSQLServer` takes.
   - **At a line feed only**: MySQL 8.4 and MariaDB 11.4 (`--` and `#`, `PREPARE` of a string
     with `CHAR(13)`), SQLite 3.37 and libSQL 0.24.33, Oracle 26ai (`DBMS_SQL.PARSE` with
     `CHR(13)`), ClickHouse 25.8 (`--` and `#`), Databend 1.2.881, TDengine 3.3.6, SurrealDB
