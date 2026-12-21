@@ -43,7 +43,9 @@
     starting it. On Windows it counts every process of the plugin's job (SDB-546): the JDBC
     bridge's launcher starts the Java runtime as a child there instead of becoming it, so the
     job's processor time and the working sets of its processes (the others' from `tasklist`:
-    opening a process by its id has no safe call) are read; elsewhere a plugin that starts
+    opening a process by its id has no safe call) are read. A `tasklist` run takes about a
+    second (SDB-710): the plugins read in a row share one, `usage` runs on a blocking thread, and
+    the Plugins page asks again only once it has its answer; elsewhere a plugin that starts
     another program must become it (`exec`), or only its own process is counted. The test plugin's
     `child MIB` starts such a child. The core lists them (`plugins::running`) and Settings › Plugins' Restart is
     `plugins::stop`. `conformance.rs` is the set a plugin runs against itself in its own CI
