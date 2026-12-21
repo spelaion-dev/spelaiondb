@@ -24,6 +24,16 @@ your SSH agent has it. Tick **Remember in the system keychain** to keep it there
 that uses the same key file then opens without asking. **Forget remembered passphrase**, under
 the key file in the tunnel, forgets it.
 
+### A command as the way to the first hop
+
+In a tunnel's file, the first hop can have a `command`, like OpenSSH's `ProxyCommand`: the hop is
+reached through what the command reads and writes, with `%h` and `%p` for its host and port. It
+runs only in a trusted project.
+
+On Linux and macOS the command cannot ask for anything on the terminal: it waits until the
+connection times out. Keep its key in an SSH agent, or have it ask through an askpass program
+(`SSH_ASKPASS`, with `SSH_ASKPASS_REQUIRE=force`).
+
 ## Go through a proxy
 
 A tunnel can also go through a **proxy**, in front of its first hop or alone, with no hops.
