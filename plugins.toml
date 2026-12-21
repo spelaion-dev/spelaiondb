@@ -578,34 +578,34 @@ program_sha256 = "b249ea76cdce36974bc070e338e6d2488fd0083be5853d3b8b7a43aa7cd196
 [[plugin]]
 name = "spelaiondb-plugin-spanner"
 repository = "spelaion-dev/spelaiondb-plugin-spanner"
-version = "0.1.1"
-protocol = "1.1"
+version = "0.2.0"
+protocol = "1.5"
 engines = ["spanner"]
-min_app = "0.10.0"
+min_app = "0.24.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-spanner-0.1.1-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "c35e168ca07b46cec0e640b5274ef022a5b34afffcfc0b921335d134492dba3d"
-archive_size = 2249020
-program_sha256 = "d590028604d38cf3e4b10674ee164aa009e2577c5c3e3951d580bd51928b01e2"
+archive = "spelaiondb-plugin-spanner-0.2.0-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "b9bf39cbe2fcfd12e2dd7e0564644288195ca1fcedc894a31fad6936d278f5ff"
+archive_size = 2296687
+program_sha256 = "1a0e68d10492f6b2100ce1a08b63f96f0b2222605fdf979e3fe74b81bc24ba27"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-spanner-0.1.1-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "d5ad1e19b456d7594c8986998d8dd2b3692596a4cb405e9d17bb770ed83c9242"
-archive_size = 2410057
-program_sha256 = "0365ee03d332848081136611b5f7d629c5d23152867c0a59f2ee4b1eedd0183f"
+archive = "spelaiondb-plugin-spanner-0.2.0-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "43424b98a982414c95d7c0253f3f9f3774546778cec8d558b1e9c26e35a1a664"
+archive_size = 2471026
+program_sha256 = "27457cbaa67b86fbefca5f4ab065ea8b9f08c1449a337c2180bae0a60dc7562d"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-spanner-0.1.1-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "c5d921d269a6aa092a55286777eb6a94305ee88c3d4a3d7e53993cab97a05a9e"
-archive_size = 2370547
-program_sha256 = "5b79113099cab05fa86aeb7240d11b085ca56c93f4d9d4791a07063f47d84785"
+archive = "spelaiondb-plugin-spanner-0.2.0-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "550cdf7608fa1fc8d402b03a44b5f7337578c0dcee6b09ce1b6d59ec47c3d03e"
+archive_size = 2436493
+program_sha256 = "244cf71509254f1e900e0e9b1ea3a84fc591c4e1eeed94aa91bedaaa5009b212"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-spanner-0.1.1-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "f08a2fef847098f2600785ec31c23f7269dbdf57d24e1c6885bfe4f13581db87"
-archive_size = 2661309
-program_sha256 = "43fcc9c040952085cbf501c4b6e257d95b2c48fe7391a44e7e56bb9dcf31d728"
+archive = "spelaiondb-plugin-spanner-0.2.0-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "a3678aec0b72580e09e88c6b0322fdebd615c2e80b6c99e6239f77c0ecf5da2a"
+archive_size = 2714560
+program_sha256 = "c9d3d0eb559c518b0540b496bace3de54c0288a3f786cfca82483798b7a719fb"
 
 # HTTP search engines, one plugin (SDB-183).
 [[plugin]]
