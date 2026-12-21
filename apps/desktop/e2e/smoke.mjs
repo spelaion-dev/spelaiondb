@@ -23,8 +23,9 @@ import { hostname, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { commandLines, requestClose } from "./processes.mjs";
-import { ROWS, RUN_TIME, webviewPage } from "./cdpPage.mjs";
+import { freePort, ROWS, RUN_TIME, webviewPage } from "./cdpPage.mjs";
 import { parseStepArguments, runSelectedSteps } from "./steps.mjs";
+import { dropRunObjects } from "./run-objects.mjs";
 
 if (process.platform === "linux") {
   console.error("smoke.mjs drives WebView2 over CDP; on Linux run node e2e/smoke-linux.mjs (AGENTS.md)");
@@ -52,6 +53,18 @@ const exe = resolve(process.env.SPELAION_E2E_EXE ?? join(resolve(root, process.e
 const cli = resolve(process.env.SPELAION_E2E_CLI ?? join(dirname(exe), "spelaiondb" + executableSuffix));
 const demo = join(root, "examples/demo");
 const dockerKeys = join(root, "testing", "docker", "keys");
+// This run's own suffix (SDB-664): every table, schema, role, key, class or database the run
+// makes on testing/docker's servers is named `<name>_<suffix>`, so two runs from two checkouts
+// at the same time never create, edit or drop each other's objects. The process id is unique
+// among the runs alive on this computer; lowercase letters and digits fit every engine's
+// unquoted names, and a fixed width keeps one run's names from being the start of another's
+// (the steps find rows by the text they contain). `dropRunObjects()` (e2e/run-objects.mjs) drops
+// what carries it when the run ends, also after a failure.
+const runTag = `r${process.pid.toString(36).padStart(7, "0")}`;
+const own = (name) => `${name}_${runTag}`;
+// The MySQL tables that several steps read, from "MySQL query pages" on.
+const smokeEdit = own("smoke_edit");
+const smokePages = own("smoke_pages");
 preflight();
 
 /** Says at once what the run would stop on later, and how to get it (SDB-80): the app, and,
@@ -188,17 +201,6 @@ writeFileSync(fakeCli, "");
 const editSmokeComplete = Symbol("edit smoke complete");
 const untilComplete = Symbol("smoke complete up to SPELAION_E2E_UNTIL");
 mkdirSync(shots, { recursive: true });
-
-/** A local port nothing listens on right now. */
-async function freePort() {
-  const server = createServer();
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const { port } = server.address();
-  server.close();
-  await once(server, "close");
-  return port;
-}
 
 /** The export dialog's format (ADR-100): CSV, Excel, JSON and SQL are segments of its
  *  segmented control (a radio group); the other formats are under "Other", in a select. */
@@ -8185,7 +8187,8 @@ try {
     const cell = (name) => notebook.locator(`section.notebook-cell[data-cell="${name}"]`);
     // A schema of its own, made by a cell: the DROP is asked about first, as in the editor.
     await cell("cell_1").locator(".cm-content").click();
-    await page.keyboard.insertText("drop schema if exists smoke_nb536 cascade;\ncreate schema smoke_nb536;\ncreate table smoke_nb536.where_am_i as select 'in smoke_nb536'::text as here;");
+    const nbSchema = own("smoke_nb536");
+    await page.keyboard.insertText(`drop schema if exists ${nbSchema} cascade;\ncreate schema ${nbSchema};\ncreate table ${nbSchema}.where_am_i as select 'in ${nbSchema}'::text as here;`);
     await page.keyboard.press("Control+Enter");
     await page.getByRole("dialog").getByText("Password for Postgres (Docker)").waitFor();
     await page.getByLabel("Password", { exact: true }).fill("spelaion");
@@ -8195,9 +8198,9 @@ try {
     await dropFirst.waitFor({ state: "detached" });
     await cell("cell_1").getByText("Statement 3 ran.", { exact: true }).waitFor();
     // The picker is read again once the run ends; choosing the schema moves the session there.
-    await notebook.locator('select[name="schema"] option[value="smoke_nb536"]').waitFor({ state: "attached" });
-    await notebook.getByRole("combobox", { name: "Schema", exact: true }).selectOption("smoke_nb536");
-    await page.waitForFunction(() => document.querySelector('.tab-panel:not([hidden]) .notebook-tab select[name="schema"]')?.value === "smoke_nb536");
+    await notebook.locator(`select[name="schema"] option[value="${nbSchema}"]`).waitFor({ state: "attached" });
+    await notebook.getByRole("combobox", { name: "Schema", exact: true }).selectOption(nbSchema);
+    await page.waitForFunction((schema) => document.querySelector('.tab-panel:not([hidden]) .notebook-tab select[name="schema"]')?.value === schema, nbSchema);
     await notebook.getByRole("button", { name: "Add a SQL cell at the end" }).click();
     await cell("cell_2").locator(".cm-content").click();
     await page.keyboard.insertText("select here from where_am_i");
@@ -8210,7 +8213,7 @@ try {
     // Left as it was: the schema goes, then the notebook and its query tab.
     await notebook.getByRole("button", { name: "Add a SQL cell at the end" }).click();
     await cell("cell_3").locator(".cm-content").click();
-    await page.keyboard.insertText("drop schema smoke_nb536 cascade");
+    await page.keyboard.insertText(`drop schema ${nbSchema} cascade`);
     await page.keyboard.press("Control+Enter");
     const dropAfter = page.getByRole("dialog", { name: "Run these statements?" });
     await dropAfter.getByRole("button", { name: "Run anyway" }).click();
@@ -8227,6 +8230,7 @@ try {
   step("accounts: a new role with its password masked, locked and dropped from the explorer");
   // ADR-048. The core writes the SQL with '***' in place of the password; it runs as shown.
   {
+    const account = own("smoke_account");
     await page.locator('.connection-row:has-text("Postgres (Docker)") .twisty').click();
     await page.getByRole("dialog").getByText("Password for Postgres (Docker)").waitFor();
     await page.getByLabel("Password", { exact: true }).fill("spelaion");
@@ -8236,14 +8240,14 @@ try {
     await rolesFolder.click({ button: "right" });
     await page.getByRole("menuitem", { name: "New role…" }).click();
     const newRole = page.getByRole("dialog", { name: "New role" });
-    await newRole.getByLabel("Name", { exact: true }).fill("smoke_account");
+    await newRole.getByLabel("Name", { exact: true }).fill(account);
     await newRole.getByLabel("Password", { exact: true }).fill("Smoke'secret-1");
     await newRole.getByLabel("Repeat the password", { exact: true }).fill("Smoke'secret-2");
     await newRole.getByText("The passwords do not match", { exact: false }).waitFor();
     assert.ok(await newRole.getByRole("button", { name: "Create", exact: true }).isDisabled());
     await newRole.getByLabel("Repeat the password", { exact: true }).fill("Smoke'secret-1");
     await newRole.getByLabel("Can create databases").check();
-    await newRole.getByLabel("SQL that will run").filter({ hasText: "CREATE ROLE smoke_account WITH LOGIN CREATEDB PASSWORD '***';" }).waitFor();
+    await newRole.getByLabel("SQL that will run").filter({ hasText: `CREATE ROLE ${account} WITH LOGIN CREATEDB PASSWORD '***';` }).waitFor();
     assert.ok(!(await newRole.innerText()).includes("Smoke'secret"), "the dialog never shows the password");
     // A script that sets a password cannot be opened in the editor.
     assert.equal(await newRole.getByRole("button", { name: "Open in editor" }).count(), 0);
@@ -8252,7 +8256,7 @@ try {
     await newRole.getByRole("button", { name: "Create", exact: true }).click();
     await newRole.waitFor({ state: "detached" });
     if ((await rolesFolder.getAttribute("aria-expanded")) !== "true") await rolesFolder.click();
-    const roleRow = pgNode.locator(".leaf-row", { hasText: "smoke_account" });
+    const roleRow = pgNode.locator(".leaf-row", { hasText: account });
     await roleRow.waitFor();
     await roleRow.click({ button: "right" });
     // The menu stays inside the window, moved up when the row is near the bottom of the explorer.
@@ -8267,18 +8271,18 @@ try {
       await darkShot("sdb-246-account-menu-dark");
     }
     await page.getByRole("menuitem", { name: "Lock or unlock…" }).click();
-    const lockRole = page.getByRole("dialog", { name: "Lock or unlock smoke_account" });
+    const lockRole = page.getByRole("dialog", { name: `Lock or unlock ${account}` });
     await lockRole.getByText("It is not locked now.").waitFor();
-    await lockRole.getByLabel("SQL that will run").filter({ hasText: "ALTER ROLE smoke_account WITH NOLOGIN;" }).waitFor();
+    await lockRole.getByLabel("SQL that will run").filter({ hasText: `ALTER ROLE ${account} WITH NOLOGIN;` }).waitFor();
     await shot("sdb-25-lock");
     await lockRole.getByRole("button", { name: "Lock", exact: true }).click();
     await lockRole.waitFor({ state: "detached" });
     await roleRow.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Change password…" }).click();
-    const passwordRole = page.getByRole("dialog", { name: "Change the password of smoke_account" });
+    const passwordRole = page.getByRole("dialog", { name: `Change the password of ${account}` });
     await passwordRole.getByLabel("New password", { exact: true }).fill("Smoke-new-2");
     await passwordRole.getByLabel("Repeat the password", { exact: true }).fill("Smoke-new-2");
-    await passwordRole.getByLabel("SQL that will run").filter({ hasText: "ALTER ROLE smoke_account WITH PASSWORD '***';" }).waitFor();
+    await passwordRole.getByLabel("SQL that will run").filter({ hasText: `ALTER ROLE ${account} WITH PASSWORD '***';` }).waitFor();
     await shot("sdb-25-password");
     await darkShot("sdb-25-password-dark");
     await passwordRole.getByRole("button", { name: "Change password", exact: true }).click();
@@ -8287,12 +8291,12 @@ try {
     // revoke from the row it shows.
     await roleRow.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Privileges…" }).click();
-    const privileges = page.getByRole("dialog", { name: "Privileges of smoke_account" });
+    const privileges = page.getByRole("dialog", { name: `Privileges of ${account}` });
     await privileges.getByText("No privileges or roles of its own.").waitFor();
     assert.equal(await privileges.getByLabel("On", { exact: true }).inputValue(), "database");
     await privileges.getByLabel("Database", { exact: true }).fill("spelaion");
     await privileges.getByRole("group", { name: "Privileges" }).getByLabel("CONNECT").check();
-    await privileges.getByLabel("SQL that will run").filter({ hasText: "GRANT CONNECT ON DATABASE spelaion TO smoke_account;" }).waitFor();
+    await privileges.getByLabel("SQL that will run").filter({ hasText: `GRANT CONNECT ON DATABASE spelaion TO ${account};` }).waitFor();
     await privileges.getByRole("button", { name: "Grant", exact: true }).click();
     await privileges.getByRole("status").filter({ hasText: "Granted." }).waitFor();
     const revokeConnect = privileges.getByRole("button", { name: "Revoke CONNECT on spelaion…" });
@@ -8300,7 +8304,7 @@ try {
     await shot("sdb-25-privileges");
     await darkShot("sdb-25-privileges-dark");
     await revokeConnect.click();
-    await privileges.getByLabel("SQL that will run").filter({ hasText: "REVOKE CONNECT ON DATABASE spelaion FROM smoke_account;" }).waitFor();
+    await privileges.getByLabel("SQL that will run").filter({ hasText: `REVOKE CONNECT ON DATABASE spelaion FROM ${account};` }).waitFor();
     await privileges.getByRole("button", { name: "Revoke", exact: true }).click();
     await privileges.getByText("No privileges or roles of its own.").waitFor();
     // Default privileges of tables created later in a schema, revoked from the row, which names
@@ -8309,7 +8313,7 @@ try {
     await privileges.getByLabel("On", { exact: true }).selectOption("default_tables");
     await privileges.getByLabel("Schema", { exact: true }).fill("public");
     await privileges.getByRole("group", { name: "Privileges" }).getByLabel("SELECT", { exact: true }).check();
-    await privileges.getByLabel("SQL that will run").filter({ hasText: "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO smoke_account;" }).waitFor();
+    await privileges.getByLabel("SQL that will run").filter({ hasText: `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO ${account};` }).waitFor();
     await privileges.getByRole("button", { name: "Grant", exact: true }).click();
     await privileges.getByRole("status").filter({ hasText: "Granted." }).waitFor();
     const revokeDefault = privileges.getByRole("button", { name: "Revoke SELECT on schema public, created by spelaion…" });
@@ -8317,7 +8321,7 @@ try {
     await shot("sdb-229-default-privileges");
     await darkShot("sdb-229-default-privileges-dark");
     await revokeDefault.click();
-    await privileges.getByLabel("SQL that will run").filter({ hasText: "ALTER DEFAULT PRIVILEGES FOR ROLE spelaion IN SCHEMA public REVOKE SELECT ON TABLES FROM smoke_account;" }).waitFor();
+    await privileges.getByLabel("SQL that will run").filter({ hasText: `ALTER DEFAULT PRIVILEGES FOR ROLE spelaion IN SCHEMA public REVOKE SELECT ON TABLES FROM ${account};` }).waitFor();
     await privileges.getByRole("button", { name: "Revoke", exact: true }).click();
     await privileges.getByText("No privileges or roles of its own.").waitFor();
     // Some columns of a table: the core names them after each privilege.
@@ -8328,7 +8332,7 @@ try {
     await privileges.getByLabel("Columns", { exact: true }).fill("id, Total");
     await privileges.getByRole("group", { name: "Privileges" }).getByLabel("SELECT", { exact: true }).check();
     await privileges.getByRole("group", { name: "Privileges" }).getByLabel("UPDATE", { exact: true }).check();
-    await privileges.getByLabel("SQL that will run").filter({ hasText: "GRANT SELECT (id, \"Total\"), UPDATE (id, \"Total\") ON TABLE public.orders TO smoke_account;" }).waitFor();
+    await privileges.getByLabel("SQL that will run").filter({ hasText: `GRANT SELECT (id, \"Total\"), UPDATE (id, \"Total\") ON TABLE public.orders TO ${account};` }).waitFor();
     await shot("sdb-229-column-privileges");
     await darkShot("sdb-229-column-privileges-dark");
     await privileges.getByRole("button", { name: "Close", exact: true }).click();
@@ -8336,8 +8340,8 @@ try {
     // Delete on the row asks to drop it; Cancel has the focus.
     await roleRow.focus();
     await page.keyboard.press("Delete");
-    const dropRole = page.getByRole("dialog", { name: "Drop smoke_account?" });
-    await dropRole.getByLabel("SQL that will run").filter({ hasText: "DROP ROLE smoke_account;" }).waitFor();
+    const dropRole = page.getByRole("dialog", { name: `Drop ${account}?` });
+    await dropRole.getByLabel("SQL that will run").filter({ hasText: `DROP ROLE ${account};` }).waitFor();
     await shot("sdb-25-drop");
     await dropRole.getByRole("button", { name: "Drop", exact: true }).click();
     await roleRow.waitFor({ state: "detached" });
@@ -8346,9 +8350,10 @@ try {
   // Needs (e2e/steps.mjs): in the explorer's PostgreSQL session the accounts step opened.
   step("maintenance: refresh a materialized view from the explorer, its SQL shown first and run in a tab of its own (SDB-392)", { needs: ["accounts: a new role with its password masked, locked and dropped from the explorer"] });
   {
+    const mv = own("smoke_mv");
     const pgNode = page.locator('.node:has(> .connection-row:has-text("Postgres (Docker)"))');
     // A materialized view to refresh, made in a tab of the connection the explorer opened.
-    const makePanel = await newQuery("Postgres (Docker)", "create materialized view if not exists public.smoke_mv as select 1 as id;");
+    const makePanel = await newQuery("Postgres (Docker)", `create materialized view if not exists public.${mv} as select 1 as id;`);
     await run(makePanel);
     await makePanel.getByText("Statement 1: OK", { exact: false }).first().waitFor();
     await page.keyboard.press("Control+w");
@@ -8359,24 +8364,24 @@ try {
     await page.keyboard.press("F5");
     const viewsFolder = pgNode.getByRole("button", { name: "Expand or collapse Materialized views", exact: true });
     if ((await viewsFolder.getAttribute("aria-expanded")) !== "true") await viewsFolder.click();
-    const viewRow = pgNode.locator(".row", { hasText: "smoke_mv" }).first();
+    const viewRow = pgNode.locator(".row", { hasText: mv }).first();
     await viewRow.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Maintenance" }).click();
     await page.getByRole("menuitem", { name: "Refresh materialized view…" }).click();
-    const refresh = page.getByRole("dialog", { name: "Refresh materialized view: smoke_mv" });
-    await refresh.getByLabel("SQL that will run").filter({ hasText: "REFRESH MATERIALIZED VIEW public.smoke_mv;" }).waitFor();
+    const refresh = page.getByRole("dialog", { name: `Refresh materialized view: ${mv}` });
+    await refresh.getByLabel("SQL that will run").filter({ hasText: `REFRESH MATERIALIZED VIEW public.${mv};` }).waitFor();
     await refresh.getByLabel("WITH NO DATA: leave it empty until the next refresh").check();
-    await refresh.getByLabel("SQL that will run").filter({ hasText: "REFRESH MATERIALIZED VIEW public.smoke_mv WITH NO DATA;" }).waitFor();
+    await refresh.getByLabel("SQL that will run").filter({ hasText: `REFRESH MATERIALIZED VIEW public.${mv} WITH NO DATA;` }).waitFor();
     await refresh.getByLabel("WITH NO DATA: leave it empty until the next refresh").uncheck();
-    await refresh.getByLabel("SQL that will run").filter({ hasText: "REFRESH MATERIALIZED VIEW public.smoke_mv;" }).waitFor();
+    await refresh.getByLabel("SQL that will run").filter({ hasText: `REFRESH MATERIALIZED VIEW public.${mv};` }).waitFor();
     await shot("sdb-392-refresh-materialized-view");
     // Run: a new tab with the statement, run as shown through the guard.
     await refresh.getByRole("button", { name: "Run in a new tab", exact: true }).click();
     await refresh.waitFor({ state: "detached" });
     const ranPanel = page.locator(".tab-panel:not([hidden])");
     await ranPanel.getByText("Statement 1: OK", { exact: false }).first().waitFor();
-    assert.equal((await ranPanel.locator(".cm-content").innerText()).trim(), "REFRESH MATERIALIZED VIEW public.smoke_mv;");
-    await replaceQuery(ranPanel, "drop materialized view public.smoke_mv;");
+    assert.equal((await ranPanel.locator(".cm-content").innerText()).trim(), `REFRESH MATERIALIZED VIEW public.${mv};`);
+    await replaceQuery(ranPanel, `drop materialized view public.${mv};`);
     await run(ranPanel);
     // A DROP: the guard asks first.
     const dropRisk = page.getByRole("dialog", { name: "Run these statements?" });
@@ -8393,18 +8398,19 @@ try {
   // Needs (e2e/steps.mjs): in the explorer's PostgreSQL session the accounts step opened.
   step("object details: a partitioned table's Partitions tab and node in the explorer (SDB-393)", { needs: ["accounts: a new role with its password masked, locked and dropped from the explorer"] });
   {
+    const part = own("smoke_part");
     const created = await newQuery(
       "Postgres (Docker)",
-      "drop table if exists smoke_part;\n" +
-        "create table smoke_part (id int, at date) partition by range (at);\n" +
-        "create table smoke_part_2025 partition of smoke_part for values from ('2025-01-01') to ('2026-01-01');",
+      `drop table if exists ${part};\n` +
+        `create table ${part} (id int, at date) partition by range (at);\n` +
+        `create table ${part}_2025 partition of ${part} for values from ('2025-01-01') to ('2026-01-01');`,
     );
     await run(created);
     await page.getByRole("button", { name: "Run anyway" }).click();
     await created.getByText("Statement 3: OK", { exact: false }).first().waitFor();
     // The test PostgreSQL is shared: a failure below still drops the table, as far as it can.
     const dropPart = async () => {
-      await replaceQuery(created, "drop table if exists smoke_part;");
+      await replaceQuery(created, `drop table if exists ${part};`);
       await run(created);
       await page.getByRole("button", { name: "Run anyway" }).click();
       await created.getByText("Statement 1: OK", { exact: false }).first().waitFor();
@@ -8412,7 +8418,7 @@ try {
     try {
       await (await connectionMenu("Postgres (Docker)")).getByRole("menuitem", { name: "Refresh all schemas" }).click();
       const pgNode = page.locator('.node:has(> .connection-row:has-text("Postgres (Docker)"))');
-      const partRow = pgNode.getByRole("button", { name: "Expand or collapse smoke_part", exact: true });
+      const partRow = pgNode.getByRole("button", { name: `Expand or collapse ${part}`, exact: true });
       const publicSchema = pgNode.getByRole("button", { name: "Expand or collapse schema public", exact: true });
       if ((await publicSchema.getAttribute("aria-expanded")) !== "true") await publicSchema.click();
       const tables = pgNode.getByRole("button", { name: "Expand or collapse Tables", exact: true }).first();
@@ -8423,9 +8429,9 @@ try {
       // only partitioned table open in the explorer.
       const partitionsFolder = pgNode.getByRole("button", { name: "Expand or collapse Partitions", exact: true });
       await partitionsFolder.dblclick();
-      const partitions = page.getByRole("region", { name: "Partitions of smoke_part" });
+      const partitions = page.getByRole("region", { name: `Partitions of ${part}` });
       // The pinned plugin may not list partitions yet (its protocol is older than 1.2): it says so.
-      await partitions.getByText("smoke_part_2025").or(partitions.getByText("does not list partitions yet", { exact: false })).first().waitFor();
+      await partitions.getByText(`${part}_2025`).or(partitions.getByText("does not list partitions yet", { exact: false })).first().waitFor();
       await shot("sdb-393-partitions");
       await page.keyboard.press("Control+w");
       await partitions.waitFor({ state: "detached" });
@@ -8485,9 +8491,10 @@ try {
 
     await (await connectionMenu("Postgres (Docker)")).getByRole("menuitem", { name: "Restore…" }).click();
     const restoreDialog = page.getByRole("dialog", { name: "Restore into Postgres (Docker)" });
+    const restored = own("smoke_restored");
     await restoreDialog.waitFor();
     const sqlFile = join(userDir, "smoke-restore.sql");
-    writeFileSync(sqlFile, "CREATE TABLE IF NOT EXISTS smoke_restored (id int);\n");
+    writeFileSync(sqlFile, `CREATE TABLE IF NOT EXISTS ${restored} (id int);\n`);
     await restoreDialog.getByLabel("Folder of the client tools", { exact: true }).fill(noTools);
     await page.evaluate((path) => { window.__spelaionOpenPath = path; }, sqlFile);
     await restoreDialog.getByRole("button", { name: "Choose file…" }).click();
@@ -8577,9 +8584,10 @@ try {
   // Needs (e2e/steps.mjs): on the PostgreSQL tab the direct PostgreSQL step opened.
   step("session setup: a default schema and setup statements open tabs in that schema, and a write in it or in the editor is refused on a read-only connection", { needs: ["direct PostgreSQL: password asked in a dialog"] });
   // ADR-037. A schema of its own on the Docker PostgreSQL, made from the tab still open there.
+  const setupSchema = own("smoke_setup");
   await replaceQuery(
     panel,
-    "drop schema if exists smoke_setup cascade;\ncreate schema smoke_setup;\ncreate table smoke_setup.only_here (id int);\ninsert into smoke_setup.only_here values (42);",
+    `drop schema if exists ${setupSchema} cascade;\ncreate schema ${setupSchema};\ncreate table ${setupSchema}.only_here (id int);\ninsert into ${setupSchema}.only_here values (42);`,
   );
   await run(panel);
   // The DROP is asked about first, as any risky statement (guard.rs).
@@ -8617,12 +8625,12 @@ try {
     assert.deepEqual(await isolation.locator("option").allTextContents(), ["The server's default", "Read uncommitted", "Read committed", "Repeatable read", "Serializable"]);
     const ignoreErrors = wizard.getByRole("checkbox", { name: "Ignore errors in these statements" });
     assert.ok(await ignoreErrors.isDisabled(), "nothing to ignore without setup statements");
-    await wizard.getByLabel("Default schema", { exact: true }).fill("smoke_setup");
+    await wizard.getByLabel("Default schema", { exact: true }).fill(setupSchema);
     await isolation.selectOption("repeatable-read");
     // By its name: once it holds text, Chromium's accessible name for a textarea inside its
     // label includes that text, so an exact label no longer finds it.
     const setupStatements = wizard.locator('textarea[name="sessionSetup"]');
-    await setupStatements.fill("SET search_path TO smoke_setup, public;\nSELECT sdb100_missing_column;");
+    await setupStatements.fill(`SET search_path TO ${setupSchema}, public;\nSELECT sdb100_missing_column;`);
     await wizard.getByRole("tab", { name: "Main" }).click();
     await wizard.getByLabel("Password", { exact: true }).fill("spelaion");
     await wizard.getByRole("button", { name: "Test connection" }).click();
@@ -8631,7 +8639,7 @@ try {
     await wizard.getByRole("button", { name: "Close the test log" }).click();
     await wizard.locator(".test-log").waitFor({ state: "detached" });
     await wizard.getByRole("tab", { name: "Session" }).click();
-    await setupStatements.fill("SET search_path TO smoke_setup, public;\nSET TIME ZONE 'UTC';");
+    await setupStatements.fill(`SET search_path TO ${setupSchema}, public;\nSET TIME ZONE 'UTC';`);
     assert.ok(!(await ignoreErrors.isDisabled()));
     await shot("sdb-14-session-tab");
     await wizard.getByRole("tab", { name: "Options" }).click();
@@ -8641,7 +8649,7 @@ try {
     await page.locator(".connection-row", { hasText: "PG session setup" }).waitFor();
     const saved = readFileSync(join(userDir, "connections", "pg-session-setup.toml"), "utf8");
     assert.match(saved, /\[session\]/);
-    assert.match(saved, /schema = "smoke_setup"/);
+    assert.ok(saved.includes(`schema = "${setupSchema}"`), saved);
     assert.match(saved, /isolation = "repeatable-read"/);
     assert.match(saved, /SET TIME ZONE 'UTC';/);
 
@@ -8656,7 +8664,7 @@ try {
     await page.getByRole("button", { name: "Connect", exact: true }).click();
     await setupPanel.locator(ROWS, { hasText: "1 row" }).waitFor();
     const schemaPicker = setupPanel.getByRole("combobox", { name: "Schema", exact: true });
-    await page.waitForFunction(() => document.querySelector('.tab-panel:not([hidden]) select[name="schema"]')?.value === "smoke_setup");
+    await page.waitForFunction((schema) => document.querySelector('.tab-panel:not([hidden]) select[name="schema"]')?.value === schema, setupSchema);
     assert.ok((await schemaPicker.locator("option").allTextContents()).includes("public"));
     // The setup's SELECTs and SETs are not the user's queries: no setup error banner, no extra results.
     assert.equal(await setupPanel.locator(".setup-skipped").count(), 0);
@@ -8667,8 +8675,8 @@ try {
     await replaceQuery(setupPanel, "select current_schema() as in_schema;");
     await run(setupPanel);
     await setupPanel.locator(ROWS, { hasText: "1 row" }).waitFor();
-    await schemaPicker.selectOption("smoke_setup");
-    await page.waitForFunction(() => document.querySelector('.tab-panel:not([hidden]) select[name="schema"]')?.value === "smoke_setup");
+    await schemaPicker.selectOption(setupSchema);
+    await page.waitForFunction((schema) => document.querySelector('.tab-panel:not([hidden]) select[name="schema"]')?.value === schema, setupSchema);
 
     // A setup statement that writes is refused on a read-only connection, before anything is saved.
     await (await connectionMenu("PG session setup")).getByRole("menuitem", { name: "Edit…" }).click();
@@ -8680,8 +8688,8 @@ try {
     await wizard.getByText("may only read and change session settings", { exact: false }).waitFor();
     // Its label wraps it, so its accessible name includes the text it holds: found by name.
     const setupBox = wizard.locator('textarea[name="sessionSetup"]');
-    assert.equal(await setupBox.inputValue(), "SET search_path TO smoke_setup, public;\nSET TIME ZONE 'UTC';");
-    await setupBox.fill("SET search_path TO smoke_setup, public;\ninsert into smoke_setup.only_here values (1);");
+    assert.equal(await setupBox.inputValue(), `SET search_path TO ${setupSchema}, public;\nSET TIME ZONE 'UTC';`);
+    await setupBox.fill(`SET search_path TO ${setupSchema}, public;\ninsert into ${setupSchema}.only_here values (1);`);
     await wizard.getByRole("checkbox", { name: "Ignore errors in these statements" }).check();
     await wizard.getByRole("button", { name: "Save changes" }).click();
     await wizard.locator(".test-result .error", { hasText: "statement 2 of 2 cannot run on this session" }).waitFor();
@@ -8736,7 +8744,7 @@ try {
     assert.doesNotMatch(readFileSync(join(userDir, "connections", "pg-session-setup.toml"), "utf8"), /read_only = true/);
 
     // Leave the run as it was: the schema, the tab and the connection go.
-    await replaceQuery(setupPanel, "drop schema smoke_setup cascade;");
+    await replaceQuery(setupPanel, `drop schema ${setupSchema} cascade;`);
     await run(setupPanel);
     const dropSchema = page.getByRole("dialog", { name: "Run these statements?" });
     await dropSchema.getByRole("button", { name: "Run anyway" }).click();
@@ -9127,6 +9135,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // Needs (e2e/steps.mjs): starts from the tab the MySQL and MariaDB step left.
   step("a grid read on one connection is read-only once the tab moves to another, and nothing is written there", { needs: ["MySQL and MariaDB: password, TLS, types and the schema explorer"] });
   {
+    const gridTable = own("sdb137");
     const shown = page.locator(".tab-panel:not([hidden])");
     const activeTab = page.locator(".tabbar .tab.active");
     const keptTab = await activeTab.locator(".tab-label").innerText();
@@ -9139,14 +9148,14 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     };
     // The same table and key on both servers, with different names in row 1.
     for (const [connection, value] of [["MariaDB (Docker)", "mariadb"], ["MySQL (Docker)", "mysql"]]) {
-      await newQuery(connection, `create table if not exists spelaion.sdb137 (id int primary key, name varchar(20)); delete from spelaion.sdb137 where id = 1; insert into spelaion.sdb137 values (1, '${value}');`);
+      await newQuery(connection, `create table if not exists spelaion.${gridTable} (id int primary key, name varchar(20)); delete from spelaion.${gridTable} where id = 1; insert into spelaion.${gridTable} values (1, '${value}');`);
       await run(shown);
       await logIn(connection);
       await shown.getByText("Statement 3: 1 row", { exact: false }).waitFor();
       if (connection === "MariaDB (Docker)") await activeTab.locator(".close").click();
     }
     const readTab = await activeTab.locator(".tab-label").innerText();
-    await replaceQuery(shown, "select id, name from spelaion.sdb137;");
+    await replaceQuery(shown, `select id, name from spelaion.${gridTable};`);
     await run(shown);
     await shown.getByRole("button", { name: "Add row" }).and(shown.locator(":enabled")).waitFor();
     // The tab moves to MariaDB. Run asks for a value after connecting there; cancelled, the
@@ -9175,14 +9184,14 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await darkShot("12a3-connection-changed-read-only-dark");
     // Nothing was written on either server.
     // Two rows only if row 1 still has MariaDB's name (the grid on screen has one row).
-    await replaceQuery(shown, "select n from (select 1 as n union all select 2) v where exists (select 1 from spelaion.sdb137 where id = 1 and name = 'mariadb');");
+    await replaceQuery(shown, `select n from (select 1 as n union all select 2) v where exists (select 1 from spelaion.${gridTable} where id = 1 and name = 'mariadb');`);
     await run(shown);
     await shown.locator(ROWS, { hasText: "2 rows" }).waitFor();
     await activeTab.locator(".close").click();
     await page.locator(".tabbar .tab", { hasText: readTab }).waitFor({ state: "detached" });
     await page.locator(".tabbar .tab .tab-label", { hasText: keptTab }).first().click();
     await page.locator(".tabbar .tab.active", { hasText: keptTab }).waitFor();
-    const mysqlCheck = await newQuery("MySQL (Docker)", "select n from (select 1 as n union all select 2) v where exists (select 1 from spelaion.sdb137 where id = 1 and name = 'mysql');");
+    const mysqlCheck = await newQuery("MySQL (Docker)", `select n from (select 1 as n union all select 2) v where exists (select 1 from spelaion.${gridTable} where id = 1 and name = 'mysql');`);
     await run(mysqlCheck);
     await logIn("MySQL (Docker)");
     await mysqlCheck.locator(ROWS, { hasText: "2 rows" }).waitFor();
@@ -9258,28 +9267,31 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await monitor.getByLabel("State", { exact: true }).selectOption("all");
   // Two psql sessions in the PostgreSQL container: one holds a row lock, the other waits for it.
   const psql = (sql, ...flags) => ["compose", "-f", join(root, "testing/docker/compose.yaml"), "exec", "-T", "postgres", "psql", "-U", "spelaion", "-d", "spelaion", "-X", "-q", ...flags, "-c", sql];
-  execFileSync("docker", psql("DROP TABLE IF EXISTS smoke_locks; CREATE TABLE smoke_locks (id int PRIMARY KEY, v int); INSERT INTO smoke_locks VALUES (1, 1);"), { stdio: "ignore" });
-  const lockHolder = spawn("docker", psql("BEGIN; UPDATE smoke_locks SET v = 10 WHERE id = 1; SELECT pg_sleep(120); ROLLBACK;"), { stdio: "ignore" });
+  const lockedTable = own("smoke_locks");
+  execFileSync("docker", psql(`DROP TABLE IF EXISTS ${lockedTable}; CREATE TABLE ${lockedTable} (id int PRIMARY KEY, v int); INSERT INTO ${lockedTable} VALUES (1, 1);`), { stdio: "ignore" });
+  const lockHolder = spawn("docker", psql(`BEGIN; UPDATE ${lockedTable} SET v = 10 WHERE id = 1; SELECT pg_sleep(120); ROLLBACK;`), { stdio: "ignore" });
   // Start the waiter only once the holder has its lock (SDB-624): its UPDATE has run when the
   // table has a granted row-exclusive lock, which it keeps until its transaction ends.
-  const holdsLock = () => execFileSync("docker", psql("SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE c.relname = 'smoke_locks' AND l.mode = 'RowExclusiveLock' AND l.granted", "-t", "-A"), { encoding: "utf8" }).trim() !== "0";
+  const holdsLock = () => execFileSync("docker", psql(`SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE c.relname = '${lockedTable}' AND l.mode = 'RowExclusiveLock' AND l.granted`, "-t", "-A"), { encoding: "utf8" }).trim() !== "0";
   for (let i = 0; i < 60 && !holdsLock(); i++) await page.waitForTimeout(250);
   assert.ok(holdsLock(), "the lock holder has its row lock");
-  const lockWaiter = spawn("docker", psql("UPDATE smoke_locks SET v = 20 WHERE id = 1;"), { stdio: "ignore" });
+  const lockWaiter = spawn("docker", psql(`UPDATE ${lockedTable} SET v = 20 WHERE id = 1;`), { stdio: "ignore" });
   try {
     await monitor.getByRole("radio", { name: "Locks", exact: true }).click();
     const chains = monitor.getByRole("list", { name: "Who blocks whom" });
     const refreshMonitor = monitor.getByRole("button", { name: "Refresh", exact: true });
-    // The waiter needs a moment to reach the lock: refresh until the pair shows.
-    for (let i = 0; i < 30 && (await chains.count()) === 0; i++) {
+    // The waiter needs a moment to reach the lock: refresh until the pair shows. Each is found
+    // by its SQL, since another checkout's run may hold a pair of its own on the same server.
+    const head = chains.locator("li", { hasText: `UPDATE ${lockedTable} SET v = 10` });
+    const waiter = chains.locator("li", { hasText: `UPDATE ${lockedTable} SET v = 20` });
+    for (let i = 0; i < 30 && ((await head.count()) === 0 || (await waiter.count()) === 0); i++) {
       await page.waitForTimeout(500);
       await refreshMonitor.click();
     }
-    const head = chains.locator("li").first();
     await head.getByText("Blocks 1 session", { exact: true }).waitFor();
-    await chains.locator("li").nth(1).getByText(/^Waiting/).waitFor();
+    await waiter.getByText(/^Waiting/).waitFor();
     const lockTable = monitor.locator(".process-table");
-    await lockTable.locator("tbody tr", { hasText: "public.smoke_locks" }).first().waitFor();
+    await lockTable.locator("tbody tr", { hasText: `public.${lockedTable}` }).first().waitFor();
     await lockTable.locator("tbody tr:has(.lock-status.waiting)").first().waitFor();
     await head.getByRole("button").click();
     const lockDetails = monitor.getByRole("complementary", { name: "Lock details" });
@@ -9326,7 +9338,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     const dashboard = monitor.locator(".dashboard");
     await dashboard.getByRole("heading", { name: "Sessions", exact: true }).waitFor({ timeout: 20_000 });
     // Some work on the server; a second sample has rates, so the transactions show a number.
-    execFileSync("docker", psql("CREATE TABLE smoke_dashboard AS SELECT g FROM generate_series(1, 20000) g; DROP TABLE smoke_dashboard;"), { stdio: "ignore" });
+    execFileSync("docker", psql(`CREATE TABLE ${own("smoke_dashboard")} AS SELECT g FROM generate_series(1, 20000) g; DROP TABLE ${own("smoke_dashboard")};`), { stdio: "ignore" });
     const transactionsChart = dashboard.locator(".dashboard-chart", { has: page.getByRole("heading", { name: "Transactions", exact: true }) });
     await transactionsChart.locator(".dashboard-value dd", { hasText: /\d/ }).waitFor({ timeout: 20_000 });
     // What the chart has is drawn: a rate's first value is a dot until the next sample joins it
@@ -9370,7 +9382,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   } finally {
     lockHolder.kill();
     lockWaiter.kill();
-    execFileSync("docker", psql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%smoke_locks%' AND pid <> pg_backend_pid(); DROP TABLE IF EXISTS smoke_locks;"), { stdio: "ignore" });
+    execFileSync("docker", psql(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%${lockedTable}%' AND pid <> pg_backend_pid(); DROP TABLE IF EXISTS ${lockedTable};`), { stdio: "ignore" });
   }
   await activities.getByRole("button", { name: "Connections", exact: true }).click();
   assert.equal(await panel.locator(".cm-content").innerText(), currentSqlBeforeMonitor);
@@ -9430,10 +9442,10 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // On the MySQL tab the processlist step connected.
   step("MySQL query pages: block fetching while there are unsaved edits", { needs: ["SHOW FULL PROCESSLIST"] });
   const pageValues = Array.from({ length: 230 }, (_, i) => `(${i + 1})`).join(", ");
-  await replaceQuery(panel, `create table if not exists smoke_pages (id int primary key); delete from smoke_pages where id > 0; insert into smoke_pages values ${pageValues};`);
+  await replaceQuery(panel, `create table if not exists ${smokePages} (id int primary key); delete from ${smokePages} where id > 0; insert into ${smokePages} values ${pageValues};`);
   await run(panel);
   await panel.getByText("Statement 3: 230 rows", { exact: false }).waitFor();
-  await replaceQuery(panel, "select * from smoke_pages order by id;");
+  await replaceQuery(panel, `select * from ${smokePages} order by id;`);
   await run(panel);
   await panel.locator(ROWS, { hasText: "230 rows" }).waitFor();
   let mysqlPages = panel.getByRole("group", { name: "Query result pages" });
@@ -9463,9 +9475,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // A table of the test server to edit (never the demo database).
   await replaceQuery(
     panel,
-    "create table if not exists smoke_edit (id int primary key, name varchar(20), qty int default 1);\n" +
-      "delete from smoke_edit where id > 0;\n" +
-      "insert into smoke_edit values (1, 'one', 1), (2, 'two', 2), (3, 'three', 3);",
+    `create table if not exists ${smokeEdit} (id int primary key, name varchar(20), qty int default 1);\n` +
+      `delete from ${smokeEdit} where id > 0;\n` +
+      `insert into ${smokeEdit} values (1, 'one', 1), (2, 'two', 2), (3, 'three', 3);`,
   );
   await run(panel);
   await panel.getByText("Statement 3: 3 rows", { exact: false }).waitFor();
@@ -9561,9 +9573,12 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   step("new database: the server's character sets and collations, its SQL shown first, created and listed in the explorer (SDB-698)", { needs: ["MySQL query pages"] });
   {
     // The test user may create this one database only: root grants it here and takes it back.
+    // (In a grant's database name `_` is a wildcard: escaped, it names this one.)
+    const newDatabase = own("smoke_sdb698");
+    const grantName = newDatabase.replaceAll("_", "\\_");
     const mysqlRoot = (sql) =>
       execFileSync("docker", ["compose", "-f", join(root, "testing/docker/compose.yaml"), "exec", "-T", "mysql", "mysql", "-uroot", "-pspelaion-root", "-N", "-e", sql], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    mysqlRoot("DROP DATABASE IF EXISTS smoke_sdb698; GRANT ALL ON `smoke\\_sdb698`.* TO 'spelaion'@'%'");
+    mysqlRoot(`DROP DATABASE IF EXISTS ${newDatabase}; GRANT ALL ON \`${grantName}\`.* TO 'spelaion'@'%'`);
     try {
       await (await connectionMenu("MySQL (Docker)")).getByRole("menuitem", { name: "New database…" }).click();
       const dialog = page.getByRole("dialog", { name: "New database" });
@@ -9582,27 +9597,28 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
       await collation.selectOption("latin1_general_ci");
       // Nothing to create, and no SQL, before a name is typed.
       assert.ok(await dialog.getByRole("button", { name: "Create database", exact: true }).isDisabled());
-      await dialog.getByLabel("Database name", { exact: true }).fill("smoke_sdb698");
-      await dialog.getByLabel("SQL that will run").filter({ hasText: "CREATE DATABASE `smoke_sdb698` CHARACTER SET latin1 COLLATE latin1_general_ci;" }).waitFor();
+      await dialog.getByLabel("Database name", { exact: true }).fill(newDatabase);
+      await dialog.getByLabel("SQL that will run").filter({ hasText: `CREATE DATABASE \`${newDatabase}\` CHARACTER SET latin1 COLLATE latin1_general_ci;` }).waitFor();
       await shot("sdb-698-new-database");
       await darkShot("sdb-698-new-database-dark");
       await dialog.getByRole("button", { name: "Create database", exact: true }).click();
       await dialog.waitFor({ state: "detached" });
       // The explorer reads the databases again, and the server has it as it was shown.
-      await page.getByRole("button", { name: "Expand or collapse schema smoke_sdb698", exact: true }).waitFor();
+      await page.getByRole("button", { name: `Expand or collapse schema ${newDatabase}`, exact: true }).waitFor();
       assert.equal(
-        mysqlRoot("SELECT CONCAT(DEFAULT_CHARACTER_SET_NAME, ' ', DEFAULT_COLLATION_NAME) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'smoke_sdb698'"),
+        mysqlRoot(`SELECT CONCAT(DEFAULT_CHARACTER_SET_NAME, ' ', DEFAULT_COLLATION_NAME) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '${newDatabase}'`),
         "latin1 latin1_general_ci",
       );
     } finally {
-      mysqlRoot("DROP DATABASE IF EXISTS smoke_sdb698; REVOKE ALL ON `smoke\\_sdb698`.* FROM 'spelaion'@'%'");
+      mysqlRoot(`DROP DATABASE IF EXISTS ${newDatabase}; REVOKE ALL ON \`${grantName}\`.* FROM 'spelaion'@'%'`);
     }
     await (await connectionMenu("MySQL (Docker)")).getByRole("menuitem", { name: "Refresh all schemas" }).click();
-    await page.getByRole("button", { name: "Expand or collapse schema smoke_sdb698", exact: true }).waitFor({ state: "detached" });
+    await page.getByRole("button", { name: `Expand or collapse schema ${newDatabase}`, exact: true }).waitFor({ state: "detached" });
   }
 
   // Uses the explorer's MySQL session (and its password) that MySQL query pages opened.
   step("explorer: open a connected query for the selected database without asking again", { needs: ["MySQL query pages"] });
+  const procedure = own("smoke_call");
   await page.locator('.connection-row:has-text("MySQL (Docker)") .label').dblclick();
   await panel.locator(".status-connected").waitFor();
   assert.equal(await page.getByRole("dialog").count(), 0);
@@ -9623,7 +9639,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("menuitem", { name: "Set as the editor's schema" }).click();
   await page.waitForFunction((el) => !el.disabled && el.value === "spelaion", await selectedDatabase.elementHandle());
   // "Generate CALL" on a procedure: its IN parameter as a placeholder, its OUT one collected.
-  await replaceQuery(panel, "create procedure if not exists smoke_call(in a int, out b int) set b = a + 1;\nselect 2 as done union all select 3;");
+  await replaceQuery(panel, `create procedure if not exists ${procedure}(in a int, out b int) set b = a + 1;\nselect 2 as done union all select 3;`);
   await run(panel);
   await panel.locator(ROWS, { hasText: "2 rows" }).waitFor();
   if ((await mysqlSchema.getAttribute("aria-expanded")) !== "true") await mysqlSchema.click();
@@ -9631,12 +9647,12 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.keyboard.press("F5");
   const mysqlProcedures = mysqlSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Procedures", exact: true });
   await mysqlProcedures.click();
-  await page.getByRole("button", { name: "smoke_call: open its definition", exact: true }).click({ button: "right" });
+  await page.getByRole("button", { name: `${procedure}: open its definition`, exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Generate CALL" }).click();
-  await panel.locator(".cm-content", { hasText: "CALL `spelaion`.`smoke_call`" }).waitFor();
-  assert.equal((await panel.locator(".cm-content").innerText()).trimEnd(), "CALL `spelaion`.`smoke_call`(:a, @b);\nSELECT @b AS `b`;");
+  await panel.locator(".cm-content", { hasText: `CALL \`spelaion\`.\`${procedure}\`` }).waitFor();
+  assert.equal((await panel.locator(".cm-content").innerText()).trimEnd(), `CALL \`spelaion\`.\`${procedure}\`(:a, @b);\nSELECT @b AS \`b\`;`);
   // "Run…" (ADR-047): the call runs in a new tab, and the parameter form writes its values in.
-  await page.getByRole("button", { name: "smoke_call: open its definition", exact: true }).click({ button: "right" });
+  await page.getByRole("button", { name: `${procedure}: open its definition`, exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Run…" }).click();
   const callParams = page.getByRole("dialog", { name: "Query parameters" });
   await callParams.getByLabel(":a").fill("41");
@@ -9650,10 +9666,10 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.keyboard.press("Control+c");
   assert.equal(await copied(copiedBeforeCall + 1), "42");
   // "Edit source": MySQL has no OR REPLACE for a procedure, so it is dropped and created again.
-  await page.getByRole("button", { name: "smoke_call: open its definition", exact: true }).click({ button: "right" });
+  await page.getByRole("button", { name: `${procedure}: open its definition`, exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Edit source" }).click();
-  await panel.locator(".cm-content", { hasText: "DROP PROCEDURE IF EXISTS `spelaion`.`smoke_call`;" }).waitFor();
-  assert.match((await panel.locator(".cm-content").innerText()).trimEnd(), /^DROP PROCEDURE IF EXISTS `spelaion`\.`smoke_call`;\nDELIMITER \$\$\nCREATE [\s\S]*PROCEDURE `smoke_call`[\s\S]*\$\$\nDELIMITER ;$/);
+  await panel.locator(".cm-content", { hasText: `DROP PROCEDURE IF EXISTS \`spelaion\`.\`${procedure}\`;` }).waitFor();
+  assert.match((await panel.locator(".cm-content").innerText()).trimEnd(), new RegExp(`^DROP PROCEDURE IF EXISTS \`spelaion\`\\.\`${procedure}\`;\\nDELIMITER \\$\\$\\nCREATE [\\s\\S]*PROCEDURE \`${procedure}\`[\\s\\S]*\\$\\$\\nDELIMITER ;$`));
   await shot("sdb-21-edit-source");
   await mysqlProcedures.click();
 
@@ -9663,7 +9679,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   if ((await mysqlSchema.getAttribute("aria-expanded")) !== "true") await mysqlSchema.click();
   const mysqlTables = mysqlSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
   if ((await mysqlTables.getAttribute("aria-expanded")) !== "true") await mysqlTables.click();
-  const smokeEditNode = page.getByRole("button", { name: "Expand or collapse smoke_edit", exact: true });
+  const smokeEditNode = page.getByRole("button", { name: `Expand or collapse ${smokeEdit}`, exact: true });
   const estimate = smokeEditNode.locator('[title^="Estimated rows (from the planner, not counted): "]');
   await estimate.waitFor();
   assert.match(await estimate.innerText(), /^~\d/);
@@ -9671,7 +9687,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await smokeEditNode.locator(".twisty").click();
   const mysqlDetails = smokeEditNode.locator("xpath=..");
   await mysqlDetails.getByRole("button", { name: "Expand or collapse Columns", exact: true }).locator(".label").dblclick();
-  const mysqlColumnsView = page.getByRole("region", { name: "Columns of smoke_edit" });
+  const mysqlColumnsView = page.getByRole("region", { name: `Columns of ${smokeEdit}` });
   // Size on disk, index size and row estimate from the catalog's statistics (SDB-24).
   const mysqlStats = mysqlColumnsView.getByRole("definition").filter({ hasText: /\d/ });
   await mysqlColumnsView.locator(".table-stats", { hasText: "Size on disk" }).waitFor();
@@ -9679,7 +9695,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await mysqlColumnsView.locator(".table-stats", { hasText: "Indexes" }).waitFor();
   await shot("07e-table-stats");
   await mysqlColumnsView.getByRole("button", { name: "Add…" }).click();
-  const mysqlColumnForm = page.getByRole("dialog", { name: "Add to Columns of smoke_edit" });
+  const mysqlColumnForm = page.getByRole("dialog", { name: `Add to Columns of ${smokeEdit}` });
   await mysqlColumnForm.getByLabel("Name", { exact: true }).fill("new_counter");
   const mysqlDataType = mysqlColumnForm.getByRole("combobox", { name: "Data type", exact: true });
   assert.equal(await mysqlDataType.locator('option[value="VARCHAR(255)"]').count(), 1);
@@ -9693,25 +9709,25 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.keyboard.press("Control+w");
   for (const section of ["Constraints", "Foreign keys"]) {
     await mysqlDetails.getByRole("button", { name: `Expand or collapse ${section}`, exact: true }).locator(".label").dblclick();
-    const view = page.getByRole("region", { name: `${section} of smoke_edit` });
+    const view = page.getByRole("region", { name: `${section} of ${smokeEdit}` });
     await view.getByRole("button", { name: "Add…" }).click();
-    const form = page.getByRole("dialog", { name: `Add to ${section} of smoke_edit` });
+    const form = page.getByRole("dialog", { name: `Add to ${section} of ${smokeEdit}` });
     await form.getByLabel("Name", { exact: true }).fill(section === "Constraints" ? "smoke_unique" : "smoke_fk");
     await form.locator("fieldset").getByLabel(section === "Constraints" ? "name" : "id", { exact: true }).check();
     if (section === "Foreign keys") {
-      await form.getByLabel("Referenced table").fill("smoke_pages");
+      await form.getByLabel("Referenced table").fill(smokePages);
       await form.getByLabel("Referenced columns", { exact: false }).fill("id");
       await shot("05f-add-foreign-key-form");
     }
     await form.getByRole("button", { name: "Open SQL" }).click();
-    await panel.locator(".cm-content", { hasText: section === "Constraints" ? "UNIQUE (`name`)" : "REFERENCES `spelaion`.`smoke_pages` (`id`)" }).waitFor();
+    await panel.locator(".cm-content", { hasText: section === "Constraints" ? "UNIQUE (`name`)" : `REFERENCES \`spelaion\`.\`${smokePages}\` (\`id\`)` }).waitFor();
     await page.keyboard.press("Control+w");
     await view.waitFor();
     await page.keyboard.press("Control+w");
   }
   await smokeEditNode.locator(".twisty").click();
   await smokeEditNode.dblclick();
-  await page.locator(".tabbar .tab.active", { hasText: "smoke_edit" }).waitFor();
+  await page.locator(".tabbar .tab.active", { hasText: smokeEdit }).waitFor();
   await panel.locator(".status-connected").waitFor();
   assert.equal(await page.getByRole("dialog").count(), 0);
   await panel.locator(".table-range", { hasText: "rows 1–3" }).waitFor();
@@ -9969,7 +9985,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   const queryDatabase = panel.getByLabel("Database", { exact: true });
   await page.waitForFunction((el) => !el.disabled && el.value === "spelaion", await queryDatabase.elementHandle());
   await panel.locator(".cm-content").click();
-  await page.keyboard.insertText("select id, name from smoke_edit order by id;");
+  await page.keyboard.insertText(`select id, name from ${smokeEdit} order by id;`);
   // Hold just the metadata response to check how the grid behaves on a slow link.
   await page.evaluate(() => {
     const fetch = window.fetch;
@@ -10096,8 +10112,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // Columns named through the table's alias, with a filter, are as editable as bare names
   // (SDB-630, ADR-107): the row edit bar offers Add row and no read-only line is drawn.
   for (const aliased of [
-    "select s.id, s.name from smoke_edit s where s.id > 0 order by s.id;",
-    "select s.* from smoke_edit s where s.id > 0 order by s.id;",
+    `select s.id, s.name from ${smokeEdit} s where s.id > 0 order by s.id;`,
+    `select s.* from ${smokeEdit} s where s.id > 0 order by s.id;`,
   ]) {
     await panel.locator(".cm-content").click();
     await page.keyboard.press("Control+a");
@@ -10110,7 +10126,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   }
   await panel.locator(".cm-content").click();
   await page.keyboard.press("Control+a");
-  await page.keyboard.insertText("select * from smoke_edit a join smoke_edit b on a.id = b.id;");
+  await page.keyboard.insertText(`select * from ${smokeEdit} a join ${smokeEdit} b on a.id = b.id;`);
   const previousEditResult = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
   await run(panel);
   await page.waitForFunction((el) => !el.isConnected, previousEditResult);
@@ -10133,20 +10149,21 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // Needs (e2e/steps.mjs): on the MySQL query tab the step before opened.
   step("value viewers: an image BLOB previewed, saved to a file and loaded from one; XML pretty-printed", { needs: ["editing a simple query result, while joins stay read-only"] });
   {
+    const blobTable = own("smoke_blob");
     // Real PNG files (the app's icons): the core recognises them by their bytes.
     const iconPath = join(root, "apps/desktop/src-tauri/icons/128x128@2x.png");
     const icon = readFileSync(iconPath);
     const smallIcon = join(root, "apps/desktop/src-tauri/icons/32x32.png");
     await replaceQuery(panel, [
       // No DROP: the guard would ask first. The table stays in the test database.
-      "create table if not exists smoke_blob (id int primary key, img longblob, doc text);",
-      "delete from smoke_blob where id = 1;",
-      `insert into smoke_blob values (1, X'${icon.toString("hex")}', '<order id="7"><line>pen</line><line>ink</line></order>');`,
+      `create table if not exists ${blobTable} (id int primary key, img longblob, doc text);`,
+      `delete from ${blobTable} where id = 1;`,
+      `insert into ${blobTable} values (1, X'${icon.toString("hex")}', '<order id="7"><line>pen</line><line>ink</line></order>');`,
     ].join("\n"));
     await run(panel);
     await panel.locator(".statusline", { hasText: "3 OK, 0 failed, 0 not run" }).waitFor();
     // A single plain SELECT of one table with its key: an editable result.
-    await replaceQuery(panel, "select id, img from smoke_blob order by id;");
+    await replaceQuery(panel, `select id, img from ${blobTable} order by id;`);
     await run(panel);
     await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
     await panel.getByRole("button", { name: "Add row" }).and(panel.locator(":enabled")).waitFor();
@@ -10198,7 +10215,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.evaluate(() => delete window.__spelaionSavePath);
     assert.ok(readFileSync(menuSaved).equals(readFileSync(smallIcon)), "the cell menu saves the loaded file's bytes");
     // XML in a read-only result is pretty-printed; a value past the limit waits for "Load anyway".
-    await replaceQuery(panel, "select concat(doc) as doc, repeat('a', 2200000) as big from smoke_blob;");
+    await replaceQuery(panel, `select concat(doc) as doc, repeat('a', 2200000) as big from ${blobTable};`);
     const beforeXml = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
     await run(panel);
     await page.waitForFunction((el) => !el.isConnected, beforeXml);
@@ -10220,19 +10237,21 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // Needs (e2e/steps.mjs): on the MySQL query tab the simple-result step opened.
   step("value pickers: a date and time, allowed values, and a row of the referenced table found by pages", { needs: ["editing a simple query result, while joins stay read-only"] });
   {
+    const pickTable = own("smoke_pick");
+    const pickRef = own("smoke_pick_ref");
     await replaceQuery(panel, [
       // No DROP: the guard would ask first. The tables stay in the test database.
-      "create table if not exists smoke_pick_ref (id int primary key, name varchar(40));",
-      "create table if not exists smoke_pick (id int primary key, due datetime(3), mood enum('sad','ok','happy'), status varchar(10) check (status in ('new','paid')), ref_id int, foreign key (ref_id) references smoke_pick_ref (id));",
-      "delete from smoke_pick where id > 0;",
-      "delete from smoke_pick_ref where id > 0;",
-      "insert into smoke_pick_ref (id, name) with recursive s (n) as (select 1 union all select n + 1 from s where n < 120) select n, concat('customer ', n) from s;",
-      "insert into smoke_pick values (1, '2026-01-31 10:20:30.120', 'sad', 'new', 5);",
+      `create table if not exists ${pickRef} (id int primary key, name varchar(40));`,
+      `create table if not exists ${pickTable} (id int primary key, due datetime(3), mood enum('sad','ok','happy'), status varchar(10) check (status in ('new','paid')), ref_id int, foreign key (ref_id) references ${pickRef} (id));`,
+      `delete from ${pickTable} where id > 0;`,
+      `delete from ${pickRef} where id > 0;`,
+      `insert into ${pickRef} (id, name) with recursive s (n) as (select 1 union all select n + 1 from s where n < 120) select n, concat('customer ', n) from s;`,
+      `insert into ${pickTable} values (1, '2026-01-31 10:20:30.120', 'sad', 'new', 5);`,
     ].join("\n"));
     await run(panel);
     await panel.locator(".statusline", { hasText: "6 OK, 0 failed, 0 not run" }).waitFor();
     // The setup script left no result: the status line tells when the query has run.
-    await replaceQuery(panel, "select id, due, mood, status, ref_id from smoke_pick order by id;");
+    await replaceQuery(panel, `select id, due, mood, status, ref_id from ${pickTable} order by id;`);
     await run(panel);
     await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
     await panel.getByRole("button", { name: "Add row" }).and(panel.locator(":enabled")).waitFor();
@@ -10282,8 +10301,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // A foreign key: the referenced table a page at a time, searched by the core.
     await viewer.getByRole("button", { name: "Row", exact: true }).click();
     await viewer.getByRole("button", { name: "Show the value of ref_id" }).click();
-    const keyPicker = viewer.getByRole("region", { name: "Pick a row of smoke_pick_ref" });
-    const keyRows = keyPicker.getByRole("list", { name: "Rows of smoke_pick_ref" });
+    const keyPicker = viewer.getByRole("region", { name: `Pick a row of ${pickRef}` });
+    const keyRows = keyPicker.getByRole("list", { name: `Rows of ${pickRef}` });
     await keyPicker.getByText("Rows 1–50").waitFor();
     assert.equal(await keyRows.getByRole("button").count(), 50);
     assert.match(await keyRows.getByRole("button", { pressed: true }).innerText(), /^5\s*customer 5$/);
@@ -10292,7 +10311,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await keyPicker.getByRole("button", { name: "Next", exact: true }).click();
     await keyPicker.getByText("Rows 101–120").waitFor();
     assert.ok(await keyPicker.getByRole("button", { name: "Next", exact: true }).isDisabled());
-    await keyPicker.getByRole("searchbox", { name: "Search smoke_pick_ref" }).fill("customer 77");
+    await keyPicker.getByRole("searchbox", { name: `Search ${pickRef}` }).fill("customer 77");
     await keyPicker.locator(".value-picker-row:not(.value-picker-row-head)", { hasText: "customer 77" }).waitFor();
     await page.waitForFunction((list) => list.querySelectorAll("button.value-picker-row").length === 1, await keyRows.elementHandle());
     await shot("05l-picker-key");
@@ -11282,25 +11301,26 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.waitForFunction((el) => !el.disabled && el.value === "tempdb", await sqlServerDatabase.elementHandle());
   // A grid read in one database is read-only once the tab picks another, and nothing is
   // written there: tempdb and spelaion hold the same table and key.
+  const mssqlTable = own("sdb137");
   await replaceQuery(panel, [
     "if db_id('spelaion') is null create database spelaion",
     "go",
-    "if object_id('spelaion.dbo.sdb137') is null create table spelaion.dbo.sdb137 (id int primary key, name varchar(20))",
+    `if object_id('spelaion.dbo.${mssqlTable}') is null create table spelaion.dbo.${mssqlTable} (id int primary key, name varchar(20))`,
     "go",
-    "delete from spelaion.dbo.sdb137 where id = 1",
+    `delete from spelaion.dbo.${mssqlTable} where id = 1`,
     "go",
-    "insert into spelaion.dbo.sdb137 values (1, 'spelaion')",
+    `insert into spelaion.dbo.${mssqlTable} values (1, 'spelaion')`,
     "go",
-    "if object_id('tempdb.dbo.sdb137') is null create table tempdb.dbo.sdb137 (id int primary key, name varchar(20))",
+    `if object_id('tempdb.dbo.${mssqlTable}') is null create table tempdb.dbo.${mssqlTable} (id int primary key, name varchar(20))`,
     "go",
-    "delete from tempdb.dbo.sdb137 where id = 1",
+    `delete from tempdb.dbo.${mssqlTable} where id = 1`,
     "go",
-    "insert into tempdb.dbo.sdb137 values (1, 'tempdb')",
+    `insert into tempdb.dbo.${mssqlTable} values (1, 'tempdb')`,
   ].join("\n"));
   await run(panel);
   await panel.getByText("Statement 7:", { exact: false }).waitFor();
   await page.locator(".tabbar .tab.active .tab-running").waitFor({ state: "detached" });
-  await replaceQuery(panel, "select id, name from sdb137");
+  await replaceQuery(panel, `select id, name from ${mssqlTable}`);
   await run(panel);
   await panel.getByRole("button", { name: "Add row" }).and(panel.locator(":enabled")).waitFor();
   await sqlServerDatabase.selectOption("spelaion");
@@ -11318,7 +11338,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await shot("12a4-database-changed-read-only-light");
   await darkShot("12a4-database-changed-read-only-dark");
   // Nothing was written in either database: two rows only if both still hold their names.
-  await replaceQuery(panel, "select n from (values (1), (2)) v(n) where (select name from spelaion.dbo.sdb137 where id = 1) = 'spelaion' and (select name from tempdb.dbo.sdb137 where id = 1) = 'tempdb'");
+  await replaceQuery(panel, `select n from (values (1), (2)) v(n) where (select name from spelaion.dbo.${mssqlTable} where id = 1) = 'spelaion' and (select name from tempdb.dbo.${mssqlTable} where id = 1) = 'tempdb'`);
   await run(panel);
   await panel.locator(ROWS, { hasText: "2 rows" }).waitFor();
   await sqlServerDatabase.selectOption("tempdb");
@@ -11373,12 +11393,14 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   step("explorer: a SQL Server connection's databases, each in a session of its own (ADR-094, SDB-554)", { needs: ["SQL Server: a new connection, a batch with two result sets"] });
   {
     // Two databases of the server, each with a row that says which one it is.
+    const hrDatabase = own("smoke_mssql_hr");
+    const salesDatabase = own("smoke_mssql_sales");
     const sqlcmd = (sql) => execFileSync("docker", [
       "compose", "-f", join(root, "testing/docker/compose.yaml"), "exec", "-T", "sqlserver",
       "/opt/mssql-tools18/bin/sqlcmd", "-C", "-S", "localhost", "-U", "sa", "-P", "Spelaion-test-1",
       "-b", "-h", "-1", "-W", "-Q", `SET NOCOUNT ON; ${sql}`,
     ], { encoding: "utf8" }).trim();
-    for (const database of ["smoke_mssql_hr", "smoke_mssql_sales"]) {
+    for (const database of [hrDatabase, salesDatabase]) {
       sqlcmd(`IF DB_ID(N'${database}') IS NULL CREATE DATABASE [${database}]`);
       sqlcmd(`USE [${database}]; IF OBJECT_ID(N'dbo.smoke_marker') IS NULL CREATE TABLE dbo.smoke_marker (name nvarchar(128)); DELETE FROM dbo.smoke_marker; INSERT INTO dbo.smoke_marker VALUES (N'${database}')`);
     }
@@ -11396,13 +11418,13 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // Its own only keeps the picker's USE, and says so (ADR-094 point 2).
     await choices.getByRole("radio", { name: "Only master (a tab can still change database with USE)" }).waitFor();
     await choices.getByRole("radio", { name: "These databases too" }).check();
-    await wizard.locator('textarea[name="databases"]').fill("smoke_mssql_sales\nSMOKE_MSSQL_HR");
+    await wizard.locator('textarea[name="databases"]').fill(`${salesDatabase}\n${hrDatabase.toUpperCase()}`);
     await shot("sdb-554-sqlserver-form");
     await wizard.getByRole("tab", { name: "Options" }).click();
     await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
     await wizard.getByRole("button", { name: "Save", exact: true }).click();
     await wizard.waitFor({ state: "detached" });
-    assert.match(readFileSync(join(userDir, "connections", "sql-server-databases.toml"), "utf8"), /databases = \[\s*"smoke_mssql_sales",\s*"SMOKE_MSSQL_HR",?\s*\]/);
+    assert.match(readFileSync(join(userDir, "connections", "sql-server-databases.toml"), "utf8"), new RegExp(`databases = \\[\\s*"${salesDatabase}",\\s*"${hrDatabase.toUpperCase()}",?\\s*\\]`));
 
     const node = page.locator('.node:has(> .connection-row:has-text("SQL Server databases"))');
     await node.locator(".connection-row .twisty").click();
@@ -11413,8 +11435,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // server's order; no other database of the server.
     const databaseRow = (name) => node.locator(".database-row").filter({ has: page.locator(".label", { hasText: new RegExp(`^${name}$`) }) });
     await databaseRow("master \\(its own\\)").waitFor();
-    await databaseRow("smoke_mssql_hr").waitFor();
-    await databaseRow("smoke_mssql_sales").waitFor();
+    await databaseRow(hrDatabase).waitFor();
+    await databaseRow(salesDatabase).waitFor();
     assert.equal(await node.locator(".database-row").count(), 3);
     assert.equal(await databaseRow("tempdb").count(), 0, "a database the file does not name is not listed");
     // Logins are the server's: under the connection, not under a database.
@@ -11423,14 +11445,14 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
 
     // Expanding another database opens exactly one more session, logged into it.
     const sessionsOn = (database) => Number(sqlcmd(`SELECT count(*) FROM sys.dm_exec_sessions WHERE is_user_process = 1 AND database_id = DB_ID(N'${database}')`));
-    const before = sessionsOn("smoke_mssql_sales");
-    const sales = databaseRow("smoke_mssql_sales");
+    const before = sessionsOn(salesDatabase);
+    const sales = databaseRow(salesDatabase);
     const salesNode = node.locator(".database-node").filter({
-      has: page.locator(".database-row").filter({ has: page.locator(".label", { hasText: /^smoke_mssql_sales$/ }) }),
+      has: page.locator(".database-row").filter({ has: page.locator(".label", { hasText: new RegExp(`^${salesDatabase}$`) }) }),
     });
     await sales.locator(".twisty").click();
     await salesNode.locator(".row .label", { hasText: /^dbo$/ }).first().waitFor();
-    assert.equal(sessionsOn("smoke_mssql_sales"), before + 1, "one session for the expanded database");
+    assert.equal(sessionsOn(salesDatabase), before + 1, "one session for the expanded database");
     // Its users and roles belong to it: under its row.
     await salesNode.locator(".row .label", { hasText: /^Users$/ }).first().waitFor();
     await shot("sdb-554-sqlserver-databases");
@@ -11440,7 +11462,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
 
     // A query opened from its row is on that database, with the session picker, never USE's.
     await sales.click({ button: "right" });
-    await page.getByRole("menu", { name: "Database smoke_mssql_sales" }).getByRole("menuitem", { name: "New query", exact: true }).click();
+    await page.getByRole("menu", { name: `Database ${salesDatabase}` }).getByRole("menuitem", { name: "New query", exact: true }).click();
     const salesPanel = page.locator(".tab-panel:not([hidden])");
     const ran = async (rows) => {
       await salesPanel.locator(ROWS, { hasText: new RegExp(`(^|[^0-9])${rows} rows?\\b`) }).waitFor();
@@ -11450,7 +11472,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     const picker = salesPanel.locator('select[name="tab-database"]');
     await picker.waitFor();
     assert.equal(await salesPanel.locator('select[aria-label="Database"]:not([name="tab-database"])').count(), 0, "no USE picker on such a connection");
-    assert.equal(await picker.inputValue(), "smoke_mssql_sales");
+    assert.equal(await picker.inputValue(), salesDatabase);
     await salesPanel.locator(".cm-content").click();
     await page.keyboard.insertText("select name from dbo.smoke_marker where name = db_name();");
     await run(salesPanel);
@@ -11473,23 +11495,23 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await replaceQuery(salesPanel, "select name from sys.databases where db_name() = N'master' and name in (N'master', N'tempdb');");
     await run(salesPanel);
     await ran(2);
-    await picker.selectOption("smoke_mssql_hr");
-    await pickerShows("smoke_mssql_hr");
+    await picker.selectOption(hrDatabase);
+    await pickerShows(hrDatabase);
     await salesPanel.locator(".status-connected").waitFor();
     assert.equal(await salesPanel.locator(".status-lost").count(), 0, "a database switch is not a lost connection");
     await replaceQuery(salesPanel, "select name from dbo.smoke_marker cross join (values (1), (2), (3)) as n(i) where name = db_name();");
     await run(salesPanel);
     await ran(3);
     // A USE typed by the user still runs; the picker shows where the session is.
-    await replaceQuery(salesPanel, "USE [smoke_mssql_sales];");
+    await replaceQuery(salesPanel, `USE [${salesDatabase}];`);
     await run(salesPanel);
     await page.locator(".tabbar .tab.active .tab-running").waitFor({ state: "detached" });
-    await pickerShows("smoke_mssql_sales");
+    await pickerShows(salesDatabase);
     await page.locator(".tabbar .tab.active .close").click();
 
     // Disconnecting from its row closes its session; deleting the connection closes the rest.
     await sales.click({ button: "right" });
-    await page.getByRole("menu", { name: "Database smoke_mssql_sales" }).getByRole("menuitem", { name: "Disconnect", exact: true }).click();
+    await page.getByRole("menu", { name: `Database ${salesDatabase}` }).getByRole("menuitem", { name: "Disconnect", exact: true }).click();
     await salesNode.locator(".row .label", { hasText: /^dbo$/ }).first().waitFor({ state: "detached" });
     await (await connectionMenu("SQL Server databases")).getByRole("menuitem", { name: "Delete…" }).click();
     const deleteDatabases = page.getByRole("dialog", { name: "Delete connection?" });
@@ -11525,7 +11547,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     assert.doesNotMatch(file, /read_only|\[session\]/);
   }
   // The core reads each line and sends its command document; the text is never run.
-  panel = await newQuery("MongoDB (Docker)", 'db.smoke.replaceOne({_id: 1}, {name: "ñandú", n: NumberLong(1)}, {upsert: true})\ndb.smoke.find({_id: 1})');
+  const mongoCollection = own("smoke");
+  panel = await newQuery("MongoDB (Docker)", `db.${mongoCollection}.replaceOne({_id: 1}, {name: "ñandú", n: NumberLong(1)}, {upsert: true})\ndb.${mongoCollection}.find({_id: 1})`);
   await run(panel);
   await page.getByRole("dialog").getByText("Password for MongoDB (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
@@ -11533,14 +11556,14 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   await panel.locator(".grid-scroller").waitFor();
   // What the core cannot read is refused where it is, and nothing is sent.
-  await replaceQuery(panel, "db.smoke.find({$where: function () { return true }})");
+  await replaceQuery(panel, `db.${mongoCollection}.find({$where: function () { return true }})`);
   await run(panel);
   await panel.getByText(/the shell's JavaScript is not run/).first().waitFor();
   // The guard asks from the command, not the text.
-  await replaceQuery(panel, "db.smoke.drop()");
+  await replaceQuery(panel, `db.${mongoCollection}.drop()`);
   await run(panel);
   risk = page.getByRole("dialog", { name: "Run these statements?" });
-  assert.equal(await risk.locator(".risk-list pre").innerText(), "db.smoke.drop()");
+  assert.equal(await risk.locator(".risk-list pre").innerText(), `db.${mongoCollection}.drop()`);
   await page.keyboard.press("Enter");
   await risk.waitFor({ state: "detached" });
   // No SQL completion is loaded for a language that is not SQL, so nothing fails there.
@@ -11556,10 +11579,10 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   const collections = mongoSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Collections", exact: true });
   if ((await collections.getAttribute("aria-expanded")) !== "true") await collections.click();
   const tabsBeforeCollection = await page.getByRole("tab").count();
-  await mongoSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^smoke/ }).dblclick();
+  await mongoSchema.locator("xpath=..").locator(".leaf-row", { hasText: new RegExp(`^${mongoCollection}`) }).dblclick();
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeCollection);
   const collectionPanel = page.locator(".tab-panel:not([hidden])");
-  await collectionPanel.locator(".cm-content", { hasText: 'db.getSiblingDB("spelaion_smoke").getCollection("smoke").find({}).limit(200)' }).waitFor();
+  await collectionPanel.locator(".cm-content", { hasText: `db.getSiblingDB("spelaion_smoke").getCollection("${mongoCollection}").find({}).limit(200)` }).waitFor();
   await collectionPanel.locator(ROWS, { hasText: "1 row" }).waitFor();
   await shot("12a5-mongodb");
 
@@ -11612,7 +11635,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await wizard.getByRole("button", { name: "Save", exact: true }).click();
   await wizard.waitFor({ state: "detached" });
   assert.match(readFileSync(join(userDir, "connections", "redis-docker.toml"), "utf8"), /engine = "redis"/);
-  panel = await newQuery("Redis (Docker)", 'SET spelaion:smoke "ñandú"\nGET spelaion:smoke');
+  const redisKey = `spelaion:smoke:${runTag}`;
+  panel = await newQuery("Redis (Docker)", `SET ${redisKey} "ñandú"\nGET ${redisKey}`);
   await run(panel);
   await page.getByRole("dialog").getByText("Password for Redis (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
@@ -11640,10 +11664,10 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   const keysFolder = redisSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Keys", exact: true });
   if ((await keysFolder.getAttribute("aria-expanded")) !== "true") await keysFolder.click();
   const tabsBeforeKey = await page.getByRole("tab").count();
-  await redisSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^spelaion:smoke/ }).dblclick();
+  await redisSchema.locator("xpath=..").locator(".leaf-row", { hasText: new RegExp(`^${redisKey}`) }).dblclick();
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeKey);
   const keyPanel = page.locator(".tab-panel:not([hidden])");
-  await keyPanel.locator(".cm-content", { hasText: "GET spelaion:smoke" }).waitFor();
+  await keyPanel.locator(".cm-content", { hasText: `GET ${redisKey}` }).waitFor();
   await keyPanel.locator(ROWS, { hasText: "1 row" }).waitFor();
   await shot("12a6-redis");
 
@@ -11679,13 +11703,14 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await wizard.waitFor({ state: "detached" });
   assert.match(readFileSync(join(userDir, "connections", "cassandra-docker.toml"), "utf8"), /engine = "cassandra"/);
   // A batch is one statement: its semicolons stay inside it.
+  const keyspace = own("spelaion_cql_smoke");
   panel = await newQuery("Cassandra (Docker)", [
-    "CREATE KEYSPACE IF NOT EXISTS spelaion_cql_smoke WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1};",
-    "CREATE TABLE IF NOT EXISTS spelaion_cql_smoke.people (id int PRIMARY KEY, name text);",
+    `CREATE KEYSPACE IF NOT EXISTS ${keyspace} WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1};`,
+    `CREATE TABLE IF NOT EXISTS ${keyspace}.people (id int PRIMARY KEY, name text);`,
     "BEGIN BATCH",
-    "  INSERT INTO spelaion_cql_smoke.people (id, name) VALUES (1, 'Ana; María');",
+    `  INSERT INTO ${keyspace}.people (id, name) VALUES (1, 'Ana; María');`,
     "APPLY BATCH;",
-    "SELECT name FROM spelaion_cql_smoke.people WHERE id = 1;",
+    `SELECT name FROM ${keyspace}.people WHERE id = 1;`,
   ].join("\n"));
   await run(panel);
   await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
@@ -11695,15 +11720,15 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await run(panel);
   await panel.getByText(/choose the keyspace above the editor/).first().waitFor();
   // The guard reads CQL with its own lists.
-  await replaceQuery(panel, "TRUNCATE spelaion_cql_smoke.people;");
+  await replaceQuery(panel, `TRUNCATE ${keyspace}.people;`);
   await run(panel);
   risk = page.getByRole("dialog", { name: "Run these statements?" });
-  assert.equal(await risk.locator(".risk-list pre").innerText(), "TRUNCATE spelaion_cql_smoke.people");
+  assert.equal(await risk.locator(".risk-list pre").innerText(), `TRUNCATE ${keyspace}.people`);
   await page.keyboard.press("Enter");
   await risk.waitFor({ state: "detached" });
   // A table opens with the core's bounded statement, not the table data tab.
   await page.locator('.connection-row:has-text("Cassandra (Docker)") .twisty').click();
-  const cassandraSchema = page.getByRole("button", { name: "Expand or collapse schema spelaion_cql_smoke", exact: true });
+  const cassandraSchema = page.getByRole("button", { name: `Expand or collapse schema ${keyspace}`, exact: true });
   if ((await cassandraSchema.getAttribute("aria-expanded")) !== "true") await cassandraSchema.click();
   const cassandraTables = cassandraSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
   if ((await cassandraTables.getAttribute("aria-expanded")) !== "true") await cassandraTables.click();
@@ -11711,7 +11736,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await cassandraSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^people/ }).dblclick();
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeTable);
   const tablePanel = page.locator(".tab-panel:not([hidden])");
-  await tablePanel.locator(".cm-content", { hasText: "SELECT * FROM spelaion_cql_smoke.people LIMIT 200" }).waitFor();
+  await tablePanel.locator(".cm-content", { hasText: `SELECT * FROM ${keyspace}.people LIMIT 200` }).waitFor();
   await tablePanel.locator(ROWS, { hasText: "1 row" }).waitFor();
   await shot("12a7-cassandra");
   // The query ends in a word, which may open the completion list as it is typed: the next
@@ -11741,12 +11766,13 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await wizard.waitFor({ state: "detached" });
   assert.match(readFileSync(join(userDir, "connections", "firebird-docker.toml"), "utf8"), /engine = "firebird"/);
   // SET TERM is the client's; the block keeps the semicolons of its body.
+  const firebirdTable = own("smoke_fb").toUpperCase();
   panel = await newQuery("Firebird (Docker)", [
-    "RECREATE TABLE SMOKE_FB (ID INTEGER NOT NULL PRIMARY KEY, NAME VARCHAR(20));",
+    `RECREATE TABLE ${firebirdTable} (ID INTEGER NOT NULL PRIMARY KEY, NAME VARCHAR(20));`,
     "SET TERM ^ ;",
-    "EXECUTE BLOCK AS BEGIN INSERT INTO SMOKE_FB VALUES (1, 'a;b'); INSERT INTO SMOKE_FB VALUES (2, 'c'); END^",
+    `EXECUTE BLOCK AS BEGIN INSERT INTO ${firebirdTable} VALUES (1, 'a;b'); INSERT INTO ${firebirdTable} VALUES (2, 'c'); END^`,
     "SET TERM ; ^",
-    "SELECT NAME FROM SMOKE_FB ORDER BY ID;",
+    `SELECT NAME FROM ${firebirdTable} ORDER BY ID;`,
   ].join("\n"));
   await run(panel);
   await page.getByRole("dialog").getByText("Password for Firebird (Docker)").waitFor();
@@ -11763,15 +11789,15 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   if ((await firebirdSchema.getAttribute("aria-expanded")) !== "true") await firebirdSchema.click();
   const firebirdTables = firebirdSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
   if ((await firebirdTables.getAttribute("aria-expanded")) !== "true") await firebirdTables.click();
-  await firebirdSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse SMOKE_FB", exact: true }).locator(".label").dblclick();
-  await page.locator(".tabbar .tab.active", { hasText: "SMOKE_FB" }).waitFor();
+  await firebirdSchema.locator("xpath=..").getByRole("button", { name: `Expand or collapse ${firebirdTable}`, exact: true }).locator(".label").dblclick();
+  await page.locator(".tabbar .tab.active", { hasText: firebirdTable }).waitFor();
   await page.locator(".tab-panel:not([hidden]) .table-range", { hasText: /rows 1–2/ }).waitFor();
   await shot("12a8-firebird");
   // A block that deletes every row asks first, as the guard reads PSQL.
-  panel = await newQuery("Firebird (Docker)", "EXECUTE BLOCK AS BEGIN DELETE FROM SMOKE_FB; END");
+  panel = await newQuery("Firebird (Docker)", `EXECUTE BLOCK AS BEGIN DELETE FROM ${firebirdTable}; END`);
   await run(panel);
   risk = page.getByRole("dialog", { name: "Run these statements?" });
-  assert.equal(await risk.locator(".risk-list pre").innerText(), "EXECUTE BLOCK AS BEGIN DELETE FROM SMOKE_FB; END");
+  assert.equal(await risk.locator(".risk-list pre").innerText(), `EXECUTE BLOCK AS BEGIN DELETE FROM ${firebirdTable}; END`);
   await page.keyboard.press("Enter");
   await risk.waitFor({ state: "detached" });
 
@@ -11801,11 +11827,12 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await wizard.waitFor({ state: "detached" });
   assert.match(readFileSync(join(userDir, "connections", "orientdb-docker.toml"), "utf8"), /engine = "orientdb"/);
   // `--` is no comment in OrientDB's SQL, `/* */` is; a `;` inside a string stays in it.
+  const orientClass = own("SmokeNode");
   panel = await newQuery("OrientDB (Docker)", [
-    "CREATE CLASS SmokeNode IF NOT EXISTS EXTENDS V;",
-    "CREATE VERTEX SmokeNode SET name = 'a;b';",
+    `CREATE CLASS ${orientClass} IF NOT EXISTS EXTENDS V;`,
+    `CREATE VERTEX ${orientClass} SET name = 'a;b';`,
     "/* one row, however many runs came before */",
-    "SELECT name FROM SmokeNode WHERE name = 'a;b' LIMIT 1",
+    `SELECT name FROM ${orientClass} WHERE name = 'a;b' LIMIT 1`,
   ].join("\n"));
   await run(panel);
   await page.getByRole("dialog").getByText("Password for OrientDB (Docker)").waitFor();
@@ -11817,10 +11844,10 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await run(panel);
   await panel.getByText(/is not run here: each OrientDB statement is sent in a request of its own/).first().waitFor();
   // The guard reads OrientDB's own statements.
-  await replaceQuery(panel, "DELETE VERTEX SmokeNode");
+  await replaceQuery(panel, `DELETE VERTEX ${orientClass}`);
   await run(panel);
   risk = page.getByRole("dialog", { name: "Run these statements?" });
-  assert.equal(await risk.locator(".risk-list pre").innerText(), "DELETE VERTEX SmokeNode");
+  assert.equal(await risk.locator(".risk-list pre").innerText(), `DELETE VERTEX ${orientClass}`);
   await page.keyboard.press("Enter");
   await risk.waitFor({ state: "detached" });
   // The database is the one schema; a vertex class opens with a bounded SELECT.
@@ -11833,10 +11860,10 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   const orientdbClasses = orientdbSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
   if ((await orientdbClasses.getAttribute("aria-expanded")) !== "true") await orientdbClasses.click();
   const tabsBeforeClass = await page.getByRole("tab").count();
-  await orientdbSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^SmokeNode/ }).dblclick();
+  await orientdbSchema.locator("xpath=..").locator(".leaf-row", { hasText: new RegExp(`^${orientClass}`) }).dblclick();
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeClass);
   const classPanel = page.locator(".tab-panel:not([hidden])");
-  await classPanel.locator(".cm-content", { hasText: "SELECT FROM `SmokeNode` LIMIT 200" }).waitFor();
+  await classPanel.locator(".cm-content", { hasText: `SELECT FROM \`${orientClass}\` LIMIT 200` }).waitFor();
   await classPanel.locator(ROWS, { hasText: /\d+ rows?/ }).waitFor();
   await shot("12a9-orientdb");
 
@@ -11863,10 +11890,11 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.match(readFileSync(join(userDir, "connections", "couchbase-docker.toml"), "utf8"), /engine = "couchbase"/);
   // `--` is a comment, `#` is not; a `;` inside a string stays in it. Read by its key, which
   // sees the write at once (a collection without an index sees it a moment later).
+  const couchbaseKey = own("smoke1");
   panel = await newQuery("Couchbase (Docker)", [
     "-- one document; its name holds a `;`",
-    "UPSERT INTO spelaion._default._default (KEY, VALUE) VALUES ('smoke1', {'name': 'a;b'});",
-    "SELECT META(d).id AS id, d.name FROM spelaion._default._default AS d USE KEYS 'smoke1'",
+    `UPSERT INTO spelaion._default._default (KEY, VALUE) VALUES ('${couchbaseKey}', {'name': 'a;b'});`,
+    `SELECT META(d).id AS id, d.name FROM spelaion._default._default AS d USE KEYS '${couchbaseKey}'`,
   ].join("\n"));
   await run(panel);
   await page.getByRole("dialog").getByText("Password for Couchbase (Docker)").waitFor();
@@ -11930,14 +11958,16 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.match(readFileSync(join(userDir, "connections", "surrealdb-docker.toml"), "utf8"), /engine = "surrealdb"/);
   // `#` is a comment, a `;` inside a string or a regular expression stays in it, and a
   // transaction is one statement, sent whole.
+  const surrealTable = own("smoke_node");
+  const surrealDatabase = own("smoke_other");
   panel = await newQuery("SurrealDB (Docker)", [
-    "DEFINE TABLE IF NOT EXISTS smoke_node;",
-    "DEFINE DATABASE IF NOT EXISTS smoke_other;",
+    `DEFINE TABLE IF NOT EXISTS ${surrealTable};`,
+    `DEFINE DATABASE IF NOT EXISTS ${surrealDatabase};`,
     "BEGIN;",
-    "UPSERT smoke_node:a SET name = 'a;b';",
+    `UPSERT ${surrealTable}:a SET name = 'a;b';`,
     "COMMIT;",
     "# one row, however many runs came before",
-    "SELECT name FROM smoke_node WHERE name = /^a;b$/",
+    `SELECT name FROM ${surrealTable} WHERE name = /^a;b$/`,
   ].join("\n"));
   await run(panel);
   await page.getByRole("dialog").getByText("Password for SurrealDB (Docker)").waitFor();
@@ -11945,26 +11975,26 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   // `USE` would last one request: refused, never sent; the tab's picker moves the session.
-  await replaceQuery(panel, "USE DB smoke_other");
+  await replaceQuery(panel, `USE DB ${surrealDatabase}`);
   await run(panel);
   await panel.getByText(/is not run here: each SurrealDB request names its namespace and database/).first().waitFor();
   const surrealdbDatabase = panel.getByLabel("Database", { exact: true });
   await page.waitForFunction((el) => !el.disabled && el.value === "main/main", await surrealdbDatabase.elementHandle());
-  await surrealdbDatabase.selectOption("main/smoke_other");
-  await page.waitForFunction((el) => !el.disabled && el.value === "main/smoke_other", await surrealdbDatabase.elementHandle());
+  await surrealdbDatabase.selectOption(`main/${surrealDatabase}`);
+  await page.waitForFunction(([el, expected]) => !el.disabled && el.value === expected, [await surrealdbDatabase.elementHandle(), `main/${surrealDatabase}`]);
   await replaceQuery(panel, "RETURN $session.db");
   await run(panel);
   await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   const surrealdbGrid = panel.getByRole("grid");
   await surrealdbGrid.focus();
-  await surrealdbGrid.getByRole("gridcell", { name: /^Row 1, value \(.*\): smoke_other$/ }).waitFor();
+  await surrealdbGrid.getByRole("gridcell", { name: new RegExp(`^Row 1, value \\(.*\\): ${surrealDatabase}$`) }).waitFor();
   await surrealdbDatabase.selectOption("main/main");
   await page.waitForFunction((el) => !el.disabled && el.value === "main/main", await surrealdbDatabase.elementHandle());
   // The guard reads SurrealQL's own statements.
-  await replaceQuery(panel, "DELETE smoke_node");
+  await replaceQuery(panel, `DELETE ${surrealTable}`);
   await run(panel);
   risk = page.getByRole("dialog", { name: "Run these statements?" });
-  assert.equal(await risk.locator(".risk-list pre").innerText(), "DELETE smoke_node");
+  assert.equal(await risk.locator(".risk-list pre").innerText(), `DELETE ${surrealTable}`);
   await risk.getByRole("button", { name: "Cancel" }).click();
   await risk.waitFor({ state: "detached" });
   // The database is the one schema; a table opens with a bounded SELECT.
@@ -11977,10 +12007,10 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   const surrealdbTables = surrealdbSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Collections", exact: true });
   if ((await surrealdbTables.getAttribute("aria-expanded")) !== "true") await surrealdbTables.click();
   const tabsBeforeSurrealTable = await page.getByRole("tab").count();
-  await surrealdbSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^smoke_node/ }).dblclick();
+  await surrealdbSchema.locator("xpath=..").locator(".leaf-row", { hasText: new RegExp(`^${surrealTable}`) }).dblclick();
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeSurrealTable);
   const surrealTablePanel = page.locator(".tab-panel:not([hidden])");
-  await surrealTablePanel.locator(".cm-content", { hasText: "SELECT * FROM `smoke_node` LIMIT 200" }).waitFor();
+  await surrealTablePanel.locator(".cm-content", { hasText: `SELECT * FROM \`${surrealTable}\` LIMIT 200` }).waitFor();
   await surrealTablePanel.locator(ROWS, { hasText: "1 row" }).waitFor();
   await shot("12a10-surrealdb");
 
@@ -12056,11 +12086,13 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.ok(!existsSync(join(demo, ".spelaion", "connections", "shop-copy.toml")), "personal connections stay out of the repository");
 
   step("Firestore: the emulator without a credential, queries read by the core, a collection opened from the explorer (SDB-336)");
+  // A project of this run's own: the emulator makes one for any name it is given.
+  const firestoreDatabase = `projects/spelaion-smoke-${runTag}/databases/(default)`;
   {
     // testing/docker's emulator (started by name: `up -d --wait firestore`), its smoke project
     // emptied and filled as its administrator.
     const emulator = "http://127.0.0.1:18085";
-    const database = "projects/spelaion-smoke/databases/(default)";
+    const database = firestoreDatabase;
     const admin = { authorization: "Bearer owner", "content-type": "application/json" };
     const emptied = await fetch(`${emulator}/emulator/v1/${database}/documents`, { method: "DELETE", headers: admin });
     assert.ok(emptied.ok, `the Firestore emulator answers on ${emulator}: start it with up -d --wait firestore`);
@@ -12086,7 +12118,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await wizard.getByLabel("Name", { exact: true }).fill("Firestore emulator (Docker)");
   await wizard.getByLabel("Emulator address", { exact: true }).fill("127.0.0.1");
   await wizard.getByLabel("Port", { exact: true }).fill("18085");
-  await wizard.getByLabel("Database", { exact: true }).fill("projects/spelaion-smoke/databases/(default)");
+  await wizard.getByLabel("Database", { exact: true }).fill(firestoreDatabase);
   await wizard.getByText("The Firestore emulator takes no credential: nothing is asked or sent.").waitFor();
   assert.equal(await wizard.getByLabel("Service account key or access token", { exact: true }).count(), 0);
   await wizard.getByRole("tab", { name: "Options" }).click();
@@ -12137,6 +12169,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   step("Harper: a new connection, its SQL split by the core, a line break after the first word refused, a guarded delete, a table opened from the explorer (SDB-335)");
   // It needs testing/docker's `harper` (the `warehouse` profile) started. Harper's SQL cannot
   // create a database or a table: the operations API makes them, as Harper's Studio would.
+  const harperDatabase = own("smoke");
   const harperOp = async (body) => {
     const r = await fetch("http://127.0.0.1:19925/", {
       method: "POST",
@@ -12145,10 +12178,10 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     });
     return { ok: r.ok, text: await r.text() };
   };
-  await harperOp({ operation: "drop_database", database: "smoke" });
-  const harperDb = await harperOp({ operation: "create_database", database: "smoke" });
+  await harperOp({ operation: "drop_database", database: harperDatabase });
+  const harperDb = await harperOp({ operation: "create_database", database: harperDatabase });
   assert.ok(harperDb.ok, harperDb.text);
-  const harperTable = await harperOp({ operation: "create_table", database: "smoke", table: "items", primary_key: "id" });
+  const harperTable = await harperOp({ operation: "create_table", database: harperDatabase, table: "items", primary_key: "id" });
   assert.ok(harperTable.ok, harperTable.text);
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
   wizard = page.locator(".modal.wizard");
@@ -12156,7 +12189,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await wizard.getByLabel("Name", { exact: true }).fill("Harper (Docker)");
   await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
   await wizard.getByLabel("Port", { exact: true }).fill("19925");
-  await wizard.getByLabel("Database", { exact: true }).fill("smoke");
+  await wizard.getByLabel("Database", { exact: true }).fill(harperDatabase);
   await wizard.getByText(/^Reached through its operations API/).waitFor();
   await wizard.getByLabel("User", { exact: true }).fill("admin");
   await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
@@ -12173,8 +12206,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // word); a `;` inside a string stays in it; each statement is a request of its own.
   panel = await newQuery("Harper (Docker)", [
     "-- one record; its name holds a `;`",
-    "INSERT INTO smoke.items (id, name) VALUES (1, 'a;b');",
-    "SELECT id, name FROM smoke.items WHERE id = 1",
+    `INSERT INTO ${harperDatabase}.items (id, name) VALUES (1, 'a;b');`,
+    `SELECT id, name FROM ${harperDatabase}.items WHERE id = 1`,
   ].join("\n"));
   await run(panel);
   await page.getByRole("dialog").getByText("Password for Harper (Docker)").waitFor();
@@ -12182,14 +12215,14 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
   // Harper would misread a line break after the first word: refused with its place, never sent.
-  await replaceQuery(panel, "SELECT\n* FROM smoke.items");
+  await replaceQuery(panel, `SELECT\n* FROM ${harperDatabase}.items`);
   await run(panel);
   await panel.getByText(/Harper reads a statement's kind from the text before its first space/).first().waitFor();
   // The guard reads Harper's statements: a DELETE without WHERE deletes every record.
-  await replaceQuery(panel, "DELETE FROM smoke.items");
+  await replaceQuery(panel, `DELETE FROM ${harperDatabase}.items`);
   await run(panel);
   risk = page.getByRole("dialog", { name: "Run these statements?" });
-  assert.equal(await risk.locator(".risk-list pre").innerText(), "DELETE FROM smoke.items");
+  assert.equal(await risk.locator(".risk-list pre").innerText(), `DELETE FROM ${harperDatabase}.items`);
   await page.keyboard.press("Enter");
   await risk.waitFor({ state: "detached" });
   // Each database is a schema, its tables open with a bounded SELECT.
@@ -12199,7 +12232,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   // Scoped to this connection's tree: another engine's step has a `smoke` schema too.
   const harperNode = page.locator('.node:has(> .connection-row:has-text("Harper (Docker)"))');
-  const harperSchema = harperNode.getByRole("button", { name: "Expand or collapse schema smoke", exact: true });
+  const harperSchema = harperNode.getByRole("button", { name: `Expand or collapse schema ${harperDatabase}`, exact: true });
   if ((await harperSchema.getAttribute("aria-expanded")) !== "true") await harperSchema.click();
   const harperTables = harperSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
   if ((await harperTables.getAttribute("aria-expanded")) !== "true") await harperTables.click();
@@ -12207,29 +12240,30 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await harperSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^items/ }).dblclick();
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeHarperTable);
   const harperOpened = page.locator(".tab-panel:not([hidden])");
-  await harperOpened.locator(".cm-content", { hasText: "SELECT * FROM `smoke`.`items` LIMIT 200" }).waitFor();
+  await harperOpened.locator(".cm-content", { hasText: `SELECT * FROM \`${harperDatabase}\`.\`items\` LIMIT 200` }).waitFor();
   await harperOpened.locator(ROWS, { hasText: /\d+ rows?/ }).waitFor();
   await shot("12ab-harper");
-  await harperOp({ operation: "drop_database", database: "smoke" });
+  await harperOp({ operation: "drop_database", database: harperDatabase });
   // Collapsed, so the next steps' explorer is not crowded by Harper's tree.
   await page.locator('.connection-row:has-text("Harper (Docker)") .twisty').click();
   await page.locator('.connection-row:has-text("Harper (Docker)") .twisty[aria-expanded="false"]').waitFor();
 
   step("CouchDB: a new connection, requests read by the core, a path refused, a guarded delete, documents and a view opened from the explorer (SDB-333)");
+  const couchDatabase = own("smoke");
   {
     // testing/docker's CouchDB (started by name: `up -d --wait couchdb`), its smoke database
     // dropped and filled as its administrator.
     const server = "http://127.0.0.1:15984";
     const admin = { authorization: `Basic ${Buffer.from("spelaion:spelaion").toString("base64")}`, "content-type": "application/json" };
-    const dropped = await fetch(`${server}/smoke`, { method: "DELETE", headers: admin });
+    const dropped = await fetch(`${server}/${couchDatabase}`, { method: "DELETE", headers: admin });
     assert.ok(dropped.ok || dropped.status === 404, `CouchDB answers on ${server}: start it with up -d --wait couchdb`);
-    assert.ok((await fetch(`${server}/smoke`, { method: "PUT", headers: admin })).ok, "the smoke database is created");
+    assert.ok((await fetch(`${server}/${couchDatabase}`, { method: "PUT", headers: admin })).ok, `the ${couchDatabase} database is created`);
     const docs = [
       { _id: "alice", name: "Alice", age: 30 },
       { _id: "bob", name: "Bob", age: 15 },
       { _id: "_design/reports", views: { by_age: { map: "function (doc) { if (doc.age) emit(doc.age, doc.name); }" } } },
     ];
-    const written = await fetch(`${server}/smoke/_bulk_docs`, { method: "POST", headers: admin, body: JSON.stringify({ docs }) });
+    const written = await fetch(`${server}/${couchDatabase}/_bulk_docs`, { method: "POST", headers: admin, body: JSON.stringify({ docs }) });
     assert.ok(written.ok, `CouchDB took the documents: ${written.status}`);
   }
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
@@ -12238,7 +12272,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await wizard.getByLabel("Name", { exact: true }).fill("CouchDB (Docker)");
   await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
   await wizard.getByLabel("Port", { exact: true }).fill("15984");
-  await wizard.getByLabel("Database", { exact: true }).fill("smoke");
+  await wizard.getByLabel("Database", { exact: true }).fill(couchDatabase);
   await wizard.getByText(/^Reached through its HTTP API \(5984\)/).waitFor();
   await wizard.getByLabel("User", { exact: true }).fill("spelaion");
   await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
@@ -12260,9 +12294,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // whole, its braces and strings kept.
   panel = await newQuery("CouchDB (Docker)", [
     "# documents of adults",
-    "GET /smoke/alice",
+    `GET /${couchDatabase}/alice`,
     "",
-    "POST /smoke/_find",
+    `POST /${couchDatabase}/_find`,
     '{"selector": {"age": {"$gte": 18}}, "fields": ["_id", "name", "age"]}',
   ].join("\n"));
   await run(panel);
@@ -12274,15 +12308,15 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await couchdbGrid.focus();
   await couchdbGrid.getByRole("gridcell", { name: /^Row 1, _id \(.*\): alice$/ }).waitFor();
   // A path that could leave the server is refused where it is, and never sent.
-  await replaceQuery(panel, "GET /smoke/../_node/_local/_config");
+  await replaceQuery(panel, `GET /${couchDatabase}/../_node/_local/_config`);
   await run(panel);
   await panel.getByText(/expected a plain path from \/ on this connection's server/).first().waitFor();
   // The guard reads CouchDB's own routes: deleting a database is asked about first. Cancel has
   // the focus, so Enter leaves the database where it is.
-  await replaceQuery(panel, "DELETE /smoke");
+  await replaceQuery(panel, `DELETE /${couchDatabase}`);
   await run(panel);
   risk = page.getByRole("dialog", { name: "Run these statements?" });
-  assert.equal(await risk.locator(".risk-list pre").innerText(), "DELETE /smoke");
+  assert.equal(await risk.locator(".risk-list pre").innerText(), `DELETE /${couchDatabase}`);
   await page.keyboard.press("Enter");
   await risk.waitFor({ state: "detached" });
   // The connection's database is the one schema: `_all_docs` opens with a Mango query, a view
@@ -12293,7 +12327,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   // Scoped to this connection's tree: Harper's step has a `smoke` schema too.
   const couchdbNode = page.locator('.node:has(> .connection-row:has-text("CouchDB (Docker)"))');
-  const couchdbSchema = couchdbNode.getByRole("button", { name: "Expand or collapse schema smoke", exact: true });
+  const couchdbSchema = couchdbNode.getByRole("button", { name: `Expand or collapse schema ${couchDatabase}`, exact: true });
   if ((await couchdbSchema.getAttribute("aria-expanded")) !== "true") await couchdbSchema.click();
   const couchdbCollections = couchdbSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Collections", exact: true });
   if ((await couchdbCollections.getAttribute("aria-expanded")) !== "true") await couchdbCollections.click();
@@ -12301,14 +12335,14 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await couchdbSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^_all_docs/ }).dblclick();
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeAllDocs);
   const allDocsPanel = page.locator(".tab-panel:not([hidden])");
-  await allDocsPanel.locator(".cm-content", { hasText: "POST /smoke/_find" }).waitFor();
+  await allDocsPanel.locator(".cm-content", { hasText: `POST /${couchDatabase}/_find` }).waitFor();
   // Mango leaves the design document out.
   await allDocsPanel.locator(ROWS, { hasText: "2 rows" }).waitFor();
   const tabsBeforeView = await page.getByRole("tab").count();
   await couchdbSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^_design\/reports\/_view\/by_age/ }).dblclick();
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length > count, tabsBeforeView);
   const viewPanel = page.locator(".tab-panel:not([hidden])");
-  await viewPanel.locator(".cm-content", { hasText: "GET /smoke/_design/reports/_view/by_age?limit=200" }).waitFor();
+  await viewPanel.locator(".cm-content", { hasText: `GET /${couchDatabase}/_design/reports/_view/by_age?limit=200` }).waitFor();
   await viewPanel.locator(ROWS, { hasText: "2 rows" }).waitFor();
   await shot("12a7-couchdb");
 
@@ -14618,7 +14652,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // as an estimate. A table of 1,000 rows with fresh statistics, in testing/docker.
     const psql = (sql) =>
       execFileSync("docker", ["compose", "-f", join(root, "testing/docker/compose.yaml"), "exec", "-T", "postgres", "psql", "-U", "spelaion", "-d", "spelaion", "-X", "-q", "-t", "-A", "-c", sql], { encoding: "utf8" }).trim();
-    psql("DROP TABLE IF EXISTS smoke_estimate; CREATE TABLE smoke_estimate (id int PRIMARY KEY, grp int NOT NULL, val int NOT NULL); INSERT INTO smoke_estimate SELECT g, g % 10, g FROM generate_series(1, 1000) g; ANALYZE smoke_estimate;");
+    const estimateTable = own("smoke_estimate");
+    psql(`DROP TABLE IF EXISTS ${estimateTable}; CREATE TABLE ${estimateTable} (id int PRIMARY KEY, grp int NOT NULL, val int NOT NULL); INSERT INTO ${estimateTable} SELECT g, g % 10, g FROM generate_series(1, 1000) g; ANALYZE ${estimateTable};`);
     const folder = join(userDir, "approval-pg-folder");
     mkdirSync(join(folder, ".spelaion", "connections"), { recursive: true });
     writeFileSync(
@@ -14637,10 +14672,10 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     const agent = await startAgent(folder);
     delete process.env.SPELAION_E2E_APPROVAL_PG;
     const dialog = page.getByRole("dialog", { name: "Approve this write by an agent?" });
-    const sum = () => psql("SELECT sum(val) FROM smoke_estimate");
+    const sum = () => psql(`SELECT sum(val) FROM ${estimateTable}`);
 
     // An UPDATE of a tenth of the table: about 100 rows, said to be the database's estimate.
-    const updated = agent.call("execute_write", { connection: "pg", sql: "update smoke_estimate set val = val + 1 where grp = 3" });
+    const updated = agent.call("execute_write", { connection: "pg", sql: `update ${estimateTable} set val = val + 1 where grp = 3` });
     await dialog.waitFor();
     await dialog.getByText("Rows it would change", { exact: true }).waitFor();
     assert.equal(await dialog.locator(".approval-estimate").innerText(), "About 100 rows");
@@ -14654,13 +14689,13 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     assert.equal(sum(), "500500", "a denied write changed nothing");
 
     // A DELETE of a quarter, approved: the figure was the rows it changed.
-    const deleted = agent.call("execute_write", { connection: "pg", sql: "delete from smoke_estimate where id <= 250" });
+    const deleted = agent.call("execute_write", { connection: "pg", sql: `delete from ${estimateTable} where id <= 250` });
     await dialog.waitFor();
     assert.equal(await dialog.locator(".approval-estimate").innerText(), "About 250 rows");
     await dialog.getByRole("button", { name: "Approve", exact: true }).click();
     assert.ok((await deleted).isError !== true, "the approved write ran");
     await dialog.waitFor({ state: "detached" });
-    assert.equal(psql("SELECT count(*) FROM smoke_estimate"), "750");
+    assert.equal(psql(`SELECT count(*) FROM ${estimateTable}`), "750");
 
     // A plan that fails (no such table): no figure, and the person is asked all the same.
     const missing = agent.call("execute_write", { connection: "pg", sql: "insert into smoke_estimate_missing values (1)" });
@@ -14673,7 +14708,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
 
     await agent.end();
     await invoke("set_mcp_approval_settings", { settings: approvalSettings });
-    psql("DROP TABLE IF EXISTS smoke_estimate");
+    psql(`DROP TABLE IF EXISTS ${estimateTable}`);
     await invoke("close_folder", { root: folderRoot });
   }
 
@@ -15225,6 +15260,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   restoreDemoConnections();
   await browser?.close().catch(() => {});
   await stopApp();
+  // What this run made on testing/docker's servers (SDB-664), with the app closed, so none of its
+  // sessions holds an object being dropped.
+  if (reachesTestingDocker()) for (const warning of await dropRunObjects(root, runTag)) console.warn(warning);
   // WebView2 lets go of its profile (inside userDir) a moment after the app exits. Its processes
   // can outlive the retries: then wait up to 30 s for those of this profile to end, and try again.
   const removeUserDir = () => rmSync(userDir, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 });
