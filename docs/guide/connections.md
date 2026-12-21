@@ -87,6 +87,17 @@ database.
 The list is what SpelaionDB opens, not a permission: a statement can still name another database
 (`other.dbo.t`) if the server allows it.
 
+## Google Cloud Spanner
+
+**Database** is `projects/<project>/instances/<instance>/databases/<database>`. Leave **Emulator
+address** empty and put your credential in **Service account key or access token**, as for
+[Firestore](connections-document-stores.md#sign-in-to-google). To use the **emulator**, type its
+address and port instead: it takes no credential.
+
+A connection file written for an earlier version, with `host = "spanner.googleapis.com"` and a
+token, keeps working. SpelaionDB sends a credential to that host only: a file that names another
+host and a password does not open, and says what to remove.
+
 ## Edit or delete a connection
 
 The **⋯** menu next to each connection has **Edit…** and **Delete…**.
