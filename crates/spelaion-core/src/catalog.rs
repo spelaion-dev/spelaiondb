@@ -194,8 +194,8 @@ pub fn engine_catalog() -> Vec<EngineInfo> {
         supported(Engine::Sqlserver, "SQL Server", Relational, Network),
         localdb(),
         supported(Engine::Oracle, "Oracle", Relational, Network),
-        // Through spelaiondb-plugin-firebird (SDB-319). A running statement cannot be cancelled
-        // yet: its card says so (`limitations.firebird`).
+        // Through spelaiondb-plugin-firebird (SDB-319); a running statement can be cancelled
+        // (SDB-547).
         supported(Engine::Firebird, "Firebird", Relational, Network),
         // SQLite's SQL over HTTP: libSQL's server and Turso (ADR-058).
         supported(Engine::Libsql, "libSQL / Turso", Relational, Network),

@@ -2,7 +2,7 @@
 
 | Engine | Port | Query language | Cancel a running query | Read-only mode and AI agents |
 | --- | --- | --- | --- | --- |
-| Firebird 3, 4, 5 | server's | Firebird SQL | No | Offered |
+| Firebird 3, 4, 5 | server's | Firebird SQL | Yes | Offered |
 | OrientDB 3.x | 2480 | OrientDB SQL | No | Not offered |
 | Couchbase Server 7.6+ | 8093 (18093 with TLS) | SQL++ (N1QL) | Yes | Not offered |
 | SurrealDB 4 | 8000 | SurrealQL | No | Not offered |

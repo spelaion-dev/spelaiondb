@@ -303,7 +303,7 @@
           "const": "external"
         },
         {
-          "description": "Firebird 3 to 5, served by its plugin over Firebird's wire protocol (SDB-319). Its read\nbarrier is a read-only transaction, read back from `MON$TRANSACTIONS`. A running\nstatement cannot be cancelled yet.",
+          "description": "Firebird 3 to 5, served by its plugin over Firebird's wire protocol (SDB-319). Its read\nbarrier is a read-only transaction, read back from `MON$TRANSACTIONS`. A running\nstatement can be cancelled (SDB-547).",
           "type": "string",
           "const": "firebird"
         },

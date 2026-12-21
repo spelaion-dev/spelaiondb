@@ -675,38 +675,38 @@ archive_size = 10126222
 program_sha256 = "cdfb727425635d257cb9cbdd6e0de77cbe6ecc84e86e82a9c16bdca3381c7e79"
 
 # Firebird 3 to 5: its wire protocol through rsfbclient's pure Rust client, patched in the
-# plugin's repository (SDB-319). A running statement cannot be cancelled yet (SDB-547).
+# plugin's repository (SDB-319). A running statement is cancelled with op_cancel (SDB-547).
 [[plugin]]
 name = "spelaiondb-plugin-firebird"
 repository = "spelaion-dev/spelaiondb-plugin-firebird"
-version = "0.1.0"
+version = "0.1.1"
 protocol = "1.4"
 engines = ["firebird"]
 min_app = "0.10.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-firebird-0.1.0-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "df29e495623b5a9997e4ca587e27ef67b4ea010e825596d72ce8347d54512a37"
-archive_size = 1555022
-program_sha256 = "c907c48588a50ed5d18d91978241c31664089f6691a87d9c6431573b746eed91"
+archive = "spelaiondb-plugin-firebird-0.1.1-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "56965e9dafd3d9873d921d160b1c5d9538828fc745328954daae8c1ed90eef04"
+archive_size = 1567463
+program_sha256 = "82ca1e19d8d2f39e8ec16a881bfb5154caaf4f720dab9455087295405f326690"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-firebird-0.1.0-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "dac6b505e907157d56bfed38fd822306a59e12856e7a0a93f4d080c0d3389d9a"
-archive_size = 1663996
-program_sha256 = "718ea6dc4c83c7a6d59d7e94fbf30a0906654ff98600a0995117e764742a6038"
+archive = "spelaiondb-plugin-firebird-0.1.1-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "7db21d23f3fefee286592adebd0cbbe8dd97144e6cb4abdf60bc47cedd757d3c"
+archive_size = 1677172
+program_sha256 = "d2ea6ce313f44d07673174fadc49f268482a96a56bf1149d9350e7f085198f12"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-firebird-0.1.0-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "8acffc0885d25b68fa6899878d403fa13a7b4bf7064c56d0dd2d9774aa061bbc"
-archive_size = 1638298
-program_sha256 = "eed0c225b1c7110505297fc8950eda344201b59817264597844cd55e7b3cb94c"
+archive = "spelaiondb-plugin-firebird-0.1.1-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "99f0c2d1a0373505e64b375930c090bd7e477f57ea4217f49bb2935767c0d8bd"
+archive_size = 1649523
+program_sha256 = "21e358a3f6c5a1753120bdfa28afbfd7420c635a0d9da82425bcb2561e9741e3"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-firebird-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "4844b5c89c976e0cedf3d1a2890d453695316d9d965d13d31fc2f430a6f0ca4b"
-archive_size = 1887172
-program_sha256 = "61d31c152eb1d68aac993f1a49556e8651c78b31c91f2315bdbd66adae0d4627"
+archive = "spelaiondb-plugin-firebird-0.1.1-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "8d0759732e2c27f4840dcac634dc12cc70abdae772426a51c98ce5fc54be2586"
+archive_size = 1899074
+program_sha256 = "f86966aef30e142665681fded8d705fba4dd991cd02ae52b1cc5082abf24b237"
 
 # OrientDB 3.x: its SQL over the HTTP API, one statement per request (SDB-346). A running
 # statement cannot be cancelled: the HTTP API has no way to.

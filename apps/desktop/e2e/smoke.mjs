@@ -11864,8 +11864,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
   wizard = page.locator(".modal.wizard");
   const firebirdCard = wizard.locator(".engine-card").filter({ has: page.locator(".engine-card-name", { hasText: /^Firebird$/ }) });
-  // A running statement cannot be cancelled yet (SDB-547): its card says so.
-  await firebirdCard.locator(".engine-card-soon", { hasText: "A running query cannot be cancelled yet" }).waitFor();
+  // A running statement can be cancelled (SDB-547): its card has no limitation to tell.
+  await firebirdCard.waitFor();
+  assert.equal(await firebirdCard.locator(".engine-card-soon").count(), 0, "the Firebird card tells no limitation");
   await firebirdCard.click();
   await wizard.getByLabel("Name", { exact: true }).fill("Firebird (Docker)");
   await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");

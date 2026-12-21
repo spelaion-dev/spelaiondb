@@ -10,7 +10,6 @@
   "comingSoon": "Coming soon",
   "comingSoonHint": "{{engine}} is not supported yet",
   "limitations": {
-    "firebird": "A running query cannot be cancelled yet",
     "orientdb": "A running query cannot be cancelled",
     "surrealdb": "A running query cannot be cancelled"
   },
