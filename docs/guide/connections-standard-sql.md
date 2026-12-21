@@ -14,7 +14,8 @@ The connection form says so under *Safety*.
 
 A script, the statement under the cursor, `${name}` variables, `:name` parameters, session setup
 and history work as on any engine. Statements end at `;`, strings are `'…'`, names `"…"`, and
-comments `--` and `/* … */`.
+comments `--` and `/* … */`. H2 is also read with `//` comments, `/* … */` inside `/* … */`, and
+names in backquotes, as it reads them.
 
 **Not offered:** read-only mode and AI agents, editing rows, importing or copying rows into them,
 searching their data, plans, and commit and rollback. SpelaionDB cannot make them safe without
