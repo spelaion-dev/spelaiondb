@@ -331,7 +331,13 @@ impl Plugin {
 
     /// What its process uses now, if it runs: never starts it.
     pub async fn usage(&self) -> Option<ProcessUsage> {
-        self.running().and_then(|process| process.usage())
+        let process = self.running()?;
+        // Asking the system takes long enough (on Windows, a `tasklist` run) to hold up
+        // whatever else the runtime's own threads serve (SDB-710).
+        tokio::task::spawn_blocking(move || process.usage())
+            .await
+            .ok()
+            .flatten()
     }
 
     /// Stops the process, and returns once it has ended: its input closes, so it drops its

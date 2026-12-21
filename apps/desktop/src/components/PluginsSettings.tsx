@@ -30,7 +30,7 @@ type CatalogueState =
   | { kind: "failed"; detail: string };
 
 
-/** How often the running processes' numbers are read again while the page is open. */
+/** How long after a reading of the running processes' numbers the next one is asked for. */
 const PROCESS_REFRESH_MS = 2000;
 
 export function PluginsSettings() {
@@ -73,16 +73,24 @@ export function PluginsSettings() {
     mounted.current = true;
     void engineCatalog().then((all) => mounted.current && setEngines(all)).catch(() => undefined);
     void checkCatalogue();
-    // The running processes, read again while the page is open; nothing is started for it.
+    // The running processes, read again while the page is open; nothing is started for it. One
+    // reading at a time: where one takes longer than the pause, they would pile up (SDB-710).
+    let closed = false;
+    let timer: number | undefined;
     const readProcesses = () =>
       void call(commands.pluginProcesses())
-        .then((list) => mounted.current && setProcesses(Object.fromEntries(list.map((process) => [process.name, process]))))
-        .catch(() => undefined);
+        .then((list) => {
+          if (!closed) setProcesses(Object.fromEntries(list.map((process) => [process.name, process])));
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (!closed) timer = window.setTimeout(readProcesses, PROCESS_REFRESH_MS);
+        });
     readProcesses();
-    const timer = window.setInterval(readProcesses, PROCESS_REFRESH_MS);
     return () => {
       mounted.current = false;
-      window.clearInterval(timer);
+      closed = true;
+      window.clearTimeout(timer);
     };
   }, []);
 
