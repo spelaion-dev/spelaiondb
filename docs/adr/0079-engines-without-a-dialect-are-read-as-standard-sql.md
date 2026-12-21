@@ -98,7 +98,10 @@ are in the same place (ADR-041, point 5; ADR-065, point 5: they keep the standar
      A parameter value that ends in a backslash therefore asks too, since the guard reads
      the text after the values are written in.
    - Known and not marked, because ordinary text does not hold them: a `;` or a quote inside
-     a backticked or bracketed name, `#` comments, nested block comments. The guide lists
+     a backticked or bracketed name, `#` comments, nested block comments. **2026-12-21
+     (SDB-665, SDB-709):** H2 is no longer one of these: its reading has backquoted names and
+     nested comments, and a script that its `MODE=MSSQLServer` brackets would cut elsewhere
+     asks. The guide lists
      them.
 7. **The query request, always, and once.** Every statement goes as a `CommandStatementQuery`.
    The core does not classify unknown SQL to choose between the query and the update request,
