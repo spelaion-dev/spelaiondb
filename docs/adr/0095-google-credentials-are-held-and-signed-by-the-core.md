@@ -240,3 +240,10 @@ connection test may show it as the identity that connected.
 - Users need Private Service Connect or regional endpoints: a list of Google hosts per engine
   replaces the single fixed one.
 - Users ask for the browser sign-in more than gcloud serves them: point 9's item comes first.
+
+## Implementation (2026-12-21, SDB-557)
+- **Spanner follows this decision** (point 9), with two differences from Firestore, both for
+  files written before it: a `host` of `spanner.googleapis.com` means Google's own, the same as
+  no host, and a connection without a host that goes through Kubernetes is an emulator there.
+  Any other host is an emulator: a file with a password for it does not open and says what to
+  remove. Its plugin takes renewed tokens from 0.2.0.
