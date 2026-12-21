@@ -47,6 +47,11 @@
     Edition"), so not even a user with only reads can be made. A read-only mode or agents for
     Dremio would be a decision of its own, with its ADR (ADR-079, point 2), and nothing here
     asks for one.
+  - **A query Dremio cancels for memory is its error, not a lost connection**: Dremio says so
+    with gRPC's `Unavailable` ("Query was cancelled because it exceeded the memory limits set
+    by the administrator."), and the next statement runs. Since the plugin's 0.1.3 (SDB-553) a
+    status the server sent is a database error and the session stays; only a status tonic made
+    of a transport failure loses the connection.
 
   **They have no read barrier of ours** (`Engine::has_read_barrier`,
   false for them as for MongoDB and Redis): `read_only` is refused when the file loads, agents
