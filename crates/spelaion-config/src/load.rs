@@ -692,17 +692,6 @@ pub(crate) fn validate_connection(
         .into_iter()
         .filter_map(|(k, m)| m.then_some(k))
         .collect(),
-        // A Spanner database is named by its path; the access token is the password.
-        Engine::Spanner => [
-            (
-                "host",
-                file.host.is_none() && file.kubernetes.is_none() && file.tunnel.is_none(),
-            ),
-            ("database", file.database.is_none()),
-        ]
-        .into_iter()
-        .filter_map(|(k, m)| m.then_some(k))
-        .collect(),
         // A libSQL server serves one database per address; its token is the password.
         Engine::Libsql => [(
             "host",
@@ -737,8 +726,8 @@ pub(crate) fn validate_connection(
         .collect(),
         // What another person's engine needs is its plugin's to say, when it connects.
         Engine::External => Vec::new(),
-        // Without a host it is Google's own Firestore, whose host the core fixes (ADR-095).
-        Engine::Firestore => [("database", file.database.is_none())]
+        // Without a host it is Google's own service, whose host the core fixes (ADR-095).
+        Engine::Firestore | Engine::Spanner => [("database", file.database.is_none())]
             .into_iter()
             .filter_map(|(k, m)| m.then_some(k))
             .collect(),
@@ -755,6 +744,9 @@ pub(crate) fn validate_connection(
     }
     if file.engine == Engine::Firestore {
         crate::check_firestore(&file).map_err(|e| ConfigError::new(path, e))?;
+    }
+    if file.engine == Engine::Spanner {
+        crate::check_spanner(&file).map_err(|e| ConfigError::new(path, e))?;
     }
     // A LocalDB instance is reached through its pipe on this machine: no network route, no port
     // and no certificate to verify.
