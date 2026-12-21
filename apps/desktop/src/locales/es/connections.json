@@ -10,7 +10,6 @@
   "comingSoon": "Próximamente",
   "comingSoonHint": "{{engine}} todavía no está soportado",
   "limitations": {
-    "firebird": "Todavía no se puede cancelar una consulta en curso",
     "orientdb": "No se puede cancelar una consulta en curso",
     "surrealdb": "No se puede cancelar una consulta en curso"
   },

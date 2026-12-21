@@ -374,7 +374,7 @@ pub enum Engine {
     External,
     /// Firebird 3 to 5, served by its plugin over Firebird's wire protocol (SDB-319). Its read
     /// barrier is a read-only transaction, read back from `MON$TRANSACTIONS`. A running
-    /// statement cannot be cancelled yet.
+    /// statement can be cancelled (SDB-547).
     Firebird,
     /// Google Cloud Firestore, served only by its plugin over its REST API (SDB-336). Its
     /// language is the query builder of Firestore's libraries, read by the core (ADR-056); its
