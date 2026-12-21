@@ -110,6 +110,11 @@ pub fn script_risks(
 ) -> Vec<RiskyStatement> {
     let mode = ModeQuoting::of(dialect);
     let spans = dialect.split_statements(script);
+    // ADR-079, point 6: a server set to read otherwise, where that cuts the script elsewhere.
+    let other = dialect
+        .other_split()
+        .map(|d| d.split_statements(script))
+        .filter(|other| *other != spans);
     let last = spans.len().saturating_sub(1);
     // Where the text each statement answers for starts: right after the previous one, so what
     // the splitter skipped (a statement of comments only, the `;`) is looked at too.
@@ -133,9 +138,16 @@ pub fn script_risks(
             };
             let around = script.get(from..to).unwrap_or(text);
             from = to;
+            // The first statement cut otherwise asks, or the last one when the other reading
+            // only has more of them.
+            let cut_otherwise = other.as_ref().is_some_and(|other| {
+                other.get(index) != Some(&span) || (index == last && other.len() > last + 1)
+            });
             let risk = match risk {
                 Some(risk) if risk.is_destructive() => Some(risk),
-                _ if dialect.standard_reading() && other_reading_marker(around) => {
+                _ if cut_otherwise
+                    || (dialect.standard_reading() && other_reading_marker(around)) =>
+                {
                     Some(Risk::OtherReading)
                 }
                 other => other,
@@ -1225,6 +1237,33 @@ mod tests {
             "values (1); // '\n drop table t; --'",
         ] {
             assert_eq!(destructive("h2", script), Some(Risk::Drop), "{script:?}");
+        }
+    }
+
+    /// SDB-709: in `MODE=MSSQLServer` H2 reads `[…]` as a name, so a quote inside one starts
+    /// no string there and what follows runs.
+    #[test]
+    fn a_script_h2_may_cut_at_its_brackets_asks() {
+        let dialect = spelaion_dialect::for_engine("h2").unwrap();
+        for asks in [
+            "select 1 as [a']; drop table t; --'",
+            "select 1 as [--]; drop table t",
+            "select 1; select 2 as [/*]; drop table t; --*/",
+        ] {
+            assert!(
+                !script_risks(dialect.as_ref(), asks, &NONE).is_empty(),
+                "{asks:?}"
+            );
+        }
+        for quiet in [
+            "select array['a', 'b']; select 2",
+            "select 1 as [a b]; select 2",
+            "select '[' from t; select ']'",
+        ] {
+            assert!(
+                script_risks(dialect.as_ref(), quiet, &NONE).is_empty(),
+                "{quiet:?}"
+            );
         }
     }
 

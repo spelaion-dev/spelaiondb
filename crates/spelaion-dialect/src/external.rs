@@ -65,6 +65,10 @@ impl Dialect for ExternalDialect {
         self.reads_as.standard_reading()
     }
 
+    fn other_split(&self) -> Option<&'static dyn Dialect> {
+        self.reads_as.other_split()
+    }
+
     fn first_word(&self, statement: &str) -> Option<String> {
         self.reads_as.first_word(statement)
     }
