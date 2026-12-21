@@ -239,11 +239,9 @@ pub fn for_engine(engine: &str) -> Option<Arc<dyn Dialect>> {
             LineCommentEnd::LineBreak,
         ))),
         // The JDBC bridge's engines (ADR-059): standard SQL under each engine's own name, which
-        // no barrier answers to (ADR-079), with each one's end of a `--` comment (SDB-551).
-        "h2" => Some(Arc::new(StandardDialect::reading(
-            "h2",
-            LineCommentEnd::LineBreak,
-        ))),
+        // no barrier answers to (ADR-079), with what each one's lexer reads of its own: H2's
+        // comments and backquotes (SDB-665), HSQLDB's end of a `--` comment (SDB-551).
+        "h2" => Some(Arc::new(StandardDialect::h2())),
         "hsqldb" => Some(Arc::new(StandardDialect::reading(
             "hsqldb",
             LineCommentEnd::FirstCarriageReturn,

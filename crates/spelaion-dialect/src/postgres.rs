@@ -693,7 +693,7 @@ fn read_copy(sql: &str) -> Option<CopyReading> {
 }
 
 /// The byte after a block comment that starts at `i` (`/*`); block comments nest.
-fn block_comment_end(b: &[u8], mut i: usize) -> usize {
+pub(crate) fn block_comment_end(b: &[u8], mut i: usize) -> usize {
     let mut depth = 0usize;
     while i < b.len() {
         if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {

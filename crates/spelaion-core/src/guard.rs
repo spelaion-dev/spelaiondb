@@ -1211,6 +1211,23 @@ mod tests {
         );
     }
 
+    /// SDB-665: H2 reads `//` comments, nested block comments and names in backquotes, so
+    /// what the standard reading takes for a string there is a statement the server runs.
+    #[test]
+    fn a_drop_behind_h2s_comments_and_backquotes_asks() {
+        for script in [
+            "// '\ndrop table t --'",
+            "// c\rdrop table t",
+            "// x\ndrop table t",
+            "/* /* */ ' */ drop table t",
+            "select 1 /* /* ' */ */ ; drop table t; --'",
+            "select 1 as `a'`; drop table t; --'",
+            "values (1); // '\n drop table t; --'",
+        ] {
+            assert_eq!(destructive("h2", script), Some(Risk::Drop), "{script:?}");
+        }
+    }
+
     /// SDB-551: these servers end a line comment at a lone carriage return too, so the
     /// statement after one runs: `select 1 -- c\r; drop table t` is two statements there. Read
     /// to the next line feed, it was one `SELECT`, and the DROP did not ask.
