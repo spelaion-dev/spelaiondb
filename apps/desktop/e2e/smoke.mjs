@@ -832,7 +832,7 @@ try {
   await spanishActivities.getByRole("button", { name: "Conexiones", exact: true }).waitFor();
   await spanishActivities.getByRole("button", { name: "Historial de consultas", exact: true }).waitFor();
   await setLanguage("en");
-  await page.getByText("Shop (SQLite)").waitFor();
+  await page.locator(".connection-row", { hasText: "Shop (SQLite)" }).waitFor();
   await page.getByText("is not trusted").waitFor();
   // The welcome screen (ADR-100): a panel with New query as its one primary action, its shortcut
   // from the registry inside the button, then the other welcome commands.
@@ -13903,7 +13903,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.equal(await savedLanguage(), "es");
   await setLanguage("en");
   await setTheme("system", systemTheme);
-  await page.getByText("Shop (SQLite)", { exact: true }).waitFor();
+  await page.locator(".connection-row", { hasText: "Shop (SQLite)" }).waitFor();
   await page.locator(".connection-row", { hasText: "Docker PG (edited)" }).waitFor();
   assert.equal(await page.locator(".connection-row", { hasText: "Shop copy" }).count(), 0);
   assert.equal(await historySaving("Shop (SQLite)"), false);
