@@ -15,6 +15,8 @@ use crate::scanner::{self, Opening, RegionKind, SemicolonScanner};
 pub struct StandardDialect {
     name: &'static str,
     opening: Opening,
+    /// See [`Dialect::other_split`].
+    other: Option<&'static StandardDialect>,
 }
 
 /// Where a server read the standard way ends a `--` comment (SDB-551). The standard leaves the
@@ -47,7 +49,11 @@ impl StandardDialect {
             LineCommentEnd::LineBreak => crate::trino::opening,
             LineCommentEnd::FirstCarriageReturn => hsqldb_opening,
         };
-        Self { name, opening }
+        Self {
+            name,
+            opening,
+            other: None,
+        }
     }
 
     /// H2's reading: see [`h2_opening`].
@@ -55,8 +61,29 @@ impl StandardDialect {
         Self {
             name: "h2",
             opening: h2_opening,
+            other: Some(&H2_BRACKETS),
         }
     }
+}
+
+/// H2 in `MODE=MSSQLServer`, a setting of the database that a statement can change.
+static H2_BRACKETS: StandardDialect = StandardDialect {
+    name: "h2",
+    opening: h2_brackets_opening,
+    other: None,
+};
+
+/// [`h2_opening`], with names in `[…]` too, which end at the first `]` (SDB-709).
+fn h2_brackets_opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
+    let b = script.as_bytes();
+    if b[i] != b'[' {
+        return h2_opening(script, i);
+    }
+    let end = b[i..]
+        .iter()
+        .position(|&c| c == b']')
+        .map_or(b.len(), |p| i + p + 1);
+    Some((RegionKind::QuotedName, end))
 }
 
 /// H2's reading (SDB-665, checked against H2 2.5.252): the standard one, with `//` as a line
@@ -158,6 +185,10 @@ impl Dialect for StandardDialect {
     /// The reading the guard knows servers may leave (ADR-079, point 6).
     fn standard_reading(&self) -> bool {
         true
+    }
+
+    fn other_split(&self) -> Option<&'static dyn Dialect> {
+        self.other.map(|other| other as &dyn Dialect)
     }
 }
 

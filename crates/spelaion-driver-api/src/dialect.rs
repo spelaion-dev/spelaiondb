@@ -134,6 +134,13 @@ pub trait Dialect: Send + Sync {
     fn standard_reading(&self) -> bool {
         false
     }
+
+    /// Another reading the same server may be set to, which the core cannot know of (H2's
+    /// compatibility modes). Statements are split and sent by this dialect; the guard asks
+    /// before a script the other one splits otherwise (ADR-079, point 6).
+    fn other_split(&self) -> Option<&'static dyn Dialect> {
+        None
+    }
 }
 
 /// Why a statement of a language that is not SQL could not be read (ADR-056): nothing is sent.
