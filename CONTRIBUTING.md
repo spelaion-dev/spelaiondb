@@ -202,10 +202,15 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
   steps that need `testing/docker` (from "direct PostgreSQL" on), when
   `testing/docker/keys` is missing (it is generated, not in git) or is not what the running
   bastions accept. When `testing/docker` runs from another checkout, copy that checkout's
-  `testing/docker/keys` rather than running `gen-keys.sh`. Runs at the same time still share the
-  test servers and their tables (`smoke_part`, `smoke_locks`, the edited tables), so only the
-  steps before "direct PostgreSQL" are safe side by side; `scripts\full-smoke.ps1` stays one run
-  at a time.
+  `testing/docker/keys` rather than running `gen-keys.sh`. Runs at the same time share the test
+  servers but not what they make there (SDB-664): every table, schema, role, key, collection or
+  database a run makes on them ends in that run's own suffix (`_r` and its process id), and the
+  run drops what carries it when it ends, also after a failed step (`e2e/run-objects.mjs`; a
+  killed run leaves its objects behind). So two whole runs from two checkouts can share one
+  `testing/docker`: start its services first (or keep them from a run with `-KeepContainers`) and
+  run `node e2e/smoke.mjs` in each. `scripts\full-smoke.ps1` stays one run at a time, since it
+  starts and removes the containers. `e2e/completion.mjs` and `e2e/library.mjs` pick a free
+  debugging port too.
 
   To check one step again without the whole run (40–50 minutes), select steps
   (`e2e/steps.mjs`, SDB-618). Without these flags the run is the same as before:
