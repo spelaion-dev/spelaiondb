@@ -6,22 +6,24 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { chromium } from "playwright-core";
-import { webviewPage } from "./cdpPage.mjs";
+import { freePort, webviewPage } from "./cdpPage.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
+// A free debugging port, so it can run beside another checkout's run (SDB-664).
+const port = await freePort();
 const profile = mkdtempSync(join(tmpdir(), "spelaion-library-"));
 const shots = resolve(process.argv[2] ?? join(root, "docs/screenshots/sdb-17"));
 const baseline = process.env.SPELAION_LIBRARY_BASELINE === "1";
 mkdirSync(shots, { recursive: true });
 const app = spawn(process.env.SPELAION_E2E_EXE ?? join(root, "target/debug/spelaion-desktop.exe"), [], { env: {
   ...process.env, SPELAION_USER_DIR: profile, SPELAION_NO_UPDATES: "1",
-  WEBVIEW2_USER_DATA_FOLDER: join(profile, "webview"), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9341",
+  WEBVIEW2_USER_DATA_FOLDER: join(profile, "webview"), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
   SPELAION_MCP_CLIENTS_HOME: join(profile, "clients"), KUBECONFIG: join(profile, "none"),
 }, stdio: "inherit" });
 let browser, page;
 try {
   for (let n = 0; n < 60; n++) {
-    try { browser = await chromium.connectOverCDP("http://127.0.0.1:9341"); break; }
+    try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`); break; }
     catch { await new Promise((done) => setTimeout(done, 500)); }
   }
   assert.ok(browser, "native app opens its CDP port");

@@ -3,6 +3,21 @@
 // (seen as "Cannot read properties of undefined (reading 'context')" in CI): both are waited for
 // instead of read at once.
 
+import { once } from "node:events";
+import { createServer } from "node:net";
+
+/** A local port nothing listens on right now: each run's debugging port, so runs from several
+ *  checkouts at once never attach to each other's app (SDB-80, SDB-664). */
+export async function freePort() {
+  const server = createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  server.close();
+  await once(server, "close");
+  return port;
+}
+
 /** The first page of the first browser context, once WebView2 has created them. */
 export async function webviewPage(browser, timeout = 30_000) {
   const until = Date.now() + timeout;
