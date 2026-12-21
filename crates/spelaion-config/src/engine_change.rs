@@ -141,6 +141,8 @@ impl ConnectionDraft {
     ///   new connection would, and turns on the suggested keep-alive.
     /// - SQLite ↔ DuckDB keep the file, except a SQLite file on a server (ADR-018): DuckDB
     ///   opens local files only, so the path on the server, the tunnel and `sqlite3` go.
+    /// - Between files, an H2 or HSQLDB file's user and password stay for the other of the two,
+    ///   whose files have users too, and go for SQLite or DuckDB, which have none (SDB-544).
     /// - The session setup stays as written; a default schema or an isolation level the new
     ///   engine cannot set is dropped (ADR-037).
     /// - The name, folder, environment, read-only mode, agents' access and every other setting
@@ -274,6 +276,20 @@ impl ConnectionDraft {
             report.keep_if("database", database.is_some());
             report.drop_if("sqlite3", filled(&self.sqlite3).is_some());
             next.sqlite3.clear();
+        }
+        // Between files, a login goes where the new engine's files have users (H2 and HSQLDB,
+        // SDB-544), and only there.
+        if !server_from && !server_to && from.takes_login() {
+            let password = password_label(&self.password).is_some();
+            if to.takes_login() {
+                report.keep_if("user", filled(&self.user).is_some());
+                report.keep_if("password", password);
+            } else {
+                report.drop_if("user", filled(&self.user).is_some());
+                report.drop_if("password", password);
+                next.user.clear();
+                next.password = PasswordChoice::None;
+            }
         }
 
         if server_to {

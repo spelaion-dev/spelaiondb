@@ -3,7 +3,8 @@
 //! statement, the explorer lists schemas, tables and views and describes them, results arrive as
 //! their logical types, and what was written is in the file when it opens again. The core builds
 //! the JDBC URL from the file's path, refuses one that would carry settings of its own (H2's
-//! `INIT`) before the plugin sees it, and offers neither read-only mode nor agents.
+//! `INIT`) before the plugin sees it, and offers neither read-only mode nor agents. A file whose
+//! users have passwords opens with the user and the password its connection gives (SDB-544).
 //!
 //! They need the bridge's plugin (`spelaion-dev/spelaiondb-plugin-jdbc`): the pinned build, or one
 //! built on this machine (`SPELAION_DEV_PLUGIN_H2`, `SPELAION_DEV_PLUGIN_HSQLDB`), and a Java
@@ -64,6 +65,15 @@ impl Workspace {
     }
 
     async fn open(&self, id: &str) -> Result<OpenConnection, spelaion_core::OpenError> {
+        self.open_with(id, None).await
+    }
+
+    /// Opens a connection with the password a person typed, for one whose file asks for it.
+    async fn open_with(
+        &self,
+        id: &str,
+        password: Option<&str>,
+    ) -> Result<OpenConnection, spelaion_core::OpenError> {
         let config = self.config();
         assert!(config.problems.is_empty(), "{:?}", config.problems);
         let mut trust = TrustStore::load(&self.base.join("user")).unwrap();
@@ -85,7 +95,7 @@ impl Workspace {
                     app_file: self.base.join("user/known_hosts"),
                 },
                 interaction: Arc::new(NoQuestions),
-                password: None,
+                password: password.map(Secret::new),
                 read_only_session: false,
             },
             Arc::new(ResultStore::new()),
@@ -255,6 +265,110 @@ async fn an_h2_file_opens_browses_and_queries_through_the_bridge() {
 async fn an_hsqldb_file_opens_browses_and_queries_through_the_bridge() {
     let _turn = crate::serial::file_turn(module_path!());
     a_file_opens_browses_and_queries(Engine::Hsqldb, "shop.script", "PUBLIC").await;
+}
+
+/// SDB-544: a file whose administrator has a password, and which has another user, opens with
+/// each one's password, from a connection file that names the user and asks for the password;
+/// it does not open without the password or with another, and the password is in no error.
+async fn a_file_with_its_own_login_opens_with_it(engine: Engine, picked: &str) {
+    if !bridged(engine) {
+        return;
+    }
+    let ws = Workspace::new(&format!("jdbc-login-{}", engine.as_str()));
+    let file = ws.file(picked);
+    spelaion_core::create_file_database(engine, &file)
+        .await
+        .unwrap_or_else(|e| panic!("creating {}: {e}", file.display()));
+    ws.write(
+        ".spelaion/connections/shop.toml",
+        &connection(engine, &file, ""),
+    );
+    // As the file's owner would: the administrator gets a password, and another user is added.
+    let open = ws.open("shop").await.expect("opens as the administrator");
+    let ran = run(
+        &open,
+        "CREATE TABLE notes (body VARCHAR(20));\n\
+         INSERT INTO notes VALUES ('kept');\n\
+         CREATE USER OWNER PASSWORD 'own;er=pw' ADMIN;\n\
+         ALTER USER SA SET PASSWORD 'adm;in=pw'",
+    )
+    .await;
+    assert!(ran.errors.is_empty(), "{engine:?}: {:?}", ran.errors);
+    open.close().await;
+
+    // Without a password, the administrator no longer opens it.
+    let refused = ws
+        .open("shop")
+        .await
+        .err()
+        .expect("opened without a password");
+    assert!(
+        !refused.to_string().contains("adm;in"),
+        "{engine:?}: {refused}"
+    );
+
+    // The administrator, with the password asked for and typed.
+    ws.write(
+        ".spelaion/connections/admin.toml",
+        &connection(engine, &file, "password = { secret = \"prompt\" }"),
+    );
+    assert!(
+        matches!(
+            ws.open("admin").await.err(),
+            Some(spelaion_core::OpenError::PasswordRequired { .. })
+        ),
+        "{engine:?}: the password was not asked for"
+    );
+    let wrong = ws
+        .open_with("admin", Some("not-it"))
+        .await
+        .err()
+        .expect("opened with another password");
+    assert!(
+        !wrong.to_string().contains("not-it") && !wrong.to_string().contains("adm;in"),
+        "{engine:?}: {wrong}"
+    );
+    let open = ws
+        .open_with("admin", Some("adm;in=pw"))
+        .await
+        .unwrap_or_else(|e| panic!("{engine:?}: the administrator with its password: {e}"));
+    let ran = run(&open, "SELECT body FROM notes").await;
+    assert!(ran.errors.is_empty(), "{engine:?}: {:?}", ran.errors);
+    assert_eq!(
+        cell(&open, ran.results[0], 0, 0),
+        Value::Text("kept".into())
+    );
+    open.close().await;
+
+    // The other user, named in the file.
+    ws.write(
+        ".spelaion/connections/owner.toml",
+        &connection(
+            engine,
+            &file,
+            "user = \"OWNER\"\npassword = { secret = \"prompt\" }",
+        ),
+    );
+    let open = ws
+        .open_with("owner", Some("own;er=pw"))
+        .await
+        .unwrap_or_else(|e| panic!("{engine:?}: the other user with its password: {e}"));
+    let ran = run(&open, "SELECT COUNT(*) FROM notes").await;
+    assert!(ran.errors.is_empty(), "{engine:?}: {:?}", ran.errors);
+    assert_eq!(cell(&open, ran.results[0], 0, 0), Value::Int(1));
+    open.close().await;
+}
+
+#[tokio::test]
+async fn an_h2_file_with_its_own_login_opens_with_it() {
+    let _turn = crate::serial::file_turn(module_path!());
+    a_file_with_its_own_login_opens_with_it(Engine::H2, "login.mv.db").await;
+}
+
+#[tokio::test]
+async fn an_hsqldb_file_with_its_own_login_opens_with_it() {
+    let _turn = crate::serial::file_turn(module_path!());
+    a_file_with_its_own_login_opens_with_it(Engine::Hsqldb, "login.script").await;
 }
 
 /// ADR-059: the core builds the URL, and a path that would carry settings of its own (H2's

@@ -46,6 +46,8 @@ macro_rules! catalog_limit {
     };
 }
 
+pub mod reference;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -490,11 +492,13 @@ impl Call {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ConnectionArg {
     /// Connection identifier, as given by `list_connections`.
+    /// The connection's id, as `list_connections` gives it.
     pub connection: String,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ListObjectsArgs {
+    /// The connection's id, as `list_connections` gives it.
     pub connection: String,
     /// Schema. If omitted, the available schemas are listed.
     pub schema: Option<String>,
@@ -504,13 +508,17 @@ pub struct ListObjectsArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct DescribeArgs {
+    /// The connection's id, as `list_connections` gives it.
     pub connection: String,
+    /// The table's schema.
     pub schema: String,
+    /// The table's name.
     pub table: String,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SearchArgs {
+    /// The connection's id, as `list_connections` gives it.
     pub connection: String,
     /// Text to search for in names and comments of tables and views.
     pub query: String,
@@ -518,6 +526,7 @@ pub struct SearchArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct QueryArgs {
+    /// The connection's id, as `list_connections` gives it.
     pub connection: String,
     /// A single read statement (SELECT, WITH … SELECT, VALUES, SHOW).
     pub sql: String,
@@ -529,6 +538,7 @@ pub struct QueryArgs {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExplainArgs {
+    /// The connection's id, as `list_connections` gives it.
     pub connection: String,
     /// One read query for a new plan; omit when paging a cached plan_id.
     pub sql: Option<String>,
@@ -567,6 +577,7 @@ impl From<OutputFormat> for ToolOutput {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct WriteArgs {
+    /// The connection's id, as `list_connections` gives it.
     pub connection: String,
     /// A single write statement (INSERT, UPDATE or DELETE with WHERE, CREATE, ALTER…).
     pub sql: String,

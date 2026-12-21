@@ -37,6 +37,7 @@ mod data_search;
 mod databend;
 mod early_cancel;
 mod edit_source;
+mod engines_page;
 mod er_diagram;
 mod export_formats;
 mod export_stream;

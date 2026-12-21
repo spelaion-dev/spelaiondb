@@ -70,6 +70,7 @@ mod processes;
 mod progress;
 mod query_page;
 mod readonly;
+pub mod reference;
 mod references;
 mod refused_functions;
 mod resolve;
@@ -266,6 +267,10 @@ pub use objects::{
     principal_plan, principal_privileges, privilege_options, privilege_plan,
     privilege_scope_fields, privilege_scopes, qualified_name, search_objects, set_active_schema,
     supports_added_checks, table_structure,
+};
+pub use objects::{
+    CharacterSet, Collation, NewSchema, NewSchemaChoices, NewSchemaForm, apply_new_schema,
+    new_schema_choices, new_schema_form, new_schema_plan, preview_new_schema,
 };
 pub use objects::{
     CheckMode, DuplicateOptions, DuplicatePlan, DuplicateTable, IndexCleanup, MaintenanceKind,

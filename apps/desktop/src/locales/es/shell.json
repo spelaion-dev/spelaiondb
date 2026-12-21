@@ -628,7 +628,31 @@
     "view": "Nueva vista",
     "materializedView": "Nueva vista materializada",
     "sequence": "Nueva secuencia",
-    "schema": "Nuevo esquema"
+    "schema": "Nuevo esquema",
+    "databaseForm": "Nueva base de datos…",
+    "schemaForm": "Nuevo esquema…"
+  },
+  "newSchema": {
+    "database": {
+      "title": "Nueva base de datos",
+      "name": "Nombre de la base de datos",
+      "create": "Crear base de datos",
+      "failed": "No se pudo crear la base de datos: {{detail}}"
+    },
+    "schema": {
+      "title": "Nuevo esquema",
+      "name": "Nombre del esquema",
+      "create": "Crear esquema",
+      "failed": "No se pudo crear el esquema: {{detail}}"
+    },
+    "on": "En {{connection}}.",
+    "charset": "Juego de caracteres",
+    "collation": "Intercalación",
+    "serverDefault": "El predeterminado del servidor",
+    "owner": "Propietario",
+    "currentOwner": "Tú ({{name}})",
+    "noOwner": "Tú",
+    "listsFailed": "No se pudieron leer las listas del servidor: {{detail}}"
   },
   "newIndex": {
     "index": "Nuevo índice sobre ({{columns}})",

@@ -370,14 +370,21 @@ export const commands = {
 	newNotebookCellName: (notebook: Notebook_Deserialize) => typedError<string, string>(__TAURI_INVOKE("new_notebook_cell_name", { notebook })),
 	/**  Whether the SQL cell at `index` may be called `name`. */
 	checkNotebookCellName: (notebook: Notebook_Deserialize, index: number, name: string) => typedError<null, string>(__TAURI_INVOKE("check_notebook_cell_name", { notebook, index, name })),
-	expandNotebookCell: (session: string, notebook: Notebook_Deserialize, index: number) => typedError<ExpandedCellItem, string>(__TAURI_INVOKE("expand_notebook_cell", { session, notebook, index })),
 	/**
-	 *  Runs a cell's expanded SQL on the notebook tab's session, as the editor runs a script: the
-	 *  same `check_run` (the read-only barrier, then the guard's confirmations), the history, the
-	 *  tab's run options. Its results go to the cell's own result tabs (`cell_results_key`),
-	 *  replacing the cell's previous ones.
+	 *  The cell at `index` ready to run: `variables` are the tab's, over its connection's (the core
+	 *  reads those, as for an editor tab); `params` is `null` until the user was asked. The core
+	 *  writes the values into each cell the run brings along, then expands its references
+	 *  (`spelaion_core::notebook::values`). Never runs anything.
 	 */
-	runNotebookCell: (session: string, cell: string, sql: string, confirmed: boolean, options: RunOptionsItem_Deserialize, onEvent: Channel<ScriptEvent_Deserialize>) => typedError<null, string>(__TAURI_INVOKE("run_notebook_cell", { session, cell, sql, confirmed, options, onEvent })),
+	expandNotebookCell: (session: string, notebook: Notebook_Deserialize, index: number, variables: { [key in string]: string }, params: { [key in string]: string } | null) => typedError<PreparedCellItem, string>(__TAURI_INVOKE("expand_notebook_cell", { session, notebook, index, variables, params })),
+	/**
+	 *  Runs a cell's prepared SQL on the notebook tab's session, as the editor runs a query: its
+	 *  first page of `page_size` rows when the core can page it exactly (ADR-054; `sort` is the
+	 *  grid's), the same `check_run` (the read-only barrier, then the guard's confirmations), the
+	 *  history, the tab's run options. Its results go to the cell's own result tabs
+	 *  (`cell_results_key`), replacing the cell's previous ones.
+	 */
+	runNotebookCell: (session: string, cell: string, sql: string, pageSize: number, sort: SortKeyItem[], confirmed: boolean, options: RunOptionsItem_Deserialize, onEvent: Channel<ScriptEvent_Deserialize>) => typedError<null, string>(__TAURI_INVOKE("run_notebook_cell", { session, cell, sql, pageSize, sort, confirmed, options, onEvent })),
 	/**  Frees one cell's results (the cell was deleted, or its results cleared). */
 	releaseNotebookCell: (session: string, cell: string) => typedError<null, string>(__TAURI_INVOKE("release_notebook_cell", { session, cell })),
 	/**  Writes the notebook as one self-contained HTML file to `path` (ADR-087, point 17). */
@@ -1030,6 +1037,22 @@ export const commands = {
 	 */
 	createSql: (session: string, kind: CreateKindItem, schema: string) => typedError<string, string>(__TAURI_INVOKE("create_sql", { session, kind, schema })),
 	/**
+	 *  What the new schema form offers on this session's server: its character sets and
+	 *  collations (MySQL, MariaDB) or its roles (PostgreSQL), read by the core (SDB-698).
+	 */
+	newSchemaChoices: (session: string) => typedError<NewSchemaChoicesItem_Serialize, string>(__TAURI_INVOKE("new_schema_choices", { session })),
+	/**
+	 *  The statement the new schema form would run, written by the core from the server's lists,
+	 *  and what the connection's safeguards ask to confirm. Nothing runs.
+	 */
+	previewNewSchema: (session: string, request: NewSchemaItem_Deserialize) => typedError<AlterationPreviewItem, string>(__TAURI_INVOKE("preview_new_schema", { session, request })),
+	/**
+	 *  Creates the schema of the form, only as the script `sql` the user was shown: refused on a
+	 *  read-only connection or session, confirmed where the connection's type asks, and recorded in
+	 *  the connection's history (SDB-698).
+	 */
+	applyNewSchema: (session: string, request: NewSchemaItem_Deserialize, sql: string, confirmed: boolean) => typedError<null, string>(__TAURI_INVOKE("apply_new_schema", { session, request, sql, confirmed })),
+	/**
 	 *  An index or constraint on the columns chosen in the explorer, in their order, written by
 	 *  the core, to finish in a new tab: nothing runs (ADR-026).
 	 */
@@ -1429,6 +1452,14 @@ export const commands = {
 	 *  same again.
 	 */
 	connectionFunctionProblems: (lines: string[]) => __TAURI_INVOKE<FunctionEntryProblemItem[]>("connection_function_problems", { lines }),
+	/**
+	 *  Whether the form's name is free where the connection would be saved (ADR-116), with the
+	 *  rule saving applies: for a new connection, `personal`'s layer (else the open folder
+	 *  `repository`, or the shown one) and `folder`; for `editing`, the core's
+	 *  `edited_connection_name_taken` (a name it keeps is free). The form asks as the name is
+	 *  typed; saving checks again.
+	 */
+	connectionNameCheck: (name: string, personal: boolean, folder: string, editing: ConnectionKeyItem_Deserialize | null, repository: string | null) => typedError<ConnectionNameCheckItem, string>(__TAURI_INVOKE("connection_name_check", { name, personal, folder, editing, repository })),
 	/**
 	 *  "Read-only for this session" (SDB-395): the tab's session refuses every write, as a
 	 *  read-only connection's does, until it reconnects or this turns it off. Turning it off never
@@ -2262,6 +2293,13 @@ export type CellViewItem_Serialize = {
 /**  `withheld`: past the limit, shown when asked; `tooBig`: only saved to a file. */
 export type CellViewKind = "null" | "text" | "bytes" | "withheld" | "tooBig";
 
+/**  A character set the server lists, for the new database form. */
+export type CharacterSetItem = {
+	name: string,
+	description: string,
+	defaultCollation: string,
+};
+
 /**  How the rows that share a point are combined. */
 export type ChartAggregateItem = "sum" | "avg" | "min" | "max" | "count";
 
@@ -2375,6 +2413,12 @@ export type ClipboardConnectionItem = {
 	text: string,
 	/**  Settings left out of the text, by the file's field names. */
 	leftOut: string[],
+};
+
+/**  A collation the server lists, and its character set. */
+export type CollationItem = {
+	name: string,
+	charset: string,
 };
 
 export type ColumnDetails = ColumnDetails_Serialize | ColumnDetails_Deserialize;
@@ -2970,6 +3014,12 @@ export type ConnectionKeyItem_Serialize = {
 	folder: string | null,
 	id: string,
 };
+
+/**
+ *  Whether the connection form's name is free where it would be saved (ADR-116): the core's
+ *  answer, with saving's own rule; `name` is the other connection's name.
+ */
+export type ConnectionNameCheckItem = { kind: "free" } | { kind: "taken"; name: string };
 
 /**
  *  What testing a connection from its form gives (ADR-032). The steps arrive as they change
@@ -3967,6 +4017,12 @@ export type EngineItem_Deserialize = {
 	/**  What a new connection of a kind starts from: its server's usual user and database. */
 	defaultUser?: string | null,
 	defaultDatabase?: string | null,
+	/**
+	 *  For a file engine whose files have users of their own (H2, HSQLDB, SDB-544): the
+	 *  administrator a connection without a user logs in as. The form offers such a file an
+	 *  optional user and password; `None` for every other engine.
+	 */
+	fileAdmin?: string | null,
 	/**  `relational`, `analytical` or `nosql`. */
 	category: string,
 	/**  `network`, `file` or `folder` (a folder of files read through DuckDB, SDB-316). */
@@ -4023,6 +4079,12 @@ export type EngineItem_Serialize = {
 	/**  What a new connection of a kind starts from: its server's usual user and database. */
 	defaultUser: string | null,
 	defaultDatabase: string | null,
+	/**
+	 *  For a file engine whose files have users of their own (H2, HSQLDB, SDB-544): the
+	 *  administrator a connection without a user logs in as. The form offers such a file an
+	 *  optional user and password; `None` for every other engine.
+	 */
+	fileAdmin: string | null,
 	/**  `relational`, `analytical` or `nosql`. */
 	category: string,
 	/**  `network`, `file` or `folder` (a folder of files read through DuckDB, SDB-316). */
@@ -4073,17 +4135,6 @@ export type ErrorAnswerItem = "stop" | "skip" | "skipAll";
 export type ExistingItem = {
 	id: string,
 	name: string,
-};
-
-/**
- *  A cell ready to run on the notebook tab's session: its references expanded into CTEs by the
- *  session's own dialect (ADR-087, points 8 and 9).
- */
-export type ExpandedCellItem = {
-	/**  What runs, and what the guard and the history see. */
-	sql: string,
-	/**  The referenced cells, in the order their CTEs are written. */
-	references: string[],
 };
 
 export type ExplainCheck = {
@@ -5924,6 +5975,43 @@ export type NewPrincipalItem = {
 	defaultSchema: string,
 };
 
+/**  What the new schema form offers, as the server lists it (SDB-698). */
+export type NewSchemaChoicesItem = NewSchemaChoicesItem_Serialize | NewSchemaChoicesItem_Deserialize;
+
+/**  What the new schema form offers, as the server lists it (SDB-698). */
+export type NewSchemaChoicesItem_Deserialize = { kind: "database"; charsets: CharacterSetItem[]; collations: CollationItem[]; defaultCharset?: string | null; defaultCollation?: string | null } | { kind: "schema"; owners: string[]; currentOwner?: string | null };
+
+/**  What the new schema form offers, as the server lists it (SDB-698). */
+export type NewSchemaChoicesItem_Serialize = { kind: "database"; charsets: CharacterSetItem[]; collations: CollationItem[]; defaultCharset: string | null; defaultCollation: string | null } | { kind: "schema"; owners: string[]; currentOwner: string | null };
+
+/**  How "New schema" works on an engine (see `spelaion_core::NewSchemaForm`). */
+export type NewSchemaFormItem = 
+/**  MySQL and MariaDB: a database with its character set and collation. */
+"database" | 
+/**  PostgreSQL: a schema with its owner. */
+"schema" | 
+/**  The statement opens in the editor (ADR-026). */
+"template";
+
+/**  What the new schema form asks for; the core checks it against the server's lists. */
+export type NewSchemaItem = NewSchemaItem_Serialize | NewSchemaItem_Deserialize;
+
+/**  What the new schema form asks for; the core checks it against the server's lists. */
+export type NewSchemaItem_Deserialize = {
+	name: string,
+	charset?: string | null,
+	collation?: string | null,
+	owner?: string | null,
+};
+
+/**  What the new schema form asks for; the core checks it against the server's lists. */
+export type NewSchemaItem_Serialize = {
+	name: string,
+	charset: string | null,
+	collation: string | null,
+	owner: string | null,
+};
+
 export type NewTableElementItem = { kind: "column"; name: string; dataType: string; nullable: boolean; default: string } | { kind: "constraint"; name: string; constraintKind: string; columns: string[]; expression: string } | { kind: "foreignKey"; name: string; columns: string[]; referencedSchema: string; referencedTable: string; referencedColumns: string[] } | { kind: "index"; name: string; columns: string[]; unique: boolean } | { kind: "trigger"; name: string; timing: string; event: string; body: string };
 
 /**  What the create table form asks for; the core writes the SQL. */
@@ -6034,6 +6122,8 @@ export type ObjectActionsItem = {
 	routineSource: boolean,
 	routineCalls: boolean,
 	create: CreateKindItem[],
+	/**  How "New schema" works: a form (SDB-698) or the template in the editor. */
+	newSchema: NewSchemaFormItem,
 	newIndex: NewIndexKindItem[],
 	activeSchema: boolean,
 	addConstraints: boolean,
@@ -7198,6 +7288,25 @@ export type PreferenceKind = "language" | "theme" | "interfaceSize" | "explorer"
 export type PreferencesChanged = {
 	settings: PreferenceKind[],
 };
+
+/**  A cell ready to run on the notebook tab's session, or what it needs first (SDB-536). */
+export type PreparedCellItem = 
+/**
+ *  Its values written in and its references expanded into CTEs by the session's own dialect
+ *  (ADR-087, points 8 and 9).
+ */
+{ kind: "ready"; 
+/**  What runs, and what the guard and the history see. */
+sql: string; 
+/**  The referenced cells, in the order their CTEs are written. */
+references: string[] } | 
+/**
+ *  `${name}` variables without a value, in the cells the run brings along: asked for, then
+ *  kept for the tab as an editor tab keeps them (SDB-383).
+ */
+{ kind: "needsVariables"; missing: string[] } | 
+/**  The `:name` parameters of those cells: asked for every run, their last values offered. */
+{ kind: "needsParams"; names: string[] };
 
 export type PreviewColumnItem = {
 	name: string,

@@ -10,7 +10,7 @@ use spelaion_driver_api::{Dialect, Value};
 
 use crate::export::sql_literal;
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum ParamError {
     #[error("no value for :{0}")]
     Missing(String),

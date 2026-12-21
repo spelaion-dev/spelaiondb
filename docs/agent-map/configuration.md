@@ -12,6 +12,10 @@
   so the list is never read as empty. A new key that starts or names a program (`[before]`
   once ADR-076 lands) is added there and to `tests/repository_programs.rs`. If you change `model.rs`,
   regenerate the schema: `SPELAION_UPDATE_SCHEMA=1 cargo test -p spelaion-config`.
+  The schemas also write `docs/reference/configuration.md` (SDB-688, `spelaion_config::reference`;
+  `tests/configuration_page.rs` fails when it differs): after changing a key or its doc comment, run
+  `SPELAION_UPDATE_DOCS=1 cargo test -p spelaion-config configuration_page` and commit the page. A
+  key's doc comment is its description there, so write it for the person editing the file.
   A connection's identity is `identity.rs`'s `ConnectionKey` (ADR-075, SDB-495): its folder
   (the canonical root, none for a personal connection; `new` refuses a mismatch) and its
   `ConnectionId`, whose text form is `ConnectionId::parse` / `Display` and never holds a folder.
@@ -41,6 +45,16 @@
   (`tests/external_engines.rs`, which also tries files that name a plugin or an address).
   `draft.rs` turns the add/edit connection form into a validated file (secrets go to the
   keychain, never to the file); editing touches only the changed keys with `toml_edit`.
+  Whether a name is taken is `connection_name_taken` (ADR-116), one rule for the form's check
+  as it is typed (`connection_name_check`), `add_connection`, an `update_connection` that
+  changes the name, and paste's next free name: in the layer and folder it is saved in,
+  another connection's file stem or another connection's name with the same `slug`, or a file
+  there that did not load; the edited connection never collides with itself. An edit's check
+  is `edited_connection_name_taken`: a name the edit keeps (`keeps_name`, the comparison
+  `update_connection` makes) is free, so the form never disables Save on connections whose
+  names already clash and the user did not rename. Saving's refusal says
+  "already exists", which the import's next-name loop relies on (`connection_import.rs`).
+  Tests: `tests/connection_names.rs`.
   Every password written to the keychain goes through `secrets::store`, which reads it back
   (a store that answers `Ok` and keeps nothing is an error); never call `keychain_set` directly.
   A secret's command (`cmd:`, so the cloud token presets too, and `op read` for `op://`) has
@@ -246,3 +260,4 @@
   several have it. A tunnel carries the folder whose profile it is (`ResolvedTunnel::folder`).
   Without `with_open_folders`, or with one folder, it is today's resolver. Any change there
   needs tests that try to get around it (`tests/several_folders.rs`).
+- User guide (ADR-114): a change to a configuration key, a schema in `schema/` or how repository files are read updates `docs/guide/connections.md` (or its `connections-*.md` pages) or `docs/guide/team.md` in the same pull request; when no page applies, the pull request says why.

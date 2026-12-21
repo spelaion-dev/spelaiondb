@@ -1,21 +1,29 @@
 # Settings
 
-The gear button at the bottom of the sidebar (or `Ctrl+,`) opens **Settings** in its own tab:
+The gear button at the bottom of the sidebar (or **Ctrl+,**) opens **Settings** in its own tab.
+Changes apply at once, are kept on this computer, and apply to every folder you open.
 
-- **Appearance:** light, dark or the system theme.
-- **Language:** English, Spanish or the system language. Translations are bundled with the
-  application and work offline. Database and SSH server messages are shown as received.
-- **History:** what query history stores and where to turn it off.
-- **Editor:** whether restored tabs connect again at startup (off by default).
-
-Preferences are stored in the personal `state.db` and apply to every workspace.
+| Category | What it holds |
+| --- | --- |
+| **Appearance** | Light, dark or the system theme; the interface size; how the result grid shows rows, NULLs and booleans; how dates, numbers and binary values are shown. |
+| **Language** | English, Spanish or the system language. Messages from databases and SSH servers are shown as they arrive. |
+| **Explorer** | Showing system objects, the order of names, and [server-side filters](explorer-filters.md). |
+| **Connections** | The pattern that names new connections, and moving your personal connections to another computer. |
+| **Connection types** | Production and your own types: their badge and the [confirmations](editor-confirmations.md) and [approvals](mcp-approving-writes.md) they ask for. |
+| **Masking** | Columns whose values are masked everywhere. |
+| **History** | Opens the [query history](saved-queries-and-history.md). |
+| **Network** | Your [network profiles](connections-tunnels.md) and the local ports tunnels use. |
+| **Updates** | Checking for a new version at startup. |
+| **Plugins** | The engines you installed, and plugins you added from a file. |
+| **Scripts** | What a failed statement does in a transaction, and a notification when a long run ends. |
+| **Editor** | Font, size, tabs, line numbers, wrapping, SQL formatting, and reconnecting restored tabs at startup. |
+| **Snippets** | Your own editor snippets, and the built-in ones. |
+| **Map** | The tile server behind maps of geometry values. |
+| **Keyboard shortcuts** | Changing the keys of every command. |
+| **Export and import** | Moving your settings to another computer. |
+| **Logs** | The app's log, to read or export when reporting a problem. |
 
 ## Automatic updates
 
-Automatic updates (ADR-021, from 0.4.0): the app checks for a new version when it starts
-(you can turn that off in Settings → Updates) and shows a notice. The signed update is
-downloaded and installed only when you click "Install and restart". Versions before 0.4.0
-cannot update themselves: install 0.4.0 by hand once.
-
-Use "Release notes…" in the notice or Settings → Updates to read what changed before
-installing. Links in the notes are displayed as text; they do not open automatically.
+The app checks for a new version when it starts and shows a notice; nothing is downloaded until
+you choose **Install and restart**. **Release notes…** shows what changed first.

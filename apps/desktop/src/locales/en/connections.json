@@ -87,7 +87,8 @@
       "oracle": "Read-only mode and agents rest on this database, not on SpelaionDB. They need Oracle Database 23ai or later and a DBA who: keeps the connection's user read-only (ALTER USER … READ ONLY); lets it read the dictionary (SELECT_CATALOG_ROLE, or SELECT on SYS.DBA_DB_LINKS and four other views, granted by SYS); and leaves the database with no database link, and no Java, network access entry or library outside Oracle's own schemas. SpelaionDB checks this each time it connects and before each agent's read, and refuses otherwise. Agents never write on Oracle."
     },
     "serviceName": "Service name",
-    "jdbcHint": "Opened through SpelaionDB's JDBC bridge, which needs Java 17 or later on this computer. It logs in as the file's administrator, with no password; a file with another user or a password does not open yet. Nothing the file defines runs, and H2's file and network functions (CSVREAD, FILE_READ…) are refused.",
+    "jdbcHint": "Opened through SpelaionDB's JDBC bridge, which needs Java 17 or later on this computer. Nothing the file defines runs, and H2's file and network functions (CSVREAD, FILE_READ…) are refused.",
+    "fileLoginHint": "Most files have only their administrator, {{admin}}, with no password: leave both empty for one of those. Name the user and give the password the file's owner set for any other.",
     "orientdbHint": "One database per connection, read through its HTTP port (2480). Each statement is sent on its own, so BEGIN, COMMIT and ROLLBACK are refused; a script block (IF, WHILE, FOREACH) runs whole, in one request. Gremlin is not supported.",
     "couchdbHint": "Reached through its HTTP API (5984), logging in with the user and password. Only a server administrator can list every database: any other user names its database here. Write requests as a method, a path and an optional JSON body (POST /mydb/_find).",
     "couchbaseHint": "One statement per request to the cluster's Query Service (port 8093, 18093 with TLS), so BEGIN WORK, COMMIT and ROLLBACK are refused. The database is optional: a bucket shows only that bucket in the explorer; statements name their keyspace as bucket.scope.collection. A collection without an index sees a write a moment later.",
@@ -120,6 +121,7 @@
     "mcpWriteHint": "Agents can run one write at a time (INSERT, UPDATE, DELETE with WHERE, CREATE or ALTER of tables, views and indexes…), each in its own transaction. DROP, TRUNCATE, changes to every row, procedures and permissions are always refused, and everything is audited.",
     "mcpProdWarning": "This connection's type asks before data changes: agents will be able to change its data without asking. Choose “Write after I approve” to approve each write first.",
     "namePlaceholder": "My {{engine}} database",
+    "nameTaken": "A connection named “{{name}}” already exists here. Choose another name.",
     "authentication": "Method",
     "savePassword": "Save password",
     "tlsHint": "With “Verify”, an empty certificate field uses the system’s trusted certificates.",

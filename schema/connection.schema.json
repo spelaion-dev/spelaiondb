@@ -82,13 +82,14 @@
       "type": "boolean"
     },
     "user": {
+      "description": "The user it logs in as: a server's, or one of an H2 or HSQLDB file's own users (without\none, the file's administrator: `sa` on H2, `SA` on HSQLDB). SQLite and DuckDB files have\nno users and take none (SDB-544).",
       "type": [
         "string",
         "null"
       ]
     },
     "password": {
-      "description": "Reference to the secret, never the value: `{ secret = \"keychain\" }`.",
+      "description": "Reference to the secret, never the value: `{ secret = \"keychain\" }`. As `user`: a\nserver's, or an H2 or HSQLDB file's; never SQLite's or DuckDB's.",
       "anyOf": [
         {
           "$ref": "#/$defs/SecretSpec"

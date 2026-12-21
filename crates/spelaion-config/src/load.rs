@@ -804,6 +804,25 @@ pub(crate) fn validate_connection(
             ),
         ));
     }
+    // SQLite and DuckDB have no users: a login there would be read by nothing. H2's and
+    // HSQLDB's files have their own, and take one (SDB-544).
+    if !file.engine.takes_login() {
+        let given = match (file.user.is_some(), file.password.is_some()) {
+            (true, true) => Some("`user` and `password`"),
+            (true, false) => Some("`user`"),
+            (false, true) => Some("`password`"),
+            (false, false) => None,
+        };
+        if let Some(given) = given {
+            return Err(ConfigError::new(
+                path,
+                format!(
+                    "a {} file has no users: remove {given}",
+                    file.engine.label()
+                ),
+            ));
+        }
+    }
     // A folder of files (SDB-316): read through DuckDB, whose session the core sets up so that
     // only that folder can be read. Nothing of the connection may change that session.
     if file.file_folder {

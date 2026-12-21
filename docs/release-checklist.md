@@ -39,6 +39,14 @@ Start from an account or a machine without SpelaionDB settings, or say that it h
    the macOS app offer "Install and restart", and after it the version is the new one and nothing
    ran by itself. A `.deb` or `.rpm` install says to install the new package and opens the release
    page.
+8. **The docs site.** A few minutes after the tag, `https://spelaion.dev/db/docs/` shows the new
+   version's release notes and its reference pages (command line, MCP tools, engines, shortcuts,
+   configuration files). If it still shows the previous version, run `spelaiondb-doc`'s deploy
+   workflow by hand and give it the tag, then look again.
+9. **The docs pictures.** The release carries `docs-manifest.json` and the `docs-*.png` files it
+   lists. They come from the tag's "Windows smoke test" run; if its "Docs pictures" job
+   failed, run that workflow again on the tag from the Actions page. The release is not held back
+   by it.
 
 ## Never checked on these systems
 

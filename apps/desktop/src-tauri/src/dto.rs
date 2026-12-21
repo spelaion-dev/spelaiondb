@@ -429,6 +429,8 @@ pub struct ObjectActionsItem {
     pub routine_source: bool,
     pub routine_calls: bool,
     pub create: Vec<CreateKindItem>,
+    /// How "New schema" works: a form (SDB-698) or the template in the editor.
+    pub new_schema: NewSchemaFormItem,
     pub new_index: Vec<NewIndexKindItem>,
     pub active_schema: bool,
     pub add_constraints: bool,
@@ -612,6 +614,126 @@ impl From<CreateKindItem> for spelaion_core::CreateKind {
     }
 }
 
+/// How "New schema" works on an engine (see `spelaion_core::NewSchemaForm`).
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum NewSchemaFormItem {
+    /// MySQL and MariaDB: a database with its character set and collation.
+    Database,
+    /// PostgreSQL: a schema with its owner.
+    Schema,
+    /// The statement opens in the editor (ADR-026).
+    Template,
+}
+
+impl From<spelaion_core::NewSchemaForm> for NewSchemaFormItem {
+    fn from(form: spelaion_core::NewSchemaForm) -> Self {
+        use spelaion_core::NewSchemaForm;
+        match form {
+            NewSchemaForm::Database => Self::Database,
+            NewSchemaForm::Schema => Self::Schema,
+            NewSchemaForm::Template => Self::Template,
+        }
+    }
+}
+
+/// A character set the server lists, for the new database form.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CharacterSetItem {
+    pub name: String,
+    pub description: String,
+    pub default_collation: String,
+}
+
+/// A collation the server lists, and its character set.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CollationItem {
+    pub name: String,
+    pub charset: String,
+}
+
+/// What the new schema form offers, as the server lists it (SDB-698).
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum NewSchemaChoicesItem {
+    Database {
+        charsets: Vec<CharacterSetItem>,
+        collations: Vec<CollationItem>,
+        default_charset: Option<String>,
+        default_collation: Option<String>,
+    },
+    Schema {
+        owners: Vec<String>,
+        current_owner: Option<String>,
+    },
+}
+
+impl From<spelaion_core::NewSchemaChoices> for NewSchemaChoicesItem {
+    fn from(choices: spelaion_core::NewSchemaChoices) -> Self {
+        use spelaion_core::NewSchemaChoices;
+        match choices {
+            NewSchemaChoices::Database {
+                charsets,
+                collations,
+                default_charset,
+                default_collation,
+            } => Self::Database {
+                charsets: charsets
+                    .into_iter()
+                    .map(|c| CharacterSetItem {
+                        name: c.name,
+                        description: c.description,
+                        default_collation: c.default_collation,
+                    })
+                    .collect(),
+                collations: collations
+                    .into_iter()
+                    .map(|c| CollationItem {
+                        name: c.name,
+                        charset: c.charset,
+                    })
+                    .collect(),
+                default_charset,
+                default_collation,
+            },
+            NewSchemaChoices::Schema {
+                owners,
+                current_owner,
+            } => Self::Schema {
+                owners,
+                current_owner,
+            },
+        }
+    }
+}
+
+/// What the new schema form asks for; the core checks it against the server's lists.
+#[derive(Debug, Clone, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NewSchemaItem {
+    pub name: String,
+    pub charset: Option<String>,
+    pub collation: Option<String>,
+    pub owner: Option<String>,
+}
+
+impl From<NewSchemaItem> for spelaion_core::NewSchema {
+    fn from(item: NewSchemaItem) -> Self {
+        Self {
+            name: item.name,
+            charset: item.charset,
+            collation: item.collation,
+            owner: item.owner,
+        }
+    }
+}
+
 impl From<spelaion_core::ObjectActions> for ObjectActionsItem {
     fn from(actions: spelaion_core::ObjectActions) -> Self {
         let spelaion_core::ObjectActions {
@@ -622,6 +744,7 @@ impl From<spelaion_core::ObjectActions> for ObjectActionsItem {
             routine_source,
             routine_calls,
             create,
+            new_schema,
             new_index,
             active_schema,
             add_constraints,
@@ -638,6 +761,7 @@ impl From<spelaion_core::ObjectActions> for ObjectActionsItem {
             routine_source,
             routine_calls,
             create: create.into_iter().map(CreateKindItem::from).collect(),
+            new_schema: new_schema.into(),
             new_index: new_index.into_iter().map(NewIndexKindItem::from).collect(),
             active_schema,
             add_constraints,
@@ -4390,6 +4514,10 @@ pub struct EngineItem {
     /// What a new connection of a kind starts from: its server's usual user and database.
     pub default_user: Option<String>,
     pub default_database: Option<String>,
+    /// For a file engine whose files have users of their own (H2, HSQLDB, SDB-544): the
+    /// administrator a connection without a user logs in as. The form offers such a file an
+    /// optional user and password; `None` for every other engine.
+    pub file_admin: Option<String>,
     /// `relational`, `analytical` or `nosql`.
     pub category: String,
     /// `network`, `file` or `folder` (a folder of files read through DuckDB, SDB-316).
@@ -4445,6 +4573,7 @@ impl EngineItem {
             engine: Some(spelaion_config::Engine::External.as_str().into()),
             default_user: None,
             default_database: None,
+            file_admin: None,
             category: "external".into(),
             access: "network".into(),
             default_port: None,
@@ -4480,6 +4609,11 @@ impl From<spelaion_core::EngineInfo> for EngineItem {
             engine: info.engine.map(|engine| engine.as_str().to_string()),
             default_user: info.default_user.map(str::to_string),
             default_database: info.default_database.map(str::to_string),
+            file_admin: info
+                .engine
+                .filter(|engine| engine.file_has_users())
+                .and_then(spelaion_core::jdbc::default_user)
+                .map(str::to_string),
             category: info.category.as_str().into(),
             access: match info.access {
                 spelaion_core::EngineAccess::Network => "network",
@@ -7424,6 +7558,28 @@ impl From<spelaion_core::RefusedFunctionCount> for RefusedFunctionItem {
             connection: count.connection,
             function: count.function,
             count: count.count,
+        }
+    }
+}
+
+/// Whether the connection form's name is free where it would be saved (ADR-116): the core's
+/// answer, with saving's own rule; `name` is the other connection's name.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ConnectionNameCheckItem {
+    Free,
+    Taken { name: String },
+}
+
+impl From<spelaion_config::ConnectionNameCheck> for ConnectionNameCheckItem {
+    fn from(check: spelaion_config::ConnectionNameCheck) -> Self {
+        match check {
+            spelaion_config::ConnectionNameCheck::Free => Self::Free,
+            spelaion_config::ConnectionNameCheck::Taken { name } => Self::Taken { name },
         }
     }
 }

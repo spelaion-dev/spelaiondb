@@ -9,8 +9,7 @@ right, answer "why is it stuck?":
 - **Locks**: who holds which lock, who waits, and who blocks whom.
 - **Settings**: the server's configuration, with search.
 
-Nothing here changes the server: every statement the monitor runs is a read, checked as one
-before it runs. Auto refresh (Off, 5, 10 or 30 seconds) and Refresh apply to the view shown.
+Nothing here changes the server unless you cancel a query or end a connection. Auto refresh (Off, 5, 10 or 30 seconds) and Refresh apply to the view shown.
 
 ## Processes
 
@@ -36,19 +35,12 @@ blocking session with the same confirmation and checks as in the process view.
 
 What each engine shows:
 
-- **PostgreSQL**: every lock in `pg_locks` (except each transaction's lock on its own id) and
-  the waits from `pg_blocking_pids`. Tables of other databases show as their number.
-- **MySQL 8.0+**: InnoDB's locks (`performance_schema.data_locks`) and metadata locks
-  (`performance_schema.metadata_locks`, so an `ALTER TABLE` waiting for a long transaction
-  shows up). A session waiting for a metadata lock is paired with every other session holding
-  one on the same object, as MySQL's own `sys.schema_table_lock_waits` does. It needs the
-  `PROCESS` privilege and `SELECT` on `performance_schema`.
-- **MariaDB**: only the InnoDB locks that block or wait (`information_schema.INNODB_LOCKS`);
-  it needs `PROCESS`.
-- **SQL Server**: `sys.dm_tran_locks` (without each session's shared lock on its database)
-  and the waits from `sys.dm_os_waiting_tasks`. Keys and pages are named only in the
-  connection's current database. It needs `VIEW SERVER STATE` (or `VIEW SERVER PERFORMANCE
-  STATE`).
+- **PostgreSQL**: every lock and wait. Tables of other databases show as their number.
+- **MySQL 8.0+**: InnoDB's locks and metadata locks, so an `ALTER TABLE` waiting for a long
+  transaction shows up. It needs the `PROCESS` privilege and `SELECT` on `performance_schema`.
+- **MariaDB**: only the InnoDB locks that block or wait. It needs `PROCESS`.
+- **SQL Server**: every lock and wait; keys and pages are named only in the connection's current
+  database. It needs `VIEW SERVER STATE` (or `VIEW SERVER PERFORMANCE STATE`).
 
 Without the permission the view shows the server's refusal.
 

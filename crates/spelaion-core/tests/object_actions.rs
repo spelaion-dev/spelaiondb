@@ -22,6 +22,10 @@ use spelaion_core::{
     supports_added_checks, table_structure,
 };
 use spelaion_core::{DuplicateTable, TablePart, duplicate_options, duplicate_plan};
+use spelaion_core::{
+    HistoryScope, NewSchema, NewSchemaChoices, NewSchemaForm, QueryHistory, apply_new_schema,
+    new_schema_choices, new_schema_form, preview_new_schema,
+};
 use spelaion_driver_api::{
     ConnectParams, ConstraintKind, Driver, NameFilter, ObjectKind, SchemaObject, SchemaObjectKind,
     Secret, TlsMode, Value,
@@ -2567,6 +2571,207 @@ async fn duplicate_tables_keep_what_each_engine_says_on_every_engine() {
         let cleanup = [drop(copy), drop(source)];
         let refs: Vec<&str> = cleanup.iter().map(String::as_str).collect();
         run(label, &session, &refs, true).await;
+        tested.push(label);
+    }
+    eprintln!("tested on {tested:?}");
+}
+
+/// The new schema form (SDB-698): a MySQL or MariaDB database with a character set and a
+/// collation from the server's lists, a PostgreSQL schema with its owner. It runs only as shown,
+/// never read-only, confirmed on Production, recorded in the history, and the explorer lists it.
+#[tokio::test]
+async fn the_new_schema_form_creates_what_it_showed() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let mut tested = Vec::new();
+    for (label, session, _) in engines().await {
+        let form = new_schema_form(session.dialect().as_ref());
+        assert_eq!(
+            object_actions(session.dialect().as_ref()).new_schema,
+            form,
+            "{label}"
+        );
+        if form == NewSchemaForm::Template {
+            continue;
+        }
+        let session = admin_session(label, session).await;
+        let choices = new_schema_choices(&session).await.unwrap();
+        let (request, cleanup) = match &choices {
+            NewSchemaChoices::Database {
+                charsets,
+                collations,
+                default_charset,
+                default_collation,
+            } => {
+                // The server's defaults are preselected, and its default collation is one of its
+                // default character set's.
+                let charset = default_charset.as_deref().expect("a default character set");
+                let collation = default_collation.as_deref().expect("a default collation");
+                assert!(
+                    collations
+                        .iter()
+                        .any(|c| c.name == collation && c.charset == charset),
+                    "{label}: {charset} {collation}"
+                );
+                // Each character set's default is one of its collations.
+                for set in charsets {
+                    assert!(
+                        collations
+                            .iter()
+                            .any(|c| c.name == set.default_collation && c.charset == set.name),
+                        "{label}: {} {}",
+                        set.name,
+                        set.default_collation
+                    );
+                }
+                assert!(
+                    collations
+                        .iter()
+                        .any(|c| c.name == "latin1_general_ci" && c.charset == "latin1"),
+                    "{label}"
+                );
+                (
+                    NewSchema {
+                        name: "oa new db".into(),
+                        charset: Some("latin1".into()),
+                        collation: Some("latin1_general_ci".into()),
+                        owner: None,
+                    },
+                    "DROP DATABASE `oa new db`",
+                )
+            }
+            NewSchemaChoices::Schema { current_owner, .. } => {
+                run(label, &session, &["CREATE ROLE \"oa schema owner\""], true).await;
+                let choices = new_schema_choices(&session).await.unwrap();
+                let NewSchemaChoices::Schema { owners, .. } = choices else {
+                    panic!("{label}: {choices:?}")
+                };
+                assert!(owners.iter().any(|o| o == "oa schema owner"), "{label}");
+                assert!(owners.iter().all(|o| !o.starts_with("pg_")), "{label}");
+                assert_eq!(current_owner.as_deref(), Some("spelaion"), "{label}");
+                (
+                    NewSchema {
+                        name: "OA New Schema".into(),
+                        charset: None,
+                        collation: None,
+                        owner: Some("oa schema owner".into()),
+                    },
+                    "DROP SCHEMA \"OA New Schema\"",
+                )
+            }
+        };
+        run(label, &session, &[cleanup], true).await;
+        // A choice the server did not list is refused before anything runs.
+        let unlisted = NewSchema {
+            charset: Some("nonexistent".into()),
+            owner: Some("nobody at all".into()),
+            ..request.clone()
+        };
+        assert!(
+            preview_new_schema(&session, &unlisted).await.is_err(),
+            "{label}"
+        );
+        let shown = preview_new_schema(&session, &request)
+            .await
+            .unwrap()
+            .script();
+        let production = Safeguards {
+            confirm_data_changes: true,
+            ..Safeguards::default()
+        };
+        let none = Safeguards::default();
+        assert_eq!(
+            apply_new_schema(&session, &request, &shown, true, &none, true, None).await,
+            Err(ObjectError::ReadOnly),
+            "{label}"
+        );
+        assert_eq!(
+            apply_new_schema(&session, &request, &shown, false, &production, false, None).await,
+            Err(ObjectError::NeedsConfirmation),
+            "{label}"
+        );
+        let other = NewSchema {
+            name: "oa other".into(),
+            ..request.clone()
+        };
+        assert_eq!(
+            apply_new_schema(&session, &other, &shown, false, &none, true, None).await,
+            Err(ObjectError::Changed),
+            "{label}"
+        );
+        let path = std::env::temp_dir().join(format!(
+            "spelaion-core-new-schema-{label}-{}.db",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let history = QueryHistory::open(path.clone()).unwrap();
+        let scope = HistoryScope {
+            workspace: "/repo".into(),
+            connection: "c".into(),
+            ..HistoryScope::default()
+        };
+        apply_new_schema(
+            &session,
+            &request,
+            &shown,
+            false,
+            &production,
+            true,
+            Some((&history, scope)),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{label}: {shown}\n→ {e}"));
+        let schemas = session.connection().list_schemas().await.unwrap();
+        assert!(
+            schemas.iter().any(|s| s.name == request.name),
+            "{label}: {schemas:?}"
+        );
+        match &choices {
+            NewSchemaChoices::Database { .. } => assert_eq!(
+                text(
+                    &session,
+                    "SELECT CONCAT(DEFAULT_CHARACTER_SET_NAME, ' ', DEFAULT_COLLATION_NAME) \
+                     FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'oa new db'"
+                )
+                .await,
+                "latin1 latin1_general_ci",
+                "{label}"
+            ),
+            NewSchemaChoices::Schema { .. } => assert_eq!(
+                text(
+                    &session,
+                    "SELECT r.rolname FROM pg_namespace n JOIN pg_roles r ON r.oid = n.nspowner \
+                     WHERE n.nspname = 'OA New Schema'"
+                )
+                .await,
+                "oa schema owner",
+                "{label}"
+            ),
+        }
+        let recorded = history
+            .list("/repo".into(), String::new(), 10, 0)
+            .await
+            .unwrap();
+        assert!(
+            recorded
+                .iter()
+                .any(|e| e.statement == shown.trim_end().trim_end_matches(';')
+                    && e.error.is_none()),
+            "{label}: {recorded:?}"
+        );
+        // A second time the server refuses it: the error is the engine's, as it answered.
+        assert!(
+            matches!(
+                apply_new_schema(&session, &request, &shown, false, &none, true, None).await,
+                Err(ObjectError::Failed { index: 1, .. })
+            ),
+            "{label}"
+        );
+        std::mem::drop(history);
+        let _ = std::fs::remove_file(&path);
+        run(label, &session, &[cleanup], false).await;
+        if matches!(choices, NewSchemaChoices::Schema { .. }) {
+            run(label, &session, &["DROP ROLE \"oa schema owner\""], false).await;
+        }
         tested.push(label);
     }
     eprintln!("tested on {tested:?}");

@@ -1,0 +1,68 @@
+# Builds the docs site against a pull request's own docs (ADR-114, point 4), so a broken guide
+# link, a missing title or an image that does not resolve fails the pull request that causes it,
+# not the site's next rebuild.
+#
+# It does what `spelaiondb-doc`'s own CI does, with this pull request's checkout as the source:
+# `sync-content.mjs` brings the guide, the release notes, the reference and the schemas into the
+# site (a link it cannot resolve fails the run) and `astro build` runs the links validator.
+#
+# - `spelaiondb-doc` is taken at its default branch (`main`), not a pinned commit: the check
+#   must follow the site's rules as they are, and a rule that changes there should show up here.
+#   If a change in the site breaks this check for every pull request, fix it in that repository.
+# - It has no secret and writes nothing: `contents: read`, a public repository, no token.
+# - It is not one of the four required jobs of `ci.yml`: a workflow of its own, so a pull
+#   request that touches no docs does not wait for it and the merge queue does not run it.
+#   Making it required is a separate decision (SDB-690).
+name: Docs check
+
+on:
+  pull_request:
+    paths:
+      - docs/guide/**
+      - docs/releases/**
+      - docs/reference/**
+      - schema/**
+      - .github/workflows/docs-check.yml
+
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces a run still going.
+concurrency:
+  group: docs-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    name: Docs site builds and its links resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out this pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: spelaiondb
+          # Only what the site reads.
+          sparse-checkout: |
+            docs
+            schema
+      - name: Check out the docs site
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: spelaion-dev/spelaiondb-doc
+          ref: main
+          path: site
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - name: Install the site's dependencies
+        working-directory: site
+        run: npm ci
+      - name: Bring this pull request's docs into the site
+        working-directory: site
+        run: node scripts/sync-content.mjs ../spelaiondb
+      - name: Build the site and validate its links
+        working-directory: site
+        run: npm run build

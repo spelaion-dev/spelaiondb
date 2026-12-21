@@ -49,14 +49,16 @@
   (`list_objects`, `search_schema`, `describe_table`) are built in `catalog.rs` (SDB-120): their
   lines stop within `format::MAX_RESPONSE` and end with an "N more" line, comments and defaults
   are cut to one line (`format::one_line`), and the structured content is `{"complete",
-  "shown", "omitted", "narrow_with"}`, described in `catalog_limit!` and `docs/guide/mcp.md`.
+  "shown", "omitted", "narrow_with"}`, described in `catalog_limit!` (and so in the generated
+  `docs/reference/mcp-tools.md`).
   Every refusal and failure answers its sentence unchanged (clients may match on it) and, as
   `structuredContent`, `{"code", "retry"}` (SDB-374). The code and `retry` are decided in the
   core (`agent_state.rs`, `AgentFailure`) from the core's error types, never from text; the
   code enum is `spelaion_store::FailureCode`, kept by the audit (`audit.code`, a migration
   and an insert trigger listing the codes). A new code goes in `FailureCode::WRITTEN`, the
   trigger (in a new migration), `failure_codes!` in `lib.rs` (every tool's description; a test
-  checks it) and `docs/guide/mcp.md`. A failed write never says `retry: true` unless its
+  checks it) and the codes table of `docs/guide/mcp-activity.md`, in the words of a person who
+  reads the activity log, not an agent's author. A failed write never says `retry: true` unless its
   transaction is known to be rolled back. `not_exposed` covers a connection that does not
   exist too, so a code never reveals a hidden one. A missing or refused plugin's engine has a
   driver that only says why (its error is a `DriverError::Connection`), so `plugin_missing` is
@@ -78,7 +80,7 @@
   tests are at the end of `tests.rs`, over the protocol itself (`over_the_protocol`: a duplex
   pipe, no client crate); one checks that the plan fields a prompt names are in
   `explain_query`'s structured answer, so renaming one there fails it. The clients that show
-  prompts are listed in `docs/guide/mcp.md`.
+  prompts are listed in `docs/guide/mcp-prompts.md`.
   `spelaion-config::mcp_clients` finds each AI client's file and writes our entry there for the
   app's MCP page (ADR-033): only our entry changes, JSON edited as text at the spans it finds,
   Codex's TOML with `toml_edit`, a backup first, and only the change the user saw (its
@@ -131,3 +133,6 @@
   clearing's record without a session never is). It never claims the server runs: the app
   does not run it. Its tests are in the module; the smoke step is "the header says what this
   computer proves".
+- MCP tools reference (SDB-685): `docs/reference/mcp-tools.md` is written from the tool router (`spelaion_mcp::reference`, names, descriptions, annotations and argument schemas), and `crates/spelaion-mcp/tests/reference.rs` fails when the page differs. After changing a tool, an argument, a doc comment on an argument struct or a description, run `SPELAION_UPDATE_DOCS=1 cargo test -p spelaion-mcp --test reference` and commit the page. The text every description ends with (`failure_codes!`, `catalog_limit!`) is printed once, in its own section, and cut out of each tool: a new shared suffix needs the same treatment in `reference.rs`.
+- CLI reference (SDB-684): `docs/reference/cli.md` is written from clap's definition (`Cli` and `Command` in `apps/cli/src/lib.rs`, `TaskCommand` in `task.rs`) by `spelaion_cli::reference`; `apps/cli/tests/reference.rs` fails when the page differs. After changing a command, a flag, an environment variable or a doc comment on one, run `SPELAION_UPDATE_DOCS=1 cargo test -p spelaion-cli --test reference` and commit the page (`docs/reference/README.md`). A new flag needs a doc comment: it is the page's description.
+- User guide (ADR-114): a change to a command, a flag, an environment variable, an MCP tool or what agents may do updates `docs/guide/mcp.md` (or the page that covers it, see `docs/guide/README.md`) in the same pull request; when no page applies, the pull request says why.

@@ -32,6 +32,7 @@ expect "the Rust side of the app" true "$(paths apps/desktop/src-tauri/src/mcp.r
 expect "the generated bindings" true "$(paths apps/desktop/src/bindings.ts)"
 expect "a Markdown file inside a crate" true "$(paths crates/spelaion-core/tests/fixture.md)"
 expect "a workflow" true "$(paths .github/workflows/ci.yml)"
+expect "a generated reference page" true "$(paths docs/reference/cli.md)"
 expect "a path that climbs" true "$(paths docs/../Cargo.toml)"
 expect "a Windows line ending" false "$(printf 'docs/a.md\r\n' | bash "$script")"
 expect "no path at all" true "$(printf '' | bash "$script")"

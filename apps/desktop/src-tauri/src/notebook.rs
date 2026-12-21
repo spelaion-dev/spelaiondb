@@ -12,10 +12,11 @@ use spelaion_core::notebook::html::{
     write_notebook_html,
 };
 use spelaion_core::notebook::markdown::{self, Block};
-use spelaion_core::notebook::references::expand_cell;
+use spelaion_core::notebook::values::{PreparedCell, prepare_cell};
 use spelaion_core::notebook::{self, Notebook};
 use spelaion_core::{ResultId, cell_results_key};
 use spelaion_desktop_macros::command;
+use std::collections::HashMap;
 use std::path::Path;
 use tauri::State;
 use tauri::ipc::Channel;
@@ -57,49 +58,78 @@ pub(crate) async fn check_notebook_cell_name(
     notebook::check_cell_name(&notebook, index as usize, &name).map_err(|e| e.to_string())
 }
 
-/// A cell ready to run on the notebook tab's session: its references expanded into CTEs by the
-/// session's own dialect (ADR-087, points 8 and 9).
+/// A cell ready to run on the notebook tab's session, or what it needs first (SDB-536).
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ExpandedCellItem {
-    /// What runs, and what the guard and the history see.
-    pub sql: String,
-    /// The referenced cells, in the order their CTEs are written.
-    pub references: Vec<String>,
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PreparedCellItem {
+    /// Its values written in and its references expanded into CTEs by the session's own dialect
+    /// (ADR-087, points 8 and 9).
+    #[serde(rename_all = "camelCase")]
+    Ready {
+        /// What runs, and what the guard and the history see.
+        sql: String,
+        /// The referenced cells, in the order their CTEs are written.
+        references: Vec<String>,
+    },
+    /// `${name}` variables without a value, in the cells the run brings along: asked for, then
+    /// kept for the tab as an editor tab keeps them (SDB-383).
+    NeedsVariables { missing: Vec<String> },
+    /// The `:name` parameters of those cells: asked for every run, their last values offered.
+    NeedsParams { names: Vec<String> },
 }
 
+/// The cell at `index` ready to run: `variables` are the tab's, over its connection's (the core
+/// reads those, as for an editor tab); `params` is `null` until the user was asked. The core
+/// writes the values into each cell the run brings along, then expands its references
+/// (`spelaion_core::notebook::values`). Never runs anything.
 #[command]
 pub(crate) async fn expand_notebook_cell(
     session: String,
     notebook: Notebook,
     index: u32,
+    variables: HashMap<String, String>,
+    params: Option<HashMap<String, String>>,
     state: State<'_, AppState>,
-) -> CmdResult<ExpandedCellItem> {
-    let open = state.session(&session).await?;
-    let expanded = expand_cell(&notebook, index as usize, open.session.dialect().as_ref())
-        .map_err(|e| e.to_string())?;
-    Ok(ExpandedCellItem {
-        sql: expanded.sql,
-        references: expanded.references,
+) -> CmdResult<PreparedCellItem> {
+    let (open, variables) = crate::variable_values(&state, &session, variables).await?;
+    let prepared = prepare_cell(
+        &notebook,
+        index as usize,
+        open.session.dialect().as_ref(),
+        &variables,
+        params.as_ref(),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(match prepared {
+        PreparedCell::Ready(expanded) => PreparedCellItem::Ready {
+            sql: expanded.sql,
+            references: expanded.references,
+        },
+        PreparedCell::NeedsVariables(missing) => PreparedCellItem::NeedsVariables { missing },
+        PreparedCell::NeedsParams(names) => PreparedCellItem::NeedsParams { names },
     })
 }
 
-/// Runs a cell's expanded SQL on the notebook tab's session, as the editor runs a script: the
-/// same `check_run` (the read-only barrier, then the guard's confirmations), the history, the
-/// tab's run options. Its results go to the cell's own result tabs (`cell_results_key`),
-/// replacing the cell's previous ones.
+/// Runs a cell's prepared SQL on the notebook tab's session, as the editor runs a query: its
+/// first page of `page_size` rows when the core can page it exactly (ADR-054; `sort` is the
+/// grid's), the same `check_run` (the read-only barrier, then the guard's confirmations), the
+/// history, the tab's run options. Its results go to the cell's own result tabs
+/// (`cell_results_key`), replacing the cell's previous ones.
 #[command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_notebook_cell(
     session: String,
     cell: String,
     sql: String,
+    page_size: u32,
+    sort: Vec<SortKeyItem>,
     confirmed: bool,
     options: RunOptionsItem,
     on_event: Channel<ScriptEvent>,
     state: State<'_, AppState>,
 ) -> CmdResult<()> {
     let results = cell_results_key(&session, &cell);
+    let (sql, page) = crate::first_query_page(&state, &session, sql, page_size, sort).await?;
     crate::start_script(
         &state,
         &session,
@@ -108,7 +138,7 @@ pub(crate) async fn run_notebook_cell(
         options,
         ResultPlacementItem::Replace,
         on_event,
-        None,
+        page,
         Some(results),
     )
     .await

@@ -41,6 +41,7 @@ mod model;
 mod name_pattern;
 mod pgadmin;
 mod programs;
+pub mod reference;
 mod relocate;
 mod renewal;
 mod resolve;
@@ -78,9 +79,10 @@ pub use datagrip::{DatagripError, datagrip_dirs, jetbrains_dir, read_datagrip};
 pub use dbeaver::{DbeaverError, dbeaver_workspace, read_dbeaver};
 pub use definition::ConnectionDefinition;
 pub use draft::{
-    CloudToken, ConnectionDraft, FunctionEntryProblem, KubernetesDraft, PasswordChoice,
-    SessionDraft, add_connection, connection_password_stored, connection_revision, connections_dir,
-    delete_connection, function_entry_problems, normalize_tags, slug, update_connection,
+    CloudToken, ConnectionDraft, ConnectionNameCheck, FunctionEntryProblem, KubernetesDraft,
+    PasswordChoice, SessionDraft, add_connection, connection_name_taken,
+    connection_password_stored, connection_revision, connections_dir, delete_connection,
+    edited_connection_name_taken, function_entry_problems, normalize_tags, slug, update_connection,
     update_connection_at_revision,
 };
 pub use edit::{

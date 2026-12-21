@@ -1852,6 +1852,38 @@ fn connection_function_problems(lines: Vec<String>) -> Vec<FunctionEntryProblemI
         .collect()
 }
 
+/// Whether the form's name is free where the connection would be saved (ADR-116), with the
+/// rule saving applies: for a new connection, `personal`'s layer (else the open folder
+/// `repository`, or the shown one) and `folder`; for `editing`, the core's
+/// `edited_connection_name_taken` (a name it keeps is free). The form asks as the name is
+/// typed; saving checks again.
+#[command]
+async fn connection_name_check(
+    name: String,
+    personal: bool,
+    folder: String,
+    editing: Option<ConnectionKeyItem>,
+    repository: Option<String>,
+    state: State<'_, AppState>,
+) -> CmdResult<ConnectionNameCheckItem> {
+    let check = match editing {
+        Some(key) => {
+            let (config, id) = state.connection_config(&key).await?;
+            spelaion_config::edited_connection_name_taken(&config, &id, &name)
+        }
+        None => {
+            let source = if personal {
+                Source::User
+            } else {
+                Source::Workspace
+            };
+            let config = state.folder_config(repository.as_deref()).await?;
+            spelaion_config::connection_name_taken(&config, source, &folder, &name, None)
+        }
+    };
+    Ok(check.into())
+}
+
 /// Saves a new connection file (and, for `keychain`, its password) and reloads the
 /// configuration. Returns the new connection's identity (its folder and id). A repository
 /// connection goes into the open folder `repository` (its root, ADR-075), or the shown one.
@@ -3687,31 +3719,46 @@ async fn run_query_page(
     on_event: Channel<ScriptEvent>,
     state: State<'_, AppState>,
 ) -> CmdResult<()> {
+    let (sql, page) = first_query_page(&state, &session, sql, limit, sort).await?;
+    start_script(
+        &state, &session, sql, confirmed, options, placement, on_event, page, None,
+    )
+    .await
+}
+
+/// What a run of `sql` sends: its first page of `limit` rows when the core can page it exactly
+/// (ADR-054), with the original text and the grid's sort it used; else `sql` as written. An
+/// editor query's and a notebook cell's (SDB-536).
+pub(crate) async fn first_query_page(
+    state: &AppState,
+    session: &str,
+    sql: String,
+    limit: u32,
+    sort: Vec<SortKeyItem>,
+) -> CmdResult<(String, Option<(String, Vec<SortKeyItem>)>)> {
     if !(1..=spelaion_core::MAX_PAGE_ROWS).contains(&u64::from(limit)) {
         return Err(format!(
             "a page holds from 1 to {} rows",
             spelaion_core::MAX_PAGE_ROWS
         ));
     }
-    let open = state.session(&session).await?;
-    let (sql, page) = match spelaion_core::editor_query_page_sql(
-        &open.session,
-        &sql,
-        limit.into(),
-        &sort_keys(sort.clone()),
+    let open = state.session(session).await?;
+    Ok(
+        match spelaion_core::editor_query_page_sql(
+            &open.session,
+            &sql,
+            limit.into(),
+            &sort_keys(sort.clone()),
+        )
+        .await
+        {
+            Some((paged, used_sort)) => (
+                paged,
+                Some((sql, if used_sort { sort } else { Vec::new() })),
+            ),
+            None => (sql, None),
+        },
     )
-    .await
-    {
-        Some((paged, used_sort)) => (
-            paged,
-            Some((sql, if used_sort { sort } else { Vec::new() })),
-        ),
-        None => (sql, None),
-    };
-    start_script(
-        &state, &session, sql, confirmed, options, placement, on_event, page, None,
-    )
-    .await
 }
 
 /// The UI requests subsequent pages of the read it already confirmed. The core only permits
@@ -6599,6 +6646,81 @@ async fn create_sql(
     ))
 }
 
+/// What the new schema form offers on this session's server: its character sets and
+/// collations (MySQL, MariaDB) or its roles (PostgreSQL), read by the core (SDB-698).
+#[command]
+async fn new_schema_choices(
+    session: String,
+    state: State<'_, AppState>,
+) -> CmdResult<NewSchemaChoicesItem> {
+    let open = state.session(&session).await?;
+    spelaion_core::new_schema_choices(&open.session)
+        .await
+        .map(Into::into)
+        .map_err(|e| e.to_string())
+}
+
+/// The statement the new schema form would run, written by the core from the server's lists,
+/// and what the connection's safeguards ask to confirm. Nothing runs.
+#[command]
+async fn preview_new_schema(
+    session: String,
+    request: NewSchemaItem,
+    state: State<'_, AppState>,
+) -> CmdResult<AlterationPreviewItem> {
+    let open = state.session(&session).await?;
+    let dialect = open.session.dialect();
+    let plan = spelaion_core::preview_new_schema(&open.session, &request.into())
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(AlterationPreviewItem::new(
+        &plan,
+        dialect.as_ref(),
+        &open.resolved.safeguards(),
+    ))
+}
+
+/// Creates the schema of the form, only as the script `sql` the user was shown: refused on a
+/// read-only connection or session, confirmed where the connection's type asks, and recorded in
+/// the connection's history (SDB-698).
+#[command]
+async fn apply_new_schema(
+    session: String,
+    request: NewSchemaItem,
+    sql: String,
+    confirmed: bool,
+    state: State<'_, AppState>,
+) -> CmdResult<()> {
+    let (open, workspace) = {
+        let sessions = state.sessions.lock().await;
+        let entry = sessions
+            .get(&session)
+            .ok_or_else(|| format!("there is no open connection for {session}"))?;
+        (entry.open.clone(), entry.history_workspace.clone())
+    };
+    let scope = spelaion_core::HistoryScope {
+        workspace,
+        connection: open.resolved.id.to_string(),
+        database: (!open.resolved.params.database.is_empty())
+            .then(|| open.resolved.params.database.clone()),
+        switchable_database: spelaion_core::statement_database::switches_database(
+            open.resolved.engine,
+        ),
+    };
+    spelaion_core::apply_new_schema(
+        &open.session,
+        &request.into(),
+        &sql,
+        // The connection's read-only, or the session's (SDB-395).
+        open.session.is_read_only(),
+        &open.resolved.safeguards(),
+        confirmed,
+        Some((&state.history, scope)),
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// An index or constraint on the columns chosen in the explorer, in their order, written by
 /// the core, to finish in a new tab: nothing runs (ADR-026).
 #[command]
@@ -7643,6 +7765,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             apply_create_table,
             editable_source,
             create_sql,
+            new_schema_choices,
+            preview_new_schema,
+            apply_new_schema,
             new_index_sql,
             new_table_element_sql,
             search_objects,
@@ -7741,6 +7866,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             transpose_rows,
             draft_tls_warning,
             connection_function_problems,
+            connection_name_check,
             set_session_read_only,
             load_estimate,
             load_query_rows,

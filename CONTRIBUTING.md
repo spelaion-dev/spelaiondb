@@ -253,6 +253,19 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
   step, or run it in a full run, before you treat it as a regression. Then add the missing `needs`.
   A selected run sets `SPELAION_E2E_SELECTED=1` for the test. One step uses it: the history step
   counts the history from what it finds.
+
+  The step "docs screenshots" takes the pictures the docs site shows (SDB-691): PNGs named
+  `query-results-light` and `-dark` in `e2e/screenshots/docs-shots/`, with a `manifest.json` that
+  lists each one and the window's size. Pushing a `v*` tag runs `smoke-windows.yml` (the release
+  workflow never builds with the `e2e` feature, which opens a debugging port), which checks the
+  window was 1400×900 and attaches them to the release as `docs-<name>.png` and
+  `docs-manifest.json`; they are never committed.
+  A guide page shows one with an image pointing at `../release-pictures/<name>.png`, a folder
+  that is not in git: the docs site resolves it against the release's manifest, and leaves the
+  image out for a release without pictures. A new picture is a new
+  `page.screenshot` in that step, in the demo's Shop connection, with nothing on it that names a
+  person, a host or a secret (the step already fails if the page shows the user's name or the
+  machine's).
 - **Linux**: `node e2e/smoke-linux.mjs` (from `apps/desktop`). WebKitGTK has no debugging port,
   so this pass speaks WebDriver to `tauri-driver` (which it starts itself), in front of
   WebKitWebDriver. It is shorter: start, repository trust, a query on SQLite, DuckDB, PostgreSQL,
@@ -283,6 +296,13 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
 - One change per pull request, with tests that would fail without it. Changes to the security
   barriers (read-only mode, agents' writes, repository trust) need tests that try to get around
   them.
+- A change that users can see updates the matching page of [`docs/guide/`](docs/guide/README.md)
+  in the same pull request (the guide's README says which page covers what), or the description
+  says why no page applies. Reference pages in `docs/reference/` are generated, not edited by
+  hand (ADR-114). A pull request that touches those folders or `schema/` also runs the "Docs
+  check", which builds the docs site with your changes: a broken link or a page without a title
+  fails it. To try it, run `node scripts/sync-content.mjs <this checkout>` and `npm run build`
+  in a checkout of `spelaion-dev/spelaiondb-doc`.
 - Commit subjects go into the release notes as they are, so write them to be read there.
 - **Sign off every commit** (`git commit -s`): the `Signed-off-by` line certifies the
   [Developer Certificate of Origin](https://developercertificate.org/), that you have the right

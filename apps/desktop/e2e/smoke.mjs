@@ -19,7 +19,7 @@ import { createServer as createHttpServer } from "node:http";
 import { crc32, deflateSync, gunzipSync } from "node:zlib";
 import { createCipheriv } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { commandLines, requestClose } from "./processes.mjs";
@@ -1350,6 +1350,32 @@ try {
   assert.equal(await editorDivider.getAttribute("aria-valuenow"), "42");
   await run(panel);
   await panel.locator(ROWS, { hasText: "6 rows" }).waitFor();
+  // The pictures the docs site shows (SDB-691): named, taken in the demo repository's Shop
+  // connection and nothing else, in both themes, and listed in docs-shots/manifest.json with the
+  // window's size. On a tag, smoke-windows.yml runs it (with the rest, up to the cut), checks the
+  // size and attaches the folder to the release as assets (CONTRIBUTING.md names them). They leave
+  // nothing behind: the aggregation tab stays as it was and the theme goes back.
+  // Needs (e2e/steps.mjs): the aggregation tab the step before opened.
+  step("docs screenshots: the editor with its result, in both themes", { needs: ["SQLite: aggregation"] });
+  {
+    const docsShots = join(shots, "docs-shots");
+    mkdirSync(docsShots, { recursive: true });
+    const taken = [];
+    for (const theme of ["light", "dark"]) {
+      const putBack = await lookOf(theme);
+      await settled();
+      const name = `query-results-${theme}`;
+      await page.screenshot({ path: join(docsShots, `${name}.png`) });
+      taken.push({ name: `${name}.png`, theme, ...(await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))) });
+      await putBack();
+    }
+    writeFileSync(join(docsShots, "manifest.json"), `${JSON.stringify({ shots: taken }, null, 2)}\n`);
+    // Nothing on a picture may name a person or a real host: the page's text is the demo's.
+    const text = await page.evaluate(() => document.body.innerText);
+    for (const own of [userInfo().username, hostname()]) {
+      assert.ok(own.length < 4 || !text.toLowerCase().includes(own.toLowerCase()), `the page shows "${own}", which does not belong on a documentation picture`);
+    }
+  }
   step("results: elapsed time, cancellation and toolbar Refresh (SDB-430)");
   // Its runs stay out of the history, which the history step counts.
   await setHistorySaving("Shop (SQLite)", false);
@@ -7915,6 +7941,68 @@ try {
     await page.keyboard.press("Control+w");
   }
 
+  step("SQL notebooks (SDB-536): a cell's ${name} variables and :name parameters are written in by the core, and its result pages like the editor's (Count, next page)");
+  {
+    await newQuery("Shop (SQLite)", "select 1;");
+    await page.getByRole("button", { name: "Open a file or a recent one" }).click();
+    await page.getByRole("menu", { name: "Open a file or a recent one" }).getByRole("menuitem", { name: "New notebook" }).click();
+    const notebook = page.locator(".tab-panel:not([hidden]) .notebook-tab");
+    await notebook.waitFor();
+    const cell = (name) => notebook.locator(`section.notebook-cell[data-cell="${name}"]`);
+    // The variable is asked for and kept for the tab; the parameter is asked on every run.
+    await cell("cell_1").locator(".cm-content").click();
+    await page.keyboard.insertText("select * from ${nb_table} where id > :nb_min order by id");
+    const asksVariables = page.getByRole("dialog", { name: "Values for the variables", exact: true });
+    const asksParams = page.getByRole("dialog", { name: "Query parameters", exact: true });
+    await page.keyboard.press("Control+Enter");
+    await asksVariables.waitFor();
+    assert.deepEqual(await asksVariables.locator(".params-list .field span").allInnerTexts(), ["${nb_table}"]);
+    await asksVariables.locator(".params-list input").fill("orders");
+    await asksVariables.getByRole("button", { name: "Run", exact: true }).click();
+    await asksParams.waitFor();
+    assert.deepEqual(await asksParams.locator(".params-list .field span").allInnerTexts(), [":nb_min"]);
+    await asksParams.locator(".params-list input").fill("0");
+    await asksParams.getByRole("button", { name: "Run", exact: true }).click();
+    // 50,000 orders: the cell shows its first page, and pages like an editor's result (ADR-054).
+    const pages = cell("cell_1").getByRole("group", { name: "Query result pages" });
+    await pages.getByText("rows 1–500").waitFor();
+    await cell("cell_1").locator(".notebook-result .statusline", { hasText: "500 rows" }).waitFor();
+    await pages.getByRole("button", { name: "Count", exact: true }).click();
+    await pages.getByText("rows 1–500 of 50,000").waitFor();
+    await pages.getByRole("button", { name: "Next page" }).click();
+    await cell("cell_1").locator(".notebook-result .statusline", { hasText: "1,000 rows" }).waitFor();
+    await pages.getByText("rows 501–1,000 of 50,000").waitFor();
+    await shot("sdb-536-notebook-pages");
+    // What runs, with the values written in: the parameter is asked again, the variable is kept.
+    await cell("cell_1").getByRole("button", { name: "Cell actions" }).click();
+    await page.getByRole("menu", { name: "Cell actions" }).getByRole("menuitem", { name: "Show the SQL that runs" }).click();
+    await asksParams.waitFor();
+    assert.equal(await asksVariables.count(), 0, "the variable's value is kept for the tab");
+    assert.equal(await asksParams.locator(".params-list input").inputValue(), "0", "the parameter's last value is offered");
+    await asksParams.getByRole("button", { name: "Run", exact: true }).click();
+    await cell("cell_1").locator(".notebook-expanded pre", { hasText: "select * from orders where id > 0 order by id" }).waitFor();
+    await setTheme("dark", "dark");
+    await shot("sdb-536-notebook-pages-dark");
+    await setTheme("light", "light");
+    // Saved, the file keeps the cell as written and never a value (as an editor tab, SDB-383).
+    const valuesDir = join(userDir, "notebooks");
+    mkdirSync(valuesDir, { recursive: true });
+    const valuesPath = join(valuesDir, "values.md");
+    const valuesLabel = page.locator(".tabbar .tab .tab-label", { hasText: /^values\.md$/ });
+    await page.evaluate((path) => { window.__spelaionSavePath = path; }, valuesPath);
+    await cell("cell_1").locator(".cm-content").click();
+    await page.keyboard.press("Control+s");
+    await valuesLabel.waitFor();
+    await page.evaluate(() => { delete window.__spelaionSavePath; });
+    const saved = readFileSync(valuesPath, "utf8");
+    assert.match(saved, /select \* from \$\{nb_table\} where id > :nb_min order by id/);
+    assert.ok(!saved.includes("orders"), "the variable's value is not written into the notebook");
+    await page.keyboard.press("Control+w");
+    await valuesLabel.waitFor({ state: "detached" });
+    // The query tab on Shop that the notebook took its connection from.
+    await page.keyboard.press("Control+w");
+  }
+
   step("@include (ADR-078): a file tab runs another file of its folder in place, named in the Messages tab; a console refuses it");
   {
     const includeDir = join(userDir, "include files");
@@ -8086,6 +8174,55 @@ try {
   // A new session starts from its type's default: auto-commit.
   await autoCommit.waitFor();
   assert.ok(await autoCommit.isChecked());
+
+  step("SQL notebooks (SDB-536): the notebook's schema picker, as an editor tab's, moves where its cells find unqualified names (ADR-037)");
+  {
+    await newQuery("Postgres (Docker)", "select 1;");
+    await page.getByRole("button", { name: "Open a file or a recent one" }).click();
+    await page.getByRole("menu", { name: "Open a file or a recent one" }).getByRole("menuitem", { name: "New notebook" }).click();
+    const notebook = page.locator(".tab-panel:not([hidden]) .notebook-tab");
+    await notebook.waitFor();
+    const cell = (name) => notebook.locator(`section.notebook-cell[data-cell="${name}"]`);
+    // A schema of its own, made by a cell: the DROP is asked about first, as in the editor.
+    await cell("cell_1").locator(".cm-content").click();
+    await page.keyboard.insertText("drop schema if exists smoke_nb536 cascade;\ncreate schema smoke_nb536;\ncreate table smoke_nb536.where_am_i as select 'in smoke_nb536'::text as here;");
+    await page.keyboard.press("Control+Enter");
+    await page.getByRole("dialog").getByText("Password for Postgres (Docker)").waitFor();
+    await page.getByLabel("Password", { exact: true }).fill("spelaion");
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    const dropFirst = page.getByRole("dialog", { name: "Run these statements?" });
+    await dropFirst.getByRole("button", { name: "Run anyway" }).click();
+    await dropFirst.waitFor({ state: "detached" });
+    await cell("cell_1").getByText("Statement 3 ran.", { exact: true }).waitFor();
+    // The picker is read again once the run ends; choosing the schema moves the session there.
+    await notebook.locator('select[name="schema"] option[value="smoke_nb536"]').waitFor({ state: "attached" });
+    await notebook.getByRole("combobox", { name: "Schema", exact: true }).selectOption("smoke_nb536");
+    await page.waitForFunction(() => document.querySelector('.tab-panel:not([hidden]) .notebook-tab select[name="schema"]')?.value === "smoke_nb536");
+    await notebook.getByRole("button", { name: "Add a SQL cell at the end" }).click();
+    await cell("cell_2").locator(".cm-content").click();
+    await page.keyboard.insertText("select here from where_am_i");
+    await page.keyboard.press("Control+Enter");
+    await cell("cell_2").locator(".notebook-result .statusline", { hasText: "1 row" }).waitFor();
+    await shot("sdb-536-notebook-schema");
+    await setTheme("dark", "dark");
+    await shot("sdb-536-notebook-schema-dark");
+    await setTheme("light", "light");
+    // Left as it was: the schema goes, then the notebook and its query tab.
+    await notebook.getByRole("button", { name: "Add a SQL cell at the end" }).click();
+    await cell("cell_3").locator(".cm-content").click();
+    await page.keyboard.insertText("drop schema smoke_nb536 cascade");
+    await page.keyboard.press("Control+Enter");
+    const dropAfter = page.getByRole("dialog", { name: "Run these statements?" });
+    await dropAfter.getByRole("button", { name: "Run anyway" }).click();
+    await dropAfter.waitFor({ state: "detached" });
+    await cell("cell_3").getByText("Statement 1 ran.", { exact: true }).waitFor();
+    await page.keyboard.press("Control+w");
+    const unsavedNotebook = page.getByRole("dialog", { name: /^Save the changes to / });
+    await Promise.race([unsavedNotebook.waitFor().catch(() => undefined), notebook.waitFor({ state: "detached" }).catch(() => undefined)]);
+    if (await unsavedNotebook.count()) await unsavedNotebook.getByRole("button", { name: "Don't save" }).click();
+    await notebook.waitFor({ state: "detached" });
+    await page.keyboard.press("Control+w");
+  }
 
   step("accounts: a new role with its password masked, locked and dropped from the explorer");
   // ADR-048. The core writes the SQL with '***' in place of the password; it runs as shown.
@@ -9421,6 +9558,50 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   }
 
   // Uses the explorer's MySQL session (and its password) that MySQL query pages opened.
+  step("new database: the server's character sets and collations, its SQL shown first, created and listed in the explorer (SDB-698)", { needs: ["MySQL query pages"] });
+  {
+    // The test user may create this one database only: root grants it here and takes it back.
+    const mysqlRoot = (sql) =>
+      execFileSync("docker", ["compose", "-f", join(root, "testing/docker/compose.yaml"), "exec", "-T", "mysql", "mysql", "-uroot", "-pspelaion-root", "-N", "-e", sql], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    mysqlRoot("DROP DATABASE IF EXISTS smoke_sdb698; GRANT ALL ON `smoke\\_sdb698`.* TO 'spelaion'@'%'");
+    try {
+      await (await connectionMenu("MySQL (Docker)")).getByRole("menuitem", { name: "New database…" }).click();
+      const dialog = page.getByRole("dialog", { name: "New database" });
+      const charset = dialog.getByLabel("Character set", { exact: true });
+      const collation = dialog.getByLabel("Collation", { exact: true });
+      // The server's defaults are chosen first.
+      await charset.waitFor();
+      const [serverCharset, serverCollation] = mysqlRoot("SELECT @@character_set_server, @@collation_server").split(/\s+/);
+      await page.waitForFunction(([el, want]) => el.value === want, [await charset.elementHandle(), serverCharset]);
+      assert.equal(await collation.inputValue(), serverCollation);
+      // A character set narrows the collations to its own and takes its default one.
+      await charset.selectOption("latin1");
+      assert.equal(await collation.inputValue(), "latin1_swedish_ci");
+      const offered = await collation.evaluate((el) => [...el.options].map((o) => o.value));
+      assert.ok(offered.length > 1 && offered.every((name) => name.startsWith("latin1_")), offered.join(", "));
+      await collation.selectOption("latin1_general_ci");
+      // Nothing to create, and no SQL, before a name is typed.
+      assert.ok(await dialog.getByRole("button", { name: "Create database", exact: true }).isDisabled());
+      await dialog.getByLabel("Database name", { exact: true }).fill("smoke_sdb698");
+      await dialog.getByLabel("SQL that will run").filter({ hasText: "CREATE DATABASE `smoke_sdb698` CHARACTER SET latin1 COLLATE latin1_general_ci;" }).waitFor();
+      await shot("sdb-698-new-database");
+      await darkShot("sdb-698-new-database-dark");
+      await dialog.getByRole("button", { name: "Create database", exact: true }).click();
+      await dialog.waitFor({ state: "detached" });
+      // The explorer reads the databases again, and the server has it as it was shown.
+      await page.getByRole("button", { name: "Expand or collapse schema smoke_sdb698", exact: true }).waitFor();
+      assert.equal(
+        mysqlRoot("SELECT CONCAT(DEFAULT_CHARACTER_SET_NAME, ' ', DEFAULT_COLLATION_NAME) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'smoke_sdb698'"),
+        "latin1 latin1_general_ci",
+      );
+    } finally {
+      mysqlRoot("DROP DATABASE IF EXISTS smoke_sdb698; REVOKE ALL ON `smoke\\_sdb698`.* FROM 'spelaion'@'%'");
+    }
+    await (await connectionMenu("MySQL (Docker)")).getByRole("menuitem", { name: "Refresh all schemas" }).click();
+    await page.getByRole("button", { name: "Expand or collapse schema smoke_sdb698", exact: true }).waitFor({ state: "detached" });
+  }
+
+  // Uses the explorer's MySQL session (and its password) that MySQL query pages opened.
   step("explorer: open a connected query for the selected database without asking again", { needs: ["MySQL query pages"] });
   await page.locator('.connection-row:has-text("MySQL (Docker)") .label').dblclick();
   await panel.locator(".status-connected").waitFor();
@@ -10617,7 +10798,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     }
   }
 
-  step("H2 through the JDBC bridge (ADR-059): a new database file, the form's note, a table written and read, a stored file function refused (ADR-093)");
+  step("H2 through the JDBC bridge (ADR-059): a new database file, the form's note, a table written and read, a stored file function refused (ADR-093), a second connection with the file's own user and password (SDB-544)");
   {
     // The bridge runs in this machine's Java runtime (17 or later), as a user's would.
     await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
@@ -10661,6 +10842,52 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await replaceQuery(h2Panel, "select file_read('" + h2Db.replaceAll("\\", "/") + "') as bytes;");
     await run(h2Panel);
     await h2Panel.getByText(/SpelaionDB's JDBC bridge reads and writes no file/).first().waitFor({ timeout: 30_000 });
+    // SDB-544: a file with its own user and password. As the file's owner would: another user,
+    // with a password, in the same file; then a second connection logs in as that user.
+    await replaceQuery(h2Panel, "create user if not exists owner password 'owner-pw' admin;\nselect 1 as created;");
+    await run(h2Panel);
+    await h2Panel.locator(ROWS, { hasText: "1 row" }).waitFor({ timeout: 60_000 });
+    await page.keyboard.press("Control+w");
+    await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+    wizard = page.locator(".modal.wizard");
+    await wizard.locator(".engine-card", { hasText: "H2 (through JDBC)" }).click();
+    await wizard.getByLabel("File", { exact: true }).fill(h2Db);
+    await wizard.getByLabel("Name", { exact: true }).fill("Parts owner");
+    // Without a user the file's administrator logs in, which the form says by its name.
+    const ownerUser = wizard.getByLabel("User", { exact: true });
+    assert.equal(await ownerUser.getAttribute("placeholder"), "sa");
+    await wizard.getByText(/^Most files have only their administrator, sa, with no password/).waitFor();
+    await wizard.getByLabel("Method", { exact: true }).selectOption("password");
+    await ownerUser.fill("OWNER");
+    await wizard.getByLabel("Password", { exact: true }).fill("owner-pw");
+    // Asked each time: the smoke test never writes the user's real keychain.
+    await wizard.getByRole("checkbox", { name: "Save password" }).uncheck();
+    await shot("sdb-544-h2-login-form");
+    // The dark theme, drawn by its tokens (Settings cannot open over a modal).
+    const ownerTheme = await page.evaluate(() => document.documentElement.dataset.theme ?? "");
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await shot("sdb-544-h2-login-form-dark");
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, ownerTheme);
+    await wizard.getByRole("tab", { name: "Options" }).click();
+    await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+    await wizard.getByRole("button", { name: "Test connection" }).click();
+    await wizard.locator(".test-result", { hasText: /Connected · H2 2\./ }).waitFor({ timeout: 60_000 });
+    await wizard.getByRole("button", { name: "Save", exact: true }).click();
+    await wizard.waitFor({ state: "detached" });
+    const ownerText = readFileSync(join(userDir, "connections", "parts-owner.toml"), "utf8");
+    assert.match(ownerText, /user = "OWNER"/);
+    assert.match(ownerText, /secret = "prompt"/);
+    assert.doesNotMatch(ownerText, /owner-pw/);
+    const ownerPanel = await newQuery("Parts owner", "select count(*) as parts from parts;");
+    await run(ownerPanel);
+    await page.getByRole("dialog").getByText("Password for Parts owner").waitFor();
+    // Asked each time (`prompt`), as a server's is: there is nowhere to remember it, so the
+    // dialog offers no keychain.
+    assert.equal(await page.getByRole("checkbox", { name: "Remember in the system keychain" }).count(), 0);
+    await page.getByLabel("Password", { exact: true }).fill("owner-pw");
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await ownerPanel.locator(ROWS, { hasText: "1 row" }).waitFor({ timeout: 60_000 });
+    await page.keyboard.press("Control+w");
   }
 
   // Needs (e2e/steps.mjs): on the DuckDB connection analytics.
@@ -12116,7 +12343,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.match(edited, /\[mcp\]\nexposed = true\nwrites = "confirm"/);
   assert.doesNotMatch(edited, /\[tls\]|spelaion"\s*\n\s*password = "/);
 
-  step("name pattern: Settings checks and previews it, the add-connection form fills the name from it");
+  step("name pattern: Settings checks and previews it, the add-connection form fills the name from it until it is touched, and a name in use is said while typing");
   await withSettings("connections", async (settings) => {
     const patternBox = settings.getByLabel("Pattern", { exact: true });
     assert.equal(await patternBox.inputValue(), "{database|host}");
@@ -12146,13 +12373,30 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await waitName("PostgreSQL - localhost");
   await wizard.getByLabel("Database", { exact: true }).fill("sales");
   await waitName("PostgreSQL - sales");
-  // A name of one's own stops it; emptying the field gives the name back to the pattern.
+  // A name of one's own stops it, and so does emptying the field: the pattern never writes a
+  // name the user touched; its suggestion becomes the placeholder (ADR-116).
   await nameBox.fill("Mine");
   await wizard.getByLabel("Database", { exact: true }).fill("reports");
   await twoFrames();
   assert.equal(await nameBox.inputValue(), "Mine");
   await nameBox.fill("");
-  await waitName("PostgreSQL - reports");
+  await wizard.getByLabel("Database", { exact: true }).fill("archive");
+  await page.waitForFunction((el) => el.placeholder === "PostgreSQL - archive", await nameBox.elementHandle());
+  assert.equal(await nameBox.inputValue(), "");
+  // A name in use where it would be saved (the repository's root here, where "Shop (SQLite)" is)
+  // is said under the field before Save, which it disables; a free name clears it (ADR-116).
+  const saveNew = wizard.getByRole("button", { name: "Save", exact: true });
+  const nameTaken = wizard
+    .getByRole("alert")
+    .filter({ hasText: "A connection named “Shop (SQLite)” already exists here. Choose another name." });
+  await nameBox.fill("shop (sqlite)");
+  await nameTaken.waitFor();
+  assert.ok(await saveNew.isDisabled());
+  assert.equal(await nameBox.getAttribute("aria-invalid"), "true");
+  await shot("13c-name-taken");
+  await nameBox.fill("Shop reports");
+  await nameTaken.waitFor({ state: "detached" });
+  assert.ok(!(await saveNew.isDisabled()));
   await wizard.getByRole("button", { name: "Cancel", exact: true }).click();
   await wizard.waitFor({ state: "detached" });
   await withSettings("connections", async (settings) => {

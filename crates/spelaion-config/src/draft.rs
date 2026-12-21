@@ -438,6 +438,8 @@ impl ConnectionDraft {
             return Err(ConfigError::new(path, "the name cannot be empty"));
         }
         let network = !self.engine.is_file();
+        // A server's login, and an H2 or HSQLDB file's (SDB-544); SQLite and DuckDB have none.
+        let login = self.engine.takes_login();
         let password = match &self.password {
             PasswordChoice::None => None,
             PasswordChoice::Keychain => Some("keychain".to_string()),
@@ -639,9 +641,9 @@ impl ConnectionDraft {
                     }
                 }),
             all_databases: self.all_databases && self.engine.opens_other_databases(),
-            user: non_empty(&self.user).filter(|_| network),
+            user: non_empty(&self.user).filter(|_| login),
             password: password
-                .filter(|_| network)
+                .filter(|_| login)
                 .map(|secret| SecretSpec { secret }),
             local_port: self
                 .local_port
@@ -699,8 +701,123 @@ impl ConnectionDraft {
     }
 }
 
+/// Whether a connection's name is free where it would be saved (ADR-116).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectionNameCheck {
+    /// No other connection there has it (an empty name, or one without a letter or digit, is
+    /// left to saving's own errors).
+    Free,
+    /// Another connection there has it: `name` is that connection's name.
+    Taken { name: String },
+}
+
+/// Whether `name` is taken in the `source` layer's `folder` (ADR-116), the rule saving applies:
+/// another connection's file there is the name's file name ([`slug`]: case, accents and
+/// punctuation aside), or another connection there has a name with that file name. `except`
+/// is the connection being edited, which never collides with itself.
+pub fn connection_name_taken(
+    config: &Config,
+    source: Source,
+    folder: &str,
+    name: &str,
+    except: Option<&ConnectionId>,
+) -> ConnectionNameCheck {
+    let stem = slug(name);
+    if stem.is_empty() {
+        return ConnectionNameCheck::Free;
+    }
+    // A folder saving would refuse is left to saving's own error.
+    let Ok(mut parts) = folder_parts(folder) else {
+        return ConnectionNameCheck::Free;
+    };
+    let folder = parts.join("/");
+    parts.push(stem.clone());
+    let path = parts.join("/");
+    let others = config
+        .connections
+        .iter()
+        .filter(|c| c.id.source == source && Some(&c.id) != except);
+    for other in others {
+        let (other_folder, other_stem) = match other.id.path.rsplit_once('/') {
+            Some((folder, stem)) => (folder, stem),
+            None => ("", other.id.path.as_str()),
+        };
+        if other_folder != folder {
+            continue;
+        }
+        let other_name = other
+            .file
+            .name
+            .clone()
+            .unwrap_or_else(|| other_stem.to_string());
+        if other_stem == stem || slug(&other_name) == stem {
+            return ConnectionNameCheck::Taken { name: other_name };
+        }
+    }
+    // A file there that did not load (it has an error) is still taken: saving never
+    // overwrites it.
+    let own = except.is_some_and(|id| id.source == source && id.path == path);
+    let file_there = connections_dir(config, source)
+        .map(|dir| dir.join(format!("{path}.toml")).exists())
+        .unwrap_or(false);
+    if file_there && !own {
+        return ConnectionNameCheck::Taken { name: stem };
+    }
+    ConnectionNameCheck::Free
+}
+
+/// Whether the edited connection `id` would be saved under `name` without renaming it: saving
+/// checks a name only when it changes it (ADR-116), so a pair of names that already clash can
+/// still be edited. The form and [`update_connection`] decide it here, so they cannot drift.
+fn keeps_name(entry: &ConnectionEntry, name: &str) -> bool {
+    entry.file.name == non_empty(name)
+}
+
+/// Whether `name` is free for the edited connection `id`, as saving the edit decides (ADR-116):
+/// a name it keeps is always free; a new one is checked in the connection's own layer and
+/// folder, where it never collides with itself. A connection that no longer exists is left to
+/// saving's own error.
+pub fn edited_connection_name_taken(
+    config: &Config,
+    id: &ConnectionId,
+    name: &str,
+) -> ConnectionNameCheck {
+    let Some(entry) = config.connection(id) else {
+        return ConnectionNameCheck::Free;
+    };
+    if keeps_name(entry, name) {
+        return ConnectionNameCheck::Free;
+    }
+    connection_name_taken(
+        config,
+        id.source,
+        &entry.folders().join("/"),
+        name,
+        Some(id),
+    )
+}
+
+/// Saving's refusal of a name in use (ADR-116). Says "already exists", as creating the file
+/// does, so a caller that tries the next name on that answer keeps doing so.
+fn refuse_taken_name(
+    config: &Config,
+    source: Source,
+    folder: &str,
+    name: &str,
+    except: Option<&ConnectionId>,
+) -> Result<(), ConfigError> {
+    match connection_name_taken(config, source, folder, name, except) {
+        ConnectionNameCheck::Free => Ok(()),
+        ConnectionNameCheck::Taken { name: other } => Err(ConfigError::new(
+            &connections_dir(config, source)?,
+            format!("a connection named {other:?} already exists here: choose another name"),
+        )),
+    }
+}
+
 /// Writes the draft as a new connection file and, for `keychain`, stores `password` in the
-/// system keychain. Never overwrites an existing connection (nor its keychain entry).
+/// system keychain. Never overwrites an existing connection (nor its keychain entry), and
+/// refuses a name another connection there has (ADR-116).
 pub fn add_connection(
     config: &Config,
     draft: &ConnectionDraft,
@@ -708,10 +825,11 @@ pub fn add_connection(
     backend: &dyn SecretBackend,
 ) -> Result<ConnectionId, ResolveError> {
     let entry = draft.entry(config)?;
+    refuse_taken_name(config, draft.source, &draft.folder, &draft.name, None)?;
     let dir = connections_dir(config, draft.source)?;
     let path = create_connection(&dir, draft.source, &entry.id.path, &entry.file)?;
     if draft.password == PasswordChoice::Keychain
-        && !draft.engine.is_file()
+        && draft.engine.takes_login()
         && let Some(secret) = password.filter(|s| !s.expose().is_empty())
     {
         let account = connection_account(config, &entry.id);
@@ -939,6 +1057,17 @@ pub fn update_connection(
     let path = &entry.file_path;
     let new = draft.edited_entry(config, entry)?.file;
     let old = &entry.file;
+    // Renaming it to a name another connection there has is refused (ADR-116); keeping its
+    // name is not checked, so connections whose names already clash can still be edited.
+    if !keeps_name(entry, &draft.name) {
+        refuse_taken_name(
+            config,
+            id.source,
+            &entry.folders().join("/"),
+            &draft.name,
+            Some(id),
+        )?;
+    }
 
     let (original, mut doc) = read_doc(path)?;
     let on_disk: ConnectionFile = toml::from_str(&original)

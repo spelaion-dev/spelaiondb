@@ -22,12 +22,21 @@
 # only once it has been stable for a while, and then it needs ci.yml's in-job skip, since a
 # skipped run never reports.
 #
+# Docs pictures (SDB-691): the step "docs screenshots" of the smoke test takes the pictures the
+# docs site shows. On a `v*` tag this run uploads them (`docs-shots` artifact), and the job
+# `docs-shots-upload`, which only moves files and holds the only `contents: write`, attaches them
+# to the release as `docs-<name>.png` and `docs-manifest.json`. The release workflow never builds
+# with the e2e feature (apps/desktop/scripts/e2e-feature.test.mjs), so the pictures come from
+# here. A failed run here does not hold the release back: `release.yml` does not wait for it.
+#
 # Versions: the same pins as ci.yml (actions to a commit, Rust to a version): bump them together.
 name: Windows smoke test
 
 on:
   push:
     branches: [dev]
+    # A tag also runs it, to take the docs pictures of the release (see "Docs pictures" above).
+    tags: ["v*"]
     paths-ignore:
       - "**.md"
       - "docs/**"
@@ -130,6 +139,29 @@ jobs:
             echo "::error title=A step fails alone::see the log: a step this pull request changed passes in the whole run and fails alone, so it needs a step it does not name (needs)"
             exit 1
           fi
+      # The window of the docs pictures must be the same size on every release.
+      - name: Check the docs pictures are all there and the window was 1400×900
+        if: github.ref_type == 'tag'
+        working-directory: apps/desktop/e2e/screenshots/docs-shots
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const { shots } = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+            if (shots.length === 0) throw new Error("no pictures in manifest.json");
+            for (const s of shots) {
+              if (!fs.existsSync(s.name)) throw new Error(`${s.name} is missing`);
+              if (s.width !== 1400 || s.height !== 900) throw new Error(`${s.name}: the window was ${s.width}×${s.height}, not 1400×900`);
+            }
+            console.log(`${shots.length} pictures, all 1400×900`);'
+      - name: Upload the screenshots of a release
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-shots
+          path: apps/desktop/e2e/screenshots/
+          if-no-files-found: error
+          retention-days: 7
       # What the runner gave the app: WebView2's version, and whether this job has a desktop.
       - name: Describe WebView2 and the desktop after a failure
         if: failure()
@@ -152,3 +184,31 @@ jobs:
             ${{ runner.temp }}/smoke-windows-alone.log
           if-no-files-found: ignore
           retention-days: 14
+
+  docs-shots-upload:
+    name: Docs pictures · attach them to the release
+    needs: smoke
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docs-shots
+          path: shots
+      - name: Attach them to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd shots/docs-shots
+          for f in *.png; do mv "$f" "docs-$f"; done
+          mv manifest.json docs-manifest.json
+          # The release is a draft made by release.yml when the tag was pushed: wait for it.
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 && break
+            [ "$attempt" = 10 ] && { echo "::error::no release for $GITHUB_REF_NAME"; exit 1; }
+            sleep 30
+          done
+          gh release upload "$GITHUB_REF_NAME" docs-*.png docs-manifest.json --clobber --repo "$GITHUB_REPOSITORY"
