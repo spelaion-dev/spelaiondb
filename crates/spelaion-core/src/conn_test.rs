@@ -2037,7 +2037,8 @@ mod tests {
             classify_ssh(&SshError::Timeout {
                 hop: 0,
                 host: host(),
-                after: Duration::from_secs(1)
+                after: Duration::from_secs(1),
+                command: false
             }),
             FailureKind::Timeout
         );

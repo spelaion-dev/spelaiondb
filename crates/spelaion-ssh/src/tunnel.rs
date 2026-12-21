@@ -704,6 +704,7 @@ impl Tunnel {
                             hop,
                             host: hop_spec.host.clone(),
                             after: timeout,
+                            command: hop_spec.command.is_some(),
                         });
                     }
                 };
