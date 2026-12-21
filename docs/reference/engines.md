@@ -32,7 +32,7 @@ The databases SpelaionDB can connect to, in the order the *Add connection* picke
 | HSQLDB (through JDBC) | `hsqldb` | Available | file |  | Standard SQL | no | no | no |
 | CockroachDB | `cockroachdb` (connection of PostgreSQL) | Available | network | 26257 | Own dialect | yes | yes | yes |
 | YugabyteDB | `yugabytedb` (connection of PostgreSQL) | Available | network | 5433 | Own dialect | yes | yes | yes |
-| Google Cloud Spanner | `spanner` | Available | network | 443 | Own dialect | no | no | no |
+| Google Cloud Spanner | `spanner` | Available | network | 9020 | Own dialect | no | no | no |
 
 ## Analytical
 
