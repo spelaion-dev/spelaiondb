@@ -11,6 +11,7 @@ import { Trans, useTranslation } from "react-i18next";
 import {
   call,
   commands,
+  events,
   type BookmarkItem,
   type ConnectionItem,
   type CreateKindItem,
@@ -44,6 +45,8 @@ import {
   type ExplorerSessionClosed,
 } from "../connect";
 import { connectionTooltip, hasTags, sameTag, tagsInUse } from "../connectionInfo";
+import { recentDetail, shownRecentConnections, usedWhen, type ShownRecentConnection } from "../recentConnections";
+import type { RecentConnectionItem_Serialize as RecentConnectionItem } from "../bindings";
 import { connectionMatch } from "../connectionSearch";
 import { folderOf, moveConnection } from "../connectionMoves";
 import { sortByName } from "../explorerSort";
@@ -982,6 +985,116 @@ function BookmarkRow({ bookmark }: { bookmark: BookmarkItem }) {
           </button>
           <hr />
           <ShortcutMenuItem label={t("removeBookmark")} shortcut={EXPLORER_SHORTCUTS.drop} onClick={remove} />
+        </ObjectMenu>
+      )}
+      {error && (
+        <p className="error small" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The recently used connections (SDB-708), under the bookmarks: plain rows, not connection
+ *  nodes, so a connection is never expanded or connected twice in the tree. `connections` are
+ *  those the explorer shows with its filters, which therefore apply here too. */
+function RecentSection({ connections, filtering }: { connections: ConnectionItem[]; filtering: boolean }) {
+  const { t } = useTranslation("shell");
+  const max = usePreferences((s) => s.explorer.recentConnections);
+  const [used, setUsed] = useState<RecentConnectionItem[]>([]);
+  useEffect(() => {
+    let alive = true;
+    // Answers can arrive out of order: only the last read counts.
+    let last = 0;
+    const load = () => {
+      const read = ++last;
+      void call(commands.recentConnections())
+        .then((items) => alive && read === last && setUsed(items))
+        .catch(() => undefined);
+    };
+    // Listening first, so a change during the first read is not missed.
+    const unlisten = events.recentConnectionsChanged.listen(load);
+    void unlisten.then(load);
+    return () => {
+      alive = false;
+      void unlisten.then((stop) => stop());
+    };
+  }, []);
+  const rows = shownRecentConnections(used, connections, max);
+  if (rows.length === 0) return null;
+  return (
+    <div className="recent-connections">
+      <Folder label={t("recentConnections")} count={rows.length} initiallyOpen forceOpen={filtering}>
+        {rows.map((row) => (
+          <RecentRow key={connectionTag(keyOf(row.connection))} row={row} />
+        ))}
+      </Folder>
+    </div>
+  );
+}
+
+function RecentRow({ row }: { row: ShownRecentConnection }) {
+  const { t, i18n } = useTranslation("shell");
+  const { connection, usedMs } = row;
+  const [menu, setMenu] = useContextMenu();
+  const [error, setError] = useState<string | null>(null);
+  const key = keyOf(connection);
+  const when = usedWhen(usedMs, Date.now());
+  const whenText = new Intl.RelativeTimeFormat(i18n.language, { numeric: "auto", style: "narrow" }).format(when.value, when.unit);
+  const at = new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" }).format(usedMs);
+  const show = () => {
+    setMenu(null);
+    useApp.getState().revealInExplorer({ connection: key });
+  };
+  const open = () => {
+    setMenu(null);
+    newQueryOnConnection(key);
+  };
+  const remove = () => {
+    setMenu(null);
+    setError(null);
+    call(commands.forgetRecentConnection(key)).catch((e: unknown) => setError(errorText(e)));
+  };
+  return (
+    <div className="node">
+      <div
+        className="row leaf-row"
+        role="button"
+        tabIndex={0}
+        data-recent-connection={connection.id}
+        aria-label={t("recentOpen", { name: connection.name })}
+        title={`${t("recentHint")}\n${t("recentUsedAt", { when: at })}`}
+        onClick={(e) => {
+          if (e.detail === 1) show();
+        }}
+        onDoubleClick={open}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setMenu({ x: e.clientX, y: e.clientY });
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            open();
+          } else if (isDropKey(e)) remove();
+        }}
+      >
+        <EngineIcon engine={connection.engineMark} fallback={connection.engine} />
+        <span className="label">{connection.name}</span>
+        <span className="muted small recent-detail">{recentDetail(connection)}</span>
+        <span className="muted small recent-when">{whenText}</span>
+      </div>
+      {menu && (
+        <ObjectMenu at={menu}>
+          <button role="menuitem" onClick={open}>
+            {t("recentOpen", { name: connection.name })}
+          </button>
+          <button role="menuitem" onClick={show}>
+            {t("showInExplorer")}
+          </button>
+          <hr />
+          <ShortcutMenuItem label={t("removeFromRecent")} shortcut={EXPLORER_SHORTCUTS.drop} onClick={remove} />
         </ObjectMenu>
       )}
       {error && (
@@ -2042,6 +2155,7 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
         className={`tree${drag?.dragging ? " drag-active" : ""}`}
       >
         <BookmarksSection />
+        <RecentSection connections={connections.filter(shown)} filtering={filtering || explorer.connectedOnly} />
         {connections.length > 0 && filtering && !connections.some(shown) && (
           <div className="empty small">{t("quickFilterNothing")}</div>
         )}

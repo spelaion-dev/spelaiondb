@@ -14727,6 +14727,23 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // Used again, it is first.
     const first = await invoke("recent_connections");
     assert.equal(first[0].connection.id, shop.id, JSON.stringify(first));
+    // The explorer lists them too (SDB-708), narrowed by its quick filter.
+    const section = page.locator(".sidebar .recent-connections");
+    const recentRow = section.locator(`[data-recent-connection="${shop.id}"]`).first();
+    await recentRow.waitFor();
+    assert.ok(await section.locator("[data-recent-connection]").count() <= 5, "at most five recent connections");
+    const quickFilter = page.locator(".explorer-filter input");
+    await quickFilter.fill("no connection is called this");
+    await section.waitFor({ state: "detached" });
+    await quickFilter.fill("Shop (SQLite)");
+    await recentRow.waitFor();
+    await quickFilter.press("Escape");
+    await quickFilter.press("Escape");
+    // "Remove from recent" takes it out of the list and keeps the connection.
+    await recentRow.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Remove from recent" }).click();
+    await recentRow.waitFor({ state: "detached" });
+    assert.ok((await invoke("list_connections")).some((item) => item.id === shop.id), "the connection stays");
   }
 
   // Needs (e2e/steps.mjs): console.sql and the other recent files the welcome panel lists.

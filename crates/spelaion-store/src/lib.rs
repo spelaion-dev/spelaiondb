@@ -1163,7 +1163,13 @@ pub struct ExplorerPreferences {
     /// The tree follows the active editor tab, showing its connection, schema and table
     /// ("Link with editor", ADR-026); off by default.
     pub link_with_editor: bool,
+    /// How many recently used connections the explorer's "Recent connections" section lists
+    /// (SDB-708), 1 to [`MAX_RECENT_CONNECTIONS`]; 5 by default.
+    pub recent_connections: u32,
 }
+
+/// The default of [`ExplorerPreferences::recent_connections`].
+pub const DEFAULT_SHOWN_RECENT_CONNECTIONS: u32 = 5;
 
 impl Default for ExplorerPreferences {
     fn default() -> Self {
@@ -1175,6 +1181,7 @@ impl Default for ExplorerPreferences {
             connected_only: false,
             server_side_filters: true,
             link_with_editor: false,
+            recent_connections: DEFAULT_SHOWN_RECENT_CONNECTIONS,
         }
     }
 }
@@ -2243,6 +2250,12 @@ impl Store {
                 .get_flag("explorer.server_side_filters", defaults.server_side_filters)?,
             link_with_editor: self
                 .get_flag("explorer.link_with_editor", defaults.link_with_editor)?,
+            // A value that is not a number in range reads as the default.
+            recent_connections: self
+                .personal_setting("explorer.recent_connections")?
+                .and_then(|value| value.parse::<u32>().ok())
+                .filter(|count| (1..=MAX_RECENT_CONNECTIONS as u32).contains(count))
+                .unwrap_or(defaults.recent_connections),
         })
     }
 
@@ -2258,14 +2271,24 @@ impl Store {
             connected_only,
             server_side_filters,
             link_with_editor,
+            recent_connections,
         } = *preferences;
+        if !(1..=MAX_RECENT_CONNECTIONS as u32).contains(&recent_connections) {
+            return Err(StoreError::new(format!(
+                "the explorer lists 1 to {MAX_RECENT_CONNECTIONS} recent connections"
+            )));
+        }
         self.set_flag("explorer.show_system", show_system)?;
         self.set_flag("explorer.sort_alphabetically", sort_alphabetically)?;
         self.set_flag("explorer.sort_ignore_case", sort_ignore_case)?;
         self.set_flag("explorer.folders_first", folders_first)?;
         self.set_flag("explorer.connected_only", connected_only)?;
         self.set_flag("explorer.server_side_filters", server_side_filters)?;
-        self.set_flag("explorer.link_with_editor", link_with_editor)
+        self.set_flag("explorer.link_with_editor", link_with_editor)?;
+        self.set_personal_setting(
+            "explorer.recent_connections",
+            &recent_connections.to_string(),
+        )
     }
 
     pub fn get_editor_preferences(&self) -> Result<EditorPreferences, StoreError> {
@@ -3524,6 +3547,7 @@ mod tests {
                 && !defaults.connected_only
                 && !defaults.link_with_editor
         );
+        assert_eq!(defaults.recent_connections, 5);
         // Every field is saved on its own: each one flipped from its default.
         let changed = ExplorerPreferences {
             show_system: true,
@@ -3533,8 +3557,16 @@ mod tests {
             connected_only: true,
             server_side_filters: false,
             link_with_editor: true,
+            recent_connections: 12,
         };
         store.set_explorer_preferences(&changed).unwrap();
+        for count in [0, MAX_RECENT_CONNECTIONS as u32 + 1] {
+            let refused = ExplorerPreferences {
+                recent_connections: count,
+                ..changed
+            };
+            assert!(store.set_explorer_preferences(&refused).is_err());
+        }
         drop(store);
         let reopened = Store::open(&path).unwrap();
         assert_eq!(reopened.get_explorer_preferences().unwrap(), changed);

@@ -541,11 +541,24 @@ function LanguageSettings() {
   );
 }
 
+/** How many the core keeps (`MAX_RECENT_CONNECTIONS` in the store). */
+const MAX_RECENT_CONNECTIONS = 20;
+
 function ExplorerSettings() {
   const { t } = useTranslation("settings");
   const explorer = usePreferences((s) => s.explorer);
   const busy = usePreferences((s) => s.loading);
   const setExplorer = usePreferences((s) => s.setExplorer);
+  const [recent, setRecent] = useState(String(explorer.recentConnections));
+  useEffect(() => setRecent(String(explorer.recentConnections)), [explorer.recentConnections]);
+  const saveRecent = () => {
+    const count = Math.trunc(Number(recent));
+    if (recent.trim() !== "" && Number.isFinite(count) && count >= 1 && count <= MAX_RECENT_CONNECTIONS) {
+      if (count !== explorer.recentConnections) void setExplorer({ ...explorer, recentConnections: count });
+    } else {
+      setRecent(String(explorer.recentConnections));
+    }
+  };
   return (
     <>
       <label className="check">
@@ -602,6 +615,21 @@ function ExplorerSettings() {
         {t("explorer.serverSideFilters")}
       </label>
       <p className="muted small">{t("explorer.serverSideFiltersHint")}</p>
+      <label className="field port">
+        <span>{t("explorer.recentConnections")}</span>
+        <input
+          type="number"
+          name="recentConnections"
+          min={1}
+          max={MAX_RECENT_CONNECTIONS}
+          value={recent}
+          disabled={busy}
+          onChange={(e) => setRecent(e.target.value)}
+          onBlur={saveRecent}
+          onKeyDown={(e) => e.key === "Enter" && saveRecent()}
+        />
+      </label>
+      <p className="muted small">{t("explorer.recentConnectionsHint", { max: MAX_RECENT_CONNECTIONS })}</p>
       <SaveError setting="explorer" />
     </>
   );

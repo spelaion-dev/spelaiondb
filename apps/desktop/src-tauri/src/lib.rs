@@ -1455,6 +1455,40 @@ async fn recent_connections(state: State<'_, AppState>) -> CmdResult<Vec<RecentC
         .collect())
 }
 
+/// Takes a connection out of the recent ones (SDB-708): the explorer's "Remove from recent".
+/// The connection itself stays.
+#[command]
+async fn forget_recent_connection(
+    connection: ConnectionKeyItem,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CmdResult<()> {
+    let (scope, id) = {
+        let (config, id) = state.connection_config(&connection).await?;
+        (
+            spelaion_config::ConnectionKey::of(&config, &id).store_scope(),
+            id.to_string(),
+        )
+    };
+    state
+        .history
+        .forget_recent_connection(scope, id)
+        .await
+        .map_err(|e| e.to_string())?;
+    announce_recent_connections(&app);
+    Ok(())
+}
+
+/// The core changed the recent connections: every window reads them again.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type, tauri_specta::Event)]
+pub struct RecentConnectionsChanged;
+
+fn announce_recent_connections(app: &AppHandle) {
+    if let Err(e) = RecentConnectionsChanged.emit(app) {
+        eprintln!("the recent connections changed but not every window was told: {e}");
+    }
+}
+
 #[command]
 async fn list_history(
     search: String,
@@ -2270,6 +2304,7 @@ async fn suggest_connection_name(
 #[command]
 async fn delete_connection(
     connection: ConnectionKeyItem,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> CmdResult<()> {
     let (scope, id) = {
@@ -2287,6 +2322,7 @@ async fn delete_connection(
         .forget_last_database(scope.clone(), id.clone())
         .await;
     let _ = state.history.forget_recent_connection(scope, id).await;
+    announce_recent_connections(&app);
     state.reload().await;
     Ok(())
 }
@@ -2814,6 +2850,7 @@ async fn connect(
         .history
         .use_recent_connection(history_workspace, id.to_string())
         .await;
+    announce_recent_connections(window.app_handle());
     let connected = match (was_lost, lost_tunnel) {
         (true, Some(true)) => format!("reconnected to {id} through a new tunnel"),
         (true, _) => format!("reconnected to {id}"),
@@ -2972,6 +3009,7 @@ async fn connect_from_session(
         .history
         .use_recent_connection(history_workspace, used)
         .await;
+    announce_recent_connections(&app);
     Ok(FromSessionOutcome::Connected { server_version })
 }
 
@@ -7631,6 +7669,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             files::recent_files,
             files::forget_recent_file,
             recent_connections,
+            forget_recent_connection,
             files::restore_tabs_for_workspace,
             files::save_tabs,
             files::flush_tabs,
@@ -7931,6 +7970,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             plugins::PluginInstallChanged,
             plugins::PluginsChanged,
             preferences_sync::PreferencesChanged,
+            RecentConnectionsChanged,
             launch::LaunchRequested,
             approvals::ApprovalsChanged,
             update_state::UpdateChanged,

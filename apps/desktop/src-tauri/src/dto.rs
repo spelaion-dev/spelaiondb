@@ -1108,6 +1108,7 @@ pub struct ExplorerPreferencesItem {
     pub connected_only: bool,
     pub server_side_filters: bool,
     pub link_with_editor: bool,
+    pub recent_connections: u32,
 }
 
 impl From<spelaion_core::ExplorerPreferences> for ExplorerPreferencesItem {
@@ -1120,6 +1121,7 @@ impl From<spelaion_core::ExplorerPreferences> for ExplorerPreferencesItem {
             connected_only,
             server_side_filters,
             link_with_editor,
+            recent_connections,
         } = p;
         Self {
             show_system,
@@ -1129,6 +1131,7 @@ impl From<spelaion_core::ExplorerPreferences> for ExplorerPreferencesItem {
             connected_only,
             server_side_filters,
             link_with_editor,
+            recent_connections,
         }
     }
 }
@@ -1143,6 +1146,7 @@ impl From<ExplorerPreferencesItem> for spelaion_core::ExplorerPreferences {
             connected_only,
             server_side_filters,
             link_with_editor,
+            recent_connections,
         } = p;
         Self {
             show_system,
@@ -1152,6 +1156,7 @@ impl From<ExplorerPreferencesItem> for spelaion_core::ExplorerPreferences {
             connected_only,
             server_side_filters,
             link_with_editor,
+            recent_connections,
         }
     }
 }

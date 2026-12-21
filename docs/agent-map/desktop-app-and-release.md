@@ -28,7 +28,10 @@
   the smoke tests find it by `.welcome-panel`, `.welcome-actions button.primary` and the
   "Recent connections" and "Recent files" lists. A connection is "used" when `connect` or
   `connect_from_session` opens a session on it; agents, the CLI and connection tests do not
-  count. The user can change a command's keys (SDB-447, ADR-064): read a command's
+  count. The explorer's "Recent connections" section (SDB-708, `RecentSection` in `Sidebar.tsx`)
+  lists the same ones, `explorer.recentConnections` of them, narrowed by the explorer's filters;
+  its rows are not `ConnectionNode`s, so nothing is expanded twice. The core's commands that
+  change the list emit `RecentConnectionsChanged`, which the section reads it again on. The user can change a command's keys (SDB-447, ADR-064): read a command's
   keys with `commandKeys` (the user's or the default), never its `shortcut` alone, and bind the
   SQL editor's keys through `editorKeyBindings` (`editorActions.ts`). The user's changes come
   from the core (`shortcutPreferences.ts`), which checks the keys; the registry judges clashes
