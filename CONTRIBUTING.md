@@ -123,7 +123,10 @@ rebuilt.
 
 ### The smoke test
 Both drive the release build in `target/release` with `examples/demo` and a temporary personal
-folder, so they never touch your configuration, AI clients, kubeconfig or keychain. Both need
+folder, so they never touch your configuration, AI clients, kubeconfig or keychain. The Windows
+build with the `e2e` feature keeps every saved password in `e2e-keychain.json` in that folder,
+named by `SPELAION_E2E_KEYCHAIN`, instead of the system keychain (SDB-538); a release build has
+no code that reads that variable. Both need
 `python examples/demo/make-shop-db.py` run once (the Windows one runs it again at the start of
 every run, since the run changes that database) and the Docker services up
 (`docker compose -f testing/docker/compose.yaml up -d --wait`). The Windows test also needs six

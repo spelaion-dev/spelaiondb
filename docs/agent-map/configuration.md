@@ -57,6 +57,12 @@
   Tests: `tests/connection_names.rs`.
   Every password written to the keychain goes through `secrets::store`, which reads it back
   (a store that answers `Ok` and keeps nothing is an error); never call `keychain_set` directly.
+  `test_keychain.rs` is a keychain in a plain JSON file for the Windows smoke (SDB-538), installed
+  as `keyring-core`'s default store through `secrets::choose_store`, so `SystemBackend` runs as in
+  a release. `use_test_keychain` and `choose_store` exist only with the `test-keychain` feature,
+  which only `spelaion-desktop`'s `e2e` turns on (its `e2e_keychain.rs` reads
+  `SPELAION_E2E_KEYCHAIN`); `apps/desktop/scripts/e2e-feature.test.mjs` checks the gates, the
+  manifests and the workflows. Keep it that way: nothing a release reads may choose it.
   A secret's command (`cmd:`, so the cloud token presets too, and `op read` for `op://`) has
   a time limit, `secrets::SECRET_COMMAND_LIMIT`, 30 seconds (SDB-510): past it, the program and
   every process it started are killed (its process group on Unix, a job object on Windows,
