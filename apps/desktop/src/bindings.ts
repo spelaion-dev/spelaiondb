@@ -404,6 +404,11 @@ export const commands = {
 	 */
 	recentConnections: () => typedError<RecentConnectionItem_Serialize[], string>(__TAURI_INVOKE("recent_connections")),
 	/**
+	 *  Takes a connection out of the recent ones (SDB-708): the explorer's "Remove from recent".
+	 *  The connection itself stays.
+	 */
+	forgetRecentConnection: (connection: ConnectionKeyItem_Deserialize) => typedError<null, string>(__TAURI_INVOKE("forget_recent_connection", { connection })),
+	/**
 	 *  The kept tabs of the window and of every open folder (ADR-075), checked by the core: every
 	 *  one comes back disconnected, in the window's order, with its text and a note when its
 	 *  connection or file is gone. A connection is looked up in the folder the tab was kept under
@@ -1656,6 +1661,7 @@ export const events = {
 	pluginsChanged: makeEvent<PluginsChanged, PluginsChanged>("plugins-changed"),
 	preferencesChanged: makeEvent<PreferencesChanged, PreferencesChanged>("preferences-changed"),
 	quitRequested: makeEvent<QuitRequested, QuitRequested>("quit-requested"),
+	recentConnectionsChanged: makeEvent<RecentConnectionsChanged, RecentConnectionsChanged>("recent-connections-changed"),
 	resultsWindowClosed: makeEvent<ResultsWindowClosed, ResultsWindowClosed>("results-window-closed"),
 	runChanged: makeEvent<RunChanged, RunChanged>("run-changed"),
 	sessionLost: makeEvent<SessionLost_Serialize, SessionLost_Deserialize>("session-lost"),
@@ -4204,6 +4210,7 @@ export type ExplorerPreferencesItem = {
 	connectedOnly: boolean,
 	serverSideFilters: boolean,
 	linkWithEditor: boolean,
+	recentConnections: number,
 };
 
 /**
@@ -7573,6 +7580,9 @@ export type RecentConnectionItem_Serialize = {
 	/**  Milliseconds since the Unix epoch. */
 	usedMs: number,
 };
+
+/**  The core changed the recent connections: every window reads them again. */
+export type RecentConnectionsChanged = null;
 
 export type RecentFileItem = {
 	path: string,

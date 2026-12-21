@@ -1,4 +1,5 @@
-// The welcome screen's recent connections (SDB-603, ADR-100 point 3). The core keeps which
+// The recent connections of the welcome screen (SDB-603, ADR-100 point 3) and of the explorer's
+// section (SDB-708). The core keeps which
 // connections the user opened a session on and when (`RecentConnectionItem`: an identity and a
 // time, nothing else); the page shows those the explorer lists now, as it lists them, so a
 // deleted connection, one of a folder that is closed or not trusted, or one the core no longer

@@ -36,6 +36,16 @@ runs it once, as you would: a Production connection asks for confirmation first,
 connection refuses, and it is saved in the connection's history. The explorer then lists the new
 database or schema.
 
+## Recent connections
+
+**Recent connections**, above the tree (under your bookmarks), lists the connections you used
+last, newest first, with when you used each one. Click a row to show the connection in the tree,
+or double-click it (or press **Enter**) to open a new query on it. Its right-click menu has
+**Remove from recent** (also **Del**), which takes it out of the list and keeps the connection.
+
+It lists 5 connections; change that in **Settings → Explorer** (1 to 20). The plug, the quick
+filter and the tags narrow this list as they narrow the tree.
+
 ## Show only connected connections, or find a name
 
 - **The plug** over the explorer shows only the connected connections (those opened in the

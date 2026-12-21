@@ -2958,8 +2958,24 @@ select {
   color: var(--warn-fg);
   font-size: var(--text-xs);
 }
-.bookmarks {
+.bookmarks,
+.recent-connections {
   margin-bottom: 6px;
+}
+.recent-connections .label {
+  flex-shrink: 0;
+  max-width: 60%;
+}
+.recent-detail {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-when {
+  flex-shrink: 0;
+  margin-left: auto;
 }
 .row.revealed {
   outline: 2px solid var(--accent);
