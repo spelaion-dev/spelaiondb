@@ -221,12 +221,18 @@ async function exportFormat(dialog) {
   return chosen === "other" ? dialog.getByRole("combobox", { name: "Other format" }).inputValue() : chosen;
 }
 
+// The app's keychain for the whole run (SDB-538): a build with the e2e feature keeps every saved
+// password in this file of the run's own folder instead of the system keychain, so a run never
+// writes the user's Credential Manager and an import of connections (ADR-088) can be tried.
+const testKeychain = join(userDir, "e2e-keychain.json");
+
 function startApp(extraEnv = {}, extraArgs = []) {
   return spawn(exe, [demo, ...extraArgs], {
     env: {
       ...process.env,
       ...extraEnv,
       SPELAION_USER_DIR: userDir,
+      SPELAION_E2E_KEYCHAIN: testKeychain,
       // Its window is kept out of the user's way (SDB-274, CONTRIBUTING.md): it opens without
       // taking the foreground and is moved left of every monitor at once, at its usual size, so the user's real
       // mouse and keyboard cannot reach it while they use the computer. Chromium would stop
@@ -8758,6 +8764,118 @@ try {
     await deleteSetup.getByRole("button", { name: "Delete connection", exact: true }).click();
     await deleteSetup.waitFor({ state: "detached" });
     await page.locator(".connection-row", { hasText: "PG session setup" }).waitFor({ state: "detached" });
+  }
+
+  step("Settings › Connections: a personal connection and its saved password move in an encrypted file, deleted and imported back, then connect without asking (ADR-088, SDB-538)");
+  {
+    // The app keeps its passwords in the run's own test keychain (SPELAION_E2E_KEYCHAIN, a build
+    // with the e2e feature), so this import never writes the user's Credential Manager.
+    const keychainAccounts = () => {
+      if (!existsSync(testKeychain)) return {};
+      return Object.assign({}, ...Object.values(JSON.parse(readFileSync(testKeychain, "utf8"))));
+    };
+    // A name with the run's tag, so two runs never meet over its file or its keychain entry. It
+    // makes nothing on the server: its one query reads current_user.
+    const name = `Moved PG ${runTag}`;
+    const slug = `moved-pg-${runTag}`;
+    const ownEntries = () => Object.entries(keychainAccounts()).filter(([account]) => account.includes(slug));
+    const filePassword = "Smoke-transfer-pw-1";
+    const file = join(userDir, `${slug}.spelaion-connections`);
+    const row = page.locator(".connection-row", { has: page.locator(".label", { hasText: new RegExp(`^${name}$`) }) });
+
+    // A personal PostgreSQL connection with its password saved.
+    await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+    const wizard = page.locator(".modal.wizard");
+    await wizard.locator(".engine-card", { hasText: "PostgreSQL" }).click();
+    await wizard.getByRole("heading", { name: "New PostgreSQL connection" }).waitFor();
+    await wizard.getByLabel("Name", { exact: true }).fill(name);
+    await wizard.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+    await wizard.getByLabel("Port", { exact: true }).fill("15432");
+    await wizard.getByLabel("Database", { exact: true }).fill("spelaion");
+    await wizard.getByLabel("User", { exact: true }).fill("spelaion");
+    await wizard.getByLabel("Password", { exact: true }).fill("spelaion");
+    await wizard.getByRole("checkbox", { name: "Save password" }).check();
+    await wizard.getByRole("tab", { name: "Options" }).click();
+    await wizard.getByRole("radio", { name: "Personal", exact: true }).check();
+    await wizard.getByRole("button", { name: "Save", exact: true }).click();
+    await wizard.waitFor({ state: "detached" });
+    await row.waitFor();
+    assert.ok(existsSync(join(userDir, "connections", `${slug}.toml`)), "the connection is personal");
+    assert.deepEqual(ownEntries().map(([, secret]) => secret), ["spelaion"], "its password is in the test keychain");
+
+    // Export only this connection, with its password, into a file sealed with another one.
+    await page.evaluate((target) => (window.__spelaionSavePath = target), file);
+    await withSettings("connections", async (settings) => {
+      await settings.getByRole("button", { name: "Export personal connections…" }).click();
+      const form = settings.getByRole("group", { name: "Export personal connections" });
+      const choices = form.getByRole("list", { name: "Connections to export" }).locator("li");
+      for (let i = 0; i < (await choices.count()); i++) {
+        const choice = choices.nth(i);
+        const ours = (await choice.innerText()).trim().startsWith(name);
+        await choice.getByRole("checkbox").setChecked(ours);
+      }
+      await form.getByLabel("Password for the file", { exact: true }).fill(filePassword);
+      await form.getByLabel("Password again", { exact: true }).fill(filePassword);
+      await form.getByRole("button", { name: "Export…" }).click();
+      const done = settings.getByRole("status").filter({ hasText: `Exported 1 connections, 0 network profiles and 1 passwords to ${file}.` });
+      await done.waitFor();
+      await done.getByRole("button", { name: "Close", exact: true }).click();
+    });
+    await page.evaluate(() => delete window.__spelaionSavePath);
+    const sealed = readFileSync(file);
+    assert.equal(sealed.subarray(0, 8).toString("latin1"), "SPDBCONN", "an encrypted connections file");
+    assert.ok(!sealed.includes(Buffer.from(name)) && !sealed.includes(Buffer.from("127.0.0.1")), "nothing of the connection is readable in the file");
+
+    // Gone from this computer: its file and its password.
+    await (await connectionMenu(name)).getByRole("menuitem", { name: "Delete…" }).click();
+    const deleteMoved = page.getByRole("dialog", { name: "Delete connection?" });
+    await deleteMoved.getByRole("button", { name: "Delete connection", exact: true }).click();
+    await deleteMoved.waitFor({ state: "detached" });
+    await row.waitFor({ state: "detached" });
+    assert.deepEqual(ownEntries(), [], "deleting it forgot its password");
+
+    // Imported back: a wrong password opens nothing, the right one shows what comes, then adds it.
+    await page.evaluate((target) => (window.__spelaionOpenPath = target), file);
+    await withSettings("connections", async (settings) => {
+      await settings.getByRole("button", { name: "Import connections from a file…" }).click();
+      const ask = settings.getByRole("form", { name: "Password of the connections file" });
+      await ask.getByLabel("The file's password", { exact: true }).fill("Not-the-password");
+      await ask.getByRole("button", { name: "Open file", exact: true }).click();
+      await ask.getByRole("alert").filter({ hasText: /password is wrong, or the file was changed after it was exported.*Nothing was imported/ }).waitFor();
+      assert.deepEqual(ownEntries(), [], "a wrong password writes nothing");
+      await ask.getByLabel("The file's password", { exact: true }).fill(filePassword);
+      await ask.getByRole("button", { name: "Open file", exact: true }).click();
+      const preview = settings.getByRole("region", { name: "Import these connections?" });
+      await preview.waitFor();
+      const item = preview.locator('li[data-state="new"]', { hasText: `Connection: ${name}` });
+      await item.getByText("1 password").waitFor();
+      assert.equal(await preview.locator("li").count(), 1, "only the exported connection is in the file");
+      assert.deepEqual(ownEntries(), [], "nothing is written before the import");
+      await shot("sdb-538-connections-import-preview");
+      await preview.getByRole("button", { name: "Import connections", exact: true }).click();
+      const imported = settings.getByRole("status", { name: "Connections imported" });
+      await imported.locator('li[data-outcome="added"]', { hasText: slug }).waitFor();
+      await imported.getByRole("button", { name: "Close", exact: true }).click();
+    });
+    await page.evaluate(() => delete window.__spelaionOpenPath);
+    await row.waitFor();
+    assert.deepEqual(ownEntries().map(([, secret]) => secret), ["spelaion"], "the password went back to the keychain, not to a file");
+    assert.doesNotMatch(readFileSync(join(userDir, "connections", `${slug}.toml`), "utf8"), /^password\s*=\s*"/m, "the connection's file holds no password");
+
+    // It connects with the imported password: no password is asked.
+    const movedPanel = await newQuery(name, "select current_user as moved_user;");
+    await run(movedPanel);
+    await movedPanel.locator(ROWS, { hasText: "1 row" }).waitFor();
+    assert.equal(await page.getByRole("dialog").getByText(`Password for ${name}`).count(), 0, "the imported password was used");
+    await page.locator(".tabbar .tab.active .close").click();
+
+    // Leave the run as it was.
+    await (await connectionMenu(name)).getByRole("menuitem", { name: "Delete…" }).click();
+    const deleteAgain = page.getByRole("dialog", { name: "Delete connection?" });
+    await deleteAgain.getByRole("button", { name: "Delete connection", exact: true }).click();
+    await deleteAgain.waitFor({ state: "detached" });
+    await row.waitFor({ state: "detached" });
+    rmSync(file, { force: true });
   }
 
   step("a run of several reads on a read-only connection: every result says the connection is read-only, in the core's words (SDB-600)");

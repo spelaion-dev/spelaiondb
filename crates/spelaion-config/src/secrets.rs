@@ -307,10 +307,28 @@ pub fn key_passphrase_remembered(backend: &dyn SecretBackend, key: &std::path::P
 /// [`SECRET_COMMAND_LIMIT`].
 pub struct SystemBackend;
 
+/// Set once `keyring-core`'s default store has been chosen for this process.
+static STORE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+/// Makes `store` this process's keychain instead of the system's: only the smoke builds' test
+/// keychain (`test_keychain.rs`, SDB-538), and only with the `test-keychain` feature, which no
+/// release turns on. Refused once the system's store has been chosen.
+#[cfg(feature = "test-keychain")]
+pub(crate) fn choose_store(
+    store: std::sync::Arc<keyring_core::CredentialStore>,
+) -> Result<(), String> {
+    if STORE.get().is_some() {
+        return Err("the system keychain is already in use in this process".to_string());
+    }
+    keyring_core::set_default_store(store);
+    STORE
+        .set(())
+        .map_err(|()| "the system keychain is already in use in this process".to_string())
+}
+
 /// Picks the platform's keychain store. Only a success is kept: a Secret Service started
 /// after the app (or unlocked later) is found on the next use, without restarting.
 fn ensure_store() -> Result<(), String> {
-    static STORE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     if STORE.get().is_some() {
         return Ok(());
     }

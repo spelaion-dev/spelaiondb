@@ -11,6 +11,9 @@ mod dashboard;
 mod diagnostics;
 mod diagram;
 mod dto;
+// The smoke builds' keychain in a file (SDB-538), only with the `e2e` feature.
+#[cfg(feature = "e2e")]
+mod e2e_keychain;
 mod explorer_databases;
 mod file_dialog;
 mod files;
@@ -8139,6 +8142,13 @@ fn open_history(user_dir: &Path, log: &AppLog) -> QueryHistory {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // A smoke build keeps its passwords in the smoke's own file, never the user's keychain
+    // (SDB-538): chosen before anything reads a keychain, and only with the `e2e` feature.
+    #[cfg(feature = "e2e")]
+    if let Err(e) = e2e_keychain::from_env() {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
     let builder = specta_builder();
     #[cfg(debug_assertions)]
     if let Err(e) =

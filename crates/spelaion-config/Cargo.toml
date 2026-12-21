@@ -14,6 +14,12 @@ autotests = false
 name = "config"
 path = "tests/main.rs"
 
+[features]
+# A keychain in a plain file instead of the system's (test_keychain.rs, SDB-538): only for the
+# smoke test's builds, through `spelaion-desktop`'s `e2e` feature, never a release
+# (apps/desktop/scripts/e2e-feature.test.mjs checks that nothing else turns it on).
+test-keychain = []
+
 [dependencies]
 # DBeaver obscures its saved credentials with AES-128-CBC (dbeaver.rs); TablePlus encrypts
 # its exports in RNCryptor's format: PBKDF2-SHA1, AES-256-CBC, HMAC-SHA256 (tableplus.rs).
