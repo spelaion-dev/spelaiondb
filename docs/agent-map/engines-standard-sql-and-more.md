@@ -116,7 +116,10 @@
   REST API, GoogleSQL: a session per connection, queries as single-use reads, `BEGIN`/`COMMIT`/
   `ROLLBACK` driving a read-write transaction, DDL through the admin API), pinned in
   `plugins.toml`. A connection's `database` is `projects/<p>/instances/<i>/databases/<d>` and its
-  password an OAuth access token (a core secret: a `cmd:` secret may run gcloud). What the core
+  credential is Google's (ADR-095, SDB-557): see Firestore's below, which Spanner shares. Its
+  rules are `check_spanner` in `spelaion-config`'s `google.rs`; unlike Firestore's, a file may
+  name Google's host (files written before name it) and use Kubernetes to reach an emulator.
+  What the core
   has of it: `Engine::Spanner`, `spelaion-dialect`'s `spanner.rs` (GoogleSQL's lexer: backslash
   escapes, triple-quoted strings, `#` comments, backtick names), the guard through sqlparser's
   BigQuery dialect, and its default schema, which has no name, shown as `default` and left out of
@@ -151,7 +154,7 @@
     signed or run twice for one connect. `tests/google_renewal.rs` opens a `cmd:` session on a
     recording driver past an hour with tokio's paused clock (the command prints a new token
     each run). `compact_service_account_key` is what a form stores in
-    the keychain. Bigtable takes this same model; Spanner keeps its own until SDB-557.
+    the keychain. Bigtable takes this same model; Spanner took it in SDB-557.
   - `spelaion-dialect`'s `firestore.rs`: the query builder of Firestore's libraries
     (`collection`, `collectionGroup`, `doc`, then `where`, `orderBy`, `limit`, `offset`,
     `select`, `get`), each statement the `runQuery` body or the document's name the plugin is
