@@ -118,7 +118,9 @@
   `plugins.toml`. A connection's `database` is `projects/<p>/instances/<i>/databases/<d>` and its
   credential is Google's (ADR-095, SDB-557): see Firestore's below, which Spanner shares. Its
   rules are `check_spanner` in `spelaion-config`'s `google.rs`; unlike Firestore's, a file may
-  name Google's host (files written before name it) and use Kubernetes to reach an emulator.
+  name Google's host (files written before name it) and use Kubernetes to reach an emulator,
+  whose host it then names too (a network profile is not in the file: the resolver refuses
+  Google's host through one).
   What the core
   has of it: `Engine::Spanner`, `spelaion-dialect`'s `spanner.rs` (GoogleSQL's lexer: backslash
   escapes, triple-quoted strings, `#` comments, backtick names), the guard through sqlparser's
