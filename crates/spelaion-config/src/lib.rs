@@ -48,6 +48,9 @@ mod resolve;
 mod secrets;
 mod settings_files;
 mod tableplus;
+// The smoke builds' keychain in a file (SDB-538): installable only with `test-keychain`.
+#[cfg(any(test, feature = "test-keychain"))]
+mod test_keychain;
 mod trust;
 mod tunnel_draft;
 mod types;
@@ -145,6 +148,8 @@ pub use settings_files::{
     plan_personal_files, read_personal_files,
 };
 pub use tableplus::{TableplusError, read_tableplus, tableplus_dir};
+#[cfg(feature = "test-keychain")]
+pub use test_keychain::use_test_keychain;
 pub use trust::{
     CONNECTION_TYPES_ITEM, FieldChange, ItemChange, KNOWN_HOSTS_ITEM, TrustStore, connection_item,
     team_known_hosts, tunnel_item,
