@@ -573,10 +573,12 @@ function ConnectionForm(props: {
   // SQL Server LocalDB (ADR-068): the instance is named in place of a host and reached through
   // its pipe on this machine, so there is no port, tunnel, Kubernetes or certificate to set.
   const localdb = (props.initial?.engineKind ?? props.engineKind) === "localdb";
-  // Firestore (ADR-095): without a host it is Google's own, whose host, port and TLS the core
-  // fixes and whose credential is a service account key or an access token; with a host it is
-  // the emulator, which takes no credential.
+  // Firestore and Spanner (ADR-095): without a host it is Google's own, whose host, port and
+  // TLS the core fixes and whose credential is a service account key or an access token; with a
+  // host it is the emulator, which takes no credential.
   const firestore = engine.id === "firestore";
+  const spanner = engine.id === "spanner";
+  const google = firestore || spanner;
   // A SQLite file may be on a server, opened there through an SSH tunnel (ADR-018).
   const remoteFile = engine.id === "sqlite";
   const tunnelsAllowed = (network && !localdb) || remoteFile;
@@ -632,7 +634,7 @@ function ConnectionForm(props: {
     engineKind: props.engineKind ?? null,
     externalEngine: engine.externalEngine ?? null,
     env: "",
-    host: prefill?.host || (localdb ? `${LOCALDB_PREFIX}${LOCALDB_DEFAULT}` : network && !firestore ? "localhost" : ""),
+    host: prefill?.host || (localdb ? `${LOCALDB_PREFIX}${LOCALDB_DEFAULT}` : network && !["firestore", "spanner"].includes(engine.id) ? "localhost" : ""),
     port: prefill?.port ?? null,
     database: prefill?.database ?? "",
     fileFolder,
@@ -795,7 +797,9 @@ function ConnectionForm(props: {
   const selectedType = pickedType(connectionTypes, draft.env, savedType);
   // The type may ask for approval itself: the core then asks whatever the connection says.
   const typeApproves = Boolean(selectedType?.safeguards.confirmAgentWrites);
-  const firestoreEmulator = firestore && draft.host.trim() !== "";
+  // A Spanner file may name Google's host: it is Google's own all the same.
+  const googleHost = spanner && draft.host.trim().toLowerCase() === "spanner.googleapis.com";
+  const emulator = google && draft.host.trim() !== "" && !googleHost;
   // What the core receives: the form's choices mapped to the configuration format.
   const passwordMode: PasswordMode =
     (!network && !fileLogin) || auth === "none"
@@ -823,17 +827,17 @@ function ConnectionForm(props: {
     kubernetes: tunnelsAllowed && network && useKubernetes ? kubernetes : null,
     // A LocalDB instance has no port and no certificate to verify (the core refuses both).
     ...(localdb ? { port: null, tlsCa: "", tlsMode: draft.tlsMode === "verify-ca" || draft.tlsMode === "verify-full" ? "prefer" : draft.tlsMode } : {}),
-    // Firestore has no user and no TLS of the file's; the emulator takes no credential, and
-    // Google's own has no port (the core refuses each, ADR-095).
-    ...(firestore
+    // A Google engine has no user and no TLS of the file's; the emulator takes no credential,
+    // and Google's own has no port of the file's (the core refuses each, ADR-095).
+    ...(google
       ? {
           user: "",
           tlsMode: "prefer" as TlsModeItem,
           tlsCa: "",
           tlsCert: "",
           tlsKey: "",
-          port: firestoreEmulator ? draft.port : null,
-          passwordMode: firestoreEmulator ? ("none" as PasswordMode) : passwordMode === "none" ? ("prompt" as PasswordMode) : passwordMode,
+          port: emulator ? draft.port : null,
+          passwordMode: emulator ? ("none" as PasswordMode) : passwordMode === "none" ? ("prompt" as PasswordMode) : passwordMode,
         }
       : {}),
     // ADR-056: nothing of what such an engine has not got yet is saved (the form hides it, but
@@ -853,7 +857,7 @@ function ConnectionForm(props: {
       ? { readOnly: false, sessionSetup: "", ignoreSetupErrors: false, defaultSchema: "", isolation: null }
       : {}),
   };
-  const typedPassword = auth === "password" && !firestoreEmulator ? password : "";
+  const typedPassword = auth === "password" && !emulator ? password : "";
   const busy = saving || test.running;
 
   // A TLS mode that does not check the server, on a host that is not this machine (SDB-395):
@@ -1096,7 +1100,7 @@ function ConnectionForm(props: {
     <>
       {auth === "password" && (
         <>
-          <Field label={firestore ? t("fields.firestoreCredential") : t("fields.password")}>
+          <Field label={google ? t("fields.googleCredential") : t("fields.password")}>
             <input
               type="password"
               name="password"
@@ -1118,7 +1122,7 @@ function ConnectionForm(props: {
             {t("fields.savePassword")}
           </label>
           <p className="muted small">{keychain === false ? t("auth.noKeychainHint") : savePassword ? t("auth.savedHint") : t("auth.askHint")}</p>
-          {firestore && <p className="muted small">{t("fields.firestoreCredentialHint")}</p>}
+          {google && <p className="muted small">{t("fields.googleCredentialHint")}</p>}
         </>
       )}
       {auth === "other" && (
@@ -1144,6 +1148,8 @@ function ConnectionForm(props: {
     ? ["main", "session", "options"] as FormTab[]
     : network && firestore
     ? ["main", "ssh", "session", "options"] as FormTab[]
+    : network && spanner
+    ? ["main", "ssh", "kubernetes", "session", "options"] as FormTab[]
     : network
     ? ["main", "ssl", "ssh", "kubernetes", "session", "options"] as FormTab[]
     : remoteFile
@@ -1264,15 +1270,15 @@ function ConnectionForm(props: {
                   </>
                 ) : (
                 <div className="form-pair">
-                  <Field label={firestore ? t("fields.firestoreHost") : t("fields.host")} className="grow">
+                  <Field label={google ? t("fields.firestoreHost") : t("fields.host")} className="grow">
                     <input
                       type="text"
                       value={draft.host}
-                      placeholder={firestore ? t("fields.firestoreHostPlaceholder") : ""}
+                      placeholder={firestore ? t("fields.firestoreHostPlaceholder") : spanner ? t("fields.spannerHostPlaceholder") : ""}
                       onChange={(e) => update({ host: e.target.value })}
                     />
                   </Field>
-                  {(!firestore || firestoreEmulator) && (
+                  {(!google || emulator) && (
                   <Field label={t("fields.port")} className="port">
                     <input
                       type="number"
@@ -1286,8 +1292,9 @@ function ConnectionForm(props: {
                   )}
                 </div>
                 )}
-                {firestore && <p className="muted small">{firestoreEmulator ? t("fields.firestoreEmulatorHint") : t("fields.firestoreGoogleHint")}</p>}
-                {!localdb && !firestore && tlsNote(tlsWarning)}
+                {firestore && <p className="muted small">{emulator ? t("fields.firestoreEmulatorHint") : t("fields.firestoreGoogleHint")}</p>}
+                {spanner && <p className="muted small">{emulator ? t("fields.firestoreEmulatorHint") : t("fields.spannerGoogleHint")}</p>}
+                {!localdb && !google && tlsNote(tlsWarning)}
                 {/* A libSQL server serves one database per address (ADR-058). */}
                 {engine.id !== "libsql" && (
                   <Field label={engine.id === "oracle" ? t("fields.serviceName") : t("fields.database")}>
@@ -1332,15 +1339,15 @@ function ConnectionForm(props: {
               </fieldset>
               <fieldset>
                 <legend>{t("sections.authentication")}</legend>
-                {firestoreEmulator ? (
-                  <p className="muted small">{t("fields.firestoreEmulatorAuth")}</p>
+                {emulator ? (
+                  <p className="muted small">{t(spanner ? "fields.spannerEmulatorAuth" : "fields.firestoreEmulatorAuth")}</p>
                 ) : (
                 <>
                 <Field label={t("fields.authentication")}>
                   <select aria-label={t("fields.authentication")} value={auth} onChange={(e) => { setAuth(e.target.value as AuthMethod); changed(); }}>
                     <option value="password">{t("auth.password")}</option>
                     <option value="env">{t("auth.env")}</option>
-                    {!firestore && <option value="none">{t("auth.none")}</option>}
+                    {!google && <option value="none">{t("auth.none")}</option>}
                     {passwordless && <option value="token">{t("auth.token")}</option>}
                     {initial?.passwordMode === "other" && <option value="other">{t("auth.other")}</option>}
                   </select>
@@ -1359,7 +1366,7 @@ function ConnectionForm(props: {
                     <p className="muted small">{t(`cloudToken.${cloudToken}Hint`)}</p>
                   </>
                 )}
-                {!firestore && (
+                {!google && (
                 <Field label={t("fields.user")}>
                   <input type="text" value={draft.user} autoComplete="off" onChange={(e) => update({ user: e.target.value })} />
                 </Field>

@@ -984,8 +984,8 @@ impl Engine {
             Engine::Impala => Some(21050),
             // The HTTP query handler; 443 on Databend Cloud.
             Engine::Databend => Some(8000),
-            // Google's REST endpoint; the emulator's is 9020.
-            Engine::Spanner => Some(443),
+            // The emulator's: Google's own host and port are the core's (ADR-095).
+            Engine::Spanner => Some(9020),
             Engine::Elasticsearch | Engine::Opensearch => Some(9200),
             Engine::Solr => Some(8983),
             Engine::Meilisearch => Some(7700),
