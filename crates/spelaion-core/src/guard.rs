@@ -2066,8 +2066,8 @@ mod tests {
                 "{engine}"
             );
             // Still a question: what neither sqlparser nor the narrow reader reads (a comment
-            // included), and SHOW CREATE USER, which prints a password hash and is left for a
-            // decision.
+            // included), and SHOW CREATE USER, which prints a password hash and stays a
+            // question (ADR-053, SDB-565).
             for sql in [
                 "show create user u",
                 "show create database d /* why */",

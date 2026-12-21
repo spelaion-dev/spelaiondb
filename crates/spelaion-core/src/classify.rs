@@ -128,7 +128,8 @@ pub(crate) fn classify_read_only_statement(
 /// `SHOW CREATE SEQUENCE <name>` or `SHOW CREATE PACKAGE [BODY] <name>`, where a name is one or
 /// two plain or backquoted names joined by a dot, and an optional `;` ends it. They only print
 /// a definition. Anything else, a comment included, is left to the parser, which refuses it.
-/// `SHOW CREATE USER` is not one of them: it prints the account's password hash.
+/// `SHOW CREATE USER` is not one of them: it prints the account's password hash (ADR-053,
+/// SDB-565).
 fn mysql_show_create(engine: &str, sql: &str) -> bool {
     if !matches!(engine, "mysql" | "mariadb") {
         return false;
