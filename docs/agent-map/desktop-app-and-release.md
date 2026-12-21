@@ -119,9 +119,18 @@
   `testing/docker/keys` is missing or not in the `authorized_keys` of the checkout whose
   containers run (Compose's `working_dir` label); that name is the third copy of the CI cut.
   Each run writes `e2e-checkout.txt` in its temporary folder, and `full-smoke.ps1` removes only
-  its own checkout's folders and stops only an app that opened its own `examples\demo`. Still
-  shared between concurrent runs: the test servers' fixed tables, and `examples/demo` within one
-  checkout.
+  its own checkout's folders and stops only an app that opened its own `examples\demo`. What a
+  run makes on testing/docker's servers carries its suffix (SDB-664): `own("<name>")` gives
+  `<name>_r<pid in base 36, 7 wide>`; the fixed width keeps one run's name from being the start
+  of another's, since steps find rows by the text they contain. A new step that creates
+  anything on a shared server names it with `own()` (MySQL tables several steps read are
+  module-level constants), finds it by that name rather than by "the first row" or a count, and
+  leaves its drop to `e2e/run-objects.mjs`, which `smoke.mjs`'s last `finally` calls after the
+  app has closed: on the SQL servers it drops whatever the catalogs list with the suffix, on the
+  others the names it knows (OrientDB's class, Couchbase's key, SurrealDB's table and database,
+  the Firestore emulator's project), so a step that adds an object of a new kind there adds it
+  there too. Still shared: `examples/demo` within one checkout, and the fixtures the servers
+  start with, which the steps only read.
   Step selection (SDB-618, `e2e/steps.mjs`, flags in `CONTRIBUTING.md`): `--list`, `--from`,
   `--only` and `--skip` parse `smoke.mjs` with TypeScript and run a copy without the steps left
   out. Without them nothing changes, and CI uses none (it keeps `SPELAION_E2E_UNTIL`). A step is
