@@ -71,7 +71,9 @@
   port-forward` with any credential plugin it starts. All three start through
   `process_tree.rs`'s `ProcessTree::spawn` (a process group on Unix; on Windows a job object that
   ends its processes when closed, with `taskkill /T` when Windows refuses a job; no `unsafe`, no
-  other dependency) and never get a copy of their own. A secret's command (spelaion-config's
+  other dependency) and never get a copy of their own. So on Unix a hop command that reads the
+  terminal is stopped (SIGTTIN): we do not hand it the terminal (SDB-658), and its timeout says so
+  (`SshError::Timeout::command`). A secret's command (spelaion-config's
   `secrets.rs`, synchronous code) uses the same tree through `ProcessTree::spawn_sync` and
   `stop_sync`, with `OnDrop::Leave`: its tree is killed only at the time limit, never on drop.
   A close (and a hop or kubectl that fails while opening) waits until every process of the tree has exited (`ProcessTree::stop`); a drop,
