@@ -10881,7 +10881,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     const ownerPanel = await newQuery("Parts owner", "select count(*) as parts from parts;");
     await run(ownerPanel);
     await page.getByRole("dialog").getByText("Password for Parts owner").waitFor();
-    await page.getByRole("checkbox", { name: "Remember in the system keychain" }).uncheck();
+    // Asked each time (`prompt`), as a server's is: there is nowhere to remember it, so the
+    // dialog offers no keychain.
+    assert.equal(await page.getByRole("checkbox", { name: "Remember in the system keychain" }).count(), 0);
     await page.getByLabel("Password", { exact: true }).fill("owner-pw");
     await page.getByRole("button", { name: "Connect", exact: true }).click();
     await ownerPanel.locator(ROWS, { hasText: "1 row" }).waitFor({ timeout: 60_000 });
