@@ -10,6 +10,9 @@
 # without cleaning up leaves nothing behind for long. With --now it goes at once: run it so when
 # a card is done (AGENTS.md).
 #
+# This script and whatever called it name the folder too (it is their argument): their command
+# lines do not count.
+#
 # It never deletes a folder in use: one a running process was started from (a test executable,
 # the app), one a running command names (rustc --out-dir, the linker, cargo with it as its
 # target dir), or one whose cargo lock is held (a build running in it). Such a folder is kept
@@ -37,19 +40,48 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) windows=true ;; esac
 # The folder as an absolute path, in the forms a command line may write it.
 absolute() { (cd "$1" 2>/dev/null && pwd -P); }
 
+# This shell and its parents, as this system numbers them: one "pid" per line.
+ancestors() {
+  local pid=$$ parent
+  while [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
+    echo "$pid"
+    parent="$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | cut -d' ' -f2)"
+    pid="$parent"
+  done
+}
+
 # Whether a running process uses the folder (see the header).
 in_use() {
   local dir="$1"
   if $windows; then
-    local win
+    local win pid own=""
     win="$(cygpath -w "$dir")"
+    # The Windows ids of this shell and its MSYS parents, whose chain Windows may not keep.
+    for pid in $(ancestors); do
+      own+="$(cat "/proc/$pid/winpid" 2>/dev/null) "
+    done
     # Paths in command lines come with either slash; compare both, ignoring case.
-    DIR_BACK="$win" DIR_FWD="${win//\\//}" powershell.exe -NoProfile -NonInteractive -Command '
+    DIR_BACK="$win" DIR_FWD="${win//\\//}" OWN_PIDS="$own" powershell.exe -NoProfile -NonInteractive -Command '
       $back = $env:DIR_BACK.ToLower(); $fwd = $env:DIR_FWD.ToLower()
-      $busy = Get-CimInstance Win32_Process | Where-Object {
+      $all = @(Get-CimInstance Win32_Process)
+      $byId = @{}
+      foreach ($p in $all) { $byId[[int]$p.ProcessId] = $p }
+      # This PowerShell, the script that started it and their parents. A parent younger than its
+      # child is another process that took the id of one that ended.
+      $own = @{}
+      foreach ($start in @($PID) + @("$env:OWN_PIDS" -split " " | Where-Object { $_ })) {
+        $p = $byId[[int]$start]
+        while ($p -and -not $own.ContainsKey([int]$p.ProcessId)) {
+          $own[[int]$p.ProcessId] = $true
+          $parent = $byId[[int]$p.ParentProcessId]
+          if ($parent -and $parent.CreationDate -gt $p.CreationDate) { break }
+          $p = $parent
+        }
+      }
+      $busy = $all | Where-Object {
         $exe = "$($_.ExecutablePath)".ToLower(); $cmd = "$($_.CommandLine)".ToLower()
-        $exe.StartsWith($back) -or $cmd.Contains($back) -or $cmd.Contains($fwd)
-      } | Where-Object { $_.ProcessId -ne $PID }
+        $exe.StartsWith($back) -or (-not $own.ContainsKey([int]$_.ProcessId) -and ($cmd.Contains($back) -or $cmd.Contains($fwd)))
+      }
       $lock = Join-Path $env:DIR_BACK "debug\.cargo-lock"
       $locked = $false
       if (Test-Path $lock) {
@@ -59,10 +91,11 @@ in_use() {
     ' >/dev/null 2>&1
     return $?
   fi
-  local pid
+  local pid own
+  own=" $(ancestors | tr '\n' ' ')"
   for pid in /proc/[0-9]*; do
-    [ "$pid" = "/proc/$$" ] && continue
     if readlink "$pid/exe" 2>/dev/null | grep -qF "$dir/"; then return 0; fi
+    [[ "$own" == *" ${pid#/proc/} "* ]] && continue
     if tr '\0' ' ' < "$pid/cmdline" 2>/dev/null | grep -qF "$dir"; then return 0; fi
   done
   local lock="$dir/debug/.cargo-lock"
