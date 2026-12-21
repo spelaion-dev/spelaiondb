@@ -100,8 +100,9 @@
   rsfbclient's pure Rust client, vendored and patched there (its `vendor/rsfbclient-rust/
   PATCHED.md`: the server's own text for NUMERIC, DECIMAL, DECFLOAT, DATE, TIME and the zoned
   types, every blob, `OCTETS` as bytes, a connect timeout, `SET TRANSACTION`'s transaction,
-  nothing printed), pinned in `plugins.toml` (0.1.0). Its picker card says a running query
-  cannot be cancelled yet: the client sends no `op_cancel` (SDB-547). What the core has of it:
+  nothing printed, `op_cancel` from another thread with the wire encrypted or not), pinned in
+  `plugins.toml` (0.1.1). A running statement is cancelled (SDB-547); its picker card tells no
+  limitation. What the core has of it:
   `Engine::Firebird` (`database` is the path on the server or an alias), `spelaion-dialect`'s
   `firebird.rs` (`SET TERM`, PSQL modules kept whole, `q'{…}'`), `guard.rs`'s
   `firebird_unparsed_risk` (an `EXECUTE BLOCK` asks for a risky word or `EXECUTE STATEMENT`;
