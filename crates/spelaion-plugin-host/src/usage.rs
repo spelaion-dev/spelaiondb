@@ -77,6 +77,8 @@ mod windows {
     use super::Reading;
     use std::os::windows::io::AsRawHandle as _;
     use std::process::Child;
+    use std::sync::{Arc, Mutex, PoisonError};
+    use std::time::{Duration, Instant};
 
     /// A job of its own for the process, to read its processor time. Nothing is limited and
     /// closing the job does not end the process.
@@ -107,21 +109,45 @@ mod windows {
     /// The working sets of the job's other processes, added up; `None` if one cannot be read.
     /// One that has ended since the job's list was read counts nothing.
     fn others_memory(job: &win32job::Job, own: u32) -> Option<u64> {
-        let pids = job.query_process_id_list().ok()?;
-        let mut total = 0;
-        for pid in pids {
+        let mut others = Vec::new();
+        for pid in job.query_process_id_list().ok()? {
             let Ok(pid) = u32::try_from(pid) else {
                 return None;
             };
             if pid != own {
-                total += working_set(pid)?;
+                others.push(pid);
             }
         }
-        Some(total)
+        if others.is_empty() {
+            return Some(0);
+        }
+        let listing = listing(&others)?;
+        others.iter().try_fold(0, |total, &pid| {
+            Some(total + super::tasklist_working_set(&listing, pid)?)
+        })
     }
 
-    /// One process's working set, from `tasklist` (the system's own, by its full path).
-    fn working_set(pid: u32) -> Option<u64> {
+    /// How long one list of the system's processes serves the readings that follow it.
+    const LISTING_FOR: Duration = Duration::from_secs(1);
+
+    /// Every process of the system, as `tasklist` lists them (the system's own, by its full
+    /// path). It takes about a second to run, so the plugins read in a row share one list
+    /// (SDB-710); it is read again when it is old or lacks one of `pids`.
+    fn listing(pids: &[u32]) -> Option<Arc<str>> {
+        static LAST: Mutex<Option<(Instant, Arc<str>)>> = Mutex::new(None);
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((taken, text)) = &*last
+            && taken.elapsed() < LISTING_FOR
+            && pids.iter().all(|&pid| super::tasklist_lists(text, pid))
+        {
+            return Some(text.clone());
+        }
+        let text: Arc<str> = tasklist()?.into();
+        *last = Some((Instant::now(), text.clone()));
+        Some(text)
+    }
+
+    fn tasklist() -> Option<String> {
         use std::os::windows::process::CommandExt as _;
         // No console window: the app has none.
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -131,15 +157,25 @@ mod windows {
             .join("System32")
             .join("tasklist.exe");
         let output = std::process::Command::new(program)
-            .args(["/FO", "CSV", "/NH", "/FI", &format!("PID eq {pid}")])
+            .args(["/FO", "CSV", "/NH"])
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .creation_flags(CREATE_NO_WINDOW)
             .output()
             .ok()
             .filter(|output| output.status.success())?;
-        super::tasklist_working_set(&String::from_utf8_lossy(&output.stdout), pid)
+        Some(String::from_utf8_lossy(&output.stdout).into_owned())
     }
+}
+
+/// Whether `tasklist /FO CSV /NH`'s output has a line for the process: its id is the second
+/// field.
+#[cfg(any(test, windows))]
+pub(crate) fn tasklist_lists(output: &str, pid: u32) -> bool {
+    let pid = pid.to_string();
+    output
+        .lines()
+        .any(|line| line.split("\",\"").nth(1) == Some(pid.as_str()))
 }
 
 /// A process's working set in `tasklist /FO CSV /NH`'s output: its "Mem Usage" in KiB, written
@@ -277,6 +313,7 @@ mod tests {
     fn tasklist_memory_is_read_in_any_language() {
         let english = "\"java.exe\",\"4242\",\"Console\",\"1\",\"123,456 K\"\r\n";
         assert_eq!(tasklist_working_set(english, 4242), Some(123_456 * 1024));
+        assert!(tasklist_lists(english, 4242) && !tasklist_lists(english, 42));
         let spanish = "\"java, the runtime.exe\",\"77\",\"Console\",\"1\",\"1.652 KB\"\r\n";
         assert_eq!(tasklist_working_set(spanish, 77), Some(1652 * 1024));
         // Another process's line, or the message that none matches: it has ended.
