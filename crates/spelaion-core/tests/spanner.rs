@@ -532,3 +532,38 @@ fn the_core_fixes_googles_host_and_the_emulators_plain_http() {
     assert_eq!(emulator.params.port, 9020);
     assert_eq!(emulator.params.tls, spelaion_driver_api::TlsMode::Disable);
 }
+
+/// A network profile is not in the connection file: through it too, a credential goes nowhere
+/// and an emulator names its host.
+#[test]
+fn a_kubernetes_profile_takes_an_emulator_that_names_its_host() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let ws = Workspace::new("spanner-kube");
+    ws.write(
+        ".spelaion/tunnels/cluster.toml",
+        "schema_version = 1\n[kubernetes]\nresource = \"svc/spanner\"\n",
+    );
+    let base =
+        "schema_version = 1\nengine = \"spanner\"\ndatabase = \"p/i/d\"\ntunnel = \"cluster\"\n";
+    ws.write(
+        ".spelaion/connections/named.toml",
+        &format!("{base}host = \"localhost\"\n"),
+    );
+    ws.write(
+        ".spelaion/connections/unnamed.toml",
+        &format!("{base}password = {{ secret = \"prompt\" }}\n"),
+    );
+    let emulator = ws.resolved("named");
+    assert_eq!(emulator.params.tls, spelaion_driver_api::TlsMode::Disable);
+    let config = ws.config();
+    let mut trust = TrustStore::load(&ws.base.join("user")).unwrap();
+    trust.trust(&config).unwrap();
+    let Err(refused) = Resolver::new(&config, &trust, &SystemBackend).resolve(&ConnectionId {
+        source: Source::Workspace,
+        path: "unnamed".into(),
+    }) else {
+        panic!("a credential went through Kubernetes");
+    };
+    let refused = refused.to_string();
+    assert!(refused.contains("host = \"localhost\""), "{refused}");
+}

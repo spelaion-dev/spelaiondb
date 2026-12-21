@@ -15,17 +15,16 @@ pub const GOOGLE_PORT: u16 = 443;
 
 /// The Google host a connection reaches, when it is one of Google's own and not an emulator.
 /// Spanner files written before ADR-095 name it in `host`, so naming it means the same as
-/// leaving it out; through Kubernetes without a host it is an emulator in the cluster.
+/// leaving it out. An emulator always names its host, through Kubernetes too: a Kubernetes
+/// network profile (ADR-050) is not in the file, so its presence cannot decide this.
 pub(crate) fn googles_own(file: &ConnectionFile) -> Option<&'static str> {
     match file.engine {
         Engine::Firestore => file.host.is_none().then_some(FIRESTORE_HOST),
-        Engine::Spanner => match &file.host {
-            Some(host) => host
-                .trim()
-                .eq_ignore_ascii_case(SPANNER_HOST)
-                .then_some(SPANNER_HOST),
-            None => file.kubernetes.is_none().then_some(SPANNER_HOST),
-        },
+        Engine::Spanner => file
+            .host
+            .as_deref()
+            .is_none_or(|host| host.trim().eq_ignore_ascii_case(SPANNER_HOST))
+            .then_some(SPANNER_HOST),
         _ => None,
     }
 }
@@ -115,16 +114,14 @@ pub(crate) fn check_spanner(file: &ConnectionFile) -> Result<(), String> {
     }
     let tls = &file.tls;
     let default_mode = tls.mode == TlsModeConfig::default();
-    let expected_mode = if google {
-        TlsModeConfig::VerifyFull
+    // Google's host is verified whatever the file asks for, so a file that asked for TLS keeps
+    // working; only turning it off says something that would not happen.
+    let mode_ok = if google {
+        tls.mode != TlsModeConfig::Disable
     } else {
-        TlsModeConfig::Disable
+        default_mode || tls.mode == TlsModeConfig::Disable
     };
-    if !(default_mode || tls.mode == expected_mode)
-        || tls.ca.is_some()
-        || tls.cert.is_some()
-        || tls.key.is_some()
-    {
+    if !mode_ok || tls.ca.is_some() || tls.cert.is_some() || tls.key.is_some() {
         return Err(
             "Spanner's TLS is SpelaionDB's to decide: Google's host is always verified and the \
              emulator has none. Remove `[tls]`"
@@ -139,8 +136,8 @@ pub(crate) fn check_spanner(file: &ConnectionFile) -> Result<(), String> {
         }
         if file.kubernetes.is_some() {
             return Err(
-                "Google's Spanner is not reached through Kubernetes: set `host` to the \
-                 emulator's"
+                "Google's Spanner is not reached through Kubernetes: for an emulator there, \
+                 name its host (for example `host = \"localhost\"`)"
                     .into(),
             );
         }
@@ -148,7 +145,8 @@ pub(crate) fn check_spanner(file: &ConnectionFile) -> Result<(), String> {
             return Err(
                 "Google's Spanner needs a credential: set `password` to the secret holding a \
                  service account key or an access token (for example \
-                 `{ secret = \"keychain\" }`), or set `host` to an emulator's"
+                 `{ secret = \"keychain\" }`), or set `host` to an emulator's (through Kubernetes \
+                 too, for example `localhost`)"
                     .into(),
             );
         }
@@ -191,6 +189,15 @@ mod tests {
         assert!(spanner(&format!("port = 8443\n{password}")).is_err());
         assert!(spanner(&format!("user = \"u\"\n{password}")).is_err());
         assert!(spanner(&format!("{password}[tls]\nmode = \"disable\"\n")).is_err());
+        for mode in ["require", "verify-ca", "verify-full"] {
+            let tls = format!("{password}[tls]\nmode = \"{mode}\"\n");
+            assert_eq!(spanner(&tls), Ok(()), "{mode}");
+        }
+        // Through Kubernetes, the emulator names its host like anywhere else.
+        let cluster = "[kubernetes]\nresource = \"svc/spanner\"\n";
+        let unnamed = spanner(cluster).unwrap_err();
+        assert!(unnamed.contains("host = \"localhost\""), "{unnamed}");
+        assert_eq!(spanner(&format!("host = \"localhost\"\n{cluster}")), Ok(()));
     }
 
     #[test]
