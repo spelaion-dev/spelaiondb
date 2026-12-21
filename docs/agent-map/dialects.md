@@ -201,7 +201,9 @@
     `//` is a line comment, block comments nest and backquotes quote a name. Each hid a `DROP`
     from the standard reading. HSQLDB 2.7.4 scans `//` too, but its parser refuses every
     statement that holds it, a nested comment or a backquote, so it keeps the standard reading.
-    Not read: H2's `[…]` names, which only `MODE=MSSQLServer` takes.
+    H2's `[…]` names, which only `MODE=MSSQLServer` takes, are not read for the split:
+    `Dialect::other_split` reads them, and the guard asks when it cuts the script elsewhere
+    (SDB-709).
   - **At a line feed only**: MySQL 8.4 and MariaDB 11.4 (`--` and `#`, `PREPARE` of a string
     with `CHAR(13)`), SQLite 3.37 and libSQL 0.24.33, Oracle 26ai (`DBMS_SQL.PARSE` with
     `CHR(13)`), ClickHouse 25.8 (`--` and `#`), Databend 1.2.881, TDengine 3.3.6, SurrealDB
