@@ -95,8 +95,10 @@ address** empty and put your credential in **Service account key or access token
 address and port instead: it takes no credential.
 
 A connection file written for an earlier version, with `host = "spanner.googleapis.com"` and a
-token, keeps working. SpelaionDB sends a credential to that host only: a file that names another
-host and a password does not open, and says what to remove.
+token, keeps working, unless it turns TLS off or names certificates in `[tls]`. SpelaionDB sends
+a credential to that host only: a file that names another host and a password does not open, and
+says what to remove. An emulator reached through Kubernetes names its address too, for example
+`localhost`.
 
 ## Edit or delete a connection
 
