@@ -632,6 +632,18 @@ impl<'a> Resolver<'a> {
         // or an emulator, which speaks plain HTTP (ADR-095, points 5 and 6).
         let googles = crate::googles_own(file);
         let google = googles.is_some();
+        // The file's own rules cannot see a network profile: a credential never goes through one.
+        if google && kubernetes.is_some() {
+            return Err(ConfigError::new(
+                &entry.file_path,
+                format!(
+                    "Google's {} is not reached through Kubernetes: for an emulator there, name \
+                     its host (for example `host = \"localhost\"`)",
+                    file.engine.as_str()
+                ),
+            )
+            .into());
+        }
         let host = match googles
             .map(str::to_string)
             .map_or_else(|| text(&file.host), |host| Ok(Some(host)))?
