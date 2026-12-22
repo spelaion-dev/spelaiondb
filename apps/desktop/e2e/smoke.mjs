@@ -5128,10 +5128,16 @@ try {
     await customer.waitFor({ state: "detached" });
   }
 
-  step("connection menu: every action once, from a right click or the keyboard, and no row buttons", { needs: ["SQLite: aggregation"] });
+  step("connection menu: every action once, from a right click or the keyboard, and no row buttons");
   {
     const shopRow = page.locator('.connection-row:has-text("Shop (SQLite)")');
     assert.equal(await shopRow.locator("button:not(.twisty):not(.connection-tag)").count(), 0, "a connection row has no ⋯ or + button");
+    // The explorer has a session on it: the actions on its objects are there only then.
+    const folded = (await shopRow.locator(".twisty").getAttribute("aria-expanded")) !== "true";
+    if (folded) {
+      await shopRow.locator(".twisty").click();
+      await page.getByRole("button", { name: "Expand or collapse schema main", exact: true }).waitFor();
+    }
     const menu = await connectionMenu("Shop (SQLite)");
     const labels = () => menu.getByRole("menuitem").evaluateAll((items) => items.map((item) => item.getAttribute("aria-label")));
     assert.deepEqual(await labels(), [
@@ -5172,6 +5178,7 @@ try {
     await page.waitForFunction((count) => document.querySelectorAll('.tabbar [role="tab"]').length === count + 1, tabsBefore);
     await page.keyboard.press("Control+w");
     await page.waitForFunction((count) => document.querySelectorAll('.tabbar [role="tab"]').length === count, tabsBefore);
+    if (folded) await shopRow.locator(".twisty").click();
   }
 
   step("preferences follow every window: changed in the main window, shown in a connection's window, never written back from it (SDB-535)");
