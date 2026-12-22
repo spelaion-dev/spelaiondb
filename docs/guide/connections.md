@@ -100,9 +100,30 @@ a credential to that host only: a file that names another host and a password do
 says what to remove. An emulator reached through Kubernetes names its address too, for example
 `localhost`.
 
+## Organize connections in folders
+
+- **New folder:** right-click the empty space of the explorer, a folder or a connection and choose
+  **New folder…**. From a folder or a connection, the new one goes inside that folder. Type
+  `prod/eu` to make one inside another.
+- **Move:** drag a connection or a folder. Its row follows the pointer and the folder it would go
+  into lights up. Let go to move it, or press **Escape** to leave it where it was. Hold it over a
+  folded folder to open it, near the top or bottom to scroll, and over **No folder** to take it out
+  of its folder.
+- **Move without the mouse:** **Move to folder…** in its menu, which the **Menu** key or
+  **Shift+F10** opens.
+- **Delete a folder:** **Delete folder** in its menu, once it holds no connections.
+
+You can move a connection while you use it: its tabs, their text and their open transactions stay
+as they are. Its saved password, filters and bookmarks go with it.
+
+Project connections move among the folders of their own project, and personal ones among the
+personal folders. In a project, your team gets the move when you commit it; git does not keep empty
+folders, so they see a new folder once it holds a connection. Folders are listed by name; the
+connections in a folder cannot be put in an order of your own.
+
 ## Edit or delete a connection
 
-The **⋯** menu next to each connection has **Edit…** and **Delete…**.
+Right-click a connection for **Edit…** and **Delete…**.
 
 - Editing rewrites only the values you change, so comments and settings the form does not show
   are kept.

@@ -220,7 +220,10 @@
   around it.
   `relocate.rs` moves a connection to another folder (its file, its keychain password, and the
   trust pin as it was, so a move never makes a changed or new repository connection usable);
-  any change there needs tests that try to get around it (`tests/moves.rs`).
+  any change there needs tests that try to get around it (`tests/moves.rs`). It also moves a
+  whole folder in one rename, undone if the trust or a password cannot follow, and creates and
+  deletes empty folders (SDB-717). A move leaves the folder it empties; deleting a folder refuses
+  one that holds any file.
   `types.rs` resolves a connection's type (ADR-029): `env` names one by id (built-in `dev`,
   `test`, `prod`/`production`, or one in `.spelaion/connection-types.toml`, honoured only as
   trusted, or in the user's `connection-types.toml`); looks come from the user first, and

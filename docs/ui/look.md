@@ -249,5 +249,8 @@ Each role is defined for both themes:
 
 `--duration-fast` (120ms) for hover, press and color changes; `--duration-overlay` (180ms) for
 an overlay appearing (opacity, and a move of at most 4px); always with `--ease-out`. Never
-animate data, the grid, layout changes or anything while the user types. Under
-`prefers-reduced-motion` only opacity changes remain. A spinner appears only after 300ms.
+animate data, the grid, layout changes or anything while the user types. The one exception is
+what the user moves by hand in the explorer (SDB-717): the lifted row settles where it was let
+go, and the rows around it slide to their new places, once, in `--duration-overlay`, with
+`transform` only. Under `prefers-reduced-motion` only opacity changes remain (a dragged row still
+follows the pointer, and lands at once). A spinner appears only after 300ms.
