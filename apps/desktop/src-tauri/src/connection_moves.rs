@@ -183,16 +183,24 @@ async fn relocate(
             ));
         }
     }
-    state.reload().await;
-
-    let now = state.open_configs().await;
-    let shown = state.config().await;
-    let trust = TrustStore::load(&state.user_dir).map_err(|e| e.to_string())?;
     let folder = moves.first().and_then(|(from, _)| {
         ConnectionKey::of(config, from)
             .folder()
             .map(Path::to_path_buf)
     });
+    // Saved tasks name their connection by its identifier (SDB-718).
+    if !moves.is_empty()
+        && let Err(e) = crate::tasks::follow_moved_connections(state, folder.as_deref(), &moves)
+    {
+        warnings.push(format!(
+            "the connections moved, but some saved tasks still name their old place: {e}"
+        ));
+    }
+    state.reload().await;
+
+    let now = state.open_configs().await;
+    let shown = state.config().await;
+    let trust = TrustStore::load(&state.user_dir).map_err(|e| e.to_string())?;
     {
         let mut sessions = state.sessions.lock().await;
         state.moves.record(folder.as_deref(), &moves);
@@ -250,7 +258,7 @@ async fn relocate(
 /// Moves a connection to another folder (`""` for none) in its layer, also while it is in use:
 /// its sessions stay open. The core moves its file, its keychain password and, for a repository
 /// connection, what trust pinned for it, without adding any (ADR-022); its explorer filter,
-/// bookmarks, variables, history setting and saved tabs follow.
+/// bookmarks, variables, history setting, saved tabs and saved tasks follow.
 #[command]
 pub async fn move_connection(
     connection: ConnectionKeyItem,

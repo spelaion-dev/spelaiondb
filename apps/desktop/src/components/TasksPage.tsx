@@ -61,7 +61,9 @@ export function TasksPage() {
       (e: unknown) => setTasks({ kind: "failed", message: errorText(e) }),
     );
   }, []);
-  useEffect(load, [load]);
+  // Also when connections moved in another window: the tasks follow them in the core.
+  const moves = useApp((s) => s.movesRevision);
+  useEffect(load, [load, moves]);
 
   const list = tasks.kind === "ready" ? tasks.value : [];
   const task = list.find((item) => item.id === selected) ?? null;
