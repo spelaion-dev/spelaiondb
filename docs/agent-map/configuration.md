@@ -227,8 +227,11 @@
   A folder's move answers, and carries the password, pin and store rows of, every `.toml` in it,
   loaded or not (`folder_connections`, with the loader's own `toml_files`/`id_from_path`). A
   destination that exists keeps its name on disk (`Prod`, `EU West`) and only new parts are made
-  slugs (`destination_parts`): never `folder_parts` alone there. Every identifier a move answers
-  must be one the configuration loads afterwards.
+  slugs (`destination_parts`): never `folder_parts` alone there. A new connection, typed or
+  imported, and the check of a name in use find their folder the same way
+  (`ConnectionDraft::id`, `connection_name_taken`, SDB-720), so the file, the keychain entry and
+  the answer agree. Every identifier a move, a save or an import answers must be one the
+  configuration loads afterwards.
   `types.rs` resolves a connection's type (ADR-029): `env` names one by id (built-in `dev`,
   `test`, `prod`/`production`, or one in `.spelaion/connection-types.toml`, honoured only as
   trusted, or in the user's `connection-types.toml`); looks come from the user first, and

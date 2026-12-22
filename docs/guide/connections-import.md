@@ -11,7 +11,8 @@ Linux and macOS needs a settings file exported from HeidiSQL).
 
 Then choose the connections to import:
 
-- **Folder:** where they go, and whether to keep the client's folders inside it.
+- **Folder:** where they go, and whether to keep the client's folders inside it. A folder
+  you already have is used under its own name; a new one is named in lower case, with `-` for spaces.
 - **Passwords:** tick **Store the passwords … saved in the system keychain** to keep them;
   otherwise they are asked when connecting.
 - **A name already taken:** skip it, import it as a copy or replace the existing one.
