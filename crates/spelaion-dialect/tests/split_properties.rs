@@ -629,8 +629,10 @@ fn extra_atoms(label: &str) -> Vec<(u32, S)> {
             (1, backslash_string('"')),
             (1, doubled('`', '`')),
         ],
-        // A `--` comment goes on past a backslash right before a line feed (SDB-666).
+        // A `--` comment goes on past a backslash right before a line feed (SDB-666), and block
+        // comments nest (SDB-714).
         "spark" | "kyuubi" => vec![
+            (1, nested_comment()),
             (1, backslash_string('\'')),
             (1, backslash_string('"')),
             (1, doubled('`', '`')),
