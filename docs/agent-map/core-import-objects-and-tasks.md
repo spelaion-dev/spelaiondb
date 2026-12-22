@@ -76,7 +76,8 @@
   A task's tools are `Detect` or a folder, never a program. `run.rs`: `resolve_connection` is
   the one way the app and the CLI resolve a task's connection (a repository one from its folder
   alone with the personal layer; a personal one with the folders the task recorded, through
-  `Resolver::with_open_folders`); `run_task` records the run, asks for a prompt password before
+  `Resolver::with_open_folders`); a document names its connection by its id, so a move of the
+  connection rewrites it (`follow_moved_connections`, SDB-718); `run_task` records the run, asks for a prompt password before
   anything opens, prepares the run with the functions the dialogs call (`rerun_check` and
   `script_risks`, `plan_import`, `preview_dump`, `preview_restore`, `plan_sql_file`), stops for a
   yes exactly where the run by hand asks (`Questions::Ask` answers the question and records

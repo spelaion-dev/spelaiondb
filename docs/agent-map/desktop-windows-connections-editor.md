@@ -105,7 +105,8 @@
   connection as its tag.
 - Moving connections and their folders (SDB-717): a connection's id is its file's path, so a move
   changes it, also while it is in use. `src-tauri/src/connection_moves.rs` (`relocate`) moves the
-  files, then what names the connection by its id: the store, the open sessions
+  files, then what names the connection by its id: the store, the saved tasks
+  (`task::follow_moved_connections`, SDB-718), the open sessions
   (`OpenConnection::moved_to`; ask `connection_id()` and `resolved_now()`, never `resolved.id`),
   the windows, and sessions that were still opening (`MoveLog`, `AppState.moves`). No session is
   opened, closed or run again. The window that asked applies the moves from the answer and the
