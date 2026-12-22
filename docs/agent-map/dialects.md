@@ -208,9 +208,17 @@
     with `CHAR(13)`), SQLite 3.37 and libSQL 0.24.33, Oracle 26ai (`DBMS_SQL.PARSE` with
     `CHR(13)`), ClickHouse 25.8 (`--` and `#`), Databend 1.2.881, TDengine 3.3.6, SurrealDB
     4.0.1 (`--`, `#`, `//`) and InfluxDB 3.12.2 (DataFusion).
-  - **A server not known** (`flightsql`, a plugin's engine) is read with `LineBreak`, as
-    GizmoSQL and H2 are: the side that fails closed. InfluxDB 3 connects as `flightsql`, so a
-    lone carriage return in its comments reads as ending them.
+  - **A server not known** (`flightsql`, a plugin's engine) is `LineCommentEnd::Unknown`: read
+    as GizmoSQL and H2 are, and `Dialect::line_comment_end_unknown` has the guard ask before
+    text after a lone carriage return in a `--` comment (ADR-079, point 6, SDB-666; guard.rs's
+    `comment_carriage_returns`). InfluxDB 3 connects as `flightsql`, so it asks there too. An
+    engine whose answer is known says so with another `LineCommentEnd` and is not asked.
+  - **Spark goes on past a backslash right before a line feed** (`spark_opening` in `hive.rs`,
+    SDB-666): `SqlBaseLexer.g4`'s `'--' ('\\\n' | ~[\r\n])*`, the same in 3.5.3, 4.0.0 and
+    master; from the source, not run. Kyuubi is read the same, since it hands the statement to
+    its engine (Spark unless it is set to another). Hive's (`HiveLexerParent.g`) and Impala's
+    (`sql-scanner.flex`) lexers have no such rule. The guard's `Lexical` asks the dialect
+    (`continues_line_comments`), so a `WHERE` in the continued comment does not count.
   - **HSQLDB 2.7** (its `Scanner`'s source, not run) runs a `--` comment to the first
     carriage return after it, past any line feed, and only with none to the first line feed
     (`hsqldb_opening` in `standard.rs`). A carriage return the core does not send (only white
