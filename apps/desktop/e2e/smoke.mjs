@@ -1722,7 +1722,46 @@ try {
   await panel.locator(".cm-goto-line label", { hasText: "Ir a la línea" }).waitFor();
   assert.equal(await gotoInput.inputValue(), "3");
   await setLanguage("en");
+  // "Go to line" is drawn as the app's own panels in both themes (SDB-719), at the top right.
+  const appColors = (selector) => panel.locator(selector).evaluate((el) => {
+    const token = (name) => {
+      const probe = document.createElement("i");
+      probe.style.color = `var(${name})`;
+      document.body.append(probe);
+      const { color } = getComputedStyle(probe);
+      probe.remove();
+      return color;
+    };
+    const { backgroundColor, color, backgroundImage } = getComputedStyle(el);
+    return { ok: backgroundColor === token("--panel") && color === token("--fg") && backgroundImage === "none", backgroundColor, color, backgroundImage };
+  });
+  const looksLikeTheApp = async (...selectors) => {
+    for (const selector of selectors) {
+      const colors = await appColors(selector);
+      assert.ok(colors.ok, `${selector} does not have the app's colors: ${JSON.stringify(colors)}`);
+    }
+  };
+  const gotoParts = [".cm-goto-line", ".cm-goto-line .cm-textfield", ".cm-goto-line .cm-button"];
+  await looksLikeTheApp(...gotoParts);
+  await setTheme("dark", "dark");
+  await looksLikeTheApp(...gotoParts);
+  await shot("03-goto-line-dark");
+  await setTheme("light", "light");
+  const [gotoBox, editorBox] = await Promise.all([".cm-goto-line", ".cm-editor"].map((part) => panel.locator(part).boundingBox()));
+  assert.ok(gotoBox.y - editorBox.y < 12 && editorBox.x + editorBox.width - gotoBox.x - gotoBox.width < 32, "the box is at the editor's top right");
+  await shot("03-goto-line");
   await panel.locator(".cm-goto-line .cm-dialog-close").click();
+  await panel.locator(".cm-goto-line").waitFor({ state: "detached" });
+  // By the keyboard: the line, Enter, and typing goes on in the text.
+  await panel.locator(".cm-content").click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("Control+Alt+g");
+  await gotoInput.waitFor();
+  await page.keyboard.type("2");
+  await page.keyboard.press("Enter");
+  await panel.locator(".cm-goto-line").waitFor({ state: "detached" });
+  await panel.locator(".cm-activeLineGutter", { hasText: /^2$/ }).waitFor();
+  assert.ok(await panel.locator(".cm-content").evaluate((el) => el === document.activeElement), "the text has the focus again");
   await shot("03-sqlite");
 
   // Needs (e2e/steps.mjs): copies the aggregation result.
@@ -3126,6 +3165,40 @@ try {
   await page.getByRole("button", { name: "Historial de consultas", exact: true }).waitFor();
   await setLanguage("en");
   await shot("05-error");
+  // The editor's list of errors (SDB-719): the app's look in both themes, by keyboard and mouse.
+  {
+    const errors = panel.locator(".cm-panel-lint");
+    const entry = errors.getByRole("option", { name: /no such table: ordrs/ });
+    await panel.locator(".cm-content").click();
+    await page.keyboard.press("Control+Shift+M");
+    await entry.waitFor();
+    const colorOf = (token) => page.evaluate((name) => {
+      const probe = document.createElement("i");
+      probe.style.color = `var(${name})`;
+      document.body.append(probe);
+      const { color } = getComputedStyle(probe);
+      probe.remove();
+      return color;
+    }, token);
+    const style = (locator, name) => locator.evaluate((el, property) => getComputedStyle(el)[property], name);
+    for (const theme of ["dark", "light"]) {
+      await setTheme(theme, theme);
+      assert.equal(await style(errors, "backgroundColor"), await colorOf("--panel"), theme);
+      assert.equal(await style(errors, "color"), await colorOf("--fg"), theme);
+      assert.equal(await style(entry, "borderLeftColor"), await colorOf("--danger"), theme);
+      await shot(`05-error-list-${theme}`);
+    }
+    await errors.getByRole("listbox").focus();
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await entry.getAttribute("aria-selected"), "true");
+    assert.equal(await style(entry, "backgroundColor"), await colorOf("--accent-soft"));
+    await page.keyboard.press("Escape");
+    await errors.waitFor({ state: "detached" });
+    await page.keyboard.press("Control+Shift+M");
+    await entry.click();
+    await errors.getByRole("button", { name: "Close", exact: true }).click();
+    await errors.waitFor({ state: "detached" });
+  }
 
   // Needs (e2e/steps.mjs): the aggregation and the error in the history.
   step("history: successes, errors, search and reopening without execution", { needs: ["SQLite: aggregation", "error with its position underlined"] });
