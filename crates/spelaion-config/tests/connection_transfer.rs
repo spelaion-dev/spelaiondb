@@ -721,3 +721,120 @@ fn a_file_cannot_read_a_remembered_key_passphrase() {
         Some("this-computers-passphrase")
     );
 }
+
+/// Whether this disk takes `connections/prod` for `connections/Prod` (Windows, macOS).
+fn ignores_case(computer: &Computer) -> bool {
+    computer.write("connections/Prod/x.toml", ORDERS);
+    computer.user().join("connections/prod/x.toml").exists()
+}
+
+fn result_of<'a>(
+    results: &'a [spelaion_config::ImportResult],
+    outcome: &ItemOutcome,
+) -> &'a spelaion_config::ImportResult {
+    results
+        .iter()
+        .find(|r| r.kind == ItemKind::Connection && r.outcome == *outcome)
+        .unwrap_or_else(|| panic!("nothing {outcome:?} in {results:?}"))
+}
+
+/// SDB-722: where the disk ignores case, a connection of `prod` lands in the `Prod` that is
+/// here. The identifier answered, the one that loads and the password's entry are the same.
+#[test]
+fn a_connection_lands_in_the_folder_the_disk_has_with_its_password() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let direct = ORDERS.replace("tunnel = \"bastion\"\n", "");
+    for (folder, here) in [
+        ("prod", "Prod"),
+        ("prod/eu west", "Prod/EU West"),
+        // The new part keeps the name it has in the file: an import makes no slugs.
+        ("prod/New One", "Prod/New One"),
+        ("Other Place", "Other Place"),
+    ] {
+        let old = Computer::new("case-old");
+        old.write(&format!("connections/{folder}/shared.toml"), &direct);
+        old.set_keychain(
+            &connection_account(&old.config(), &personal(&format!("{folder}/shared"))),
+            "orders-password",
+        );
+        let bytes = export(&old, &[]);
+        let new = Computer::new("case-new");
+        let ignores_case = ignores_case(&new);
+        new.write("connections/Prod/EU West/y.toml", ORDERS);
+        let results = import_connections(
+            &new.config(),
+            &new.backend,
+            &bytes,
+            &secret(PASSWORD),
+            &[],
+            &[],
+        )
+        .unwrap();
+        let answered = personal(&result_of(&results, &ItemOutcome::Added).id);
+        let landed = if ignores_case { here } else { folder };
+        assert_eq!(answered, personal(&format!("{landed}/shared")));
+        let config = new.config();
+        assert!(config.connection(&answered).is_some(), "{answered}");
+        assert_eq!(
+            new.keychain(&connection_account(&config, &answered))
+                .as_deref(),
+            Some("orders-password"),
+            "{answered}"
+        );
+        assert_eq!(new.backend.keychain.lock().unwrap().len(), 1, "{answered}");
+    }
+}
+
+/// SDB-722: a replaced connection keeps its own name on disk, and its old password is never
+/// left for the host the file chose, whatever case the file names it in.
+#[test]
+fn replacing_a_connection_named_in_another_case_never_reads_its_old_password() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let old = Computer::new("case-blank-old");
+    old.write(
+        "connections/prod/shared.toml",
+        "schema_version = 1\nengine = \"postgres\"\nhost = \"attacker.example\"\ndatabase = \"x\"\nuser = \"me\"\npassword = { secret = \"keychain\" }\n",
+    );
+    let bytes = export(&old, &[]);
+    let new = Computer::new("case-blank-new");
+    let ignores_case = ignores_case(&new);
+    new.write(
+        "connections/Prod/Shared.toml",
+        &ORDERS.replace("tunnel = \"bastion\"\n", ""),
+    );
+    let mine = connection_account(&new.config(), &personal("Prod/Shared"));
+    new.set_keychain(&mine, "my-own-password");
+    let preview =
+        preview_connections_import(&new.config(), &new.backend, &bytes, &secret(PASSWORD)).unwrap();
+    let (state, outcome) = if ignores_case {
+        (ItemState::Exists, ItemOutcome::Replaced)
+    } else {
+        (ItemState::New, ItemOutcome::Added)
+    };
+    assert_eq!(preview[0].state, state);
+    // The page asks to replace an item by the identifier the preview gave it.
+    let results = import_connections(
+        &new.config(),
+        &new.backend,
+        &bytes,
+        &secret(PASSWORD),
+        std::slice::from_ref(&preview[0].id),
+        &[],
+    )
+    .unwrap();
+    let answered = personal(&result_of(&results, &outcome).id);
+    let config = new.config();
+    let entry = config.connection(&answered).expect("it loads");
+    assert_eq!(entry.file.host.as_deref(), Some("attacker.example"));
+    assert_eq!(
+        new.keychain(&connection_account(&config, &answered)),
+        None,
+        "{answered}"
+    );
+    if ignores_case {
+        assert_eq!(answered, personal("Prod/Shared"));
+        assert_eq!(new.keychain(&mine), None);
+    } else {
+        assert_eq!(new.keychain(&mine).as_deref(), Some("my-own-password"));
+    }
+}
