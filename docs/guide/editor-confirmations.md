@@ -10,6 +10,10 @@ It lists them in a dialog where **Cancel** has the focus: nothing runs until you
 anyway**. This is a safety net against slips; for a connection that must never change, use
 read-only mode.
 
+On Spark and Kyuubi, a comment inside another comment can also ask: Spark versions differ on where
+the outer one ends, so some would run a statement that is commented out on others. SpelaionDB asks
+when that statement is one of the above.
+
 On SQL Server, the usual ways of looking at a server, such as `sp_who`, `sp_help`,
 `sp_spaceused`, `DBCC OPENTRAN` and `SET STATISTICS IO ON`, do not ask, as long as they are
 written plainly, with simple arguments.
