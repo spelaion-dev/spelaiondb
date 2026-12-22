@@ -103,6 +103,15 @@ are in the same place (ADR-041, point 5; ADR-065, point 5: they keep the standar
      nested comments, and a script that its `MODE=MSSQLServer` brackets would cut elsewhere
      asks. The guide lists
      them.
+   - **A lone carriage return in a `--` comment, with more text after it on the line
+     (2026-12-22, SDB-666), only where the server is not known** (`flightsql`, and someone
+     else's plugin that names no dialect). DuckDB ends the comment there and InfluxDB 3 does
+     not, so neither reading is right for both. The core keeps reading it as ended (it sees
+     what such a server would run) and asks, because on the other servers that text is comment:
+     `update t set a = 1 -- c\r where id = 1` changes every row there. A Windows line end is not
+     one. GizmoSQL, H2 and HSQLDB are not asked: where each ends its comments is known
+     (SDB-551, SDB-665). Reading it as going on to the line feed was not taken: a server that
+     ends it at `\r` would run a statement the core never saw.
 7. **The query request, always, and once.** Every statement goes as a `CommandStatementQuery`.
    The core does not classify unknown SQL to choose between the query and the update request,
    and neither the core nor the plugin sends a statement a second time as the other, or after

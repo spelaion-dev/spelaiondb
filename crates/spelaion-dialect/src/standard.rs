@@ -17,42 +17,48 @@ pub struct StandardDialect {
     opening: Opening,
     /// See [`Dialect::other_split`].
     other: Option<&'static StandardDialect>,
+    /// See [`Dialect::line_comment_end_unknown`].
+    end_unknown: bool,
 }
 
 /// Where a server read the standard way ends a `--` comment (SDB-551). The standard leaves the
 /// newline to the implementation, and servers differ: `SELECT 1 AS a -- c\r, 2 AS b` returns
 /// two columns on DuckDB and one on InfluxDB 3.
 ///
-/// A server not known is read with [`LineCommentEnd::LineBreak`], the side that fails closed: a
-/// server that ends the comment at `\r` would run what a line-feed-only reading hides, while one
-/// that does not only has a comment read as code. InfluxDB 3 connects as `flightsql`, so it is
-/// read this way too.
+/// No one reading is right for a server not known. It is read as ending the comment at `\r`, so
+/// the core sees what such a server would run, and the guard asks before text that a server
+/// ending it only at `\n` would take for the comment's rest (SDB-666): there, `update t set a = 1
+/// -- c\r where id = 1` changes every row. InfluxDB 3 connects as `flightsql`, so it is read this
+/// way too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LineCommentEnd {
-    /// At a carriage return or a line feed: DuckDB's (GizmoSQL), and the reading of a server
-    /// not known.
+    /// At a carriage return or a line feed: DuckDB's (GizmoSQL).
     LineBreak,
+    /// Read as [`LineCommentEnd::LineBreak`], for a server not known.
+    Unknown,
     /// At the first carriage return after the comment, past any line feed before it, or, with
     /// none, at the first line feed: HSQLDB's `Scanner`.
     FirstCarriageReturn,
 }
 
 impl StandardDialect {
-    /// The standard reading, with `--` comments that end at a carriage return or a line feed.
+    /// The standard reading of a server not known, with `--` comments that end at a carriage
+    /// return or a line feed.
     pub const fn named(name: &'static str) -> Self {
-        Self::reading(name, LineCommentEnd::LineBreak)
+        Self::reading(name, LineCommentEnd::Unknown)
     }
 
     /// The standard reading, with `--` comments that end where `end` says.
     pub(crate) const fn reading(name: &'static str, end: LineCommentEnd) -> Self {
         let opening: Opening = match end {
-            LineCommentEnd::LineBreak => crate::trino::opening,
+            LineCommentEnd::LineBreak | LineCommentEnd::Unknown => crate::trino::opening,
             LineCommentEnd::FirstCarriageReturn => hsqldb_opening,
         };
         Self {
             name,
             opening,
             other: None,
+            end_unknown: matches!(end, LineCommentEnd::Unknown),
         }
     }
 
@@ -62,6 +68,7 @@ impl StandardDialect {
             name: "h2",
             opening: h2_opening,
             other: Some(&H2_BRACKETS),
+            end_unknown: false,
         }
     }
 }
@@ -71,6 +78,7 @@ static H2_BRACKETS: StandardDialect = StandardDialect {
     name: "h2",
     opening: h2_brackets_opening,
     other: None,
+    end_unknown: false,
 };
 
 /// [`h2_opening`], with names in `[…]` too, which end at the first `]` (SDB-709).
@@ -189,6 +197,10 @@ impl Dialect for StandardDialect {
 
     fn other_split(&self) -> Option<&'static dyn Dialect> {
         self.other.map(|other| other as &dyn Dialect)
+    }
+
+    fn line_comment_end_unknown(&self) -> bool {
+        self.end_unknown
     }
 }
 

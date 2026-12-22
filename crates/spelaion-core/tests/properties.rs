@@ -724,10 +724,26 @@ fn behind_a_marker() -> BoxedStrategy<(&'static str, String, String)> {
         quiet_statement(),
     )
         .prop_map(|(marker, hidden)| (hidden.clone(), format!("-- {marker}\n{hidden}")));
-    (
+    let known = (
         prop::sample::select(STANDARD_ENGINES),
         prop_oneof![backslash, dollar, comment],
+    );
+    // Only a server not known may end a `--` comment at the line feed alone (SDB-666): the core
+    // reads a string there, or code, where such a server reads the comment's rest.
+    let carriage_return = (
+        text_of("ab ;", 6),
+        quiet_statement(),
+        prop::sample::select(vec![("'", "--'"), ("\"", "--\""), ("/*", "--*/")]),
     )
+        .prop_map(|(before, hidden, (open, close))| {
+            let script = format!("select 1 -- {before}\r {open}\n; {hidden}; {close}");
+            (hidden, script)
+        });
+    let unknown = (
+        prop::sample::select(vec!["flightsql", "external"]),
+        carriage_return,
+    );
+    prop_oneof![3 => known, 1 => unknown]
         .prop_map(|(engine, (hidden, script))| (engine, hidden, script))
         .boxed()
 }
@@ -735,8 +751,8 @@ fn behind_a_marker() -> BoxedStrategy<(&'static str, String, String)> {
 proptest! {
     #![proptest_config(config(512))]
 
-    /// On the standard reading, a statement behind a backslash before a quote, or behind a dollar
-    /// quote, never runs unasked: the guard asks whatever the connection's type, and a run that
+    /// On the standard reading, a statement behind a backslash before a quote, behind a dollar
+    /// quote, or behind a carriage return in a comment, never runs unasked: the guard asks whatever the connection's type, and a run that
     /// skipped the question is refused by the core.
     #[test]
     fn a_statement_behind_another_readings_marker_never_runs_unasked(
@@ -760,7 +776,7 @@ proptest! {
     #[test]
     fn an_engine_with_a_dialect_is_never_asked_about_another_reading(
         which in 0..sql_dialects().len(),
-        sql in text_of("selct drop;'\"`$\\ \nab_1-/*", 40),
+        sql in text_of("selct drop;'\"`$\\ \r\nab_1-/*", 40),
     ) {
         let _turn = crate::serial::file_turn(module_path!());
         let (label, dialect) = sql_dialects().swap_remove(which);

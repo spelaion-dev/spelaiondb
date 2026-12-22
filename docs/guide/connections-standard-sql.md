@@ -28,6 +28,9 @@ and on a connection whose type confirms changes, before anything that is not cle
 **Text servers read differently.** A backslash before a quote (`'a\'b'`) or a dollar quote
 (`$$…$$`) means something else to many servers than to standard SQL. A script that holds one asks
 before running and shows the statements as SpelaionDB split them, so you can check them first.
+On Arrow Flight SQL, InfluxDB 3 and an added plugin's engine, so does a `--` comment with an old
+Mac line end (a carriage return alone) in it: some servers end the comment there and others go on
+to the next line.
 
 **On Flight SQL, each statement is sent once, as a query.** A server that takes changes only as
 updates refuses them, and its error is shown as it came.
