@@ -152,7 +152,10 @@
   `command`, an `aws` or `kubectl` path), never a password this computer already keeps (a
   `keychain:<name>` only with its value in the file and no other value here; an item's own entry
   the file does not carry is cleared), each item's secrets through `secrets::store` and then
-  its file, the keychain put back when a step fails. Any change there needs tests that try to get
+  its file, the keychain put back when a step fails. A connection is written, answered and its
+  entry named by the id it loads under here (`id_on_disk`, SDB-722): where the disk ignores case,
+  the folder and file that are here keep their names; new ones keep the file's, never slugs.
+  Any change there needs tests that try to get
   around it (`tests/connection_transfer.rs` and the format's own tests). Argon2 and blake2 build
   optimized in dev (the workspace's `Cargo.toml`): unoptimized, one key takes minutes.
   Importing connections from other clients (ADR-039): `import.rs` is the flow every client
