@@ -34,7 +34,12 @@ Part of the [Desktop UI guidelines](../ui-guidelines.md).
   show on hover, focus and selection, and are always in the context menu.
 - **The explorer is one tree (ADR-099).** Connection folders are folders of the same tree as a
   schema's: the same row, chevron, folder icon, muted name, count of what they hold and
-  indentation (`.connection-folder-row`); the whole row is where a dragged connection drops. With
+  indentation (`.connection-folder-row`); empty folders show too, unless something is filtered.
+  Dragging a connection or a folder (SDB-717, `explorerDrag.ts`) lifts its row: a copy
+  (`.explorer-ghost`) follows the pointer and the row is dimmed (`.dragged`). The whole block of
+  the folder it would drop into, with everything in it, is the target and is marked
+  (`.drop-into`); another scope's blocks go quiet (`.no-drop`), and "No folder" stays in reach at
+  the bottom of the tree without moving a row. Every drag has its menu item (Move to folder…). With
   several folders open (ADR-075), each open folder's group title (its name in sentence case, at
   600, and its Close) stands above its tree. A connection row is its chevron, its engine logo
   with a dot on the corner only while it is connected in the explorer or a tab

@@ -103,6 +103,21 @@
   connection; `add_connection` returns the new identity. Only a launch and the MCP page still
   look a bare id up with `connectionKey(id)`. The metadata search (`dbSearch.ts`) gets each
   connection as its tag.
+- Moving connections and their folders (SDB-717): a connection's id is its file's path, so a move
+  changes it, also while it is in use. `src-tauri/src/connection_moves.rs` (`relocate`) moves the
+  files, then what names the connection by its id: the store, the open sessions
+  (`OpenConnection::moved_to`; ask `connection_id()` and `resolved_now()`, never `resolved.id`),
+  the windows, and sessions that were still opening (`MoveLog`, `AppState.moves`). No session is
+  opened, closed or run again. The window that asked applies the moves from the answer and the
+  others from `ConnectionsMoved`, exactly once each (`applyMoves`, called by
+  `refreshConnections(moves)` in the same step as the new list). In the page,
+  `connectionMoveLog.ts` keeps the explorer's session key across a move (`explorerSession` and
+  `explorerConnectionOf` go through it), and code that compares a connection after an `await`
+  uses `movedSince(mark, key)`. A moved row is a new `ConnectionNode`: `takeResumed` tells it to
+  read its tree from the session still open. `explorerFolders.ts` says where a drag may drop;
+  the core checks every move again. Tests: `connection-moves.test.mjs`,
+  `explorer-folders.test.mjs`, the smoke's "explorer folders" step. The unit test of
+  `connection_moves.rs` runs on Linux CI only.
 - Open folders (ADR-075, SDB-500): `AppState::folders` (`src-tauri/src/open_folders.rs`) is
   the ordered list of open folders, at most `MAX_FOLDERS` (ten), each with its own `Config`
   (that folder alone with the personal layer) and its canonical root; the same root is never
