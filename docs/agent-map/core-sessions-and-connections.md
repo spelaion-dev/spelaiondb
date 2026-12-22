@@ -41,7 +41,8 @@
   and whose imports and data search it refuses, since it prepares neither), and
   `server_family.rs` reads which server a PostgreSQL or MySQL session reached from the server:
   one that does not enforce its engine's read-only transaction or session mode gets no agents,
-  streaming reads or read-only connections (unchecked PostgreSQL forks neither), and a
+  streaming reads or read-only connections, nor a data search except GreptimeDB's own (ADR-091,
+  `core-scripts-and-navigation.md`) (unchecked PostgreSQL forks neither), and a
   read-only connection's session mode is read back from the server after it is set (a MySQL
   fork that names itself as MySQL is caught there). A MySQL transaction's read-only
   mode cannot be read back, so a fork that accepts it and writes anyway must be recognised by

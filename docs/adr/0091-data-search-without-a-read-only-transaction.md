@@ -1,6 +1,6 @@
 # ADR-091: The data search on a server without a read-only transaction: base tables only, a fixed statement, the value bound
 
-- **Status:** Accepted (not implemented)
+- **Status:** Accepted (implemented)
 - **Date:** 2026-11-23 (accepted 2026-11-27, chosen over the proposal in #475)
 - **Extends:** ADR-043 (the data search reads each table inside the engine's read-only
   transaction) and ADR-020 (servers that do not enforce their engine's read-only modes get no
@@ -98,7 +98,7 @@ object. Whether that can write is a question about one engine, answered by check
   engine; nothing here changes that.
 
 ## Consequences
-- The data search works on GreptimeDB once the implementation card lands: GreptimeDB's variant
+- The data search works on GreptimeDB, with version 0.1.9 of the MySQL plugin: GreptimeDB's variant
   of the search's SQL (its `CONVERT … USING` and `COLLATE` are not supported there), the catalog
   check of point 2, the `?` binding in the MySQL plugin, and tests that try to get around it in
   `tests/mysql_family.rs` (a view over `flush_table`, an `information_schema` table, a name
