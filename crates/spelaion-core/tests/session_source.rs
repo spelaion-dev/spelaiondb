@@ -107,6 +107,19 @@ async fn after_a_saved_edit_a_session_made_from_an_open_one_uses_the_saved_file(
     .await
     .expect("opening");
 
+    // Moved to another folder while it is open (SDB-717), the same session answers under its new
+    // identifier, and so does what is opened from it.
+    assert_eq!(source.connection_id(), id);
+    source.moved_to(personal("prod/local"));
+    assert_eq!(source.connection_id(), personal("prod/local"));
+    assert_eq!(source.resolved_now().id, personal("prod/local"));
+    assert_eq!(
+        source.resolved_now().params.database,
+        source.resolved.params.database
+    );
+    assert_eq!(source.liveness().lost(), None);
+    source.moved_to(id.clone());
+
     // Nothing changed, or only another connection: the source's resolution is still current.
     assert_eq!(
         source_session(&opened, config.connection_definition(&id, false).as_ref()),

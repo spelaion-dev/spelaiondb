@@ -654,7 +654,7 @@ async fn open_run_session(
 ) -> CmdResult<spelaion_core::OpenConnection> {
     let (open, password, window) = self::source(state, source).await?;
     spelaion_core::open_connection(
-        open.resolved.clone(),
+        open.resolved_now(),
         &state.engines(),
         spelaion_core::OpenOptions {
             tunnels: state.tunnels.clone(),

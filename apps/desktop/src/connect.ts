@@ -4,6 +4,7 @@
 
 import { call, commands, type ConnectionTestResult, type ConnectResult } from "./api";
 import { explorerConnectionOf, explorerSession } from "./windowContext";
+import { moveMark, movedSince } from "./connectionMoveLog";
 import { databaseOf, listedConnection, tabConnection, tabOnConnection, type ConnectionKey } from "./connectionKey";
 import { runningOutsideTransactions } from "./closeQuestion";
 import { confirm } from "@tauri-apps/plugin-dialog";
@@ -315,6 +316,8 @@ export function connectTabFromExplorer(tabId: string, source: string, database?:
   const initial = useApp.getState().tabs.find((tab) => tab.id === tabId);
   const connection = initial ? tabConnection(initial) : null;
   if (!connection) return;
+  // It may move to another folder meanwhile: the tab goes on being on it (SDB-717).
+  const mark = moveMark();
   // A tab connected from another database's session is on that database (SDB-505).
   useApp.getState().updateTab(tabId, { database: sourceDatabase(source) });
   useApp.getState().setConnection(tabId, CONNECTING);
@@ -325,9 +328,9 @@ export function connectTabFromExplorer(tabId: string, source: string, database?:
       // tab connects as a new one does, from the saved file, then to the database it wanted.
       const session = outcome.kind === "connected"
         ? await opened(tabId, outcome.serverVersion)
-        : await openTabSession(tabId, connection);
+        : await openTabSession(tabId, movedSince(mark, connection));
       const tab = useApp.getState().tabs.find((item) => item.id === tabId);
-      if (!tab || !tabOnConnection(tab, connection) || !isConnecting(tab)) {
+      if (!tab || !tabOnConnection(tab, movedSince(mark, connection)) || !isConnecting(tab)) {
         if (session !== null) await call(commands.disconnect(tabId)).catch(() => undefined);
         return;
       }
@@ -341,7 +344,7 @@ export function connectTabFromExplorer(tabId: string, source: string, database?:
       const moved = lastDatabase ? await moveToLastDatabase(tabId, lastDatabase, session) : session;
       useApp.getState().setConnection(tabId, connectedWith(moved));
     } catch (e) {
-      failConnecting(tabId, connection, e);
+      failConnecting(tabId, movedSince(mark, connection), e);
     }
   })();
 }
@@ -391,26 +394,28 @@ async function lastTabDatabase(tabId: string, connection: ConnectionKey): Promis
 export function newQueryOnConnection(connection: ConnectionKey): string {
   const app = useApp.getState();
   const tabId = app.addTab(connection);
+  const mark = moveMark();
   useApp.getState().setConnection(tabId, CONNECTING);
   void (async () => {
     const lastDatabase = await lastTabDatabase(tabId, connection);
     const waiting = useApp.getState().tabs.find((item) => item.id === tabId);
-    if (!waiting || !tabOnConnection(waiting, connection) || !isConnecting(waiting)) return;
-    if (explorerSessionOpen(useApp.getState().explorerConnected, connection)) {
-      connectTabFromExplorer(tabId, explorerSession(connection), undefined, lastDatabase ?? undefined);
+    const now = movedSince(mark, connection);
+    if (!waiting || !tabOnConnection(waiting, now) || !isConnecting(waiting)) return;
+    if (explorerSessionOpen(useApp.getState().explorerConnected, now)) {
+      connectTabFromExplorer(tabId, explorerSession(now), undefined, lastDatabase ?? undefined);
       return;
     }
     try {
-      const own = await openSession(tabId, connection);
+      const own = await openSession(tabId, now);
       const session = own !== null && lastDatabase !== null ? await moveToLastDatabase(tabId, lastDatabase, own) : own;
       const tab = useApp.getState().tabs.find((item) => item.id === tabId);
-      if (!tab || !tabOnConnection(tab, connection) || !isConnecting(tab)) {
+      if (!tab || !tabOnConnection(tab, movedSince(mark, connection)) || !isConnecting(tab)) {
         if (session !== null) await call(commands.disconnect(tabId)).catch(() => undefined);
         return;
       }
       useApp.getState().setConnection(tabId, session === null ? DISCONNECTED : connectedWith(session));
     } catch (e) {
-      failConnecting(tabId, connection, e);
+      failConnecting(tabId, movedSince(mark, connection), e);
     }
   })();
   return tabId;

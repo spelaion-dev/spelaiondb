@@ -119,7 +119,7 @@ pub async fn connection_databases(
             // The connection's own database is its saved file's: a tab on another database
             // lists it too, so the tab's picker can go back to it (SDB-505).
             let own_name = config
-                .connection(&open.resolved.id)
+                .connection(&open.connection_id())
                 .and_then(|entry| entry.file.database.clone())
                 .unwrap_or_else(|| open.resolved.params.database.clone());
             let mut names = names;
@@ -224,7 +224,7 @@ pub async fn change_tab_database(
         .await;
     // Whether it is on another database than the connection's own, as its saved file says.
     let other_database = config
-        .connection(&opened.resolved.id)
+        .connection(&opened.connection_id())
         .and_then(|entry| entry.file.database.as_deref())
         != Some(opened.resolved.params.database.as_str());
     let replaced = {
@@ -238,6 +238,7 @@ pub async fn change_tab_database(
             opened.close().await;
             return Err("the tab or the folder changed while connecting".into());
         }
+        opened.moved_to(old.connection_id());
         let opened = Arc::new(opened);
         watch_session(&app, session.clone(), &opened);
         sessions.insert(
@@ -343,6 +344,7 @@ pub async fn connect_database(
         opened.close().await;
         return Err("the connection or the folder changed while connecting".into());
     }
+    opened.moved_to(own.connection_id());
     let opened = Arc::new(opened);
     watch_session(&app, session.clone(), &opened);
     sessions.insert(

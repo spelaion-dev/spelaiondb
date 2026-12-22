@@ -134,7 +134,10 @@ pub use programs::{
     PROGRAM_TEXT_SHOWN, ProgramKind, RepositoryProgram, RepositoryPrograms, UnreadFile,
     repository_programs,
 };
-pub use relocate::{Moved, connection_move_target, move_connection};
+pub use relocate::{
+    Moved, MovedFolder, connection_folders, connection_move_target, create_folder, delete_folder,
+    folder_move_target, move_connection, move_folder,
+};
 pub use renewal::{PasswordRenewal, RenewalError};
 pub use resolve::{
     LocalPort, OtherDatabases, Password, ResolvedConnection, ResolvedHop, ResolvedKubernetes,

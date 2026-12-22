@@ -515,7 +515,7 @@ async fn open_import_session(
         read_only_session: false,
     };
     match open_connection(
-        source_open.resolved.clone(),
+        source_open.resolved_now(),
         &state.engines(),
         options,
         state.results.clone(),

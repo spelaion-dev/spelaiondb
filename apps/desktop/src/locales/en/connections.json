@@ -638,8 +638,24 @@
     "noFolder": "No folder",
     "folderHint": "Nested folders with /, such as prod/eu. Empty for no folder.",
     "confirm": "Move",
-    "moving": "Moving…",
-    "inUse": "Disconnect the tabs that use {{name}} before moving it."
+    "moving": "Moving…"
+  },
+  "folders": {
+    "new": "New folder…",
+    "newTitle": "New folder",
+    "newIn": "New folder in {{name}}",
+    "nameHint": "Nested folders with /, such as prod/eu.",
+    "nameProjectHint": "Nested folders with /, such as prod/eu. git keeps no empty folders: your team sees it once it holds a connection.",
+    "create": "Create",
+    "creating": "Creating…",
+    "delete": "Delete folder",
+    "deleteHeld": "Move or delete its connections first.",
+    "deleteFailed": "Could not delete {{name}}: {{detail}}",
+    "menu": "Folder {{name}}",
+    "menuSpace": "Connection folders",
+    "moveInto": "The folder to put it in, such as prod/eu. Empty for no folder.",
+    "movePersonalHint": "It moves with its connections inside your personal connections. Their stored passwords, filters and bookmarks go with them.",
+    "moveProjectHint": "It moves with its connections inside the repository's .spelaion/connections/: your team sees the move when you commit it. Their stored passwords, filters and bookmarks go with them."
   },
   "engineChange": {
     "title": "Engine change",

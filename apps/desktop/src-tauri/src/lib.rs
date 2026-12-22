@@ -12,6 +12,7 @@ mod diagnostics;
 mod diagram;
 mod dto;
 // The smoke builds' keychain in a file (SDB-538), only with the `e2e` feature.
+mod connection_moves;
 #[cfg(feature = "e2e")]
 mod e2e_keychain;
 mod explorer_databases;
@@ -99,6 +100,8 @@ struct AppState {
     /// What this app's own command line asked to open (SDB-397), until the page takes it.
     launch: std::sync::Mutex<launch::LaunchSlot>,
     sessions: Mutex<HashMap<String, DesktopSession>>,
+    /// The connections moved to another folder, for sessions that were opening meanwhile.
+    moves: connection_moves::MoveLog,
     history: QueryHistory,
     /// Writes the open tabs to the local store on a deadline (ADR-036).
     tabs: TabKeeper,
@@ -478,6 +481,10 @@ impl AppState {
         let folders = self.folders.read().await;
         let open = folders.folders();
         Ok(OpenFoldersItem {
+            connection_folders: connection_moves::folder_items(
+                &folders.configs(),
+                &folders.shown(),
+            ),
             folders: open
                 .iter()
                 .map(|folder| OpenFolderItem {
@@ -1359,7 +1366,7 @@ async fn list_connections(state: State<'_, AppState>) -> CmdResult<Vec<Connectio
                 sessions
                     .values()
                     .filter(|session| {
-                        session.open.resolved.id == entry.id
+                        session.open.connection_id() == entry.id
                             && session.folder.as_deref() == key.folder()
                     })
                     .find_map(|session| {
@@ -2102,72 +2109,6 @@ async fn duplicate_connection(
     })
 }
 
-/// Moves a connection to another folder (`""` for none) in its layer. The core moves its
-/// file, its keychain password and, for a repository connection, what trust pinned for it,
-/// without adding any (ADR-022); its explorer filter, bookmarks, history setting and saved
-/// tabs follow. A connection in use is not moved: the UI disconnects it first.
-#[command]
-async fn move_connection(
-    connection: ConnectionKeyItem,
-    folder: String,
-    state: State<'_, AppState>,
-) -> CmdResult<MovedItem> {
-    let (config, id) = state.connection_config(&connection).await?;
-    let in_use = state
-        .sessions
-        .lock()
-        .await
-        .values()
-        .any(|session| session.open.resolved.id == id);
-    if in_use {
-        return Err("the connection is in use: disconnect it before moving it".into());
-    }
-    // Tabs waiting to be written carry the old identifier: written first, then moved with it.
-    state.tabs.flush().await.map_err(|e| e.to_string())?;
-    let (moved, workspace) = {
-        // Serialize the restriction switch with staging and moving the connection.
-        let _serialized = state.folders.write().await;
-        let destination = spelaion_config::connection_move_target(&config, &id, &folder)
-            .map_err(|e| e.to_string())?;
-        if destination != id {
-            let scope = spelaion_core::agent_workspace(&config, id.source)
-                .ok_or("the workspace for the connection's MCP restriction cannot be read")?;
-            state
-                .history
-                .stage_mcp_connection_move(scope, id.to_string(), destination.to_string())
-                .await
-                .map_err(|e| {
-                    format!("could not carry the MCP restriction to the destination: {e}")
-                })?;
-        }
-        let moved = state.change_trust(|trust| {
-            spelaion_config::move_connection(&config, trust, &id, &folder, &SystemBackend)
-        })?;
-        let workspace = match id.source {
-            Source::User => None,
-            Source::Workspace => Some(spelaion_config::repository_scope(&config)),
-        };
-        (moved, workspace)
-    };
-    let to = moved.id.to_string();
-    let settings = if moved.id == id {
-        Ok(())
-    } else {
-        state
-            .history
-            .move_connection(workspace, id.to_string(), to.clone())
-            .await
-    };
-    state.reload().await;
-    // The file is where the user put it: settings that could not follow are said, not undone.
-    settings
-        .map_err(|e| format!("the connection moved, but its explorer settings did not: {e}"))?;
-    Ok(MovedItem {
-        id: to,
-        password_moved: moved.password_moved,
-    })
-}
-
 /// The text Ctrl+C puts on the clipboard for a connection: without secrets or programs.
 #[command]
 async fn copy_connection(
@@ -2690,6 +2631,7 @@ async fn connect(
     let Some(folder) = state.folder.settled() else {
         return Err("the folder is changing; select a connection again".into());
     };
+    let moves = state.moves.mark();
     let (config, id) = state.connection_config(&connection).await?;
     let trust = TrustStore::load(&state.user_dir).map_err(|e| e.to_string())?;
     let (resolved, history_workspace, connection_folder, definition) = {
@@ -2814,6 +2756,9 @@ async fn connect(
         return Err("the folder changed while connecting; select a connection again".into());
     }
     let engine_mark = detected_engine_mark(&open);
+    // Moved to another folder while it was opening: it lands under its identifier now.
+    let id = state.moves.follow(moves, connection_folder.as_deref(), &id);
+    open.moved_to(id.clone());
     let open = Arc::new(open);
     watch_session(&app, session.clone(), &open);
     let old = sessions.insert(
@@ -2907,14 +2852,14 @@ async fn connect_from_session(
     let (resolved, password, definition) = {
         let config = state.config().await;
         let open = state.open_configs().await;
-        let id = &source_open.resolved.id;
-        let now = definition_now(&config, &open, &trust, id);
+        let id = source_open.connection_id();
+        let now = definition_now(&config, &open, &trust, &id);
         let current = opened
             .as_ref()
             .map(|opened| spelaion_core::session_source::source_session(opened, now.as_ref()));
         match current {
             Some(spelaion_core::session_source::SourceSession::Current) => {
-                (source_open.resolved.clone(), typed.clone(), now)
+                (source_open.resolved_now(), typed.clone(), now)
             }
             Some(spelaion_core::session_source::SourceSession::Changed) | None => {
                 // Edited since the source opened: the saved file, resolved as `connect` does.
@@ -2922,7 +2867,7 @@ async fn connect_from_session(
                 // login) is left to that path.
                 let Ok(fresh) = Resolver::new(&config, &trust, &SystemBackend)
                     .with_open_folders(&config_refs(&open))
-                    .resolve(id)
+                    .resolve(&id)
                 else {
                     return Ok(FromSessionOutcome::ConnectAgain);
                 };
@@ -2991,8 +2936,9 @@ async fn connect_from_session(
         open.close().await;
         return Err("the source connection or folder changed while connecting".into());
     }
+    open.moved_to(source_open.connection_id());
     let open = Arc::new(open);
-    let used = open.resolved.id.to_string();
+    let used = open.connection_id().to_string();
     watch_session(&app, session.clone(), &open);
     sessions.insert(
         session,
@@ -3087,7 +3033,7 @@ fn watch_session(app: &AppHandle, session: String, open: &Arc<OpenConnection>) {
         }
         // Into the app log by connection (SDB-537): an idle close is routine, a loss is not,
         // and a tunnel that went down is named as such.
-        let id = &watched.resolved.id;
+        let id = watched.connection_id();
         let tunnel_down = watched
             .tunnel_state()
             .and_then(|state| match &*state.borrow() {
@@ -3684,7 +3630,7 @@ pub(crate) async fn start_script(
         &sql,
         spelaion_core::HistoryScope {
             workspace,
-            connection: open.resolved.id.to_string(),
+            connection: open.connection_id().to_string(),
             database: (!open.resolved.params.database.is_empty())
                 .then(|| open.resolved.params.database.clone()),
             switchable_database: spelaion_core::statement_database::switches_database(
@@ -4017,7 +3963,7 @@ async fn variable_values(
     };
     let mut values: HashMap<String, String> = state
         .history
-        .connection_variables(workspace, open.resolved.id.to_string())
+        .connection_variables(workspace, open.connection_id().to_string())
         .await
         .map_err(|e| e.to_string())?
         .into_iter()
@@ -4628,7 +4574,7 @@ async fn open_read_session(
         read_only_session: true,
     };
     match open_connection(
-        source_open.resolved.clone(),
+        source_open.resolved_now(),
         &state.engines(),
         options,
         state.results.clone(),
@@ -6742,7 +6688,7 @@ async fn apply_new_schema(
     };
     let scope = spelaion_core::HistoryScope {
         workspace,
-        connection: open.resolved.id.to_string(),
+        connection: open.connection_id().to_string(),
         database: (!open.resolved.params.database.is_empty())
             .then(|| open.resolved.params.database.clone()),
         switchable_database: spelaion_core::statement_database::switches_database(
@@ -7710,7 +7656,10 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             delete_connection,
             change_connection_engine,
             duplicate_connection,
-            move_connection,
+            connection_moves::move_connection,
+            connection_moves::move_connection_folder,
+            connection_moves::create_connection_folder,
+            connection_moves::delete_connection_folder,
             copy_connection,
             paste_connection,
             get_connection_name_pattern,
@@ -7975,6 +7924,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             plugins::PluginsChanged,
             preferences_sync::PreferencesChanged,
             RecentConnectionsChanged,
+            connection_moves::ConnectionsMoved,
             launch::LaunchRequested,
             approvals::ApprovalsChanged,
             update_state::UpdateChanged,
@@ -8280,6 +8230,7 @@ pub fn run() {
         startup_plan: std::sync::Mutex::new(startup_plan),
         launch: std::sync::Mutex::new(launch_slot),
         sessions: Mutex::new(HashMap::new()),
+        moves: connection_moves::MoveLog::default(),
         history,
         tabs,
         pending: Pending::default(),

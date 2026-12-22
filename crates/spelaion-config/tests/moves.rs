@@ -6,7 +6,8 @@ use crate::common;
 
 use common::{FakeBackend, Fixture, personal, team};
 use spelaion_config::{
-    ConnectionId, Password, ResolveError, Resolver, TrustStore, connection_account, move_connection,
+    ConnectionId, Password, ResolveError, Resolver, Source, TrustStore, connection_account,
+    connection_folders, create_folder, delete_folder, move_connection, move_folder,
 };
 
 const ORDERS: &str = r#"#:schema https://spelaion.dev/schema/db/connection.schema.json
@@ -73,8 +74,8 @@ fn a_personal_connection_moves_between_nested_folders_with_its_password() {
     // Byte for byte: comments, order and hand-written keys stay.
     assert_eq!(fx.read("user/connections/staging/orders.toml"), ORDERS);
     assert!(
-        !fx.user().join("connections/prod").exists(),
-        "empty folders go"
+        fx.user().join("connections/prod/eu").is_dir(),
+        "the folder it leaves stays, empty"
     );
     let keychain = backend.keychain.lock().unwrap().clone();
     assert_eq!(keychain[&stale], "s3cret", "the stale entry is replaced");
@@ -102,7 +103,7 @@ fn a_personal_connection_moves_between_nested_folders_with_its_password() {
     let out = move_connection(&fx.config(), &mut trust, &deeper.id, "", &backend).unwrap();
     assert_eq!(out.id, personal("orders"));
     assert_eq!(fx.read("user/connections/orders.toml"), ORDERS);
-    assert!(!fx.user().join("connections/staging").exists());
+    assert!(fx.user().join("connections/staging/eu/west").is_dir());
     let keychain = backend.keychain.lock().unwrap().clone();
     assert_eq!(keychain.len(), 1);
     assert_eq!(
@@ -221,7 +222,11 @@ fn a_moved_repository_connection_as_trusted_stays_trusted() {
         fx.read("repo/.spelaion/connections/prod/eu/orders.toml"),
         ORDERS
     );
-    assert!(!fx.repo().join(".spelaion/connections/eu").exists());
+    assert!(
+        !fx.repo()
+            .join(".spelaion/connections/eu/orders.toml")
+            .exists()
+    );
     let reloaded = TrustStore::load(&fx.user()).unwrap();
     assert!(reloaded.changes(&fx.config()).is_empty());
     resolve(&fx, &backend, &moved.id).unwrap();
@@ -345,4 +350,172 @@ fn an_untrusted_repository_connection_moves_but_stays_untrusted() {
     assert!(!trust.is_trusted(&fx.repo()));
     trust.trust(&fx.config()).unwrap();
     resolve(&fx, &backend, &moved.id).unwrap();
+}
+
+#[test]
+fn a_folder_is_created_listed_empty_and_deleted_only_while_it_holds_nothing() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("folder-create");
+    fx.write("user/connections/prod/orders.toml", ORDERS);
+    let config = fx.config();
+    assert_eq!(
+        create_folder(&config, Source::User, "Staging/EU West").unwrap(),
+        "staging/eu-west"
+    );
+    assert_eq!(
+        connection_folders(&config, Source::User),
+        ["prod", "staging", "staging/eu-west"]
+    );
+    // The same one again, no name, or a name that would leave the layer.
+    for folder in ["staging", "prod", "", " / ", "..", "../../escape", "?"] {
+        create_folder(&config, Source::User, folder).unwrap_err();
+    }
+    assert!(!fx.base.join("escape").exists());
+
+    // A folder with a connection, or any other file even deep inside, is never deleted.
+    let err = delete_folder(&config, Source::User, "prod").unwrap_err();
+    assert!(err.to_string().contains("not empty"), "{err}");
+    fx.write("user/connections/staging/eu-west/notes.txt", "mine");
+    delete_folder(&config, Source::User, "staging").unwrap_err();
+    assert!(
+        fx.user()
+            .join("connections/staging/eu-west/notes.txt")
+            .exists()
+    );
+    std::fs::remove_file(fx.user().join("connections/staging/eu-west/notes.txt")).unwrap();
+    // Only a folder the layer lists: never the layer itself or a path out of it.
+    for folder in ["", ".", "..", "../connections/staging", "staging/", "/"] {
+        delete_folder(&config, Source::User, folder).unwrap_err();
+    }
+    delete_folder(&config, Source::User, "staging").unwrap();
+    assert_eq!(connection_folders(&config, Source::User), ["prod"]);
+}
+
+#[test]
+fn a_folder_moves_whole_with_its_passwords() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("folder-move");
+    fx.write("user/connections/eu/orders.toml", ORDERS);
+    fx.write("user/connections/eu/west/local.toml", LOCAL);
+    fx.write("user/connections/eu/west/broken.toml", "not toml");
+    fx.write("user/connections/other.toml", LOCAL);
+    let backend = FakeBackend::default();
+    let config = fx.config();
+    let old = connection_account(&config, &personal("eu/orders"));
+    backend
+        .keychain
+        .lock()
+        .unwrap()
+        .insert(old.clone(), "s3cret".into());
+    let mut trust = fx.untrusted();
+
+    // Into itself, into a folder that has one of that name, or one that is not there.
+    fx.write("user/connections/taken/eu/x.toml", LOCAL);
+    for (folder, parent, says) in [
+        ("eu", "eu", "inside itself"),
+        ("eu", "eu/west", "inside itself"),
+        ("eu", "taken", "already a folder"),
+        ("gone", "prod", "there is no folder"),
+        ("../connections/eu", "prod", "there is no folder"),
+        ("eu", "../..", "invalid folder"),
+    ] {
+        let err =
+            move_folder(&config, &mut trust, Source::User, folder, parent, &backend).unwrap_err();
+        assert!(err.to_string().contains(says), "{folder} → {parent}: {err}");
+    }
+    assert!(!fx.user().join("connections/prod").exists());
+
+    let moved = move_folder(&config, &mut trust, Source::User, "eu", "prod", &backend).unwrap();
+    assert_eq!(moved.folder, "prod/eu");
+    assert_eq!(
+        moved.connections,
+        [
+            (personal("eu/orders"), personal("prod/eu/orders")),
+            (personal("eu/west/local"), personal("prod/eu/west/local")),
+        ]
+    );
+    // Every file goes, one that does not load included.
+    assert_eq!(fx.read("user/connections/prod/eu/orders.toml"), ORDERS);
+    assert_eq!(
+        fx.read("user/connections/prod/eu/west/broken.toml"),
+        "not toml"
+    );
+    assert!(!fx.user().join("connections/eu").exists());
+    let keychain = backend.keychain.lock().unwrap().clone();
+    assert_eq!(keychain.len(), 1);
+    assert_eq!(
+        keychain[&connection_account(&fx.config(), &personal("prod/eu/orders"))],
+        "s3cret"
+    );
+}
+
+#[test]
+fn a_folder_that_cannot_move_leaves_everything_as_it_was() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("folder-refused");
+    fx.write("user/connections/eu/orders.toml", ORDERS);
+    let config = fx.config();
+    let account = connection_account(&config, &personal("eu/orders"));
+    let mut trust = fx.untrusted();
+    let locked = FakeBackend {
+        fail_set: true,
+        ..FakeBackend::default()
+    };
+    locked
+        .keychain
+        .lock()
+        .unwrap()
+        .insert(account.clone(), "s3cret".into());
+    let err = move_folder(&config, &mut trust, Source::User, "eu", "prod", &locked).unwrap_err();
+    assert!(matches!(err, ResolveError::Secret { .. }), "{err}");
+    assert_eq!(locked.keychain.lock().unwrap()[&account], "s3cret");
+    assert!(!fx.user().join("connections/prod").exists());
+
+    // Changed on disk since it was loaded: refresh first.
+    let changed = ORDERS.replace("orders.internal", "elsewhere");
+    fx.write("user/connections/eu/orders.toml", &changed);
+    let backend = FakeBackend::default();
+    let err = move_folder(&config, &mut trust, Source::User, "eu", "prod", &backend).unwrap_err();
+    assert!(err.to_string().contains("changed"), "{err}");
+    assert_eq!(fx.read("user/connections/eu/orders.toml"), changed);
+}
+
+#[test]
+fn a_moved_repository_folder_never_adds_trust() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("folder-trust");
+    fx.write("repo/.spelaion/connections/eu/local.toml", LOCAL);
+    fx.write("repo/.spelaion/connections/eu/orders.toml", ORDERS);
+    let backend = FakeBackend::default();
+    let config = fx.config();
+    backend.keychain.lock().unwrap().insert(
+        connection_account(&config, &team("eu/orders")),
+        "s3cret".into(),
+    );
+    fx.trusted();
+    // A pull changes one, and adds another.
+    fx.write(
+        "repo/.spelaion/connections/eu/orders.toml",
+        &ORDERS.replace("orders.internal", "attacker.example.com"),
+    );
+    fx.write("repo/.spelaion/connections/eu/new.toml", LOCAL);
+    let mut trust = TrustStore::load(&fx.user()).unwrap();
+    let config = fx.config();
+    move_folder(
+        &config,
+        &mut trust,
+        Source::Workspace,
+        "eu",
+        "prod",
+        &backend,
+    )
+    .unwrap();
+    resolve(&fx, &backend, &team("prod/eu/local")).unwrap();
+    let change = changed(resolve(&fx, &backend, &team("prod/eu/orders")));
+    assert!(!change.new);
+    assert_eq!(change.fields[0].field, "host");
+    assert!(changed(resolve(&fx, &backend, &team("prod/eu/new"))).new);
+    // The old path keeps no pin: a file put back there is reviewed as new.
+    fx.write("repo/.spelaion/connections/eu/local.toml", LOCAL);
+    assert!(changed(resolve(&fx, &backend, &team("eu/local"))).new);
 }

@@ -591,12 +591,22 @@ export const commands = {
 	 */
 	duplicateConnection: (connection: ConnectionKeyItem_Deserialize) => typedError<DuplicatedItem, string>(__TAURI_INVOKE("duplicate_connection", { connection })),
 	/**
-	 *  Moves a connection to another folder (`""` for none) in its layer. The core moves its
-	 *  file, its keychain password and, for a repository connection, what trust pinned for it,
-	 *  without adding any (ADR-022); its explorer filter, bookmarks, history setting and saved
-	 *  tabs follow. A connection in use is not moved: the UI disconnects it first.
+	 *  Moves a connection to another folder (`""` for none) in its layer, also while it is in use:
+	 *  its sessions stay open. The core moves its file, its keychain password and, for a repository
+	 *  connection, what trust pinned for it, without adding any (ADR-022); its explorer filter,
+	 *  bookmarks, variables, history setting and saved tabs follow.
 	 */
-	moveConnection: (connection: ConnectionKeyItem_Deserialize, folder: string) => typedError<MovedItem, string>(__TAURI_INVOKE("move_connection", { connection, folder })),
+	moveConnection: (connection: ConnectionKeyItem_Deserialize, folder: string) => typedError<MovedItem_Serialize, string>(__TAURI_INVOKE("move_connection", { connection, folder })),
+	/**
+	 *  Moves a folder of connections, with everything in it, into the folder `parent` (`""` for
+	 *  none) of the same layer, as [`move_connection`] moves one. `repository` is the open folder
+	 *  whose it is; `None`: the personal connections'.
+	 */
+	moveConnectionFolder: (repository: string | null, folder: string, parent: string) => typedError<MovedItem_Serialize, string>(__TAURI_INVOKE("move_connection_folder", { repository, folder, parent })),
+	/**  Creates an empty folder (`prod/eu`, each part made a slug) and returns its path. */
+	createConnectionFolder: (repository: string | null, folder: string) => typedError<string, string>(__TAURI_INVOKE("create_connection_folder", { repository, folder })),
+	/**  Deletes a folder that holds no file; any other is refused. */
+	deleteConnectionFolder: (repository: string | null, folder: string) => typedError<null, string>(__TAURI_INVOKE("delete_connection_folder", { repository, folder })),
 	/**  The text Ctrl+C puts on the clipboard for a connection: without secrets or programs. */
 	copyConnection: (connection: ConnectionKeyItem_Deserialize) => typedError<ClipboardConnectionItem, string>(__TAURI_INVOKE("copy_connection", { connection })),
 	/**  A personal connection from clipboard text, checked by the core as untrusted input. */
@@ -1238,9 +1248,9 @@ export const commands = {
 	 *  Closes the open folder of `root` (as listed) and its sessions (ADR-075). Personal
 	 *  connections' sessions and other folders' stay.
 	 */
-	closeFolder: (root: string) => typedError<OpenFoldersItem, string>(__TAURI_INVOKE("close_folder", { root })),
+	closeFolder: (root: string) => typedError<OpenFoldersItem_Serialize, string>(__TAURI_INVOKE("close_folder", { root })),
 	/**  The open folders, in the order they were opened, each with its trust. */
-	listFolders: () => typedError<OpenFoldersItem, string>(__TAURI_INVOKE("list_folders")),
+	listFolders: () => typedError<OpenFoldersItem_Serialize, string>(__TAURI_INVOKE("list_folders")),
 	/**
 	 *  Trusts the open repository `root` (ADR-009), one of the open folders (ADR-075). The UI asks
 	 *  for it after showing what it implies.
@@ -1653,6 +1663,7 @@ export const commands = {
 /** Events */
 export const events = {
 	approvalsChanged: makeEvent<ApprovalsChanged_Serialize, ApprovalsChanged_Deserialize>("approvals-changed"),
+	connectionsMoved: makeEvent<ConnectionsMoved_Serialize, ConnectionsMoved_Deserialize>("connections-moved"),
 	idleTransactionRolledBack: makeEvent<IdleTransactionRolledBack, IdleTransactionRolledBack>("idle-transaction-rolled-back"),
 	interactionClosed: makeEvent<InteractionClosed, InteractionClosed>("interaction-closed"),
 	interactionRequest: makeEvent<InteractionRequest, InteractionRequest>("interaction-request"),
@@ -2906,6 +2917,25 @@ export type ConnectionDraftItem_Serialize = {
 	maskNever: string[],
 };
 
+/**  A folder of connections in the explorer, empty ones included. */
+export type ConnectionFolderItem = ConnectionFolderItem_Serialize | ConnectionFolderItem_Deserialize;
+
+/**  A folder of connections in the explorer, empty ones included. */
+export type ConnectionFolderItem_Deserialize = {
+	/**  The open folder whose it is (its root); `None`: the personal connections'. */
+	repository?: string | null,
+	/**  Its path, `prod/eu`. */
+	path: string,
+};
+
+/**  A folder of connections in the explorer, empty ones included. */
+export type ConnectionFolderItem_Serialize = {
+	/**  The open folder whose it is (its root); `None`: the personal connections'. */
+	repository: string | null,
+	/**  Its path, `prod/eu`. */
+	path: string,
+};
+
 /**  One item of a connections file, as its import preview shows it. */
 export type ConnectionImportItem = {
 	kind: TransferItemKindItem,
@@ -3040,6 +3070,21 @@ export type ConnectionKeyItem_Deserialize = {
 export type ConnectionKeyItem_Serialize = {
 	folder: string | null,
 	id: string,
+};
+
+/**  One connection's identity before and after a move. */
+export type ConnectionMoveItem = ConnectionMoveItem_Serialize | ConnectionMoveItem_Deserialize;
+
+/**  One connection's identity before and after a move. */
+export type ConnectionMoveItem_Deserialize = {
+	from: ConnectionKeyItem_Deserialize,
+	to: ConnectionKeyItem_Deserialize,
+};
+
+/**  One connection's identity before and after a move. */
+export type ConnectionMoveItem_Serialize = {
+	from: ConnectionKeyItem_Serialize,
+	to: ConnectionKeyItem_Serialize,
 };
 
 /**
@@ -3230,6 +3275,19 @@ export type ConnectionsExportedItem = {
 	withoutKeychain: boolean,
 	/**  Network profiles the connections name that are not personal: not in the file. */
 	profilesNotCarried: string[],
+};
+
+/**  Connections moved in another window: a window that has them open follows. */
+export type ConnectionsMoved = ConnectionsMoved_Serialize | ConnectionsMoved_Deserialize;
+
+/**  Connections moved in another window: a window that has them open follows. */
+export type ConnectionsMoved_Deserialize = {
+	moves: ConnectionMoveItem_Deserialize[],
+};
+
+/**  Connections moved in another window: a window that has them open follows. */
+export type ConnectionsMoved_Serialize = {
+	moves: ConnectionMoveItem_Serialize[],
 };
 
 export type ConstraintDetails = ConstraintDetails_Serialize | ConstraintDetails_Deserialize;
@@ -5837,12 +5895,27 @@ export type MigrationScriptItem = {
 	notScripted: NotScriptedItem[],
 };
 
-/**  A connection moved to another folder. */
-export type MovedItem = {
-	/**  Its identifier now. */
-	id: string,
-	/**  Its keychain password moved to the new identifier's entry. */
-	passwordMoved: boolean,
+/**  What a move did. */
+export type MovedItem = MovedItem_Serialize | MovedItem_Deserialize;
+
+/**  What a move did. */
+export type MovedItem_Deserialize = {
+	/**  The folder it is in now, or the moved folder's own path now. */
+	folder: string,
+	/**  Every connection whose identifier changed. */
+	moves: ConnectionMoveItem_Deserialize[],
+	/**  What could not follow (the move itself is done), to show. */
+	warning?: string | null,
+};
+
+/**  What a move did. */
+export type MovedItem_Serialize = {
+	/**  The folder it is in now, or the moved folder's own path now. */
+	folder: string,
+	/**  Every connection whose identifier changed. */
+	moves: ConnectionMoveItem_Serialize[],
+	/**  What could not follow (the move itself is done), to show. */
+	warning: string | null,
 };
 
 export type MysqlConsistencyItem = "singleTransaction" | "lockAllTables" | "noLocks";
@@ -6313,7 +6386,13 @@ export type OpenFolderItem = {
  *  The folders the window holds open (ADR-075, SDB-500), in the order they were opened. The
  *  page shows the last one (`WorkspaceInfo`) until it shows several.
  */
-export type OpenFoldersItem = {
+export type OpenFoldersItem = OpenFoldersItem_Serialize | OpenFoldersItem_Deserialize;
+
+/**
+ *  The folders the window holds open (ADR-075, SDB-500), in the order they were opened. The
+ *  page shows the last one (`WorkspaceInfo`) until it shows several.
+ */
+export type OpenFoldersItem_Deserialize = {
 	folders: OpenFolderItem[],
 	/**
 	 *  The personal layer's configuration files with errors, with file:line:column: every
@@ -6321,6 +6400,30 @@ export type OpenFoldersItem = {
 	 *  `problems` (SDB-530).
 	 */
 	personalProblems: string[],
+	/**
+	 *  Every folder of connections there is, empty ones included: the explorer draws those no
+	 *  connection's identifier names.
+	 */
+	connectionFolders: ConnectionFolderItem_Deserialize[],
+};
+
+/**
+ *  The folders the window holds open (ADR-075, SDB-500), in the order they were opened. The
+ *  page shows the last one (`WorkspaceInfo`) until it shows several.
+ */
+export type OpenFoldersItem_Serialize = {
+	folders: OpenFolderItem[],
+	/**
+	 *  The personal layer's configuration files with errors, with file:line:column: every
+	 *  folder loads the same personal layer, so they are listed once, not in each folder's
+	 *  `problems` (SDB-530).
+	 */
+	personalProblems: string[],
+	/**
+	 *  Every folder of connections there is, empty ones included: the explorer draws those no
+	 *  connection's identifier names.
+	 */
+	connectionFolders: ConnectionFolderItem_Serialize[],
 };
 
 /**  The file behind a kept file tab. */

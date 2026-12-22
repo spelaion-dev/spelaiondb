@@ -17,7 +17,6 @@ import {
   connectedConnections,
   connectedWith,
   connectionBusy,
-  connectionInUse,
   connectionOpen,
   explorerSessionOpen,
   hasPendingEdits,
@@ -146,7 +145,7 @@ test("unsaved edits are pending ones or ones being applied", () => {
   assert.equal(savingEdits(tab({ savingEdits: true })), true);
 });
 
-test("over every tab: busy, in use and open answer for one connection", () => {
+test("over every tab: busy and open answer for one connection", () => {
   const tabs = [
     tab({ id: "a", connectionId: "pg", connectionState: CONNECTING }),
     tab({ id: "b", connectionId: "my", connectionState: connectedWith({ version: "8" }) }),
@@ -159,13 +158,8 @@ test("over every tab: busy, in use and open answer for one connection", () => {
   assert.equal(connectionBusy(tabs, personal("pg")), true);
   assert.equal(connectionBusy(tabs, personal("my")), false);
   assert.equal(connectionBusy(tabs, personal("ms")), true);
-  assert.equal(connectionInUse(tabs, personal("pg")), true);
-  assert.equal(connectionInUse(tabs, personal("my")), true);
-  assert.equal(connectionInUse(tabs, personal("lite")), false);
-  assert.equal(connectionInUse(tabs, personal("ms")), true);
-  // Another folder's connection of the same id is not busy or in use through these tabs.
+  // Another folder's connection of the same id is not busy through these tabs.
   assert.equal(connectionBusy(tabs, repository("pg")), false);
-  assert.equal(connectionInUse(tabs, repository("my")), false);
   assert.equal(connectionOpen(tabs, [], personal("my")), true);
   assert.equal(connectionOpen(tabs, [], personal("pg")), false);
   assert.equal(connectionOpen(tabs, [personal("pg")], personal("pg")), true);
