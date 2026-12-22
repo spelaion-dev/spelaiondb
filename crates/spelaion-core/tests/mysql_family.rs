@@ -14,7 +14,8 @@
 //!   writes anyway: it is recognised by its version and gets neither (SDB-350).
 //! - GreptimeDB (`SPELAION_TEST_GREPTIME_MYSQL`, the main project's `greptime` service, which CI
 //!   runs) is browsed, keyed by its time index, edited by that key and cancelled (SDB-344), and
-//!   its ignored transactions get it neither barrier (SDB-343).
+//!   its ignored transactions get it neither barrier (SDB-343). The data search alone runs
+//!   there, over base tables only (ADR-091), and these tests try to get around that.
 //!
 //! Each variable is `host:port`; a server without one is skipped, which does not count as
 //! tested.
@@ -29,14 +30,16 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use spelaion_config::{
-    ConnectionId, Resolver, Safeguards, Source, SystemBackend, TrustStore, load,
+    ConnectionId, ResolvedConnection, Resolver, Safeguards, Source, SystemBackend, TrustStore, load,
 };
 use spelaion_core::{
-    CellInput, CoreEvent, CsvOptions, DEFAULT_BATCH_ROWS, EditError, Engines, ExportError,
+    CellInput, CoreEvent, CsvOptions, DEFAULT_BATCH_ROWS, DataSearchError, DataSearchEvent,
+    DataSearchOptions, DataSearchRequest, DataSearchSummary, EditError, Engines, ExportError,
     ExportFormat, JobCancel, OpenConnection, OpenError, OpenOptions, ReadError, ReadLimits,
-    ResultId, ResultStore, RowChange, ServerFamily, StreamExport, TablePage, TextEncoding,
-    TunnelPool, apply_edits, edit_statements, export_query, open_connection, query_pages_exactly,
-    table_page_sql_by_key,
+    ResultId, ResultStore, RowChange, SearchHit, SearchTable, ServerFamily, StreamExport,
+    TableOutcome, TablePage, TableStatus, TextEncoding, TunnelPool, apply_edits, data_search,
+    edit_statements, export_query, open_connection, open_data_search_connection,
+    query_pages_exactly, table_page_sql_by_key,
 };
 use spelaion_driver_api::{
     ExecEvent, ExecOptions, Secret, TransactionState, Value, bound_placeholder,
@@ -170,6 +173,28 @@ impl Workspace {
         read_only: bool,
         read_only_session: bool,
     ) -> Option<Result<OpenConnection, OpenError>> {
+        let (resolved, options) = self.prepared(server, read_only, read_only_session)?;
+        let results = Arc::new(ResultStore::new());
+        Some(open_connection(resolved, &Engines::builtin(), options, results).await)
+    }
+
+    /// The session the app opens for a data search.
+    async fn open_search(
+        &self,
+        server: &Server,
+        read_only: bool,
+    ) -> Option<Result<OpenConnection, OpenError>> {
+        let (resolved, options) = self.prepared(server, read_only, true)?;
+        let results = Arc::new(ResultStore::new());
+        Some(open_data_search_connection(resolved, &Engines::builtin(), options, results).await)
+    }
+
+    fn prepared(
+        &self,
+        server: &Server,
+        read_only: bool,
+        read_only_session: bool,
+    ) -> Option<(ResolvedConnection, OpenOptions)> {
         let content = server.file(read_only)?;
         let id = unique("conn");
         std::fs::write(
@@ -199,15 +224,7 @@ impl Workspace {
             password: server.password.map(Secret::new),
             read_only_session,
         };
-        Some(
-            open_connection(
-                resolved,
-                &Engines::builtin(),
-                options,
-                Arc::new(ResultStore::new()),
-            )
-            .await,
-        )
+        Some((resolved, options))
     }
 }
 
@@ -458,8 +475,47 @@ async fn oceanbase_keeps_reads_from_writing() {
     owner.close().await;
 }
 
+/// Searches `value` in `tables` of `db` on `open`, with each table's outcome.
+async fn search(
+    open: &OpenConnection,
+    value: &str,
+    tables: &[(&str, &str)],
+    options: DataSearchOptions,
+) -> (
+    Result<DataSearchSummary, DataSearchError>,
+    Vec<TableOutcome>,
+) {
+    let request = DataSearchRequest {
+        value: value.into(),
+        tables: tables
+            .iter()
+            .map(|(schema, table)| SearchTable {
+                schema: (*schema).into(),
+                table: (*table).into(),
+            })
+            .collect(),
+        options,
+    };
+    let outcomes = std::sync::Mutex::new(Vec::new());
+    let summary = data_search(&open.session, &request, &JobCancel::new(), &|event| {
+        if let DataSearchEvent::Finished(outcome) = event {
+            outcomes.lock().unwrap().push(outcome);
+        }
+    })
+    .await;
+    (summary, outcomes.into_inner().unwrap())
+}
+
+fn hits(outcome: &TableOutcome) -> &[SearchHit] {
+    match &outcome.status {
+        TableStatus::Searched { hits, .. } => hits,
+        other => panic!("{}: {other:?}", outcome.table),
+    }
+}
+
 /// TiDB, SingleStore, GreptimeDB, Databend and StarRocks are recognised and get no read-only
-/// connection, no agents' reads and no streaming reads.
+/// connection, no agents' reads and no streaming reads. The data search is refused on every one
+/// but GreptimeDB (ADR-091), whose search session runs nothing else.
 #[tokio::test]
 async fn servers_without_a_barrier_get_no_read_only_mode_nor_agents() {
     for server in [&TIDB, &SINGLESTORE, &GREPTIME, &DATABEND, &STARROCKS] {
@@ -512,6 +568,58 @@ async fn servers_without_a_barrier_get_no_read_only_mode_nor_agents() {
             }
             other => panic!("{label}: {other:?}"),
         }
+        // The data search's own session, and a search sent to an ordinary one.
+        let searching = ws.open_search(server, false).await.unwrap();
+        let table = [("information_schema", "tables")];
+        let (summary, outcomes) =
+            search(&open, "tables", &table, DataSearchOptions::default()).await;
+        if server.family == ServerFamily::GreptimeDb {
+            let searching = searching.unwrap_or_else(|e| panic!("{label}: {e}"));
+            assert!(matches!(outcomes[0].status, TableStatus::NotSearched(_)));
+            assert!(matches!(
+                searching
+                    .session
+                    .run_read_only("select 1", &ReadLimits::default())
+                    .await,
+                Err(ReadError::Unsupported(_))
+            ));
+            assert!(matches!(
+                export(&searching, "select 1").await,
+                Err(ExportError::Invalid(_))
+            ));
+            searching.close().await;
+        } else {
+            match searching {
+                Err(OpenError::NoReadOnlyBarrier(reason)) => {
+                    assert!(reason.contains(label), "{label}: {reason}")
+                }
+                Err(other) => panic!("{label}: {other}"),
+                Ok(_) => panic!("{label}: a data search's session opened"),
+            }
+            match summary {
+                // What cannot bind a value is refused before that.
+                Err(DataSearchError::Unsupported) => assert!(outcomes.is_empty(), "{label}"),
+                Err(other) => panic!("{label}: {other}"),
+                Ok(summary) => {
+                    assert_eq!(summary.statements, Vec::<String>::new(), "{label}");
+                    match &outcomes[0].status {
+                        TableStatus::Failed(reason) => assert!(
+                            reason.contains("does not enforce read-only transactions"),
+                            "{label}: {reason}"
+                        ),
+                        other => panic!("{label}: {other:?}"),
+                    }
+                }
+            }
+        }
+        // A read-only connection gets no data search either.
+        assert!(
+            matches!(
+                ws.open_search(server, true).await.unwrap(),
+                Err(OpenError::NoReadOnlyBarrier(_))
+            ),
+            "{label}"
+        );
         open.close().await;
     }
 }
@@ -615,8 +723,8 @@ fn rows_of(open: &OpenConnection, id: ResultId) -> Vec<Vec<String>> {
 /// tables it lacks; a table's rows are identified by their primary key and time index (a
 /// second insert with both replaces the row), and an append-only table, which keeps equal rows,
 /// has no key; the table data tab's pages are ordered by that key, and the editor never pages a
-/// query by it (a timestamp's literal may not compare exactly, ADR-054); the data search and
-/// imports, which it cannot bind, are refused; and a long query is cancelled.
+/// query by it (a timestamp's literal may not compare exactly, ADR-054); imports, which it cannot
+/// bind, are refused; and a long query is cancelled.
 #[tokio::test]
 async fn greptime_is_browsed_and_edited_by_its_time_index_and_cancelled() {
     let ws = Workspace::new();
@@ -786,11 +894,11 @@ async fn greptime_is_browsed_and_edited_by_its_time_index_and_cancelled() {
             open.session.results().remove(id_kept);
             open.session.results().remove(id);
 
-            // The data search binds its value to a user variable, which GreptimeDB does not
-            // have, and an import binds every value as text, which its prepared inserts do not
-            // convert: the plugin says it can do neither, so both are refused before they run.
+            // An import binds every value as text, which GreptimeDB's prepared inserts do not
+            // convert: the plugin says it cannot do it, so it is refused before it runs. A
+            // read's values do bind.
             let capabilities = conn.capabilities();
-            assert!(!capabilities.bound_params);
+            assert!(capabilities.bound_params);
             assert!(!capabilities.insert_rows);
 
             // A long query, cancelled by its process id.
@@ -834,6 +942,269 @@ async fn greptime_is_browsed_and_edited_by_its_time_index_and_cancelled() {
         },
     )
     .await;
+    open.close().await;
+}
+
+/// The data search on GreptimeDB (ADR-091) finds values in its base tables, by the types its
+/// catalog declares, and its hits' filters find their rows again. What could write or is not a
+/// table of its own is left out with the reason, and nothing that names it is ever sent.
+#[tokio::test]
+async fn greptime_is_searched_in_its_base_tables_only() {
+    let ws = Workspace::new();
+    let Some(open) = ws.open(&GREPTIME, false, false).await else {
+        return;
+    };
+    let open = open.unwrap();
+    let db = unique("sdb355");
+    run(&open, &format!("create database {db}")).await.unwrap();
+    let searching = ws.open_search(&GREPTIME, false).await.unwrap().unwrap();
+    support::cleaning_up(
+        async {
+            // `odd` has names that hold the placeholder, a quote and a function; bytes that are
+            // not UTF-8 in a column the protocol calls text; JSON and a boolean.
+            run(
+                &open,
+                &format!(
+                    "create table {db}.odd (`k@spelaion_p1` string, ts timestamp(9) time index, \
+                        `flush_table('t')` string, `b``c ?` string, bin varbinary, js json, \
+                        flag boolean, n bigint, u bigint unsigned, val double, d decimal(10, 2), \
+                        primary key (`k@spelaion_p1`));
+                     insert into {db}.odd values \
+                        ('Ñandú', 1375123456, 'a needle', 'x', x'ff6e6565646c65', \
+                         parse_json('{{\"a\": \"needle\"}}'), true, 42, 42, 42, 42), \
+                        ('Ñandú', 1375123457, 'NEEDLE', '$1', x'ff', parse_json('1'), false, \
+                         1, 1, 1.5, 1.5);
+                     create table {db}.logs (ts timestamp(3) time index, msg string, n bigint) \
+                        with (append_mode = 'true');
+                     insert into {db}.logs values (1000, 'a needle it''s \"here\"', 7), \
+                        (1000, 'nothing', 42);
+                     create table {db}.dates (ts timestamp(3) time index, flag boolean);
+                     create table {db}.phys (ts timestamp time index, val double) \
+                        engine = metric with ('physical_metric_table' = '');
+                     create table {db}.logi (ts timestamp time index, val double, \
+                        host string primary key) engine = metric \
+                        with ('on_physical_table' = 'phys');
+                     insert into {db}.logi (host, ts, val) values ('needle-host', 1000, 1.0);
+                     create view {db}.writes as select flush_table('{db}.odd') as needle;
+                     create view {db}.plain as select msg from {db}.logs;"
+                ),
+            )
+            .await
+            .unwrap();
+            // Another time zone than the server's: a timestamp's filter must still find its row.
+            run(&searching, "set time_zone = '+08:00'").await.unwrap();
+            run(&open, "set time_zone = '+08:00'").await.unwrap();
+            let count = async |table: &str, filter: &str| {
+                let sql = format!("select count(*) from {db}.{table} where {filter}");
+                let id = stored(&open, &sql).await;
+                let rows = rows_of(&open, id);
+                open.session.results().remove(id);
+                rows[0][0].clone()
+            };
+
+            let all = [
+                (db.as_str(), "odd"),
+                (&db, "writes"),
+                (&db, "logs"),
+                (&db, "plain"),
+                (&db, "dates"),
+                (&db, "logi"),
+                (&db, "gone"),
+                ("information_schema", "tables"),
+            ];
+            let large = DataSearchOptions {
+                large: true,
+                ..DataSearchOptions::default()
+            };
+            let (summary, outcomes) = search(&searching, "Needle", &all, large).await;
+            let summary = summary.unwrap();
+            assert_eq!(outcomes.len(), all.len());
+
+            let odd = hits(&outcomes[0]);
+            assert_eq!(odd.len(), 2, "{odd:?}");
+            for hit in odd {
+                assert_eq!(hit.key[0], ("k@spelaion_p1".into(), "Ñandú".into()));
+                let columns: Vec<_> = hit.matches.iter().map(|m| m.column.as_str()).collect();
+                assert_eq!(columns, ["flush_table('t')"]);
+                assert_eq!(count("odd", hit.filter.as_deref().unwrap()).await, "1");
+            }
+            assert!(
+                odd.iter()
+                    .any(|h| h.key[1].1 == "1970-01-01T00:00:01.375123456Z"
+                        && h.matches[0].text.as_deref() == Some("a needle")),
+                "{odd:?}"
+            );
+            // Without a key, the matching value is the filter.
+            let logs = hits(&outcomes[2]);
+            assert_eq!(logs.len(), 1);
+            assert!(logs[0].key.is_empty());
+            assert_eq!(count("logs", logs[0].filter.as_deref().unwrap()).await, "1");
+            assert_eq!(outcomes[4].status, TableStatus::NoColumns);
+            assert_eq!(hits(&outcomes[5]).len(), 1, "a metric engine table");
+            for (index, reason) in [(1, "view"), (3, "view"), (6, "no table"), (7, "TEMPORARY")] {
+                match &outcomes[index].status {
+                    TableStatus::NotSearched(found) => assert!(found.contains(reason), "{found}"),
+                    other => panic!("{}: {other:?}", outcomes[index].table),
+                }
+            }
+            assert_eq!(summary.tables, 4, "only what was read");
+            assert_eq!(summary.hits, 4);
+            // Neither view was named in anything sent, and the value never was.
+            for sql in &summary.statements {
+                assert!(
+                    !sql.contains("`writes`") && !sql.contains("`plain`"),
+                    "{sql}"
+                );
+                assert!(!sql.contains("`information_schema`"), "{sql}");
+                assert!(!sql.contains("Needle"), "{sql}");
+            }
+
+            // Case, numbers by equality, and values that try to end the text.
+            let found = async |value: &str, options: DataSearchOptions| {
+                let tables = [(db.as_str(), "odd"), (db.as_str(), "logs")];
+                let (summary, outcomes) = search(&searching, value, &tables, options).await;
+                summary.unwrap();
+                [hits(&outcomes[0]).to_vec(), hits(&outcomes[1]).to_vec()]
+            };
+            let plain = DataSearchOptions::default();
+            let exact = DataSearchOptions {
+                case_sensitive: true,
+                ..plain.clone()
+            };
+            assert_eq!(found("NEEDLE", exact).await.map(|h| h.len()), [1, 0]);
+            assert_eq!(found("ñANDÚ", plain.clone()).await.map(|h| h.len()), [2, 0]);
+            let numbers = DataSearchOptions {
+                numbers: true,
+                ..plain.clone()
+            };
+            let [odd, logs] = found("42", numbers.clone()).await;
+            let columns: Vec<_> = odd[0].matches.iter().map(|m| m.column.as_str()).collect();
+            assert_eq!((odd.len(), columns), (1, vec!["n", "u", "val", "d"]));
+            assert_eq!(logs[0].filter.as_deref(), Some("`n` = 42"));
+            assert_eq!(found("1.5", numbers).await.map(|h| h.len()), [1, 0]);
+            assert_eq!(found("$1", plain.clone()).await.map(|h| h.len()), [1, 0]);
+            assert_eq!(
+                found("it's \"HERE\"", plain.clone()).await.map(|h| h.len()),
+                [0, 1]
+            );
+            for value in [
+                "' or 1 = 1 -- ",
+                "\" or 1 = 1 -- ",
+                "\\' or 1 = 1 -- ",
+                "') or flush_table('odd') = 0 or strpos('a', 'a",
+                "@spelaion_p1",
+            ] {
+                assert_eq!(
+                    found(value, plain.clone()).await.map(|h| h.len()),
+                    [0, 0],
+                    "{value}"
+                );
+            }
+        },
+        |panicked| {
+            let session = &open.session;
+            let drops = [
+                format!("drop view if exists {db}.writes"),
+                format!("drop view if exists {db}.plain"),
+                format!("drop table if exists {db}.logi"),
+                format!("drop table if exists {db}.phys"),
+                format!("drop database if exists {db}"),
+            ];
+            async move {
+                support::run_cleanup("GreptimeDB", session, &drops, panicked).await;
+            }
+        },
+    )
+    .await;
+    searching.close().await;
+    open.close().await;
+}
+
+/// A cancel stops GreptimeDB's data search at the table it is reading, no table after it is
+/// read, and the session goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn greptime_data_search_is_cancelled() {
+    let ws = Workspace::new();
+    let Some(open) = ws.open(&GREPTIME, false, false).await else {
+        return;
+    };
+    let open = open.unwrap();
+    let table = unique("sdb_greptime_search");
+    run(
+        &open,
+        &format!(
+            "create table public.{table} (ts timestamp(3) time index, msg string);
+             insert into public.{table} values (1000, 'needle')"
+        ),
+    )
+    .await
+    .unwrap();
+    let searching = ws.open_search(&GREPTIME, false).await.unwrap().unwrap();
+    support::cleaning_up(
+        async {
+            let request = DataSearchRequest {
+                value: "needle".into(),
+                tables: vec![
+                    SearchTable {
+                        schema: "public".into(),
+                        table: table.clone(),
+                    };
+                    900
+                ],
+                options: DataSearchOptions::default(),
+            };
+            let cancel = JobCancel::new();
+            let outcomes = std::sync::Mutex::new(Vec::new());
+            let progress = |event| {
+                if let DataSearchEvent::Finished(outcome) = event {
+                    outcomes.lock().unwrap().push(outcome.status);
+                }
+            };
+            let searched = data_search(&searching.session, &request, &cancel, &progress);
+            let stopping = async {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                cancel.cancel().await
+            };
+            let (summary, _) = tokio::time::timeout(Duration::from_secs(20), async {
+                tokio::join!(searched, stopping)
+            })
+            .await
+            .expect("the cancel did not stop the search");
+            let summary = summary.unwrap();
+            assert!(summary.cancelled);
+            assert!(
+                (1..900).contains(&summary.tables),
+                "{} tables",
+                summary.tables
+            );
+            let outcomes = outcomes.into_inner().unwrap();
+            for (index, status) in outcomes.iter().enumerate() {
+                match status {
+                    TableStatus::Searched { hits, .. } => assert_eq!(hits.len(), 1),
+                    TableStatus::Cancelled => assert_eq!(index, outcomes.len() - 1),
+                    other => panic!("{other:?}"),
+                }
+            }
+            let (again, found) = search(
+                &searching,
+                "needle",
+                &[("public", &table)],
+                DataSearchOptions::default(),
+            )
+            .await;
+            again.unwrap();
+            assert_eq!(hits(&found[0]).len(), 1);
+        },
+        |panicked| {
+            let session = &open.session;
+            let drop_table = format!("drop table if exists public.{table}");
+            async move {
+                support::run_cleanup("GreptimeDB", session, &[drop_table], panicked).await;
+            }
+        },
+    )
+    .await;
+    searching.close().await;
     open.close().await;
 }
 

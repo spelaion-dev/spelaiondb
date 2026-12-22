@@ -6,7 +6,9 @@
 //! column statistics and streaming exports (ADR-034):
 //! - every statement is checked again as a single read, and runs inside the engine's read-only
 //!   transaction, in a session of its own that the caller opens and closes, so the search also
-//!   works on read-only connections and can never change data;
+//!   works on read-only connections and can never change data. On a server that does not enforce
+//!   that transaction it is refused, except where its own statements were checked to need none
+//!   ([`greptime`], ADR-091);
 //! - it is always bounded: the tables are the user's choice (at most [`MAX_SEARCH_TABLES`]),
 //!   each table returns at most `rows_per_table` rows, and the whole search stops at
 //!   [`MAX_SEARCH_HITS`] hits;
@@ -18,6 +20,8 @@
 //! is a number, by equality; large text (JSON, XML, MySQL's `TEXT`, SQL Server's `text`) and
 //! binary columns only when asked, binary ones by the value's bytes. Other types (dates,
 //! booleans, intervals, arrays, the engine's own types) are not searched.
+
+mod greptime;
 
 use futures_util::StreamExt;
 use spelaion_driver_api::{
@@ -152,6 +156,9 @@ pub enum TableStatus {
     },
     /// No column of the table is searched with these options.
     NoColumns,
+    /// Left out on purpose, and why: on a server without a read-only transaction only its base
+    /// tables are read (ADR-091).
+    NotSearched(String),
     Failed(String),
     Cancelled,
 }
@@ -178,7 +185,7 @@ pub enum DataSearchEvent {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataSearchSummary {
-    /// Tables read to the end (searched, without columns or failed).
+    /// Tables read to the end (searched, without columns or failed; not the ones left out).
     pub tables: usize,
     pub hits: usize,
     pub cancelled: bool,
@@ -723,7 +730,8 @@ enum Searched {
     Cancelled,
 }
 
-/// Searches one table inside the engine's read-only transaction: its columns, then its rows.
+/// Searches one table: its columns, then its rows. Inside the engine's read-only transaction,
+/// except on the server that needs none (ADR-091), where the table must be a base table.
 async fn search_table(
     session: &Session,
     table: &SearchTable,
@@ -733,12 +741,24 @@ async fn search_table(
     statements: &mut Vec<String>,
 ) -> Searched {
     let dialect = session.dialect().clone();
-    let primary_key = match session
+    let without_transaction = session
+        .server_family()
+        .is_some_and(crate::ServerFamily::searches_without_read_only_transaction);
+    let described = session
         .connection()
         .describe_table(&table.schema, &table.table)
-        .await
-    {
-        Ok(info) => info.primary_key,
+        .await;
+    if without_transaction {
+        // After the table's own catalog reads, so nothing runs between the answer and the reads
+        // of the table; before their error, which a table that is gone gives too.
+        match greptime::not_searched(session, table, statements).await {
+            Ok(None) => {}
+            Ok(Some(reason)) => return Searched::Done(TableStatus::NotSearched(reason)),
+            Err(e) => return ended(cancel, Err(TableFailure::failed(e))),
+        }
+    }
+    let info = match described {
+        Ok(info) => info,
         Err(e) => return ended(cancel, Err(TableFailure::failed(e))),
     };
     let read_rows = async {
@@ -753,16 +773,30 @@ async fn search_table(
             rows_per_table: limit,
             ..request.options.clone()
         };
-        let Some(search) = table_search_sql(
-            dialect.as_ref(),
-            table,
-            &columns,
-            &primary_key,
-            &request.value,
-            &options,
-        )
-        .map_err(TableFailure::failed)?
-        else {
+        let (search, greptime) = if without_transaction {
+            let found = greptime::search_sql(
+                dialect.as_ref(),
+                table,
+                &columns,
+                &info.columns,
+                &info.primary_key,
+                &request.value,
+                &options,
+            );
+            (found.as_ref().map(|g| g.search.clone()), found)
+        } else {
+            let search = table_search_sql(
+                dialect.as_ref(),
+                table,
+                &columns,
+                &info.primary_key,
+                &request.value,
+                &options,
+            )
+            .map_err(TableFailure::failed)?;
+            (search, None)
+        };
+        let Some(search) = search else {
             return Ok(TableStatus::NoColumns);
         };
         checked(dialect.as_ref(), &search.sql).map_err(TableFailure::failed)?;
@@ -774,6 +808,10 @@ async fn search_table(
             .await
             .map_err(TableFailure::failed)?
             .rows;
+        let rows = match &greptime {
+            Some(greptime) => greptime.typed(rows),
+            None => rows,
+        };
         Ok(TableStatus::Searched {
             columns: u32::try_from(search.columns.len()).unwrap_or(u32::MAX),
             more: rows.len() >= limit as usize,
@@ -786,8 +824,12 @@ async fn search_table(
             ),
         })
     };
-    // The transaction is ended after a cancel too: the session is still used afterwards.
-    let outcome = read_only_transaction(session, read_rows, |_| false).await;
+    let outcome = if without_transaction {
+        read_rows.await
+    } else {
+        // The transaction is ended after a cancel too: the session is still used afterwards.
+        read_only_transaction(session, read_rows, |_| false).await
+    };
     ended(cancel, outcome)
 }
 
@@ -889,9 +931,13 @@ pub async fn data_search(
                 break;
             }
         };
-        summary.tables += 1;
-        if let TableStatus::Searched { hits, .. } = &status {
-            summary.hits += hits.len();
+        match &status {
+            TableStatus::Searched { hits, .. } => {
+                summary.tables += 1;
+                summary.hits += hits.len();
+            }
+            TableStatus::NoColumns | TableStatus::Failed(_) => summary.tables += 1,
+            TableStatus::NotSearched(_) | TableStatus::Cancelled => {}
         }
         progress(DataSearchEvent::Finished(TableOutcome {
             schema: table.schema.clone(),
