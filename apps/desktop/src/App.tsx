@@ -13,7 +13,7 @@ import { TasksPage } from "./components/TasksPage";
 import { SaveTaskDialog } from "./components/SaveTaskDialog";
 import { AddConnection } from "./components/AddConnection";
 import { DeleteConnection } from "./components/DeleteConnection";
-import { MoveConnection } from "./components/MoveConnection";
+import { ExplorerFolderDialog, MoveConnection } from "./components/MoveConnection";
 import { Dialogs } from "./components/Dialogs";
 import { EditorTab } from "./components/EditorTab";
 import { NotebookTab } from "./components/NotebookTab";
@@ -27,6 +27,8 @@ import { SettingsDialog } from "./components/Settings";
 import { watchPlugins } from "./plugins";
 import { ReleaseNotesDialog } from "./components/ReleaseNotesDialog";
 import { SnippetsPanel } from "./components/SnippetsPanel";
+import { moveMark, movedSince } from "./connectionMoveLog";
+import { movesOf } from "./connectionMoves";
 import { ExplorerDialogHost, Sidebar, refreshConnections } from "./components/Sidebar";
 import { CommandPalette } from "./components/CommandPalette";
 import { OpenObjectDialog } from "./components/OpenObjectDialog";
@@ -35,7 +37,7 @@ import { ErDiagramView } from "./components/ErDiagram";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { answerQuitRequest, answerWindowCloseRequest, explorerSessionClosed, newQueryOnConnection, tabLabel } from "./connect";
 import { connectionTag, keyOf, listedConnection, type ConnectionKey } from "./connectionKey";
-import { explorerConnectionOf, windowConnection, windowContext } from "./windowContext";
+import { explorerConnectionOf, explorerSession, windowConnection, windowContext } from "./windowContext";
 import { DEFAULT_SHARE, MAX_SHARE, MIN_SHARE, paneOf, resized, type Pane, type SplitLayout } from "./splitView";
 import { globalCommandFor } from "./commandRegistry";
 import { activeContext, isCommandId, runCommand } from "./commands";
@@ -72,6 +74,7 @@ export default function App() {
   const connectionDialog = useApp((s) => s.connectionDialog);
   const deletingConnection = useApp((s) => s.deletingConnection);
   const movingConnection = useApp((s) => s.movingConnection);
+  const folderDialog = useApp((s) => s.folderDialog);
   // Save errors are shown next to the setting; only startup load errors need a banner.
   const preferenceError = usePreferences((s) => (s.error?.phase === "load" ? s.error : null));
   const launchNotice = useApp((s) => s.launchNotice);
@@ -109,7 +112,10 @@ export default function App() {
     if (saved.width !== width) void setSidePanel(saved.hidden, width);
   };
   const paletteOpen = useApp((s) => s.paletteOpen);
-  const [processConnection, setProcessConnection] = useState<ConnectionKey | null>(null);
+  const [chosenProcess, setChosenProcess] = useState<{ key: ConnectionKey; mark: number } | null>(null);
+  // The one chosen, under the identity it has now if it moved to another folder (SDB-717).
+  const processConnection = chosenProcess && movedSince(chosenProcess.mark, chosenProcess.key);
+  const setProcessConnection = (key: ConnectionKey | null) => setChosenProcess(key && { key, mark: moveMark() });
   const connections = useApp((s) => s.connections);
   const workspaceChanging = useApp((s) => s.workspaceChanging);
   // The MCP server page fills the window: it has no sidebar.
@@ -197,6 +203,11 @@ export default function App() {
     const unlistenRun = events.runChanged.listen((e) => {
       useApp.getState().updateTab(e.payload.session, { runState: e.payload.state });
     });
+    // Connections moved to another folder in another window (SDB-717): what this one has open on
+    // them follows.
+    const unlistenMoves = events.connectionsMoved(here).listen((e) => {
+      void refreshConnections(movesOf(e.payload.moves)).catch((err: unknown) => setLoadError(err instanceof Error ? err.message : String(err)));
+    });
     // Closing the window with sessions open: the core held it; the UI quits or asks (SDB-140).
     // Only the main window quits; a connection window closes itself (SDB-30).
     const unlistenQuit = context.kind === "main"
@@ -230,6 +241,7 @@ export default function App() {
       void unlistenTransaction.then((f) => f());
       void unlistenIdleRollback.then((f) => f());
       void unlistenRun.then((f) => f());
+      void unlistenMoves.then((f) => f());
       void unlistenQuit.then((f) => f());
       void unlistenLaunch.then((f) => f());
       void unlistenResults.then((f) => f());
@@ -317,7 +329,7 @@ export default function App() {
             )}
           </div>
           {sidebarSection === "processes" && (selectedProcessConnection
-            ? <ScreenBoundary screen="process monitor"><ProcessMonitor key={connectionTag(keyOf(selectedProcessConnection))} connection={selectedProcessConnection} onOpenEditor={() => setSidebarSection("connections")} /></ScreenBoundary>
+            ? <ScreenBoundary screen="process monitor"><ProcessMonitor key={explorerSession(keyOf(selectedProcessConnection))} connection={selectedProcessConnection} onOpenEditor={() => setSidebarSection("connections")} /></ScreenBoundary>
             : <div className="process-welcome"><h2>{t("shell:processMonitor.title")}</h2><p>{t("shell:processMonitor.choose")}</p></div>)}
           {sidebarSection === "mcp" && <ScreenBoundary screen="mcp"><McpPage /></ScreenBoundary>}
           {sidebarSection === "tasks" && <ScreenBoundary screen="tasks"><TasksPage /></ScreenBoundary>}
@@ -330,6 +342,7 @@ export default function App() {
       )}
       {deletingConnection && <DeleteConnection key={deletingConnection.id} connection={deletingConnection} />}
       {movingConnection && <MoveConnection key={movingConnection.id} connection={movingConnection} />}
+      {folderDialog && <ExplorerFolderDialog dialog={folderDialog} />}
       {settingsOpen && <SettingsDialog onClose={closeSettings} />}
       {openObject && (
         <OpenObjectDialog initialConnection={openObject.connection} onClose={() => useApp.getState().setOpenObject(null)} />

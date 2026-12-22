@@ -638,8 +638,24 @@
     "noFolder": "Sin carpeta",
     "folderHint": "Carpetas anidadas con /, como prod/eu. Vacío para ninguna carpeta.",
     "confirm": "Mover",
-    "moving": "Moviendo…",
-    "inUse": "Desconecta las pestañas que usan {{name}} antes de moverla."
+    "moving": "Moviendo…"
+  },
+  "folders": {
+    "new": "Nueva carpeta…",
+    "newTitle": "Nueva carpeta",
+    "newIn": "Nueva carpeta en {{name}}",
+    "nameHint": "Carpetas anidadas con /, como prod/eu.",
+    "nameProjectHint": "Carpetas anidadas con /, como prod/eu. git no guarda carpetas vacías: tu equipo la verá cuando tenga una conexión.",
+    "create": "Crear",
+    "creating": "Creando…",
+    "delete": "Eliminar carpeta",
+    "deleteHeld": "Antes mueve o elimina sus conexiones.",
+    "deleteFailed": "No se pudo eliminar {{name}}: {{detail}}",
+    "menu": "Carpeta {{name}}",
+    "menuSpace": "Carpetas de conexiones",
+    "moveInto": "La carpeta donde ponerla, como prod/eu. Vacío para ninguna carpeta.",
+    "movePersonalHint": "Se mueve con sus conexiones dentro de tus conexiones personales. Sus contraseñas guardadas, sus filtros y sus marcadores van con ellas.",
+    "moveProjectHint": "Se mueve con sus conexiones dentro de .spelaion/connections/ del repositorio: tu equipo verá el cambio cuando lo confirmes en git. Sus contraseñas guardadas, sus filtros y sus marcadores van con ellas."
   },
   "engineChange": {
     "title": "Cambio de motor",

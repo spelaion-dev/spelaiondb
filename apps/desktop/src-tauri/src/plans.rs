@@ -71,7 +71,7 @@ pub async fn explain_query(
     };
     let scope = spelaion_core::HistoryScope {
         workspace,
-        connection: open.resolved.id.to_string(),
+        connection: open.connection_id().to_string(),
         database: (!open.resolved.params.database.is_empty())
             .then(|| open.resolved.params.database.clone()),
         switchable_database: false,

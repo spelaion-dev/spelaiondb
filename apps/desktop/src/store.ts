@@ -5,11 +5,12 @@ import type { EditorActionId } from "./editorActions";
 import { create } from "zustand";
 import { sameTag } from "./connectionInfo";
 import type { BookmarkItem, ColumnFilterItem, ColumnItem, ConnectionItem, FileFormatItem, OnErrorItem, RestoreNoteItem, ScriptSummaryItem, SkippedSetupItem, TransactionStatusItem, WorkspaceInfo } from "./api";
-import type { DiagramScopeItem_Deserialize, IdleTransactionRolledBack, OpenFolderItem, OpenFoldersItem, RestoredTabItem, ResultEndItem, RunStateItem } from "./bindings";
+import type { ConnectionFolderItem, DiagramScopeItem_Deserialize, IdleTransactionRolledBack, OpenFolderItem, OpenFoldersItem, RestoredTabItem, ResultEndItem, RunStateItem } from "./bindings";
 import { DISCONNECTED, withReadOnly, withTransaction, type TabConnection } from "./tabState";
 import { SINGLE, show, survivingPane, withoutTabs, type SplitLayout } from "./splitView";
 import { sessionPrefix } from "./windowContext";
-import { listedConnection, tabConnection, tabOnConnection, withConnection, type ConnectionKey } from "./connectionIdentity.ts";
+import { listedConnection, tabConnection, tabOnConnection, withConnection, type ConnectionKey, type TabConnection as ConnectionOfTab } from "./connectionIdentity.ts";
+import { afterMoves, type ConnectionMove } from "./connectionMoveLog.ts";
 
 export interface ResultMeta {
   id: number;
@@ -369,6 +370,13 @@ export type ConnectionDialog =
   /** `notice`: shown above the form, such as "this is the copy just made". */
   | { kind: "edit"; connection: ConnectionKey; notice?: string };
 
+/** A dialog of the explorer's connection folders (SDB-717). `repository`: the open folder whose
+ *  they are, null for the personal ones. */
+export type FolderDialog =
+  /** `choose`: from the panel's empty space, where it also asks whose folder it is. */
+  | { kind: "new"; repository: string | null; parent: string; choose: boolean }
+  | { kind: "move"; repository: string | null; path: string };
+
 /** An object to show in the explorer: its connection expands (if it is connected there), then
  *  its schema and the folder holding the object, which is scrolled into view. */
 export interface ExplorerReveal {
@@ -451,6 +459,14 @@ interface AppStore {
   deletingConnection: ConnectionItem | null;
   /** The connection whose "Move to folder…" dialog is open. */
   movingConnection: ConnectionItem | null;
+  /** The dialog of the explorer's folders that is open (SDB-717). */
+  folderDialog: FolderDialog | null;
+  /** The explorer's connection folders, empty ones included, as they are on disk. */
+  connectionFolders: ConnectionFolderItem[];
+  /** What went wrong moving something in the explorer, or could not follow it. */
+  moveNotice: string | null;
+  /** A folder to show in the explorer: its parents open and it is scrolled into view. */
+  revealedFolder: { scope: string; path: string; nonce: number } | null;
   historyRevision: number;
   /** Connections whose history setting is being saved, by `connectionTag`. */
   historySaving: string[];
@@ -547,6 +563,11 @@ interface AppStore {
   setConnectionDialog(dialog: ConnectionDialog | null): void;
   setDeletingConnection(connection: ConnectionItem | null): void;
   setMovingConnection(connection: ConnectionItem | null): void;
+  setFolderDialog(dialog: FolderDialog | null): void;
+  setMoveNotice(notice: string | null): void;
+  revealFolder(scope: string, path: string): void;
+  /** Connections moved to another folder: everything here that names one follows. */
+  connectionsMoved(moves: readonly ConnectionMove[]): void;
   refreshHistory(): void;
   setHistorySaving(connection: string, saving: boolean): void;
   setWorkspaceChanging(changing: boolean): void;
@@ -587,6 +608,10 @@ export const useApp = create<AppStore>((set) => ({
   connectionDialog: null,
   deletingConnection: null,
   movingConnection: null,
+  folderDialog: null,
+  connectionFolders: [],
+  moveNotice: null,
+  revealedFolder: null,
   historyRevision: 0,
   historySaving: [],
   workspaceChanging: false,
@@ -606,7 +631,7 @@ export const useApp = create<AppStore>((set) => ({
   setWorkspace: (workspace) => set({ workspace }),
   openFolders: [],
   personalProblems: [],
-  setOpenFolders: ({ folders, personalProblems }) => set({ openFolders: folders, personalProblems }),
+  setOpenFolders: ({ folders, personalProblems, connectionFolders }) => set({ openFolders: folders, personalProblems, connectionFolders }),
   setConnections: (connections) => set({ connections }),
   addTab: (connection, sql) => {
     tabCounter += 1;
@@ -774,6 +799,23 @@ export const useApp = create<AppStore>((set) => ({
   setConnectionDialog: (connectionDialog) => set({ connectionDialog }),
   setDeletingConnection: (deletingConnection) => set({ deletingConnection }),
   setMovingConnection: (movingConnection) => set({ movingConnection }),
+  setFolderDialog: (folderDialog) => set({ folderDialog }),
+  setMoveNotice: (moveNotice) => set({ moveNotice }),
+  revealFolder: (scope, path) => set((s) => ({ revealedFolder: { scope, path, nonce: (s.revealedFolder?.nonce ?? 0) + 1 } })),
+  connectionsMoved: (moves) => set((s) => {
+    /** A connection moves within its folder's scope: only its id changes. */
+    const follow = <T extends ConnectionOfTab>(tab: T): T => {
+      const key = tabConnection(tab);
+      const now = key && afterMoves(moves, key);
+      return now === key || now === null ? tab : { ...tab, connectionId: now.id };
+    };
+    return {
+      tabs: s.tabs.map(follow),
+      closedTabs: s.closedTabs.map((closed) => ({ ...closed, snapshot: follow(closed.snapshot) })),
+      openConnections: s.openConnections.map((key) => afterMoves(moves, key)),
+      explorerConnected: s.explorerConnected.map((key) => afterMoves(moves, key)),
+    };
+  }),
   openSettings: (category) => set({ settingsOpen: true, settingsCategory: category ?? null }),
   closeSettings: () => set({ settingsOpen: false }),
   refreshHistory: () => set((s) => ({ historyRevision: s.historyRevision + 1 })),

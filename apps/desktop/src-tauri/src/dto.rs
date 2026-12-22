@@ -1858,6 +1858,9 @@ pub struct OpenFoldersItem {
     /// folder loads the same personal layer, so they are listed once, not in each folder's
     /// `problems` (SDB-530).
     pub personal_problems: Vec<String>,
+    /// Every folder of connections there is, empty ones included: the explorer draws those no
+    /// connection's identifier names.
+    pub connection_folders: Vec<crate::connection_moves::ConnectionFolderItem>,
 }
 
 /// A folder `add_folder` opened, or found open already (ADR-075).
@@ -5778,16 +5781,6 @@ pub struct DuplicatedItem {
     pub name: String,
     /// Its password was in the keychain and the copy has its own entry now.
     pub password_copied: bool,
-}
-
-/// A connection moved to another folder.
-#[derive(Debug, Clone, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct MovedItem {
-    /// Its identifier now.
-    pub id: String,
-    /// Its keychain password moved to the new identifier's entry.
-    pub password_moved: bool,
 }
 
 /// The clipboard form of a connection: no secrets, nothing that runs a program.

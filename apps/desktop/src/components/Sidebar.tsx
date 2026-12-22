@@ -1,6 +1,6 @@
 // Side panel: open repository, connections (by folder) and schema explorer.
 
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { explorerSession, windowConnection } from "../windowContext";
 import { connectionTag, databaseOf, holdsConnection, keyOf, listedConnection, onDatabase, sameConnection, tabConnectionOf, tabOnConnection, type ConnectionKey } from "../connectionKey";
 import { createPortal } from "react-dom";
@@ -48,7 +48,9 @@ import { connectionTooltip, hasTags, sameTag, tagsInUse } from "../connectionInf
 import { recentDetail, shownRecentConnections, usedWhen, type ShownRecentConnection } from "../recentConnections";
 import type { RecentConnectionItem_Serialize as RecentConnectionItem } from "../bindings";
 import { connectionMatch } from "../connectionSearch";
-import { folderOf, moveConnection } from "../connectionMoves";
+import { applyMoves, deleteFolder, folderOf, moveConnection, moveFolder, takeResumed } from "../connectionMoves";
+import { moveMark, movedSince, type ConnectionMove } from "../connectionMoveLog";
+import { connectionRowId, folderName as lastPart, folderRowId, insideFolder, parentFolder, type DragItem } from "../explorerFolders";
 import { sortByName } from "../explorerSort";
 import { useCatalog } from "../catalog";
 import { usePreferences } from "../preferences";
@@ -57,6 +59,8 @@ import { connectedConnections, explorerSessionOpen, isConnected, isRunning, stat
 import { backupFamily, familyRestores, useBackup } from "./BackupDialog";
 import { useRunFile } from "./RunFileDialog";
 import { ConnectionMenu } from "./ConnectionMenu";
+import { ExplorerFolderMenu, type FolderMenuTarget } from "./ExplorerFolderMenu";
+import { useExplorerDrag } from "./explorerDrag";
 import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { copyConnection, duplicateConnection, pasteConnection, pasteFromClipboard } from "../connectionCopies";
 import { isTextField, useFocusedPaste } from "../focusedPaste";
@@ -317,40 +321,6 @@ function scopeOf(connection: ConnectionItem): string {
  *  folders: keyed by their scope and their path. */
 function connectionFolderKey(scope: string, path: string): string {
   return JSON.stringify([scope, path]);
-}
-
-/** How far the pointer moves before pressing a connection becomes dragging it. */
-const DRAG_THRESHOLD = 5;
-
-/** A connection being dragged to another folder, and the folder under the pointer. */
-interface ConnectionDrag {
-  /** The dragged connection's `connectionTag`. */
-  tag: string;
-  scope: string;
-  from: string;
-  pointer: number;
-  startX: number;
-  startY: number;
-  dragging: boolean;
-  /** The folder it would drop into (`""` for none), or null over nothing it can drop on. */
-  target: string | null;
-}
-
-/** The pointer handlers that make a connection row draggable, and what the tree shows. */
-interface DragSupport {
-  drag: ConnectionDrag | null;
-  rowHandlers(connection: ConnectionItem): Pick<
-    React.HTMLAttributes<HTMLDivElement>,
-    "onPointerDown" | "onPointerMove" | "onPointerUp" | "onPointerCancel" | "onClickCapture"
-  >;
-}
-
-/** The folder a drop target at this point stands for, among the dragged connection's scope's
- *  (its layer, and for a folder's connection that folder). */
-function dropFolderAt(x: number, y: number, scope: string): string | null {
-  const target = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-drop-folder]");
-  if (!target || (target.dataset.dropScope ?? "") !== scope) return null;
-  return target.dataset.dropFolder ?? null;
 }
 
 /** Whether a name contains the quick filter's text, ignoring case. An empty filter keeps all. */
@@ -1589,15 +1559,21 @@ function Folder({
   );
 }
 
-export async function refreshConnections() {
+/** Reads the connections and folders again. `moves`: what just moved, which everything here
+ *  follows in the same step as the new list, so nothing is ever drawn half moved (SDB-717). */
+export async function refreshConnections(moves: ConnectionMove[] = []) {
   // Everything is read first and set together: the explorer never shows the open folders of one
   // moment with the connections of another (a closed folder's connections under the one left,
   // or an added folder's group empty, ADR-075).
-  const [list, workspace, folders] = await Promise.all([
+  const read = await Promise.all([
     call(commands.listConnections()),
     call(commands.workspaceInfo()),
     call(commands.listFolders()),
-  ]);
+  ]).then((answers) => ({ answers }), (error: unknown) => ({ error }));
+  // What moved has moved, whatever became of the list.
+  applyMoves(moves);
+  if ("error" in read) throw read.error;
+  const [list, workspace, folders] = read.answers;
   const app = useApp.getState();
   // A connection's own window (SDB-30) offers that connection only, in its explorer, its
   // pickers and its palette.
@@ -1616,6 +1592,7 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
   const grouped = openFolders.length > 1;
   const personalProblems = useApp((s) => s.personalProblems);
   const connections = useApp((s) => s.connections);
+  const connectionFolders = useApp((s) => s.connectionFolders);
   const cannotSwitch = useApp((s) => folderSwitchBlocked(s));
   const [showProblems, setShowProblems] = useState(false);
   /** The groups whose configuration problems are listed, by root. */
@@ -1716,73 +1693,65 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     hasTags(c, activeTags) &&
     (connectionFound(c, filterText) || holdsConnection(openConnections, keyOf(c)));
 
-  /** What went wrong moving a connection to another folder. */
-  const [moveError, setMoveError] = useState<string | null>(null);
-  const [drag, setDragState] = useState<ConnectionDrag | null>(null);
-  const dragRef = useRef<ConnectionDrag | null>(null);
-  /** A drag ends with a click on the row it started from: it must not act. */
-  const swallowClick = useRef(false);
-  const setDrag = (next: ConnectionDrag | null) => {
-    dragRef.current = next;
-    setDragState(next);
-  };
-  useEffect(() => {
-    if (!drag?.dragging) return;
-    // Escape puts it back where it was.
-    const cancel = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      setDrag(null);
-    };
-    window.addEventListener("keydown", cancel, true);
-    return () => window.removeEventListener("keydown", cancel, true);
-  }, [drag?.dragging]);
-  const dragSupport: DragSupport = {
-    drag,
-    rowHandlers: (c) => ({
-      onPointerDown: (e) => {
-        if (e.button !== 0 || (e.target as Element).closest("button, input, a")) return;
-        setDrag({ tag: connectionTag(keyOf(c)), scope: scopeOf(c), from: folderOf(c), pointer: e.pointerId, startX: e.clientX, startY: e.clientY, dragging: false, target: null });
-      },
-      onPointerMove: (e) => {
-        const current = dragRef.current;
-        if (!current || current.tag !== connectionTag(keyOf(c)) || current.pointer !== e.pointerId) return;
-        if (!current.dragging) {
-          if (Math.hypot(e.clientX - current.startX, e.clientY - current.startY) < DRAG_THRESHOLD) return;
-          e.currentTarget.setPointerCapture(e.pointerId);
+  /** What went wrong moving something here, or could not follow it. */
+  const moveNotice = useApp((s) => s.moveNotice);
+  const setMoveNotice = useApp.getState().setMoveNotice;
+  const { state: drag, start: startDrag } = useExplorerDrag(tree, {
+    async move(item, folder) {
+      setMoveNotice(null);
+      const at = item.kind === "connection" ? connections.find((c) => connectionTag(keyOf(c)) === item.tag) : null;
+      try {
+        switch (item.kind) {
+          case "connection": {
+            if (!at) return null;
+            const answer = await moveConnection(at, folder);
+            return connectionRowId(connectionTag(answer.moves[0]?.to ?? keyOf(at)));
+          }
+          case "folder":
+            return folderRowId(item.scope, (await moveFolder(item.scope || null, item.path, folder)).folder);
+          default: {
+            const unknown: never = item;
+            return unknown;
+          }
         }
-        const target = dropFolderAt(e.clientX, e.clientY, current.scope);
-        if (!current.dragging || target !== current.target) setDrag({ ...current, dragging: true, target });
-      },
-      onPointerUp: (e) => {
-        const current = dragRef.current;
-        if (!current || current.tag !== connectionTag(keyOf(c))) return;
-        setDrag(null);
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
-        if (!current.dragging) return;
-        swallowClick.current = true;
-        setTimeout(() => {
-          swallowClick.current = false;
-        }, 0);
-        if (current.target === null || current.target === current.from) return;
-        setMoveError(null);
-        const target = current.target;
-        moveConnection(c, target)
-          .then(() => showConnectionFolder(scopeOf(c), target))
-          .catch((err: unknown) => setMoveError(t("moveFailed", { name: c.name, detail: errorText(err) })));
-      },
-      onPointerCancel: () => setDrag(null),
-      onClickCapture: (e) => {
-        if (!swallowClick.current) return;
-        swallowClick.current = false;
-        e.stopPropagation();
-        e.preventDefault();
-      },
-    }),
+      } catch (err) {
+        setMoveNotice(t("moveFailed", { name: at?.name ?? (item.kind === "folder" ? lastPart(item.path) : ""), detail: errorText(err) }));
+        return null;
+      }
+    },
+    folderClosed: (scope, folder) => (filtering || explorer.connectedOnly ? closedFilteredFolders : closedFolders).has(connectionFolderKey(scope, folder)),
+    openFolder: showConnectionFolder,
+  });
+  const dragging = drag?.kind === "dragging" ? drag : null;
+  /** The classes of a row by its `data-row`: lifted, or waiting for its copy to land. */
+  const rowDragClass = (row: string) => {
+    if (drag?.kind === "landing") return drag.row === row ? " landing" : "";
+    if (!dragging) return "";
+    const { item } = dragging;
+    return row === (item.kind === "connection" ? connectionRowId(item.tag) : folderRowId(item.scope, item.path)) ? " dragged" : "";
   };
-  const dropClass = (scope: string, folder: string) =>
-    drag?.dragging && drag.scope === scope && drag.target === folder ? " drop-target" : "";
+  const isTarget = (scope: string, folder: string) => dragging !== null && dragging.item.scope === scope && dragging.target === folder;
+  const dropClass = (scope: string, folder: string) => (isTarget(scope, folder) ? " drop-target" : "");
+  /** A folder's whole block: marked while something would drop into it, and quiet while what is
+   *  dragged is another scope's (it can only move within its own, ADR-075). */
+  const blockClass = (scope: string, folder: string) => `${isTarget(scope, folder) ? " drop-into" : ""}${dragging && dragging.item.scope !== scope ? " no-drop" : ""}`;
+  /** A folder just made or moved from its dialog: shown, and outlined for a moment. */
+  const revealedFolder = useApp((s) => s.revealedFolder);
+  const [outlinedFolder, setOutlinedFolder] = useState<string | null>(null);
+  useEffect(() => {
+    if (!revealedFolder) return;
+    const row = folderRowId(revealedFolder.scope, revealedFolder.path);
+    showConnectionFolder(revealedFolder.scope, parentFolder(revealedFolder.path));
+    setOutlinedFolder(row);
+    const frame = requestAnimationFrame(() => tree.current?.querySelector(`[data-row="${CSS.escape(row)}"]`)?.scrollIntoView({ block: "nearest" }));
+    const timer = window.setTimeout(() => setOutlinedFolder(null), REVEAL_OUTLINE_MS);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [revealedFolder?.nonce]);
+  /** The menu of a folder's row, or of the panel's empty space. */
+  const [folderMenu, setFolderMenu] = useState<FolderMenuTarget | null>(null);
 
   async function openFolder() {
     const path = await chooseFolder(t("openFolderTitle"), workspaceParent());
@@ -1812,18 +1781,32 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
   };
   for (const folder of openFolders) repositoryOf(folder.root);
   const personal: ConnectionFolder = { name: t("personal"), path: "", personal: true, scope: "", items: [], children: new Map() };
-  for (const c of connections.filter(shown)) {
-    let folder = c.personal ? personal : repositoryOf(scopeOf(c));
-    for (const name of c.folders) {
+  const folderAt = (root: ConnectionFolder, parts: string[]) => {
+    let folder = root;
+    for (const name of parts) {
       let child = folder.children.get(name);
       if (!child) {
-        child = { name, path: folder.path ? `${folder.path}/${name}` : name, personal: c.personal, scope: folder.scope, items: [], children: new Map() };
+        child = { name, path: folder.path ? `${folder.path}/${name}` : name, personal: root.personal, scope: folder.scope, items: [], children: new Map() };
         folder.children.set(name, child);
       }
       folder = child;
     }
-    folder.items.push(c);
+    return folder;
+  };
+  for (const c of connections.filter(shown)) folderAt(c.personal ? personal : repositoryOf(scopeOf(c)), c.folders).items.push(c);
+  // The empty folders too, where nothing is filtered out: a filter shows what it finds, and a
+  // connection's own window shows that connection only.
+  if (!filtering && !explorer.connectedOnly && windowConnection() === null) {
+    for (const folder of connectionFolders) {
+      const root = folder.repository == null ? personal : repositories.get(folder.repository);
+      if (root) folderAt(root, folder.path.split("/"));
+    }
   }
+  const sortFolders = (folder: ConnectionFolder) => {
+    folder.children = new Map([...folder.children].sort(([a], [b]) => a.localeCompare(b)));
+    folder.children.forEach(sortFolders);
+  };
+  [personal, ...repositories.values()].forEach(sortFolders);
 
   /** The connections a folder holds, its subfolders' included, as a schema's folder counts. */
   const folderCount = (folder: ConnectionFolder): number =>
@@ -1842,6 +1825,27 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     set(new Set(folderKeys));
   };
 
+  /** Whether any connection is in a folder, those a filter hides included. */
+  const folderHolds = (scope: string, path: string) => connections.some((c) => scopeOf(c) === scope && insideFolder(folderOf(c), path));
+  /** Right click, the Menu key and Shift+F10 on a folder's row or title. */
+  const folderMenuHandlers = (scope: string, path: string): Pick<React.HTMLAttributes<HTMLElement>, "onContextMenu" | "onKeyDown"> => {
+    const open = (x: number, y: number, row: HTMLElement) => setFolderMenu({
+      kind: "folder", x, y, repository: scope || null, path, empty: !folderHolds(scope, path), restore: row.querySelector("button"),
+    });
+    return {
+      onContextMenu: (e) => {
+        e.preventDefault();
+        open(e.clientX, e.clientY, e.currentTarget);
+      },
+      onKeyDown: (e) => {
+        if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey)) return;
+        e.preventDefault();
+        const rect = e.currentTarget.getBoundingClientRect();
+        open(rect.left + 24, rect.bottom, e.currentTarget);
+      },
+    };
+  };
+
   const connectionRows = (items: ConnectionItem[]) => items.map((c) => (
     <ConnectionNode
       key={`${connectionTag(keyOf(c))}:${c.engine}`}
@@ -1849,8 +1853,8 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
       connected={connected(c)}
       filter={filterText}
       onPasteError={setPasteError}
-      dragSupport={dragSupport}
-      dropClass={dropClass(scopeOf(c), folderOf(c))}
+      dragClass={rowDragClass(connectionRowId(connectionTag(keyOf(c))))}
+      onDragStart={startDrag}
     />
   ));
   const renderFolder = (folder: ConnectionFolder): ReactNode => {
@@ -1858,12 +1862,17 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     // Filtering reveals matches temporarily without changing the user's folded state.
     const filtered = filtering || explorer.connectedOnly;
     const expanded = !(filtered ? closedFilteredFolders : closedFolders).has(key);
+    const row = folderRowId(folder.scope, folder.path);
     // A folder of the same tree as a schema's (ADR-099): its row, chevron and indentation. The
-    // whole row is where a dragged connection drops.
+    // whole block, what is in it included, is where a dragged row drops. The personal folder is
+    // a title: it stays where it is.
     return (
-      <div key={key} className="connection-folder">
+      <div key={key} className={`connection-folder${blockClass(folder.scope, folder.path)}`} data-drop-folder={folder.path} data-drop-scope={folder.scope}>
         <div
-          className={`row folder-row connection-folder-row${dropClass(folder.scope, folder.path)}`}
+          className={`row folder-row connection-folder-row${dropClass(folder.scope, folder.path)}${rowDragClass(row)}${outlinedFolder === row ? " revealed" : ""}`}
+          data-row={row}
+          onPointerDown={folder.path === "" ? undefined : (e) => startDrag(e, { kind: "folder", scope: folder.scope, path: folder.path, from: parentFolder(folder.path) })}
+          {...folderMenuHandlers(folder.scope, folder.path)}
           data-drop-folder={folder.path}
           data-drop-personal={String(folder.personal)}
           data-drop-scope={folder.scope}
@@ -1901,10 +1910,15 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
 
   const folderName = workspace?.workspace?.split(/[\\/]/).filter(Boolean).pop();
   const names = folderNames(openFolders);
-  /** Where a repository connection without a folder is dropped: its scope's own zone. */
-  const noFolderZone = (scope: string) => drag?.dragging && drag.scope === scope && scope !== "" && drag.from !== "" && (
-    // Repository connections without a folder have no title to drop on: this is theirs.
-    <div className={`group-title drop-zone${dropClass(scope, "")}`} data-drop-folder="" data-drop-personal="false" data-drop-scope={scope}>
+  /** Out of every folder: over the bottom of the tree while something in a folder is dragged, so
+   *  it is always in reach and moves no row. */
+  const noFolderZone = dragging !== null && dragging.item.from !== "" && (
+    <div
+      className={`group-title drop-zone${dropClass(dragging.item.scope, "")}`}
+      data-drop-folder=""
+      data-drop-personal={String(dragging.item.scope === "")}
+      data-drop-scope={dragging.item.scope}
+    >
       {t("moveToNoFolder")}
     </div>
   );
@@ -1947,8 +1961,8 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     const expanded = !(filtered ? closedFilteredFolders : closedFolders).has(key);
     const empty = !connections.some((c) => c.folder === folder.root);
     return (
-      <div key={key} className="connection-folder folder-group" role="group" aria-label={t("folderGroup", { name })}>
-        <div className="group-title folder-group-title">
+      <div key={key} className={`connection-folder folder-group${blockClass(folder.root, "")}`} data-drop-folder="" data-drop-scope={folder.root} role="group" aria-label={t("folderGroup", { name })}>
+        <div className="group-title folder-group-title" {...folderMenuHandlers(folder.root, "")}>
           <button
             type="button"
             className="connection-folder-toggle"
@@ -1962,7 +1976,7 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
             })}
           >
             <Icon name={expanded ? "chevronDown" : "chevronRight"} />
-            <span className={`group-segment folder-group-name${dropClass(folder.root, "")}`}>{name}</span>
+            <span className="folder-group-name">{name}</span>
           </button>
           <button
             type="button"
@@ -1978,7 +1992,6 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
         <div className="connection-folder-children" hidden={!expanded}>
           {folderBanners(folder)}
           {empty && <div className="empty small">{t("folderEmpty")}</div>}
-          {noFolderZone(folder.root)}
           {connectionRows(repository.items)}
           {[...repository.children.values()].map(renderFolder)}
         </div>
@@ -2134,10 +2147,10 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
           )}
         </div>
       )}
-      {moveError && (
+      {moveNotice && (
         <div className="banner" role="alert">
-          {moveError}
-          <button className="ghost small" aria-label={t("connections:close")} title={t("connections:close")} onClick={() => setMoveError(null)}>
+          {moveNotice}
+          <button className="ghost small" aria-label={t("connections:close")} title={t("connections:close")} onClick={() => setMoveNotice(null)}>
             <Icon name="x" />
           </button>
         </div>
@@ -2152,7 +2165,13 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
       )}
       <div
         ref={tree}
-        className={`tree${drag?.dragging ? " drag-active" : ""}`}
+        className={`tree${dragging ? ` drag-active${dragging.target === null ? " drag-nowhere" : ""}` : ""}`}
+        onContextMenu={(e) => {
+          // The empty space only: every row has its own menu.
+          if (e.target !== e.currentTarget && !(e.target as Element).matches(".connection-root, .empty")) return;
+          e.preventDefault();
+          setFolderMenu({ kind: "space", x: e.clientX, y: e.clientY });
+        }}
       >
         <BookmarksSection />
         <RecentSection connections={connections.filter(shown)} filtering={filtering || explorer.connectedOnly} />
@@ -2177,14 +2196,24 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
           </div>
         )}
         {grouped ? openFolders.map(renderFolderGroup) : [...repositories.values()].map((repository) => (
-          <Fragment key={repository.scope}>
-            {noFolderZone(repository.scope)}
+          <div key={repository.scope} className={`connection-root${blockClass(repository.scope, "")}`} data-drop-folder="" data-drop-scope={repository.scope}>
             {connectionRows(repository.items)}
             {[...repository.children.values()].map(renderFolder)}
-          </Fragment>
+          </div>
         ))}
         {(personal.items.length > 0 || personal.children.size > 0) && renderFolder(personal)}
+        {noFolderZone}
       </div>
+      {folderMenu && (
+        <ExplorerFolderMenu
+          target={folderMenu}
+          onClose={() => setFolderMenu(null)}
+          onDelete={(repository, path) => {
+            setMoveNotice(null);
+            deleteFolder(repository, path).catch((err: unknown) => setMoveNotice(t("connections:folders.deleteFailed", { name: lastPart(path), detail: errorText(err) })));
+          }}
+        />
+      )}
       {connections.length > 0 && (
         // How many are connected of all the window lists (ADR-099), whatever the filter shows.
         <div className="explorer-count">
@@ -2203,18 +2232,17 @@ function ConnectionNode({
   connected,
   filter,
   onPasteError,
-  dragSupport,
-  dropClass,
+  dragClass,
+  onDragStart,
 }: {
   connection: ConnectionItem;
   /** Open in the explorer or used by a connected tab: its logo's status dot (ADR-099). */
   connected: boolean;
   filter: string;
   onPasteError(message: string | null): void;
-  /** Dragging this row to another folder. */
-  dragSupport: DragSupport;
-  /** " drop-target" while a dragged connection would land in this row's folder. */
-  dropClass: string;
+  /** " dragged" while this row is lifted, " landing" while its copy is on its way back to it. */
+  dragClass: string;
+  onDragStart(e: React.PointerEvent<HTMLElement>, item: DragItem): void;
 }) {
   const { t } = useTranslation("shell");
   /** The connection's identity (ADR-075), the same object while its folder and id stay: what
@@ -2240,7 +2268,10 @@ function ConnectionNode({
     setRowNote(null);
     duplicateConnection(connection).catch(rowError);
   }
-  const [open, setOpen] = useState(false);
+  /** It moved to another folder while it was connected (SDB-717): this row goes on with the
+   *  session that is still open, expanded if it was. */
+  const [resumed] = useState(() => takeResumed(key));
+  const [open, setOpen] = useState(resumed?.open ?? false);
   const [schemas, setSchemas] = useState<SchemaItem[] | null>(null);
   const [serverObjects, setServerObjects] = useState<ServerObjectItem[]>([]);
   /** The databases it shows (ADR-074, SDB-504), as the core answers once it is connected: a
@@ -2330,6 +2361,18 @@ function ConnectionNode({
     [tag],
   );
 
+  useEffect(() => {
+    if (!resumed) return;
+    setBusy(true);
+    load()
+      .catch((e: unknown) => {
+        useApp.getState().setExplorerConnected(key, false);
+        setError(errorText(e));
+      })
+      .finally(() => setBusy(false));
+    // Once, when it is drawn in its new place.
+  }, []);
+
   async function toggle() {
     if (open) return setOpen(false);
     await expand();
@@ -2357,6 +2400,7 @@ function ConnectionNode({
   async function load() {
     // The connection may have been edited to point to another engine; asked again now, so
     // tables' menus have the list before they open.
+    const mark = moveMark();
     forgetExplorerSession(session);
     const filter = await call(commands.getExplorerFilter(key));
     setFilters(filter);
@@ -2374,7 +2418,8 @@ function ConnectionNode({
     setSchemas(all);
     setServerObjects(server);
     setDatabases(listed);
-    useApp.getState().setExplorerConnected(key, true);
+    // One that moved while it was being read is connected under its new identity.
+    useApp.getState().setExplorerConnected(movedSince(mark, key), true);
     void templatesOf(session).catch(() => undefined);
   }
 
@@ -2480,18 +2525,16 @@ function ConnectionNode({
   return (
     <div
       className="node"
+      data-row={connectionRowId(tag)}
       onKeyDown={(e) => {
         if (isRefreshKey(e)) void refreshAll();
       }}
     >
       <div
         ref={connectionRow}
-        className={`row connection-row${connectionRevealed}${dropClass}${dragSupport.drag?.dragging && dragSupport.drag.tag === connectionTag(keyOf(connection)) ? " dragged" : ""}`}
+        className={`row connection-row${connectionRevealed}${dragClass}`}
         tabIndex={-1}
-        data-drop-folder={folderOf(connection)}
-        data-drop-personal={String(connection.personal)}
-        data-drop-scope={connection.folder ?? ""}
-        {...dragSupport.rowHandlers(connection)}
+        onPointerDown={(e) => onDragStart(e, { kind: "connection", tag, scope: scopeOf(connection), from: folderOf(connection) })}
         onContextMenu={(e) => {
           e.preventDefault();
           setRowMenu({ x: e.clientX, y: e.clientY });

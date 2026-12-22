@@ -8,6 +8,7 @@ import type { ConnectionItem } from "../api";
 import type { NewSchemaFormItem } from "../bindings";
 import { useApp } from "../store";
 import { keyOf } from "../connectionKey";
+import { folderOf } from "../connectionMoves";
 import { disconnectAll, hasSessions } from "../connectionControl";
 import { ariaKeyShortcuts, shortcutText } from "../shortcuts";
 import { openConnectionWindow } from "../resultsWindow";
@@ -56,6 +57,23 @@ const SHORTCUTS = {
   copy: "Ctrl+C",
   paste: "Ctrl+V",
 } as const;
+
+/** The arrow keys, Home and End in a menu: the focus goes from item to item. */
+export function moveInMenu(e: React.KeyboardEvent, menu: HTMLElement | null) {
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
+  e.preventDefault();
+  const items = [...(menu?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+  const at = items.indexOf(document.activeElement as HTMLButtonElement);
+  const next =
+    e.key === "Home"
+      ? 0
+      : e.key === "End"
+        ? items.length - 1
+        : e.key === "ArrowDown"
+          ? (at + 1) % items.length
+          : (at + items.length - 1) % items.length;
+  items[next]?.focus();
+}
 
 export function ConnectionMenu({
   connection,
@@ -124,19 +142,7 @@ export function ConnectionMenu({
           onClose(true);
           return;
         }
-        if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
-        e.preventDefault();
-        const items = [...(root.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
-        const at = items.indexOf(document.activeElement as HTMLButtonElement);
-        const next =
-          e.key === "Home"
-            ? 0
-            : e.key === "End"
-              ? items.length - 1
-              : e.key === "ArrowDown"
-                ? (at + 1) % items.length
-                : (at + items.length - 1) % items.length;
-        items[next]?.focus();
+        moveInMenu(e, root.current);
       }}
     >
       {/* Open: what double-clicking the row does, then what needs the connection opened. */}
@@ -179,6 +185,7 @@ export function ConnectionMenu({
       {item(t("connections:copies.copy"), actions.copy, { shortcut: "copy" })}
       {item(t("connections:copies.paste"), actions.paste, { shortcut: "paste" })}
       {item(t("connections:move.menu"), () => app().setMovingConnection(connection))}
+      {windowConnection() === null && item(t("connections:folders.new"), () => app().setFolderDialog({ kind: "new", repository: connection.folder, parent: folderOf(connection), choose: false }))}
       <hr />
       {item(t("connections:delete"), () => app().setDeletingConnection(connection), { danger: true })}
     </div>

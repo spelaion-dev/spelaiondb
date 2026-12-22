@@ -761,45 +761,70 @@ select {
 .folder-group-close { flex: none; width: var(--control-sm); height: var(--control-sm); padding: 0; display: grid; place-items: center; }
 .folder-group > .connection-folder-children { padding-left: 0; }
 .folder-group > .connection-folder-children > .banner { margin-left: var(--space-md); }
-/* Dragging a connection to another folder: each part of a folder title, the "No folder" zone
-   and the rows of a folder are drop targets; the one under the pointer is marked. */
-.group-segment {
-  border-radius: var(--radius-sm);
-  padding: 0 var(--space-2xs);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.folder-group-name { min-width: 0; padding: 0 var(--space-2xs); border-radius: var(--radius-sm); }
+/* Dragging a connection or a folder to another folder (explorerDrag.ts). The row is dimmed and a
+   copy of it, lifted off the tree, follows the pointer; the block of the folder it would drop
+   into is marked whole, with everything in it, and another scope's blocks go quiet. */
 .tree.drag-active {
   cursor: grabbing;
   user-select: none;
 }
-.tree.drag-active .group-segment,
-.tree.drag-active .connection-folder-row,
-.tree.drag-active .drop-zone {
-  outline: 1px dashed var(--line-strong);
-  outline-offset: -1px;
-}
-.drop-zone {
-  margin: var(--space-xs) var(--space-md);
+.tree.drag-nowhere { cursor: no-drop; }
+/* The folder or root block that is marked; its color comes and goes, its box never changes. */
+.connection-folder,
+.connection-root {
   border-radius: var(--radius-md);
+  transition: background-color var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
 }
-.group-segment.drop-target,
-.connection-folder-row.drop-target,
-.drop-zone.drop-target {
+.drop-into {
   background: var(--accent-soft);
-  color: var(--fg);
   outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
-/* The rows of the folder it would land in: one soft block, not a box per row. */
-.connection-row.drop-target {
-  border-radius: initial;
-  background: var(--accent-soft);
+.drag-active .no-drop { opacity: 0.45; }
+/* No row lights up under the pointer while dragging: the mark says where it goes. */
+.drag-active .row:hover { background: none; }
+.drop-zone {
+  position: sticky;
+  bottom: 0;
+  margin: var(--space-xs) var(--space-md) 0;
+  padding: var(--space-xs) var(--space-md);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  outline: 1px dashed var(--line-strong);
+  outline-offset: -1px;
 }
-.connection-row.dragged {
-  opacity: 0.6;
+.drop-zone.drop-target {
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--panel);
+  color: var(--fg);
+  outline: 1px solid var(--accent);
+}
+.connection-row.dragged,
+.connection-folder-row.dragged { opacity: 0.4; }
+/* Its copy is on its way here: the row shows when it lands. */
+.connection-row.landing,
+.connection-folder-row.landing { opacity: 0; }
+.explorer-ghost {
+  position: fixed;
+  z-index: var(--z-drag);
+  pointer-events: none;
+}
+.explorer-ghost > .row {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: hidden;
+  background: var(--panel);
+  outline: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-popover);
+  /* Off the pointer, so the name of the folder under it stays in sight. */
+  transform: translate(14px, 18px);
+  transition: transform var(--duration-overlay) var(--ease-out), box-shadow var(--duration-overlay) var(--ease-out);
+  animation: explorer-lift var(--duration-fast) var(--ease-out);
+}
+.explorer-ghost.landing > .row { transform: none; box-shadow: none; }
+@keyframes explorer-lift { from { transform: none; box-shadow: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .explorer-ghost > .row { transition: none; animation: none; }
 }
 .node .children {
   padding-left: var(--space-xl);

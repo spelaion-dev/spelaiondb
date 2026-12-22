@@ -215,11 +215,11 @@ pub async fn open_other_database(
     results: Arc<ResultStore>,
 ) -> Result<OpenConnection, OtherDatabaseError> {
     if database == own.resolved.params.database {
-        return Ok(open_connection(own.resolved.clone(), engines, options, results).await?);
+        return Ok(open_connection(own.resolved_now(), engines, options, results).await?);
     }
     // The connection's own database, asked from a session on another one (a tab's picker,
     // SDB-505): as its saved file opens it, its default schema included.
-    if let Some(saved) = saved(configuration, &own.resolved)
+    if let Some(saved) = saved(configuration, &own.resolved_now())
         && saved.params.database == database
     {
         return Ok(open_connection(saved, engines, options, results).await?);
@@ -235,7 +235,7 @@ pub async fn open_other_database(
         }
         OtherDatabases::Named(_) | OtherDatabases::All => {}
     }
-    if let Some((connection, name)) = owner(configuration, &own.resolved, database) {
+    if let Some((connection, name)) = owner(configuration, &own.resolved_now(), database) {
         return Err(OtherDatabaseError::HasOwnConnection {
             database: database.to_string(),
             connection,
@@ -261,7 +261,7 @@ pub async fn open_other_database(
         });
     };
     Ok(open_connection(
-        on_database(&own.resolved, listed),
+        on_database(&own.resolved_now(), listed),
         engines,
         options,
         results,
@@ -306,10 +306,12 @@ pub fn database_owner(
     if database == own.resolved.params.database || !own.resolved.engine.opens_other_databases() {
         return None;
     }
-    if saved(configuration, &own.resolved).is_some_and(|saved| saved.params.database == database) {
+    if saved(configuration, &own.resolved_now())
+        .is_some_and(|saved| saved.params.database == database)
+    {
         return None;
     }
-    owner(configuration, &own.resolved, database)
+    owner(configuration, &own.resolved_now(), database)
 }
 
 /// `own`'s connection as its saved file resolves, on its own database with its default schema.

@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use spelaion_config::{
-    Engine, Password, ProxyType, ResolvedBefore, ResolvedConnection, ResolvedHop, ResolvedProxy,
-    ResolvedSsm, ResolvedTunnel, SshAuth, TunnelPasswords,
+    ConnectionId, Engine, Password, ProxyType, ResolvedBefore, ResolvedConnection, ResolvedHop,
+    ResolvedProxy, ResolvedSsm, ResolvedTunnel, SshAuth, TunnelPasswords,
 };
 use spelaion_driver_api::{
     ConnectParams, Connection, Dialect, Driver, DriverError, Remote, RemoteCommand, RemoteControl,
@@ -815,7 +815,12 @@ impl ActiveTunnel {
 pub struct OpenConnection {
     // Field order = drop order: first the session, then the tunnel.
     pub session: Session,
+    /// What it was opened from. Its `id` is the one it had then: a connection moved to another
+    /// folder keeps its open sessions, so who needs its identity asks [`Self::connection_id`],
+    /// and who opens or resolves again takes [`Self::resolved_now`].
     pub resolved: ResolvedConnection,
+    /// Its identifier since it moved to another folder; `None` if it has not.
+    moved: std::sync::RwLock<Option<ConnectionId>>,
     /// What the connection's session setup did (ADR-037).
     pub setup: SetupReport,
     /// For a folder of files (SDB-316), the views made of it and the files left out.
@@ -862,6 +867,28 @@ impl Liveness {
 }
 
 impl OpenConnection {
+    /// The connection's identifier now, which a move to another folder changes.
+    pub fn connection_id(&self) -> ConnectionId {
+        self.moved
+            .read()
+            .expect("lock poisoned")
+            .clone()
+            .unwrap_or_else(|| self.resolved.id.clone())
+    }
+
+    /// Its connection moved to `id`: the session goes on as it is, under the new identifier.
+    pub fn moved_to(&self, id: ConnectionId) {
+        *self.moved.write().expect("lock poisoned") = Some(id);
+    }
+
+    /// What it was opened from, under its identifier now.
+    pub fn resolved_now(&self) -> ResolvedConnection {
+        ResolvedConnection {
+            id: self.connection_id(),
+            ..self.resolved.clone()
+        }
+    }
+
     /// Tunnel state, if the connection goes through one.
     pub fn tunnel_state(&self) -> Option<watch::Receiver<TunnelState>> {
         self.tunnel.as_ref().and_then(ActiveTunnel::state)
@@ -1027,6 +1054,7 @@ pub async fn open_connection(
     let mut open = OpenConnection {
         session,
         resolved,
+        moved: std::sync::RwLock::new(None),
         setup: SetupReport::default(),
         folder,
         tunnel,

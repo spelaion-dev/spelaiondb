@@ -208,11 +208,6 @@ export function connectionBusy(tabs: Tab[], connection: ConnectionKey): boolean 
   return tabs.some((tab) => tabOnConnection(tab, connection) && isBusy(tab));
 }
 
-/** Some tab uses the connection: it has a session on it, open or opening, or runs on it. */
-export function connectionInUse(tabs: Tab[], connection: ConnectionKey): boolean {
-  return tabs.some((tab) => tabOnConnection(tab, connection) && (hasSession(tab) || isRunning(tab)));
-}
-
 /** The connection is open, for the explorer: its own session, or a connected tab's. */
 export function connectionOpen(tabs: Tab[], explorerConnected: ConnectionKey[], connection: ConnectionKey): boolean {
   return holdsConnection(explorerConnected, connection) || connectedConnections(tabs).includes(connectionTag(connection));

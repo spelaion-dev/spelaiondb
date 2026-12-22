@@ -279,12 +279,13 @@ function startApp(extraEnv = {}, extraArgs = []) {
 }
 
 // What a run can leave in the demo repository's connections when it stops halfway (SDB-276):
-// Shop (SQLite) moved into docker/ or docker/eu/, and the duplicated MySQL connection. Every run
+// Shop (SQLite) moved into a folder, the folders made for that, and the duplicated MySQL connection. Every run
 // puts them back before the app starts and again at its end, so a failed run never breaks the
 // next one (two connections named "Shop (SQLite)" fail its first step).
 const demoConnections = join(demo, ".spelaion", "connections");
 const shopFile = join(demoConnections, "shop.toml");
-const movedShops = [join(demoConnections, "docker", "shop.toml"), join(demoConnections, "docker", "eu", "shop.toml")];
+const movedShops = [["docker"], ["docker", "eu"], ["smoke-box"], ["docker", "smoke-box"]].map((folder) => join(demoConnections, ...folder, "shop.toml"));
+const madeFolders = [["docker", "eu"], ["docker", "smoke-box", "inner"], ["docker", "smoke-box"], ["smoke-box", "inner"], ["smoke-box"]].map((folder) => join(demoConnections, ...folder));
 function restoreDemoConnections() {
   for (const moved of movedShops) {
     if (!existsSync(moved)) continue;
@@ -292,10 +293,12 @@ function restoreDemoConnections() {
     if (existsSync(shopFile)) rmSync(moved);
     else renameSync(moved, shopFile);
   }
-  try {
-    rmdirSync(join(demoConnections, "docker", "eu"));
-  } catch {
-    // Not there, or something else is in it: left as it is.
+  for (const folder of madeFolders) {
+    try {
+      rmdirSync(folder);
+    } catch {
+      // Not there, or something else is in it: left as it is.
+    }
   }
   for (const copy of ["mysql-copy.toml", "mysql-copy-2.toml"]) rmSync(join(demoConnections, "docker", copy), { force: true });
   // The databases list the SDB-396 step adds to MySQL (Docker), if a run stopped before it
@@ -699,6 +702,51 @@ try {
     const menu = page.locator(".connection-menu");
     await menu.waitFor();
     return menu;
+  }
+  // Drags with real pointer events: press on the name, move past the threshold, drop on target.
+  // Each move waits for the state it leads to (the row dragged, then the target marked), and
+  // the pointer is aimed again at the target's settled box until the explorer marks it.
+  // `kind` is the row's class: a connection's, or a folder's.
+  async function dragConnection(name, target, kind = "connection-row") {
+    const row = page.locator(`.tree .${kind}`, { hasText: name });
+    // Press where the row is now: the point is checked against the page right before the press,
+    // since anything above the explorer can still move it after its box settled (SDB-279).
+    let from = await settledBox(row.locator(".label"));
+    const pressedRow = (box) => page.evaluate(({ x, y, kind }) => document.elementFromPoint(x, y)?.closest(`.${kind}`)?.textContent ?? null, { x: box.x + box.width / 2, y: box.y + box.height / 2, kind });
+    for (let tries = 0; !(await pressedRow(from))?.includes(name); tries++) {
+      if (tries === 20) throw new Error(`"${name}" is not under its own box: ${JSON.stringify(from)} is over ${JSON.stringify(await pressedRow(from))}`);
+      from = await settledBox(row.locator(".label"));
+    }
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + 12, { steps: 3 });
+    // The row pressed is the one dragged; another row dragged is a failure now, not in 30 s.
+    const dragged = page.locator(`.tree .${kind}.dragged`);
+    await dragged.waitFor();
+    const draggedName = await dragged.textContent();
+    assert.ok(draggedName.includes(name), `pressed on "${name}" but "${draggedName}" is dragged`);
+    for (let attempt = 0; ; attempt++) {
+      const to = await settledBox(target());
+      await page.mouse.move(to.x + to.width / 2 + (attempt % 2), to.y + to.height / 2, { steps: attempt === 0 ? 8 : 2 });
+      try {
+        await target().and(page.locator(".drop-target")).waitFor({ timeout: 3_000 });
+        return;
+      } catch (error) {
+        if (attempt < 4) continue;
+        // What the pointer is over, and whether the drag is still on, for the next failure.
+        const state = await page.evaluate(({ x, y }) => ({
+          under: document.elementFromPoint(x, y)?.outerHTML.slice(0, 200) ?? null,
+          dragging: document.querySelector(".dragged")?.textContent ?? null,
+        }), { x: to.x + to.width / 2, y: to.y + to.height / 2 });
+        throw new Error(`${error.message}\n${JSON.stringify(state)}`);
+      }
+    }
+  }
+  // Lets go of what is dragged and waits until its lifted copy has settled in its row.
+  async function dropDragged() {
+    await page.mouse.up();
+    await page.locator(".explorer-ghost").waitFor({ state: "detached" });
+    await page.locator(".tree .landing, .tree .dragged").waitFor({ state: "detached" });
   }
   // Whether a connection's queries are recorded, as the local store says (never its file).
   async function historySaving(connection) {
@@ -1222,48 +1270,10 @@ try {
   const shopBefore = readFileSync(shopFile, "utf8");
   const movedShop = join(demo, ".spelaion", "connections", "docker", "shop.toml");
   const nestedShop = join(demo, ".spelaion", "connections", "docker", "eu", "shop.toml");
-  // Drags with real pointer events: press on the name, move past the threshold, drop on target.
-  // Each move waits for the state it leads to (the row dragged, then the target marked), and
-  // the pointer is aimed again at the target's settled box until the explorer marks it.
-  async function dragConnection(name, target) {
-    const row = page.locator(".connection-row", { hasText: name });
-    // Press where the row is now: the point is checked against the page right before the press,
-    // since anything above the explorer can still move it after its box settled (SDB-279).
-    let from = await settledBox(row.locator(".label"));
-    const pressedRow = (box) => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".connection-row")?.textContent ?? null, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
-    for (let tries = 0; !(await pressedRow(from))?.includes(name); tries++) {
-      if (tries === 20) throw new Error(`"${name}" is not under its own box: ${JSON.stringify(from)} is over ${JSON.stringify(await pressedRow(from))}`);
-      from = await settledBox(row.locator(".label"));
-    }
-    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + 12, { steps: 3 });
-    // The row pressed is the one dragged; another row dragged is a failure now, not in 30 s.
-    const dragged = page.locator(".connection-row.dragged");
-    await dragged.waitFor();
-    const draggedName = await dragged.textContent();
-    assert.ok(draggedName.includes(name), `pressed on "${name}" but "${draggedName}" is dragged`);
-    for (let attempt = 0; ; attempt++) {
-      const to = await settledBox(target());
-      await page.mouse.move(to.x + to.width / 2 + (attempt % 2), to.y + to.height / 2, { steps: attempt === 0 ? 8 : 2 });
-      try {
-        await target().and(page.locator(".drop-target")).waitFor({ timeout: 3_000 });
-        return;
-      } catch (error) {
-        if (attempt < 4) continue;
-        // What the pointer is over, and whether the drag is still on, for the next failure.
-        const state = await page.evaluate(({ x, y }) => ({
-          under: document.elementFromPoint(x, y)?.outerHTML.slice(0, 200) ?? null,
-          dragging: document.querySelector(".connection-row.dragged")?.textContent ?? null,
-        }), { x: to.x + to.width / 2, y: to.y + to.height / 2 });
-        throw new Error(`${error.message}\n${JSON.stringify(state)}`);
-      }
-    }
-  }
   const dockerTitle = () => page.locator('.connection-folder-row[data-drop-folder="docker"][data-drop-personal="false"]');
   await dragConnection("Shop (SQLite)", dockerTitle);
   await shot("sdb-13-dragging");
-  await page.mouse.up();
+  await dropDragged();
   await page.waitForFunction(() =>
     [...document.querySelectorAll(".connection-folder-row")].some(
       (row) => row.querySelector(".label")?.textContent === "docker" && row.parentElement?.textContent?.includes("Shop (SQLite)"),
@@ -1293,7 +1303,7 @@ try {
   await dockerFolder.focus();
   await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "Expand or collapse schema main", exact: true }).waitFor({ state: "visible" });
-  // Into a new nested folder from the dialog; the explorer's own session closes for the move.
+  // Into a new nested folder from the dialog; the explorer's own session stays open (SDB-717).
   await (await connectionMenu("Shop (SQLite)")).getByRole("menuitem", { name: "Move to folder…" }).click();
   const moveDialog = page.getByRole("dialog", { name: "Move Shop (SQLite) to a folder" });
   await moveDialog.getByLabel("Folder", { exact: true }).fill("docker/eu");
@@ -1305,7 +1315,6 @@ try {
   // It stays mounted while its parent is hidden, so inspect it even when it is not accessible.
   const euFolder = page.locator('button[aria-label="Expand or collapse eu"]');
   // Collapse all affects nested connection folders only; the live explorer stays mounted.
-  await page.getByRole("button", { name: "Expand or collapse Shop (SQLite)", exact: true }).click();
   const nestedSchema = page.getByRole("button", { name: "Expand or collapse schema main", exact: true });
   await nestedSchema.waitFor();
   const collapseFolders = page.getByRole("button", { name: "Collapse all connection folders" });
@@ -1333,12 +1342,117 @@ try {
   await dockerFolder.click();
   assert.equal(await euFolder.getAttribute("aria-expanded"), "false", "the child keeps its own folded state");
   await euFolder.click();
-  // Back to no folder by dragging it onto "No folder"; the empty folders go.
+  // Back to no folder by dragging it onto "No folder". The folder it left stays, empty, until it
+  // is deleted from its menu (SDB-717).
+  const eu = page.locator('.connection-folder-row[data-drop-folder="docker/eu"]');
   await dragConnection("Shop (SQLite)", () => page.locator('.drop-zone[data-drop-folder=""]'));
-  await page.mouse.up();
-  await page.locator('.connection-folder-row[data-drop-folder="docker/eu"]').waitFor({ state: "detached" });
-  assert.ok(existsSync(shopFile) && !existsSync(join(demo, ".spelaion", "connections", "docker", "eu")));
+  await dropDragged();
+  assert.ok(existsSync(shopFile) && existsSync(join(demo, ".spelaion", "connections", "docker", "eu")));
   assert.equal(readFileSync(shopFile, "utf8"), shopBefore);
+  await eu.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete folder", exact: true }).click();
+  await eu.waitFor({ state: "detached" });
+  assert.ok(!existsSync(join(demo, ".spelaion", "connections", "docker", "eu")));
+
+  step("explorer folders: made from a right click, and a connection in use moves by itself and inside its folder with its session open (SDB-717)");
+  {
+    const connections = join(demo, ".spelaion", "connections");
+    const folderRow = (path) => page.locator(`.connection-folder-row[data-drop-folder="${path}"][data-drop-personal="false"]`);
+    const menuItem = (name) => page.locator(".explorer-folder-menu").getByRole("menuitem", { name, exact: true });
+    // From the panel's empty space, under the last row.
+    const space = await page.locator(".tree").evaluate((tree) => {
+      tree.scrollTop = tree.scrollHeight;
+      const box = tree.getBoundingClientRect();
+      return { x: box.x + box.width / 2, y: box.bottom - 5 };
+    });
+    await page.mouse.click(space.x, space.y, { button: "right" });
+    await menuItem("New folder…").click();
+    const made = page.getByRole("dialog", { name: "New folder", exact: true });
+    await made.getByLabel("Folder", { exact: true }).fill("smoke-box");
+    await made.getByRole("radio", { name: "Project", exact: true }).check();
+    await shot("sdb-717-new-folder");
+    await made.getByRole("button", { name: "Create", exact: true }).click();
+    await made.waitFor({ state: "detached" });
+    await folderRow("smoke-box").waitFor();
+    assert.ok(existsSync(join(connections, "smoke-box")));
+    // Inside a folder, from its menu opened with the keyboard.
+    await folderRow("smoke-box").getByRole("button").focus();
+    await page.keyboard.press("Shift+F10");
+    await page.waitForFunction(() => document.activeElement?.closest(".explorer-folder-menu"));
+    await page.keyboard.press("Enter");
+    const nested = page.getByRole("dialog", { name: "New folder in smoke-box" });
+    await nested.getByLabel("Folder", { exact: true }).fill("inner");
+    await page.keyboard.press("Enter");
+    await nested.waitFor({ state: "detached" });
+    await folderRow("smoke-box/inner").waitFor();
+    // Not recorded: a later step counts the history. The preference follows the moves too.
+    await setHistorySaving("Shop (SQLite)", false);
+    // A tab whose session has a temporary table, only there while that session is open, and
+    // text that was never run.
+    const inUse = await newQuery("Shop (SQLite)", "create temp table kept_717 (n integer);\ninsert into kept_717 values (717);");
+    await run(inUse);
+    await page.waitForFunction(() => !document.querySelector(".tab-panel:not([hidden]) .editor-action-cancel"));
+    await replaceQuery(inUse, "select n as still_here from kept_717;");
+    const sameSession = async () => {
+      await inUse.locator(".status-connected").waitFor();
+      assert.equal((await inUse.locator(".cm-content").innerText()).trim(), "select n as still_here from kept_717;", "the text stays");
+      await run(inUse);
+      await inUse.locator(ROWS, { hasText: "1 row" }).waitFor();
+    };
+    // Its tree in the explorer, expanded.
+    const schema = page.getByRole("button", { name: "Expand or collapse schema main", exact: true });
+    if (!(await schema.isVisible())) await page.getByRole("button", { name: "Expand or collapse Shop (SQLite)", exact: true }).click();
+    await schema.waitFor();
+    // Escape puts it back.
+    await dragConnection("Shop (SQLite)", () => folderRow("smoke-box"));
+    const box = await page.locator(".explorer-ghost").boundingBox();
+    const over = await folderRow("smoke-box").boundingBox();
+    assert.ok(box && Math.abs(box.y + box.height / 2 - (over.y + over.height / 2)) < over.height, "the lifted row is under the pointer");
+    assert.equal(await page.locator(".drop-into").count(), 1, "one folder is marked");
+    for (const theme of ["light", "dark"]) {
+      const putBack = await lookOf(theme);
+      await shot(`sdb-717-dragging-${theme}`);
+      await putBack();
+    }
+    await page.keyboard.press("Escape");
+    await dropDragged();
+    assert.ok(existsSync(shopFile), "Escape moves nothing");
+    // By itself.
+    await dragConnection("Shop (SQLite)", () => folderRow("smoke-box"));
+    await dropDragged();
+    assert.ok(existsSync(join(connections, "smoke-box", "shop.toml")) && !existsSync(shopFile));
+    await schema.waitFor();
+    await sameSession();
+    // Inside its folder, dropped into another.
+    await dragConnection("smoke-box", () => folderRow("docker"), "connection-folder-row");
+    await dropDragged();
+    await folderRow("docker/smoke-box/inner").waitFor();
+    assert.ok(existsSync(join(connections, "docker", "smoke-box", "shop.toml")) && !existsSync(join(connections, "smoke-box")));
+    await schema.waitFor();
+    await sameSession();
+    // A folder that holds a connection is not deleted; from its menu it moves back.
+    await folderRow("docker/smoke-box").click({ button: "right" });
+    assert.ok(await menuItem("Delete folder").isDisabled());
+    await menuItem("Move to folder…").click();
+    const moving = page.getByRole("dialog", { name: "Move smoke-box to a folder" });
+    await moving.getByLabel("Folder", { exact: true }).fill("");
+    await moving.getByRole("button", { name: "Move", exact: true }).click();
+    await moving.waitFor({ state: "detached" });
+    await folderRow("smoke-box").waitFor();
+    await sameSession();
+    await dragConnection("Shop (SQLite)", () => page.locator('.drop-zone[data-drop-folder=""]'));
+    await dropDragged();
+    assert.ok(existsSync(shopFile));
+    await sameSession();
+    await folderRow("smoke-box").click({ button: "right" });
+    await menuItem("Delete folder").click();
+    await folderRow("smoke-box").waitFor({ state: "detached" });
+    assert.ok(!existsSync(join(connections, "smoke-box")));
+    assert.equal(await historySaving("Shop (SQLite)"), false);
+    await page.keyboard.press("Control+w");
+    await setHistorySaving("Shop (SQLite)", true);
+    if (await schema.isVisible()) await page.getByRole("button", { name: "Expand or collapse Shop (SQLite)", exact: true }).click();
+  }
 
   step("SQLite: aggregation");
   panel = await newQuery(
@@ -4937,7 +5051,7 @@ try {
       "Back up…", "Run SQL file…",
       // Only Shop's own sessions are open here: nothing else to disconnect (SDB-395).
       "Disconnect all",
-      "Duplicate", "Copy", "Paste connection", "Move to folder…",
+      "Duplicate", "Copy", "Paste connection", "Move to folder…", "New folder…",
       "Delete…",
     ]);
     await shot("sdb-102-connection-menu");

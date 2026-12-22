@@ -138,6 +138,17 @@ impl Windows {
             .map(|entry| entry.kind.clone())
     }
 
+    /// Connections moved to another folder: a window opened for one of them shows it still.
+    pub fn connections_moved(&self, moves: &[crate::connection_moves::ConnectionMoveItem]) {
+        for entry in self.registry().open.values_mut() {
+            if let WindowKind::Connection { connection } = &mut entry.kind
+                && let Some(moved) = moves.iter().find(|moved| moved.from == *connection)
+            {
+                *connection = moved.to.clone();
+            }
+        }
+    }
+
     /// The results window already open for `owner`'s tab `tab`, if any.
     pub fn results_window(&self, owner: &str, tab: &str) -> Option<String> {
         self.registry()
@@ -456,6 +467,23 @@ mod tests {
         assert_eq!(windows.kind("connection-1"), None);
         // A label is never given twice, even after its window is gone.
         assert_eq!(windows.add(connection("shop")), "connection-3");
+    }
+
+    #[test]
+    fn a_connection_window_follows_its_connection_to_another_folder() {
+        let windows = Windows::new();
+        let label = windows.add(connection("shop"));
+        let other = windows.add(connection("crm"));
+        let key = |id: &str| match connection(id) {
+            WindowKind::Connection { connection } => connection,
+            WindowKind::Main | WindowKind::Results { .. } => unreachable!(),
+        };
+        windows.connections_moved(&[crate::connection_moves::ConnectionMoveItem {
+            from: key("shop"),
+            to: key("eu/shop"),
+        }]);
+        assert_eq!(windows.kind(&label), Some(connection("eu/shop")));
+        assert_eq!(windows.kind(&other), Some(connection("crm")));
     }
 
     #[test]

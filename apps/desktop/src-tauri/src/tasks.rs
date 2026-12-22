@@ -418,7 +418,7 @@ async fn session_connection(
             .get(session)
             .ok_or("the connection of this dialog is closed")?;
         (
-            source.open.resolved.clone(),
+            source.open.resolved_now(),
             source.password.clone(),
             source.folder.clone(),
         )

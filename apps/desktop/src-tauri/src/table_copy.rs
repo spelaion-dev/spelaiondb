@@ -216,7 +216,7 @@ async fn open_from(
         read_only_session: read_only,
     };
     let opened = open_connection(
-        existing.resolved.clone(),
+        existing.resolved_now(),
         &state.engines(),
         options,
         state.results.clone(),
