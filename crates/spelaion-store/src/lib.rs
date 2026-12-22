@@ -1868,6 +1868,7 @@ impl Store {
             "er_diagrams",
             "recent_connections",
             "last_databases",
+            "connection_variables",
         ] {
             transaction.execute(
                 &format!(
@@ -4099,6 +4100,9 @@ mod tests {
                 .unwrap();
             store.save_open_tabs(workspace, &tabs("eu/orders")).unwrap();
         }
+        store
+            .set_connection_variable("/repo", "eu/orders", "region", Some("eu"))
+            .unwrap();
         // An older connection left a history setting under the new identifier.
         store
             .set_history_enabled("/repo", "prod/orders", true)
@@ -4116,6 +4120,10 @@ mod tests {
             ExplorerFilter::default()
         );
         assert_eq!(store.bookmarks("/repo").unwrap(), [bookmark("prod/orders")]);
+        assert_eq!(
+            store.connection_variables("/repo", "prod/orders").unwrap(),
+            [("region".to_string(), "eu".to_string())]
+        );
         assert!(
             !store.history_enabled("/repo", "prod/orders").unwrap(),
             "history switched off stays off"
