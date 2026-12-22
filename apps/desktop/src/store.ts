@@ -468,6 +468,8 @@ interface AppStore {
   /** A folder to show in the explorer: its parents open and it is scrolled into view. */
   revealedFolder: { scope: string; path: string; nonce: number } | null;
   historyRevision: number;
+  /** Grows with every move of connections: what lists them from the core reads it again. */
+  movesRevision: number;
   /** Connections whose history setting is being saved, by `connectionTag`. */
   historySaving: string[];
   workspaceChanging: boolean;
@@ -613,6 +615,7 @@ export const useApp = create<AppStore>((set) => ({
   moveNotice: null,
   revealedFolder: null,
   historyRevision: 0,
+  movesRevision: 0,
   historySaving: [],
   workspaceChanging: false,
   folderError: null,
@@ -812,6 +815,7 @@ export const useApp = create<AppStore>((set) => ({
     return {
       tabs: s.tabs.map(follow),
       closedTabs: s.closedTabs.map((closed) => ({ ...closed, snapshot: follow(closed.snapshot) })),
+      movesRevision: s.movesRevision + 1,
       openConnections: s.openConnections.map((key) => afterMoves(moves, key)),
       explorerConnected: s.explorerConnected.map((key) => afterMoves(moves, key)),
     };

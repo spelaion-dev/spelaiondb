@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Arc;
 
+use spelaion_config::{ConnectionId, Source};
 use spelaion_core::task::{
     self, ExportSettings, ExportSource, ExportTask, Questions, RunFileTask, TaskConnection,
     TaskDocument, TaskEnv, TaskOutcome, TaskRequest, TaskRunState,
@@ -215,6 +216,62 @@ async fn an_export_task_runs_the_same_from_the_app_and_the_cli_and_its_history_s
         listed.contains("Exports/Weekly numbers — export on ~/numbers — last run"),
         "{listed}"
     );
+}
+
+/// SDB-718: the connection's file moves with its folder, as the explorer moves it, and then by
+/// itself; the task runs after each from both places.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_runs_after_its_connection_moved() {
+    let Some(address) = test_pg() else { return };
+    let fx = Fixture::new("moved", &address);
+    let connections = fx.user().join("connections");
+    let place = |path: &str| {
+        let to = connections.join(path);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        to
+    };
+    std::fs::rename(
+        connections.join("numbers.toml"),
+        place("eu/west/numbers.toml"),
+    )
+    .unwrap();
+    let id = fx.save(
+        "Weekly numbers",
+        "~/eu/west/numbers",
+        export_numbers(&fx.out()),
+    );
+    let runs = async |moves: &[(ConnectionId, ConnectionId)]| {
+        let lost = fx.cli(&["task", "run", "Weekly numbers"]);
+        assert!(!lost.status.success(), "the connection is not there");
+        assert_eq!(
+            task::follow_moved_connections(&fx.store(), None, moves).unwrap(),
+            1
+        );
+        match run_from_app(id, &fx.app(None), false).await {
+            TaskOutcome::Ran {
+                state: TaskRunState::Succeeded,
+                ..
+            } => {}
+            other => panic!("the app's run: {other:?}"),
+        }
+        let printed = fx.cli_ok(&["task", "run", "Weekly numbers"]);
+        assert!(printed.starts_with("2500 rows"), "{printed}");
+    };
+
+    let config = spelaion_config::load(None, &fx.user());
+    let folder = spelaion_config::folder_move_target(&config, Source::User, "eu", "prod").unwrap();
+    std::fs::rename(connections.join("eu"), place("prod/eu")).unwrap();
+    runs(&folder.connections).await;
+
+    let config = spelaion_config::load(None, &fx.user());
+    let from = ConnectionId::parse("~/prod/eu/west/numbers");
+    let to = spelaion_config::connection_move_target(&config, &from, "").unwrap();
+    std::fs::rename(
+        connections.join("prod/eu/west/numbers.toml"),
+        connections.join("numbers.toml"),
+    )
+    .unwrap();
+    runs(&[(from, to)]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

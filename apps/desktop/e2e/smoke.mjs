@@ -2151,6 +2151,22 @@ try {
     await shot("03d-task-history");
     await tasksButton.click();
     await tasksPage.waitFor({ state: "detached" });
+
+    // Its connection moves to a folder and the task goes with it, from both places (SDB-718).
+    await dragConnection("Shop (SQLite)", () => page.locator('.connection-folder-row[data-drop-folder="docker"][data-drop-personal="false"]'));
+    await dropDragged();
+    assert.ok(!existsSync(shopFile), "the connection moved");
+    await tasksButton.click();
+    await tasksPage.locator('[data-task="Smoke orders"]').click();
+    await tasksPage.getByRole("button", { name: "Run", exact: true }).click();
+    await tasksPage.locator(".tasks-result", { hasText: /^Done: 6 rows/ }).waitFor();
+    const moved = execFileSync(cli, ["task", "run", "Smoke orders"], { env: { ...process.env, SPELAION_USER_DIR: userDir }, encoding: "utf8" });
+    assert.match(moved, /^6 rows/);
+    await tasksButton.click();
+    await tasksPage.waitFor({ state: "detached" });
+    await dragConnection("Shop (SQLite)", () => page.locator('.drop-zone[data-drop-folder=""]'));
+    await dropDragged();
+    assert.ok(existsSync(shopFile), "the connection is back");
   }
 
   step("cell viewer: pretty JSON, hex dump of bytes, full text");
@@ -5112,7 +5128,7 @@ try {
     await customer.waitFor({ state: "detached" });
   }
 
-  step("connection menu: every action once, from a right click or the keyboard, and no row buttons");
+  step("connection menu: every action once, from a right click or the keyboard, and no row buttons", { needs: ["SQLite: aggregation"] });
   {
     const shopRow = page.locator('.connection-row:has-text("Shop (SQLite)")');
     assert.equal(await shopRow.locator("button:not(.twisty):not(.connection-tag)").count(), 0, "a connection row has no ⋯ or + button");
