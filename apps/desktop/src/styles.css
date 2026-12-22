@@ -2103,6 +2103,140 @@ select {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* CodeMirror's own "Go to line" box and error list, in the app's look (SDB-719). Their elements
+   are CodeMirror's: only their style is set here. The box floats where the find panel does, under
+   it when both are open; the list stays docked under the text. */
+.sql-editor .cm-editor .cm-panels-bottom {
+  position: static;
+  border: none;
+  background: none;
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+}
+.sql-editor .cm-editor .cm-goto-line {
+  position: absolute;
+  z-index: var(--z-sticky);
+  top: calc(var(--find-space, 0px) + var(--space-xs));
+  right: 20px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  max-width: calc(100% - 28px);
+  padding: var(--space-xs);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  user-select: none;
+}
+.sql-editor .cm-editor .cm-goto-line :is(form, label) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+  font-size: inherit;
+}
+.sql-editor .cm-editor .cm-goto-line label {
+  padding-inline-start: var(--space-xs);
+  white-space: nowrap;
+}
+.sql-editor .cm-editor .cm-goto-line .cm-textfield {
+  width: 88px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 var(--space-sm);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  font-size: inherit;
+}
+.sql-editor .cm-editor .cm-goto-line .cm-textfield:focus-visible {
+  outline-offset: -1px;
+}
+.sql-editor .cm-editor .cm-goto-line .cm-button {
+  height: 26px;
+  padding: 0 var(--space-md);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  font-size: inherit;
+}
+.sql-editor .cm-editor .cm-goto-line .cm-button:hover {
+  border-color: var(--accent);
+}
+.sql-editor .cm-editor :is(.cm-dialog-close, .cm-panel-lint [name="close"]) {
+  position: relative;
+  inset: auto;
+  flex: none;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: transparent;
+}
+/* The app's close cross, instead of CodeMirror's "×" character. */
+.sql-editor .cm-editor :is(.cm-dialog-close, .cm-panel-lint [name="close"])::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 10px;
+  height: 10px;
+  margin: auto;
+  color: var(--fg);
+  background:
+    linear-gradient(45deg, transparent calc(50% - 0.8px), currentColor calc(50% - 0.8px) calc(50% + 0.8px), transparent calc(50% + 0.8px)),
+    linear-gradient(-45deg, transparent calc(50% - 0.8px), currentColor calc(50% - 0.8px) calc(50% + 0.8px), transparent calc(50% + 0.8px));
+}
+.sql-editor .cm-editor :is(.cm-dialog-close, .cm-panel-lint [name="close"]):hover {
+  border-color: var(--line);
+}
+.sql-editor .cm-editor .cm-panel-lint {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  padding: var(--space-xs);
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.sql-editor .cm-editor .cm-panel-lint ul {
+  flex: 1;
+  min-width: 0;
+  max-height: 120px;
+  border-radius: var(--radius-md);
+}
+.sql-editor .cm-editor .cm-panel-lint ul:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.sql-editor .cm-editor .cm-panel-lint .cm-diagnostic {
+  margin: 0;
+  padding: var(--space-xs) var(--space-md);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.sql-editor .cm-editor .cm-panel-lint .cm-diagnostic:hover {
+  background: var(--hover);
+}
+.sql-editor .cm-editor .cm-panel-lint ul .cm-diagnostic[aria-selected] {
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+/* What the chosen error of the list marks in the text. */
+.sql-editor .cm-editor .cm-lintRange-active,
+.sql-editor .cm-editor .cm-lintRange-active * {
+  background-color: var(--grid-found-current);
+  color: var(--fg);
+}
+.sql-editor .cm-editor .cm-diagnostic-error {
+  border-left: 3px solid var(--danger);
+}
+.sql-editor .cm-editor .cm-diagnostic-info {
+  border-left: 3px solid var(--line-strong);
+}
 /* The hover of a name in the SQL (a table's columns, a column's type): CodeMirror's tooltip. */
 .sql-hover {
   max-width: 420px;
