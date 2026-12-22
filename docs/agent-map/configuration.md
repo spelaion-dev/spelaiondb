@@ -62,6 +62,11 @@
   which only `spelaion-desktop`'s `e2e` turns on (its `e2e_keychain.rs` reads
   `SPELAION_E2E_KEYCHAIN`); `apps/desktop/scripts/e2e-feature.test.mjs` checks the gates, the
   manifests and the workflows. Keep it that way: nothing a release reads may choose it.
+  The real keychain is tested by the two `#[ignore]`d `system_keychain_…` tests of
+  `tests/config.rs`, which `ci.yml`'s Windows job runs by name in a step of its own (SDB-715) that
+  fails unless both passed: rename or add one there too. A test that writes it takes its entry
+  through `SystemEntry` (a name no other run has, refused if the keychain already holds it,
+  deleted on drop, so also when an assertion fails).
   A secret's command (`cmd:`, so the cloud token presets too, and `op read` for `op://`) has
   a time limit, `secrets::SECRET_COMMAND_LIMIT`, 30 seconds (SDB-510): past it, the program and
   every process it started are killed (its process group on Unix, a job object on Windows,
