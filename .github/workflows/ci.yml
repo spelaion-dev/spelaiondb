@@ -379,6 +379,22 @@ jobs:
         run: cargo run -q --locked -p spelaion-plugin-fetch -- --into target/plugins >> "$GITHUB_ENV"
       - if: steps.scope.outputs.rust != 'false'
         run: cargo test --workspace --locked
+      # The two tests that write the real Credential Manager (SDB-715): `#[ignore]`d, so that no
+      # developer's `cargo test` writes theirs, and the smoke has a keychain of its own (SDB-538).
+      # Named, never every ignored test. A name that matches nothing passes with 0 tests, so the
+      # step also asks that both passed: renaming one means changing it here.
+      - name: Test the real system keychain
+        if: steps.scope.outputs.rust != 'false'
+        shell: bash
+        run: |
+          cargo test --locked -p spelaion-config --test config -- --ignored --exact \
+            config::system_keychain_round_trip \
+            config::system_keychain_keeps_a_password_saved_from_the_form \
+            | tee "$RUNNER_TEMP/keychain-tests.log"
+          if ! grep -q " 2 passed;" "$RUNNER_TEMP/keychain-tests.log"; then
+            echo "::error::The two system keychain tests did not both run: were they renamed?"
+            exit 1
+          fi
 
   deny:
     name: Licenses and vulnerabilities
