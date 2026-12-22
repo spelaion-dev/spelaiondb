@@ -270,6 +270,79 @@ fn tasks_are_renamed_duplicated_and_listed_with_unreadable_ones() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// SDB-718: a task ran no more once its connection's file was in another folder.
+#[test]
+fn a_task_follows_its_connection_to_another_folder() {
+    let dir = temp("moved");
+    let repository = dir.join("repo");
+    let store = Store::open(&dir.join("state.db")).unwrap();
+    let save = |name: &str, folder: Option<PathBuf>, id: &str| {
+        let mut document = export_document(absolute(&dir), "select 1");
+        document.connection.folder = folder;
+        document.connection.id = id.into();
+        save_task(&store, None, name, "Exports", &document, &Redactor::new()).unwrap()
+    };
+    let repo = Some(repository.clone());
+    let alone = save("alone", None, "~/shop");
+    let first = save("first", repo.clone(), "eu/orders");
+    let second = save("second", repo.clone(), "orders");
+    let elsewhere = save("elsewhere", Some(dir.join("other")), "eu/orders");
+    let near = save("near", repo.clone(), "eu/orders2");
+    let run = store.start_task_run(first, TaskOrigin::App).unwrap();
+    let damaged = save("damaged", None, "~/shop");
+    store
+        .save_task(Some(damaged), "damaged", "", "{\"version\":1}")
+        .unwrap();
+    let before: Vec<_> = [first, elsewhere, near]
+        .map(|id| task(&store, id).unwrap().document.unwrap())
+        .into();
+    let id = |id: &str| ConnectionId::parse(id);
+    let named = |task_id: i64| {
+        task(&store, task_id)
+            .unwrap()
+            .document
+            .unwrap()
+            .connection
+            .id
+    };
+
+    let personal = [(id("~/shop"), id("~/prod/shop"))];
+    assert_eq!(
+        follow_moved_connections(&store, None, &personal).unwrap(),
+        1
+    );
+    assert_eq!(named(alone), "~/prod/shop");
+    // A folder's move holds several, and one may take the name another had.
+    let folder = [
+        (id("eu/orders"), id("orders")),
+        (id("orders"), id("old/orders")),
+    ];
+    assert_eq!(
+        follow_moved_connections(&store, repo.as_deref(), &folder).unwrap(),
+        2
+    );
+    assert_eq!(named(first), "orders");
+    assert_eq!(named(second), "old/orders");
+
+    // Only the id changed; the runs, and what names another connection, stay.
+    let mut expected = before[0].clone();
+    expected.connection.id = "orders".into();
+    let saved = task(&store, first).unwrap();
+    assert_eq!(
+        (saved.name.as_str(), saved.folder.as_str()),
+        ("first", "Exports")
+    );
+    assert_eq!(saved.document.unwrap(), expected);
+    assert_eq!(task_runs(&store, first, 10).unwrap()[0].id, run);
+    assert_eq!(
+        task(&store, elsewhere).unwrap().document.unwrap(),
+        before[1]
+    );
+    assert_eq!(task(&store, near).unwrap().document.unwrap(), before[2]);
+    assert!(task(&store, damaged).unwrap().document.is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn an_edit_changes_the_connection_the_path_and_a_querys_text_only() {
     let folder = absolute(&std::env::temp_dir());
