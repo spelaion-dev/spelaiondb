@@ -608,6 +608,7 @@ async fn unsaved_tunnels_can_be_tested_hop_by_hop() {
         password: PasswordChoice::None,
     };
     let mut draft = TunnelDraft {
+        before: None,
         source: Source::Workspace,
         name: "Bastions".into(),
         hops: vec![

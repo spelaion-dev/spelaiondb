@@ -433,6 +433,7 @@ pub fn import_plan(
                     },
                     proxy,
                     kubernetes: None,
+                    before: None,
                     ssm: None,
                 },
                 TunnelPasswords {
@@ -450,6 +451,7 @@ pub fn import_plan(
                 options: TunnelDraftOptions::default(),
                 proxy: Some(proxy),
                 kubernetes: None,
+                before: None,
                 ssm: None,
             },
             TunnelPasswords {

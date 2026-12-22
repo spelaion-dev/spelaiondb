@@ -69,8 +69,19 @@
         }
       ]
     },
+    "before": {
+      "description": "A program run before the route opens, and waited for (ADR-076). It may stand alone: a\nprofile that only prepares a direct route.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BeforeConfig"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "hops": {
-      "description": "Hops in order; the last one is the one that reaches the database. None with a proxy\nthat reaches the database alone, or with Kubernetes.",
+      "description": "Hops in order; the last one is the one that reaches the database. None with a proxy\nthat reaches the database alone, with Kubernetes, or with only a `[before]`.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/HopConfig"
@@ -221,6 +232,36 @@
         }
       },
       "additionalProperties": false
+    },
+    "BeforeConfig": {
+      "description": "The program a network profile runs before its route opens (ADR-076): an argument list, never\na line of shell. The route opens once it exits with 0. It must be safe to run twice.",
+      "type": "object",
+      "properties": {
+        "program": {
+          "description": "A program's name (found on the PATH), an absolute path or one under the home folder\n(`~/…`). A repository profile's cannot be a file inside the repository.",
+          "type": "string"
+        },
+        "args": {
+          "description": "Its arguments, each its own text. Only `${user.…}` variables are expanded.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "timeout": {
+          "description": "Seconds it may take before it is stopped and the opening fails, at most 600. 30 when\nabsent.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "program"
+      ]
     },
     "HopConfig": {
       "type": "object",

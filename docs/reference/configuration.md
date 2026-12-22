@@ -195,13 +195,24 @@ Schema: `https://spelaion.dev/schema/db/tunnel.schema.json`
 | Key | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `schema_version` | integer | yes |  |  |
+| `before` | `BeforeConfig` | no |  | A program run before the route opens, and waited for (ADR-076). It may stand alone: a profile that only prepares a direct route. |
 | `connect_timeout` | integer | no |  | Seconds each hop may take to answer and finish the SSH handshake (authentication, which may wait for the person, is not counted). 15 when absent. |
-| `hops` | list of `HopConfig` | no |  | Hops in order; the last one is the one that reaches the database. None with a proxy that reaches the database alone, or with Kubernetes. |
+| `hops` | list of `HopConfig` | no |  | Hops in order; the last one is the one that reaches the database. None with a proxy that reaches the database alone, with Kubernetes, or with only a `[before]`. |
 | `keepalive_count` | integer | no |  | Unanswered keep-alives before the tunnel is closed as down (`ServerAliveCountMax`). 3 when absent; 0 never gives up. |
 | `keepalive_interval` | integer | no |  | Seconds without hearing from a server before sending it an SSH keep-alive (OpenSSH's `ServerAliveInterval`), so a NAT or firewall does not drop an idle tunnel. 15 when absent; 0 sends none. |
 | `kubernetes` | `KubernetesProfileConfig` | no |  | `kubectl port-forward` through a cluster, shared by every connection that names this profile (ADR-050). It has no hops or proxy. |
 | `proxy` | `ProxyConfig` | no |  | A SOCKS5, SOCKS4 or HTTP proxy (ADR-027): the first hop is reached through it or, with no hops, it reaches the database itself. |
 | `ssm` | `SsmConfig` | no |  | AWS SSM Session Manager port forwarding through a managed node (ADR-050): the first hop is reached through it or, with no hops, it reaches the database itself. |
+
+### `BeforeConfig`
+
+The program a network profile runs before its route opens (ADR-076): an argument list, never a line of shell. The route opens once it exits with 0. It must be safe to run twice.
+
+| Key | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `program` | text | yes |  | A program's name (found on the PATH), an absolute path or one under the home folder (`~/…`). A repository profile's cannot be a file inside the repository. |
+| `args` | list of text | no |  | Its arguments, each its own text. Only `${user.…}` variables are expanded. |
+| `timeout` | integer | no |  | Seconds it may take before it is stopped and the opening fails, at most 600. 30 when absent. |
 
 ### `HopConfig`
 

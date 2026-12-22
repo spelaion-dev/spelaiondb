@@ -28,6 +28,9 @@ pub enum ProgramKind {
     OnePassword,
     /// A hop's `command`: a line of shell run on this computer as the SSH transport.
     HopCommand,
+    /// A network profile's `[before]`: a program run on this computer before the route opens
+    /// (ADR-076). Its text has the arguments too.
+    BeforeRoute,
     /// The `kubectl` executable run on this computer (ADR-015, ADR-050).
     Kubectl,
     /// A kubeconfig file, which can make `kubectl` run the credential plugins it names.
@@ -240,6 +243,15 @@ fn connection_programs(
 }
 
 fn tunnel_programs(file: &str, tunnel: &TunnelFile, out: &mut Vec<RepositoryProgram>) {
+    if let Some(before) = &tunnel.before {
+        push(
+            out,
+            file,
+            "before.program",
+            ProgramKind::BeforeRoute,
+            Some(&crate::before::before_line(before)),
+        );
+    }
     if let Some(proxy) = &tunnel.proxy
         && let Some(spec) = &proxy.password
     {

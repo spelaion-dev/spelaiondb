@@ -790,6 +790,42 @@ async fn one_local_override_restricts_a_running_server_and_fails_closed() {
     assert_eq!(rows(&p.db), 3);
 }
 
+/// A network profile's program that fails before the route opens (ADR-076): the agent is told
+/// which program and its exit code, never what it wrote, and neither is the audit log.
+#[tokio::test]
+async fn an_agent_never_gets_what_a_profiles_program_wrote() {
+    let user = temp("before-user");
+    for folder in ["connections", "tunnels"] {
+        std::fs::create_dir_all(user.join(folder)).unwrap();
+    }
+    let (program, args) = if cfg!(windows) {
+        ("cmd", "'/C', 'echo device-code-1234& exit 3'")
+    } else {
+        ("sh", "'-c', 'echo device-code-1234; exit 3'")
+    };
+    std::fs::write(
+        user.join("tunnels/vpn.toml"),
+        format!("schema_version = 1\n[before]\nprogram = '{program}'\nargs = [{args}]\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        user.join("connections/notes.toml"),
+        secret_connection("tunnel = \"vpn\""),
+    )
+    .unwrap();
+    let server = server(None, &user, false);
+    let result = query(&server, "~/notes", "select 1").await;
+    let text = format!("{}{:?}", body(&result), result.structured_content);
+    assert!(
+        text.contains(program) && text.contains("exit code 3"),
+        "{text}"
+    );
+    assert!(!text.contains("device-code"), "{text}");
+    assert_eq!(code(&result), ("connection_unavailable".into(), false));
+    let audited = format!("{:?}", app_store(&user).recent(5).unwrap());
+    assert!(!audited.contains("device-code"), "{audited}");
+}
+
 #[tokio::test]
 async fn repository_overrides_do_not_collide_or_grant_writes() {
     let user = temp("connection-override-user");

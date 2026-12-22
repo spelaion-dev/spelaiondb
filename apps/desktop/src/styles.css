@@ -3680,6 +3680,7 @@ select {
 }
 .connection-form textarea.session-setup,
 .connection-form textarea.masking-patterns,
+.connection-form textarea.before-args,
 .settings textarea.masking-patterns,
 .type-editor textarea.masking-patterns {
   width: 100%;
@@ -3813,6 +3814,19 @@ select {
 }
 .test-log .agreed dd.code {
   font-family: var(--font-code);
+}
+/* What a network profile's program wrote (ADR-076): it scrolls by itself, so a long text does
+   not push the steps after it away. */
+.test-log .output {
+  grid-column: 2 / 4;
+  margin: 0;
+  padding: 0 0 var(--space-xs);
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-wrap;
+  color: var(--muted);
+  font-family: var(--font-code);
+  font-size: var(--text-xs);
 }
 .test-log .failure {
   grid-column: 2 / 4;

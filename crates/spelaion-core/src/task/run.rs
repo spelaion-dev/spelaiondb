@@ -1142,6 +1142,10 @@ fn name_in(
 
 /// A backup step that failed before its tool ran.
 fn backup_error(error: backup::BackupError) -> Step {
+    // A run is kept in the history, and what a network profile's program wrote is not (ADR-076).
+    if let backup::BackupError::Open(e @ OpenError::Before(_)) = &error {
+        return Step::Failed(e.to_string());
+    }
     let end: JobEnd<(), ()> = Err(error).into();
     Step::of(end, |()| String::new(), |()| String::new())
 }

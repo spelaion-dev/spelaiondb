@@ -58,6 +58,7 @@ impl Drop for TempFile {
 
 async fn open(engine: Engine, path: &Path, read_only: bool) -> OpenConnection {
     let resolved = ResolvedConnection {
+        before: None,
         id: ConnectionId {
             source: Source::User,
             path: "plans.toml".into(),

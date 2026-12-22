@@ -111,6 +111,8 @@ function programKindLabel(kind: ProgramKindItem, t: TFunction<"shell">): string 
       return t("programs.kind.onePassword");
     case "hopCommand":
       return t("programs.kind.hopCommand");
+    case "beforeRoute":
+      return t("programs.kind.beforeRoute");
     case "kubectl":
       return t("programs.kind.kubectl");
     case "kubeconfig":

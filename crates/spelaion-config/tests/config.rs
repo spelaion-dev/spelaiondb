@@ -1725,6 +1725,7 @@ fn hop(host: &str, user: &str, auth: Vec<SshAuth>, password: PasswordChoice) -> 
 
 fn two_hop_tunnel() -> TunnelDraft {
     TunnelDraft {
+        before: None,
         source: Source::Workspace,
         name: "Bastion EU".into(),
         hops: vec![
@@ -2697,6 +2698,7 @@ fn proxies_are_written_without_their_password_and_resolved() {
     let backend = FakeBackend::default();
     // A proxy alone: no hops.
     let draft = TunnelDraft {
+        before: None,
         source: Source::User,
         name: "Corp proxy".into(),
         hops: Vec::new(),
@@ -2856,6 +2858,7 @@ fn socks4_proxies_load_without_a_password_and_refuse_one() {
     proxy.kind = ProxyType::Socks4;
     proxy.password = PasswordChoice::None;
     let mut draft = TunnelDraft {
+        before: None,
         source: Source::User,
         name: "Socks four".into(),
         hops: Vec::new(),
@@ -2888,6 +2891,7 @@ fn invalid_proxies_explain_what_is_wrong() {
     let config = load(Some(&fx.repo()), &fx.user());
     let error = |draft: TunnelDraft| draft.to_file(&config).unwrap_err().message;
     let alone = |proxy: Option<ProxyDraft>| TunnelDraft {
+        before: None,
         source: Source::User,
         name: "p".into(),
         hops: Vec::new(),

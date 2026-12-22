@@ -321,6 +321,7 @@
       "secretCommand": "Un comando de shell, para una contraseña",
       "onePassword": "La CLI de 1Password (op), para una contraseña",
       "hopCommand": "Un comando de shell, como camino al servidor SSH",
+      "beforeRoute": "Un programa, antes de que un perfil de red conecte",
       "kubectl": "kubectl",
       "kubeconfig": "Un kubeconfig, cuyos plugins de credenciales ejecuta kubectl",
       "awsCli": "La CLI de AWS, para una sesión de SSM",

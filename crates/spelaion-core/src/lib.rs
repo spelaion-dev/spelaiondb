@@ -10,6 +10,7 @@ mod app_log;
 pub mod approval;
 pub mod audit;
 pub mod backup;
+mod before;
 mod catalog;
 mod chart;
 mod classify;
@@ -135,6 +136,7 @@ pub use agent_state::{
 pub use app_log::{
     AppLog, LogEntry, LogLevel, LogPage, MAX_LOG_BYTES, MAX_LOG_ENTRIES, scrub as scrub_log,
 };
+pub use before::{BEFORE_OUTPUT_MAX, BeforeError, BeforeOutput};
 pub use catalog::{EngineAccess, EngineCategory, EngineInfo, engine_catalog};
 pub use chart::{
     ChartAggregate, ChartData, ChartError, ChartImageFormat, ChartKind, ChartLabel, ChartReduction,

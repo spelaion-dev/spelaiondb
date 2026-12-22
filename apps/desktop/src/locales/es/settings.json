@@ -191,6 +191,8 @@
     "profiles": "Perfiles de red",
     "profilesIntro": "Un perfil de red es cómo llegan las conexiones a sus bases de datos: saltos SSH, un proxy SOCKS o HTTP, o ambos. Varias conexiones pueden compartir uno; cambiarlo las cambia a todas. Cada conexión elige el suyo en su pestaña SSH.",
     "noProfiles": "Aún no hay perfiles de red.",
+    "runsFirst": "Primero ejecuta {{program}}",
+    "directRoute": "Directo al host de la conexión",
     "newProfile": "Nuevo perfil de red…",
     "edit": "Editar…",
     "personal": "personal",

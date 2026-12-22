@@ -111,7 +111,7 @@ pub fn resolve_path(value: &str, base: &Path) -> PathBuf {
 }
 
 /// The user's home directory.
-pub(crate) fn home_dir() -> Option<PathBuf> {
+pub fn home_dir() -> Option<PathBuf> {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var_os(var)
         .map(PathBuf::from)

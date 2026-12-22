@@ -331,7 +331,7 @@ pub async fn connect_database(
         state.results.clone(),
     )
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.shown())?;
     let mut sessions = state.sessions.lock().await;
     if !state.folder.still(folder)
         || !sessions

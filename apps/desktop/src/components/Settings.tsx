@@ -699,7 +699,8 @@ function NetworkProfiles() {
                 <div className="grow">
                   <strong>{profile.name}</strong>{" "}
                   <span className="muted small">{place(profile)}</span>
-                  <div className="mono small">{route}</div>
+                  {profile.before && <div className="small">{t("network.runsFirst", { program: profile.before })}</div>}
+                  <div className="mono small">{route || t("network.directRoute")}</div>
                   <div className="muted small">
                     {profile.usedBy.length === 0 ? t("network.unused") : t("network.usedBy", { names: profile.usedBy.join(", ") })}
                   </div>

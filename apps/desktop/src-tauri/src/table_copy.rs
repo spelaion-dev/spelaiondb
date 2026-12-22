@@ -222,7 +222,7 @@ async fn open_from(
         state.results.clone(),
     )
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.shown())?;
     Ok((existing, opened))
 }
 

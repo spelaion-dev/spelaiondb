@@ -70,6 +70,10 @@
 /crates/spelaion-config/src/trust.rs            @petilolz @frglez
 /crates/spelaion-config/src/resolve.rs          @petilolz @frglez
 /crates/spelaion-config/src/folders.rs          @petilolz @frglez
+# The program a network profile runs before connecting: what a file may say and what starts it
+# (ADR-076).
+/crates/spelaion-config/src/before.rs           @petilolz @frglez
+/crates/spelaion-core/src/before.rs             @petilolz @frglez
 /crates/spelaion-ssh/src/hostkeys.rs            @petilolz @frglez
 /crates/spelaion-ssh/src/auth.rs                @petilolz @frglez
 

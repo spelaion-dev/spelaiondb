@@ -2773,7 +2773,8 @@ async fn connect(
                     LogLevel::Warning,
                     &format!("could not connect to {id}: {message}"),
                 );
-                return Err(message);
+                // What a network profile's program wrote is shown, never logged (ADR-076).
+                return Err(e.shown());
             }
         };
     // Remember in the keychain only if it was asked for and the connection worked.
@@ -2957,7 +2958,7 @@ async fn connect_from_session(
     };
     let open = open_connection(resolved, &state.engines(), options, state.results.clone())
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.shown())?;
     // A connection that opens its databases as sessions never moves one with `USE` (ADR-094
     // point 4): the tab opens on the connection's own database, as a PostgreSQL one does.
     if let Some(database) =
@@ -4635,7 +4636,7 @@ async fn open_read_session(
     .await
     {
         Ok(open) => Ok((source_open, Arc::new(open))),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(e.shown()),
     }
 }
 
