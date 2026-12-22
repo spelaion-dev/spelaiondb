@@ -90,7 +90,8 @@
   hands everything else to `trino::opening`. What showed each rule is in `engines-standard-sql-and-more.md` and in
   the Flight SQL plugin's `tests/dremio_reading.rs`.
   Hive has moved (SDB-456): `opening` in `hive.rs` reads HiveQL's strings (`'…'` and `"…"`,
-  backslash escapes), backquoted names and comments for Hive, Spark, Kyuubi and Impala alike.
+  backslash escapes), backquoted names and comments for Hive, Spark, Kyuubi and Impala alike;
+  `spark_opening` then reads Spark's and Kyuubi's comments their own way (see below).
   Spanner has moved (SDB-456): `opening` in `spanner.rs` reads GoogleSQL's `'…'` and `"…"`
   strings (triple-quoted too), backquoted names and `--`, `#` and block comments.
   Databend has moved (SDB-456): `opening` in `databend.rs` reads its strings and names
@@ -196,7 +197,7 @@
     Python driver), Firebird 5.0.3 (`EXECUTE STATEMENT` with `ASCII_CHAR(13)`), Couchbase
     8.0.2 (Query Service), Harper 5.4.3 (`sql` operation), Neo4j 5.26 (`//`, HTTP API) and
     Dremio (SDB-472). From their lexers' source, not run: Spark's and Kyuubi's
-    (`SqlBaseLexer.g4`) and Impala's (`sql-scanner.flex`). H2 2.5.252 was run (SDB-665).
+    carriage returns (`SqlBaseLexer.g4`) and Impala's (`sql-scanner.flex`). H2 2.5.252 was run (SDB-665).
   - **H2 has a reading of its own** (`StandardDialect::h2`, SDB-665, run against 2.5.252):
     `//` is a line comment, block comments nest and backquotes quote a name. Each hid a `DROP`
     from the standard reading. HSQLDB 2.7.4 scans `//` too, but its parser refuses every
@@ -214,11 +215,18 @@
     `comment_carriage_returns`). InfluxDB 3 connects as `flightsql`, so it asks there too. An
     engine whose answer is known says so with another `LineCommentEnd` and is not asked.
   - **Spark goes on past a backslash right before a line feed** (`spark_opening` in `hive.rs`,
-    SDB-666): `SqlBaseLexer.g4`'s `'--' ('\\\n' | ~[\r\n])*`, the same in 3.5.3, 4.0.0 and
-    master; from the source, not run. Kyuubi is read the same, since it hands the statement to
+    SDB-666): `SqlBaseLexer.g4`'s `'--' ('\\\n' | ~[\r\n])*`, checked with the parsers of
+    3.5.10 and 4.3.0 (not before a carriage return). Kyuubi is read the same, since it hands the statement to
     its engine (Spark unless it is set to another). Hive's (`HiveLexerParent.g`) and Impala's
     (`sql-scanner.flex`) lexers have no such rule. The guard's `Lexical` asks the dialect
     (`continues_line_comments`), so a `WHERE` in the continued comment does not count.
+  - **Block comments nest on Spark and Kyuubi, not on Hive or Impala** (`spark_comment_end` in
+    `hive.rs`, SDB-714): read to its first `*/`, `/* /* */ ' */ drop table t` was an open string
+    and its `DROP` did not ask. A `/*+` inside a comment opens nothing, so
+    `/* /*+ */ drop table t` drops; a statement's own hint (`/*+ … */`) is read to its first
+    `*/`. Checked with the parsers of Spark 3.5.10 and 4.3.0 (`sqlParser.parsePlan`, which the
+    Thrift server uses too), not through Kyuubi. Two readings are left: Spark 3.0 and older do
+    not nest, and Spark's `master` also nests a `/*+` inside a comment.
   - **HSQLDB 2.7** (its `Scanner`'s source, not run) runs a `--` comment to the first
     carriage return after it, past any line feed, and only with none to the first line feed
     (`hsqldb_opening` in `standard.rs`). A carriage return the core does not send (only white
