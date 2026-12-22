@@ -40,6 +40,12 @@ The arrow at its left shows the replace box: **Enter** there replaces the select
 to the next, and **Replace all** replaces every one. Going to a match selects it, so **Ctrl+Enter**
 would run only that text: click elsewhere in the script first.
 
+## Go to a line
+
+**Ctrl+Alt+G** opens a small box at the editor's top right with the current line's number. Type
+another and press **Enter**. `+5` or `-5` moves that many lines from where you are, and `12:4` goes
+to line 12, after its fourth character. **Escape** closes the box.
+
 ## Choose what happens when a statement fails
 
 In the tab's **Run options › When a statement fails**, pick **Stop** (the default, set in
@@ -48,7 +54,7 @@ Settings → Scripts), **continue** with the next statement, or **ask**.
 When the run ends, the Messages tab sums it up ("10 statements: 8 OK, 2 failed, 0 not run") and
 lists the statements that failed, with their line and error. Each failed statement is also
 underlined in the editor until you change the text or run again; click one in the list to go
-there.
+there. **Ctrl+Shift+M** lists the errors under the text and **F8** goes to the next one.
 
 A run that stopped at a failed statement offers **Run the rest, continuing past errors**. It is
 not offered when the failure rolled back the transaction (any error in a PostgreSQL

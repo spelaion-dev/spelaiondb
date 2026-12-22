@@ -252,3 +252,7 @@
   CodeMirror reads its `[main-field]` at once and makes its panels again when the language
   changes. "N of M" is counted in `editorFind.ts` (`editor-find.test.mjs`), up to 10,000.
   Typing scrolls to the first match but never selects it: the selection is what Run sends.
+- "Go to line" and the error list (SDB-719) are still CodeMirror's own panels, styled in
+  `styles.css` (`.cm-goto-line`, `.cm-panel-lint`): only their colors, sizes and place are ours.
+  The box floats at the top right, under the find panel when both are open (`--find-space`).
+  In the smoke, press `Control+Shift+M` with a capital M: with `m`, CodeMirror reads Ctrl+M.
