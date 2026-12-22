@@ -8055,7 +8055,12 @@ export type RiskKind = "deleteAll" | "updateAll" | "drop" | "truncate" | "unchec
  *  The engine is read as standard SQL and the statement holds text its server may read
  *  otherwise (ADR-079, point 6).
  */
-"otherReading";
+"otherReading" | 
+/**
+ *  The engine's versions end the statement's comments in different places, and one of them
+ *  runs something riskier than what is read here (ADR-118).
+ */
+"otherCommentEnd";
 
 /**  A statement of a script that needs confirmation; `start`/`end` in UTF-8 bytes. */
 export type RiskyItem = {

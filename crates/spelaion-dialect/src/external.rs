@@ -69,6 +69,10 @@ impl Dialect for ExternalDialect {
         self.reads_as.other_split()
     }
 
+    fn other_comments(&self) -> &'static [&'static dyn Dialect] {
+        self.reads_as.other_comments()
+    }
+
     fn line_comment_end_unknown(&self) -> bool {
         self.reads_as.line_comment_end_unknown()
     }

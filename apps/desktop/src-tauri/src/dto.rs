@@ -5832,6 +5832,9 @@ pub enum RiskKind {
     /// The engine is read as standard SQL and the statement holds text its server may read
     /// otherwise (ADR-079, point 6).
     OtherReading,
+    /// The engine's versions end the statement's comments in different places, and one of them
+    /// runs something riskier than what is read here (ADR-118).
+    OtherCommentEnd,
 }
 
 impl From<spelaion_core::Risk> for RiskKind {
@@ -5846,6 +5849,7 @@ impl From<spelaion_core::Risk> for RiskKind {
             Risk::DataChange => Self::DataChange,
             Risk::Execution => Self::Execution,
             Risk::OtherReading => Self::OtherReading,
+            Risk::OtherCommentEnd => Self::OtherCommentEnd,
         }
     }
 }

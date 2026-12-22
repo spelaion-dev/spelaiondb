@@ -142,6 +142,15 @@ pub trait Dialect: Send + Sync {
         None
     }
 
+    /// The other places servers of this engine end their comments, one dialect each, where its
+    /// versions differ and the core does not know which one it is connected to (Spark). Unlike
+    /// [`Dialect::other_split`], they may cut a script at the same places and still read a
+    /// statement where this dialect reads a comment, so the guard judges each statement as every
+    /// one of them reads it, and asks when one is riskier (ADR-118).
+    fn other_comments(&self) -> &'static [&'static dyn Dialect] {
+        &[]
+    }
+
     /// Whether the core does not know if the server ends a `--` comment at a lone carriage
     /// return (DuckDB does, InfluxDB 3 does not). This dialect reads it as ending there; the
     /// guard asks before text after one that the other servers read as comment (ADR-079,

@@ -47,6 +47,9 @@ pub enum Risk {
     /// return in a `--` comment where the server is not known. The statement may not be the one
     /// the core split, so every connection type asks.
     OtherReading,
+    /// Versions of the engine end the statement's comments in different places (Spark's nested
+    /// block comments), and one of them runs something riskier than the core reads (ADR-118).
+    OtherCommentEnd,
 }
 
 impl Risk {
@@ -59,7 +62,22 @@ impl Risk {
             | Risk::Drop
             | Risk::Truncate
             | Risk::UncheckedWrite => true,
-            Risk::DataChange | Risk::Execution | Risk::OtherReading => false,
+            Risk::DataChange | Risk::Execution | Risk::OtherReading | Risk::OtherCommentEnd => {
+                false
+            }
+        }
+    }
+
+    /// How much the statement can hurt, to compare two readings of it.
+    fn severity(self) -> u8 {
+        match self {
+            Risk::Execution | Risk::OtherReading | Risk::OtherCommentEnd => 1,
+            Risk::DataChange => 2,
+            Risk::DeleteAll
+            | Risk::UpdateAll
+            | Risk::Drop
+            | Risk::Truncate
+            | Risk::UncheckedWrite => 3,
         }
     }
 }
@@ -153,7 +171,10 @@ pub fn script_risks(
             let text = span.text(script);
             let risk = match request_risk(dialect, text, safeguards) {
                 Some(risk) => risk,
-                None => statement_risk(dialect.name(), text, mode, safeguards),
+                None => match comment_readings(dialect, text).split_first() {
+                    Some((own, others)) => versions_risk(dialect, own, others, safeguards),
+                    None => statement_risk(dialect.name(), text, mode, safeguards),
+                },
             };
             // ADR-079, point 6: on the standard reading, text a server may read otherwise asks
             // on every connection type, unless the statement asks for worse already. The last
@@ -215,6 +236,57 @@ fn request_risk(
         RequestClass::Read | RequestClass::Write | RequestClass::Unknown => None,
     };
     Some(risk.or_else(|| safeguards.confirm_execution.then_some(Risk::Execution)))
+}
+
+/// A statement as each version of its server reads its comments, blanked: the core's own reading
+/// first, then the others that differ from it ([`Dialect::other_comments`]). Empty for an engine
+/// whose comments end in one place. With no comments left, whoever reads the text next (the SQL
+/// parser) cannot end one somewhere else.
+pub(crate) fn comment_readings(dialect: &dyn Dialect, sql: &str) -> Vec<String> {
+    let others = dialect.other_comments();
+    if others.is_empty() {
+        return Vec::new();
+    }
+    let mut readings = vec![
+        Lexical::read_by(dialect, sql)
+            .without_comments()
+            .into_owned(),
+    ];
+    for other in others {
+        let reading = Lexical::read_by(*other, sql)
+            .without_comments()
+            .into_owned();
+        if !readings.contains(&reading) {
+            readings.push(reading);
+        }
+    }
+    readings
+}
+
+/// What a statement asks whose comments end elsewhere on other versions of its server (ADR-118):
+/// its risk as the core reads it (`own`), or that question when one of the `others`
+/// ([`comment_readings`]) runs something riskier. Such a version may find several statements in
+/// the one the core sends; whether it would then refuse the text is not guessed: each counts.
+fn versions_risk(
+    dialect: &dyn Dialect,
+    own: &str,
+    others: &[String],
+    safeguards: &Safeguards,
+) -> Option<Risk> {
+    let risk_of = |sql: &str| statement_risk(dialect.name(), sql, None, safeguards);
+    let severity = |risk: Option<Risk>| risk.map_or(0, Risk::severity);
+    let risk = risk_of(own);
+    let riskier = others.iter().any(|reading| {
+        dialect
+            .split_statements(reading)
+            .iter()
+            .any(|span| severity(risk_of(span.text(reading))) > severity(risk))
+    });
+    if riskier {
+        Some(Risk::OtherCommentEnd)
+    } else {
+        risk
+    }
 }
 
 fn statement_risk(
@@ -939,12 +1011,16 @@ impl<'a> Lexical<'a> {
     fn of(engine: &str, sql: &'a str) -> Self {
         let dialect = spelaion_dialect::for_engine(engine)
             .unwrap_or_else(|| Arc::new(spelaion_dialect::StandardDialect::named("standard")));
+        Self::read_by(dialect.as_ref(), sql)
+    }
+
+    fn read_by(dialect: &dyn Dialect, sql: &'a str) -> Self {
         let mut code = vec![false; sql.len()];
         for range in dialect.code_ranges(sql) {
             code[range].fill(true);
         }
-        let nested = nests_comments(dialect.as_ref());
-        let continued = continues_line_comments(dialect.as_ref());
+        let nested = nests_comments(dialect);
+        let continued = continues_line_comments(dialect);
         // What is not code is a comment, a string or a quoted name. A comment is told by how it
         // opens and ends where it ends; from the first region that opens otherwise (a string)
         // on, nothing more of that stretch is taken for a comment.

@@ -511,6 +511,8 @@ function RiskDialog() {
   // The engine is read as standard SQL, and its server may read these statements otherwise
   // (ADR-079, point 6): the explanation says so instead of "can lose or change data".
   const onlyOtherReading = request?.statements.every((s) => s.risk === "otherReading") ?? false;
+  // The server's version may end a comment elsewhere than the core does (ADR-118).
+  const onlyOtherCommentEnd = request?.statements.every((s) => s.risk === "otherCommentEnd") ?? false;
   // The personal pause before "Run anyway" (Settings → Scripts): read once, when it opens. It
   // only delays the button; the core decided that this run must be confirmed (guard.rs).
   const [wait, setWait] = useState(() => (onlyExecution ? 0 : usePreferences.getState().script.confirmDelaySeconds));
@@ -571,9 +573,16 @@ function RiskDialog() {
       </DialogFooter>
     }>
       <p>
-        {t(onlyExecution ? "risk.executionExplanation" : onlyOtherReading ? "risk.otherReadingExplanation" : "risk.explanation", {
-          connection: request.connection,
-        })}
+        {t(
+          onlyExecution
+            ? "risk.executionExplanation"
+            : onlyOtherReading
+              ? "risk.otherReadingExplanation"
+              : onlyOtherCommentEnd
+                ? "risk.otherCommentEndExplanation"
+                : "risk.explanation",
+          { connection: request.connection },
+        )}
       </p>
       <ul className="risk-list">
         {request.statements.slice(0, SHOWN_STATEMENTS).map((s, i) => (
