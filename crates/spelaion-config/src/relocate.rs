@@ -15,16 +15,27 @@
 //!   trusted it stays usable, one changed since is refused until reviewed, and a new one stays
 //!   new. A move is never a review.
 //!
+//! A folder moves with every connection file it holds, those that did not load (broken, or added
+//! since) included: they load under the new identifier later, and must find there what the user
+//! had set for them, read-only for agents above all.
+//!
+//! A destination folder that exists is used under the name it has on disk (`Prod`, `Año 1`);
+//! only the parts a move or a new folder adds are made slugs. The identifiers answered are
+//! always the ones the files load under afterwards.
+//!
 //! A file changed on disk since it was loaded is not moved, and a move never replaces a file:
 //! anything that fails puts back what was done. A folder a move leaves empty stays, as the
 //! folder it is: the explorer shows it and deletes it when the user asks.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::accounts::connection_account;
 use crate::draft::{connections_dir, folder_parts, remove_empty_folders, uses_default_keychain};
 use crate::error::{ConfigError, ResolveError};
-use crate::load::{Config, ConnectionEntry, ConnectionId, Source, validate_connection};
+use crate::load::{
+    Config, ConnectionEntry, ConnectionId, Source, id_from_path, toml_files, validate_connection,
+};
 use crate::model::ConnectionFile;
 use crate::secrets::{SecretBackend, forget};
 use crate::trust::TrustStore;
@@ -45,7 +56,8 @@ pub struct Moved {
 pub struct MovedFolder {
     /// Its path now, `prod/eu`.
     pub folder: String,
-    /// The connections it holds, its subfolders' included: their identifiers before and now.
+    /// The connections it holds, its subfolders' included, those whose file did not load too:
+    /// their identifiers before and now.
     pub connections: Vec<(ConnectionId, ConnectionId)>,
     /// The move is done, but some connection's old password entry could not be deleted: why.
     pub password_left: Option<String>,
@@ -63,7 +75,7 @@ pub fn connection_move_target(
         );
     }
     let stem = id.path.rsplit('/').next().unwrap_or(&id.path);
-    let mut parts = folder_parts(folder)?;
+    let mut parts = destination_parts(config, id.source, folder)?;
     parts.push(stem.to_owned());
     let to = ConnectionId {
         source: id.source,
@@ -83,7 +95,7 @@ pub fn connection_move_target(
 }
 
 /// Moves a connection to `folder` (`""` for no folder, `prod/eu` for nested folders; each part
-/// is made a slug, as in the connection form), in the same layer. See the module
+/// that is not there yet is made a slug, as in the connection form), in the same layer. See the module
 /// documentation for its password and trust.
 pub fn move_connection(
     config: &Config,
@@ -138,13 +150,14 @@ pub fn move_connection(
 
     let old_account = connection_account(config, id);
     let new_account = connection_account(config, &to);
-    let password_moved = match copy_password(config, entry, &old_account, &new_account, backend) {
-        Ok(moved) => moved,
-        Err(e) => {
-            undo_file();
-            return Err(e);
-        }
-    };
+    let password_moved =
+        match copy_password(config, Some(entry), &old_account, &new_account, backend) {
+            Ok(moved) => moved,
+            Err(e) => {
+                undo_file();
+                return Err(e);
+            }
+        };
     let undo_password = || {
         if password_moved {
             let _ = forget(backend, &new_account);
@@ -200,13 +213,15 @@ fn unchanged_bytes(entry: &ConnectionEntry) -> Result<Vec<u8>, ResolveError> {
 /// old entry stays until the move is done ([`forget_moved_password`]).
 fn copy_password(
     config: &Config,
-    entry: &ConnectionEntry,
+    entry: Option<&ConnectionEntry>,
     old_account: &str,
     new_account: &str,
     backend: &dyn SecretBackend,
 ) -> Result<bool, ResolveError> {
+    // A file that did not load may name the default entry: it is taken as one that does.
+    let default_entry = entry.is_none_or(|entry| uses_default_keychain(&entry.file));
     // Without a system keychain there is nothing to move: it asks, as it did.
-    if !uses_default_keychain(&entry.file) || !backend.keychain_available() {
+    if !default_entry || !backend.keychain_available() {
         return Ok(false);
     }
     let mut moved = false;
@@ -275,10 +290,74 @@ pub fn connection_folders(config: &Config, source: Source) -> Vec<String> {
     found
 }
 
-/// Creates the folder `folder` (each part is made a slug, as in the connection form) in a layer,
-/// with its parents. Returns its path. One that is there already is an error.
+/// The parts of the folder a move or a new folder goes to. What exists keeps the name it has on
+/// disk, exactly as [`connection_folders`] lists it; only a new part is made a slug. A part that
+/// the disk takes for an existing folder's (`prod` for `Prod`, where case does not count) is that
+/// folder, by its own name: the files will load under it.
+fn destination_parts(
+    config: &Config,
+    source: Source,
+    folder: &str,
+) -> Result<Vec<String>, ConfigError> {
+    let root = connections_dir(config, source)?;
+    let listed = connection_folders(config, source);
+    // The deepest listed folder it starts with, before any text of it is touched.
+    let existing = listed
+        .iter()
+        .filter(|path| {
+            folder
+                .strip_prefix(path.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+        .max_by_key(|path| path.len());
+    let mut parts: Vec<String> = existing
+        .map(|path| path.split('/').map(str::to_owned).collect())
+        .unwrap_or_default();
+    let rest = &folder[existing.map_or(0, String::len)..];
+    let rest = rest.trim().replace('\\', "/");
+    for part in rest.split('/').filter(|part| !part.is_empty()) {
+        let within = |name: &str| {
+            let mut path = parts.clone();
+            path.push(name.to_owned());
+            path.join("/")
+        };
+        let name = if listed.contains(&within(part)) {
+            part.to_owned()
+        } else {
+            let new = folder_parts(part)?.concat();
+            if root.join(within(&new)).exists() {
+                name_on_disk(&root.join(parts.join("/")), &new).unwrap_or(new)
+            } else {
+                new
+            }
+        };
+        parts.push(name);
+    }
+    Ok(parts)
+}
+
+/// The name in `dir` that the disk answers to `name` with: the same, or one that differs in case.
+fn name_on_disk(dir: &Path, name: &str) -> Option<String> {
+    let names: Vec<String> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names
+        .iter()
+        .find(|found| *found == name)
+        .or_else(|| {
+            names
+                .iter()
+                .find(|found| found.to_lowercase() == name.to_lowercase())
+        })
+        .cloned()
+}
+
+/// Creates the folder `folder` in a layer, with its parents: each part that is not there yet is
+/// made a slug, as in the connection form, and one that is keeps its name. Returns its path. One that is there already is an error.
 pub fn create_folder(config: &Config, source: Source, folder: &str) -> Result<String, ConfigError> {
-    let parts = folder_parts(folder)?;
+    let parts = destination_parts(config, source, folder)?;
     if parts.is_empty() {
         return Err(ConfigError::new(
             Path::new(folder),
@@ -349,7 +428,8 @@ fn existing_folder(config: &Config, source: Source, folder: &str) -> Result<Path
 }
 
 /// What moving the folder `folder` into `parent` (`""` for none) makes of it, checking that it
-/// can: its new path and its connections' identifiers before and after.
+/// can: its new path and its connections' identifiers before and after, for every connection file
+/// on disk in it, loaded or not.
 pub fn folder_move_target(
     config: &Config,
     source: Source,
@@ -358,7 +438,7 @@ pub fn folder_move_target(
 ) -> Result<MovedFolder, ConfigError> {
     let dir = existing_folder(config, source, folder)?;
     let name = folder.rsplit('/').next().unwrap_or(folder);
-    let mut parts = folder_parts(parent)?;
+    let mut parts = destination_parts(config, source, parent)?;
     parts.push(name.to_owned());
     let to = parts.join("/");
     if to != folder {
@@ -373,18 +453,14 @@ pub fn folder_move_target(
             ));
         }
     }
-    let within = format!("{folder}/");
-    let connections = config
-        .connections
-        .iter()
-        .filter(|entry| entry.id.source == source)
-        .filter_map(|entry| {
-            let rest = entry.id.path.strip_prefix(&within)?;
+    let connections = folder_connections(config, source, folder)?
+        .into_keys()
+        .map(|id| {
             let moved = ConnectionId {
                 source,
-                path: format!("{to}/{rest}"),
+                path: format!("{to}{}", &id.path[folder.len()..]),
             };
-            Some((entry.id.clone(), moved))
+            (id, moved)
         })
         .collect();
     Ok(MovedFolder {
@@ -392,6 +468,39 @@ pub fn folder_move_target(
         connections,
         password_left: None,
     })
+}
+
+/// The connections of a folder and its subfolders: every one loaded from it, and every
+/// connection file in it now that is not loaded (`None`), which the rename takes along. A folder
+/// that cannot be read whole is an error: what it holds could not follow.
+fn folder_connections<'a>(
+    config: &'a Config,
+    source: Source,
+    folder: &str,
+) -> Result<BTreeMap<ConnectionId, Option<&'a ConnectionEntry>>, ConfigError> {
+    let root = connections_dir(config, source)?;
+    let mut problems = Vec::new();
+    let files = toml_files(&root.join(folder), &mut problems);
+    if let Some(problem) = problems.into_iter().next() {
+        return Err(problem);
+    }
+    let mut found: BTreeMap<_, _> = files
+        .iter()
+        .map(|file| {
+            let id = ConnectionId {
+                source,
+                path: id_from_path(&root, file),
+            };
+            (id, None)
+        })
+        .collect();
+    let within = format!("{folder}/");
+    for entry in &config.connections {
+        if entry.id.source == source && entry.id.path.starts_with(&within) {
+            found.insert(entry.id.clone(), Some(entry));
+        }
+    }
+    Ok(found)
 }
 
 /// Moves a folder, with everything in it, into `parent` (`""` for none) of the same layer. The
@@ -412,16 +521,12 @@ pub fn move_folder(
     let root = connections_dir(config, source)?;
     let from = root.join(folder);
     let target = root.join(&moved.folder);
-    let entries: Vec<&ConnectionEntry> = moved
+    let entries: Vec<Option<&ConnectionEntry>> = moved
         .connections
         .iter()
-        .map(|(id, _)| {
-            config
-                .connection(id)
-                .expect("the target lists the configuration's own connections")
-        })
+        .map(|(id, _)| config.connection(id))
         .collect();
-    for entry in &entries {
+    for entry in entries.iter().flatten() {
         unchanged_bytes(entry)?;
     }
 
@@ -437,7 +542,7 @@ pub fn move_folder(
             connection_account(config, id),
             connection_account(config, to),
         );
-        match copy_password(config, entry, &accounts.0, &accounts.1, backend) {
+        match copy_password(config, *entry, &accounts.0, &accounts.1, backend) {
             Ok(true) => passwords.push(accounts),
             Ok(false) => {}
             Err(e) => {

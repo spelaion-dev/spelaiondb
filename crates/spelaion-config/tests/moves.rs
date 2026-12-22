@@ -431,6 +431,8 @@ fn a_folder_moves_whole_with_its_passwords() {
         moved.connections,
         [
             (personal("eu/orders"), personal("prod/eu/orders")),
+            // It did not load, but it will once repaired: what is its own goes with it.
+            (personal("eu/west/broken"), personal("prod/eu/west/broken")),
             (personal("eu/west/local"), personal("prod/eu/west/local")),
         ]
     );
@@ -518,4 +520,184 @@ fn a_moved_repository_folder_never_adds_trust() {
     // The old path keeps no pin: a file put back there is reviewed as new.
     fx.write("repo/.spelaion/connections/eu/local.toml", LOCAL);
     assert!(changed(resolve(&fx, &backend, &team("eu/local"))).new);
+}
+
+/// Every identifier a move answers is one the configuration loads afterwards.
+fn loads(fx: &Fixture, ids: &[ConnectionId]) {
+    let config = fx.config();
+    for id in ids {
+        assert!(
+            config.connection(id).is_some(),
+            "{id} is not among {:?}",
+            config
+                .connections
+                .iter()
+                .map(|entry| entry.id.to_string())
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn a_folder_moves_with_what_belongs_to_the_files_that_are_not_loaded() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("folder-unloaded");
+    for name in ["a", "b"] {
+        fx.write(
+            &format!("repo/.spelaion/connections/eu/{name}.toml"),
+            ORDERS,
+        );
+    }
+    fx.trusted();
+    let backend = FakeBackend::default();
+    let account = |id: &str| connection_account(&fx.config(), &team(id));
+    for (id, secret) in [
+        ("eu/a", "of a"),
+        ("eu/b", "of b"),
+        // Left by older connections of the new names.
+        ("prod/eu/b", "stale"),
+        ("prod/eu/west/late", "stale"),
+    ] {
+        backend
+            .keychain
+            .lock()
+            .unwrap()
+            .insert(account(id), secret.into());
+    }
+    // One is broken when the configuration is read; another is added after.
+    fx.write("repo/.spelaion/connections/eu/b.toml", "not toml");
+    let config = fx.config();
+    assert!(config.connection(&team("eu/b")).is_none());
+    fx.write("repo/.spelaion/connections/eu/west/late.toml", ORDERS);
+
+    let mut trust = TrustStore::load(&fx.user()).unwrap();
+    let moved = move_folder(
+        &config,
+        &mut trust,
+        Source::Workspace,
+        "eu",
+        "prod",
+        &backend,
+    )
+    .unwrap();
+    assert_eq!(
+        moved.connections,
+        [
+            (team("eu/a"), team("prod/eu/a")),
+            (team("eu/b"), team("prod/eu/b")),
+            (team("eu/west/late"), team("prod/eu/west/late")),
+        ]
+    );
+    // Repaired, it is the connection it was: its password and its trust, under its new name.
+    fx.write("repo/.spelaion/connections/prod/eu/b.toml", ORDERS);
+    let now: Vec<_> = moved.connections.iter().map(|(_, to)| to.clone()).collect();
+    loads(&fx, &now);
+    let keychain = backend.keychain.lock().unwrap().clone();
+    assert_eq!(keychain[&account("prod/eu/a")], "of a");
+    assert_eq!(keychain[&account("prod/eu/b")], "of b");
+    assert!(!keychain.contains_key(&account("eu/a")));
+    assert!(!keychain.contains_key(&account("eu/b")));
+    assert!(!keychain.contains_key(&account("prod/eu/west/late")));
+    resolve(&fx, &backend, &team("prod/eu/b")).unwrap();
+    // A file nobody reviewed is still new, and the old name keeps no pin to inherit.
+    assert!(changed(resolve(&fx, &backend, &team("prod/eu/west/late"))).new);
+    fx.write("repo/.spelaion/connections/eu/b.toml", ORDERS);
+    assert!(changed(resolve(&fx, &backend, &team("eu/b"))).new);
+}
+
+#[test]
+fn a_move_into_an_existing_folder_uses_the_name_it_has_on_disk() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("move-named-folder");
+    let backend = FakeBackend::default();
+    let mut trust = fx.untrusted();
+    for (at, existing) in ["Prod", "EU West", "Año", "Prod/Sub Dir"]
+        .iter()
+        .enumerate()
+    {
+        fx.write(&format!("user/connections/{existing}/x.toml"), LOCAL);
+        fx.write(&format!("user/connections/f{at}/a.toml"), LOCAL);
+        fx.write(&format!("user/connections/single{at}.toml"), ORDERS);
+        let single = personal(&format!("single{at}"));
+        backend
+            .keychain
+            .lock()
+            .unwrap()
+            .insert(connection_account(&fx.config(), &single), "s3cret".into());
+        let before = connection_folders(&fx.config(), Source::User);
+
+        let one = move_connection(&fx.config(), &mut trust, &single, existing, &backend).unwrap();
+        assert_eq!(one.id, personal(&format!("{existing}/single{at}")));
+        let folder = move_folder(
+            &fx.config(),
+            &mut trust,
+            Source::User,
+            &format!("f{at}"),
+            existing,
+            &backend,
+        )
+        .unwrap();
+        assert_eq!(folder.folder, format!("{existing}/f{at}"));
+        let mut now: Vec<_> = folder
+            .connections
+            .iter()
+            .map(|(_, to)| to.clone())
+            .collect();
+        assert_eq!(now.len(), 1);
+        now.push(one.id.clone());
+        loads(&fx, &now);
+        assert!(
+            backend
+                .keychain
+                .lock()
+                .unwrap()
+                .contains_key(&connection_account(&fx.config(), &one.id))
+        );
+        // Only the moved folder changed place: no second folder appeared.
+        assert_eq!(
+            connection_folders(&fx.config(), Source::User).len(),
+            before.len()
+        );
+
+        // Its own folder again: nothing to do.
+        let same = move_connection(&fx.config(), &mut trust, &one.id, existing, &backend).unwrap();
+        assert_eq!(same.id, one.id);
+
+        // A new folder under it: only the new part is made a slug.
+        let created =
+            create_folder(&fx.config(), Source::User, &format!("{existing}/New One")).unwrap();
+        assert_eq!(created, format!("{existing}/new-one"));
+        assert!(connection_folders(&fx.config(), Source::User).contains(&created));
+        create_folder(&fx.config(), Source::User, existing).unwrap_err();
+    }
+    // A name out of the layer is refused after an existing folder too.
+    for folder in ["Prod/..", "Prod/../..", "Prod/?"] {
+        let config = fx.config();
+        create_folder(&config, Source::User, folder).unwrap_err();
+        move_folder(&config, &mut trust, Source::User, "Año", folder, &backend).unwrap_err();
+    }
+}
+
+#[test]
+fn a_typed_folder_name_answers_the_identifier_that_loads() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("move-typed-folder");
+    fx.write("user/connections/Prod/x.toml", LOCAL);
+    fx.write("user/connections/one.toml", LOCAL);
+    fx.write("user/connections/eu/a.toml", LOCAL);
+    let backend = FakeBackend::default();
+    let mut trust = fx.untrusted();
+    // `prod` is `Prod` where the disk ignores case, and a new folder where it does not.
+    let one =
+        move_connection(&fx.config(), &mut trust, &personal("one"), "prod", &backend).unwrap();
+    let folder = move_folder(
+        &fx.config(),
+        &mut trust,
+        Source::User,
+        "eu",
+        "prod",
+        &backend,
+    )
+    .unwrap();
+    loads(&fx, &[one.id, folder.connections[0].1.clone()]);
 }
