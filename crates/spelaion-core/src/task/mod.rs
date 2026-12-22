@@ -27,7 +27,9 @@ pub use run::{
 /// The store the adapters open to read and save tasks, and where a run started.
 pub use spelaion_store::{Store, TaskOrigin};
 
-use spelaion_config::{ResolvedConnection, check_plain_text};
+use std::path::Path;
+
+use spelaion_config::{ConnectionId, ConnectionKey, ResolvedConnection, check_plain_text};
 use spelaion_driver_api::Secret;
 use spelaion_store::{
     StoreError, StoredTaskRun, TASK_FOLDER_MAX, TASK_NAME_MAX, TaskEnding, TaskSave,
@@ -214,6 +216,45 @@ pub fn rename_task(store: &Store, id: i64, name: &str, folder: &str) -> Result<(
         TaskSave::Missing => Err(TaskError::NotFound(name)),
         TaskSave::Full => Err(TaskError::Full),
     }
+}
+
+/// Makes the tasks of connections that moved to another folder of their layer name them where
+/// they are now (SDB-718): a connection's id is its file's path, so a move changes it. `folder`
+/// is the repository whose connections moved, `None` for personal ones; `moves` holds each id
+/// before and after, all of one move. A task keeps everything else, its runs included. One whose
+/// document cannot be read is left as it is: it runs nothing. Says how many tasks changed.
+pub fn follow_moved_connections(
+    store: &Store,
+    folder: Option<&Path>,
+    moves: &[(ConnectionId, ConnectionId)],
+) -> Result<usize, TaskError> {
+    let mut changed = 0;
+    for task in store.tasks()? {
+        let Ok(mut document) = TaskDocument::from_json(&task.document) else {
+            continue;
+        };
+        let key = document.connection.key()?;
+        let Some((_, to)) = moves.iter().find(|(from, _)| {
+            ConnectionKey::new(folder.map(Path::to_path_buf), from.clone()).as_ref() == Some(&key)
+        }) else {
+            continue;
+        };
+        document.connection.id = to.to_string();
+        document.check()?;
+        match store.save_task(
+            Some(task.id),
+            &task.name,
+            &task.folder,
+            &document.to_json()?,
+        )? {
+            TaskSave::Saved(_) => changed += 1,
+            // Deleted meanwhile: nothing left to follow.
+            TaskSave::Missing => {}
+            TaskSave::NameTaken => return Err(TaskError::NameTaken(task.name)),
+            TaskSave::Full => return Err(TaskError::Full),
+        }
+    }
+    Ok(changed)
 }
 
 /// A copy of a task under the first free name `<name> (copy)`, `<name> (copy 2)`…, in the same
