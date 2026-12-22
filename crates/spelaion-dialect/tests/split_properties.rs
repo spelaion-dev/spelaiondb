@@ -624,10 +624,22 @@ fn extra_atoms(label: &str) -> Vec<(u32, S)> {
             // A backslash is a character like any other: this string ends at its quote.
             (1, Just(r"'C:\data\'".to_string()).boxed()),
         ],
-        "hive" | "spark" | "kyuubi" | "impala" => vec![
+        "hive" | "impala" => vec![
             (1, backslash_string('\'')),
             (1, backslash_string('"')),
             (1, doubled('`', '`')),
+        ],
+        // A `--` comment goes on past a backslash right before a line feed (SDB-666).
+        "spark" | "kyuubi" => vec![
+            (1, backslash_string('\'')),
+            (1, backslash_string('"')),
+            (1, doubled('`', '`')),
+            (
+                1,
+                (text_of(LINE, 10), text_of(LINE, 10))
+                    .prop_map(|(a, b)| format!("-- {a}\\\n{b} \n"))
+                    .boxed(),
+            ),
         ],
         "cassandra" => vec![
             (

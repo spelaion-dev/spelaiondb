@@ -69,6 +69,10 @@ impl Dialect for ExternalDialect {
         self.reads_as.other_split()
     }
 
+    fn line_comment_end_unknown(&self) -> bool {
+        self.reads_as.line_comment_end_unknown()
+    }
+
     fn first_word(&self, statement: &str) -> Option<String> {
         self.reads_as.first_word(statement)
     }

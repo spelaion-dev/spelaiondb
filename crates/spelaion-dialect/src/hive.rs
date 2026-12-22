@@ -1,6 +1,6 @@
 use spelaion_driver_api::{Dialect, StatementSpan};
 
-use crate::scanner::{self, RegionKind, SemicolonScanner};
+use crate::scanner::{self, Opening, RegionKind, SemicolonScanner};
 
 /// HiveQL's lexical rules, which Spark SQL and Impala share, under each engine's own name (`hive`,
 /// `spark`, `kyuubi`, `impala`): `` `…` `` names with a doubled backquote, strings in `'…'` and in
@@ -10,13 +10,26 @@ use crate::scanner::{self, RegionKind, SemicolonScanner};
 ///
 /// The name is the engine's, never another's: the core's barriers are chosen by dialect name, and
 /// none answers to these (they have no read barrier, ADR-020).
+///
+/// Spark alone continues a `--` comment past a backslash right before a line feed
+/// ([`spark_opening`]).
 pub struct HiveDialect {
     name: &'static str,
+    opening: Opening,
 }
 
 impl HiveDialect {
     pub const fn named(name: &'static str) -> Self {
-        Self { name }
+        Self { name, opening }
+    }
+
+    /// Spark SQL's reading ([`spark_opening`]), for Spark and for Kyuubi, which hands what is
+    /// not a command of its own to its engine: Spark, unless it is set to another.
+    pub const fn spark(name: &'static str) -> Self {
+        Self {
+            name,
+            opening: spark_opening,
+        }
     }
 }
 
@@ -31,11 +44,11 @@ impl Dialect for HiveDialect {
     }
 
     fn split_statements(&self, script: &str) -> Vec<StatementSpan> {
-        split(script)
+        scanner::statements(SemicolonScanner::new(script, self.opening))
     }
 
     fn code_ranges(&self, script: &str) -> Vec<std::ops::Range<usize>> {
-        scanner::code_ranges(SemicolonScanner::new(script, opening))
+        scanner::code_ranges(SemicolonScanner::new(script, self.opening))
     }
 
     /// Always in backquotes, a `` ` `` doubled: the only way these engines quote a name.
@@ -44,8 +57,20 @@ impl Dialect for HiveDialect {
     }
 }
 
-pub(crate) fn split(script: &str) -> Vec<StatementSpan> {
-    scanner::statements(SemicolonScanner::new(script, opening))
+/// [`opening`], with a `--` comment that goes on past a backslash right before a line feed
+/// (SDB-666), as Spark's `SqlBaseLexer.g4` has it from 3.5 to 4.x:
+/// `'--' ('\\\n' | ~[\r\n])* '\r'? '\n'?`. `update t set a = 1 -- c:\` and `where id = 1` on the
+/// next line changes every row there. A backslash before a carriage return continues nothing.
+fn spark_opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
+    let b = script.as_bytes();
+    if !b[i..].starts_with(b"--") {
+        return opening(script, i);
+    }
+    let mut end = crate::through_line_break(b, i);
+    while end < b.len() && b[..end].ends_with(b"\\\n") {
+        end = crate::through_line_break(b, end);
+    }
+    Some((RegionKind::Comment, end))
 }
 
 /// The string, quoted name or comment that starts at byte `i`, with the byte after it; `None`
@@ -99,7 +124,14 @@ mod tests {
     use super::*;
 
     fn parts(script: &str) -> Vec<&str> {
-        split(script).iter().map(|s| s.text(script)).collect()
+        parts_of(&HiveDialect::named("hive"), script)
+    }
+
+    fn parts_of<'a>(d: &HiveDialect, script: &'a str) -> Vec<&'a str> {
+        d.split_statements(script)
+            .iter()
+            .map(|s| s.text(script))
+            .collect()
     }
 
     #[test]
@@ -138,6 +170,33 @@ mod tests {
     fn an_open_quote_runs_to_the_end() {
         assert_eq!(parts("select 'a; select 2"), ["select 'a; select 2"]);
         assert_eq!(parts("select 'a\\'; select 2"), ["select 'a\\'; select 2"]);
+    }
+
+    /// SDB-666: from the engines' own lexers.
+    #[test]
+    fn a_backslash_before_a_line_feed_continues_a_line_comment_on_spark_only() {
+        let spark = HiveDialect::spark("spark");
+        let script = "select 1 -- c:\\\n; x\\\ny\n, 2; select 3";
+        assert_eq!(
+            parts_of(&spark, script),
+            ["select 1 -- c:\\\n; x\\\ny\n, 2", "select 3"]
+        );
+        assert_eq!(parts(script).len(), 3);
+        // The line feed right after the dashes' backslash, and after two backslashes.
+        for comment in ["--\\\n;\n", "-- a\\\\\n;\n"] {
+            assert_eq!(parts_of(&spark, comment), [""; 0], "{comment:?}");
+        }
+        // Not before a carriage return, nor with anything between, nor outside a comment.
+        for script in [
+            "select 1 -- a\\\r\n; select 2",
+            "select 1 -- a\\\r; select 2",
+            "select 1 -- a\\ \n; select 2",
+            "select 1 \\\n; select 2",
+        ] {
+            assert_eq!(parts_of(&spark, script).len(), 2, "{script:?}");
+        }
+        // At the end of the text, the comment just ends.
+        assert_eq!(parts_of(&spark, "select 1 -- a\\\n"), ["select 1 -- a\\"]);
     }
 
     #[test]

@@ -141,6 +141,14 @@ pub trait Dialect: Send + Sync {
     fn other_split(&self) -> Option<&'static dyn Dialect> {
         None
     }
+
+    /// Whether the core does not know if the server ends a `--` comment at a lone carriage
+    /// return (DuckDB does, InfluxDB 3 does not). This dialect reads it as ending there; the
+    /// guard asks before text after one that the other servers read as comment (ADR-079,
+    /// point 6).
+    fn line_comment_end_unknown(&self) -> bool {
+        false
+    }
 }
 
 /// Why a statement of a language that is not SQL could not be read (ADR-056): nothing is sent.
