@@ -290,11 +290,12 @@ pub fn connection_folders(config: &Config, source: Source) -> Vec<String> {
     found
 }
 
-/// The parts of the folder a move or a new folder goes to. What exists keeps the name it has on
+/// The parts of the folder a move, a new folder or a new connection (typed or imported) goes
+/// to. What exists keeps the name it has on
 /// disk, exactly as [`connection_folders`] lists it; only a new part is made a slug. A part that
 /// the disk takes for an existing folder's (`prod` for `Prod`, where case does not count) is that
 /// folder, by its own name: the files will load under it.
-fn destination_parts(
+pub(crate) fn destination_parts(
     config: &Config,
     source: Source,
     folder: &str,
@@ -321,8 +322,12 @@ fn destination_parts(
             path.push(name.to_owned());
             path.join("/")
         };
-        let name = if listed.contains(&within(part)) {
-            part.to_owned()
+        // As it is, or without the spaces typed around the `/` (`EU West / New`).
+        let on_disk = [part, part.trim()]
+            .into_iter()
+            .find(|name| listed.contains(&within(name)));
+        let name = if let Some(name) = on_disk {
+            name.to_owned()
         } else {
             let new = folder_parts(part)?.concat();
             if root.join(within(&new)).exists() {

@@ -17,6 +17,7 @@ use crate::model::{
     ConnectionFile, Engine, IsolationLevel, KubernetesConfig, MaskingConfig, McpConfig, PoolerMode,
     SCHEMA_VERSION, SecretSpec, SessionConfig, TlsConfig, TlsModeConfig, WritePolicy,
 };
+use crate::relocate::destination_parts;
 use crate::secrets::{SecretBackend, SecretRef};
 use crate::vars::home_dir;
 
@@ -104,7 +105,7 @@ pub struct ConnectionDraft {
     /// `Workspace` writes to the repository's `.spelaion/` (shared through git); `User`, to
     /// the personal directory.
     pub source: Source,
-    /// Optional folders, such as `prod/eu`.
+    /// Optional folders, such as `prod/eu`: one that exists by its name on disk, a new one as typed.
     pub folder: String,
     pub name: String,
     /// Free text, over lines if needed; empty for none.
@@ -389,8 +390,10 @@ pub(crate) fn portable_path(path: &str, root: Option<&Path>) -> String {
     path.to_string()
 }
 
-/// The folders of a typed folder path (`Prod / EU` → `["prod", "eu"]`): each part made a slug,
-/// empty parts dropped (`""` is no folder). A part with nothing left of it is an error.
+/// The folders a typed folder path makes when none of it exists (`Prod / EU` → `["prod",
+/// "eu"]`): each part made a slug, empty parts dropped (`""` is no folder). A part with nothing
+/// left of it is an error. Where something is saved is [`destination_parts`], which looks at the
+/// disk first: never this alone.
 pub(crate) fn folder_parts(folder: &str) -> Result<Vec<String>, ConfigError> {
     let normalized = folder.trim().trim_matches('/').replace('\\', "/");
     let mut parts = Vec::new();
@@ -408,8 +411,10 @@ pub(crate) fn folder_parts(folder: &str) -> Result<Vec<String>, ConfigError> {
 }
 
 impl ConnectionDraft {
-    /// Identifier (and file path without `.toml`): `folder/slug(name)`.
-    pub fn id(&self) -> Result<ConnectionId, ConfigError> {
+    /// Identifier (and file path without `.toml`) it is saved under in `config`:
+    /// `folder/slug(name)`, where a folder that exists keeps the name it has on disk (`Prod`)
+    /// and only a new one is made a slug, as a move does ([`destination_parts`]).
+    pub fn id(&self, config: &Config) -> Result<ConnectionId, ConfigError> {
         let file = slug(&self.name);
         if file.is_empty() {
             return Err(ConfigError::new(
@@ -417,7 +422,7 @@ impl ConnectionDraft {
                 "the name needs at least one letter or digit",
             ));
         }
-        let mut parts = folder_parts(&self.folder)?;
+        let mut parts = destination_parts(config, self.source, &self.folder)?;
         parts.push(file);
         Ok(ConnectionId {
             source: self.source,
@@ -427,7 +432,7 @@ impl ConnectionDraft {
 
     /// The file this draft will be saved as, validated like the ones loaded from disk.
     pub fn to_file(&self, config: &Config) -> Result<ConnectionFile, ConfigError> {
-        let id = self.id()?;
+        let id = self.id(config)?;
         let path = connections_dir(config, self.source)?.join(format!("{}.toml", id.path));
         self.build_file(config, &path)
     }
@@ -691,7 +696,7 @@ impl ConnectionDraft {
 
     /// An in-memory entry, as if the draft had been saved (to resolve and test it).
     pub(crate) fn entry(&self, config: &Config) -> Result<ConnectionEntry, ConfigError> {
-        let id = self.id()?;
+        let id = self.id(config)?;
         let file_path = connections_dir(config, self.source)?.join(format!("{}.toml", id.path));
         Ok(ConnectionEntry {
             file: self.to_file(config)?,
@@ -727,7 +732,7 @@ pub fn connection_name_taken(
         return ConnectionNameCheck::Free;
     }
     // A folder saving would refuse is left to saving's own error.
-    let Ok(mut parts) = folder_parts(folder) else {
+    let Ok(mut parts) = destination_parts(config, source, folder) else {
         return ConnectionNameCheck::Free;
     };
     let folder = parts.join("/");

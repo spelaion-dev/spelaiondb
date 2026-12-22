@@ -11,9 +11,10 @@ use spelaion_driver_api::Secret;
 
 use crate::secrets::SecretBackend;
 
-use crate::draft::{ConnectionDraft, PasswordChoice, SessionDraft, folder_parts, normalize_tags};
+use crate::draft::{ConnectionDraft, PasswordChoice, SessionDraft, normalize_tags};
 use crate::load::{Config, ConnectionEntry, Source, check_tag, is_hidden_char};
 use crate::model::{ConnectionFile, Engine, ProxyType, SshAuth, TlsModeConfig, WritePolicy};
+use crate::relocate::destination_parts;
 use crate::tunnel_draft::{HopDraft, ProxyDraft, TunnelDraft, TunnelDraftOptions, TunnelPasswords};
 
 /// The clients SpelaionDB imports connections from.
@@ -273,7 +274,9 @@ pub struct TargetFolder {
 }
 
 impl TargetFolder {
-    /// The folder a connection from `client_folder` goes to.
+    /// The folder a connection from `client_folder` goes to, as typed and as the client names
+    /// it: saving finds the folders that exist and makes the new ones slugs
+    /// ([`ConnectionDraft::id`]).
     pub fn for_connection(&self, client_folder: &str) -> String {
         let mut parts = vec![self.folder.trim().trim_matches('/').to_string()];
         if self.keep_client_folders {
@@ -284,12 +287,11 @@ impl TargetFolder {
             .filter(|p| !p.is_empty())
             .collect::<Vec<_>>()
             .join("/")
-            .to_lowercase()
     }
 
-    /// Checks the typed folder before anything is written.
-    pub fn check(&self) -> Result<(), String> {
-        folder_parts(&self.folder)
+    /// Checks the typed folder, in the layer it would be saved in, before anything is written.
+    pub fn check(&self, config: &Config, source: Source) -> Result<(), String> {
+        destination_parts(config, source, &self.folder)
             .map(|_| ())
             .map_err(|e| e.to_string())
     }

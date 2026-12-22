@@ -372,7 +372,11 @@ pub async fn import_connections(
         folder: target.folder.clone(),
         keep_client_folders: target.keep_client_folders,
     };
-    folder.check()?;
+    let source = source_of(target.personal);
+    folder.check(
+        &*state.folder_config(target.repository.as_deref()).await?,
+        source,
+    )?;
     let action_of = |id: &str| {
         choices
             .iter()
@@ -415,7 +419,6 @@ pub async fn import_connections(
             .map(|(name, reason)| ImportSkip { name, reason })
             .collect();
     }
-    let source = source_of(target.personal);
     for connection in &chosen {
         let engine = match &connection.engine {
             Ok(engine) => *engine,

@@ -4849,7 +4849,7 @@ fn system_keychain_keeps_a_password_saved_from_the_form() {
         ..postgres_draft()
     };
     // Its entry is taken before saving, so it goes away even if saving fails halfway.
-    let id = draft.id().unwrap();
+    let id = draft.id(&config).unwrap();
     let stored = SystemEntry::take(connection_account(&config, &id));
     let saved = add_connection(
         &config,
