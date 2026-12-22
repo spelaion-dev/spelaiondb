@@ -9,8 +9,7 @@
   repository's connection and tunnel files can start, for the first trust question (ADR-076
   point 7, SDB-507): from the loaded files as written, never resolved (no variable, secret,
   program or path), texts through `load::shown_text`, and files that did not load in `unread`
-  so the list is never read as empty. A new key that starts or names a program (`[before]`
-  once ADR-076 lands) is added there and to `tests/repository_programs.rs`. If you change `model.rs`,
+  so the list is never read as empty. A new key that starts or names a program is added there and to `tests/repository_programs.rs`. If you change `model.rs`,
   regenerate the schema: `SPELAION_UPDATE_SCHEMA=1 cargo test -p spelaion-config`.
   The schemas also write `docs/reference/configuration.md` (SDB-688, `spelaion_config::reference`;
   `tests/configuration_page.rs` fails when it differs): after changing a key or its doc comment, run

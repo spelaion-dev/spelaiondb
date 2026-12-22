@@ -95,6 +95,24 @@
   other failure is retried. Its tests run the stand-in
   `tests/support/fake_aws.rs` (the `spelaion-test-fake-aws` binary); a real AWS account is only
   tested by hand.
+  A program before the route (ADR-076) is a tunnel file's `[before]` table, with any route or
+  alone (then the connection has no tunnel: `ResolvedConnection::before` is the only trace of the
+  profile, and the pool holds an `ActiveTunnel::Direct`). `spelaion-config`'s `before.rs` has the
+  load rules and refuses a repository's program inside that repository, as written and resolved;
+  `spelaion-core`'s `before.rs` is the only place that starts it, and asks again once it has
+  found the file on the `PATH`. `TunnelPool` takes one turn per route key while a route is
+  prepared (`openings`), so two openings run it once and a program that takes minutes does not
+  hold the pool's locks. It is stopped with its tree at the time limit, on a cancel and on the
+  app's exit; once it ends by itself, what it left running stays (`OnDrop::Leave`). Its outputs
+  are read on threads of their own: as tokio reads they would keep the MCP server from ending
+  while what it left running held them open. On Windows `.cmd` and `.bat` files are started too,
+  their arguments quoted by Rust's standard library.
+  What it wrote is only for the person who connects: `BeforeError`'s `Display` and `Debug` never
+  have it, so nothing that logs, stores or sends an error to an agent can; the app's commands use
+  `OpenError::shown` for what they answer. A new place that opens a route and shows its error to
+  the user does the same. Tests: `tests/before.rs` in both crates (the core's with the stand-in
+  `tests/support/fake_before.rs`), and `spelaion-mcp`'s
+  `an_agent_never_gets_what_a_profiles_program_wrote`.
   Kubernetes (ADR-015) is a connection's `[kubernetes]` section, or a tunnel file's (a
   Kubernetes network profile, ADR-050: the resolver merges the two, each setting from one
   place, into the connection's `ResolvedKubernetes`):
