@@ -594,7 +594,7 @@ export const commands = {
 	 *  Moves a connection to another folder (`""` for none) in its layer, also while it is in use:
 	 *  its sessions stay open. The core moves its file, its keychain password and, for a repository
 	 *  connection, what trust pinned for it, without adding any (ADR-022); its explorer filter,
-	 *  bookmarks, variables, history setting and saved tabs follow.
+	 *  bookmarks, variables, history setting, saved tabs and saved tasks follow.
 	 */
 	moveConnection: (connection: ConnectionKeyItem_Deserialize, folder: string) => typedError<MovedItem_Serialize, string>(__TAURI_INVOKE("move_connection", { connection, folder })),
 	/**
