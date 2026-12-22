@@ -36,4 +36,8 @@ A data search only reads, so it also works on read-only connections.
 - Click a hit to open its table data tab filtered to that row (by its primary key or, without
   one, by the matching value).
 
+On GreptimeDB only tables are searched. Views, external tables and system tables you choose are
+listed as not searched, with the reason. Binary and JSON columns are not searched there, even
+with **Large text and binary columns**.
+
 SQLite files on a server have no data search.

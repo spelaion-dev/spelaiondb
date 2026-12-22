@@ -360,7 +360,9 @@ memory budget above). It is a MySQL connection through the MySQL plugin (SDB-344
 index (an append-only table has none), deletes one row by that key and cancels a long query.
 Both of its protocols accept a read-only transaction and still commit an `INSERT`, so
 `mysql_family.rs` and `postgres_family.rs` also check that the core refuses read-only
-connections, agents' reads and streaming reads on it (SDB-343). Its PostgreSQL port is only for
+connections, agents' reads and streaming reads on it (SDB-343). The data search does run there,
+over base tables only (ADR-091): `mysql_family.rs` tries to get around that with a view over
+`flush_table`, an `information_schema` table, names that hold the placeholder and a cancel. Its PostgreSQL port is only for
 that check: GreptimeDB is offered as a MySQL connection.
 
 ```bash

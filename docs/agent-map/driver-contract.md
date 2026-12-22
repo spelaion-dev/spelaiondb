@@ -51,7 +51,9 @@
   `list_columns` is every
   column of a schema in one catalog query (metadata search, ADR-043), and `execute_bound` runs
   one read with text values bound to `bound_placeholder`'s placeholders (MySQL binds them to
-  user variables with a prepared `SET`, then reads with the text protocol;
+  user variables with a prepared `SET`, then reads with the text protocol; on GreptimeDB, which
+  has none, the read itself is prepared with a `?` per placeholder the dialect's scanner finds,
+  so its columns must all be text, ADR-091;
   `Capabilities::bound_params` is false for SQLite over SSH). `insert_rows`'s `TextRows` columns
   are text, or bytes (`ColumnKind::Bytes`, read with `TextRows::cell`; `get` panics on one) for a
   driver whose `Capabilities::insert_bytes` is true, which binds them as its binary type (SDB-464,
