@@ -22,6 +22,24 @@ Every shortcut is in the [keyboard shortcuts reference](../reference/shortcuts.m
 Keyboard shortcuts changes them, and the command palette (**Ctrl+Shift+P**) shows each command
 with its keys.
 
+## Find and replace
+
+**Ctrl+F** opens the find box at the editor's top right, with the selected text in it. Every match
+is highlighted and counted ("2 of 14").
+
+| Keys | Action |
+| --- | --- |
+| **Enter**, **F3** | Go to the next match. |
+| **Shift+Enter**, **Shift+F3** | Go to the previous match. |
+| **Alt+C** | Match case. |
+| **Alt+W** | Match whole words only. |
+| **Alt+R** | Read the text as a regular expression. |
+| **Escape** | Close the box. |
+
+The arrow at its left shows the replace box: **Enter** there replaces the selected match and goes
+to the next, and **Replace all** replaces every one. Going to a match selects it, so **Ctrl+Enter**
+would run only that text: click elsewhere in the script first.
+
 ## Choose what happens when a statement fails
 
 In the tab's **Run options › When a statement fails**, pick **Stop** (the default, set in

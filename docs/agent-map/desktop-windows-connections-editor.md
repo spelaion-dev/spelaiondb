@@ -231,3 +231,9 @@
   (`export_notebook_html`) sends result ids and a shown chart's SVG, never rows. A
   command that acts on an editor tab excludes notebooks (`editorTab` in `commands.ts` and the
   other kind checks); `fileTab` is the editor's or a notebook's.
+- The SQL editor's find and replace (SDB-716) is `EditorFind.tsx`: CodeMirror keeps the query, the
+  highlights and the commands (`@codemirror/search`), and React draws the panel through a portal
+  into one element (`EditorFindPanel.dom`) that is drawn before the panel first opens, because
+  CodeMirror reads its `[main-field]` at once and makes its panels again when the language
+  changes. "N of M" is counted in `editorFind.ts` (`editor-find.test.mjs`), up to 10,000.
+  Typing scrolls to the first match but never selects it: the selection is what Run sends.
