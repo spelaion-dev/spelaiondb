@@ -1975,6 +1975,109 @@ select {
   min-width: 0;
   height: 100%;
 }
+/* The SQL editor's find and replace (SDB-716), floating at its top right over CodeMirror's own
+   panel strip, which takes no room. The text starts under it (`--find-space`, `EditorFind`). */
+.sql-editor .cm-editor .cm-panels-top {
+  z-index: var(--z-sticky);
+  border: none;
+  background: none;
+  color: var(--fg);
+}
+.sql-editor .cm-editor .cm-content {
+  padding-top: calc(var(--space-xs) + var(--find-space, 0px));
+}
+.sql-editor .cm-editor .editor-find {
+  position: absolute;
+  top: var(--space-xs);
+  right: 20px;
+  max-width: calc(100% - 28px);
+  padding: var(--space-xs);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  user-select: none;
+}
+/* CodeMirror gives its own panel's controls a margin. */
+.sql-editor .cm-editor .editor-find :is(input, button) {
+  margin: 0;
+}
+.editor-find-rows {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+  padding-inline-start: calc(var(--control-sm) + var(--space-2xs));
+}
+.sql-editor .cm-editor .editor-find .editor-find-expand {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  display: grid;
+  place-items: center;
+  width: var(--control-sm);
+  padding: 0;
+}
+.editor-find-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+.editor-find-field {
+  flex: 0 1 260px;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  height: 26px;
+  padding-inline-end: 1px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+}
+.editor-find-field:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.editor-find-field.invalid {
+  border-color: var(--danger);
+}
+.editor-find-field input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 var(--space-sm);
+  background: none;
+  border: none;
+  outline: none;
+}
+.editor-find-option,
+.editor-find-button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  padding: 0;
+}
+.editor-find-option {
+  height: 22px;
+}
+.editor-find-option.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.editor-find-status {
+  flex: 0 1 112px;
+  min-width: 0;
+  padding-inline: var(--space-xs);
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* The hover of a name in the SQL (a table's columns, a column's type): CodeMirror's tooltip. */
 .sql-hover {
   max-width: 420px;

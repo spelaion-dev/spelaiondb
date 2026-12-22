@@ -281,6 +281,8 @@ export const KEYS = {
   pasteConnection: { shortcut: "Ctrl+V", where: "Explorer row" },
   openObjectByClick: { shortcut: "Ctrl+click", where: "SQL editor" },
   selectNextOccurrence: { shortcut: "Ctrl+D", where: "SQL editor" },
+  findWholeWord: { shortcut: "Alt+W", where: "SQL editor" },
+  findRegexp: { shortcut: "Alt+R", where: "SQL editor" },
   snippetNext: { shortcut: "Tab", where: "SQL editor" },
   snippetPrevious: { shortcut: "Shift+Tab", where: "SQL editor" },
 } as const satisfies Record<string, { shortcut: string; where: string }>;
