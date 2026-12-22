@@ -14,8 +14,8 @@ use crate::edit::{new_file_mode, read_doc, write_doc};
 use crate::error::{ConfigError, ResolveError};
 use crate::load::{Config, Source, TunnelEntry, validate_tunnel, workspace_dir};
 use crate::model::{
-    HopConfig, KubernetesProfileConfig, ProxyConfig, ProxyType, SCHEMA_VERSION, SecretSpec,
-    SshAuth, SsmConfig, TunnelFile,
+    BeforeConfig, HopConfig, KubernetesProfileConfig, ProxyConfig, ProxyType, SCHEMA_VERSION,
+    SecretSpec, SshAuth, SsmConfig, TunnelFile,
 };
 use crate::secrets::{SecretBackend, SecretRef};
 
@@ -52,6 +52,18 @@ pub struct TunnelDraft {
     pub ssm: Option<SsmDraft>,
     /// A Kubernetes profile (ADR-050): then there are no hops, proxy or SSH settings.
     pub kubernetes: Option<KubernetesProfileDraft>,
+    /// A program run before the route opens, with any of the above or alone (ADR-076).
+    pub before: Option<BeforeDraft>,
+}
+
+/// The program run before the route opens, as typed in the form (ADR-076).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BeforeDraft {
+    pub program: String,
+    /// Each its own argument, kept as typed.
+    pub args: Vec<String>,
+    /// Seconds; `None` for the default.
+    pub timeout: Option<u32>,
 }
 
 /// AWS SSM as typed in the form. Empty strings mean "not set": the AWS CLI's defaults.
@@ -325,6 +337,18 @@ impl TunnelDraft {
                 })
             }
         };
+        let before = match &self.before {
+            None => None,
+            Some(before) => Some(BeforeConfig {
+                program: non_empty(&before.program).ok_or_else(|| {
+                    ConfigError::new(path, "the program to run before connecting cannot be empty")
+                })?,
+                args: before.args.clone(),
+                timeout: before
+                    .timeout
+                    .filter(|s| *s != BeforeConfig::DEFAULT_TIMEOUT),
+            }),
+        };
         if let Some(kubernetes) = &self.kubernetes {
             if !self.hops.is_empty() || self.proxy.is_some() || self.ssm.is_some() {
                 return Err(ConfigError::new(
@@ -350,6 +374,7 @@ impl TunnelDraft {
                             .map(|f| portable_path(&f, root)),
                         kubectl: non_empty(&kubernetes.kubectl),
                     }),
+                    before,
                     hops: Vec::new(),
                 },
             );
@@ -385,6 +410,7 @@ impl TunnelDraft {
                 proxy,
                 ssm,
                 kubernetes: None,
+                before,
                 hops,
             },
         )
@@ -442,6 +468,11 @@ impl TunnelDraft {
                     kubeconfig: k.kubeconfig.clone().unwrap_or_default(),
                     kubectl: k.kubectl.clone().unwrap_or_default(),
                 }),
+            before: entry.file.before.as_ref().map(|before| BeforeDraft {
+                program: before.program.clone(),
+                args: before.args.clone(),
+                timeout: before.timeout,
+            }),
         }
     }
 }
@@ -679,6 +710,37 @@ fn write_options(table: &mut Table, old: &TunnelFile, new: &TunnelFile) {
     }
 }
 
+/// Writes a changed `[before]` (ADR-076).
+fn write_before(table: &mut Table, old: &TunnelFile, new: &TunnelFile) {
+    if old.before == new.before {
+        return;
+    }
+    let Some(before) = &new.before else {
+        table.remove("before");
+        return;
+    };
+    let item = table
+        .entry("before")
+        .or_insert_with(|| Item::Table(Table::new()));
+    if let Some(section) = item.as_table_mut() {
+        put(
+            section,
+            "program",
+            Some(Value::from(before.program.as_str())),
+        );
+        if old.before.as_ref().map(|b| &b.args) != Some(&before.args) {
+            let args = (!before.args.is_empty())
+                .then(|| Value::Array(before.args.iter().map(String::as_str).collect()));
+            put(section, "args", args);
+        }
+        put(
+            section,
+            "timeout",
+            before.timeout.map(|v| Value::from(i64::from(v))),
+        );
+    }
+}
+
 /// A revision identifies the complete tunnel and the file it was loaded from.
 pub fn tunnel_revision(entry: &TunnelEntry) -> Result<String, ConfigError> {
     crate::edit::revision(&entry.file_path, &entry.file)
@@ -792,6 +854,7 @@ pub fn update_tunnel(
 
     let (original, mut doc) = read_doc(path)?;
     write_options(doc.as_table_mut(), old, &new);
+    write_before(doc.as_table_mut(), old, &new);
     let on_disk: TunnelFile = toml::from_str(&original)
         .map_err(|e| ConfigError::new(path, format!("could not read tunnel: {e}")))?;
     if &validate_tunnel(path, on_disk)? != old {

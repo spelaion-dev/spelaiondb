@@ -28,6 +28,7 @@ async fn open_with_setup(
     };
     let (host, port) = address.rsplit_once(':').unwrap();
     let resolved = ResolvedConnection {
+        before: None,
         id: ConnectionId {
             source: Source::User,
             path: "plans.toml".into(),

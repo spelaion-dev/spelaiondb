@@ -107,6 +107,24 @@ pub enum OtherDatabaseError {
     Open(#[from] OpenError),
 }
 
+impl OtherDatabaseError {
+    /// The error for the person who connects: see [`OpenError::shown`].
+    pub fn shown(&self) -> String {
+        match self {
+            OtherDatabaseError::Open(e) => e.shown(),
+            OtherDatabaseError::EngineOpensNone
+            | OtherDatabaseError::OtherFamily { .. }
+            | OtherDatabaseError::Pooler
+            | OtherDatabaseError::NoneNamed
+            | OtherDatabaseError::NotNamed { .. }
+            | OtherDatabaseError::NotListed { .. }
+            | OtherDatabaseError::HasOwnConnection { .. }
+            | OtherDatabaseError::Running
+            | OtherDatabaseError::Unlisted(_) => self.to_string(),
+        }
+    }
+}
+
 /// Whether a connection's file still opens `database` (ADR-074, ADR-094): its own, one its
 /// `databases` names (exactly on PostgreSQL, without regard to case on SQL Server), or any under
 /// `all_databases`. A restored tab that was on a database its file

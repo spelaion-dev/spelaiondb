@@ -12,6 +12,7 @@ mod serial;
 
 mod agent_functions;
 mod beekeeper;
+mod before;
 mod cassandra;
 mod config;
 mod configuration_page;

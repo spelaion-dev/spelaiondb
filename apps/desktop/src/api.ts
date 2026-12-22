@@ -81,6 +81,7 @@ import {
   type StatStateItem,
   type RiskKind,
   type SsmDraftItem,
+  type BeforeDraftItem,
   type KubernetesDraftItem,
   type KubePortItem_Serialize,
   type KubeEditor_Deserialize,
@@ -166,7 +167,7 @@ export type TableStatusItem = TableStatusItem_Deserialize;
 export type { DataSearchLimitsItem, DataSearchRequestItem, DataSearchSummaryItem, JobOutcome, SchemaColumnItem, SearchTableItem };
 /** How a data search ended (ADR-060): whichever way, with what it read. */
 export type DataSearchOutcome = JobOutcome<DataSearchSummaryItem, DataSearchSummaryItem>;
-export type { ImportReport, KubernetesDraftItem, SsmDraftItem };
+export type { BeforeDraftItem, ImportReport, KubernetesDraftItem, SsmDraftItem };
 export type { BlockItem, BulkActionItem, CellInputItem };
 export type { WindowErrorItem };
 export type { CopySpecialItem, UpdateSourceItem };

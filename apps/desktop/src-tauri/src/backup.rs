@@ -670,7 +670,7 @@ async fn open_run_session(
         state.results.clone(),
     )
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.shown())
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]

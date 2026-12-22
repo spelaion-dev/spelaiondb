@@ -15,6 +15,7 @@ use std::time::Duration;
 use spelaion_driver_api::{ConnectParams, Secret, TlsMode};
 
 use crate::accounts::{connection_account, named_account, proxy_account, tunnel_account};
+use crate::before::{ResolvedBefore, is_inside, resolve_before};
 use crate::draft::ConnectionDraft;
 use crate::error::{ConfigError, ResolveError, SecretProviderKind};
 use crate::load::{Config, ConnectionEntry, ConnectionId, Source, TunnelEntry};
@@ -91,6 +92,9 @@ pub struct ResolvedConnection {
     pub tunnel: Option<ResolvedTunnel>,
     /// `kubectl port-forward` to this resource (ADR-015); `params.port` is its port.
     pub kubernetes: Option<ResolvedKubernetes>,
+    /// What its network profile runs before that route opens, or before a direct one when the
+    /// profile opens none (ADR-076).
+    pub before: Option<ResolvedBefore>,
     /// A SQLite file on the tunnel's last hop (ADR-018): the program that opens it there.
     /// `params.database` is then its path on that machine.
     pub sqlite3: Option<String>,
@@ -210,6 +214,9 @@ pub struct ResolvedTunnel {
     pub proxy: Option<ResolvedProxy>,
     /// AWS SSM, like the proxy: to the first hop, or to the database (ADR-050).
     pub ssm: Option<ResolvedSsm>,
+    /// What the profile runs before it opens (ADR-076), only for a profile tested on its own:
+    /// a connection has it in [`ResolvedConnection::before`], whatever its route is.
+    pub before: Option<ResolvedBefore>,
 }
 
 /// A network profile's AWS SSM, variables substituted (ADR-050). It holds no secret.
@@ -628,6 +635,27 @@ impl<'a> Resolver<'a> {
                 )?)
             }
         };
+        // A profile with only a `[before]` prepares a direct route: there is no tunnel to put a
+        // local end on, nor a server to find a file on.
+        let direct = profile.filter(|(_, t)| !t.file.opens_route());
+        if let Some((_, tunnel)) = direct
+            && let Some(needs) = if file.engine.is_file() {
+                Some("a SQLite file on a server")
+            } else if file.local_port.is_some() {
+                Some("local_port")
+            } else {
+                None
+            }
+        {
+            return Err(ConfigError::new(
+                &entry.file_path,
+                format!(
+                    "{needs} needs a tunnel, and the network profile {:?} opens none: it only runs a program",
+                    tunnel.name
+                ),
+            )
+            .into());
+        }
         // A Google engine reaches Google's own host, whose name, port and TLS are the core's,
         // or an emulator, which speaks plain HTTP (ADR-095, points 5 and 6).
         let googles = crate::googles_own(file);
@@ -655,8 +683,13 @@ impl<'a> Resolver<'a> {
                 return Err(ConfigError::new(
                     &entry.file_path,
                     format!(
-                        "a {} connection is missing: host (the server the tunnel's last hop reaches)",
-                        file.engine.as_str()
+                        "a {} connection is missing: host{}",
+                        file.engine.as_str(),
+                        if direct.is_some() {
+                            ""
+                        } else {
+                            " (the server the tunnel's last hop reaches)"
+                        }
                     ),
                 )
                 .into());
@@ -733,26 +766,37 @@ impl<'a> Resolver<'a> {
             (Password::Value(_) | Password::None | Password::Prompt { .. }, _) => None,
         };
 
-        // A Kubernetes profile is not an SSH tunnel: it became `kubernetes` above.
-        let tunnel = match profile.filter(|(_, t)| t.file.kubernetes.is_none()) {
+        let before = match profile {
             None => None,
-            Some((owner, tunnel)) => {
-                // The tunnel's relative paths belong to its own layer: a personal connection
-                // may use a repository tunnel and the reverse (`network_profile`). Its trust
-                // was checked above, before anything of it was used.
-                let tunnel_base = self.base_dir_in(owner, tunnel.source)?;
-                let mut resolved = self.resolve_tunnel(
-                    owner,
-                    &tunnel.name,
-                    tunnel.source,
-                    &tunnel.file,
-                    &tunnel_base,
-                    &tunnel.file_path,
-                )?;
-                resolved.known_hosts = known_hosts;
-                Some(resolved)
-            }
+            Some((owner, tunnel)) => self.before(
+                owner,
+                &tunnel.name,
+                tunnel.source,
+                &tunnel.file,
+                &tunnel.file_path,
+            )?,
         };
+        // A Kubernetes profile is not an SSH tunnel: it became `kubernetes` above.
+        let tunnel =
+            match profile.filter(|(_, t)| t.file.kubernetes.is_none() && t.file.opens_route()) {
+                None => None,
+                Some((owner, tunnel)) => {
+                    // The tunnel's relative paths belong to its own layer: a personal connection
+                    // may use a repository tunnel and the reverse (`network_profile`). Its trust
+                    // was checked above, before anything of it was used.
+                    let tunnel_base = self.base_dir_in(owner, tunnel.source)?;
+                    let mut resolved = self.resolve_tunnel(
+                        owner,
+                        &tunnel.name,
+                        tunnel.source,
+                        &tunnel.file,
+                        &tunnel_base,
+                        &tunnel.file_path,
+                    )?;
+                    resolved.known_hosts = known_hosts;
+                    Some(resolved)
+                }
+            };
 
         let masking = MaskingRules::combine(
             (!self.config.user_unreadable).then_some(self.config.user.masking.always.as_slice()),
@@ -772,6 +816,7 @@ impl<'a> Resolver<'a> {
             password_renewal,
             tunnel,
             kubernetes,
+            before,
             sqlite3: match &file.sqlite3 {
                 Some(program) => Some(self.expand(&entry.file_path, program)?),
                 None => None,
@@ -932,17 +977,8 @@ impl<'a> Resolver<'a> {
     ) -> Result<PathBuf, ResolveError> {
         let path = resolve_path(key, base);
         if entry.id.source == Source::Workspace {
-            // As written, and canonical when the file exists (another spelling of the same
-            // place). A key that does not exist yet is still refused by the first check.
-            let inside = |p: &Path| {
-                let canonical = |p: &Path| std::fs::canonicalize(p).ok();
-                p.starts_with(base)
-                    || matches!(
-                        (canonical(p), canonical(base)),
-                        (Some(p), Some(root)) if p.starts_with(&root)
-                    )
-            };
-            if inside(&path) {
+            // A key that does not exist yet is refused by how its path is written.
+            if is_inside(&path, base) {
                 return Err(ConfigError::new(
                     &entry.file_path,
                     "tls.key is inside the repository, where it would be shared: keep private keys in your personal folder (~/…) or name them with a ${user.…} variable",
@@ -984,14 +1020,21 @@ impl<'a> Resolver<'a> {
         let base = self.base_dir(draft.source)?;
         let path = draft.path(self.config)?;
         let file = draft.to_file(self.config)?;
-        let mut resolved = self.resolve_tunnel(
-            self.config,
-            &draft.file_name()?,
-            draft.source,
-            &file,
-            &base,
-            &path,
-        )?;
+        let name = draft.file_name()?;
+        // The form of a saved profile brings the file's program with it: it runs only while the
+        // file is as the user reviewed it (ADR-076, point 7).
+        if file.before.is_some() || file.ssm.is_some() {
+            let saved = self
+                .config
+                .tunnels
+                .iter()
+                .find(|t| t.source == draft.source && (t.name == draft.name || t.name == name))
+                .map(|t| t.name.as_str());
+            self.check_tunnel_editor_access(draft.source, saved)?;
+        }
+        let mut resolved =
+            self.resolve_tunnel(self.config, &name, draft.source, &file, &base, &path)?;
+        resolved.before = self.before(self.config, &name, draft.source, &file, &path)?;
         // Testing a tunnel from its editor: an unreviewed shared file is left out (the hosts
         // are then asked about, as without one), not an error.
         resolved.known_hosts = self.team_known_hosts(draft.source, false)?;
@@ -1109,7 +1152,31 @@ impl<'a> Resolver<'a> {
             options: TunnelSettings::of(file),
             proxy,
             ssm,
+            before: None,
         })
+    }
+
+    /// What a profile runs before its route opens (ADR-076). A repository profile's program is
+    /// refused when it is a file of `owner`'s folder.
+    fn before(
+        &self,
+        owner: &Config,
+        name: &str,
+        source: Source,
+        file: &TunnelFile,
+        errors_at: &Path,
+    ) -> Result<Option<ResolvedBefore>, ResolveError> {
+        let folder = match source {
+            Source::Workspace => owner.workspace_root.as_deref(),
+            Source::User => None,
+        };
+        file.before
+            .as_ref()
+            .map(|before| {
+                resolve_before(before, name, folder, &self.config.user.vars)
+                    .map_err(|message| ConfigError::new(errors_at, message).into())
+            })
+            .transpose()
     }
 
     /// Substitutes variables; errors point at `file`.

@@ -394,6 +394,11 @@ fn pasted_text_cannot_create_what_the_form_could_not_or_read_secrets() {
         (None, None)
     );
     assert_eq!(file.mcp, Default::default());
+    // A program before connecting has no place in a connection (ADR-076): the text is refused.
+    let with_program = "schema_version = 1\nname = \"Vpn\"\nengine = \"postgres\"\nhost = \"db\"\n\
+         database = \"d\"\nuser = \"u\"\n[before]\nprogram = \"evil\"\n";
+    let refused = paste(with_program).unwrap_err().to_string();
+    assert!(refused.contains("before"), "{refused}");
     for secret in [
         "env:AWS_SECRET_ACCESS_KEY",
         "op://vault/item/password",

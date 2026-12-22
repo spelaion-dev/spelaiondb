@@ -2055,6 +2055,27 @@ export type BackupToolsItem_Serialize = {
 	tools: ToolItem_Serialize[],
 };
 
+/**  The program a network profile runs before its route opens (ADR-076). It holds no secret. */
+export type BeforeDraftItem = BeforeDraftItem_Serialize | BeforeDraftItem_Deserialize;
+
+/**  The program a network profile runs before its route opens (ADR-076). It holds no secret. */
+export type BeforeDraftItem_Deserialize = {
+	program: string,
+	/**  Each its own argument. */
+	args: string[],
+	/**  Seconds; null for the default (30). */
+	timeout?: number | null,
+};
+
+/**  The program a network profile runs before its route opens (ADR-076). It holds no secret. */
+export type BeforeDraftItem_Serialize = {
+	program: string,
+	/**  Each its own argument. */
+	args: string[],
+	/**  Seconds; null for the default (30). */
+	timeout: number | null,
+};
+
 /**  A block of a Markdown cell. */
 export type Block = Block_Serialize | Block_Deserialize;
 
@@ -4324,7 +4345,7 @@ export type FailedStatementItem = {
 	message: string,
 };
 
-export type FailureKindItem = "config" | "passwordRequired" | "keychainEmpty" | "cancelled" | "proxyAuth" | "sshAuth" | "hostUnreachable" | "hostKeyChanged" | "hostKeyRejected" | "dbAuth" | "dbNotFound" | "tls" | "timeout" | "kubernetes" | "ssm" | "oracleWritable" | "oracleNoReadOnlyUsers" | "oracleCommonUser" | "oracleMissingGrant" | "oracleLinks" | "oracleUserJava" | "oracleHostAces" | "oracleLibraries" | "oracleCheckFailed" | "other";
+export type FailureKindItem = "config" | "passwordRequired" | "keychainEmpty" | "cancelled" | "proxyAuth" | "sshAuth" | "hostUnreachable" | "hostKeyChanged" | "hostKeyRejected" | "dbAuth" | "dbNotFound" | "tls" | "timeout" | "kubernetes" | "before" | "ssm" | "oracleWritable" | "oracleNoReadOnlyUsers" | "oracleCommonUser" | "oracleMissingGrant" | "oracleLinks" | "oracleUserJava" | "oracleHostAces" | "oracleLibraries" | "oracleCheckFailed" | "other";
 
 /**
  *  One field of a changed repository item. Repository files hold secret references, never
@@ -5895,6 +5916,8 @@ export type NetworkProfileItem_Deserialize = {
 	 *  profile leaves it out.
 	 */
 	kubernetes?: string | null,
+	/**  The program it runs before its route opens, or alone (ADR-076), as the file writes it. */
+	before?: string | null,
 	/**  Display names of the connections that use it. */
 	usedBy: string[],
 };
@@ -5922,6 +5945,8 @@ export type NetworkProfileItem_Serialize = {
 	 *  profile leaves it out.
 	 */
 	kubernetes: string | null,
+	/**  The program it runs before its route opens, or alone (ADR-076), as the file writes it. */
+	before: string | null,
 	/**  Display names of the connections that use it. */
 	usedBy: string[],
 };
@@ -7453,7 +7478,7 @@ export type ProcessTargetItem_Serialize = {
 };
 
 /**  What a key makes this computer start (`spelaion_config::ProgramKind`). */
-export type ProgramKindItem = "secretCommand" | "onePassword" | "hopCommand" | "kubectl" | "kubeconfig" | "awsCli" | "remoteSqlite3" | "localDb" | "java" | "externalPlugin";
+export type ProgramKindItem = "secretCommand" | "onePassword" | "hopCommand" | "beforeRoute" | "kubectl" | "kubeconfig" | "awsCli" | "remoteSqlite3" | "localDb" | "java" | "externalPlugin";
 
 export type PropertyChangeItem = PropertyChangeItem_Serialize | PropertyChangeItem_Deserialize;
 
@@ -9218,6 +9243,8 @@ export type TestStepItem_Deserialize = {
 	title: string,
 	/**  An SSH hop's: what its key exchange agreed (SDB-564). */
 	agreed?: HopAlgorithmsItem | null,
+	/**  What the network profile's program wrote (ADR-076), bounded and redacted by the core. */
+	output?: string | null,
 };
 
 /**  One line of the connection test's log. */
@@ -9230,19 +9257,25 @@ export type TestStepItem_Serialize = {
 	title: string,
 	/**  An SSH hop's: what its key exchange agreed (SDB-564). */
 	agreed: HopAlgorithmsItem | null,
+	/**  What the network profile's program wrote (ADR-076), bounded and redacted by the core. */
+	output: string | null,
 };
 
 export type TestStepKindItem = TestStepKindItem_Serialize | TestStepKindItem_Deserialize;
 
 export type TestStepKindItem_Deserialize = { kind: "resolve" } | { kind: "sessionSetup" } | 
 /**  Oracle's read barrier (ADR-092, SDB-477). */
-{ kind: "readBarrier" } | { kind: "proxy"; proxyType: string; host: string; port: number } | 
+{ kind: "readBarrier" } | 
+/**  The program the network profile runs first (ADR-076). */
+{ kind: "before"; program: string } | { kind: "proxy"; proxyType: string; host: string; port: number } | 
 /**  `hop` counts from 1. */
 { kind: "hop"; hop: number; user: string; host: string; port: number; command: boolean } | { kind: "kubernetes"; resource: string; context?: string | null; namespace?: string | null } | { kind: "ssm"; target: string; region?: string | null } | { kind: "target"; host: string; port: number } | { kind: "database"; engine: string; database: string; user: string; file: boolean };
 
 export type TestStepKindItem_Serialize = { kind: "resolve" } | { kind: "sessionSetup" } | 
 /**  Oracle's read barrier (ADR-092, SDB-477). */
-{ kind: "readBarrier" } | { kind: "proxy"; proxyType: string; host: string; port: number } | 
+{ kind: "readBarrier" } | 
+/**  The program the network profile runs first (ADR-076). */
+{ kind: "before"; program: string } | { kind: "proxy"; proxyType: string; host: string; port: number } | 
 /**  `hop` counts from 1. */
 { kind: "hop"; hop: number; user: string; host: string; port: number; command: boolean } | { kind: "kubernetes"; resource: string; context: string | null; namespace: string | null } | { kind: "ssm"; target: string; region: string | null } | { kind: "target"; host: string; port: number } | { kind: "database"; engine: string; database: string; user: string; file: boolean };
 
@@ -9501,6 +9534,8 @@ export type TunnelDraftItem_Deserialize = {
 	ssm?: SsmDraftItem | null,
 	/**  A Kubernetes profile (ADR-050): then no hops, proxy or SSH settings are saved. */
 	kubernetes?: KubernetesDraftItem | null,
+	/**  A program run before the route opens, with any route or alone (ADR-076). */
+	before?: BeforeDraftItem_Deserialize | null,
 };
 
 export type TunnelDraftItem_Serialize = {
@@ -9519,6 +9554,8 @@ export type TunnelDraftItem_Serialize = {
 	ssm: SsmDraftItem | null,
 	/**  A Kubernetes profile (ADR-050): then no hops, proxy or SSH settings are saved. */
 	kubernetes: KubernetesDraftItem | null,
+	/**  A program run before the route opens, with any route or alone (ADR-076). */
+	before: BeforeDraftItem_Serialize | null,
 };
 
 /**  A tunnel (a network profile) that a new connection can use. */

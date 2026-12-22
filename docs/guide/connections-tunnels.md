@@ -114,3 +114,30 @@ target = "i-0123456789abcdef0"
 region = "eu-west-1"
 profile = "${user.aws_profile}"
 ```
+
+## Run a program before connecting
+
+A network profile can run one program first, such as the one that brings your VPN up or signs
+you in. In the network profile editor tick **Run a program before connecting**, or choose the
+**Only a program** route when the connection then goes straight to its own host. Give the
+program, its arguments (one per line) and a time limit: 30 seconds if you leave it empty, 600 at
+most.
+
+- The connection opens only once the program ends well. If it fails or reaches its time limit,
+  you see what it wrote and nothing is opened.
+- It runs each time the profile is opened, and again after a reconnection, so it must be **safe
+  to run twice**. Connections that share an open profile do not run it again.
+- What it leaves running, such as the VPN itself, stays. Nothing runs when you disconnect.
+- **Test profile** runs it and shows what it wrote.
+- Do not put a password in its arguments: they are saved in the file.
+
+```toml
+# .spelaion/tunnels/office.toml
+[before]
+program = "tailscale"
+args = ["up", "--operator=${user.name}"]
+timeout = 60
+```
+
+In a team repository the program is one each person has installed, by name or by its full path:
+it cannot be a file of the repository.

@@ -143,6 +143,8 @@ impl AgentFailure {
                 KubeError::Spawn { .. } | KubeError::Kubectl(_) => unavailable(false),
                 KubeError::Timeout | KubeError::Down(_) => unavailable(true),
             },
+            // A person has to look at it: a program that waited for a sign-in waits again.
+            OpenError::Before(_) => unavailable(false),
             OpenError::Driver(e) => match e {
                 DriverError::Connection(_) => unavailable(true),
                 DriverError::Cancelled => Self::new(FailureCode::Cancelled, true),

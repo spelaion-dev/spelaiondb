@@ -8,6 +8,7 @@ Before you trust it, the dialog lists every program its connection and tunnel fi
 on your computer, without running any of them, such as:
 
 - a `cmd:` or `op://` password, or a hop's `command`;
+- the program a network profile runs before connecting;
 - `kubectl` and a kubeconfig;
 - the AWS CLI for SSM;
 - `sqlite3` on the server of a remote SQLite file;

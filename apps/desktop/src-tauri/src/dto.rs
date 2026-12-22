@@ -2558,6 +2558,7 @@ pub enum ProgramKindItem {
     SecretCommand,
     OnePassword,
     HopCommand,
+    BeforeRoute,
     Kubectl,
     Kubeconfig,
     AwsCli,
@@ -2589,6 +2590,7 @@ impl From<spelaion_config::RepositoryPrograms> for RepositoryProgramsItem {
                         ProgramKind::SecretCommand => ProgramKindItem::SecretCommand,
                         ProgramKind::OnePassword => ProgramKindItem::OnePassword,
                         ProgramKind::HopCommand => ProgramKindItem::HopCommand,
+                        ProgramKind::BeforeRoute => ProgramKindItem::BeforeRoute,
                         ProgramKind::Kubectl => ProgramKindItem::Kubectl,
                         ProgramKind::Kubeconfig => ProgramKindItem::Kubeconfig,
                         ProgramKind::AwsCli => ProgramKindItem::AwsCli,
@@ -5110,6 +5112,19 @@ pub struct TunnelDraftItem {
     pub ssm: Option<SsmDraftItem>,
     /// A Kubernetes profile (ADR-050): then no hops, proxy or SSH settings are saved.
     pub kubernetes: Option<KubernetesDraftItem>,
+    /// A program run before the route opens, with any route or alone (ADR-076).
+    pub before: Option<BeforeDraftItem>,
+}
+
+/// The program a network profile runs before its route opens (ADR-076). It holds no secret.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BeforeDraftItem {
+    pub program: String,
+    /// Each its own argument.
+    pub args: Vec<String>,
+    /// Seconds; null for the default (30).
+    pub timeout: Option<u32>,
 }
 
 /// The AWS SSM section of the network profile editor (ADR-050); empty fields mean the AWS
@@ -5271,6 +5286,8 @@ pub struct NetworkProfileItem {
     /// A Kubernetes profile (ADR-050): `context / namespace / resource`, with `…` where the
     /// profile leaves it out.
     pub kubernetes: Option<String>,
+    /// The program it runs before its route opens, or alone (ADR-076), as the file writes it.
+    pub before: Option<String>,
     /// Display names of the connections that use it.
     pub used_by: Vec<String>,
 }
@@ -5315,6 +5332,7 @@ impl NetworkProfileItem {
                     part(&k.resource)
                 )
             }),
+            before: entry.file.before.as_ref().map(|b| b.program.clone()),
             used_by: spelaion_config::tunnel_users(config, entry.source, &entry.name),
         }
     }
@@ -5453,6 +5471,11 @@ impl From<TunnelDraftItem> for spelaion_config::TunnelDraft {
                     kubeconfig: k.kubeconfig,
                     kubectl: k.kubectl,
                 }),
+            before: item.before.map(|before| spelaion_config::BeforeDraft {
+                program: before.program,
+                args: before.args,
+                timeout: before.timeout,
+            }),
         }
     }
 }
@@ -5514,6 +5537,11 @@ impl From<spelaion_config::TunnelDraft> for TunnelDraftItem {
                 resource: k.resource,
                 kubeconfig: k.kubeconfig,
                 kubectl: k.kubectl,
+            }),
+            before: draft.before.map(|before| BeforeDraftItem {
+                program: before.program,
+                args: before.args,
+                timeout: before.timeout,
             }),
         }
     }
@@ -6832,6 +6860,8 @@ pub struct TestStepItem {
     pub title: String,
     /// An SSH hop's: what its key exchange agreed (SDB-564).
     pub agreed: Option<HopAlgorithmsItem>,
+    /// What the network profile's program wrote (ADR-076), bounded and redacted by the core.
+    pub output: Option<String>,
 }
 
 /// What an SSH hop agreed with its server, as the core reports it (SDB-564).
@@ -6893,6 +6923,9 @@ impl From<&spelaion_core::TestStep> for TestStepItem {
                 StepKind::Resolve => TestStepKindItem::Resolve,
                 StepKind::SessionSetup => TestStepKindItem::SessionSetup,
                 StepKind::ReadBarrier => TestStepKindItem::ReadBarrier,
+                StepKind::Before { program } => TestStepKindItem::Before {
+                    program: program.clone(),
+                },
                 StepKind::Proxy {
                     proxy_type,
                     host,
@@ -6962,6 +6995,7 @@ impl From<&spelaion_core::TestStep> for TestStepItem {
                 .map(|e| u32::try_from(e.as_millis()).unwrap_or(u32::MAX)),
             title: step.title(),
             agreed: step.agreed.as_ref().map(HopAlgorithmsItem::from),
+            output: step.output.clone(),
         }
     }
 }
@@ -6977,6 +7011,10 @@ pub enum TestStepKindItem {
     SessionSetup,
     /// Oracle's read barrier (ADR-092, SDB-477).
     ReadBarrier,
+    /// The program the network profile runs first (ADR-076).
+    Before {
+        program: String,
+    },
     Proxy {
         proxy_type: String,
         host: String,
@@ -7048,6 +7086,7 @@ pub enum FailureKindItem {
     Tls,
     Timeout,
     Kubernetes,
+    Before,
     Ssm,
     OracleWritable,
     OracleNoReadOnlyUsers,
@@ -7079,6 +7118,7 @@ impl From<spelaion_core::FailureKind> for FailureKindItem {
             FailureKind::Tls => Self::Tls,
             FailureKind::Timeout => Self::Timeout,
             FailureKind::Kubernetes => Self::Kubernetes,
+            FailureKind::Before => Self::Before,
             FailureKind::Ssm => Self::Ssm,
             FailureKind::OracleWritable => Self::OracleWritable,
             FailureKind::OracleNoReadOnlyUsers => Self::OracleNoReadOnlyUsers,

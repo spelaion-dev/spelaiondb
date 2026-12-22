@@ -85,6 +85,10 @@ fn every_kind(fx: &Fixture) {
         "schema_version = 1\n\n[ssm]\ntarget = \"i-0123456789abcdef0\"\naws = \"C:/Tools/aws.exe\"\n",
     );
     fx.write(
+        "repo/.spelaion/tunnels/vpn.toml",
+        "schema_version = 1\n\n[before]\nprogram = \"tailscale\"\nargs = [\"up\", \"--operator=${user.me}\"]\n",
+    );
+    fx.write(
         "repo/.spelaion/tunnels/ssm-default.toml",
         "schema_version = 1\n\n[ssm]\ntarget = \"i-0123456789abcdef0\"\n",
     );
@@ -184,6 +188,12 @@ fn repository_programs_lists_each_kind_as_written_and_runs_nothing() {
         ),
         item(&t("ssm"), "ssm.aws", AwsCli, Some("C:/Tools/aws.exe")),
         item(&t("ssm-default"), "ssm.aws", AwsCli, None),
+        item(
+            &t("vpn"),
+            "before.program",
+            BeforeRoute,
+            Some("tailscale up --operator=${user.me}"),
+        ),
     ];
     let mut got = listed.programs.clone();
     got.sort_by(|a, b| (&a.file, &a.key).cmp(&(&b.file, &b.key)));

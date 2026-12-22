@@ -13240,9 +13240,55 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await deleteAws.getByRole("button", { name: "Delete profile" }).click();
     await editAws.waitFor({ state: "detached" });
     await awsRow.waitFor({ state: "detached" });
+
+    // A program before connecting (ADR-076), with no other route. Node stands in for a VPN's
+    // program: it writes the arguments it got, and then it fails.
+    await settings.getByRole("button", { name: "New network profile…" }).click();
+    const vpn = page.getByRole("dialog", { name: "New network profile" });
+    await vpn.getByLabel("Profile name").fill("Office VPN");
+    await vpn.getByRole("radio", { name: "Personal", exact: true }).check();
+    await vpn.getByRole("radio", { name: "Only a program", exact: true }).check();
+    assert.equal(await vpn.locator("fieldset.hop").count(), 0, "a program alone needs no hop");
+    await vpn.getByLabel("Program", { exact: true }).fill(process.execPath);
+    const programArgs = vpn.getByLabel("Arguments, one per line");
+    await programArgs.fill("-e\nconsole.log('got ' + process.argv[1])\ntwo words");
+    await vpn.getByRole("button", { name: "Test profile" }).click();
+    await vpn.getByText("The program ran").waitFor({ timeout: 30_000 });
+    assert.equal((await vpn.getByLabel("What the program wrote").innerText()).trim(), "got two words");
+    await shot("15d-before-profile");
+    {
+      await darkShot("15d-before-profile-dark");
+    }
+    await programArgs.fill("-e\nconsole.error('sign in first'); process.exit(4)");
+    await vpn.getByRole("button", { name: "Test profile" }).click();
+    await vpn.getByText("exit code 4").waitFor({ timeout: 30_000 });
+    assert.equal((await vpn.getByLabel("What the program wrote").innerText()).trim(), "sign in first");
+    await programArgs.fill("--first\n--name=a b\n");
+    await vpn.getByLabel("Time limit (seconds)").fill("90");
+    await vpn.getByRole("button", { name: "Save", exact: true }).click();
+    await vpn.waitFor({ state: "detached" });
+    const vpnFile = readFileSync(join(userDir, "tunnels", "office-vpn.toml"), "utf8");
+    assert.match(vpnFile, /\[before\]/);
+    assert.match(vpnFile, /args = \[\s*"--first",\s*"--name=a b",?\s*\]/);
+    assert.match(vpnFile, /timeout = 90/);
+    assert.doesNotMatch(vpnFile, /hops|proxy/);
+    const vpnRow = settings.getByRole("listitem", { name: "office-vpn" });
+    await vpnRow.waitFor();
+    assert.match(await vpnRow.innerText(), /Runs .+ first\s+Straight to the connection's host/);
+    await vpnRow.getByRole("button", { name: "Edit…" }).click();
+    const editVpn = page.getByRole("dialog", { name: "Edit network profile office-vpn" });
+    await editVpn.getByRole("radio", { name: "Only a program", exact: true, checked: true }).waitFor();
+    assert.equal(await editVpn.getByLabel("Arguments, one per line").inputValue(), "--first\n--name=a b");
+    await editVpn.getByRole("button", { name: "Delete profile" }).click();
+    const deleteVpn = page.getByRole("dialog", { name: "Delete network profile?" });
+    await deleteVpn.getByText("No connection uses it.").waitFor();
+    await deleteVpn.getByRole("button", { name: "Delete profile" }).click();
+    await editVpn.waitFor({ state: "detached" });
+    await vpnRow.waitFor({ state: "detached" });
   });
   assert.ok(!existsSync(join(userDir, "tunnels", "spare-route.toml")));
   assert.ok(!existsSync(join(userDir, "tunnels", "aws-route.toml")));
+  assert.ok(!existsSync(join(userDir, "tunnels", "office-vpn.toml")));
 
   step("SQLite on a server: the server's sqlite3 through two hops, nothing copied");
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();

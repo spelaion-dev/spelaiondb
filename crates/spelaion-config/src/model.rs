@@ -1298,10 +1298,40 @@ pub struct TunnelFile {
     /// profile (ADR-050). It has no hops or proxy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kubernetes: Option<KubernetesProfileConfig>,
+    /// A program run before the route opens, and waited for (ADR-076). It may stand alone: a
+    /// profile that only prepares a direct route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<BeforeConfig>,
     /// Hops in order; the last one is the one that reaches the database. None with a proxy
-    /// that reaches the database alone, or with Kubernetes.
+    /// that reaches the database alone, with Kubernetes, or with only a `[before]`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hops: Vec<HopConfig>,
+}
+
+/// The program a network profile runs before its route opens (ADR-076): an argument list, never
+/// a line of shell. The route opens once it exits with 0. It must be safe to run twice.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BeforeConfig {
+    /// A program's name (found on the PATH), an absolute path or one under the home folder
+    /// (`~/…`). A repository profile's cannot be a file inside the repository.
+    pub program: String,
+    /// Its arguments, each its own text. Only `${user.…}` variables are expanded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    /// Seconds it may take before it is stopped and the opening fails, at most 600. 30 when
+    /// absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u32>,
+}
+
+impl BeforeConfig {
+    pub const DEFAULT_TIMEOUT: u32 = 30;
+    /// Longest time limit accepted: ten minutes.
+    pub const MAX_TIMEOUT: u32 = 600;
+    pub const MAX_ARGS: usize = 100;
+    /// Longest program or argument, in characters.
+    pub const MAX_TEXT: usize = 4_000;
 }
 
 /// AWS SSM in a network profile (ADR-050). It holds no secret: the AWS CLI uses the user's own
@@ -1381,6 +1411,15 @@ impl TunnelFile {
     pub const DEFAULT_CONNECT_TIMEOUT: u32 = 15;
     /// Longest connect timeout accepted: ten minutes.
     pub const MAX_CONNECT_TIMEOUT: u32 = 600;
+
+    /// Whether the database is reached through something the profile opens. One with only a
+    /// `[before]` prepares a direct route (ADR-076).
+    pub fn opens_route(&self) -> bool {
+        !self.hops.is_empty()
+            || self.proxy.is_some()
+            || self.ssm.is_some()
+            || self.kubernetes.is_some()
+    }
 }
 
 /// The cluster resource a connection reaches through `kubectl port-forward` (ADR-015).

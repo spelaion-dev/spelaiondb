@@ -523,7 +523,7 @@ async fn open_import_session(
     .await
     {
         Ok(open) => Ok((source_open, Arc::new(open), cancel, running)),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(e.shown()),
     }
 }
 

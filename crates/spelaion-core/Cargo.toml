@@ -141,6 +141,13 @@ path = "tests/support/fake_kubectl.rs"
 test = false
 doc = false
 
+# A stand-in for the program a network profile runs before connecting (ADR-076). Never shipped.
+[[bin]]
+name = "spelaion-test-fake-before"
+path = "tests/support/fake_before.rs"
+test = false
+doc = false
+
 [features]
 # Type descriptions for the desktop's generated bindings; no shell dependency.
 bindings = ["dep:specta"]

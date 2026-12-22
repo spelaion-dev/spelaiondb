@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use spelaion_config::{
-    Engine, Password, ProxyType, ResolveError, ResolvedConnection, ResolvedTunnel, TunnelPasswords,
+    Engine, Password, ProxyType, ResolveError, ResolvedBefore, ResolvedConnection, ResolvedTunnel,
+    TunnelPasswords,
 };
 use spelaion_driver_api::{DriverError, Secret};
 use spelaion_ssh::{
@@ -22,6 +23,7 @@ use spelaion_ssh::{
     SecretRequest, SshError, SsmFailure, Tunnel, TunnelEvent, TunnelStage,
 };
 
+use crate::before::{BeforeOutput, BeforeRuns, run_before};
 use crate::kube::{KubeError, KubeTunnel};
 use crate::open::{
     OpenError, connect_driver, finish_session_setup, remote_sqlite, target, team_known_hosts,
@@ -44,6 +46,9 @@ pub enum TestScope {
 pub enum StepKind {
     /// Reading the connection, its network profile, variables and secret references.
     Resolve,
+    /// The program the network profile runs before its route opens (ADR-076), as the profile
+    /// writes it.
+    Before { program: String },
     /// The network profile's proxy (ADR-027).
     Proxy {
         /// `socks5`, `socks4` or `http`.
@@ -124,6 +129,8 @@ pub enum FailureKind {
     Tls,
     Timeout,
     Kubernetes,
+    /// The program the network profile runs first did not finish well (ADR-076).
+    Before,
     /// AWS SSM could not start: a missing AWS CLI or plugin, credentials, the managed node.
     Ssm,
     /// Oracle's read barrier (ADR-092), one kind per answer of the core's check
@@ -166,6 +173,7 @@ impl FailureKind {
             FailureKind::Tls => "TLS",
             FailureKind::Timeout => "timeout",
             FailureKind::Kubernetes => "Kubernetes",
+            FailureKind::Before => "program before connecting",
             FailureKind::Ssm => "AWS SSM",
             FailureKind::OracleWritable => "user not read-only",
             FailureKind::OracleNoReadOnlyUsers => "no read-only users",
@@ -225,6 +233,9 @@ impl FailureKind {
             FailureKind::Kubernetes => {
                 "kubectl could not forward the port: check the context, namespace, resource and port in the Kubernetes tab, and that kubectl works from a terminal."
             }
+            FailureKind::Before => {
+                "The network profile runs this program before it connects, and it did not finish well: run it in a terminal to see what it needs (a sign-in, an installation), or raise its time limit in the network profile."
+            }
             FailureKind::Ssm => {
                 "AWS SSM could not start the session: check that the AWS CLI v2 and the Session Manager plugin are installed (the message names what is missing), that you are signed in (aws sso login for SSO profiles), and that the target is a managed node you may start sessions on."
             }
@@ -279,6 +290,9 @@ pub struct TestStep {
     /// An SSH hop's: what its key exchange agreed with the server (SDB-564), from when that
     /// exchange is done, even if authenticating fails after it. Nothing for other steps.
     pub agreed: Option<HopAlgorithms>,
+    /// What the network profile's program wrote (ADR-076), bounded, also when it failed.
+    /// Nothing for other steps.
+    pub output: Option<String>,
 }
 
 impl TestStep {
@@ -289,6 +303,7 @@ impl TestStep {
             failure: None,
             elapsed: None,
             agreed: None,
+            output: None,
         }
     }
 
@@ -296,6 +311,7 @@ impl TestStep {
     pub fn title(&self) -> String {
         match &self.kind {
             StepKind::Resolve => "Read the configuration and secrets".into(),
+            StepKind::Before { program } => format!("Run {program} before connecting"),
             StepKind::Proxy {
                 proxy_type,
                 host,
@@ -474,19 +490,24 @@ pub async fn test_network_profile(
     };
     learn_tunnel_secrets(&redactor, &tunnel);
     let mut steps = vec![StepKind::Resolve];
+    let before = push_before(&mut steps, tunnel.before.as_ref());
     let layout = TunnelLayout::push(&mut steps, &tunnel);
     let run = Run::new(steps, redactor.clone(), observer);
     let slots = Slots::default();
     let interaction: Arc<dyn Interaction> = Arc::new(Recording {
         inner: interaction,
-        redactor,
+        redactor: redactor.clone(),
     });
     let spec = typed_tunnel_spec(&tunnel, passwords);
     let known = team_known_hosts(&tunnel, known_hosts);
     let work = async {
         run.start(0);
         run.ok_running();
-        open_tunnel(&run, &slots, &layout, &spec, &known, interaction).await?;
+        before_step(&run, before, tunnel.before.as_ref(), &redactor).await?;
+        // One with only a `[before]` opens nothing.
+        if !(spec.hops.is_empty() && spec.proxy.is_none() && spec.ssm.is_none()) {
+            open_tunnel(&run, &slots, &layout, &spec, &known, interaction).await?;
+        }
         Ok(None)
     };
     let (_, stopped) = drive(&run, &slots, work, stop).await;
@@ -554,6 +575,7 @@ impl Slots {
 /// Where each step of a connection is in the list.
 struct Plan {
     steps: Vec<StepKind>,
+    before: Option<usize>,
     tunnel: Option<TunnelLayout>,
     kubernetes: Option<usize>,
     target: Option<usize>,
@@ -629,6 +651,7 @@ impl Plan {
     fn of_connection(resolved: &ResolvedConnection, scope: TestScope) -> Self {
         let mut steps = vec![StepKind::Resolve];
         let file = resolved.engine.is_file();
+        let before = push_before(&mut steps, resolved.before.as_ref());
         let tunnel = match (&resolved.tunnel, &resolved.kubernetes) {
             (Some(tunnel), None) => Some(TunnelLayout::push(&mut steps, tunnel)),
             (Some(_) | None, Some(_)) | (None, None) => None,
@@ -680,12 +703,50 @@ impl Plan {
         });
         Self {
             steps,
+            before,
             tunnel,
             kubernetes,
             target,
             database,
             read_barrier,
             session_setup,
+        }
+    }
+}
+
+fn push_before(steps: &mut Vec<StepKind>, before: Option<&ResolvedBefore>) -> Option<usize> {
+    before.map(|before| {
+        steps.push(StepKind::Before {
+            program: before.written.clone(),
+        });
+        steps.len() - 1
+    })
+}
+
+/// Runs the network profile's program, as opening its route does (ADR-076). The test's route is
+/// its own, so the program runs even when an open connection already uses the profile. What it
+/// writes goes to the step.
+async fn before_step(
+    run: &Run<'_>,
+    step: Option<usize>,
+    before: Option<&ResolvedBefore>,
+    redactor: &Redactor,
+) -> Result<(), Failure> {
+    let (Some(step), Some(before)) = (step, before) else {
+        return Ok(());
+    };
+    run.start(step);
+    match run_before(before, redactor, &BeforeRuns::default()).await {
+        Ok(output) => {
+            run.wrote(step, &output);
+            run.ok_running();
+            Ok(())
+        }
+        Err(error) => {
+            if let Some(output) = error.output() {
+                run.wrote(step, output);
+            }
+            Err((FailureKind::Before, error.to_string()))
         }
     }
 }
@@ -716,6 +777,7 @@ async fn connection_steps(
         };
     }
     run.ok_running();
+    before_step(run, plan.before, resolved.before.as_ref(), &run.redactor).await?;
     let timeout = params.connect_timeout();
     let mut tunnel = None;
     if let (Some(layout), Some(resolved_tunnel)) = (&plan.tunnel, &resolved.tunnel) {
@@ -1058,6 +1120,7 @@ fn open_failure(error: &OpenError) -> Failure {
         }
         OpenError::Tunnel(e) => ssh_failure(e),
         OpenError::Kube(e) => (classify_kube(e), error.to_string()),
+        OpenError::Before(_) => (FailureKind::Before, error.to_string()),
         OpenError::PasswordRequired { save_to: Some(_) } => {
             (FailureKind::KeychainEmpty, error.to_string())
         }
@@ -1123,6 +1186,13 @@ impl<'a> Run<'a> {
     fn agreed(&self, index: usize, algorithms: HopAlgorithms) {
         self.steps.lock().expect("lock poisoned")[index].agreed = Some(algorithms);
         self.emit();
+    }
+
+    /// Step `index` (the network profile's program) wrote `output`.
+    fn wrote(&self, index: usize, output: &BeforeOutput) {
+        if !output.is_empty() {
+            self.steps.lock().expect("lock poisoned")[index].output = Some(output.text());
+        }
     }
 
     fn ok_running(&self) {
@@ -1266,6 +1336,12 @@ fn diagnostics(
         out.push('\n');
         if let Some(agreed) = &step.agreed {
             out.push_str(&format!("   Agreed: {}\n", agreed_line(agreed)));
+        }
+        if let Some(output) = &step.output {
+            out.push_str("   Output:\n");
+            for line in output.lines() {
+                out.push_str(&format!("     {line}\n"));
+            }
         }
         if let Some(failure) = &step.failure {
             out.push_str(&format!(
@@ -1485,6 +1561,9 @@ impl Redactor {
         let text = |s: &String| self.redact(s);
         let kind = match &step.kind {
             StepKind::Resolve => StepKind::Resolve,
+            StepKind::Before { program } => StepKind::Before {
+                program: text(program),
+            },
             StepKind::SessionSetup => StepKind::SessionSetup,
             StepKind::ReadBarrier => StepKind::ReadBarrier,
             StepKind::Proxy {
@@ -1553,6 +1632,7 @@ impl Redactor {
                 to_server: self.direction(&a.to_server),
                 from_server: self.direction(&a.from_server),
             }),
+            output: step.output.as_ref().map(text),
         }
     }
 }
@@ -1838,6 +1918,7 @@ mod tests {
     /// A SQL Server connection to `host`, without tunnel or Kubernetes.
     fn sqlserver(host: &str) -> ResolvedConnection {
         ResolvedConnection {
+            before: None,
             id: spelaion_config::ConnectionId {
                 source: spelaion_config::Source::User,
                 path: "local.toml".into(),

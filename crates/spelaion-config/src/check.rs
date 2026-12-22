@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::load::{Config, ConnectionEntry, Source, TunnelEntry, load, workspace_dir};
-use crate::model::{SecretSpec, TlsModeConfig, WritePolicy};
+use crate::model::{BeforeConfig, SecretSpec, TlsModeConfig, WritePolicy};
 use crate::secrets::SecretRef;
 use crate::trust::team_known_hosts;
 use crate::types::ConnectionTypes;
@@ -213,6 +213,9 @@ fn check_tunnel(root: &Path, tunnel: &TunnelEntry, add: &mut Add<'_>) {
     if let Some(secret) = tunnel.file.proxy.as_ref().and_then(|p| p.password.as_ref()) {
         check_secret(path, "proxy password", secret, add);
     }
+    if let Some(before) = &tunnel.file.before {
+        check_before(root, path, before, add);
+    }
     for (i, hop) in tunnel.file.hops.iter().enumerate() {
         if let Some(secret) = &hop.password {
             check_secret(path, &format!("hop {} password", i + 1), secret, add);
@@ -229,6 +232,35 @@ fn check_tunnel(root: &Path, tunnel: &TunnelEntry, add: &mut Add<'_>) {
                 ),
             );
         }
+    }
+}
+
+/// A profile's `[before]` (ADR-076, point 8).
+fn check_before(root: &Path, path: &Path, before: &BeforeConfig, add: &mut Add<'_>) {
+    if crate::before::written_as_path(before) && inside_repository(&before.program, root) {
+        add(
+            path,
+            Severity::Error,
+            crate::before::INSIDE_REPOSITORY.into(),
+        );
+    }
+    if let Some(why) = password_in_command(&crate::before::before_line(before)) {
+        add(
+            path,
+            Severity::Error,
+            format!(
+                "before.args seems to hold a password ({why}): everyone who clones the repository would have it"
+            ),
+        );
+    }
+    if let Some(name) = crate::before::interpreter(&before.program) {
+        add(
+            path,
+            Severity::Warning,
+            format!(
+                "before.program {name:?} is a shell or an interpreter: what it runs is in its arguments, so review them as code"
+            ),
+        );
     }
 }
 

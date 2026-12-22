@@ -151,6 +151,7 @@ fn app() -> AppBuild {
 /// A personal connection of the engine `engine` of someone else's plugin.
 fn connection(engine: &str, database: &str) -> ResolvedConnection {
     ResolvedConnection {
+        before: None,
         id: ConnectionId {
             source: Source::Workspace,
             path: "team/testdb.toml".into(),

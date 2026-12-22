@@ -13,6 +13,7 @@ mod accounts;
 mod agent_functions;
 pub mod atomic_file;
 mod beekeeper;
+mod before;
 mod check;
 mod conn_url;
 mod connection_transfer;
@@ -65,6 +66,7 @@ pub use agent_functions::{
     FunctionEntry, MAX_AGENT_FUNCTION, MAX_AGENT_FUNCTIONS, check_agent_functions,
 };
 pub use beekeeper::{BeekeeperError, beekeeper_dir, read_beekeeper};
+pub use before::{BeforeProgram, INSIDE_REPOSITORY, ResolvedBefore, is_inside};
 pub use check::{Finding, Severity, check_workspace, personal_waiver_notes};
 pub use conn_url::{UrlConnection, UrlError, parse_connection_url};
 pub use connection_transfer::{
@@ -111,15 +113,15 @@ pub use import_sources::{
 pub use load::{
     CONNECTION_TYPES_FILE, Config, ConnectionEntry, ConnectionId, PlainTextError, Source,
     TunnelEntry, TypesLayer, WORKSPACE_DIR, check_plain_text, default_user_dir, ensure_private_dir,
-    find_workspace, load, valid_type_id, workspace_dir,
+    find_workspace, is_hidden_char, load, valid_type_id, workspace_dir,
 };
 pub use masking::{MASK_EVERYTHING, MaskingRules, check_pattern, check_patterns};
 pub use migrate::{LEGACY_WORKSPACE_DIR, legacy_user_dir, migrate_user_dir, state_db};
 pub use model::{
-    ConnectionFile, ConnectionTypeConfig, ConnectionTypesFile, Engine, HopConfig, IsolationLevel,
-    KubernetesConfig, KubernetesProfileConfig, MAX_EXTERNAL_ENGINE, MaskingConfig, McpConfig,
-    PoolerMode, ProxyConfig, ProxyType, SCHEMA_VERSION, SecretSpec, SessionConfig, SshAuth,
-    SsmConfig, TlsConfig, TlsModeConfig, Tone, TunnelFile, TunnelPreferences, UserFile,
+    BeforeConfig, ConnectionFile, ConnectionTypeConfig, ConnectionTypesFile, Engine, HopConfig,
+    IsolationLevel, KubernetesConfig, KubernetesProfileConfig, MAX_EXTERNAL_ENGINE, MaskingConfig,
+    McpConfig, PoolerMode, ProxyConfig, ProxyType, SCHEMA_VERSION, SecretSpec, SessionConfig,
+    SshAuth, SsmConfig, TlsConfig, TlsModeConfig, Tone, TunnelFile, TunnelPreferences, UserFile,
     UserMasking, WritePolicy, check_external_engine, check_localdb_name, engine_kind_base,
     localdb_instance,
 };
@@ -155,7 +157,7 @@ pub use trust::{
     team_known_hosts, tunnel_item,
 };
 pub use tunnel_draft::{
-    HopDraft, KubernetesProfileDraft, ProxyDraft, SsmDraft, StoredTunnelPasswords,
+    BeforeDraft, HopDraft, KubernetesProfileDraft, ProxyDraft, SsmDraft, StoredTunnelPasswords,
     TUNNEL_SCHEMA_URL, TunnelDraft, TunnelDraftOptions, TunnelPasswords, add_tunnel, delete_tunnel,
     hop_key_path, tunnel_passwords_stored, tunnel_revision, tunnel_users, tunnels_dir,
     update_tunnel, update_tunnel_at_revision,
@@ -164,6 +166,7 @@ pub use types::{ConnectionType, ConnectionTypes, PRODUCTION, Safeguards, Waivers
 pub use types_edit::{
     WaivedQuestion, remove_personal_type, set_personal_type, set_personal_waiver,
 };
+pub use vars::home_dir;
 pub use workbench::{WorkbenchError, WorkbenchPasswords, read_workbench, workbench_dir};
 
 /// JSON Schema of each file type, for validation and autocompletion in the editor.

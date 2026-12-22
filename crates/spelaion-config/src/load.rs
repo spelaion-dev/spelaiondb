@@ -1180,14 +1180,17 @@ fn surrealdb_place(database: &str) -> bool {
 
 pub(crate) fn validate_tunnel(path: &Path, file: TunnelFile) -> Result<TunnelFile, ConfigError> {
     check_version(path, file.schema_version)?;
+    if let Some(before) = &file.before {
+        crate::before::check_before(before).map_err(|m| ConfigError::new(path, m))?;
+    }
     if let Some(kubernetes) = &file.kubernetes {
         check_kubernetes_profile(&file, kubernetes).map_err(|m| ConfigError::new(path, m))?;
         return Ok(file);
     }
-    if file.hops.is_empty() && file.proxy.is_none() && file.ssm.is_none() {
+    if !file.opens_route() && file.before.is_none() {
         return Err(ConfigError::new(
             path,
-            "a tunnel needs at least one hop in [[hops]], a [proxy], [ssm] or [kubernetes]",
+            "a tunnel needs at least one hop in [[hops]], a [proxy], [ssm], [kubernetes] or [before]",
         ));
     }
     if let Some(ssm) = &file.ssm {
@@ -1265,7 +1268,7 @@ pub(crate) fn validate_tunnel(path: &Path, file: TunnelFile) -> Result<TunnelFil
 /// Characters that change how the text around them is shown without being seen themselves:
 /// control characters (terminal escapes, NUL…) and Unicode's bidirectional overrides and
 /// zero-width marks. They could hide text in a terminal or in an agent's listing.
-pub(crate) fn is_hidden_char(c: char) -> bool {
+pub fn is_hidden_char(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }

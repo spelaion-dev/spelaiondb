@@ -191,6 +191,8 @@
     "profiles": "Network profiles",
     "profilesIntro": "A network profile is how connections reach their databases: SSH hops, a SOCKS or HTTP proxy, or both. Many connections can share one; changing it changes all of them. Connections choose theirs in their SSH tab.",
     "noProfiles": "No network profiles yet.",
+    "runsFirst": "Runs {{program}} first",
+    "directRoute": "Straight to the connection's host",
     "newProfile": "New network profile…",
     "edit": "Edit…",
     "personal": "personal",

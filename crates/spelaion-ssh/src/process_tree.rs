@@ -76,6 +76,13 @@ impl ProcessTree {
     /// group; on Windows, in a new job), stopped when dropped ([`OnDrop::Stop`]). The child is
     /// also killed when it is dropped.
     pub fn spawn(command: &mut Command) -> io::Result<(Child, ProcessTree)> {
+        ProcessTree::spawn_with(command, OnDrop::Stop)
+    }
+
+    /// [`ProcessTree::spawn`], saying what a drop does with what is left. With
+    /// [`OnDrop::Leave`] whoever waits for the program stops the tree if it gives up; a dropped
+    /// child is killed all the same.
+    pub fn spawn_with(command: &mut Command, on_drop: OnDrop) -> io::Result<(Child, ProcessTree)> {
         #[cfg(unix)]
         command.process_group(0);
         let child = command.kill_on_drop(true).spawn()?;
@@ -83,7 +90,7 @@ impl ProcessTree {
             child.id(),
             #[cfg(windows)]
             child.raw_handle(),
-            OnDrop::Stop,
+            on_drop,
         );
         Ok((child, tree))
     }
