@@ -495,6 +495,10 @@ fn risk_text(risk: Risk) -> &'static str {
             "text the server may read otherwise than standard SQL (a backslash before a quote, a \
              dollar quote, or a carriage return in a comment)"
         }
+        Risk::OtherCommentEnd => {
+            "a comment inside a comment, which the server's version may end elsewhere and run what \
+             follows"
+        }
     }
 }
 

@@ -16,6 +16,7 @@ use spelaion_config::{ConnectionFile, IsolationLevel, ResolvedConnection, Safegu
 use spelaion_driver_api::TransactionState;
 
 use crate::classify::classify_session_setup;
+use crate::guard::comment_readings;
 use crate::objects::{active_schema, set_active_schema};
 use crate::session::CoreEvent;
 use crate::{Session, SessionHealth};
@@ -90,6 +91,19 @@ pub fn setup_is_restricted(resolved: &ResolvedConnection) -> bool {
     resolved.params.read_only || resolved.safeguards().confirm_data_changes
 }
 
+/// [`classify_session_setup`], as every version of the server reads the statement's comments
+/// (ADR-118): nobody is asked before a setup runs, so all of them must pass.
+fn setup_allowed(
+    dialect: &dyn spelaion_driver_api::Dialect,
+    engine: &str,
+    statement: &str,
+) -> Result<(), String> {
+    classify_session_setup(engine, statement)?;
+    comment_readings(dialect, statement)
+        .iter()
+        .try_for_each(|reading| classify_session_setup(engine, reading))
+}
+
 /// Checks every statement of `setup` without running anything: where `restricted`, each must
 /// pass the read-only barrier. The connection form calls it before saving, and
 /// [`apply_session_setup`] before running.
@@ -103,7 +117,7 @@ pub fn check_session_setup(
     let total = spans.len();
     if restricted {
         for (i, span) in spans.iter().enumerate() {
-            classify_session_setup(engine, span.text(setup)).map_err(|reason| {
+            setup_allowed(session_dialect, engine, span.text(setup)).map_err(|reason| {
                 SetupError::Refused {
                     index: i + 1,
                     total,
@@ -184,7 +198,7 @@ pub fn vet_imported_setup(
     let mut refused = Vec::new();
     for span in dialect.split_statements(&setup).iter().rev() {
         let statement = span.text(&setup);
-        if let Err(reason) = classify_session_setup(dialect.name(), statement) {
+        if let Err(reason) = setup_allowed(dialect.as_ref(), dialect.name(), statement) {
             refused.push(format!(
                 "Session setup: {} (not imported: {reason})",
                 quoted(statement)

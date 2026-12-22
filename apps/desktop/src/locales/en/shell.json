@@ -357,6 +357,8 @@
     "execution": "Runs on a connection that asks before every run",
     "otherReading": "May not be the statement that runs: it holds a backslash before a quote, a dollar quote or a carriage return in a comment, which some servers read otherwise than standard SQL",
     "otherReadingExplanation": "{{connection}}'s SQL is read as standard SQL, and its server may read these statements differently: what runs may not be split as shown. Nothing has run yet.",
+    "otherCommentEnd": "May not be the statement that runs: it holds a comment inside a comment, and server versions differ on where the outer one ends",
+    "otherCommentEndExplanation": "What {{connection}} runs depends on its version: some would run text that is inside a comment here. Nothing has run yet.",
     "executionExplanation": "{{connection}} asks before running anything. Nothing has run yet.",
     "more_one": "…and {{count}} more statement",
     "more_other": "…and {{count}} more statements",

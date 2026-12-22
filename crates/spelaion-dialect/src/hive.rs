@@ -16,11 +16,34 @@ use crate::scanner::{self, Opening, RegionKind, SemicolonScanner};
 pub struct HiveDialect {
     name: &'static str,
     opening: Opening,
+    /// See [`Dialect::other_comments`].
+    others: &'static [&'static dyn Dialect],
 }
+
+/// How Spark's other versions end block comments (SDB-721). They are only read, never sent as,
+/// so the name they carry says nothing: Kyuubi's are the same.
+static SPARK_OTHERS: [&dyn Dialect; 2] = [
+    // Spark 3.0 and older: a comment ends at its first `*/`.
+    &HiveDialect {
+        name: "spark",
+        opening: spark_flat_opening,
+        others: &[],
+    },
+    // Spark's `master`: a `/*+` inside a comment nests too.
+    &HiveDialect {
+        name: "spark",
+        opening: spark_nested_hints_opening,
+        others: &[],
+    },
+];
 
 impl HiveDialect {
     pub const fn named(name: &'static str) -> Self {
-        Self { name, opening }
+        Self {
+            name,
+            opening,
+            others: &[],
+        }
     }
 
     /// Spark SQL's reading ([`spark_opening`]), for Spark and for Kyuubi, which hands what is
@@ -29,6 +52,7 @@ impl HiveDialect {
         Self {
             name,
             opening: spark_opening,
+            others: &SPARK_OTHERS,
         }
     }
 }
@@ -55,6 +79,10 @@ impl Dialect for HiveDialect {
     fn quote_identifier(&self, ident: &str) -> String {
         format!("`{}`", ident.replace('`', "``"))
     }
+
+    fn other_comments(&self) -> &'static [&'static dyn Dialect] {
+        self.others
+    }
 }
 
 /// [`opening`], with what Spark's `SqlBaseLexer.g4` reads otherwise (checked with the parsers of
@@ -65,11 +93,41 @@ impl Dialect for HiveDialect {
 ///   the next line changes every row there. A backslash before a carriage return continues
 ///   nothing.
 /// - Block comments nest, except a hint (SDB-714, [`spark_comment_end`]): `/* /* */ ' */ drop
-///   table t` drops the table there. Spark 3.0 and older do not nest them.
+///   table t` drops the table there. Spark's other versions end them elsewhere
+///   ([`SPARK_OTHERS`]).
 fn spark_opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
+    spark_reading(script, i, SparkNesting::ExceptHints)
+}
+
+fn spark_flat_opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
+    spark_reading(script, i, SparkNesting::Flat)
+}
+
+fn spark_nested_hints_opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
+    spark_reading(script, i, SparkNesting::All)
+}
+
+/// Which openings inside a block comment nest, by Spark version.
+#[derive(Clone, Copy)]
+enum SparkNesting {
+    /// None: Spark 3.0 and older.
+    Flat,
+    /// `/*` but not `/*+`: Spark 3.5.10 and 4.3.0.
+    ExceptHints,
+    /// `/*+` too: Spark's `master`.
+    All,
+}
+
+fn spark_reading(script: &str, i: usize, nesting: SparkNesting) -> Option<(RegionKind, usize)> {
     let b = script.as_bytes();
+    // A statement's own hint is read to its first `*/` by every version ([`opening`]).
     if b[i..].starts_with(b"/*") && !b[i..].starts_with(b"/*+") {
-        return Some((RegionKind::Comment, spark_comment_end(b, i)));
+        let end = match nesting {
+            SparkNesting::Flat => return opening(script, i),
+            SparkNesting::ExceptHints => spark_comment_end(b, i, false),
+            SparkNesting::All => spark_comment_end(b, i, true),
+        };
+        return Some((RegionKind::Comment, end));
     }
     if !b[i..].starts_with(b"--") {
         return opening(script, i);
@@ -83,12 +141,12 @@ fn spark_opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
 
 /// The byte after the block comment that starts at `i`, as Spark reads it: comments nest, but a
 /// `/*+` inside one opens nothing (`BRACKETED_COMMENT`'s `{!isHint()}?`), so
-/// `/* /*+ */ drop table t` is a comment and a `DROP`.
-fn spark_comment_end(b: &[u8], mut i: usize) -> usize {
+/// `/* /*+ */ drop table t` is a comment and a `DROP`; unless `hints_nest`.
+fn spark_comment_end(b: &[u8], mut i: usize, hints_nest: bool) -> usize {
     let mut depth = 0usize;
     while i < b.len() {
         match b[i..] {
-            [b'/', b'*', ref rest @ ..] if rest.first() != Some(&b'+') => {
+            [b'/', b'*', ref rest @ ..] if hints_nest || rest.first() != Some(&b'+') => {
                 depth += 1;
                 i += 2;
             }
@@ -265,6 +323,48 @@ mod tests {
                 parts_of(&HiveDialect::named(name), "/* /* */ select 1; */ select 2"),
                 ["/* /* */ select 1", "*/ select 2"]
             );
+        }
+    }
+
+    /// SDB-721: the same comments as Spark's other versions end them.
+    #[test]
+    fn spark_gives_the_other_ends_of_a_block_comment() {
+        for spark in [HiveDialect::spark("spark"), HiveDialect::spark("kyuubi")] {
+            let others: Vec<_> = spark.other_comments().to_vec();
+            let code = |script: &str| -> Vec<String> {
+                others
+                    .iter()
+                    .map(|d| {
+                        d.code_ranges(script)
+                            .into_iter()
+                            .map(|r| &script[r])
+                            .collect()
+                    })
+                    .collect()
+            };
+            assert_eq!(
+                code("/* /* */ drop table t -- */ select 1"),
+                [" drop table t ", " select 1"]
+            );
+            assert_eq!(
+                code("/* /*+ */ drop table t -- */ select 1"),
+                [" drop table t ", " select 1"]
+            );
+            // Alike everywhere: a plain comment, a statement's hint, a continued `--` comment.
+            for script in [
+                "/* a */ select /*+ b /* c */ 1 -- d\\\n e\n, 2",
+                "select '/* /* */' /* never closed",
+            ] {
+                let own: String = spark
+                    .code_ranges(script)
+                    .into_iter()
+                    .map(|r| &script[r])
+                    .collect();
+                assert_eq!(code(script), [own.clone(), own], "{script:?}");
+            }
+        }
+        for name in ["hive", "impala"] {
+            assert!(HiveDialect::named(name).other_comments().is_empty());
         }
     }
 
