@@ -1590,7 +1590,7 @@ try {
   await setLanguage("es");
   assert.equal(await searchInput.inputValue(), "country");
   assert.equal(await searchInput.getAttribute("aria-label"), "Buscar");
-  await panel.locator('.cm-search button[name="next"]', { hasText: "siguiente" }).waitFor();
+  await panel.getByRole("button", { name: /^Siguiente coincidencia/ }).waitFor();
   await panel.getByRole("textbox", { name: "Editor SQL" }).waitFor();
   await panel.locator(ROWS, { hasText: "6 filas" }).waitFor();
   // The tab's label in Spanish; its number depends on the tabs earlier steps opened (the
@@ -1598,7 +1598,8 @@ try {
   await page.getByRole("tab", { name: /Consulta \d+/ }).waitFor();
   await shot("03-espanol");
   await setLanguage("en");
-  await panel.locator('.cm-search button[name="close"]').click();
+  await panel.locator(".cm-search").getByRole("button", { name: /^Close/ }).click();
+  await panel.locator(".cm-search").waitFor({ state: "detached" });
   await panel.locator(".cm-content").click();
   await page.keyboard.press("Control+Alt+g");
   const gotoInput = panel.locator('.cm-goto-line input[name="line"]');
@@ -3996,11 +3997,69 @@ try {
       await page.keyboard.press("Control+f");
       await panel.locator('.cm-search input[name="search"]').fill("orders");
       await page.waitForFunction(() => document.querySelectorAll('.tab-panel:not([hidden]) .cm-searchMatch').length === 3);
+      await shot(`05e-editor-find-${theme}`);
       await page.keyboard.press("Escape");
       await sqlEditor.focus();
       await page.keyboard.press("Control+Home");
       await page.keyboard.press("ArrowRight");
     }
+    // Find and replace (SDB-716): at the top right, its options, "N of M" and replacing.
+    await replaceQuery(panel, "select id from orders;\nselect ID from orders_old;");
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.press("Control+f");
+    const find = panel.locator(".cm-search");
+    const findStatus = (text) => find.getByRole("status").filter({ hasText: text }).waitFor();
+    await find.locator('input[name="search"]').fill("id");
+    await findStatus(/^2 matches$/);
+    const [findBox, editorBox] = [await find.boundingBox(), await panel.locator(".cm-editor").boundingBox()];
+    assert.ok(findBox.y - editorBox.y < 12 && editorBox.x + editorBox.width - findBox.x - findBox.width < 40, "find is at the editor's top right");
+    const firstLine = await panel.locator(".cm-line").first().boundingBox();
+    assert.ok(firstLine.y >= findBox.y + findBox.height, "find covers no text");
+    await page.keyboard.press("Enter");
+    await findStatus(/^1 of 2$/);
+    await page.keyboard.press("Enter");
+    await findStatus(/^2 of 2$/);
+    await page.keyboard.press("Shift+Enter");
+    await findStatus(/^1 of 2$/);
+    await page.keyboard.press("Alt+c");
+    await findStatus(/^1 of 1$/);
+    await page.keyboard.press("Alt+c");
+    await find.locator('input[name="search"]').fill("orders");
+    await findStatus(/^2 matches$/);
+    await page.keyboard.press("Alt+w");
+    await findStatus(/^1 match$/);
+    await page.keyboard.press("Alt+w");
+    await page.keyboard.press("Alt+r");
+    await find.locator('input[name="search"]').fill("(");
+    await findStatus(/^Invalid expression$/);
+    await find.locator('input[name="search"]').fill("orders(_old)?;");
+    await findStatus(/^2 matches$/);
+    await page.keyboard.press("Alt+r");
+    await find.locator('input[name="search"]').fill("orders");
+    await find.getByRole("button", { name: "Show replace" }).click();
+    await find.locator('input[name="replace"]').fill("sales");
+    await findStatus(/^2 matches$/);
+    await shot("05e-editor-replace");
+    // In a narrow editor (a split pane) the boxes shrink and every button stays inside.
+    const narrow = await panel.locator(".sql-editor").evaluate((el) => {
+      el.style.maxWidth = "320px";
+      const editor = el.getBoundingClientRect();
+      const inside = [...el.querySelectorAll(".editor-find button, .editor-find input")].every((control) => {
+        const box = control.getBoundingClientRect();
+        return box.left >= editor.left && box.right <= editor.right;
+      });
+      el.style.maxWidth = "";
+      return inside;
+    });
+    assert.ok(narrow, "find fits a 320px wide editor");
+    await find.getByRole("button", { name: "Replace all" }).click();
+    await editorText("select id from sales;\nselect ID from sales_old;");
+    await findStatus(/^No results$/);
+    await find.getByRole("button", { name: "Hide replace" }).click();
+    await find.locator('input[name="search"]').focus();
+    await page.keyboard.press("Escape");
+    await find.waitFor({ state: "detached" });
+    assert.ok(await sqlEditor.evaluate((el) => el === document.activeElement), "Escape gives the editor the focus");
     await setTheme("light", "light");
     // The whole menu from the keyboard (SDB-438): its last rows are the View and Session
     // submenus; Right opens one with its first item focused, Left closes it, and Enter on an item

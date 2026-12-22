@@ -13,7 +13,7 @@ import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, Highlig
 import { defaultKeymap, history, historyKeymap, toggleLineComment, toggleBlockComment, cursorMatchingBracket, indentMore, indentLess, selectAll } from "@codemirror/commands";
 import { tags } from "@lezer/highlight";
 import { closeLintPanel, diagnosticCount, lintGutter, lintKeymap, openLintPanel, setDiagnostics } from "@codemirror/lint";
-import { closeSearchPanel, gotoLine, highlightSelectionMatches, openSearchPanel, searchKeymap, searchPanelOpen } from "@codemirror/search";
+import { gotoLine, highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { autocompletion, closeBrackets, closeBracketsKeymap, closeCompletion, completionKeymap, completionStatus, startCompletion, snippet, snippetCompletion, nextSnippetField, prevSnippetField, acceptCompletion, type CompletionContext, type CompletionResult, type CompletionSource } from "@codemirror/autocomplete";
 import { occurrenceOrigin, selectAllOccurrences, selectNextOccurrence } from "../editorOccurrences";
 import { editorKey, editorKeyBindings, SNIPPET_COMMANDS, quotedLines, type EditorActionId } from "../editorActions";
@@ -27,6 +27,7 @@ import { formatHttp, httpLanguage, isHttpLanguage } from "../httpLanguage";
 import { usePreferences, zoomed } from "../preferences";
 import type { EditorPreferencesItem, RunKindItem } from "../bindings";
 import { useDialogs } from "../dialogStore";
+import { EditorFind, EditorFindPanel } from "./EditorFind";
 import { EditorMenu } from "./EditorMenu";
 import { call, commands } from "../api";
 import { byteToIndex, indexToByte, wordEnd } from "../text";
@@ -116,6 +117,9 @@ const theme = EditorView.theme({
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": {
     backgroundColor: "var(--accent-soft) !important",
   },
+  ".cm-searchMatch": { backgroundColor: "var(--grid-found)" },
+  // Plain text on the current match: the dark theme's keyword color on it is under 4.5:1.
+  ".cm-searchMatch-selected": { backgroundColor: "var(--grid-found-current)", color: "var(--fg)" },
   ".cm-ran": { backgroundColor: "var(--accent-soft)", transition: "background-color 0.3s" },
   ".cm-tooltip": { backgroundColor: "var(--panel)", color: "var(--fg)", border: "1px solid var(--line)" },
   ".cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--accent-soft)", color: "var(--fg)" },
@@ -350,6 +354,7 @@ export function SqlEditor({ handle, onFormatError, onActionError, value, revisio
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  const [findPanel] = useState(() => new EditorFindPanel());
   const lang = useRef(new Compartment());
   const completionSource = useRef<CompletionSource | null>(null);
   const languageKey = useRef(`${engine ?? ""}|${preferences.keywordCase as KeywordCase}`);
@@ -661,6 +666,7 @@ export function SqlEditor({ handle, onFormatError, onActionError, value, revisio
           ),
           settings.current.of(editorPreferences(preferences)),
           ranField,
+          findPanel.extension,
           editorSetup,
           syntaxHighlighting(defaultHighlightStyle),
           syntaxHighlighting(sqlColors),
@@ -773,7 +779,6 @@ export function SqlEditor({ handle, onFormatError, onActionError, value, revisio
     const editor = view.current;
     if (!editor) return;
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const searchOpen = searchPanelOpen(editor.state);
     const lintOpen = editor.dom.querySelector(".cm-panel-lint") !== null;
     const completing = completionStatus(editor.state) !== null;
     const oldFold = editor.state.phrase("Fold line");
@@ -783,9 +788,9 @@ export function SqlEditor({ handle, onFormatError, onActionError, value, revisio
     const field = active instanceof HTMLInputElement && active.closest(".cm-search")
       ? { name: active.name, start: active.selectionStart, end: active.selectionEnd }
       : null;
-    // CodeMirror creates panel labels once. Reopen just the panels to refresh their
-    // labels; the document, undo history, selection and search query stay in state.
-    if (searchOpen) closeSearchPanel(editor);
+    // CodeMirror creates panel labels once. Reopen just the lint panel to refresh its
+    // labels; the document, undo history and selection stay in state. The find panel is
+    // React's (`EditorFind`): it stays open and only gets its focus back below.
     if (lintOpen) closeLintPanel(editor);
     if (completing) closeCompletion(editor);
     editor.dispatch({ effects: locale.current.reconfigure([
@@ -811,7 +816,6 @@ export function SqlEditor({ handle, onFormatError, onActionError, value, revisio
       placeholder.setAttribute("aria-label", editor.state.phrase("folded code"));
     }
     if (lintOpen) openLintPanel(editor);
-    if (searchOpen) openSearchPanel(editor);
     if (completing) startCompletion(editor);
     if (field) {
       const input = editor.dom.querySelector<HTMLInputElement>(`.cm-search input[name="${field.name}"]`);
@@ -892,6 +896,7 @@ export function SqlEditor({ handle, onFormatError, onActionError, value, revisio
         const rect = host.current!.getBoundingClientRect(); setMenu({ x: rect.left, y: rect.top });
       }
     }} />
+    <EditorFind panel={findPanel} />
     {menu && <EditorMenu {...menu} runName={runName} onClose={() => { setMenu(null); view.current?.focus(); }} />}
   </>;
 }
