@@ -493,7 +493,7 @@ pub(crate) fn validate_type(id: &str, kind: &ConnectionTypeConfig) -> Result<(),
 }
 
 /// `.toml` files under `dir`, recursively (subdirectories are explorer folders).
-fn toml_files(dir: &Path, problems: &mut Vec<ConfigError>) -> Vec<PathBuf> {
+pub(crate) fn toml_files(dir: &Path, problems: &mut Vec<ConfigError>) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut pending = vec![dir.to_path_buf()];
     while let Some(current) = pending.pop() {
@@ -521,7 +521,8 @@ fn toml_files(dir: &Path, problems: &mut Vec<ConfigError>) -> Vec<PathBuf> {
     out
 }
 
-fn id_from_path(base: &Path, path: &Path) -> String {
+/// The identifier (or tunnel name) of a file under `base`: its path without `.toml`.
+pub(crate) fn id_from_path(base: &Path, path: &Path) -> String {
     let relative = path.strip_prefix(base).unwrap_or(path).with_extension("");
     relative
         .components()
