@@ -457,7 +457,7 @@ pub fn paste_connection(
             2 => format!("{base} (copy)"),
             n => format!("{base} (copy {})", n - 1),
         };
-        let id = draft.id().map_err(from_clipboard)?;
+        let id = draft.id(config).map_err(from_clipboard)?;
         // The rule saving applies (ADR-116), and a file that is there in any case.
         let taken = connection_name_taken(config, Source::User, "", &draft.name, None)
             != ConnectionNameCheck::Free;
