@@ -337,7 +337,7 @@ fn destination_parts(
 }
 
 /// The name in `dir` that the disk answers to `name` with: the same, or one that differs in case.
-fn name_on_disk(dir: &Path, name: &str) -> Option<String> {
+pub(crate) fn name_on_disk(dir: &Path, name: &str) -> Option<String> {
     let names: Vec<String> = std::fs::read_dir(dir)
         .ok()?
         .flatten()
