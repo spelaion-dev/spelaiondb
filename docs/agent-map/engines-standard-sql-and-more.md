@@ -67,7 +67,9 @@
   the statement asks for worse; `guard.rs`'s `other_reading_marker`). The markers are looked
   for in the raw text, inside strings and comments too, and in what the splitter skips (each
   statement answers for the text since the previous one, the last for the rest), after `:name`
-  values are written in, so a value ending in a backslash asks. No engine with a dialect of its
+  values are written in, so a value ending in a backslash asks. Where the server is not known
+  (`flightsql`, a plugin that names no dialect) a lone carriage return in a `--` comment, with
+  more text after it, asks too (SDB-666; see "Where a line comment ends" in `dialects.md`). No engine with a dialect of its
   own is asked anything new (`tests/properties.rs`, `guard.rs`'s tests). **Known differences
   that are not marked**, because ordinary text does not hold them: a `;` or a quote inside a
   backticked (`` `a;b` ``) or bracketed (`[a;b]`) name, which the standard reading takes for
