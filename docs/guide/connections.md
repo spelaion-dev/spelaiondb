@@ -114,7 +114,8 @@ says what to remove. An emulator reached through Kubernetes names its address to
 - **Delete a folder:** **Delete folder** in its menu, once it holds no connections.
 
 You can move a connection while you use it: its tabs, their text and their open transactions stay
-as they are. Its saved password, filters and bookmarks go with it.
+as they are. Its saved password, filters and bookmarks go with it, and its
+saved tasks keep running.
 
 Project connections move among the folders of their own project, and personal ones among the
 personal folders. In a project, your team gets the move when you commit it; git does not keep empty
