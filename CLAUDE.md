@@ -30,7 +30,7 @@ These notes are for Claude Code sessions only; AGENTS.md still rules everything 
   `git switch -c tmp/batch origin/dev`, `git merge --no-edit <branch>…`, the smoke, then
   `git switch dev` and `git branch -D tmp/batch`. Never push it. Then queue the pull requests;
   rebase one on `dev` only when it conflicts.
-- Changes to `docs/ui-guidelines.md` and `docs/agent-map/` go in commits apart from the code,
+- Changes to `docs/ui-guidelines.md`, `docs/ui/` and `docs/agent-map/` go in commits apart from the code,
   so a conflict there is resolved without touching the code or testing again.
 - A conflict in the docs only, resolved without changing code, needs no new smoke run.
 
