@@ -225,8 +225,13 @@
     and its `DROP` did not ask. A `/*+` inside a comment opens nothing, so
     `/* /*+ */ drop table t` drops; a statement's own hint (`/*+ … */`) is read to its first
     `*/`. Checked with the parsers of Spark 3.5.10 and 4.3.0 (`sqlParser.parsePlan`, which the
-    Thrift server uses too), not through Kyuubi. Two readings are left: Spark 3.0 and older do
-    not nest, and Spark's `master` also nests a `/*+` inside a comment.
+    Thrift server uses too), not through Kyuubi. Spark 3.0 and older do
+    not nest, and Spark's `master` also nests a `/*+` inside a comment: `Dialect::other_comments`
+    gives those two readings (`SPARK_OTHERS`, not run against those versions), and the guard judges
+    each statement as each reads it and asks when one is riskier (`versions_risk`,
+    `Risk::OtherCommentEnd`, ADR-118, SDB-721). It is not `other_split`: the script is cut at the
+    same places. A restricted session setup must pass as all of them read it (`setup_allowed`).
+    `tests/spark_comments.rs`.
   - **HSQLDB 2.7** (its `Scanner`'s source, not run) runs a `--` comment to the first
     carriage return after it, past any line feed, and only with none to the first line feed
     (`hsqldb_opening` in `standard.rs`). A carriage return the core does not send (only white
