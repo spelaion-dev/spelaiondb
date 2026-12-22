@@ -32,7 +32,7 @@ test("editor shortcuts are unique and do not take an existing global shortcut", 
   const bindings = editorKeyBindings();
   const keys = bindings.map((binding) => normalize(binding.shortcut));
   assert.equal(new Set(keys).size, keys.length);
-  const guidelines = readFileSync(new URL("../../../docs/ui-guidelines.md", import.meta.url), "utf8");
+  const guidelines = readFileSync(new URL("../../../docs/ui/actions.md", import.meta.url), "utf8");
   const global = guidelines.split("| Anywhere |")[1].split("| SQL editor |")[0];
   const existing = global.match(/Ctrl(?:\+(?:Shift|Alt))?\+[^ ·|]+/g).map(normalize);
   for (const binding of bindings) assert.ok(!existing.includes(normalize(binding.shortcut)), `global shortcut conflict: ${binding.shortcut}`);

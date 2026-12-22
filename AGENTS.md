@@ -107,9 +107,10 @@ outside the team.
 - A state the core has is read as its generated type, never rebuilt from events or flags; one
   that exists only in the page is a discriminated union whose `switch` ends in a `never` check
   (ADR-060).
-- Read `docs/ui-guidelines.md` before any UI change: use its tokens (never literal colors,
-  sizes, radii or shadows), its components, its places for actions and its shortcut map (a new
-  shortcut goes into it), its wording for dialogs and errors, and its verification steps.
+- Read `docs/ui-guidelines.md` and the topic files it lists (`docs/ui/`) before any UI change: use
+  its tokens (never literal colors, sizes, radii or shadows), its components, its places for
+  actions and its shortcut map (a new shortcut goes into it), its wording for dialogs and errors,
+  and its verification steps.
 
 ## Before calling something done
 - `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`.

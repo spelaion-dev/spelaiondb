@@ -1,5 +1,5 @@
 // Regenerates the app's icons from their SVG sources in src-tauri/icons: `npm run icons`
-// (see "App icon" in docs/ui-guidelines.md).
+// (see "App icon" in docs/ui/layout-icon-verification.md).
 //
 // `tauri icon` draws every size from icon.svg. Scaled down to 16px and 24px the mark blurs, so
 // those two images inside icon.ico are replaced with icon-16.svg and icon-24.svg, drawn on the

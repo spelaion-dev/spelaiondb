@@ -5,7 +5,7 @@
 //
 //   node scripts/docs-reference.mjs
 //
-// The page is for users. The shortcut map of docs/ui-guidelines.md stays the design source.
+// The page is for users. The shortcut map of docs/ui/actions.md stays the design source.
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { COMMAND_CATEGORIES, COMMANDS, shortcutLabel, SHORTCUT_PLACES } from "../src/commandRegistry.ts";

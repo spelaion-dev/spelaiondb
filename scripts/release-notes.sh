@@ -30,10 +30,10 @@ echo
 echo "## Everything in this release"
 echo
 # Oldest first; merge commits, the version bump, fixups left in a branch and commits that only
-# touch the agents' own notes (`docs/agent-map/`, `docs/ui-guidelines.md`) say nothing new to
-# a user (SDB-625). A commit that also touches anything else stays.
+# touch the agents' own notes (`docs/agent-map/`, `docs/ui-guidelines.md`, `docs/ui/`) say
+# nothing new to a user (SDB-625). A commit that also touches anything else stays.
 git log --no-merges --reverse --format="- %s ([%h]($repo/commit/%H))" "$range" \
-  -- . ':(exclude)docs/agent-map' ':(exclude)docs/ui-guidelines.md' |
+  -- . ':(exclude)docs/agent-map' ':(exclude)docs/ui-guidelines.md' ':(exclude)docs/ui' |
   grep -v -e '^- Release [0-9]' -e '^- \(fixup\|squash\)! ' || true
 if [ -n "$previous" ]; then
   echo
