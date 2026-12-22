@@ -4538,16 +4538,18 @@ async fn open_export_session(
 )> {
     let running = jobs::start(state, kind, job);
     let cancel = running.cancel().clone();
-    let (source_open, open) = open_read_session(state, app, source).await?;
+    let (source_open, open) = open_read_session(state, app, source, kind).await?;
     Ok((source_open, open, cancel, running))
 }
 
 /// A new session opened for reads only from the `source` session's resolved connection and
-/// in-memory password, as an export's is (ADR-034), with the source session itself.
+/// in-memory password, as an export's is (ADR-034), with the source session itself. A data
+/// search's (`kind`) also opens where the search needs no read-only transaction (ADR-091).
 async fn open_read_session(
     state: &AppState,
     app: &AppHandle,
     source: &str,
+    kind: jobs::JobKind,
 ) -> CmdResult<(Arc<OpenConnection>, Arc<OpenConnection>)> {
     let (source_open, password, window) = {
         let sessions = state.sessions.lock().await;
@@ -4573,14 +4575,15 @@ async fn open_read_session(
         // Only reads are ever run there (ADR-034).
         read_only_session: true,
     };
-    match open_connection(
-        source_open.resolved_now(),
-        &state.engines(),
-        options,
-        state.results.clone(),
-    )
-    .await
-    {
+    let resolved = source_open.resolved_now();
+    let engines = state.engines();
+    let results = state.results.clone();
+    let opened = if kind == jobs::JobKind::DataSearch {
+        spelaion_core::open_data_search_connection(resolved, &engines, options, results).await
+    } else {
+        open_connection(resolved, &engines, options, results).await
+    };
+    match opened {
         Ok(open) => Ok((source_open, Arc::new(open))),
         Err(e) => Err(e.shown()),
     }
@@ -5543,7 +5546,8 @@ fn data_search_limits() -> DataSearchLimitsItem {
 
 /// Searches a value in the chosen tables of `source`'s connection (ADR-043): the core writes
 /// one read per table with the value bound as a parameter, in a new session opened for reads
-/// only, each table inside the engine's read-only transaction. Each table's start and end go to
+/// only, each table inside the engine's read-only transaction (or, on a server that has none
+/// that holds and was checked, base tables only: ADR-091). Each table's start and end go to
 /// `on_event`, its ticket to `job`; `cancel_job` stops it.
 #[command]
 async fn data_search(

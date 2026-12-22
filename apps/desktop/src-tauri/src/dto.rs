@@ -8998,6 +8998,10 @@ pub enum TableStatusItem {
         more: bool,
     },
     NoColumns,
+    /// Left out on purpose, and why (ADR-091: only a server's own base tables are read there).
+    NotSearched {
+        reason: String,
+    },
     Failed {
         message: String,
     },
@@ -9071,6 +9075,9 @@ impl From<spelaion_core::DataSearchEvent> for DataSearchEventItem {
                             .collect(),
                     },
                     spelaion_core::TableStatus::NoColumns => TableStatusItem::NoColumns,
+                    spelaion_core::TableStatus::NotSearched(reason) => {
+                        TableStatusItem::NotSearched { reason }
+                    }
                     spelaion_core::TableStatus::Failed(message) => {
                         TableStatusItem::Failed { message }
                     }

@@ -281,7 +281,8 @@ pub use objects::{
 };
 pub use open::{
     Engines, Liveness, OpenConnection, OpenError, OpenOptions, Route, RouteOptions, TunnelPool,
-    create_file_database, dialect_of, open_connection, open_route, test_tunnel,
+    create_file_database, dialect_of, open_connection, open_data_search_connection, open_route,
+    test_tunnel,
 };
 pub use open_tabs::{
     RestoreNote, RestoredTab, TAB_SAVE_DELAY, TabKeeper, restore_tabs, restore_window_tabs,

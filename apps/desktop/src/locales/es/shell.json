@@ -850,6 +850,7 @@
     "done_other": "{{count}} resultados en {{tables}} tablas.",
     "noColumns_one": "{{count}} tabla no tiene columnas que buscar con estas opciones.",
     "noColumns_other": "{{count}} tablas no tienen columnas que buscar con estas opciones.",
+    "notSearched": "No se buscó en {{table}}: {{reason}}.",
     "tableFailed": "No se pudo buscar en {{table}}: {{detail}}",
     "more": "solo las primeras filas",
     "openRow": "Abrir esta fila en una pestaña de datos de la tabla",

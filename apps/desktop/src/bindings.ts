@@ -785,7 +785,8 @@ export const commands = {
 	/**
 	 *  Searches a value in the chosen tables of `source`'s connection (ADR-043): the core writes
 	 *  one read per table with the value bound as a parameter, in a new session opened for reads
-	 *  only, each table inside the engine's read-only transaction. Each table's start and end go to
+	 *  only, each table inside the engine's read-only transaction (or, on a server that has none
+	 *  that holds and was checked, base tables only: ADR-091). Each table's start and end go to
 	 *  `on_event`, its ticket to `job`; `cancel_job` stops it.
 	 */
 	dataSearch: (source: string, job: Channel<JobTicket>, request: DataSearchRequestItem, onEvent: Channel<DataSearchEventItem_Deserialize>) => typedError<JobOutcome<DataSearchSummaryItem, DataSearchSummaryItem>, string>(__TAURI_INVOKE("data_search", { source, job, request, onEvent })),
@@ -9106,10 +9107,14 @@ export type TableStatsItem_Serialize = {
 export type TableStatusItem = TableStatusItem_Serialize | TableStatusItem_Deserialize;
 
 /**  How searching one table ended. */
-export type TableStatusItem_Deserialize = { kind: "searched"; columns: number; hits: SearchHitItem_Deserialize[]; more: boolean } | { kind: "noColumns" } | { kind: "failed"; message: string } | { kind: "cancelled" };
+export type TableStatusItem_Deserialize = { kind: "searched"; columns: number; hits: SearchHitItem_Deserialize[]; more: boolean } | { kind: "noColumns" } | 
+/**  Left out on purpose, and why (ADR-091: only a server's own base tables are read there). */
+{ kind: "notSearched"; reason: string } | { kind: "failed"; message: string } | { kind: "cancelled" };
 
 /**  How searching one table ended. */
-export type TableStatusItem_Serialize = { kind: "searched"; columns: number; hits: SearchHitItem_Serialize[]; more: boolean } | { kind: "noColumns" } | { kind: "failed"; message: string } | { kind: "cancelled" };
+export type TableStatusItem_Serialize = { kind: "searched"; columns: number; hits: SearchHitItem_Serialize[]; more: boolean } | { kind: "noColumns" } | 
+/**  Left out on purpose, and why (ADR-091: only a server's own base tables are read there). */
+{ kind: "notSearched"; reason: string } | { kind: "failed"; message: string } | { kind: "cancelled" };
 
 /**  A table's columns for its structure form, and what the engine does with a change. */
 export type TableStructureItem = TableStructureItem_Serialize | TableStructureItem_Deserialize;

@@ -915,6 +915,16 @@ impl OpenConnection {
     }
 }
 
+/// What the sessions opened with [`OpenOptions::read_only_session`] run, which decides what the
+/// server must hold for them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadsFor {
+    /// What a user or an agent wrote: the engine's read-only transaction must stop its writes.
+    AnyRead,
+    /// Only [`crate::data_search`], whose statements the core writes (ADR-091).
+    DataSearch,
+}
+
 /// Opens the connection: if it has a tunnel, opens it first and connects the driver to its
 /// local end, keeping the real host name to verify TLS.
 pub async fn open_connection(
@@ -922,6 +932,34 @@ pub async fn open_connection(
     engines: &Engines,
     options: OpenOptions,
     results: Arc<ResultStore>,
+) -> Result<OpenConnection, OpenError> {
+    open_for(resolved, engines, options, results, ReadsFor::AnyRead).await
+}
+
+/// Opens the session of its own a data search runs in, for reads only whatever `options` says.
+/// It also opens on a server whose read-only transaction holds nothing where the search was
+/// checked to need none ([`crate::ServerFamily::searches_without_read_only_transaction`]); any
+/// other read is still refused on that session. A read-only connection is refused there as
+/// always.
+pub async fn open_data_search_connection(
+    resolved: ResolvedConnection,
+    engines: &Engines,
+    options: OpenOptions,
+    results: Arc<ResultStore>,
+) -> Result<OpenConnection, OpenError> {
+    let options = OpenOptions {
+        read_only_session: true,
+        ..options
+    };
+    open_for(resolved, engines, options, results, ReadsFor::DataSearch).await
+}
+
+async fn open_for(
+    resolved: ResolvedConnection,
+    engines: &Engines,
+    options: OpenOptions,
+    results: Arc<ResultStore>,
+    reads_for: ReadsFor,
 ) -> Result<OpenConnection, OpenError> {
     let driver = engines.driver_for(&resolved)?;
     let dialect = engines.dialect_for(&resolved)?;
@@ -1025,7 +1063,10 @@ pub async fn open_connection(
                 .flatten();
             let reads = options
                 .read_only_session
-                .then(|| family.read_only_transactions_refusal())
+                .then(|| match reads_for {
+                    ReadsFor::AnyRead => family.read_only_transactions_refusal(),
+                    ReadsFor::DataSearch => family.data_search_refusal(),
+                })
                 .flatten();
             read_only.or(reads)
         })

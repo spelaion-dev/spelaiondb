@@ -850,6 +850,7 @@
     "done_other": "{{count}} hits in {{tables}} tables.",
     "noColumns_one": "{{count}} table has no column to search with these options.",
     "noColumns_other": "{{count}} tables have no column to search with these options.",
+    "notSearched": "{{table}} was not searched: {{reason}}.",
     "tableFailed": "Could not search {{table}}: {{detail}}",
     "more": "first rows only",
     "openRow": "Open this row in a table data tab",
