@@ -1,5 +1,6 @@
 //! Configuration tests with temporary directories and a fake secret backend
-//! (the real keychain and environment are never touched).
+//! (the real keychain and environment are never touched, but for the two `#[ignore]`d
+//! `system_keychain_…` tests, which CI's Windows job runs by name).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -845,23 +846,64 @@ fn json_schemas_are_up_to_date() {
     }
 }
 
-/// The real keychain of this machine (Credential Manager, Keychain or Secret Service). It does
-/// not run by default because it writes to the user's keychain and CI usually has none:
-/// `cargo test -p spelaion-config -- --ignored`. Creates a test entry and deletes it.
+/// An entry a test writes to the system's real keychain. It is this run's alone: taking it fails,
+/// before anything is written, if the keychain already holds that name. It is deleted when it is
+/// dropped, so a failed assertion leaves nothing behind either.
+struct SystemEntry {
+    account: String,
+}
+
+impl SystemEntry {
+    fn take(account: String) -> Self {
+        match SystemBackend.keychain_get(&account) {
+            Ok(None) => Self { account },
+            // Its value is somebody's password: never printed.
+            Ok(Some(_)) => panic!("the keychain already has {account}, which is not this test's"),
+            Err(error) => panic!("reading the system keychain: {error}"),
+        }
+    }
+
+    fn read(&self) -> Option<String> {
+        SystemBackend
+            .keychain_get(&self.account)
+            .expect("reading the entry")
+    }
+}
+
+impl Drop for SystemEntry {
+    fn drop(&mut self) {
+        // Never a panic here: the test may already be failing.
+        if let Err(error) = SystemBackend.keychain_delete(&self.account) {
+            eprintln!("{} is still in the keychain: {error}", self.account);
+        }
+    }
+}
+
+/// A name no other run has, for an entry in the real keychain.
+fn selftest_name() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    format!("selftest-{}-{}", std::process::id(), now.as_nanos())
+}
+
+/// The real keychain of this machine (Credential Manager, Keychain or Secret Service).
+/// `#[ignore]`d because it writes to the user's keychain and a Linux machine may have none: CI's
+/// Windows job runs it by name in a step of its own (`ci.yml`, SDB-715), and so can you:
+/// `cargo test -p spelaion-config --test config -- --ignored system_keychain`.
 #[test]
-#[ignore]
+#[ignore = "writes to the system's real keychain: CI's Windows job runs it by name"]
 fn system_keychain_round_trip() {
     let _turn = crate::serial::file_turn(module_path!());
-    let account = format!("selftest/{}", std::process::id());
+    let entry = SystemEntry::take(selftest_name());
     SystemBackend
-        .keychain_set(&account, "test-value")
+        .keychain_set(&entry.account, "test-value")
         .expect("storing in the keychain");
-    let read = SystemBackend.keychain_get(&account);
+    assert_eq!(entry.read().as_deref(), Some("test-value"));
     SystemBackend
-        .keychain_delete(&account)
+        .keychain_delete(&entry.account)
         .expect("deleting the entry");
-    assert_eq!(read.unwrap().as_deref(), Some("test-value"));
-    assert_eq!(SystemBackend.keychain_get(&account).unwrap(), None);
+    assert_eq!(entry.read(), None);
 }
 
 /// Regression: on Windows, Rust escapes quotes as `\"` and `cmd.exe` does not understand it.
@@ -4792,38 +4834,35 @@ fn the_editor_is_told_whether_a_password_is_stored_never_its_value() {
 }
 
 /// Saving from the form against the system's real keychain: the password is there
-/// afterwards and the editor is told so. Not run by default, like
+/// afterwards and the editor is told so. `#[ignore]`d and run by CI's Windows job like
 /// `system_keychain_round_trip`; on Linux run it inside a D-Bus session of its own with a
 /// test Secret Service, never against the user's keyring.
 #[test]
-#[ignore]
+#[ignore = "writes to the system's real keychain: CI's Windows job runs it by name"]
 fn system_keychain_keeps_a_password_saved_from_the_form() {
     let _turn = crate::serial::file_turn(module_path!());
     let fx = Fixture::new("system-keychain-form");
     let config = load(Some(&fx.repo()), &fx.user());
     let draft = ConnectionDraft {
         source: Source::User,
-        name: format!("selftest-{}", std::process::id()),
+        name: selftest_name(),
         ..postgres_draft()
     };
-    let id = add_connection(
+    // Its entry is taken before saving, so it goes away even if saving fails halfway.
+    let id = draft.id().unwrap();
+    let stored = SystemEntry::take(connection_account(&config, &id));
+    let saved = add_connection(
         &config,
         &draft,
         Some(&Secret::new("saved-from-the-form")),
         &SystemBackend,
     )
     .expect("saving with the system keychain");
+    assert_eq!(saved, id);
     let config = load(Some(&fx.repo()), &fx.user());
     let entry = config.connection(&id).unwrap();
-    let stored = connection_password_stored(&config, entry, &SystemBackend);
-    let read = SystemBackend.keychain_get(&connection_account(&config, &id));
+    assert!(connection_password_stored(&config, entry, &SystemBackend));
+    assert_eq!(stored.read().as_deref(), Some("saved-from-the-form"));
     delete_connection(&config, &id, &SystemBackend).expect("deleting it");
-    assert!(stored);
-    assert_eq!(read.unwrap().as_deref(), Some("saved-from-the-form"));
-    assert_eq!(
-        SystemBackend
-            .keychain_get(&connection_account(&config, &id))
-            .unwrap(),
-        None
-    );
+    assert_eq!(stored.read(), None);
 }

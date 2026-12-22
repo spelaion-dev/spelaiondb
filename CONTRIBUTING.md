@@ -59,6 +59,11 @@ does not test these engines.
   `SPELAION_FUZZ_CASES=100000 cargo test -p spelaion-dialect --test split_properties`. A long run
   never goes in a pull request's job. What one finds becomes a regression test, `#[ignore]`d
   with its reason until its own fix.
+- Two tests write the system's real keychain, so `cargo test` skips them; CI's Windows job runs
+  them (SDB-715). If you change how passwords are stored, run them too, with
+  `cargo test -p spelaion-config --test config -- --ignored system_keychain`: each deletes its own
+  entry and never touches one it did not create. On Linux, run them inside a D-Bus session of
+  their own with a test Secret Service.
 - If dependencies change: `cargo deny check`.
 - If the desktop app changes: `npm run build` in `apps/desktop` with no type errors and, if the
   UI changes, the smoke test (`node e2e/smoke.mjs` on Windows, `node e2e/smoke-linux.mjs` on
