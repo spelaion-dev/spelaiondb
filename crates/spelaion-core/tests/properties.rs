@@ -96,6 +96,7 @@ fn sql_dialects() -> Vec<(String, Arc<dyn Dialect>)> {
         "tdengine",
         "flightsql",
         "hive",
+        "spark",
     ]
     .iter()
     .map(|e| (e.to_string(), dialect(e)))
@@ -151,6 +152,7 @@ fn extra_decoys(label: &str) -> Vec<S> {
         "databend" => extra.extend(fixed(&["'it\\'s :p'", "`:p`", "$$ :p $$"])),
         "spanner" => extra.extend(fixed(&["'it\\'s :p'", "# :p\n", "''' :p\n'''", "`:p`"])),
         "cassandra" => extra.extend(fixed(&["// :p\n", "$$ it's :p $$"])),
+        "spark" => extra.extend(fixed(&["'it\\'s :p'", "`:p`", "/* a /* b */ :p */"])),
         "tdengine" | "hive" => extra.extend(fixed(&["'it\\'s :p'", "`:p`"])),
         _ => {}
     }
@@ -1187,7 +1189,7 @@ proptest! {
             if dialect.statement_class("select 1").is_some() {
                 continue;
             }
-            let reads_more = matches!(label.as_str(), "sqlserver" | "oracle" | "clickhouse" | "hive");
+            let reads_more = matches!(label.as_str(), "sqlserver" | "oracle" | "clickhouse" | "hive" | "spark");
             let risks = script_risks(dialect.as_ref(), &script, &ASKS_FOR_NOTHING);
             for (index, span) in dialect.split_statements(&script).iter().enumerate() {
                 let text = span.text(&script);

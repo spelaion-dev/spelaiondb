@@ -11,8 +11,8 @@ use crate::scanner::{self, Opening, RegionKind, SemicolonScanner};
 /// The name is the engine's, never another's: the core's barriers are chosen by dialect name, and
 /// none answers to these (they have no read barrier, ADR-020).
 ///
-/// Spark alone continues a `--` comment past a backslash right before a line feed
-/// ([`spark_opening`]).
+/// Spark alone nests block comments and continues a `--` comment past a backslash right before a
+/// line feed ([`spark_opening`]).
 pub struct HiveDialect {
     name: &'static str,
     opening: Opening,
@@ -57,12 +57,20 @@ impl Dialect for HiveDialect {
     }
 }
 
-/// [`opening`], with a `--` comment that goes on past a backslash right before a line feed
-/// (SDB-666), as Spark's `SqlBaseLexer.g4` has it from 3.5 to 4.x:
-/// `'--' ('\\\n' | ~[\r\n])* '\r'? '\n'?`. `update t set a = 1 -- c:\` and `where id = 1` on the
-/// next line changes every row there. A backslash before a carriage return continues nothing.
+/// [`opening`], with what Spark's `SqlBaseLexer.g4` reads otherwise (checked with the parsers of
+/// Spark 3.5.10 and 4.3.0):
+///
+/// - A `--` comment goes on past a backslash right before a line feed (SDB-666):
+///   `'--' ('\\\n' | ~[\r\n])* '\r'? '\n'?`. `update t set a = 1 -- c:\` and `where id = 1` on
+///   the next line changes every row there. A backslash before a carriage return continues
+///   nothing.
+/// - Block comments nest, except a hint (SDB-714, [`spark_comment_end`]): `/* /* */ ' */ drop
+///   table t` drops the table there. Spark 3.0 and older do not nest them.
 fn spark_opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
     let b = script.as_bytes();
+    if b[i..].starts_with(b"/*") && !b[i..].starts_with(b"/*+") {
+        return Some((RegionKind::Comment, spark_comment_end(b, i)));
+    }
     if !b[i..].starts_with(b"--") {
         return opening(script, i);
     }
@@ -71,6 +79,30 @@ fn spark_opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
         end = crate::through_line_break(b, end);
     }
     Some((RegionKind::Comment, end))
+}
+
+/// The byte after the block comment that starts at `i`, as Spark reads it: comments nest, but a
+/// `/*+` inside one opens nothing (`BRACKETED_COMMENT`'s `{!isHint()}?`), so
+/// `/* /*+ */ drop table t` is a comment and a `DROP`.
+fn spark_comment_end(b: &[u8], mut i: usize) -> usize {
+    let mut depth = 0usize;
+    while i < b.len() {
+        match b[i..] {
+            [b'/', b'*', ref rest @ ..] if rest.first() != Some(&b'+') => {
+                depth += 1;
+                i += 2;
+            }
+            [b'*', b'/', ..] => {
+                depth -= 1;
+                i += 2;
+                if depth == 0 {
+                    return i;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    b.len()
 }
 
 /// The string, quoted name or comment that starts at byte `i`, with the byte after it; `None`
@@ -197,6 +229,43 @@ mod tests {
         }
         // At the end of the text, the comment just ends.
         assert_eq!(parts_of(&spark, "select 1 -- a\\\n"), ["select 1 -- a\\"]);
+    }
+
+    /// SDB-714: what the parsers of Spark 3.5.10 and 4.3.0 answered.
+    #[test]
+    fn block_comments_nest_on_spark_only() {
+        for spark in [HiveDialect::spark("spark"), HiveDialect::spark("kyuubi")] {
+            let code = |script: &str| -> String {
+                spark
+                    .code_ranges(script)
+                    .into_iter()
+                    .map(|r| &script[r])
+                    .collect()
+            };
+            for (script, read) in [
+                ("/* /* */ ' */ drop table t", " drop table t"),
+                ("/* /* */ drop table t -- */ select 1", " select 1"),
+                ("/*/*/ ' */ */ drop table t", " drop table t"),
+                // A hint inside a comment opens nothing.
+                ("/* /*+ */ drop table t -- */ select 1", " drop table t "),
+                // A hint of the statement's ends at its first `*/`.
+                ("select /*+ a /* b */ 1", "select  1"),
+                // Never closed: a comment to the end.
+                ("/* /* */ drop table t", ""),
+            ] {
+                assert_eq!(code(script), read, "{script:?}");
+            }
+            assert_eq!(
+                parts_of(&spark, "select 1 /* a; /* b; */ c; */ ; select 2"),
+                ["select 1 /* a; /* b; */ c; */", "select 2"]
+            );
+        }
+        for name in ["hive", "impala"] {
+            assert_eq!(
+                parts_of(&HiveDialect::named(name), "/* /* */ select 1; */ select 2"),
+                ["/* /* */ select 1", "*/ select 2"]
+            );
+        }
     }
 
     #[test]
