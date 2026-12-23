@@ -256,7 +256,7 @@ export function TableDetailsView({ tab }: { tab: Tab }) {
       {change && tab.connectionId && <ObjectChangeDialog
         session={tab.id} identity={tabConnectionOf(tab.connectionId, tab.connectionFolder)} schema={schema}
         title={change.rename ? t("objectChange.renameColumnTitle", { name: change.name, table }) : t("objectChange.dropTitle", { name: change.name })}
-        confirmLabel={t(change.rename ? "objectChange.rename" : "objectChange.drop")} danger={!change.rename}
+        confirmLabel={t(change.rename ? "objectChange.rename" : "objectChange.drop")} dropped={change.rename ? undefined : change.target}
         rename={change.rename ? { current: change.name } : undefined}
         change={({ newName, cascade }) => change.rename ? { action: "rename", target: change.target, newName } : { action: "drop", target: change.target, cascade }}
         onClose={() => setChange(null)} onDone={() => { setChange(null); refresh(); if (tab.connectionId) refreshExplorer(tabConnectionOf(tab.connectionId, tab.connectionFolder)); }}

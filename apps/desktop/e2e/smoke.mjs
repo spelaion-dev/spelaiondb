@@ -5937,8 +5937,11 @@ try {
   const dropItem = page.getByRole("menuitem", { name: "Drop…" });
   assert.equal(await dropItem.locator(".menu-shortcut").innerText(), "Delete");
   assert.equal(await dropItem.getAttribute("aria-keyshortcuts"), "Delete");
+  assert.equal(await page.getByRole("menuitem").last().innerText(), await dropItem.innerText(), "Drop… is the menu's last item");
   await dropItem.click();
   const dropColumn = page.getByRole("dialog", { name: "Drop renamed_probe.amount?" });
+  // It says where the object is and what is lost with it, by its kind (SDB-742).
+  await dropColumn.getByText("Its value in every row is lost.").waitFor();
   await dropColumn.getByLabel("SQL that will run").filter({ hasText: "ALTER TABLE renamed_probe DROP COLUMN amount;" }).waitFor();
   assert.equal(await dropColumn.locator('input[name="cascade"]').count(), 0);
   await dropColumn.getByRole("button", { name: "Drop", exact: true }).click();
@@ -5948,6 +5951,11 @@ try {
   await page.keyboard.press("Delete");
   const dropTable = page.getByRole("dialog", { name: "Drop renamed_probe?" });
   await dropTable.getByLabel("SQL that will run").filter({ hasText: "DROP TABLE renamed_probe;" }).waitFor();
+  assert.deepEqual(await dropTable.locator(".dialog-facts :is(dt, dd > span:first-child, dd:not(:has(*)))").allInnerTexts(), ["Connection", "Shop (SQLite)", "Schema", "main"]);
+  await dropTable.getByText("Its rows are lost with it. SpelaionDB cannot bring them back.").waitFor();
+  const description = await dropTable.evaluate((dialog) => document.getElementById(dialog.getAttribute("aria-describedby") ?? "")?.textContent ?? "");
+  assert.ok(description.includes("Shop (SQLite)") && description.includes("Its rows are lost"), description);
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Cancel", "the safe choice has the focus");
   await shot("05h-drop-dialog");
   await dropTable.getByRole("button", { name: "Drop", exact: true }).click();
   await renamedProbe.waitFor({ state: "detached" });
@@ -5976,6 +5984,7 @@ try {
   await formTable.focus();
   await page.keyboard.press("Delete");
   const dropFormTable = page.getByRole("dialog", { name: "Drop smoke_form_table?" });
+  await darkShot("sdb-742-drop-dialog-dark");
   await dropFormTable.getByRole("button", { name: "Drop", exact: true }).click();
   await formTable.waitFor({ state: "detached" });
   assert.equal(await tablesFolder.locator(".muted").innerText(), "3");

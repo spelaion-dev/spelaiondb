@@ -444,6 +444,23 @@
   "copyNames": "Copiar {{count}} nombres",
   "copyQualifiedName": "Copiar nombre cualificado",
   "copyQualifiedNames": "Copiar {{count}} nombres cualificados",
+  "dropFacts": {
+    "connection": "Conexión",
+    "database": "Base de datos",
+    "schema": "Esquema",
+    "lost": {
+      "schema": "También se pierde todo lo que contiene, incluidas las filas de sus tablas. SpelaionDB no puede recuperarlo.",
+      "rows": "Se pierden también sus filas. SpelaionDB no puede recuperarlas.",
+      "storedRows": "Se pierden las filas que guarda. Las tablas que lee conservan las suyas.",
+      "foreignTable": "Solo se pierde su definición. Las filas siguen donde están guardadas.",
+      "view": "Solo se pierde su definición. Las tablas que lee conservan sus filas.",
+      "column": "Se pierde su valor en todas las filas. SpelaionDB no puede recuperarlos.",
+      "index": "No se pierde ninguna fila. Las consultas que lo usaban pueden ir más lentas.",
+      "constraint": "No se pierde ninguna fila. La base de datos deja de comprobarla.",
+      "definition": "Se pierde su definición. SpelaionDB no puede recuperarla.",
+      "account": "Se pierden sus permisos y ya nadie podrá iniciar sesión con ella."
+    }
+  },
   "objectChange": {
     "renameMenu": "Renombrar…",
     "renameTitle": "Renombrar {{name}}",

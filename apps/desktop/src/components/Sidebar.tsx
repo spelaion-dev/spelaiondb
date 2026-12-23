@@ -528,7 +528,7 @@ function DropDialog({
       schema={schema}
       title={t("objectChange.dropTitle", { name })}
       confirmLabel={t("objectChange.drop")}
-      danger
+      dropped={target}
       change={({ cascade }) => ({ action: "drop", target, cascade })}
       onClose={onClose}
       onDone={onDone}
@@ -1436,6 +1436,7 @@ function AccountRow({ object, kind, actions, onAct }: {
           {canPassword && <button role="menuitem" onClick={() => act("password")}>{t("accounts.passwordMenu")}</button>}
           {canLock && <button role="menuitem" onClick={() => act("lock")}>{t("accounts.lockMenu")}</button>}
           {canPrivileges && <button role="menuitem" onClick={() => act("privileges")}>{t("privileges.menu")}</button>}
+          {canDrop && (canPassword || canLock || canPrivileges) && <hr />}
           {canDrop && <DropMenuItem onClick={() => act("drop")} />}
         </ObjectMenu>
       )}
@@ -3687,7 +3688,6 @@ function ObjectNode({
             </button>
           )}
           {canRename && <ShortcutMenuItem action="rename" label={t("objectChange.renameMenu")} shortcut={EXPLORER_SHORTCUTS.rename} onClick={() => act(rename)} />}
-          <DropMenuItem onClick={() => act(drop)} />
           <FilterMenuItems
             kind="objects"
             names={chosen ? selection.map((o) => o.name) : [object.name]}
@@ -3728,6 +3728,8 @@ function ObjectNode({
               setMaintaining(kind);
             }}
           />
+          <hr />
+          <DropMenuItem onClick={() => act(drop)} />
         </ObjectMenu>
       )}
       {error && (
@@ -3981,12 +3983,6 @@ function ColumnRow({
           >
             {t(indexColumns.length > 1 ? "structure.editSelected" : "structure.editColumn", { count: indexColumns.length })}
           </button>
-          <DropMenuItem
-            onClick={() => {
-              setMenu(null);
-              setDropping(true);
-            }}
-          />
           <FilterMenuItems kind="columns" names={[column.name]} onFilterName={onFilterName} close={() => setMenu(null)} />
           {actions && actions.newIndex.length > 0 && <hr />}
           {actions?.newIndex
@@ -3996,6 +3992,13 @@ function ColumnRow({
                 {t(`newIndex.${kind}`, { columns: indexColumns.join(", ") })}
               </button>
             ))}
+          <hr />
+          <DropMenuItem
+            onClick={() => {
+              setMenu(null);
+              setDropping(true);
+            }}
+          />
         </ObjectMenu>
       )}
       {editing && (
@@ -4122,6 +4125,7 @@ function IndexNode({
           </button>
           <hr />
           <CopyMenuItems session={session} paths={paths} close={() => setMenu(null)} onError={setError} />
+          <hr />
           <DropMenuItem
             onClick={() => {
               setMenu(null);
@@ -4264,8 +4268,9 @@ function SchemaObjectNode({
             onError={setError}
           />
           <BookmarkMenuItem bookmark={bookmark} close={() => setMenu(null)} onError={setError} />
-          <DropMenuItem onClick={drop} />
           <FilterMenuItems kind="objects" names={[object.name]} onFilterName={onFilterName} close={() => setMenu(null)} />
+          <hr />
+          <DropMenuItem onClick={drop} />
         </ObjectMenu>
       )}
       {error && (
