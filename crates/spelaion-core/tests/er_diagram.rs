@@ -1,6 +1,6 @@
-//! ER diagrams (ADR-046) on every engine: SQLite and DuckDB always, PostgreSQL, MySQL, MariaDB
-//! and SQL Server with their `SPELAION_TEST_*` variables (without them they are skipped, which
-//! does not count as tested).
+//! ER diagrams (ADR-046) on every engine: SQLite and DuckDB always, PostgreSQL, MySQL, MariaDB,
+//! SQL Server, Oracle and libSQL with their `SPELAION_TEST_*` variables (without them they are
+//! skipped, which does not count as tested).
 //!
 //! - A small schema with a composite key, a self-reference, a one-to-one key and a table with
 //!   no keys is read from each engine's catalog as a schema (with the explorer's table filter),
@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use futures_util::StreamExt;
+use spelaion_config::Engine;
 use spelaion_core::{
     Cardinality, CoreEvent, DiagramScope, ErArrangement, ErColor, ErColumns, ErGroup, ErLayout,
     ErLayoutOptions, ErMetrics, ErModel, ErNote, ErPlacement, QueryHistory, ResultStore,
@@ -71,27 +72,19 @@ fn memory() -> ConnectParams {
     }
 }
 
-/// Every engine available here, with the schema its tables go in.
-async fn engines() -> Vec<(&'static str, Session, &'static str)> {
+/// An engine to try: its label, its driver, how to connect, and the schema its tables go in.
+type Target = (&'static str, Arc<dyn Driver>, ConnectParams, &'static str);
+
+/// Every engine available here. Each session is opened when its turn comes: libSQL's server
+/// closes one that waits a few seconds.
+fn engines() -> Vec<Target> {
     let mut out = vec![
-        (
-            "sqlite",
-            session(&*engines::sqlite(), memory()).await,
-            "main",
-        ),
-        (
-            "duckdb",
-            session(&*engines::duckdb(), memory()).await,
-            "main",
-        ),
+        ("sqlite", engines::sqlite(), memory(), "main"),
+        ("duckdb", engines::duckdb(), memory(), "main"),
     ];
     if let Some((host, port)) = server("SPELAION_TEST_PG") {
         let params = login(host, port, "spelaion", "spelaion", "spelaion");
-        out.push((
-            "postgres",
-            session(&*engines::postgres(), params).await,
-            "public",
-        ));
+        out.push(("postgres", engines::postgres(), params, "public"));
     }
     for (label, var, driver) in [
         ("mysql", "SPELAION_TEST_MYSQL", engines::mysql()),
@@ -99,7 +92,7 @@ async fn engines() -> Vec<(&'static str, Session, &'static str)> {
     ] {
         if let Some((host, port)) = server(var) {
             let params = login(host, port, "spelaion", "spelaion", "spelaion");
-            out.push((label, session(&driver, params).await, "spelaion"));
+            out.push((label, driver, params, "spelaion"));
         }
     }
     if let Some((host, port)) = server("SPELAION_TEST_MSSQL") {
@@ -107,11 +100,25 @@ async fn engines() -> Vec<(&'static str, Session, &'static str)> {
             tls: TlsMode::Require,
             ..login(host, port, "sa", "Spelaion-test-1", "tempdb")
         };
+        out.push(("sqlserver", engines::sqlserver(), params, "dbo"));
+    }
+    if let Some((host, port)) = server("SPELAION_TEST_ORACLE") {
+        let params = login(host, port, "spelaion", "spelaion", "FREEPDB1");
         out.push((
-            "sqlserver",
-            session(&*engines::sqlserver(), params).await,
-            "dbo",
+            "oracle",
+            engines::driver(Engine::Oracle),
+            params,
+            "SPELAION",
         ));
+    }
+    if let Some((host, port)) = server("SPELAION_TEST_LIBSQL") {
+        let params = ConnectParams {
+            host,
+            port,
+            tls: TlsMode::Disable,
+            ..Default::default()
+        };
+        out.push(("libsql", engines::driver(Engine::Libsql), params, "main"));
     }
     out
 }
@@ -130,11 +137,14 @@ async fn run(label: &str, session: &Session, statements: &[String], tolerate: bo
     }
 }
 
-/// Creates the small schema (children dropped first).
+/// Creates the small schema (children dropped first, by both spellings: Oracle keeps a name
+/// written without quotes in upper case).
 async fn create_schema(label: &str, session: &Session) {
     let q = |name: &str| session.dialect().quote_identifier(name);
     let region = q("order region");
     let order = q("erd_order");
+    // A reserved word in Oracle.
+    let number = q("number");
     let drops: Vec<String> = [
         "erd_profile",
         "erd_line",
@@ -144,7 +154,7 @@ async fn create_schema(label: &str, session: &Session) {
         "erd_alone",
     ]
     .iter()
-    .map(|t| format!("DROP TABLE {}", q(t)))
+    .flat_map(|t| [format!("DROP TABLE {}", q(t)), format!("DROP TABLE {t}")])
     .collect();
     run(label, session, &drops, true).await;
     let statements = vec![
@@ -155,14 +165,14 @@ async fn create_schema(label: &str, session: &Session) {
          FOREIGN KEY (referrer) REFERENCES erd_customer (id))"
             .to_string(),
         format!(
-            "CREATE TABLE {order} ({region} VARCHAR(10) NOT NULL, number INT NOT NULL, \
-             customer INT, PRIMARY KEY ({region}, number), \
+            "CREATE TABLE {order} ({region} VARCHAR(10) NOT NULL, {number} INT NOT NULL, \
+             customer INT, PRIMARY KEY ({region}, {number}), \
              FOREIGN KEY (customer) REFERENCES erd_customer (id))"
         ),
         format!(
-            "CREATE TABLE erd_line (id INT PRIMARY KEY, {region} VARCHAR(10), number INT, \
-             CONSTRAINT erd_line_order FOREIGN KEY ({region}, number) \
-             REFERENCES {order} ({region}, number))"
+            "CREATE TABLE erd_line (id INT PRIMARY KEY, {region} VARCHAR(10), {number} INT, \
+             CONSTRAINT erd_line_order FOREIGN KEY ({region}, {number}) \
+             REFERENCES {order} ({region}, {number}))"
         ),
         "CREATE TABLE erd_profile (customer INT PRIMARY KEY, bio VARCHAR(200), \
          FOREIGN KEY (customer) REFERENCES erd_customer (id))"
@@ -240,7 +250,8 @@ fn relation<'a>(model: &'a ErModel, from: &str, to: &str) -> &'a spelaion_core::
 #[tokio::test]
 async fn schemas_tables_and_focus_on_every_engine() {
     let _turn = crate::serial::file_turn(module_path!());
-    for (label, session, schema) in engines().await {
+    for (label, driver, params, schema) in engines() {
+        let session = session(&*driver, params).await;
         create_schema(label, &session).await;
         let conn = session.connection();
         let filter = NameFilter {
