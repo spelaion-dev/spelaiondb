@@ -88,7 +88,12 @@
   `mito` or `metric`; columns are searched by the type the catalog declares (the protocol calls a
   `varbinary` a string and a boolean a number, and either would fail the whole statement), so
   binary and JSON columns never are; and every column comes back as text, a timestamp key as
-  UTC with its `Z`, so a hit's filter finds its row in any session time zone. A change there
+  UTC with its `Z`, so a hit's filter finds its row in any session time zone, and a `float` as
+  the number its 32 bits hold. A number is cast to its column's own type (`number_type`), and
+  a decimal column that cannot hold it is not searched: GreptimeDB fails the whole table's
+  statement when the digits of two decimals do not fit in one. On every engine a hit's filter
+  asks for a NULL in the row's key with `IS NULL` (`row_filter`; a foreign key's
+  `table_data::key_filter` refuses one). A change there
   needs its tests that try to get around it (`tests/mysql_family.rs`,
   `the_statements_call_only_the_listed_functions`). Metadata search is the app's
   (`dbSearch.ts` over `catalog.ts`, which keeps each schema's columns once read).
