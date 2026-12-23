@@ -30,8 +30,14 @@ Part of the [Desktop UI guidelines](../ui-guidelines.md).
   shown whole or not at all, in order of importance, skipping one that does not fit without
   hiding a smaller one after it (never cut with an ellipsis). A type badge collapses to its dot
   when its name does not fit, and the dot always stays (the name gives way to it): the type is
-  what tells environments apart. The row's tooltip says what every hidden mark says. Row actions
+  what tells environments apart. A type the core says is production collapses to an icon instead,
+  so its shape tells it and not only its color (SDB-735), and the type's name stays for screen
+  readers. The row's tooltip says what every hidden mark says. Row actions
   show on hover, focus and selection, and are always in the context menu.
+- **The explorer's keyboard (SDB-731).** It is one Tab stop with the roles of a tree. Every row is
+  a `TreeRow` (its name, what it opens, whether it is open), what it holds is in `TreeChildren`,
+  and `treeKeys.ts` moves between the rows; a button inside a row is `tabIndex={-1}` and has
+  another way from the keyboard (the row's own keys, its menu).
 - **The explorer is one tree (ADR-099).** Connection folders are folders of the same tree as a
   schema's: the same row, chevron, folder icon, muted name, count of what they hold and
   indentation (`.connection-folder-row`); empty folders show too, unless something is filtered.
@@ -45,7 +51,7 @@ Part of the [Desktop UI guidelines](../ui-guidelines.md).
   with a dot on the corner only while it is connected in the explorer or a tab
   (`.connection-logo`: `--success` in a ring of `--sidebar`, none otherwise, ADR-106; the logo's
   accessible name and the row's tooltip say "Connected" or "Not connected"), its name, then its marks: the type's badge as everywhere (soft, Production's solid),
-  collapsing to a dot of its tone when its name does not fit. A line at the bottom of the panel
+  collapsing to a dot of its tone, or Production's icon, when its name does not fit. A line at the bottom of the panel
   counts the connections ("1 connected · 5 connections"), whatever the filter shows.
 - **Badges.** Soft: the tone's `-soft` background and `-fg` text, `--text-xs` at 600,
   `--radius-sm`, 2px by 6px of padding, the type's name in sentence case. Production's badge
@@ -55,7 +61,9 @@ Part of the [Desktop UI guidelines](../ui-guidelines.md).
   error under the field in red with an icon, saying what is wrong and how to fix it, keeping
   what was typed. A name another item already has is said there as it is typed, from the core's
   check, and disables Save ("A connection named “Orders” already exists here. Choose another
-  name.", ADR-116); Save still checks it. A compact technical control without a visible label has an accessible name.
+  name.", ADR-116); Save still checks it. Save and Test connection are never disabled for a field
+  not filled in: they mark every one the core says is missing or cannot be used, with what to
+  type, open the first one's tab and put the focus in it (SDB-741). A compact technical control without a visible label has an accessible name.
   Group fields with a heading and space rather than boxes: a `<fieldset>` keeps its meaning for
   assistive technology but draws no border.
 - **Dialogs.** 400, 560 (a short form) or 760px wide; the connection form and other
@@ -83,10 +91,14 @@ Part of the [Desktop UI guidelines](../ui-guidelines.md).
   drawn after it, not inside it.
 - **Menus.** `--radius-lg`, `--shadow-popover`, 4px of padding, 26px items with a
   `--radius-md` hover, shortcuts right-aligned in `--muted`, 1px separators; destructive items
-  come last, in red. Items come in groups by task, separated by a line, the most used first; the
-  less used go into a submenu ("Selection ▸") at the end of their group, so a menu fits a
-  720px-high window: about 20 rows at most. The arrows move within a menu, Right or Enter opens a
-  submenu and its first item takes the focus, Left or Escape closes it. A context menu offers
+  come last, in red, after a line ("Drop…" too). Items come in groups by task, separated by a line, the most used first; the
+  less used go into a submenu ("Selection", with a chevron at the right) at the end of their group,
+  so a menu fits a 720px-high window: about 20 rows at most. A menu opens with the focus on its
+  first item. The arrows, Home and End move within it, Right or Enter opens a submenu and its first
+  item takes the focus, Left or Escape closes it. Escape or Tab closes the menu, and the focus goes
+  back to what opened it, also after a dialog that one of its items opened (`menuKeys.ts`, SDB-732).
+  A bar that does not fit puts its last actions in a menu of its own: "More actions" in the
+  editor's action column, where Run and Cancel always stay out (SDB-744). A context menu offers
   what a right click is expected to: the region's main action and the clipboard.
 - **Empty states.** Centered in their region: an optional 24px icon in `--muted`, a one-line
   title, one sentence and at most one primary action. No illustrations. In a side panel the

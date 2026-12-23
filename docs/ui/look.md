@@ -53,7 +53,8 @@ no web fonts; `--font-code` is the monospace stack. Each size has a matching lin
 | `--text-xl` | 18 / 24px | page titles, such as Settings |
 | `--text-2xl` | 24 / 32px | the welcome screen's title only |
 
-- Two weights: 400 and 600. No 500, 650, 700 or `bold`.
+- Two weights: 400 and 600. No 500, 650, 700 or `bold`. Headings, `strong`, `b` and table headers
+  get 600 from one base rule, never the browser's 700.
 - Sentence case everywhere: titles, buttons, menu items, tabs and labels. Uppercase only for
   `--text-xs` section labels (600, `letter-spacing: 0.04em`); ADR-029's `PRODUCTION` badge in
   the editor's toolbar is the one other exception.
@@ -71,7 +72,7 @@ Each role is defined for both themes:
 |---|---|---|
 | Surfaces | `--bg`, `--panel`, `--sidebar`, `--activity-bg` | flat; separate regions with a hairline or a change of surface, never both |
 | Text | `--fg`, `--muted`, `--faint` | `--fg` and `--muted` reach 4.5:1 on every surface they appear on; `--faint` is for placeholders and disabled text, never for information |
-| Lines | `--line`, `--line-strong` | `--line` for dividers; `--line-strong` for the borders of inputs, selects and secondary buttons, so a control is visible without hovering it |
+| Lines | `--line`, `--line-strong`, `--line-field` | `--line` for dividers; `--line-strong` for the borders of secondary buttons and raised panels; `--line-field` for the border of every field (inputs, selects, text areas and what looks like one), 3:1 or more on panels, the side panel and pages, so where to type is seen without hovering it (SDB-739, `contrast.test.mjs`) |
 | Interaction | `--hover`, `--accent`, `--accent-soft`, `--accent-text` | hover is a neutral tint; a selected row or item is `--accent-soft` with `--fg` text (its secondary text too: `--muted` and `--accent` fall under 4.5:1 on the fill); only the primary button is filled with the accent |
 | Status | `--success`, `--warning`, `--danger`, `--info`, each with `-soft` and `-fg` | always beside text or an icon; `-fg` text reaches 4.5:1 on `-soft` |
 | Connection types | `--tone-{neutral,green,blue,amber,red}`, each with `-soft` and `-fg` | ADR-029's fixed palette: no free colors, no stripes |
@@ -137,7 +138,11 @@ Each role is defined for both themes:
   1280×800 (SDB-614): the editability is a short label ("Editable", "Read-only", "Checking…")
   whose tooltip and accessible description are the core's whole answer ("Editable: changes are
   saved by the primary key", or "Read-only:" and the core's reason). Only in a window too
-  narrow for both does the right part go under the pages, still at the right. While the next
+  narrow for both does the right part go under the pages, still at the right. Where the pages
+  themselves do not fit, the rows per page, Count and Load every row… are in a menu beside them
+  (SDB-736). In a window shorter than 560px (150 % in the smallest window) every bar stays on one
+  line, the row edit bar's buttons are their icons with their names in the tooltips, and at least
+  five rows are seen (SDB-737). While the next
   page or a refresh loads, the row edit bar's row keeps its height, so the grid does not move
   (SDB-613); whether the bar comes back is still the core's answer.
 - A result in its own window (ADR-083) is the same raised panel filling the window: its object bar
@@ -198,7 +203,9 @@ Each role is defined for both themes:
   the grid's find) draws it in `--fg`, since `--accent` on the fill is under 4.5:1; an icon-only
   one (the explorer's header toggles, Run options, chart, transpose) may keep `--accent`, at
   3:1 or more (SDB-610, checked by `contrast.test.mjs`). Hover is `--hover`, never the
-  selection's fill. Keyboard focus stays the
+  selection's fill; the engine cards of the "Add connection" picker, whose border turns to the
+  accent too, are the one exception. The muted details of a selected item (a shortcut, a schema)
+  are `--fg` on the fill: a new list joins that rule in `styles.css` (SDB-738). Keyboard focus stays the
   accent outline (see Accessibility): it is not selection. The one accent edge left is the
   focused pane of a split (SDB-30), which marks where the keyboard goes, not a selection.
 - Heights: `--control-sm` 24px (icon buttons in toolbars, inline controls), `--control-md`
