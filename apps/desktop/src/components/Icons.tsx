@@ -26,6 +26,7 @@ import {
   Copy,
   CopyPlus,
   Database,
+  Ellipsis,
   FileCode,
   FileDown,
   FilePlus2,
@@ -151,6 +152,8 @@ const ICONS = {
   runScript: ListVideo,
   runOptions: SlidersHorizontal,
   menu: Menu,
+  // What does not fit in the column.
+  more: Ellipsis,
   format: AlignLeft,
   save: Save,
   saveAs: FilePlus2,

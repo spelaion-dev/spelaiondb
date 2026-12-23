@@ -2021,13 +2021,23 @@ select {
   align-items: center;
   gap: var(--space-2xs);
   padding: var(--space-sm) var(--space-xs);
-  /* A scrollbar never shifts the buttons: its room is kept, and it never scrolls sideways. */
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-gutter: stable both-edges;
-  scrollbar-width: thin;
+  /* It never scrolls: what does not fit is in its "More" menu (SDB-744). */
+  position: relative;
+  overflow: hidden;
   background: var(--panel);
   border-right: 1px solid var(--line);
+}
+.editor-action-slot {
+  flex: none;
+}
+/* In "More": out of the layout and out of sight, but still measured for when there is room. */
+.editor-action-slot.out {
+  position: absolute;
+  visibility: hidden;
+}
+/* A panel or a menu opened from "More" is drawn even so. */
+.editor-action-slot.out .run-options-panel {
+  visibility: visible;
 }
 .editor-actions .editor-action {
   display: grid;
@@ -2056,10 +2066,13 @@ select {
   color: var(--danger);
 }
 .editor-actions-divider {
-  flex: 0 0 1px;
+  display: block;
   width: 22px;
-  margin: var(--space-2xs) 0;
+  height: 5px;
+  /* The line is the middle pixel: the space around it counts in what fits. */
+  border-block: 2px solid transparent;
   background: var(--line);
+  background-clip: padding-box;
 }
 .sql-editor {
   flex: 1;
