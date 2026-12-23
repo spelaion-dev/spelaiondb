@@ -154,6 +154,8 @@ Part of the [Desktop UI guidelines](../ui-guidelines.md).
   Settings has the same section list at the left with the soft fill, and its section's title in
   `--text-xl` with 24px and 32px of padding, but stays the wizard-sized modal "A modal dialog"
   describes: it opens over the workspace and closes with Escape or Ctrl+W (ADR-102).
+  In a small window its section list scrolls apart from the page, with the open section in sight
+  (SDB-750).
 - **Scrollbars.** Thin and themed in every scrolling region, the grid included: a transparent
   track and a thumb from a token that widens on hover. Check them on WebKitGTK. One global rule
   in `styles.css` draws them from the `--scrollbar-*` tokens; a region never sets its own
