@@ -390,6 +390,39 @@ try {
     await rowCount("1 of 3 rows");
   });
 
+  await step("Ctrl+V and the cell menu's Paste write into the grid's cells, not into the SQL editor", async () => {
+    const sql = "select id, name from customer order by id limit 3;";
+    await newQuery("Shop (SQLite)", sql);
+    await run();
+    await rowCount("3 rows");
+    await button("Add row", P);
+    // The editor holds the page's selection when the grid gets the focus: WebKitGTK sends the
+    // paste event there (SDB-207).
+    await wd.click(await wd.element((p) => document.querySelector(`${p} .cm-content`), [P]));
+    const nameOfRow = async (row, options) => {
+      const box = await wd.evaluate((p) => {
+        const r = document.querySelector(`${p} .grid-canvas`).getBoundingClientRect();
+        return { x: r.x, y: r.y };
+      }, P);
+      await wd.pointerAt(box.x + 52 + 110 + 20, box.y + 34 + 12 + row * 24, options);
+    };
+    const editorText = () => wd.evaluate((p) => document.querySelector(`${p} .cm-content`).textContent, P);
+    clipboard.set("Begoña\nÍñigo\n");
+    await nameOfRow(0);
+    await wd.press("Control+v");
+    await visibleText(P, "Updated: 2");
+    assert.equal(await editorText(), sql);
+    clipboard.set("Núria");
+    await nameOfRow(2, { button: 2 });
+    await wd.click(await wd.element(
+      (p) => [...document.querySelectorAll(`${p} [role="menuitem"]`)].find((item) => item.textContent.startsWith("Paste")),
+      [P], { what: "the cell menu's Paste" }));
+    await visibleText(P, "Updated: 3");
+    assert.equal(await editorText(), sql);
+    await wd.click(await button("Discard", `${P} .result-editing`));
+    await visibleText(P, "No pending changes");
+  });
+
   await step("copy two non-adjacent result rows", async () => {
     await newQuery("Shop (SQLite)", "select id, name from customer order by id limit 3;");
     await run();

@@ -1,4 +1,4 @@
-// Ctrl+V for an area that is not a text field (the explorer, the import dialog), decided by the
+// Ctrl+V for an area that is not a text field (the explorer, the result grid, the import dialog), decided by the
 // focused element. WebKitGTK sends the `paste` event to the node holding the page's selection,
 // not to the focused element (WebView2 sends it to the focused one): after a click in the SQL
 // editor and then on an explorer row, the event's target is still the editor's line, and an area

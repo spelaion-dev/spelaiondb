@@ -12,6 +12,7 @@ import type { ReadOnlyReasonItem } from "../bindings";
 import { call, commands, type CopySpecialItem, type UpdateSourceItem, type BlockItem, type BulkActionItem, type CellEditItem, type CellRange, type ColumnFilterItem, type FilterOpItem, type KeyTargetItem, type NameStyleItem, type TableKeyItem, type TextFormat } from "../api";
 import { startJob, type Job } from "../jobs";
 import { readClipboardText } from "../clipboardText";
+import { isTextField, useFocusedPaste } from "../focusedPaste";
 import { openTableData } from "../connect";
 import type { ConnectionKey } from "../connectionKey";
 import { THEME_CHANGE_EVENT, onPixelRatioChange, usePreferences } from "../preferences";
@@ -829,6 +830,16 @@ export function ResultGrid({
     const from = visibleCols.indexOf(block.columns[0] ?? -1);
     editing.onPaste(block, from < 0 ? block.columns : visibleCols.slice(from), text);
   }
+
+  // Ctrl+V with the focus on the grid pastes into the selected cells; text boxes and dialogs keep
+  // their own paste. Judged by the focused element: on WebKitGTK the event can go to the SQL editor
+  // that last held the selection, so a grid that cannot be edited takes it too, and does nothing.
+  useFocusedPaste((e, focused) => {
+    if (!focused || !wrapRef.current?.contains(focused)) return false;
+    if (isTextField(focused) || focused.closest('[role="dialog"]')) return false;
+    if (editing) pasteText(e.clipboardData?.getData("text/plain") ?? "");
+    return true;
+  });
 
   async function pasteFromMenu() {
     setMenu(null);
@@ -2569,13 +2580,6 @@ export function ResultGrid({
       className="grid-wrap"
       ref={wrapRef}
       onKeyDown={onResultShortcut}
-      onPaste={(e) => {
-        // Ctrl+V on the grid pastes into the selected cells; text boxes keep their own paste.
-        const target = e.target instanceof HTMLElement ? e.target : null;
-        if (!editing || target?.closest('input, textarea, [contenteditable="true"], [role="dialog"]')) return;
-        e.preventDefault();
-        pasteText(e.clipboardData.getData("text/plain"));
-      }}
     >
     <div className="grid-main">
     {(result.columnFilters?.length ?? 0) > 0 && (

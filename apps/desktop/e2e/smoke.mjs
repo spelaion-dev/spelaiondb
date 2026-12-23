@@ -10295,12 +10295,14 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await selectDown(270);
     await page.keyboard.press("Control+d");
     await panel.getByRole("status").filter({ hasText: "Changed 1 cell (not saved yet)" }).waitFor();
-    // A block pasted from the clipboard (Ctrl+V on the grid): names of rows 3 and 4.
+    // A block pasted from the clipboard (Ctrl+V on the grid): names of rows 3 and 4. The event is
+    // sent outside the grid, which has the focus, as WebKitGTK does (SDB-207).
     await page.mouse.click(...(await cell(2, 110)));
     await panel.locator(".grid-scroller").evaluate((grid) => {
+      if (document.activeElement !== grid) throw new Error("the grid does not have the focus");
       const data = new DataTransfer();
       data.setData("text/plain", "pasted three\npasted four\n");
-      grid.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
     });
     await panel.getByRole("status").filter({ hasText: "Changed 2 cells (not saved yet)" }).waitFor();
     // Set value… on row 1's name, then take that step back from the toolbar and redo it.
