@@ -14,14 +14,16 @@
 //! 127.0.0.1:11522, behind a Compose profile and never in CI). Run them by name
 //! (`on_the_full_image`) with the lite pair stopped, so the memory of the three does not add up.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures_util::StreamExt;
-use spelaion_config::{ConnectionId, Resolver, Source, SystemBackend, TrustStore, load};
+use spelaion_config::{ConnectionId, Engine, Resolver, Source, SystemBackend, TrustStore, load};
 use spelaion_core::{
     AgentAccess, AgentRules, AgentView, CoreEvent, Engines, OpenConnection, OpenOptions, ReadError,
     ReadLimits, ResultStore, SessionHealth, TunnelPool, agent_view, open_connection,
+    suggested_functions,
 };
 use spelaion_driver_api::{Secret, TransactionState, Value};
 use spelaion_ssh::KnownHosts;
@@ -2131,4 +2133,146 @@ async fn the_extproc_channel_is_gated_by_a_library_on_the_full_image() {
     ro.close().await;
     owner.close().await;
     dba.close().await;
+}
+
+/// What the SQL editor suggests on Oracle and `v$sqlfn_metadata` does not list, each in a query
+/// that calls it. They are counted, not read: some have a type of Oracle's own.
+const SUGGESTED_OFF_THE_CATALOG: &[(&str, &str)] = &[
+    ("collect", "select collect(dummy) as v from dual"),
+    ("current_date", "select current_date as v from dual"),
+    (
+        "current_timestamp",
+        "select current_timestamp as v from dual",
+    ),
+    ("dbtimezone", "select dbtimezone as v from dual"),
+    ("every", "select every(1 = 1) as v from dual"),
+    (
+        "from_vector",
+        "select from_vector(to_vector('[1,2]')) as v from dual",
+    ),
+    (
+        "iteration_number",
+        "select v from dual model dimension by (0 as d) measures (0 as v) \
+         rules iterate (2) (v[0] = iteration_number)",
+    ),
+    ("localtimestamp", "select localtimestamp as v from dual"),
+    (
+        "ora_invoking_user",
+        "select ora_invoking_user as v from dual",
+    ),
+    (
+        "ora_invoking_userid",
+        "select ora_invoking_userid as v from dual",
+    ),
+    (
+        "scn_to_timestamp",
+        "select scn_to_timestamp(timestamp_to_scn(systimestamp)) as v from dual",
+    ),
+    (
+        "sys_xmlagg",
+        "select sys_xmlagg(xmlelement(\"a\", 1)) as v from dual",
+    ),
+    ("sysdate", "select sysdate as v from dual"),
+    ("systimestamp", "select systimestamp as v from dual"),
+    (
+        "timestamp_to_scn",
+        "select timestamp_to_scn(systimestamp) as v from dual",
+    ),
+    (
+        "timestampdiff",
+        "select timestampdiff(day, sysdate, sysdate + 1) as v from dual",
+    ),
+    ("to_vector", "select to_vector('[1,2]') as v from dual"),
+    ("treat", "select treat('{\"a\":1}' as json) as v from dual"),
+    ("uid", "select uid as v from dual"),
+    ("user", "select user as v from dual"),
+    (
+        "value",
+        "select value(x) as v from table(sys.odcivarchar2list('a')) x",
+    ),
+    (
+        "vector_dims",
+        "select vector_dims(to_vector('[1,2]')) as v from dual",
+    ),
+    (
+        "xmlagg",
+        "select xmlagg(xmlelement(\"a\", 1)) as v from dual",
+    ),
+    ("xmlcolattval", "select xmlcolattval(dummy) as v from dual"),
+    ("xmlelement", "select xmlelement(\"a\", 1) as v from dual"),
+    (
+        "xmlexists",
+        "select 1 as v from dual where xmlexists('/a' passing xmltype('<a/>'))",
+    ),
+    (
+        "xmlforest",
+        "select xmlforest(dummy as \"a\") as v from dual",
+    ),
+    ("xmlparse", "select xmlparse(content '<a/>') as v from dual"),
+    ("xmlpi", "select xmlpi(name \"a\") as v from dual"),
+    (
+        "xmlroot",
+        "select xmlroot(xmltype('<a/>'), version '1.0') as v from dual",
+    ),
+    (
+        "xmlsequence",
+        "select value(x) as v from table(xmlsequence(xmltype('<a/>'))) x",
+    ),
+    (
+        "xmlserialize",
+        "select xmlserialize(content xmltype('<a/>') as clob) as v from dual",
+    ),
+];
+
+/// What the SQL editor suggests on Oracle (SDB-754) exists on the server: its own list in
+/// `v$sqlfn_metadata`, and the rest by running it. A name missing here means the server changed:
+/// run `scripts/suggested-functions-oracle.sh`.
+#[tokio::test]
+async fn every_suggested_function_exists() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let Some((host, port)) = server() else { return };
+    let ws = accounts("oracle-suggested", &host, port);
+    let dba = ws.open_with("dba", DBA_PASSWORD).await;
+    // One text of every name is longer than a VARCHAR2: a CLOB.
+    let catalog = value(
+        &dba,
+        "select json_arrayagg(name returning clob) \
+         from (select distinct lower(name) as name from v$sqlfn_metadata)",
+    )
+    .await;
+    dba.close().await;
+    let catalog: BTreeSet<&str> = catalog
+        .trim_matches(['[', ']'])
+        .split(',')
+        .map(|name| name.trim_matches('"'))
+        .collect();
+    assert!(catalog.contains("nvl"), "{catalog:?}");
+    let suggested = suggested_functions(Engine::Oracle);
+    let off_the_catalog: BTreeSet<&str> = suggested
+        .iter()
+        .map(|function| function.name.as_str())
+        .filter(|name| !catalog.contains(name))
+        .collect();
+    assert_eq!(
+        off_the_catalog,
+        SUGGESTED_OFF_THE_CATALOG
+            .iter()
+            .map(|(name, _)| *name)
+            .collect(),
+        "suggested, and not in v$sqlfn_metadata"
+    );
+    let open = ws.open("ora").await;
+    for (name, sql) in SUGGESTED_OFF_THE_CATALOG {
+        assert_eq!(
+            value(&open, &format!("select count(*) from ({sql})")).await,
+            "1",
+            "{name}"
+        );
+    }
+    assert!(
+        failure(&open, "select spelaion_no_such_function(1) from dual")
+            .await
+            .is_some_and(|e| e.contains("ORA-00904"))
+    );
+    open.close().await;
 }
