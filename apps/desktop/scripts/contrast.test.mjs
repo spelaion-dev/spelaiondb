@@ -392,6 +392,31 @@ test("a segmented control's options keep their text at 4.5:1 in both themes", ()
   }
 });
 
+// The border of a field says where to type (SDB-739, WCAG 1.4.11): 3:1 on each surface a field
+// sits on. The dividers' --line was 1.29:1 there and --line-strong 1.67:1.
+test("the fields' border reaches 3:1 on its surfaces in both themes", () => {
+  for (const [name, theme] of [["light", light], ["dark", dark]]) {
+    for (const surface of ["--panel", "--sidebar", "--bg", "--editor-bg"]) {
+      const ratio = contrast(tokenColor(theme, "--line-field"), tokenColor(theme, surface));
+      assert.ok(ratio >= 3, `--line-field on ${surface} is ${ratio.toFixed(2)}:1 in the ${name} theme`);
+    }
+  }
+});
+
+test("every kind of field has the fields' border", () => {
+  const borders = new Map();
+  postcss.parse(css).walkRules((rule) => {
+    const border = rule.nodes.findLast((node) => node.prop === "border" || node.prop === "border-color");
+    if (border) for (const selector of rule.selectors) borders.set(selector, border.value);
+  });
+  for (const selector of [
+    "select", 'input[type="text"]', 'input[type="password"]', 'input[type="number"]', 'input[type="search"]',
+    ".explorer-filter-field", ".tag-input", ".tab-rename", ".editor-find-field", ".table-clause", ".cell-viewer-editor",
+    ".connection-form textarea.description", ".connection-form textarea.session-setup", ".new-table-element-fields textarea",
+    "textarea.tasks-sql", ".command-palette .palette-input",
+  ]) assert.match(borders.get(selector) ?? "none", /var\(--line-field\)$/, selector);
+});
+
 // One segmented control (SDB-605): the old bordered `.segmented`, its chosen option --fg on
 // --accent-soft and no arrow keys, does not come back beside `.segment-control`.
 test("the only segmented control is .segment-control", () => {
