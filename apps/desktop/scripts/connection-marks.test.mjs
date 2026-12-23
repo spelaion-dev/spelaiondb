@@ -1,6 +1,7 @@
 // Which of a connection's marks fit after its name in the explorer (src/connectionMarks.ts), run
 // by `npm run build` with `node --test`.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fitMarks } from "../src/connectionMarks.ts";
 
@@ -20,6 +21,25 @@ test("a type's name that does not fit does not hide the SSH mark after it", () =
 test("the type's dot stays even with no room at all", () => {
   assert.deepEqual(fitMarks(0, [dot, production, ssh]), [true, false, false]);
   assert.deepEqual(fitMarks(6, [dot, production, ssh]), [true, false, false]);
+});
+
+test("Production's icon stays with no room at all, as another type's dot does (SDB-735)", () => {
+  const icon = { width: 14, gap: 4, required: true };
+  assert.deepEqual(fitMarks(0, [icon, production, ssh]), [true, false, false]);
+  assert.deepEqual(fitMarks(55, [icon, production, ssh]), [true, false, true]);
+});
+
+test("a collapsed Production is told by a shape and by its name, not only by its color", () => {
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+  const rule = (selector) => {
+    const start = css.indexOf(`\n${selector} {`);
+    assert.ok(start >= 0, selector);
+    return css.slice(start, css.indexOf("}", start));
+  };
+  assert.match(rule(".connection-marks .type-badge:has(> .type-badge-text.mark-out) .type-badge-mark"), /display: block/);
+  assert.match(rule(".connection-marks .type-badge.badge-prod:has(> .type-badge-text.mark-out)"), /background: none/);
+  // Out of sight, and still read by a screen reader.
+  assert.match(rule(".connection-marks .type-badge-text.mark-out"), /visibility: visible;\s+clip-path/);
 });
 
 test("marks are taken in order: an earlier one that fits wins over a later one", () => {

@@ -1,6 +1,7 @@
 // What follows a connection's name in the explorer (`.connection-marks`): the type's dot, then
 // the type's name, the SSH mark and a few tags. The name keeps its width; the marks take what is
-// left. The dot always stays, since the type is what tells environments apart (ADR-029); every
+// left. The dot always stays, since the type is what tells environments apart (ADR-029), and it
+// is an icon for Production, so that its shape says it and not only its color (SDB-735); every
 // other mark is shown whole or not at all, in order, and one that does not fit never hides a
 // smaller one after it.
 import { useCallback, useLayoutEffect, useRef } from "react";

@@ -2914,7 +2914,7 @@ try {
             const style = getComputedStyle(box);
             const rect = box.getBoundingClientRect();
             // Read only by screen readers.
-            if (rect.width <= 1 || rect.height <= 1) break;
+            if (rect.width <= 1 || rect.height <= 1 || style.clipPath === "inset(50%)") break;
             if (style.textOverflow === "ellipsis") ellipsis = true;
             const clips = (overflow) => overflow === "hidden" || overflow === "clip";
             const outside = (a0, a1, b0, b1) => a0 < b0 - 1 || a1 > b1 + 1;
@@ -5425,7 +5425,7 @@ try {
     const viewRow = page.getByRole("button", { name: "Expand or collapse big_orders", exact: true });
     const viewNode = page.locator(".node", { has: viewRow }).last();
     await viewRow.locator(".twisty").click();
-    await viewNode.getByRole("button", { name: "Dependencies", exact: true }).click();
+    await viewNode.getByRole("treeitem", { name: "Dependencies", exact: true }).click();
     const dependencies = page.getByRole("region", { name: "Dependencies of big_orders" });
     await dependencies.locator("tbody tr", { hasText: "orders" }).waitFor();
     assert.deepEqual(
