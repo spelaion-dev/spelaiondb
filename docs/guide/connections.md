@@ -37,6 +37,9 @@ It accepts `postgres://`, `mysql://`, `mariadb://`, `sqlserver://`, their `jdbc:
   pasted connection is always personal.
 - **Password:** kept in the system keychain, asked every time, or read from an environment
   variable. It is never written to the connection file.
+  On Linux, the form warns you if the default keyring only lives in memory: passwords saved in it
+  are lost when it restarts. To keep them, make a saved keyring the default one (in GNOME's
+  *Passwords and Keys*, right-click a keyring and choose **Set as default**).
 
 ## Let AI agents use the connection
 

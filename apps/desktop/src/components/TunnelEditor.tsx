@@ -9,7 +9,8 @@
 import { useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { chooseOpenFile } from "../dialogs";
-import { useKeychainAvailable } from "../keychain";
+import { useKeychain } from "../keychain";
+import { KeychainNote } from "./KeychainNote";
 import { call, commands, type BeforeDraftItem, type HopDraft, type KubernetesDraftItem, type PasswordMode, type ProxyDraft, type SshAuthItem, type SsmDraftItem, type TunnelDraft, type TunnelItem } from "../api";
 import { useApp, useDialogs } from "../store";
 import { questionOpen } from "../tabState";
@@ -253,12 +254,12 @@ export function TunnelEditor(props: {
   }, [confirmDelete, deletedName, mode.personal, profileRoot]);
   // Without a system keychain a new tunnel asks for its passwords; an edited one keeps what
   // its file says (a repository file is the team's) unless the user unticks it.
-  const keychain = useKeychainAvailable();
+  const keychain = useKeychain();
   /** An edited password field's hint: keep the stored password, or there is none to keep. */
   const storedPlaceholder = (stored: boolean) =>
-    stored ? t("auth.keepPlaceholder") : keychain === false ? "" : t("auth.notStoredPlaceholder");
+    stored ? t("auth.keepPlaceholder") : keychain === "missing" ? "" : t("auth.notStoredPlaceholder");
   useEffect(() => {
-    if (keychain !== false || editing) return;
+    if (keychain !== "missing" || editing) return;
     setHops((list) => list.map((hop) => ({ ...hop, savePassword: false })));
     setProxy((current) => ({ ...current, savePassword: false }));
   }, [keychain, editing]);
@@ -695,19 +696,19 @@ export function TunnelEditor(props: {
                             type="checkbox"
                             aria-label={`${label} ${t("fields.savePassword")}`}
                             checked={hop.savePassword}
-                            disabled={keychain === false && !hop.savePassword}
+                            disabled={keychain === "missing" && !hop.savePassword}
                             onChange={(e) => updateHop(i, { savePassword: e.target.checked })}
                           />
                           {t("fields.savePassword")}
                         </label>
-                        {keychain === false && <p className="muted small">{t("auth.noKeychainHint")}</p>}
+                        <KeychainNote keychain={keychain} saving={hop.savePassword} />
                       </>
                     ))}
                   <p className="muted small">{t(`tunnel.methodHints.${hop.method}`)}</p>
                 </fieldset>
               );
             })}
-            <button type="button" className="add-hop" onClick={() => setHops((list) => [...list, emptyHop(keychain !== false)])}>
+            <button type="button" className="add-hop" onClick={() => setHops((list) => [...list, emptyHop(keychain !== "missing")])}>
               {t("tunnel.addHop")}
             </button>
 
@@ -768,13 +769,13 @@ export function TunnelEditor(props: {
                         type="checkbox"
                         aria-label={t("tunnel.proxySavePassword")}
                         checked={proxy.savePassword}
-                        disabled={keychain === false && !proxy.savePassword}
+                        disabled={keychain === "missing" && !proxy.savePassword}
                         onChange={(e) => updateProxy({ savePassword: e.target.checked })}
                       />
                       {t("tunnel.proxySavePassword")}
                     </label>
                   )}
-                  {proxy.user.trim() && proxyHasPassword(proxy.kind) && !proxy.fixedMode && keychain === false && <p className="muted small">{t("auth.noKeychainHint")}</p>}
+                  {proxy.user.trim() && proxyHasPassword(proxy.kind) && !proxy.fixedMode && <KeychainNote keychain={keychain} saving={proxy.savePassword} />}
                   {!proxyHasPassword(proxy.kind) && <p className="muted small">{t("tunnel.socks4Hint")}</p>}
                   <p className="muted small">{hops.length === 0 ? t("tunnel.proxyAloneHint") : t("tunnel.proxyHint")}</p>
                 </>

@@ -30,7 +30,8 @@ import { TagInput } from "./TagInput";
 import { refreshConnections } from "./Sidebar";
 import { chooseFolder, chooseOpenFile, chooseSavePath } from "../dialogs";
 import { confirmOpenTransactions, reviewChanges } from "../connect";
-import { useKeychainAvailable } from "../keychain";
+import { useKeychain } from "../keychain";
+import { KeychainNote } from "./KeychainNote";
 import { ensureEditorAccess } from "../connectionCopies";
 import { saveHistoryPreference } from "../historyPreference";
 import { fieldList } from "../fieldNames";
@@ -597,9 +598,9 @@ function ConnectionForm(props: {
   const [savePassword, setSavePassword] = useState(initial ? initial.passwordMode !== "prompt" : true);
   // Without a system keychain a new connection asks for its password; an edited one keeps
   // what its file says (a repository file is the team's) unless the user unticks it.
-  const keychain = useKeychainAvailable();
+  const keychain = useKeychain();
   useEffect(() => {
-    if (keychain === false && !initial) setSavePassword(false);
+    if (keychain === "missing" && !initial) setSavePassword(false);
   }, [keychain, initial]);
   const [useTunnel, setUseTunnel] = useState(Boolean(initial?.tunnel));
   // Kubernetes and an SSH tunnel exclude each other (the core rejects both).
@@ -1107,7 +1108,7 @@ function ConnectionForm(props: {
               value={password}
               autoComplete="off"
               placeholder={editing && initial?.passwordMode === "keychain" && savePassword
-                ? props.passwordStored ? t("auth.keepPlaceholder") : keychain === false ? "" : t("auth.notStoredPlaceholder")
+                ? props.passwordStored ? t("auth.keepPlaceholder") : keychain === "missing" ? "" : t("auth.notStoredPlaceholder")
                 : ""}
               onChange={(e) => { setPassword(e.target.value); changed(); }}
             />
@@ -1116,12 +1117,13 @@ function ConnectionForm(props: {
             <input
               type="checkbox"
               checked={savePassword}
-              disabled={keychain === false && !savePassword}
+              disabled={keychain === "missing" && !savePassword}
               onChange={(e) => { setSavePassword(e.target.checked); changed(); }}
             />
             {t("fields.savePassword")}
           </label>
-          <p className="muted small">{keychain === false ? t("auth.noKeychainHint") : savePassword ? t("auth.savedHint") : t("auth.askHint")}</p>
+          {keychain !== "missing" && <p className="muted small">{savePassword ? t("auth.savedHint") : t("auth.askHint")}</p>}
+          <KeychainNote keychain={keychain} saving={savePassword} />
           {google && <p className="muted small">{t("fields.googleCredentialHint")}</p>}
         </>
       )}

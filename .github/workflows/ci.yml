@@ -186,7 +186,7 @@ jobs:
       # builds, shows its output and fails the job if it failed (system-packages.sh).
       - name: Install the system libraries in the background
         if: steps.scope.outputs.rust != 'false'
-        run: bash .github/workflows/system-packages.sh install libdbus-1-dev pkg-config libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+        run: bash .github/workflows/system-packages.sh install libdbus-1-dev pkg-config libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev gnome-keyring dbus
       # Only installs kind and kubectl: the cluster is created below, in the background. Its
       # name is given so the action deletes it when the job ends.
       - if: steps.scope.outputs.rust != 'false'
@@ -250,6 +250,19 @@ jobs:
       # Build the tests first: the services are only needed to run them.
       - if: steps.scope.outputs.rust != 'false'
         run: cargo test --workspace --locked --no-run
+      # A keyring that loses its passwords is told from one that keeps them (SDB-228), against a
+      # gnome-keyring of the test's own. Named, as the Windows job's: it must have run.
+      - name: Test a Linux keyring that is only in memory
+        if: steps.scope.outputs.rust != 'false'
+        timeout-minutes: 5
+        run: |
+          cargo test --locked -p spelaion-config --test config -- --ignored --exact \
+            linux_keyring::a_default_keyring_only_in_memory_is_told_from_a_saved_one \
+            | tee "$RUNNER_TEMP/keyring-test.log"
+          if ! grep -q " 1 passed;" "$RUNNER_TEMP/keyring-test.log"; then
+            echo "::error::The Linux keyring test did not run: was it renamed?"
+            exit 1
+          fi
       # The engines that are plugins (ADR-042): this repository never compiles one. The builds
       # plugins.toml pins are downloaded and let in only with the pinned hashes, and the
       # tests run through them. With nothing pinned this fetches nothing.

@@ -112,6 +112,19 @@ impl fmt::Display for SecretRef {
     }
 }
 
+/// What the system keychain does with a password saved in it, as far as can be known without
+/// saving one: for the places that offer to save it to say so first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeychainState {
+    /// There is no keychain: nothing can be saved ([`KEYCHAIN_UNAVAILABLE`]).
+    Missing,
+    /// It answers, but it is only in memory: what is saved is lost when it restarts (SDB-228).
+    /// On Linux, a Secret Service whose default collection is its `session` one.
+    InMemory,
+    /// It keeps what is saved. Also when it cannot say: a save that fails is reported then.
+    Kept,
+}
+
 /// Access to the outside world to resolve secrets. In production it is [`SystemBackend`];
 /// in tests, an in-memory one.
 pub trait SecretBackend: Send + Sync {
@@ -134,6 +147,15 @@ pub trait SecretBackend: Send + Sync {
     /// error: only its absence is.
     fn keychain_available(&self) -> bool {
         true
+    }
+    /// Whether there is a keychain and it keeps what is saved. [`Self::keychain_available`] is
+    /// the cheaper question of whoever only reads or writes it.
+    fn keychain_state(&self) -> KeychainState {
+        if self.keychain_available() {
+            KeychainState::Kept
+        } else {
+            KeychainState::Missing
+        }
     }
     /// This backend as something that outlives the resolver, for reading a password again while
     /// its session is open (a Google access token's reference, ADR-095 point 4). `None`, the
@@ -345,6 +367,42 @@ fn ensure_store() -> Result<(), String> {
     Ok(())
 }
 
+/// Whether what `store` holds is lost when it, the session or the computer restarts.
+fn only_in_memory(store: &keyring_core::CredentialStore) -> bool {
+    use keyring_core::CredentialPersistence::{EntryOnly, ProcessOnly, UntilLogout, UntilReboot};
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if store
+        .as_any()
+        .is::<dbus_secret_service_keyring_store::Store>()
+    {
+        return default_collection_in_memory();
+    }
+    matches!(
+        store.persistence(),
+        EntryOnly | ProcessOnly | UntilLogout | UntilReboot
+    )
+}
+
+/// The Secret Service's collection that is never written to disk, in gnome-keyring.
+#[cfg(all(unix, not(target_os = "macos")))]
+const SESSION_COLLECTION: &str = "/org/freedesktop/secrets/collection/session";
+
+/// Whether passwords are saved in the Secret Service's in-memory collection, because its
+/// `default` alias points there (gnome-keyring with no keyring of its own to save in). Only the
+/// alias is read: no collection is unlocked, so nobody is asked anything. A service that does
+/// not answer is not said to lose anything.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn default_collection_in_memory() -> bool {
+    use dbus_secret_service::{EncryptionType, SecretService};
+    // Plain: no secret travels through this connection.
+    let Ok(service) = SecretService::connect(EncryptionType::Plain) else {
+        return false;
+    };
+    service
+        .get_default_collection()
+        .is_ok_and(|collection| &*collection.path == SESSION_COLLECTION)
+}
+
 fn keychain_entry(account: &str) -> Result<keyring_core::Entry, String> {
     ensure_store()?;
     keyring_core::Entry::new(KEYCHAIN_SERVICE, account).map_err(|e| e.to_string())
@@ -391,6 +449,16 @@ impl SecretBackend for SystemBackend {
 
     fn keychain_available(&self) -> bool {
         ensure_store().is_ok()
+    }
+
+    fn keychain_state(&self) -> KeychainState {
+        if ensure_store().is_err() {
+            return KeychainState::Missing;
+        }
+        match keyring_core::get_default_store() {
+            Some(store) if only_in_memory(store.as_ref()) => KeychainState::InMemory,
+            Some(_) | None => KeychainState::Kept,
+        }
     }
 
     fn other_app_keychain_get(
@@ -461,6 +529,10 @@ impl SecretBackend for SystemBackendWithLimit {
 
     fn keychain_available(&self) -> bool {
         SystemBackend.keychain_available()
+    }
+
+    fn keychain_state(&self) -> KeychainState {
+        SystemBackend.keychain_state()
     }
 
     fn other_app_keychain_get(

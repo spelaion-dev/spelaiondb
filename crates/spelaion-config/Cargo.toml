@@ -70,6 +70,9 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 # crypto-rust: the secret travels encrypted over D-Bus without depending on OpenSSL.
 dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
+# The library under that store, which does not say where the default collection is: asked
+# whether it is the in-memory one (secrets.rs, SDB-228).
+dbus-secret-service = "4.1"
 
 [dev-dependencies]
 proptest.workspace = true

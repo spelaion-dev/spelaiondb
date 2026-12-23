@@ -26,6 +26,30 @@ impl From<NameFilterItem> for spelaion_driver_api::NameFilter {
     }
 }
 
+/// What the system keychain does with a password saved in it (`spelaion-config`'s
+/// `KeychainState`).
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum KeychainStateItem {
+    /// There is none: passwords are asked when connecting.
+    Missing,
+    /// It is only in memory: what is saved is lost when it restarts.
+    InMemory,
+    /// It keeps what is saved, or cannot say.
+    Kept,
+}
+
+impl From<spelaion_config::KeychainState> for KeychainStateItem {
+    fn from(state: spelaion_config::KeychainState) -> Self {
+        use spelaion_config::KeychainState;
+        match state {
+            KeychainState::Missing => Self::Missing,
+            KeychainState::InMemory => Self::InMemory,
+            KeychainState::Kept => Self::Kept,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum FilterKindItem {

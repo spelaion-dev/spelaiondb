@@ -7,11 +7,13 @@ import type { TFunction } from "i18next";
 import { call, commands } from "../api";
 import type { ProgramKindItem, RepositoryProgramsItem_Serialize } from "../bindings";
 import { errorText, type Loaded } from "../dialogState";
+import { useKeychain } from "../keychain";
 import { usePreferences } from "../preferences";
 import { tabLabel } from "../connect";
 import { useApp, useDialogs } from "../store";
 import { refreshConnections } from "./Sidebar";
 import { DialogFooter, DialogFrame } from "./DialogFrame";
+import { KeychainNote } from "./KeychainNote";
 
 export function Dialogs() {
   const password = useDialogs((s) => s.password);
@@ -65,6 +67,7 @@ function PasswordDialog() {
   const request = useDialogs((s) => s.password);
   const [value, setValue] = useState("");
   const [remember, setRemember] = useState(false);
+  const keychain = useKeychain();
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
   if (!request) return null;
@@ -98,6 +101,7 @@ function PasswordDialog() {
           {t("rememberPassword")}
         </label>
       )}
+      {request.canRemember && <KeychainNote keychain={keychain} saving />}
     </Modal>
   );
 }
@@ -742,6 +746,7 @@ function InteractionDialog() {
   const [value, setValue] = useState("");
   // Off each time the question opens (ADR-090): remembering is the person's choice every time.
   const [remember, setRemember] = useState(false);
+  const keychain = useKeychain();
   if (!item) return null;
   const canRemember = item.request.kind === "secret" && item.request.label.kind === "keyPassphrase" && item.request.label.canRemember;
   const answer = (accept: boolean) => {
@@ -822,6 +827,7 @@ function InteractionDialog() {
           {t("rememberPassphrase")}
         </label>
       )}
+      {canRemember && <KeychainNote keychain={keychain} saving />}
     </Modal>
   );
 }

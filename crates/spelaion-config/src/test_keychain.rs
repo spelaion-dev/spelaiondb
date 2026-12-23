@@ -23,6 +23,11 @@ use keyring_core::{Credential, CredentialPersistence, Entry, Error, Result};
 
 use crate::atomic_file::{self, NewFileMode};
 
+/// Added to the file's name, the empty file that makes this keychain say it is only in memory
+/// (SDB-228), as a Linux one may be: the smoke sees what the app says then. It keeps its entries
+/// all the same.
+const IN_MEMORY_MARK: &str = ".in-memory";
+
 /// Service → account → password, as written to the file.
 type Entries = BTreeMap<String, BTreeMap<String, String>>;
 
@@ -124,7 +129,13 @@ impl CredentialStoreApi for Store {
     }
 
     fn persistence(&self) -> CredentialPersistence {
-        CredentialPersistence::UntilDelete
+        let mut mark = self.shared.path.clone().into_os_string();
+        mark.push(IN_MEMORY_MARK);
+        if Path::new(&mark).exists() {
+            CredentialPersistence::UntilReboot
+        } else {
+            CredentialPersistence::UntilDelete
+        }
     }
 }
 
@@ -300,6 +311,28 @@ mod tests {
         ));
         assert!(password.set_password("fake-s3cret").is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "not json");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn it_says_it_is_only_in_memory_while_its_mark_is_there() {
+        let dir = folder("in-memory");
+        let store = Store::new(&dir.join("keychain.json"));
+        assert!(matches!(
+            store.persistence(),
+            CredentialPersistence::UntilDelete
+        ));
+        let mark = dir.join("keychain.json.in-memory");
+        std::fs::write(&mark, "").unwrap();
+        assert!(matches!(
+            store.persistence(),
+            CredentialPersistence::UntilReboot
+        ));
+        std::fs::remove_file(mark).unwrap();
+        assert!(matches!(
+            store.persistence(),
+            CredentialPersistence::UntilDelete
+        ));
         let _ = std::fs::remove_dir_all(dir);
     }
 
