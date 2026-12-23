@@ -113,8 +113,9 @@ jobs:
       # Firebird 5 (SDB-319), through its pinned plugin.
       SPELAION_TEST_FIREBIRD: 127.0.0.1:13150
       SPELAION_TEST_INFLUXDB: 127.0.0.1:18181
-      # GreptimeDB (SDB-344), a MySQL connection through the MySQL plugin; its PostgreSQL port
-      # only for the barrier test (SDB-343). Second phase, with the warehouses.
+      # GreptimeDB (SDB-344), a MySQL connection through the MySQL plugin, and its
+      # PostgreSQL port, for the barrier (SDB-343) and the explorer (SDB-752).
+      # Second phase, with the warehouses.
       SPELAION_TEST_GREPTIME_MYSQL: 127.0.0.1:18402
       SPELAION_TEST_GREPTIME_PG: 127.0.0.1:18403
       SPELAION_TEST_GIZMOSQL: 127.0.0.1:31337
