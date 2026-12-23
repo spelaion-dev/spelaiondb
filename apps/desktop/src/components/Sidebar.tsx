@@ -64,6 +64,7 @@ import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { copyConnection, duplicateConnection, pasteConnection, pasteFromClipboard } from "../connectionCopies";
 import { isTextField, useFocusedPaste } from "../focusedPaste";
 import { topDialog } from "../modalFocus";
+import { useTreeKeys } from "../treeKeys";
 import { ExplorerFilterDialog, isFilterEmpty, type FilterKind } from "./ExplorerFilterDialog";
 import { EngineIcon } from "./EngineIcon";
 import { useFittingMarks } from "../connectionMarks";
@@ -82,6 +83,7 @@ import { TypeBadge } from "./TypeBadge";
 import { openFound } from "./OpenObjectDialog";
 import { ObjectMenu } from "./ObjectMenu";
 import { Submenu } from "./Submenu";
+import { TreeChildren, TreeRow } from "./TreeRow";
 import { MissingPlugin } from "./MissingPlugin";
 import { FolderMenuButton } from "./FolderMenu";
 import { HideSidePanelButton } from "./SidePanelButtons";
@@ -589,16 +591,14 @@ function CollectionNode({ session, identity, object }: { session: string; identi
   };
   return (
     <div className="node">
-      <div
+      <TreeRow
         ref={row}
-        className={`row leaf-row${revealed}`}
+        name={object.name}
+        className={`leaf-row${revealed}`}
         title={object.comment ?? undefined}
-        tabIndex={0}
+        onOpen={() => void open()}
         onDoubleClick={() => void open()}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") void open();
-          handleCopyKey(e, session, () => [{ schema: object.schema, names: [object.name] }], setError);
-        }}
+        onKeyDown={(e) => handleCopyKey(e, session, () => [{ schema: object.schema, names: [object.name] }], setError)}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY });
@@ -607,7 +607,7 @@ function CollectionNode({ session, identity, object }: { session: string; identi
         <TreeIcon kind="table" />
         <span className="label">{object.name}</span>
         {object.comment && <span className="muted small">{object.comment}</span>}
-      </div>
+      </TreeRow>
       {error && <div className="error small">{error}</div>}
       {menu && (
         <ObjectMenu at={menu} onClose={() => setMenu(null)}>
@@ -632,23 +632,18 @@ function DetailRow({ label, icon, onOpen }: { label: string; icon: TreeIconKind;
   const { t } = useTranslation("shell");
   return (
     <div className="node">
-      <div
-        className="row leaf-row"
-        role="button"
-        tabIndex={0}
+      <TreeRow
+        name={label}
+        className="leaf-row"
         title={t("tableDetails.openHint", { shortcut: keyText("openOverview") })}
         onClick={onOpen}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            onOpen();
-          }
-        }}
+        onToggle={onOpen}
+        onOpen={onOpen}
       >
         <span className="twisty" />
         <TreeIcon kind={icon} />
         <span className="label">{label}</span>
-      </div>
+      </TreeRow>
     </div>
   );
 }
@@ -677,10 +672,10 @@ function LeafRow({
   const [dropping, setDropping] = useState(false);
   return (
     <div className="node">
-      <div
-        className="row leaf-row"
+      <TreeRow
+        name={label}
+        className="leaf-row"
         title={detail}
-        tabIndex={target ? 0 : undefined}
         onKeyDown={(e) => {
           if (target && isDropKey(e)) setDropping(true);
         }}
@@ -693,7 +688,7 @@ function LeafRow({
         <TreeIcon kind={icon} />
         <span className="label">{label}</span>
         <span className="muted small">{detail}</span>
-      </div>
+      </TreeRow>
       {menu && target && (
         <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <DropMenuItem
@@ -863,12 +858,12 @@ function BookmarkRow({ bookmark }: { bookmark: BookmarkItem }) {
   };
   return (
     <div className="node">
-      <div
-        className="row leaf-row"
-        role="button"
-        tabIndex={0}
-        aria-label={t("bookmarkOpen", { name: label })}
+      <TreeRow
+        name={t("bookmarkOpen", { name: label })}
+        className="leaf-row"
+        aria-description={where}
         title={t("bookmarkHint")}
+        onOpen={open}
         onClick={(e) => {
           if (e.detail === 1) showBookmark(bookmark);
         }}
@@ -878,10 +873,7 @@ function BookmarkRow({ bookmark }: { bookmark: BookmarkItem }) {
           setMenu({ x: e.clientX, y: e.clientY });
         }}
         onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            open();
-          } else if (isDropKey(e)) remove();
+          if (isDropKey(e)) remove();
         }}
       >
         <span className="bookmark-star" aria-hidden="true">
@@ -889,7 +881,7 @@ function BookmarkRow({ bookmark }: { bookmark: BookmarkItem }) {
         </span>
         <span className="label">{label}</span>
         <span className="muted small">{where}</span>
-      </div>
+      </TreeRow>
       {menu && (
         <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <button role="menuitem" onClick={open}>
@@ -979,12 +971,11 @@ function RecentRow({ row }: { row: ShownRecentConnection }) {
   };
   return (
     <div className="node">
-      <div
-        className="row leaf-row"
-        role="button"
-        tabIndex={0}
+      <TreeRow
+        name={t("recentOpen", { name: connection.name })}
+        className="leaf-row"
         data-recent-connection={connection.id}
-        aria-label={t("recentOpen", { name: connection.name })}
+        onOpen={open}
         title={`${t("recentHint")}\n${t("recentUsedAt", { when: at })}`}
         onClick={(e) => {
           if (e.detail === 1) show();
@@ -995,17 +986,14 @@ function RecentRow({ row }: { row: ShownRecentConnection }) {
           setMenu({ x: e.clientX, y: e.clientY });
         }}
         onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            open();
-          } else if (isDropKey(e)) remove();
+          if (isDropKey(e)) remove();
         }}
       >
         <EngineIcon engine={connection.engineMark} fallback={connection.engine} />
         <span className="label">{connection.name}</span>
         <span className="muted small recent-detail">{recentDetail(connection)}</span>
         <span className="muted small recent-when">{whenText}</span>
-      </div>
+      </TreeRow>
       {menu && (
         <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <button role="menuitem" onClick={open}>
@@ -1305,10 +1293,10 @@ function DatabaseObjectFolders({ objects, filter }: { objects: ServerObjectItem[
         return items.length > 0 && (
           <Folder key={folder} label={t(`folders.${folder}`)} count={items.length} forceOpen={filter !== ""}>
             {items.map((o) => (
-              <div key={`${o.kind}:${o.name}`} className="row leaf-row" title={o.detail ?? ""}>
+              <TreeRow key={`${o.kind}:${o.name}`} name={o.name} className="leaf-row" title={o.detail ?? ""}>
                 <span className="label">{o.name}</span>
                 {o.detail && <span className="muted small">{o.detail}</span>}
-              </div>
+              </TreeRow>
             ))}
           </Folder>
         );
@@ -1360,10 +1348,10 @@ function AccountRow({ object, kind, actions, onAct }: {
   };
   return (
     <div className="node">
-      <div
-        className="row leaf-row"
+      <TreeRow
+        name={object.name}
+        className="leaf-row"
         title={object.detail ?? ""}
-        tabIndex={any ? 0 : undefined}
         onKeyDown={(e) => {
           if (canDrop && isDropKey(e)) act("drop");
           else if (any && (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) {
@@ -1380,7 +1368,7 @@ function AccountRow({ object, kind, actions, onAct }: {
       >
         <span className="label">{object.name}</span>
         {object.detail && <span className="muted small">{object.detail}</span>}
-      </div>
+      </TreeRow>
       {menu && any && (
         <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           {canPassword && <button role="menuitem" onClick={() => act("password")}>{t("accounts.passwordMenu")}</button>}
@@ -1437,8 +1425,12 @@ function Folder({
   }, [reveal]);
   return (
     <div className="node">
-      <div
-        className="row folder-row"
+      <TreeRow
+        name={label}
+        className="folder-row"
+        expanded={open}
+        onToggle={forceOpen ? undefined : () => setOpen(!open)}
+        onOpen={onOpenView}
         onContextMenu={(e) => {
           if (!onConfigureFilter && !create) return;
           e.preventDefault();
@@ -1447,22 +1439,6 @@ function Folder({
         onClick={() => { if (!onOpenView) setOpen(!open); }}
         onDoubleClick={onOpenView}
         title={onOpenView ? t("tableDetails.openHint", { shortcut: keyText("openOverview") }) : undefined}
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        aria-label={t("toggleFolder", { name: label })}
-        onKeyDown={(e) => {
-          if (onOpenView && e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-            e.preventDefault();
-            e.stopPropagation();
-            onOpenView();
-            return;
-          }
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            setOpen(!open);
-          }
-        }}
       >
         <span
           className="twisty"
@@ -1479,7 +1455,7 @@ function Folder({
           </span>
         )}
         {count !== undefined && <span className="muted small">{count.toLocaleString(i18n.language)}</span>}
-      </div>
+      </TreeRow>
       {menu && (onConfigureFilter || create) && (
         <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           {create && (
@@ -1506,7 +1482,7 @@ function Folder({
           )}
         </ObjectMenu>
       )}
-      {open && <div className="children">{children}</div>}
+      {open && <TreeChildren>{children}</TreeChildren>}
     </div>
   );
 }
@@ -1553,6 +1529,7 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
   /** What the last paste of a connection (Ctrl+V) went wrong with. */
   const [pasteError, setPasteError] = useState<string | null>(null);
   const tree = useRef<HTMLDivElement>(null);
+  const keys = useTreeKeys(tree);
   // Ctrl+V with the focus on the explorer (a row, not a text field such as the filter): a
   // connection from the clipboard, checked by the core as untrusted text. Taken before the event
   // reaches its target, which on WebKitGTK can be the SQL editor that last held the selection.
@@ -1782,7 +1759,7 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
   /** Right click, the Menu key and Shift+F10 on a folder's row or title. */
   const folderMenuHandlers = (scope: string, path: string): Pick<React.HTMLAttributes<HTMLElement>, "onContextMenu" | "onKeyDown"> => {
     const open = (x: number, y: number, row: HTMLElement) => setFolderMenu({
-      kind: "folder", x, y, repository: scope || null, path, empty: !folderHolds(scope, path), restore: row.querySelector("button"),
+      kind: "folder", x, y, repository: scope || null, path, empty: !folderHolds(scope, path), restore: row,
     });
     return {
       onContextMenu: (e) => {
@@ -1798,6 +1775,11 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     };
   };
 
+  const toggleFolder = (key: string) => (filtering || explorer.connectedOnly ? setClosedFilteredFolders : setClosedFolders)((previous) => {
+    const next = new Set(previous);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
   const connectionRows = (items: ConnectionItem[]) => items.map((c) => (
     <ConnectionNode
       key={`${connectionTag(keyOf(c))}:${c.engine}`}
@@ -1820,9 +1802,12 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     // a title: it stays where it is.
     return (
       <div key={key} className={`connection-folder${blockClass(folder.scope, folder.path)}`} data-drop-folder={folder.path} data-drop-scope={folder.scope}>
-        <div
-          className={`row folder-row connection-folder-row${dropClass(folder.scope, folder.path)}${rowDragClass(row)}${outlinedFolder === row ? " revealed" : ""}`}
+        <TreeRow
+          name={folder.name}
+          className={`folder-row connection-folder-row${dropClass(folder.scope, folder.path)}${rowDragClass(row)}${outlinedFolder === row ? " revealed" : ""}`}
           data-row={row}
+          expanded={expanded}
+          onToggle={() => toggleFolder(key)}
           onPointerDown={folder.path === "" ? undefined : (e) => startDrag(e, { kind: "folder", scope: folder.scope, path: folder.path, from: parentFolder(folder.path) })}
           {...folderMenuHandlers(folder.scope, folder.path)}
           data-drop-folder={folder.path}
@@ -1832,13 +1817,10 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
           <button
             type="button"
             className="connection-folder-toggle"
+            tabIndex={-1}
             aria-label={t("toggleFolder", { name: folder.name })}
             aria-expanded={expanded}
-            onClick={() => (filtered ? setClosedFilteredFolders : setClosedFolders)((previous) => {
-              const next = new Set(previous);
-              if (next.has(key)) next.delete(key); else next.add(key);
-              return next;
-            })}
+            onClick={() => toggleFolder(key)}
           >
             <span className="twisty">
               <Icon name={expanded ? "chevronDown" : "chevronRight"} />
@@ -1847,11 +1829,11 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
             <span className="label">{folder.name}</span>
             <span className="muted small">{folderCount(folder).toLocaleString(i18n.language)}</span>
           </button>
-        </div>
-        <div className="connection-folder-children" hidden={!expanded}>
+        </TreeRow>
+        <TreeChildren className="connection-folder-children" hidden={!expanded}>
           {connectionRows(folder.items)}
           {[...folder.children.values()].map(renderFolder)}
-        </div>
+        </TreeChildren>
       </div>
     );
   };
@@ -1914,24 +1896,23 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     const empty = !connections.some((c) => c.folder === folder.root);
     return (
       <div key={key} className={`connection-folder folder-group${blockClass(folder.root, "")}`} data-drop-folder="" data-drop-scope={folder.root} role="group" aria-label={t("folderGroup", { name })}>
-        <div className="group-title folder-group-title" {...folderMenuHandlers(folder.root, "")}>
+        <TreeRow name={name} className="group-title folder-group-title" title={folder.path} expanded={expanded} onToggle={() => toggleFolder(key)} {...folderMenuHandlers(folder.root, "")}>
           <button
             type="button"
             className="connection-folder-toggle"
+            tabIndex={-1}
             aria-label={t("toggleFolder", { name })}
             aria-expanded={expanded}
             title={folder.path}
-            onClick={() => (filtered ? setClosedFilteredFolders : setClosedFolders)((previous) => {
-              const next = new Set(previous);
-              if (next.has(key)) next.delete(key); else next.add(key);
-              return next;
-            })}
+            onClick={() => toggleFolder(key)}
           >
             <Icon name={expanded ? "chevronDown" : "chevronRight"} />
             <span className="folder-group-name">{name}</span>
           </button>
           <button
             type="button"
+            // With the keyboard, a folder is closed from the "Open…" menu above.
+            tabIndex={-1}
             className="ghost icon-button folder-group-close"
             aria-label={t("closeFolder", { name })}
             title={t("closeFolder", { name })}
@@ -1940,13 +1921,13 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
           >
             <Icon name="x" />
           </button>
-        </div>
-        <div className="connection-folder-children" hidden={!expanded}>
+        </TreeRow>
+        <TreeChildren className="connection-folder-children" hidden={!expanded}>
           {folderBanners(folder)}
           {empty && <div className="empty small">{t("folderEmpty")}</div>}
           {connectionRows(repository.items)}
           {[...repository.children.values()].map(renderFolder)}
-        </div>
+        </TreeChildren>
       </div>
     );
   };
@@ -2023,6 +2004,9 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
                 if (e.key === "Escape") {
                   e.preventDefault();
                   useApp.getState().setExplorerFilter(filter === "" || filter === null ? null : "");
+                } else if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  keys.focus();
                 }
               }}
             />
@@ -2117,6 +2101,12 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
       )}
       <div
         ref={tree}
+        role="tree"
+        aria-label={t("connections")}
+        aria-multiselectable="true"
+        onKeyDown={keys.onKeyDown}
+        onFocus={keys.onFocus}
+        onBlur={keys.onBlur}
         className={`tree${dragging ? ` drag-active${dragging.target === null ? " drag-nowhere" : ""}` : ""}`}
         onContextMenu={(e) => {
           // The empty space only: every row has its own menu.
@@ -2444,10 +2434,10 @@ function ConnectionNode({
             ) : o.hasDefinition ? (
               <ServerObjectRow key={`${o.kind}:${o.name}`} identity={key} session={session} object={o} />
             ) : (
-              <div key={`${o.kind}:${o.name}`} className="row leaf-row" title={o.detail ?? ""}>
+              <TreeRow key={`${o.kind}:${o.name}`} name={o.name} className="leaf-row" title={o.detail ?? ""}>
                 <span className="label">{o.name}</span>
                 {o.detail && <span className="muted small">{o.detail}</span>}
-              </div>
+              </TreeRow>
             ),
           )}
         </Folder>
@@ -2474,6 +2464,15 @@ function ConnectionNode({
   // The type comes from the core (ADR-029).
   const kind = connection.kind;
   const stateText = t(connected ? "connectionState.connected" : "connectionState.notConnected");
+  /** What its marks say, for its tooltip and for screen readers. */
+  const facts = [
+    stateText,
+    kind ? t("typeTooltip", { name: kind.name }) : null,
+    connection.externalEngine ? t("notOursMarkHint", { engine: connection.externalEngine }) : null,
+    connection.tlsWarning ? tlsWarningText(t, connection.tlsWarning) : null,
+    connection.tunnel ? t("tunnel", { name: connection.tunnel }) : null,
+    connection.tags.length > 0 ? t("tagsTooltip", { tags: connection.tags.join(", ") }) : null,
+  ].filter((fact) => fact !== null);
   return (
     <div
       className="node"
@@ -2482,10 +2481,14 @@ function ConnectionNode({
         if (isRefreshKey(e)) void refreshAll();
       }}
     >
-      <div
+      <TreeRow
         ref={connectionRow}
-        className={`row connection-row${connectionRevealed}${dragClass}`}
-        tabIndex={-1}
+        name={connection.name}
+        aria-description={facts.join(", ")}
+        className={`connection-row${connectionRevealed}${dragClass}`}
+        expanded={open}
+        onToggle={() => void toggle()}
+        onOpen={newQuery}
         onPointerDown={(e) => onDragStart(e, { kind: "connection", tag, scope: scopeOf(connection), from: folderOf(connection) })}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -2510,6 +2513,7 @@ function ConnectionNode({
       >
         <button
           className="twisty"
+          tabIndex={-1}
           onClick={() => void toggle()}
           aria-expanded={open}
           aria-label={t("toggleConnection", { connection: connection.name })}
@@ -2526,14 +2530,7 @@ function ConnectionNode({
         <span
           className="label"
           // The description, then the state and the marks after the name, which may not fit.
-          title={connectionTooltip(connection, [
-            stateText,
-            kind ? t("typeTooltip", { name: kind.name }) : null,
-            connection.externalEngine ? t("notOursMarkHint", { engine: connection.externalEngine }) : null,
-            connection.tlsWarning ? tlsWarningText(t, connection.tlsWarning) : null,
-            connection.tunnel ? t("tunnel", { name: connection.tunnel }) : null,
-            connection.tags.length > 0 ? t("tagsTooltip", { tags: connection.tags.join(", ") }) : null,
-          ])}
+          title={connectionTooltip(connection, facts)}
         >
           {connection.name}
         </span>
@@ -2568,6 +2565,8 @@ function ConnectionNode({
               <button
                 key={tag}
                 type="button"
+                // With the keyboard, the quick filter's own tags do the same.
+                tabIndex={-1}
                 className="connection-tag"
                 aria-label={t("tagFilterHint", { tag })}
                 title={t("tagFilterHint", { tag })}
@@ -2586,7 +2585,7 @@ function ConnectionNode({
             {t("filtered")}
           </span>
         )}
-      </div>
+      </TreeRow>
       {rowNote && (
         <div className={`${rowNote.error ? "error" : "muted"} small row-note`} role={rowNote.error ? "alert" : "status"}>
           {rowNote.text}
@@ -2636,12 +2635,12 @@ function ConnectionNode({
           }}
           onClose={(restoreFocus) => {
             setRowMenu(null);
-            if (restoreFocus) connectionRow.current?.querySelector<HTMLButtonElement>(".twisty")?.focus();
+            if (restoreFocus) connectionRow.current?.focus();
           }}
         />
       )}
       {open && (
-        <div className="children">
+        <TreeChildren>
           {busy && <div className="muted small">{t(schemas ? "refreshing" : "connecting")}</div>}
           {error && <div className="error small">{error}</div>}
           {error && schemas === null && <MissingPlugin engine={connection.engine} />}
@@ -2651,7 +2650,7 @@ function ConnectionNode({
           {schemas && serverFolderNodes((folder) => !byDatabase || !inDatabase(folder))}
           {byDatabase && foldersFirst && databaseNodes}
           {!byDatabase && foldersFirst && schemaNodes}
-        </div>
+        </TreeChildren>
       )}
       {account?.action === "privileges" && (
         <PrivilegesDialog session={session} identity={key} target={account.target} databases={databases !== null && databases.kind !== "own" ? databases.databases : null} onClose={() => setAccount(null)} />
@@ -2854,12 +2853,22 @@ function DatabaseNode({
       />
     ));
   const label = own ? t("databases.own", { name: database.name }) : database.name;
+  /** Shows the connection that opens this database. */
+  const showOwner = () => {
+    if (!owner) return;
+    useApp.getState().setSidebarSection("connections");
+    useApp.getState().revealInExplorer({ connection: owner.connection });
+  };
   return (
     <div className="node database-node">
-      <div
+      <TreeRow
+        name={label}
         // A database with a connection of its own has no children here: it lines up as a leaf.
-        className={`row database-row${owner ? " leaf-row" : ""}`}
-        tabIndex={-1}
+        className={`database-row${owner ? " leaf-row" : ""}`}
+        aria-description={owner ? t("databases.ownedHint", { name: database.name, connection: owner.name }) : undefined}
+        expanded={owner ? undefined : open}
+        onToggle={owner ? undefined : () => void (open ? setOpen(false) : expand())}
+        onOpen={owner ? showOwner : () => void newQuery()}
         onContextMenu={(e) => {
           e.preventDefault();
           if (!owner) setMenu({ x: e.clientX, y: e.clientY });
@@ -2879,6 +2888,7 @@ function DatabaseNode({
         {!owner && (
           <button
             className="twisty"
+            tabIndex={-1}
             onClick={() => void (open ? setOpen(false) : expand())}
             aria-expanded={open}
             aria-label={t("databases.toggle", { name: database.name })}
@@ -2892,17 +2902,15 @@ function DatabaseNode({
         {owner && (
           <button
             type="button"
+            tabIndex={-1}
             className="link small"
             title={t("databases.ownedHint", { name: database.name, connection: owner.name })}
-            onClick={() => {
-              useApp.getState().setSidebarSection("connections");
-              useApp.getState().revealInExplorer({ connection: owner.connection });
-            }}
+            onClick={showOwner}
           >
             {t("databases.openOwner", { connection: owner.name })}
           </button>
         )}
-      </div>
+      </TreeRow>
       {menu && (
         <ObjectMenu at={menu} onClose={() => setMenu(null)} label={t("databases.menu", { name: database.name })}>
           <button type="button" role="menuitem" autoFocus onClick={() => { setMenu(null); void newQuery(); }}>{t("newQuery")}</button>
@@ -2922,12 +2930,12 @@ function DatabaseNode({
         </ObjectMenu>
       )}
       {open && !owner && (
-        <div className="children">
+        <TreeChildren>
           {busy && <div className="muted small">{t("connecting")}</div>}
           {error && <div className="error small" role="alert">{error}</div>}
           {own ? ownObjectNodes : <DatabaseObjectFolders objects={shownObjects} filter={filter} />}
           {schemaNodes}
-        </div>
+        </TreeChildren>
       )}
       {!open && error && <div className="error small row-note" role="alert">{error}</div>}
     </div>
@@ -2951,28 +2959,21 @@ function ServerObjectRow({ identity, session, object }: {
   };
   return (
     <div className="node">
-      <div
-        className="row leaf-row"
+      <TreeRow
+        name={object.name}
+        className="leaf-row"
+        onOpen={openDefinition}
         onDoubleClick={openDefinition}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY });
         }}
         title={object.detail ?? t("definitionHint")}
-        role="button"
-        tabIndex={0}
-        aria-label={t("openObject", { name: object.name })}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            openDefinition();
-          }
-        }}
       >
         <TreeIcon kind="folder" />
         <span className="label">{object.name}</span>
         {object.detail && <span className="muted small">{object.detail}</span>}
-      </div>
+      </TreeRow>
       {menu && (
         <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <button role="menuitem" data-action="openDefinition" onClick={openDefinition}>
@@ -3149,6 +3150,10 @@ function SchemaNode({
     (objects.some((o) => matchesFilter(o.name, inner)) || others.some((o) => matchesFilter(o.name, inner)));
   if (inner !== "" && !open && !anyMatch) return null;
 
+  /** Where a schema is a database (MySQL, MariaDB): a new query in it. */
+  const database = explorerDatabase(identity, schema);
+  const newQueryHere = database === undefined ? undefined : () => connectTabFromExplorer(useApp.getState().addTab(identity), session, database);
+
   return (
     <div
       className="node"
@@ -3156,20 +3161,15 @@ function SchemaNode({
         if (isRefreshKey(e)) refresh();
       }}
     >
-      <div
+      <TreeRow
         ref={schemaRow}
-        className={`row${schemaRevealed}`}
+        name={schema}
+        className={schemaRevealed}
+        expanded={open}
+        onToggle={() => void toggle()}
+        onOpen={newQueryHere}
         onClick={(e) => { if (e.detail === 1) void toggle(); }}
-        onDoubleClick={() => {
-          const database = explorerDatabase(identity, schema);
-          if (!database) return;
-          const tab = useApp.getState().addTab(identity);
-          connectTabFromExplorer(tab, session, database);
-        }}
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        aria-label={t("toggleSchema", { name: schema })}
+        onDoubleClick={newQueryHere}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY });
@@ -3178,11 +3178,6 @@ function SchemaNode({
           if (handleCopyKey(e, session, () => [{ schema: "", names: [schema] }], setError)) return;
           if (isDropKey(e)) {
             if (actions?.dropSchemas) act(() => dropSchema(identity, session, schema, onRefreshAll));
-            return;
-          }
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            void toggle();
           }
         }}
       >
@@ -3195,7 +3190,7 @@ function SchemaNode({
             {(objects.length + others.length).toLocaleString(i18n.language)}
           </span>
         )}
-      </div>
+      </TreeRow>
       {menu && (
         <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <CopyMenuItems
@@ -3279,7 +3274,7 @@ function SchemaNode({
         />
       )}
       {open && (
-        <div className="children">
+        <TreeChildren>
           {error && <div className="error small">{error}</div>}
           {objects &&
             SCHEMA_FOLDERS.map((folder) => {
@@ -3345,7 +3340,7 @@ function SchemaNode({
                 )
               );
             })}
-        </div>
+        </TreeChildren>
       )}
     </div>
   );
@@ -3503,6 +3498,7 @@ function ObjectNode({
   /** What "Copy" takes: every table chosen with Ctrl+click, or this one. */
   const copyPaths: ObjectPathItem[] = (chosen ? selection : [object]).map((o) => ({ schema: o.schema, names: [o.name] }));
   const rowCount = typeof count === "number" ? count : count === null ? object.estimatedRows : null;
+  const choose = () => useApp.getState().toggleExplorerSelection({ session, schema: object.schema, name: object.name });
   const countDescription = rowCount == null ? undefined : `${t(typeof count === "number" ? "sql.exactCount" : "sql.estimate")}: ${rowCount.toLocaleString(i18n.language)}`;
   return (
     <div
@@ -3511,13 +3507,18 @@ function ObjectNode({
         if (isRefreshKey(e)) refresh();
       }}
     >
-      <div
+      <TreeRow
         ref={objectRow}
-        className={`row${chosen ? " selected" : ""}${objectRevealed}`}
-        aria-selected={chosen}
+        name={object.name}
+        className={`${chosen ? "selected" : ""}${objectRevealed}`}
+        chosen={chosen}
+        expanded={open}
+        onToggle={() => void toggle()}
+        onOpen={preview}
+        onChoose={choose}
         onClick={(e) => {
           if (e.ctrlKey || e.metaKey) {
-            useApp.getState().toggleExplorerSelection({ session, schema: object.schema, name: object.name });
+            choose();
             return;
           }
           useApp.getState().clearExplorerSelection();
@@ -3528,25 +3529,14 @@ function ObjectNode({
           setMenu({ x: e.clientX, y: e.clientY });
         }}
         title={object.comment ?? t("viewRowsHint")}
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        aria-label={t("toggleObject", { name: object.name })}
-        aria-description={countDescription}
+        aria-description={[countDescription, object.comment].filter(Boolean).join(", ") || undefined}
         onKeyDown={(e) => {
           if (handleCopyKey(e, session, () => copyPaths, setError)) return;
           if (isRenameKey(e)) {
             if (canRename) rename();
             return;
           }
-          if (isDropKey(e)) {
-            drop();
-            return;
-          }
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            void toggle();
-          }
+          if (isDropKey(e)) drop();
         }}
       >
         <span
@@ -3576,7 +3566,7 @@ function ObjectNode({
             </span>
           )
         )}
-      </div>
+      </TreeRow>
       {menu && (
         <ObjectMenu at={menu} onClose={() => setMenu(null)} className="explorer-relation-menu">
           {/* Each item's `data-action` is the id of the same action in the command palette
@@ -3701,7 +3691,7 @@ function ObjectNode({
         />
       )}
       {open && details && (
-        <div className="children">
+        <TreeChildren>
           <Folder
             label={t("folders.columns")}
             count={details.columns.length}
@@ -3828,7 +3818,7 @@ function ObjectNode({
           )}
           <DetailRow label={t("folders.properties")} icon="properties" onOpen={() => openDetails("properties")} />
           <DetailRow label={t("folders.dependencies")} icon="dependencies" onOpen={() => openDetails("dependencies")} />
-        </div>
+        </TreeChildren>
       )}
     </div>
   );
@@ -3886,12 +3876,14 @@ function ColumnRow({
   }
   return (
     <div className="node">
-      <div
-        className={`row leaf-row${chosen ? " selected" : ""}`}
-        aria-selected={chosen}
+      <TreeRow
+        name={column.name}
+        className={`leaf-row${chosen ? " selected" : ""}`}
+        chosen={chosen}
         onClick={(e) => onChoose(e.ctrlKey || e.metaKey)}
+        onChoose={() => onChoose(true)}
         title={column.comment ?? ""}
-        tabIndex={0}
+        aria-description={[`${column.nativeType}${column.nullable ? "" : " not null"}`, column.comment].filter(Boolean).join(", ")}
         onKeyDown={(e) => {
           if (handleCopyKey(e, session, () => paths, setError)) return;
           if (isRenameKey(e)) setRenaming(true);
@@ -3910,7 +3902,7 @@ function ColumnRow({
           {column.nativeType}
           {column.nullable ? "" : " not null"}
         </span>
-      </div>
+      </TreeRow>
       {menu && (
         <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <CopyMenuItems session={session} paths={paths} close={() => setMenu(null)} onError={setError} />
@@ -4039,27 +4031,19 @@ function IndexNode({
   };
   return (
     <div className="node">
-      <div
-        className="row leaf-row"
+      <TreeRow
+        name={index.name}
+        className="leaf-row"
+        onOpen={openDefinition}
         onDoubleClick={openDefinition}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY });
         }}
         title={index.definition}
-        role="button"
-        tabIndex={0}
-        aria-label={t("openObject", { name: index.name })}
         onKeyDown={(e) => {
           if (handleCopyKey(e, session, () => paths, setError)) return;
-          if (isDropKey(e)) {
-            setDropping(true);
-            return;
-          }
-          if (e.key === "Enter") {
-            e.preventDefault();
-            openDefinition();
-          }
+          if (isDropKey(e)) setDropping(true);
         }}
       >
         <TreeIcon kind="indexes" />
@@ -4067,7 +4051,7 @@ function IndexNode({
         {(index.primary || index.unique) && (
           <span className="muted small">{index.primary ? "PRIMARY KEY" : "UNIQUE"}</span>
         )}
-      </div>
+      </TreeRow>
       {menu && (
         <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <button role="menuitem" data-action="openDefinition" onClick={openDefinition}>
@@ -4156,28 +4140,21 @@ function SchemaObjectNode({
             : object.detail;
   return (
     <div className="node">
-      <div
+      <TreeRow
         ref={row}
-        className={`row leaf-row${revealed}`}
+        name={object.name}
+        className={`leaf-row${revealed}`}
+        onOpen={openDefinition}
         onDoubleClick={openDefinition}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY });
         }}
         title={object.comment ?? t("definitionHint")}
-        role="button"
-        tabIndex={0}
-        aria-label={t("openObject", { name: object.name })}
+        aria-description={[detail, object.comment].filter(Boolean).join(", ") || undefined}
         onKeyDown={(e) => {
           if (handleCopyKey(e, session, () => [{ schema: object.schema, names: [object.name] }], setError)) return;
-          if (isDropKey(e)) {
-            drop();
-            return;
-          }
-          if (e.key === "Enter") {
-            e.preventDefault();
-            openDefinition();
-          }
+          if (isDropKey(e)) drop();
         }}
       >
         <TreeIcon kind={object.kind === "trigger" ? "triggers" : "folder"} />
@@ -4189,7 +4166,7 @@ function SchemaObjectNode({
         </span>
         <BookmarkStar bookmark={bookmark} />
         {detail && <span className="muted small">{detail}</span>}
-      </div>
+      </TreeRow>
       {menu && (
         <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <button role="menuitem" data-action="openDefinition" onClick={openDefinition}>

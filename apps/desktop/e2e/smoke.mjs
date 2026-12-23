@@ -833,6 +833,9 @@ try {
       }, [value, expected]);
     });
   }
+  /** A schema's row of one connection: another's role or schema can have the same name. */
+  const schemaRow = (connection, name) =>
+    page.locator(`.connection-row:has-text("${connection}")`).locator("xpath=..").getByRole("treeitem", { name, exact: true });
   // A plain object panel (ADR-100, point 2: the ER diagram, a notebook, the process monitor):
   // a --line border at --radius-panel and no shadow, the object bar first (the connection's logo
   // and name), its children rows divided by a line, never boxes or banners; `last` is the class
@@ -1360,7 +1363,7 @@ try {
   await shot("sdb-13-dropped");
   // It keeps working, and is still trusted: the explorer connects with no review of a change.
   await page.getByRole("button", { name: "Expand or collapse Shop (SQLite)", exact: true }).click();
-  await page.getByRole("button", { name: "Expand or collapse schema main", exact: true }).waitFor();
+  await page.getByRole("treeitem", { name: "main", exact: true }).waitFor();
   assert.equal(await page.getByRole("dialog", { name: "This changed since you trusted the repository" }).count(), 0);
   // Folding keeps the explorer session and its loaded schemas mounted. Searching temporarily
   // reveals matches and closing the search restores the folded state.
@@ -1378,7 +1381,7 @@ try {
   await page.locator('.connection-row:has-text("Shop (SQLite)")').waitFor({ state: "hidden" });
   await dockerFolder.focus();
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "Expand or collapse schema main", exact: true }).waitFor({ state: "visible" });
+  await page.getByRole("treeitem", { name: "main", exact: true }).waitFor({ state: "visible" });
   // Into a new nested folder from the dialog; the explorer's own session stays open (SDB-717).
   await (await connectionMenu("Shop (SQLite)")).getByRole("menuitem", { name: "Move to folder…" }).click();
   const moveDialog = page.getByRole("dialog", { name: "Move Shop (SQLite) to a folder" });
@@ -1391,7 +1394,7 @@ try {
   // It stays mounted while its parent is hidden, so inspect it even when it is not accessible.
   const euFolder = page.locator('button[aria-label="Expand or collapse eu"]');
   // Collapse all affects nested connection folders only; the live explorer stays mounted.
-  const nestedSchema = page.getByRole("button", { name: "Expand or collapse schema main", exact: true });
+  const nestedSchema = page.getByRole("treeitem", { name: "main", exact: true });
   await nestedSchema.waitFor();
   const collapseFolders = page.getByRole("button", { name: "Collapse all connection folders" });
   await collapseFolders.focus();
@@ -1452,7 +1455,7 @@ try {
     await folderRow("smoke-box").waitFor();
     assert.ok(existsSync(join(connections, "smoke-box")));
     // Inside a folder, from its menu opened with the keyboard.
-    await folderRow("smoke-box").getByRole("button").focus();
+    await folderRow("smoke-box").focus();
     await page.keyboard.press("Shift+F10");
     await page.waitForFunction(() => document.activeElement?.closest(".explorer-folder-menu"));
     await page.keyboard.press("Enter");
@@ -1476,7 +1479,7 @@ try {
       await inUse.locator(ROWS, { hasText: "1 row" }).waitFor();
     };
     // Its tree in the explorer, expanded.
-    const schema = page.getByRole("button", { name: "Expand or collapse schema main", exact: true });
+    const schema = page.getByRole("treeitem", { name: "main", exact: true });
     if (!(await schema.isVisible())) await page.getByRole("button", { name: "Expand or collapse Shop (SQLite)", exact: true }).click();
     await schema.waitFor();
     // Escape puts it back.
@@ -4638,7 +4641,7 @@ try {
     await page.locator(".sidebar .revealed", { hasText: "customer" }).waitFor();
     // The explorer as the next steps expect it: the schema and the connection folded again.
     {
-      const mainNode = page.getByRole("button", { name: "Expand or collapse schema main" });
+      const mainNode = page.getByRole("treeitem", { name: "main", exact: true });
       await mainNode.click();
       await page.locator('.connection-row:has-text("Shop (SQLite)") .twisty').click();
       await mainNode.waitFor({ state: "detached" });
@@ -5193,7 +5196,7 @@ try {
 
   step("explorer: view rows and generate SQL written by the core");
   await page.locator('.connection-row:has-text("Shop (SQLite)") .twisty').click();
-  const mainSchemaNode = page.getByRole("button", { name: "Expand or collapse schema main" });
+  const mainSchemaNode = page.getByRole("treeitem", { name: "main", exact: true });
   assert.equal(await mainSchemaNode.evaluate((el) => getComputedStyle(el).cursor), "pointer");
   await mainSchemaNode.click();
 
@@ -5201,9 +5204,9 @@ try {
   step("duplicate a table: its statements and what the copy keeps shown first, run in a tab of its own (SDB-394)", { needs: ["explorer: view rows and generate SQL written by the core"] });
   {
     // The Tables folder, opened here and closed again for the steps after it.
-    const tables = page.getByRole("button", { name: "Expand or collapse Tables", exact: true });
+    const tables = page.getByRole("treeitem", { name: "Tables", exact: true });
     await tables.click();
-    const customer = page.getByRole("button", { name: "Expand or collapse customer", exact: true });
+    const customer = page.getByRole("treeitem", { name: "customer", exact: true });
     await customer.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Duplicate table…" }).click();
     const duplicate = page.getByRole("dialog", { name: "Duplicate customer" });
@@ -5247,7 +5250,7 @@ try {
     const folded = (await shopRow.locator(".twisty").getAttribute("aria-expanded")) !== "true";
     if (folded) {
       await shopRow.locator(".twisty").click();
-      await page.getByRole("button", { name: "Expand or collapse schema main", exact: true }).waitFor();
+      await page.getByRole("treeitem", { name: "main", exact: true }).waitFor();
     }
     const menu = await connectionMenu("Shop (SQLite)");
     const labels = () => menu.getByRole("menuitem").evaluateAll((items) => items.map((item) => item.getAttribute("aria-label")));
@@ -5266,7 +5269,7 @@ try {
     // From the keyboard: Shift+F10 on the focused row opens it on its first action, the arrows
     // move, and Escape closes it and gives the focus back to the row.
     const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? null);
-    await shopRow.locator(".twisty").focus();
+    await shopRow.focus();
     await page.keyboard.press("Shift+F10");
     await menu.waitFor();
     assert.equal(await focused(), "New query");
@@ -5276,7 +5279,7 @@ try {
     assert.equal(await focused(), "New query");
     await page.keyboard.press("Escape");
     await menu.waitFor({ state: "detached" });
-    assert.ok(await shopRow.locator(".twisty").evaluate((el) => el === document.activeElement), "the focus is back on the row");
+    assert.ok(await shopRow.evaluate((el) => el === document.activeElement), "the focus is back on the row");
     // New query from the menu, as a double click on the name, opens a tab on this connection.
     const tabsBefore = await page.locator('.tabbar [role="tab"]').count();
     await (await connectionMenu("Shop (SQLite)")).getByRole("menuitem", { name: "New query" }).click();
@@ -5492,12 +5495,12 @@ try {
     await page.keyboard.press("Control+w");
   }
   // Objects are in folders by type (ADR-024), with how many each holds.
-  const tablesFolder = page.getByRole("button", { name: "Expand or collapse Tables", exact: true });
+  const tablesFolder = page.getByRole("treeitem", { name: "Tables", exact: true });
   assert.equal(await tablesFolder.evaluate((el) => getComputedStyle(el).cursor), "pointer");
   assert.equal(await tablesFolder.locator(".muted").innerText(), "3");
   await tablesFolder.click();
-  await page.getByRole("button", { name: "Expand or collapse Views", exact: true }).click();
-  const ordersNode = page.getByRole("button", { name: "Expand or collapse orders", exact: true });
+  await page.getByRole("treeitem", { name: "Views", exact: true }).click();
+  const ordersNode = page.getByRole("treeitem", { name: "orders", exact: true });
   const tabsBeforeGeneratedSql = await page.getByRole("tab").count();
   await ordersNode.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Generate SQL" }).click();
@@ -5513,14 +5516,14 @@ try {
   assert.equal(await copied(copiedBeforeSql + 1), "SELECT 42;");
   await shot("05f-generated-update");
   await generatedDialog.getByRole("button", { name: "Close", exact: true }).click();
-  await page.getByRole("button", { name: "Expand or collapse big_orders", exact: true }).click({ button: "right" });
+  await page.getByRole("treeitem", { name: "big_orders", exact: true }).click({ button: "right" });
   assert.equal(await page.getByRole("menuitem", { name: "Generate DELETE", exact: true }).count(), 0);
   await page.getByRole("menuitem", { name: "Open as SQL" }).click();
   await panel.locator(".cm-content", { hasText: "FROM big_orders" }).waitFor();
   assert.equal((await panel.locator(".cm-content").innerText()).trimEnd(), "SELECT *\nFROM big_orders\nLIMIT 100;");
   // "Edit source" on a view (ADR-047): the statement that replaces it opens in a new tab, not
   // run; SQLite has no OR REPLACE, so it drops the view first.
-  await page.getByRole("button", { name: "Expand or collapse big_orders", exact: true }).click({ button: "right" });
+  await page.getByRole("treeitem", { name: "big_orders", exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Edit source" }).click();
   await panel.locator(".cm-content", { hasText: "DROP VIEW IF EXISTS big_orders;" }).waitFor();
   assert.equal(
@@ -5530,7 +5533,7 @@ try {
   // A view's dependencies (SDB-393): SQLite reads the tables it uses from the program it
   // compiles for the view, and says what it does not record.
   {
-    const viewRow = page.getByRole("button", { name: "Expand or collapse big_orders", exact: true });
+    const viewRow = page.getByRole("treeitem", { name: "big_orders", exact: true });
     const viewNode = page.locator(".node", { has: viewRow }).last();
     await viewRow.locator(".twisty").click();
     await viewNode.getByRole("treeitem", { name: "Dependencies", exact: true }).click();
@@ -5547,15 +5550,15 @@ try {
     await viewRow.locator(".twisty").click();
   }
   // A trigger's definition, as SQLite keeps it, opens in a new tab and does not run.
-  await page.getByRole("button", { name: "Expand or collapse Triggers", exact: true }).click();
-  const triggerNode = page.getByRole("button", { name: "product_stock_check: open its definition", exact: true });
+  await page.getByRole("treeitem", { name: "Triggers", exact: true }).click();
+  const triggerNode = page.getByRole("treeitem", { name: "product_stock_check", exact: true });
   assert.equal(await triggerNode.locator(".muted").innerText(), "on product");
   await triggerNode.dblclick();
   await panel.locator(".cm-content", { hasText: "CREATE TRIGGER product_stock_check" }).waitFor();
   assert.match((await panel.locator(".cm-content").innerText()).trimEnd(), /^CREATE TRIGGER product_stock_check before update of stock on product[\s\S]*end;$/);
   await shot("05g-trigger-definition");
   // A table exposes all five detail folders, including its own triggers.
-  const productNode = page.getByRole("button", { name: "Expand or collapse product", exact: true });
+  const productNode = page.getByRole("treeitem", { name: "product", exact: true });
   assert.equal(await productNode.locator(".twisty").evaluate((el) => getComputedStyle(el).cursor), "pointer");
   assert.equal(await productNode.locator(".label").evaluate((el) => getComputedStyle(el).cursor), "pointer");
   await productNode.locator(".label").click();
@@ -5568,7 +5571,7 @@ try {
   await productNode.locator(".twisty").click();
   const productChildren = productNode.locator("xpath=..");
   for (const folder of ["Columns", "Constraints", "Foreign keys", "Indexes", "Triggers"]) {
-    const folderNode = productChildren.getByRole("button", { name: `Expand or collapse ${folder}`, exact: true });
+    const folderNode = productChildren.getByRole("treeitem", { name: folder, exact: true });
     await folderNode.waitFor();
     const expanded = await folderNode.getAttribute("aria-expanded");
     await folderNode.locator(".label").click();
@@ -5645,9 +5648,9 @@ try {
       await stockRow.getByRole("cell", { name: "5", exact: true }).waitFor();
       await overview.getByRole("row").filter({ hasText: "price" }).getByRole("cell", { name: "NUMERIC", exact: true }).waitFor();
       // The same form on one column, from the explorer's column menu, can open its SQL instead.
-      const productColumns = productChildren.getByRole("button", { name: "Expand or collapse Columns", exact: true }).locator("xpath=..");
-      if (await productChildren.getByRole("button", { name: "Expand or collapse Columns", exact: true }).getAttribute("aria-expanded") !== "true") {
-        await productChildren.getByRole("button", { name: "Expand or collapse Columns", exact: true }).locator(".twisty").click();
+      const productColumns = productChildren.getByRole("treeitem", { name: "Columns", exact: true }).locator("xpath=..");
+      if (await productChildren.getByRole("treeitem", { name: "Columns", exact: true }).getAttribute("aria-expanded") !== "true") {
+        await productChildren.getByRole("treeitem", { name: "Columns", exact: true }).locator(".twisty").click();
       }
       await productColumns.locator(".leaf-row", { hasText: /^name/ }).click({ button: "right" });
       await page.getByRole("menuitem", { name: "Edit column…" }).click();
@@ -5689,15 +5692,15 @@ try {
     await overview.waitFor({ state: "detached" });
   }
   // The arrow still expands the folder and exposes its entries.
-  const productTriggers = productChildren.getByRole("button", { name: "Expand or collapse Triggers", exact: true });
+  const productTriggers = productChildren.getByRole("treeitem", { name: "Triggers", exact: true });
   if (await productTriggers.getAttribute("aria-expanded") === "true") await productTriggers.locator(".twisty").click();
   await productTriggers.locator(".twisty").click();
-  await productChildren.getByRole("button", { name: "product_stock_check: open its definition", exact: true }).waitFor();
+  await productChildren.getByRole("treeitem", { name: "product_stock_check", exact: true }).waitFor();
   await productNode.locator(".twisty").click();
   // A table holds folders of its columns (open), constraints, foreign keys and indexes.
   await ordersNode.locator(".twisty").click();
   const ordersChildren = ordersNode.locator("xpath=..");
-  const columnsFolder = ordersChildren.getByRole("button", { name: "Expand or collapse Columns", exact: true });
+  const columnsFolder = ordersChildren.getByRole("treeitem", { name: "Columns", exact: true });
   await columnsFolder.waitFor();
   assert.equal(await columnsFolder.getAttribute("aria-expanded"), "true");
   // DBeaver's Advanced Copy (Ctrl+Shift+C): a column's name qualified as the core writes it.
@@ -5705,12 +5708,12 @@ try {
   await ordersChildren.locator(".leaf-row", { hasText: "customer_id" }).first().focus();
   await page.keyboard.press("Control+Shift+c");
   assert.equal(await copied(copiedBeforeColumn + 1), "orders.customer_id");
-  await ordersChildren.getByRole("button", { name: "Expand or collapse Constraints", exact: true }).locator(".twisty").click();
+  await ordersChildren.getByRole("treeitem", { name: "Constraints", exact: true }).locator(".twisty").click();
   await ordersChildren.locator(".row", { hasText: "PRIMARY KEY (id)" }).waitFor();
-  await ordersChildren.getByRole("button", { name: "Expand or collapse Foreign keys", exact: true }).locator(".twisty").click();
+  await ordersChildren.getByRole("treeitem", { name: "Foreign keys", exact: true }).locator(".twisty").click();
   await ordersChildren.locator(".row", { hasText: "(customer_id) → customer (id)" }).waitFor();
-  await ordersChildren.getByRole("button", { name: "Expand or collapse Indexes", exact: true }).locator(".twisty").click();
-  await ordersChildren.getByRole("button", { name: "orders_customer: open its definition", exact: true }).dblclick();
+  await ordersChildren.getByRole("treeitem", { name: "Indexes", exact: true }).locator(".twisty").click();
+  await ordersChildren.getByRole("treeitem", { name: "orders_customer", exact: true }).dblclick();
   await panel.locator(".cm-content", { hasText: "CREATE INDEX orders_customer" }).waitFor();
   assert.equal((await panel.locator(".cm-content").innerText()).trimEnd(), "CREATE INDEX orders_customer on orders (customer_id);");
   await shot("05g-table-folders");
@@ -5789,7 +5792,7 @@ try {
   assert.ok((await generatedEditor.inputValue()).includes("WHERE target.id = source.id"));
   await generatedDialog.getByRole("button", { name: "Close", exact: true }).click();
   // Ctrl+click chooses tables; their menu joins them on the foreign keys between them.
-  const customerRow = page.getByRole("button", { name: "Expand or collapse customer", exact: true });
+  const customerRow = page.getByRole("treeitem", { name: "customer", exact: true });
   await ordersNode.click({ modifiers: ["Control"] });
   await customerRow.click({ modifiers: ["Control"] });
   assert.equal(await ordersNode.getAttribute("aria-selected"), "true");
@@ -5917,8 +5920,8 @@ try {
   }
   // Refresh: a table created from a query tab appears with F5 on its schema, and "Refresh all
   // schemas" sees it go; open folders stay open.
-  const mainSchema = page.getByRole("button", { name: "Expand or collapse schema main" });
-  const probeNode = page.getByRole("button", { name: "Expand or collapse refresh_probe", exact: true });
+  const mainSchema = page.getByRole("treeitem", { name: "main", exact: true });
+  const probeNode = page.getByRole("treeitem", { name: "refresh_probe", exact: true });
   await replaceQuery(panel, "create table refresh_probe (id integer);\ninsert into refresh_probe values (1);");
   await run(panel);
   await panel.getByText("Statement 2: 1 row", { exact: false }).waitFor();
@@ -5943,7 +5946,7 @@ try {
   await panel.locator(ROWS, { hasText: "3 rows" }).waitFor();
   await mainSchema.focus();
   await page.keyboard.press("F5");
-  const renameProbe = page.getByRole("button", { name: "Expand or collapse rename_probe", exact: true });
+  const renameProbe = page.getByRole("treeitem", { name: "rename_probe", exact: true });
   await renameProbe.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Rename…" }).click();
   const renameDialog = page.getByRole("dialog", { name: "Rename rename_probe" });
@@ -5953,13 +5956,13 @@ try {
   await shot("05h-rename-dialog");
   await renameDialog.getByRole("button", { name: "Rename", exact: true }).click();
   await renameDialog.waitFor({ state: "detached" });
-  const renamedProbe = page.getByRole("button", { name: "Expand or collapse renamed_probe", exact: true });
+  const renamedProbe = page.getByRole("treeitem", { name: "renamed_probe", exact: true });
   await renamedProbe.waitFor();
   assert.equal(await renameProbe.count(), 0);
   // Metadata tabs apply the existing reviewed object action and refresh both views.
   await renamedProbe.locator(".twisty").click();
   const renamedChildren = renamedProbe.locator("xpath=..");
-  await renamedChildren.getByRole("button", { name: "Expand or collapse Columns", exact: true }).locator(".label").dblclick();
+  await renamedChildren.getByRole("treeitem", { name: "Columns", exact: true }).locator(".label").dblclick();
   const renamedOverview = page.getByRole("region", { name: "Columns of renamed_probe" });
   await renamedOverview.getByText("a", { exact: true }).waitFor();
   await renamedOverview.getByText("a", { exact: true }).locator("xpath=..").getByRole("button", { name: "Rename…" }).click();
@@ -6053,7 +6056,7 @@ try {
   await darkShot("sdb-21-create-table-dark");
   await newTable.getByRole("button", { name: "Create table" }).click();
   await newTable.waitFor({ state: "detached" });
-  const formTable = page.getByRole("button", { name: "Expand or collapse smoke_form_table", exact: true });
+  const formTable = page.getByRole("treeitem", { name: "smoke_form_table", exact: true });
   await formTable.waitFor();
   assert.equal(await tablesFolder.locator(".muted").innerText(), "4");
   await formTable.focus();
@@ -6064,7 +6067,7 @@ try {
   await formTable.waitFor({ state: "detached" });
   assert.equal(await tablesFolder.locator(".muted").innerText(), "3");
   // Open object by name (Ctrl+Shift+D): found in the catalog, opened, and shown in the tree.
-  const viewsFolder = page.getByRole("button", { name: "Expand or collapse Views", exact: true });
+  const viewsFolder = page.getByRole("treeitem", { name: "Views", exact: true });
   await viewsFolder.click();
   assert.equal(await viewsFolder.getAttribute("aria-expanded"), "false");
   await page.keyboard.press("Control+Shift+D");
@@ -6081,9 +6084,9 @@ try {
   await page.keyboard.press("Enter");
   await openObject.waitFor({ state: "detached" });
   await page.waitForFunction(() =>
-    document.querySelector('[aria-label="Expand or collapse Views"]')?.getAttribute("aria-expanded") === "true",
+    document.querySelector('[role="treeitem"][aria-label="Views"]')?.getAttribute("aria-expanded") === "true",
   );
-  await page.getByRole("button", { name: "Expand or collapse big_orders", exact: true }).waitFor();
+  await page.getByRole("treeitem", { name: "big_orders", exact: true }).waitFor();
   // The command palette (Ctrl+Shift+P): the registry's commands with their shortcuts, and the
   // objects the explorer has loaded with their actions. Nothing here changes the active tab.
   // Needs (e2e/steps.mjs): on Shop's tables and views, which the windows step left expanded.
@@ -6197,7 +6200,7 @@ try {
   await linkWithEditor.and(page.locator('[aria-pressed="true"]')).waitFor();
   await linkSaved(true);
   await page.waitForFunction(() =>
-    document.querySelector('[aria-label="Expand or collapse Views"]')?.getAttribute("aria-expanded") === "true",
+    document.querySelector('[role="treeitem"][aria-label="Views"]')?.getAttribute("aria-expanded") === "true",
   );
   // Two quick clicks: the second lands while the first is saving and is saved after it, never
   // dropped (SDB-83), so the toggle ends where it started, shown and saved.
@@ -6222,7 +6225,7 @@ try {
   // Bookmarks: listed above the connections; a click shows the object in the tree.
   await ordersNode.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Add bookmark" }).click();
-  const ordersBookmark = page.getByRole("button", { name: "Bookmark orders: open it", exact: true });
+  const ordersBookmark = page.getByRole("treeitem", { name: "Bookmark orders: open it", exact: true });
   await ordersBookmark.waitFor();
   assert.equal(await ordersBookmark.locator(".muted").innerText(), "Shop (SQLite) · main");
   await ordersNode.locator(".bookmark-star").waitFor();
@@ -6230,7 +6233,7 @@ try {
   assert.equal(await tablesFolder.getAttribute("aria-expanded"), "false");
   await ordersBookmark.click();
   await page.waitForFunction(() =>
-    document.querySelector('[aria-label="Expand or collapse Tables"]')?.getAttribute("aria-expanded") === "true",
+    document.querySelector('[role="treeitem"][aria-label="Tables"]')?.getAttribute("aria-expanded") === "true",
   );
   await shot("05j-bookmarks");
   await ordersBookmark.click({ button: "right" });
@@ -6247,9 +6250,9 @@ try {
   await quickFilter.waitFor();
   await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Filter the explorer");
   await page.keyboard.insertText("ord");
-  await page.getByRole("button", { name: "Expand or collapse customer", exact: true }).waitFor({ state: "detached" });
+  await page.getByRole("treeitem", { name: "customer", exact: true }).waitFor({ state: "detached" });
   await ordersNode.waitFor();
-  await page.getByRole("button", { name: "Expand or collapse big_orders", exact: true }).waitFor();
+  await page.getByRole("treeitem", { name: "big_orders", exact: true }).waitFor();
   assert.equal(await tablesFolder.locator(".muted").innerText(), "1");
   assert.equal(await page.locator('.connection-row:has-text("MariaDB (Docker)")').count(), 0);
   await page.keyboard.press("Escape");
@@ -6258,8 +6261,72 @@ try {
   await page.keyboard.press("Escape");
   await page.locator(".explorer-filter.open").waitFor({ state: "detached" });
   assert.equal(await tablesFolder.locator(".muted").innerText(), "3");
+  // The tree with the keyboard alone (SDB-731): from the quick filter to a table and its data, back
+  // to the same row, and a new query from the connection's row.
+  {
+    const tree = page.getByRole("tree", { name: "Connections", exact: true });
+    const focusedRow = () =>
+      page.evaluate(() => (document.activeElement?.getAttribute("role") === "treeitem" ? document.activeElement.getAttribute("aria-label") : null));
+    /** Presses a key until the row has the focus, passing by the others. */
+    const goTo = async (key, name) => {
+      for (let i = 0; i < 40 && (await focusedRow()) !== name; i++) await page.keyboard.press(key);
+      assert.equal(await focusedRow(), name);
+    };
+    /** Ctrl+Shift+F, until the quick filter has the focus: it takes it in the next frame. */
+    const toFilter = async () => {
+      await page.keyboard.press("Control+Shift+F");
+      await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Filter the explorer");
+    };
+    assert.equal(await tree.locator('[tabindex="0"]').count(), 1, "the tree is one Tab stop");
+    await toFilter();
+    await page.keyboard.insertText("product");
+    await ordersNode.waitFor({ state: "detached" });
+    await page.keyboard.press("ArrowDown");
+    assert.notEqual(await focusedRow(), null, "Down goes from the quick filter to the tree");
+    await page.keyboard.press("Home");
+    await goTo("ArrowDown", "product");
+    const productRow = page.getByRole("treeitem", { name: "product", exact: true });
+    assert.equal(await productRow.getAttribute("aria-level"), "4");
+    // Right opens it, then goes to what it holds; Left goes back to it, then closes it.
+    if ((await productRow.getAttribute("aria-expanded")) === "true") await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowRight");
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-expanded") === "true");
+    await productRow.locator("xpath=..").getByRole("treeitem", { name: "Columns", exact: true }).waitFor();
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await focusedRow(), "Columns");
+    await page.keyboard.press("ArrowLeft");
+    if ((await focusedRow()) === "Columns") await page.keyboard.press("ArrowLeft");
+    assert.equal(await focusedRow(), "product");
+    await page.keyboard.press("ArrowLeft");
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-expanded") === "false");
+    await shot("sdb-731-explorer-keyboard");
+    // Ctrl+Enter opens its data, as a double click; the way back finds the same row.
+    const tabs = page.locator('.tabbar [role="tab"]');
+    const tabsBefore = await tabs.count();
+    await page.keyboard.press("Control+Enter");
+    await page.locator(".tabbar .tab.active", { hasText: "product" }).waitFor();
+    await toFilter();
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await focusedRow(), "product");
+    if ((await tabs.count()) > tabsBefore) {
+      await page.keyboard.press("Control+w");
+      await page.waitForFunction((count) => document.querySelectorAll('.tabbar [role="tab"]').length === count, tabsBefore);
+    }
+    await toFilter();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.locator(".explorer-filter.open").waitFor({ state: "detached" });
+    // The connection's own row: Ctrl+Enter is a new query on it.
+    await productRow.focus();
+    await goTo("ArrowUp", "Shop (SQLite)");
+    await page.keyboard.press("Control+Enter");
+    await page.waitForFunction((count) => document.querySelectorAll('.tabbar [role="tab"]').length === count + 1, tabsBefore);
+    await page.keyboard.press("Control+w");
+    await page.waitForFunction((count) => document.querySelectorAll('.tabbar [role="tab"]').length === count, tabsBefore);
+    assert.equal(await tree.locator('[tabindex="0"]').count(), 1);
+  }
   // Filters as in DBeaver: right-click a folder, Configure filter…; the folder says it is filtered.
-  const customerNode = page.getByRole("button", { name: "Expand or collapse customer", exact: true });
+  const customerNode = page.getByRole("treeitem", { name: "customer", exact: true });
   const filterDialog = page.getByRole("dialog", { name: "Filter of tables, views and other objects for Shop (SQLite)" });
   await tablesFolder.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Configure filter…" }).click();
@@ -6298,7 +6365,7 @@ try {
   await customerNode.waitFor({ state: "detached" });
   await ordersNode.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Show only orders" }).click();
-  await page.getByRole("button", { name: "Expand or collapse product", exact: true }).waitFor({ state: "detached" });
+  await page.getByRole("treeitem", { name: "product", exact: true }).waitFor({ state: "detached" });
   assert.equal(await tablesFolder.locator(".muted").innerText(), "1");
   await tablesFolder.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Configure filter…" }).click();
@@ -6323,7 +6390,7 @@ try {
   assert.equal(await exactCount.innerText(), "50K");
   assert.equal(await ordersNode.getAttribute("aria-description"), "Exact row count: 50,000");
   await setLanguage("es");
-  const ordersNodeEs = page.getByRole("button", { name: "Expandir o contraer orders", exact: true });
+  const ordersNodeEs = page.getByRole("treeitem", { name: "orders", exact: true });
   const spanishCount = ordersNodeEs.locator('[title="Número exacto de filas: 50.000"]');
   await spanishCount.waitFor();
   assert.equal(await spanishCount.innerText(), new Intl.NumberFormat("es", { notation: "compact", maximumFractionDigits: 1 }).format(50_000));
@@ -7134,7 +7201,7 @@ try {
     // The table details' References: the keys of other tables that point to customer.
     await customerNode.locator(".twisty").click();
     const customerChildren = customerNode.locator("xpath=..");
-    const referencesFolder = customerChildren.getByRole("button", { name: "Expand or collapse References", exact: true });
+    const referencesFolder = customerChildren.getByRole("treeitem", { name: "References", exact: true });
     await referencesFolder.waitFor();
     assert.equal(await referencesFolder.locator(".muted").innerText(), "1");
     await referencesFolder.dblclick();
@@ -7627,7 +7694,7 @@ try {
     const queryTitle = (await page.locator(".tabbar .tab.active").innerText()).trim();
     const queryTab = page.locator(".tabbar .tab").filter({ hasText: new RegExp(`^${queryTitle}$`) });
     // Around one table: orders and the customer it points to, in crow's foot notation.
-    await page.getByRole("button", { name: "Expand or collapse orders", exact: true }).click({ button: "right" });
+    await page.getByRole("treeitem", { name: "orders", exact: true }).click({ button: "right" });
     await page.getByRole("menuitem", { name: "ER diagram of related tables" }).click();
     await page.locator(".tabbar .tab.active", { hasText: "orders · ER diagram" }).waitFor();
     const view = page.locator(".tab-panel:not([hidden]) .er-view");
@@ -7706,7 +7773,7 @@ try {
     // again the same from the palette, and its four exports still work. The restart step
     // opens it once more and deletes it.
     {
-      await page.getByRole("button", { name: "Expand or collapse orders", exact: true }).click({ button: "right" });
+      await page.getByRole("treeitem", { name: "orders", exact: true }).click({ button: "right" });
       await page.getByRole("menuitem", { name: "ER diagram of related tables" }).click();
       await page.locator(".tabbar .tab.active", { hasText: "orders · ER diagram" }).waitFor();
       await canvas.locator(".er-node").nth(1).waitFor();
@@ -7805,7 +7872,7 @@ try {
     }
 
     // The schema's explorer menu: the demo's three tables, product with no keys.
-    const mainRow = page.getByRole("button", { name: "Expand or collapse schema main" });
+    const mainRow = page.getByRole("treeitem", { name: "main", exact: true });
     await mainRow.scrollIntoViewIfNeeded();
     await mainRow.click({ button: "right" });
     await page.getByRole("menuitem", { name: "ER diagram", exact: true }).click();
@@ -7943,7 +8010,7 @@ try {
   {
     // SQLite's main with itself: the dialog, the core's reads and its report, without a script
     // to open. The round trips of every engine are the core's tests (ADR-070).
-    await page.getByRole("button", { name: "Expand or collapse schema main", exact: true }).first().click({ button: "right" });
+    await page.getByRole("treeitem", { name: "main", exact: true }).first().click({ button: "right" });
     await page.getByRole("menuitem", { name: "Compare schemas…" }).click();
     const compare = page.getByRole("dialog", { name: "Compare schemas" });
     await compare.locator('select[name="targetSchema"]').selectOption("main");
@@ -7990,9 +8057,8 @@ try {
     // Both connected in the explorer: B opened and folded again, then A, whose schema is the source.
     const twisty = (name) => page.getByRole("button", { name: `Expand or collapse ${name}`, exact: true });
     await twisty("Compare B").click();
-    // A schema's row is a div with the button role, so the path asks for the role, not the tag.
     const schemaAfter = (name) =>
-      page.locator(`.connection-row:has-text("${name}")`).locator('xpath=following::*[@role="button"][@aria-label="Expand or collapse schema main"][1]');
+      page.locator(`.connection-row:has-text("${name}")`).locator('xpath=following::*[@role="treeitem"][@aria-label="main"][1]');
     await schemaAfter("Compare B").waitFor();
     await twisty("Compare B").click();
     await twisty("Compare A").click();
@@ -8689,7 +8755,7 @@ try {
     await page.getByLabel("Password", { exact: true }).fill("spelaion");
     await page.getByRole("button", { name: "Connect", exact: true }).click();
     const pgNode = page.locator('.node:has(> .connection-row:has-text("Postgres (Docker)"))');
-    const rolesFolder = pgNode.getByRole("button", { name: "Expand or collapse Roles", exact: true });
+    const rolesFolder = pgNode.getByRole("treeitem", { name: "Roles", exact: true });
     await rolesFolder.click({ button: "right" });
     await page.getByRole("menuitem", { name: "New role…" }).click();
     const newRole = page.getByRole("dialog", { name: "New role" });
@@ -8810,12 +8876,12 @@ try {
     await run(makePanel);
     await makePanel.getByText("Statement 1: OK", { exact: false }).first().waitFor();
     await page.keyboard.press("Control+w");
-    const publicSchema = pgNode.getByRole("button", { name: "Expand or collapse schema public", exact: true });
+    const publicSchema = pgNode.getByRole("treeitem", { name: "public", exact: true });
     if ((await publicSchema.getAttribute("aria-expanded")) !== "true") await publicSchema.click();
     // Read the schema again: the view is new.
     await publicSchema.focus();
     await page.keyboard.press("F5");
-    const viewsFolder = pgNode.getByRole("button", { name: "Expand or collapse Materialized views", exact: true });
+    const viewsFolder = pgNode.getByRole("treeitem", { name: "Materialized views", exact: true });
     if ((await viewsFolder.getAttribute("aria-expanded")) !== "true") await viewsFolder.click();
     const viewRow = pgNode.locator(".row", { hasText: mv }).first();
     await viewRow.click({ button: "right" });
@@ -8871,16 +8937,16 @@ try {
     try {
       await (await connectionMenu("Postgres (Docker)")).getByRole("menuitem", { name: "Refresh all schemas" }).click();
       const pgNode = page.locator('.node:has(> .connection-row:has-text("Postgres (Docker)"))');
-      const partRow = pgNode.getByRole("button", { name: `Expand or collapse ${part}`, exact: true });
-      const publicSchema = pgNode.getByRole("button", { name: "Expand or collapse schema public", exact: true });
+      const partRow = pgNode.getByRole("treeitem", { name: part, exact: true });
+      const publicSchema = pgNode.getByRole("treeitem", { name: "public", exact: true });
       if ((await publicSchema.getAttribute("aria-expanded")) !== "true") await publicSchema.click();
-      const tables = pgNode.getByRole("button", { name: "Expand or collapse Tables", exact: true }).first();
+      const tables = pgNode.getByRole("treeitem", { name: "Tables", exact: true }).first();
       if ((await tables.getAttribute("aria-expanded")) !== "true") await tables.click();
       await partRow.waitFor();
       await partRow.locator(".twisty").click();
       // A partitioned table always has its Partitions: listed when the engine tells them. It is the
       // only partitioned table open in the explorer.
-      const partitionsFolder = pgNode.getByRole("button", { name: "Expand or collapse Partitions", exact: true });
+      const partitionsFolder = pgNode.getByRole("treeitem", { name: "Partitions", exact: true });
       await partitionsFolder.dblclick();
       const partitions = page.getByRole("region", { name: `Partitions of ${part}` });
       // The pinned plugin may not list partitions yet (its protocol is older than 1.2): it says so.
@@ -9579,7 +9645,7 @@ try {
         "",
       ].join("\r\n"),
     );
-    const mainSchema = page.getByRole("button", { name: "Expand or collapse schema main" });
+    const mainSchema = page.getByRole("treeitem", { name: "main", exact: true });
     await mainSchema.waitFor();
     await mainSchema.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Import data into a new table…" }).click();
@@ -10052,15 +10118,15 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.locator('.connection-row:has-text("MySQL (Docker)") .twisty').click();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await page.getByRole("button", { name: "Expand or collapse schema spelaion", exact: true }).waitFor();
+  await schemaRow("MySQL (Docker)", "spelaion").waitFor();
   assert.ok(await markDrawn(page.locator('.connection-row:has-text("MySQL (Docker)") .engine-mark')));
   await connectionsActivity.click();
   await sidebar.waitFor({ state: "hidden" });
   await connectionsActivity.click();
-  await page.getByRole("button", { name: "Expand or collapse schema spelaion", exact: true }).waitFor();
+  await schemaRow("MySQL (Docker)", "spelaion").waitFor();
   assert.equal(await page.getByRole("dialog").count(), 0);
   // System schemas only when asked for, in Settings → Explorer (a personal preference).
-  const systemSchema = page.getByRole("button", { name: "Expand or collapse schema information_schema" });
+  const systemSchema = page.getByRole("treeitem", { name: "information_schema", exact: true });
   assert.equal(await systemSchema.count(), 0);
   const setShowSystem = (checked) =>
     withSettings("explorer", async (settings) => {
@@ -10077,9 +10143,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // The test user only sees the schemas it has privileges on.
   const mysqlNode = page.locator(".node", { has: page.locator('.connection-row:has-text("MySQL (Docker)")') }).first();
   const schemaOrder = () =>
-    mysqlNode.locator('[aria-label^="Expand or collapse schema "]').evaluateAll((rows) =>
-      rows.map((row) => row.getAttribute("aria-label").replace("Expand or collapse schema ", "")),
-    );
+    mysqlNode.locator(":scope > .children > .node > .row:not(.folder-row)").evaluateAll((rows) => rows.map((row) => row.getAttribute("aria-label")));
   assert.deepEqual(await schemaOrder(), ["information_schema", "performance_schema", "spelaion"]);
   const setExplorerBox = (name, checked) =>
     withSettings("explorer", async (settings) => {
@@ -10169,7 +10233,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
       await dialog.getByRole("button", { name: "Create database", exact: true }).click();
       await dialog.waitFor({ state: "detached" });
       // The explorer reads the databases again, and the server has it as it was shown.
-      await page.getByRole("button", { name: `Expand or collapse schema ${newDatabase}`, exact: true }).waitFor();
+      await page.getByRole("treeitem", { name: newDatabase, exact: true }).waitFor();
       assert.equal(
         mysqlRoot(`SELECT CONCAT(DEFAULT_CHARACTER_SET_NAME, ' ', DEFAULT_COLLATION_NAME) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '${newDatabase}'`),
         "latin1 latin1_general_ci",
@@ -10178,7 +10242,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
       mysqlRoot(`DROP DATABASE IF EXISTS ${newDatabase}; REVOKE ALL ON \`${grantName}\`.* FROM 'spelaion'@'%'`);
     }
     await (await connectionMenu("MySQL (Docker)")).getByRole("menuitem", { name: "Refresh all schemas" }).click();
-    await page.getByRole("button", { name: `Expand or collapse schema ${newDatabase}`, exact: true }).waitFor({ state: "detached" });
+    await page.getByRole("treeitem", { name: newDatabase, exact: true }).waitFor({ state: "detached" });
   }
 
   // Uses the explorer's MySQL session (and its password) that MySQL query pages opened.
@@ -10187,7 +10251,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.locator('.connection-row:has-text("MySQL (Docker)") .label').dblclick();
   await panel.locator(".status-connected").waitFor();
   assert.equal(await page.getByRole("dialog").count(), 0);
-  const mysqlSchema = page.getByRole("button", { name: "Expand or collapse schema spelaion", exact: true });
+  const mysqlSchema = schemaRow("MySQL (Docker)", "spelaion");
   await mysqlSchema.dblclick();
   await panel.locator(".status-connected").waitFor();
   const selectedDatabase = panel.getByLabel("Database", { exact: true });
@@ -10210,14 +10274,14 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   if ((await mysqlSchema.getAttribute("aria-expanded")) !== "true") await mysqlSchema.click();
   await mysqlSchema.focus();
   await page.keyboard.press("F5");
-  const mysqlProcedures = mysqlSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Procedures", exact: true });
+  const mysqlProcedures = mysqlSchema.locator("xpath=..").getByRole("treeitem", { name: "Procedures", exact: true });
   await mysqlProcedures.click();
-  await page.getByRole("button", { name: `${procedure}: open its definition`, exact: true }).click({ button: "right" });
+  await page.getByRole("treeitem", { name: procedure, exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Generate CALL" }).click();
   await panel.locator(".cm-content", { hasText: `CALL \`spelaion\`.\`${procedure}\`` }).waitFor();
   assert.equal((await panel.locator(".cm-content").innerText()).trimEnd(), `CALL \`spelaion\`.\`${procedure}\`(:a, @b);\nSELECT @b AS \`b\`;`);
   // "Run…" (ADR-047): the call runs in a new tab, and the parameter form writes its values in.
-  await page.getByRole("button", { name: `${procedure}: open its definition`, exact: true }).click({ button: "right" });
+  await page.getByRole("treeitem", { name: procedure, exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Run…" }).click();
   const callParams = page.getByRole("dialog", { name: "Query parameters" });
   await callParams.getByLabel(":a").fill("41");
@@ -10231,7 +10295,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.keyboard.press("Control+c");
   assert.equal(await copied(copiedBeforeCall + 1), "42");
   // "Edit source": MySQL has no OR REPLACE for a procedure, so it is dropped and created again.
-  await page.getByRole("button", { name: `${procedure}: open its definition`, exact: true }).click({ button: "right" });
+  await page.getByRole("treeitem", { name: procedure, exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Edit source" }).click();
   await panel.locator(".cm-content", { hasText: `DROP PROCEDURE IF EXISTS \`spelaion\`.\`${procedure}\`;` }).waitFor();
   assert.match((await panel.locator(".cm-content").innerText()).trimEnd(), new RegExp(`^DROP PROCEDURE IF EXISTS \`spelaion\`\\.\`${procedure}\`;\\nDELIMITER \\$\\$\\nCREATE [\\s\\S]*PROCEDURE \`${procedure}\`[\\s\\S]*\\$\\$\\nDELIMITER ;$`));
@@ -10242,16 +10306,16 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   // the step before opened.
   step("editing table data: cells, NULL, delete and insert applied in one transaction", { needs: ["explorer: open a connected query for the selected database"] });
   if ((await mysqlSchema.getAttribute("aria-expanded")) !== "true") await mysqlSchema.click();
-  const mysqlTables = mysqlSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
+  const mysqlTables = mysqlSchema.locator("xpath=..").getByRole("treeitem", { name: "Tables", exact: true });
   if ((await mysqlTables.getAttribute("aria-expanded")) !== "true") await mysqlTables.click();
-  const smokeEditNode = page.getByRole("button", { name: `Expand or collapse ${smokeEdit}`, exact: true });
+  const smokeEditNode = page.getByRole("treeitem", { name: smokeEdit, exact: true });
   const estimate = smokeEditNode.locator('[title^="Estimated rows (from the planner, not counted): "]');
   await estimate.waitFor();
   assert.match(await estimate.innerText(), /^~\d/);
   // The MySQL forms prepare constraints and foreign keys in the SQL editor.
   await smokeEditNode.locator(".twisty").click();
   const mysqlDetails = smokeEditNode.locator("xpath=..");
-  await mysqlDetails.getByRole("button", { name: "Expand or collapse Columns", exact: true }).locator(".label").dblclick();
+  await mysqlDetails.getByRole("treeitem", { name: "Columns", exact: true }).locator(".label").dblclick();
   const mysqlColumnsView = page.getByRole("region", { name: `Columns of ${smokeEdit}` });
   // Size on disk, index size and row estimate from the catalog's statistics (SDB-24).
   const mysqlStats = mysqlColumnsView.getByRole("definition").filter({ hasText: /\d/ });
@@ -10273,7 +10337,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await mysqlColumnsView.waitFor();
   await page.keyboard.press("Control+w");
   for (const section of ["Constraints", "Foreign keys"]) {
-    await mysqlDetails.getByRole("button", { name: `Expand or collapse ${section}`, exact: true }).locator(".label").dblclick();
+    await mysqlDetails.getByRole("treeitem", { name: section, exact: true }).locator(".label").dblclick();
     const view = page.getByRole("region", { name: `${section} of ${smokeEdit}` });
     await view.getByRole("button", { name: "Add…" }).click();
     const form = page.getByRole("dialog", { name: `Add to ${section} of ${smokeEdit}` });
@@ -11335,9 +11399,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     const tableIn = async (connectionName, table) => {
       const node = page.locator(".connection-row", { hasText: connectionName }).locator("xpath=..");
       await expand(node.getByRole("button", { name: `Expand or collapse ${connectionName}`, exact: true }));
-      await expand(node.getByRole("button", { name: "Expand or collapse schema main", exact: true }));
-      await expand(node.getByRole("button", { name: "Expand or collapse Tables", exact: true }));
-      const row = node.getByRole("button", { name: `Expand or collapse ${table}`, exact: true });
+      await expand(node.getByRole("treeitem", { name: "main", exact: true }));
+      await expand(node.getByRole("treeitem", { name: "Tables", exact: true }));
+      const row = node.getByRole("treeitem", { name: table, exact: true });
       await row.waitFor();
       return row;
     };
@@ -12139,9 +12203,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for MongoDB (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  const mongoSchema = page.getByRole("button", { name: "Expand or collapse schema spelaion_smoke", exact: true });
+  const mongoSchema = page.getByRole("treeitem", { name: "spelaion_smoke", exact: true });
   if ((await mongoSchema.getAttribute("aria-expanded")) !== "true") await mongoSchema.click();
-  const collections = mongoSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Collections", exact: true });
+  const collections = mongoSchema.locator("xpath=..").getByRole("treeitem", { name: "Collections", exact: true });
   if ((await collections.getAttribute("aria-expanded")) !== "true") await collections.click();
   const tabsBeforeCollection = await page.getByRole("tab").count();
   await mongoSchema.locator("xpath=..").locator(".leaf-row", { hasText: new RegExp(`^${mongoCollection}`) }).dblclick();
@@ -12224,9 +12288,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for Redis (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  const redisSchema = page.getByRole("button", { name: "Expand or collapse schema 0", exact: true });
+  const redisSchema = page.getByRole("treeitem", { name: "0", exact: true });
   if ((await redisSchema.getAttribute("aria-expanded")) !== "true") await redisSchema.click();
-  const keysFolder = redisSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Keys", exact: true });
+  const keysFolder = redisSchema.locator("xpath=..").getByRole("treeitem", { name: "Keys", exact: true });
   if ((await keysFolder.getAttribute("aria-expanded")) !== "true") await keysFolder.click();
   const tabsBeforeKey = await page.getByRole("tab").count();
   await redisSchema.locator("xpath=..").locator(".leaf-row", { hasText: new RegExp(`^${redisKey}`) }).dblclick();
@@ -12293,9 +12357,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await risk.waitFor({ state: "detached" });
   // A table opens with the core's bounded statement, not the table data tab.
   await page.locator('.connection-row:has-text("Cassandra (Docker)") .twisty').click();
-  const cassandraSchema = page.getByRole("button", { name: `Expand or collapse schema ${keyspace}`, exact: true });
+  const cassandraSchema = page.getByRole("treeitem", { name: keyspace, exact: true });
   if ((await cassandraSchema.getAttribute("aria-expanded")) !== "true") await cassandraSchema.click();
-  const cassandraTables = cassandraSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
+  const cassandraTables = cassandraSchema.locator("xpath=..").getByRole("treeitem", { name: "Tables", exact: true });
   if ((await cassandraTables.getAttribute("aria-expanded")) !== "true") await cassandraTables.click();
   const tabsBeforeTable = await page.getByRole("tab").count();
   await cassandraSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^people/ }).dblclick();
@@ -12351,11 +12415,11 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for Firebird (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  const firebirdSchema = page.getByRole("button", { name: "Expand or collapse schema default", exact: true });
+  const firebirdSchema = page.getByRole("treeitem", { name: "default", exact: true });
   if ((await firebirdSchema.getAttribute("aria-expanded")) !== "true") await firebirdSchema.click();
-  const firebirdTables = firebirdSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
+  const firebirdTables = firebirdSchema.locator("xpath=..").getByRole("treeitem", { name: "Tables", exact: true });
   if ((await firebirdTables.getAttribute("aria-expanded")) !== "true") await firebirdTables.click();
-  await firebirdSchema.locator("xpath=..").getByRole("button", { name: `Expand or collapse ${firebirdTable}`, exact: true }).locator(".label").dblclick();
+  await firebirdSchema.locator("xpath=..").getByRole("treeitem", { name: firebirdTable, exact: true }).locator(".label").dblclick();
   await page.locator(".tabbar .tab.active", { hasText: firebirdTable }).waitFor();
   await page.locator(".tab-panel:not([hidden]) .table-range", { hasText: /rows 1–2/ }).waitFor();
   await shot("12a8-firebird");
@@ -12421,9 +12485,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for OrientDB (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  const orientdbSchema = page.getByRole("button", { name: "Expand or collapse schema spelaion", exact: true });
+  const orientdbSchema = schemaRow("OrientDB (Docker)", "spelaion");
   if ((await orientdbSchema.getAttribute("aria-expanded")) !== "true") await orientdbSchema.click();
-  const orientdbClasses = orientdbSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
+  const orientdbClasses = orientdbSchema.locator("xpath=..").getByRole("treeitem", { name: "Tables", exact: true });
   if ((await orientdbClasses.getAttribute("aria-expanded")) !== "true") await orientdbClasses.click();
   const tabsBeforeClass = await page.getByRole("tab").count();
   await orientdbSchema.locator("xpath=..").locator(".leaf-row", { hasText: new RegExp(`^${orientClass}`) }).dblclick();
@@ -12484,9 +12548,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for Couchbase (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  const couchbaseScope = page.getByRole("button", { name: "Expand or collapse schema spelaion._default", exact: true });
+  const couchbaseScope = page.getByRole("treeitem", { name: "spelaion._default", exact: true });
   if ((await couchbaseScope.getAttribute("aria-expanded")) !== "true") await couchbaseScope.click();
-  const couchbaseCollections = couchbaseScope.locator("xpath=..").getByRole("button", { name: "Expand or collapse Collections", exact: true });
+  const couchbaseCollections = couchbaseScope.locator("xpath=..").getByRole("treeitem", { name: "Collections", exact: true });
   if ((await couchbaseCollections.getAttribute("aria-expanded")) !== "true") await couchbaseCollections.click();
   const tabsBeforeCollectionOpen = await page.getByRole("tab").count();
   await couchbaseScope.locator("xpath=..").locator(".leaf-row", { hasText: /^_default/ }).dblclick();
@@ -12568,9 +12632,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for SurrealDB (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  const surrealdbSchema = page.getByRole("button", { name: "Expand or collapse schema main", exact: true });
+  const surrealdbSchema = page.getByRole("treeitem", { name: "main", exact: true });
   if ((await surrealdbSchema.getAttribute("aria-expanded")) !== "true") await surrealdbSchema.click();
-  const surrealdbTables = surrealdbSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Collections", exact: true });
+  const surrealdbTables = surrealdbSchema.locator("xpath=..").getByRole("treeitem", { name: "Collections", exact: true });
   if ((await surrealdbTables.getAttribute("aria-expanded")) !== "true") await surrealdbTables.click();
   const tabsBeforeSurrealTable = await page.getByRole("tab").count();
   await surrealdbSchema.locator("xpath=..").locator(".leaf-row", { hasText: new RegExp(`^${surrealTable}`) }).dblclick();
@@ -12720,9 +12784,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await panel.getByText(/add\(…\) is not read/).first().waitFor();
   // The explorer lists the root collections; opening one runs a bounded query.
   await page.locator('.connection-row:has-text("Firestore emulator (Docker)") .twisty').click();
-  const firestoreSchema = page.getByRole("button", { name: "Expand or collapse schema (default)", exact: true });
+  const firestoreSchema = page.getByRole("treeitem", { name: "(default)", exact: true });
   if ((await firestoreSchema.getAttribute("aria-expanded")) !== "true") await firestoreSchema.click();
-  const firestoreCollections = firestoreSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Collections", exact: true });
+  const firestoreCollections = firestoreSchema.locator("xpath=..").getByRole("treeitem", { name: "Collections", exact: true });
   if ((await firestoreCollections.getAttribute("aria-expanded")) !== "true") await firestoreCollections.click();
   const tabsBeforeFirestore = await page.getByRole("tab").count();
   await firestoreSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^smoke/ }).dblclick();
@@ -12798,9 +12862,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   // Scoped to this connection's tree: another engine's step has a `smoke` schema too.
   const harperNode = page.locator('.node:has(> .connection-row:has-text("Harper (Docker)"))');
-  const harperSchema = harperNode.getByRole("button", { name: `Expand or collapse schema ${harperDatabase}`, exact: true });
+  const harperSchema = harperNode.getByRole("treeitem", { name: harperDatabase, exact: true });
   if ((await harperSchema.getAttribute("aria-expanded")) !== "true") await harperSchema.click();
-  const harperTables = harperSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Tables", exact: true });
+  const harperTables = harperSchema.locator("xpath=..").getByRole("treeitem", { name: "Tables", exact: true });
   if ((await harperTables.getAttribute("aria-expanded")) !== "true") await harperTables.click();
   const tabsBeforeHarperTable = await page.getByRole("tab").count();
   await harperSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^items/ }).dblclick();
@@ -12893,9 +12957,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   // Scoped to this connection's tree: Harper's step has a `smoke` schema too.
   const couchdbNode = page.locator('.node:has(> .connection-row:has-text("CouchDB (Docker)"))');
-  const couchdbSchema = couchdbNode.getByRole("button", { name: `Expand or collapse schema ${couchDatabase}`, exact: true });
+  const couchdbSchema = couchdbNode.getByRole("treeitem", { name: couchDatabase, exact: true });
   if ((await couchdbSchema.getAttribute("aria-expanded")) !== "true") await couchdbSchema.click();
-  const couchdbCollections = couchdbSchema.locator("xpath=..").getByRole("button", { name: "Expand or collapse Collections", exact: true });
+  const couchdbCollections = couchdbSchema.locator("xpath=..").getByRole("treeitem", { name: "Collections", exact: true });
   if ((await couchdbCollections.getAttribute("aria-expanded")) !== "true") await couchdbCollections.click();
   const tabsBeforeAllDocs = await page.getByRole("tab").count();
   await couchdbSchema.locator("xpath=..").locator(".leaf-row", { hasText: /^_all_docs/ }).dblclick();
@@ -14504,7 +14568,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // ones), so the app below is closed with a port-forward running.
     await page.locator('.connection-row:has-text("PG in Kubernetes") .twisty').click();
     const asked = page.getByRole("dialog").getByText("Password for PG in Kubernetes");
-    const schema = page.getByRole("button", { name: "Expand or collapse schema public" });
+    const schema = page.getByRole("treeitem", { name: "public", exact: true });
     await asked.or(schema).first().waitFor();
     if (await asked.isVisible()) {
       await page.getByLabel("Password", { exact: true }).fill("spelaion");

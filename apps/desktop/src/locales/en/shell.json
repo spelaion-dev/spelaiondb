@@ -129,8 +129,6 @@
   "refresh": "Refresh",
   "refreshSchema": "Refresh schema",
   "refreshAllSchemas": "Refresh all schemas",
-  "toggleSchema": "Expand or collapse schema {{name}}",
-  "toggleObject": "Expand or collapse {{name}}",
   "viewRowsHint": "Double-click: view rows. Right-click: generate SQL",
   "connectionState": {
     "connected": "Connected",
@@ -145,7 +143,6 @@
   },
   "toggleFolder": "Expand or collapse {{name}}",
   "collapseAllFolders": "Collapse all connection folders",
-  "openObject": "{{name}}: open its definition",
   "openDefinition": "Generate DDL",
   "generatedSql": {
     "title": "Generated SQL",
