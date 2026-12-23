@@ -19,6 +19,7 @@ How to use SpelaionDB, one page per part of the app.
 | [Filtering what the explorer shows](explorer-filters.md) | Include and exclude patterns, Hide and Show only |
 | [Opening table data and generating SQL](explorer-table-data.md) | The table data tab, generated statements, DDL |
 | [Searching names and data](explorer-search.md) | Finding objects and values across connections |
+| [ER diagrams](explorer-diagrams.md) | Drawing tables and their relations, arranging and saving a diagram, exporting it, its keys |
 | [Editing data in a table](explorer-editing.md) | Changing cells, applying changes, picking values |
 | [Running SQL](editor.md) | Running statements and scripts, what happens when one fails, placeholders, shortcuts |
 | [Tabs and `.sql` files](editor-tabs-and-files.md) | Managing tabs, opening and saving files, tabs that survive a restart |

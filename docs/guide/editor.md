@@ -13,6 +13,8 @@ Write SQL in a query tab and run it against the tab's connection.
 | **Ctrl+Shift+Enter** | Run the whole script, statement by statement. Also **Run script**. |
 | **Shift+Alt+F** | Format the selection or the whole script. Also **Format**. |
 
+In a short window, the buttons of the side toolbar that do not fit are in its **More actions** menu.
+
 What is highlighted is exactly what runs. Before a risky statement runs, SpelaionDB asks first:
 see [Confirmations before risky statements](editor-confirmations.md). On MySQL, MariaDB, SQL
 Server and PostgreSQL, a selector beside the connection chooses the tab's database: see

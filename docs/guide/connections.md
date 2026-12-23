@@ -2,7 +2,8 @@
 
 Use the **+** button at the top of the sidebar to open **Add connection**. Pick a database from
 the catalog, fill in its form, choose **Test connection**, then **Save**. Testing writes nothing,
-and saving never overwrites an existing connection. The
+and saving never overwrites an existing connection. If something is missing, both mark every
+field to fill in, say what to write in it and take you to the first one. The
 [supported engines reference](../reference/engines.md) lists every engine and what each supports.
 
 A database behind a bastion, a proxy, Kubernetes or AWS SSM is reached through a

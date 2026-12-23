@@ -7,7 +7,8 @@ Double-click a table or view (or **View rows**) to open its **table data tab**:
 - pages of 100 to 5,000 rows, moved with ◀ ▶;
 - a `WHERE` and an `ORDER BY` you type;
 - header clicks that sort in the server;
-- **Count** for the exact number of matching rows.
+- **Count** for the exact number of matching rows. In a small window, Count, the rows per page and
+  **Load every row…** are in the menu beside the pages.
 
 Nothing typed in the filter can run another statement or load the whole table.
 
