@@ -5499,7 +5499,7 @@ span.pick-key {
 
 /* ---------------------------------------------------------------- bars that give way */
 /* The pager's rows per page, Count and "Load every row…" are in its menu where the bar is too
-   narrow for them (SDB-736). */
+   narrow for them (SDB-736) and in a short window (SDB-737). */
 .result-editing,
 .object-status-line { container-type: inline-size; }
 .icon-button.paging-more {
@@ -5514,6 +5514,41 @@ span.pick-key {
   :is(.table-pager, .query-paging) > .paging-extra { display: none; }
   .icon-button.paging-more { display: inline-flex; }
 }
+/* In a short window the bars never take the room of the grid's rows (SDB-737): each one stays on
+   one line and as low as its controls, and the row edit bar's buttons are their icons, with their
+   names in the tooltips. The smallest window at 150 % is 600×400. */
+@media (max-height: 559px) {
+  :is(.table-pager, .query-paging) > .paging-extra { display: none; }
+  .icon-button.paging-more { display: inline-flex; }
+  .table-pager,
+  .query-paging,
+  .object-status,
+  .table-bar { flex-wrap: nowrap; }
+  .page-controls { min-width: 0; }
+  .page-controls .table-range { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .object-status { gap: var(--space-md); min-height: var(--control-lg); }
+  .object-status-end { flex: 0 1000 auto; overflow: hidden; }
+  .object-bar { min-height: var(--control-lg); padding-block: var(--space-2xs); }
+  .table-bar { gap: var(--space-sm); padding-block: var(--space-xs); }
+  .table-clause { min-width: 0; }
+  .pending-rows { max-height: var(--control-md); }
+  .object-tools > .result-tools { gap: var(--space-xs); }
+  @container (max-width: 900px) {
+    .result-edit-toolbar { gap: var(--space-xs); }
+    .result-edit-toolbar button > .icon + span:not(.query-count-label) { display: none; }
+    .result-edit-toolbar button:has(> .icon):not(.icon-button) { width: var(--control-md); padding: 0; }
+    .result-edit-toolbar .result-row-actions,
+    .result-edit-toolbar .result-commit-actions { gap: var(--space-2xs); }
+    .result-edit-toolbar .result-edit-count:not(.has-pending) { display: none; }
+    /* Save changes and Discard stay in sight: the count of changes is cut before they wrap. */
+    .object-edit-row .result-edit-toolbar,
+    .object-edit-row .result-commit-actions { flex-wrap: nowrap; }
+    .object-edit-row .result-commit-actions { min-width: 0; }
+    .object-edit-row .pending-badge { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .object-edit-row .result-edit-toolbar :is(button, .result-row-actions, .result-history-actions) { flex-shrink: 0; }
+  }
+}
+
 /* The transposed view of rows (SDB-386): a result of its own, above which its rows are named. */
 .transposed-view {
   display: flex;

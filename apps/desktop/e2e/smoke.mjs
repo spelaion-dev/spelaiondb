@@ -6604,6 +6604,30 @@ try {
     await transposed.waitFor({ state: "detached" });
     await tablePageReloadedBy(() => pages.getByRole("button", { name: "First page" }).click());
     await range.filter({ hasText: "rows 1–500" }).waitFor();
+    // A short window (SDB-737): the bars give way to the grid, which keeps five rows at least,
+    // and what they no longer show is in the pages' menu.
+    for (const [width, height] of [[900, 600], [853, 480], [600, 400]]) {
+      await atSize(width, height, async (size) => {
+        const rows = await panel.locator(".grid-scroller").evaluate((grid) => (grid.clientHeight - 34) / 24);
+        assert.ok(rows >= 5, `${rows} rows are seen at ${size}`);
+        assert.deepEqual(await clashes(".object-bar, .table-bar, .object-edit-row, .object-status"), [], `the bars at ${size}`);
+        assert.equal(await panel.getByRole("button", { name: "Add row" }).isVisible(), true, `Add row at ${size}`);
+        assert.equal(await panel.getByRole("button", { name: "Count", exact: true }).isVisible(), false, `Count is in the menu at ${size}`);
+        await panel.getByRole("button", { name: "Rows per page and counting" }).click();
+        const menu = page.getByRole("menu", { name: "Rows per page and counting" });
+        assert.deepEqual(await menu.getByRole("menuitemradio").allInnerTexts(), ["100 rows", "500 rows", "1,000 rows", "5,000 rows"]);
+        assert.equal(await menu.getByRole("menuitemradio", { checked: true }).innerText(), "500 rows");
+        await menu.getByRole("menuitem", { name: "Load every row…" }).waitFor();
+        if (width === 600) {
+          await shot("sdb-737-short-window");
+          await darkShot("sdb-737-short-window-dark");
+          await menu.getByRole("menuitem", { name: "Count", exact: true }).click();
+          await range.filter({ hasText: "of 50,000" }).waitFor();
+        } else await page.keyboard.press("Escape");
+        await menu.waitFor({ state: "detached" });
+      });
+    }
+    await panel.getByRole("button", { name: "Count", exact: true }).waitFor();
   }
   // A header click sorts in the server: ORDER BY written with the engine's quoting.
   {
