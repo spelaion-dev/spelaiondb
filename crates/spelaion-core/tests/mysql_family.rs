@@ -1331,6 +1331,28 @@ async fn greptime_values_with_a_backslash_are_found_and_edited() {
     .await;
 }
 
+/// GreptimeDB's tags may be NULL: a hit in such a row still opens that row alone (SDB-729).
+#[tokio::test]
+async fn greptime_hits_with_a_null_tag_open_their_row() {
+    let setup = |db: &str| {
+        format!(
+            "create table {db}.tagged (host string, dc string, ts timestamp(3) time index, \
+                 msg string, primary key (host, dc));
+             insert into {db}.tagged values (null, 'a', 1000, 'needle'), \
+                 (null, null, 1000, 'needle'), ('h', null, 1000, 'needle'), \
+                 ('h', 'a', 1000, 'needle'), ('', '', 1000, 'needle');"
+        )
+    };
+    in_greptime_database(setup, async |open, searching, db| {
+        let options = DataSearchOptions::default();
+        assert_eq!(
+            hits_and_their_rows(open, searching, (db, "tagged"), "needle", &options).await,
+            vec![(vec!["msg".to_string()], "1".to_string()); 5]
+        );
+    })
+    .await;
+}
+
 /// A cancel stops GreptimeDB's data search at the table it is reading, no table after it is
 /// read, and the session goes on.
 #[tokio::test(flavor = "multi_thread")]

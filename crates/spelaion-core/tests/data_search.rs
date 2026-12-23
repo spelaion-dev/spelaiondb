@@ -799,6 +799,40 @@ async fn a_read_only_connection_can_search() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// A key column may be NULL where the engine lets it (SQLite's keys that are not an INTEGER;
+/// GreptimeDB's tags, `mysql_family.rs`): the hit's filter says so and keeps its row alone
+/// (SDB-729).
+#[tokio::test]
+async fn a_hit_with_a_null_in_its_key_keeps_its_row() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let params = ConnectParams {
+        database: ":memory:".into(),
+        ..Default::default()
+    };
+    let session = session(&*engines::sqlite(), params).await;
+    run(
+        "sqlite",
+        &session,
+        &[
+            "CREATE TABLE tags (a TEXT, b TEXT, note TEXT, PRIMARY KEY (a, b))".into(),
+            "INSERT INTO tags VALUES (NULL, 'x', 'needle'), ('x', 'x', 'needle')".into(),
+        ],
+        false,
+    )
+    .await;
+    let options = DataSearchOptions::default();
+    let (_, out) = search(&session, "needle", vec![t("main", "tags")], options).await;
+    let mut filters: Vec<_> = hits_of(&out, "tags")
+        .iter()
+        .map(|hit| hit.filter.as_deref())
+        .collect();
+    filters.sort();
+    assert_eq!(
+        filters,
+        [Some("a = 'x' AND b = 'x'"), Some("a IS NULL AND b = 'x'")]
+    );
+}
+
 /// The statements each engine's dialect gets, without a server: the core's SQL, checked here
 /// rather than in `data_search.rs`, which names no driver crate (ADR-041).
 mod statements {
