@@ -5,8 +5,9 @@
 <h1 align="center">SpelaionDB</h1>
 
 <p align="center">
-  An open-source desktop database client: fast and lightweight, with first-class SSH tunnels<br>
-  and a built-in MCP server for AI agents. Part of the <a href="https://spelaion.dev">Spelaion</a> family.
+  An open-source desktop database client: fast and lightweight, with first-class SSH tunnels,<br>
+  a built-in MCP server for AI agents and connections your team shares through git.<br>
+  Part of the <a href="https://spelaion.dev">Spelaion</a> family.
 </p>
 
 <p align="center">
@@ -25,14 +26,11 @@
 
 ![SpelaionDB with a query, its results and connections to several engines](docs/images/app-dark.png)
 
-> **Status:** preview. The drivers (PostgreSQL, MySQL/MariaDB and SQL Server with TLS, SQLite,
-> DuckDB), SSH tunnels, `spelaiondb mcp` and the desktop app work. Installers are not signed yet.
+> **Status:** preview. The desktop app, SSH tunnels, `spelaiondb mcp` and the engines marked
+> *Available* in [supported engines](docs/reference/engines.md) work. Installers are not signed yet.
 
 ## What it does
 
-- **Many engines:** relational, analytical and NoSQL, from PostgreSQL, MySQL and SQL Server to
-  ClickHouse, MongoDB and Redis, including a SQLite file that lives on a server. The
-  [supported engines](docs/reference/engines.md) page lists them all and what each supports.
 - **SSH tunnels built in:** several hops, an SSH agent (Pageant included), keys, passwords and
   2FA, SOCKS5, SOCKS4 and HTTP proxies, and Kubernetes port-forwarding. A changed host key is
   always a blocking error.
@@ -41,10 +39,14 @@
 - **An MCP server for AI agents:** read-only unless you allow writes on a connection, never
   destructive, and every call is recorded. One click sets it up in Claude Desktop, Claude Code,
   Codex, Cursor, Windsurf and Antigravity.
+- **Many engines:** relational, analytical and NoSQL, from PostgreSQL, MySQL, SQL Server and
+  Oracle to DuckDB, ClickHouse, MongoDB and Redis, including a SQLite file that lives on a
+  server. The [supported engines](docs/reference/engines.md) page lists them all and what each
+  supports, AI agents included.
 - **An editor and a grid for long days:** run the statement under the cursor or a whole
   script, transactions you control, autocompletion, a command palette, sorting, filtering and
   exports that stream to a file, table data you edit in place, and file imports.
-- **Execution plans** on every engine, as an overview, a tree, a graph or the raw output.
+- **Execution plans** on many of the SQL engines, as an overview, a tree, a graph or the raw output.
 - **Safeguards:** Production connections confirm data changes, risky statements (`DROP`,
   `DELETE` without `WHERE`…) ask first, and read-only connections refuse to write.
 - **Bring your connections:** import from DBeaver, DataGrip, TablePlus, HeidiSQL, MySQL
@@ -86,11 +88,12 @@ model, sends nothing to a model provider and holds no provider's key. You bring 
 and the app's **MCP server** page sets it up in one click.
 
 Through the MCP tools your agent can explore the schema, query behind the read-only barriers
-and read a query's estimated plan with `explain_query`; with `structured: true` (PostgreSQL,
-MySQL, MariaDB, SQL Server, SQLite and DuckDB) it gets the same tree, metrics and findings as the
-app's plan viewer. Those findings, such as a large sequential scan or a sort that spills to disk,
-are rules the app computes itself, so the viewer explains what stands out in a plan with no model.
-What your agent reads through the tools goes wherever your agent sends it.
+and read a query's estimated plan with `explain_query`; with `structured: true` (on the engines
+with *Agent plans* in [supported engines](docs/reference/engines.md)) it gets the same tree,
+metrics and findings as the app's plan viewer. Those findings, such as a large sequential scan or
+a sort that spills to disk, are rules the app computes itself, so the viewer explains what stands
+out in a plan with no model. What your agent reads through the tools goes wherever your agent
+sends it.
 
 The reasons, and what would reopen the decision, are in
 [ADR-073](docs/adr/0073-no-built-in-ai-assistant.md).
