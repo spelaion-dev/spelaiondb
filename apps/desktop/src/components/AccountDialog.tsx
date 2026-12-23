@@ -18,6 +18,7 @@ import { scriptText } from "../dialogState";
 import { useApp } from "../store";
 import { confirmShown, usePreviewThenApply } from "../useDialogState";
 import { DialogFooter, DialogFrame } from "./DialogFrame";
+import { DropFacts } from "./DropFacts";
 
 /** What the dialog does: create an account of a kind, or act on one the explorer lists. */
 export type AccountAction =
@@ -169,6 +170,7 @@ export function AccountDialog({ session, identity, request, logins, onClose, onD
     <DialogFrame
       title={title}
       className="object-change-dialog account-dialog"
+      describedBy={drop ? `${ids}-facts` : undefined}
       onClose={onClose}
       closeDisabled={busy}
       onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!busy) onClose(); } }}
@@ -188,6 +190,7 @@ export function AccountDialog({ session, identity, request, logins, onClose, onD
       <form id={`${ids}-form`} className="dialog-form"
         autoComplete="off"
         onSubmit={(e) => { e.preventDefault(); if (ready && !readOnly && !busy) void apply(); }}>
+        {drop && <DropFacts id={`${ids}-facts`} identity={identity} schema="" loss="account" />}
         {request.action === "create" && (
           <>
             <label className="field">

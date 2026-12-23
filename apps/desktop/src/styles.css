@@ -7668,11 +7668,17 @@ textarea.tasks-sql { width: 100%; border-color: var(--line-field); max-height: n
 .modal-backdrop.approval-backdrop { z-index: var(--z-approval); }
 .modal.approval-dialog { width: min(760px, 94vw); }
 .modal.approval-ended { width: min(400px, 92vw); }
-.approval-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-xs) var(--space-lg); margin: 0 0 var(--space-lg); }
-.approval-facts dt { color: var(--muted); font-size: var(--text-sm); }
-.approval-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.approval-facts,
+.dialog-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-xs) var(--space-lg); margin: 0 0 var(--space-lg); }
+.approval-facts dt,
+.dialog-facts dt { color: var(--muted); font-size: var(--text-sm); }
+.approval-facts dd,
+.dialog-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .approval-time, .approval-estimate { font-variant-numeric: tabular-nums; }
-.approval-connection { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-md); min-width: 0; }
+.dialog-facts { margin-bottom: var(--space-md); }
+.drop-loss { margin: 0; }
+.approval-connection,
+.dialog-facts-connection { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-md); min-width: 0; }
 .approval-statement {
   margin: 0;
   padding: var(--space-md) var(--space-lg);

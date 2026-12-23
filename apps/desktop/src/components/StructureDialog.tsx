@@ -12,6 +12,7 @@ import { errorText, loadedValue, scriptText } from "../dialogState";
 import { useApp } from "../store";
 import { confirmShown, usePreviewThenApply } from "../useDialogState";
 import { DialogFooter, DialogFrame } from "./DialogFrame";
+import { DropFacts } from "./DropFacts";
 
 export function StructureDialog({
   session,
@@ -124,6 +125,7 @@ export function StructureDialog({
     <DialogFrame
       title={title}
       className="structure-dialog"
+      describedBy={drop ? `${formId}-facts` : undefined}
       onClose={onClose}
       closeDisabled={busy}
       onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); if (!busy) onClose(); } }}
@@ -145,6 +147,7 @@ export function StructureDialog({
         className="dialog-form"
         onSubmit={(e) => { e.preventDefault(); if (!readOnly && !busy) void apply(); }}
       >
+        {drop && <DropFacts id={`${formId}-facts`} identity={identity} schema={schema} loss="constraint" />}
         <p className="muted small structure-hint">
           {drop ? t("structure.dropHint") : rebuilds ? t("structure.rebuildHint") : transactional ? t("structure.hint") : t("structure.notTransactional")}
         </p>

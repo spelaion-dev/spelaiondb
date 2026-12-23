@@ -444,6 +444,23 @@
   "copyNames": "Copy {{count}} names",
   "copyQualifiedName": "Copy qualified name",
   "copyQualifiedNames": "Copy {{count}} qualified names",
+  "dropFacts": {
+    "connection": "Connection",
+    "database": "Database",
+    "schema": "Schema",
+    "lost": {
+      "schema": "Everything in it is lost too, its tables' rows included. SpelaionDB cannot bring it back.",
+      "rows": "Its rows are lost with it. SpelaionDB cannot bring them back.",
+      "storedRows": "The rows it stores are lost with it. The tables it reads keep theirs.",
+      "foreignTable": "Only its definition is lost. The rows stay where they are stored.",
+      "view": "Only its definition is lost. The tables it reads keep their rows.",
+      "column": "Its value in every row is lost. SpelaionDB cannot bring them back.",
+      "index": "No rows are lost. Queries that used it may be slower.",
+      "constraint": "No rows are lost. The database stops checking it.",
+      "definition": "Its definition is lost. SpelaionDB cannot bring it back.",
+      "account": "Its privileges are lost, and nothing can log in with it any more."
+    }
+  },
   "objectChange": {
     "renameMenu": "Rename…",
     "renameTitle": "Rename {{name}}",
