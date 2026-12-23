@@ -11,6 +11,7 @@ import { useKeychain } from "../keychain";
 import { usePreferences } from "../preferences";
 import { tabLabel } from "../connect";
 import { useApp, useDialogs } from "../store";
+import { shownPath } from "../folderLabels";
 import { refreshConnections } from "./Sidebar";
 import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { KeychainNote } from "./KeychainNote";
@@ -232,7 +233,7 @@ function TrustDialog() {
         </button>
       </DialogFooter>
     }>
-      <p className="mono small">{request.workspace ?? t("thisRepository")}</p>
+      <p className="mono small shown-path">{request.workspace == null ? t("thisRepository") : shownPath(request.workspace)}</p>
       <p>
         {t("trustExplanation")}
       </p>

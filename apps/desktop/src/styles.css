@@ -370,6 +370,10 @@ strong {
 .error {
   color: var(--danger);
 }
+/* A path is read whole: it goes on to the next line where it has no space to break at. */
+.shown-path {
+  overflow-wrap: anywhere;
+}
 [hidden] {
   display: none !important;
 }
@@ -6165,7 +6169,7 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .mcp-client-row.selected .mcp-client-path { color: var(--fg); }
 .mcp-client-problem { margin: 0; }
 .mcp-notice { color: var(--success); }
-.mcp-manual .page-panel-body > p { margin: 0 0 var(--space-md); }
+.mcp-manual .page-panel-body > p { margin: 0 0 var(--space-md); overflow-wrap: anywhere; }
 .mcp-code { position: relative; margin-bottom: var(--space-lg); }
 .mcp-code:last-child { margin-bottom: 0; }
 .mcp-code pre, .mcp-diff {

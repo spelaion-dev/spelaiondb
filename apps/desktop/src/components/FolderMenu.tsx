@@ -10,6 +10,7 @@ import type { RecentFolderItem } from "../bindings";
 import { Icon } from "./Icons";
 import { RECENT_FOLDERS_EVENT, addFolder, closeFolder, folderNames, forgetRecentFolder, isOpenFolder, recentFolders } from "../folders";
 import { useApp } from "../store";
+import { shownPath } from "../folderLabels";
 
 export function FolderMenuButton({ disabled, onOpenFolder }: { disabled: boolean; onOpenFolder(): void }) {
   const { t } = useTranslation("shell");
@@ -107,12 +108,12 @@ function FolderMenu({ x, y, onOpenFolder, onClose }: { x: number; y: number; onO
           <hr />
           <div className="menu-heading muted small">{t("openFolders")}</div>
           {openFolders.map((folder) => {
-            const name = names.get(folder.root) ?? folder.path;
+            const name = names.get(folder.root) ?? shownPath(folder.path);
             return (
               <div key={folder.root} className="recent-file">
-                <span className="open-folder-name" title={folder.path}>
+                <span className="open-folder-name" title={shownPath(folder.path)}>
                   <span>{name}</span>
-                  <span className="menu-shortcut recent-path">{folder.path}</span>
+                  <span className="menu-shortcut recent-path">{shownPath(folder.path)}</span>
                 </span>
                 <button
                   role="menuitem"
@@ -140,14 +141,14 @@ function FolderMenu({ x, y, onOpenFolder, onClose }: { x: number; y: number; onO
           <button
             role="menuitem"
             disabled={!folder.exists}
-            title={folder.exists ? folder.path : t("recentFolderMissing", { path: folder.path })}
+            title={folder.exists ? shownPath(folder.path) : t("recentFolderMissing", { path: shownPath(folder.path) })}
             onClick={() => {
               onClose();
               void addFolder(folder.path);
             }}
           >
             <span>{folder.name}</span>
-            <span className="menu-shortcut recent-path">{folder.exists ? folder.path : t("recentFolderMissingShort")}</span>
+            <span className="menu-shortcut recent-path">{folder.exists ? shownPath(folder.path) : t("recentFolderMissingShort")}</span>
           </button>
           <button
             className="ghost small recent-forget"

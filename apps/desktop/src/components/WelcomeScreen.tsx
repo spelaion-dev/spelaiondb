@@ -18,6 +18,7 @@ import { recentDetail, shownRecentConnections, usedWhen, type ShownRecentConnect
 import { ariaKeyShortcuts, commandShortcut, commandTitle } from "../shortcuts";
 import { RECENT_FILES_EVENT, openFilePath, recentFiles } from "../sqlFiles";
 import { useApp } from "../store";
+import { shownPath } from "../folderLabels";
 import { EngineIcon } from "./EngineIcon";
 import { Icon } from "./Icons";
 import { TypeBadge } from "./TypeBadge";
@@ -182,7 +183,7 @@ function RecentList({ recent }: { recent: Recent }) {
                 <button type="button" className="welcome-recent-row" title={file.path} onClick={() => void openFilePath(file.path)}>
                   <Icon name="file" className="welcome-recent-icon" />
                   <span className="welcome-recent-name">{file.name}</span>
-                  <span className="welcome-recent-detail">{file.path}</span>
+                  <span className="welcome-recent-detail">{shownPath(file.path)}</span>
                 </button>
               </li>
             ))}
