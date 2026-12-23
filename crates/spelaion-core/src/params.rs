@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use spelaion_driver_api::{Dialect, Value};
 
-use crate::export::sql_literal;
+use crate::export::session_literal;
 
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum ParamError {
@@ -41,14 +41,14 @@ pub fn bind_params(
             .get(name)
             .ok_or_else(|| ParamError::Missing(name.to_string()))?;
         out.push_str(&script[copied..start]);
-        out.push_str(&literal(dialect.name(), raw));
+        out.push_str(&literal(dialect, raw));
         copied = end;
     }
     out.push_str(&script[copied..]);
     Ok(out)
 }
 
-fn literal(dialect: &str, raw: &str) -> String {
+fn literal(dialect: &dyn Dialect, raw: &str) -> String {
     let trimmed = raw.trim();
     let value = if is_number(trimmed) {
         Value::Decimal(trimmed.to_string())
@@ -62,7 +62,7 @@ fn literal(dialect: &str, raw: &str) -> String {
         // Text keeps its spaces: they may matter.
         Value::Text(raw.to_string())
     };
-    sql_literal(&value, dialect)
+    session_literal(&value, dialect)
 }
 
 /// `-12`, `3.5`, `.5`: plain decimal numbers only (no exponents, no hex).

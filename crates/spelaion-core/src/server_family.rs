@@ -225,6 +225,31 @@ impl ServerFamily {
         }
     }
 
+    /// The server has no `sql_mode`: `\` escapes in a string whatever a session sets, and
+    /// `_utf8mb4 X'…'`, which every mode reads alike, is not SQL there (SDB-726). True only where
+    /// both were checked (GreptimeDB 1.3.1); no question for PostgreSQL's servers.
+    pub(crate) fn has_no_sql_mode(&self) -> bool {
+        match self {
+            ServerFamily::GreptimeDb => true,
+            ServerFamily::PostgreSql
+            | ServerFamily::CockroachDb
+            | ServerFamily::YugabyteDb
+            | ServerFamily::RisingWave
+            | ServerFamily::Materialize
+            | ServerFamily::CrateDb
+            | ServerFamily::Unchecked(_)
+            | ServerFamily::MySql
+            | ServerFamily::MariaDb
+            | ServerFamily::OceanBase
+            | ServerFamily::TiDb
+            | ServerFamily::SingleStore
+            | ServerFamily::Doris
+            | ServerFamily::Databend
+            | ServerFamily::StarRocks
+            | ServerFamily::Babelfish => false,
+        }
+    }
+
     /// A transaction holds: a statement that fails after others in it leaves none of them
     /// applied once it is rolled back. Table edits and imports rely on it (ADR-014, ADR-038).
     /// False for servers that accept `BEGIN` and ignore it (GreptimeDB, CrateDB, checked;

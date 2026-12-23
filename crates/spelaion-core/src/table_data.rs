@@ -13,7 +13,7 @@ use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, Tokenizer, Whitespace};
 
 use crate::Session;
-use crate::export::sql_literal;
+use crate::export::session_literal;
 use crate::filter::FilterOp;
 use crate::generate::{qualified, scalar_count};
 use crate::guard::sql_dialect;
@@ -399,8 +399,8 @@ pub fn value_condition(
     let literal = || -> Result<String, ConditionError> {
         match value {
             Value::Null => Err(ConditionError::NullValue),
-            _ if compared != name => Ok(sql_literal(&Value::Text(value.to_string()), engine)),
-            other => Ok(sql_literal(other, engine)),
+            _ if compared != name => Ok(session_literal(&Value::Text(value.to_string()), dialect)),
+            other => Ok(session_literal(other, dialect)),
         }
     };
     let compare = |operator: &str| -> Result<String, ConditionError> {
@@ -417,7 +417,7 @@ pub fn value_condition(
         format!(
             "{} {operator} {}{escape}",
             as_text(),
-            sql_literal(&Value::Text(pattern), engine)
+            session_literal(&Value::Text(pattern), dialect)
         )
     };
     let needle = || -> Result<String, ConditionError> {
