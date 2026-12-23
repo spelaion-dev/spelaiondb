@@ -108,6 +108,15 @@ pub(crate) fn code_ranges(regions: impl Iterator<Item = Region>) -> Vec<Range<us
     ranges
 }
 
+/// The comments a scanner's regions hold, in order: what a dialect's `comment_ranges` answers. A
+/// comment whose body the server may run is not one of them.
+pub(crate) fn comment_ranges(regions: impl Iterator<Item = Region>) -> Vec<Range<usize>> {
+    regions
+        .filter(|region| region.kind == RegionKind::Comment)
+        .map(|region| region.range)
+        .collect()
+}
+
 /// A dialect's one reading of what opens a region other than code at a byte: the region's kind
 /// and the byte after it, or `None` when only code starts there.
 pub(crate) type Opening = fn(&str, usize) -> Option<(RegionKind, usize)>;

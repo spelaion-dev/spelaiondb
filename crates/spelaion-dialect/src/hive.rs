@@ -75,6 +75,13 @@ impl Dialect for HiveDialect {
         scanner::code_ranges(SemicolonScanner::new(script, self.opening))
     }
 
+    fn comment_ranges(&self, script: &str) -> Option<Vec<std::ops::Range<usize>>> {
+        Some(scanner::comment_ranges(SemicolonScanner::new(
+            script,
+            self.opening,
+        )))
+    }
+
     /// Always in backquotes, a `` ` `` doubled: the only way these engines quote a name.
     fn quote_identifier(&self, ident: &str) -> String {
         format!("`{}`", ident.replace('`', "``"))
@@ -366,6 +373,31 @@ mod tests {
         for name in ["hive", "impala"] {
             assert!(HiveDialect::named(name).other_comments().is_empty());
         }
+    }
+
+    /// SDB-723: a comment is told from the string or the name it touches, on either side.
+    #[test]
+    fn comment_ranges_give_the_comments_that_touch_a_string() {
+        let comments = |d: &dyn Dialect, script: &str| -> Vec<String> {
+            d.comment_ranges(script)
+                .unwrap()
+                .into_iter()
+                .map(|r| script[r].to_string())
+                .collect()
+        };
+        let hive = HiveDialect::named("hive");
+        assert_eq!(
+            comments(&hive, "/* a */'-- b'/* c */`/* d */`-- e\n\"\\\"/* f */\""),
+            ["/* a */", "/* c */", "-- e\n"]
+        );
+        let spark = HiveDialect::spark("spark");
+        let script = "'a'/* /*+ */ -- */ ;";
+        assert_eq!(comments(&spark, script), ["/* /*+ */", "-- */ ;"]);
+        let [flat, hints_nest] = spark.other_comments() else {
+            panic!("Spark names two other readings");
+        };
+        assert_eq!(comments(*flat, script), ["/* /*+ */", "-- */ ;"]);
+        assert_eq!(comments(*hints_nest, script), ["/* /*+ */ -- */"]);
     }
 
     #[test]

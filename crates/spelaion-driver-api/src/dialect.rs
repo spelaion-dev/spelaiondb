@@ -66,6 +66,14 @@ pub trait Dialect: Send + Sync {
         code_ranges(script, standard_skip)
     }
 
+    /// The byte ranges of `script`'s comments, markers included, read by this dialect's lexical
+    /// scanner (ADR-065): also one that touches a string or a quoted name, which
+    /// [`Dialect::code_ranges`] cannot tell apart from it. `None` for a dialect that does not say:
+    /// the guard then finds what comments it can between the code ranges.
+    fn comment_ranges(&self, _script: &str) -> Option<Vec<Range<usize>>> {
+        None
+    }
+
     /// The first word of `statement` in lower case, read by this dialect's lexical scanner
     /// (ADR-065): after white space and comments, the letters its first code starts with; empty
     /// when a string, a quoted name or a sign comes first. The guard decides from it when the
