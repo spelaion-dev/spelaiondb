@@ -46,6 +46,10 @@ export function sqlDialect(engine: string | null): SQLDialect {
 /** Words after which a value is written, so a function may start there. `SET` and `VALUES` are
  *  not here: a column and a parenthesis follow them. */
 const beforeValue = new Set("SELECT DISTINCT ALL WHERE AND OR NOT XOR ON HAVING BY IN ANY SOME LIKE ILIKE RLIKE REGEXP BETWEEN CASE WHEN THEN ELSE RETURNING QUALIFY DIV MOD DEFAULT CALL EXEC EXECUTE DO IF WHILE RETURN PRINT".split(" "));
+/** Statements in which a parenthesis or a comma is followed by a value. In any other (`CREATE
+ *  TABLE t (`, `DROP TABLE a, `, `GRANT SELECT ON `) a name follows, except inside a query or an
+ *  expression of theirs. */
+const valueStatements = new Set("SELECT INSERT REPLACE UPDATE DELETE MERGE VALUES CALL EXEC EXECUTE SET DECLARE IF WHILE RETURN PRINT DO BEGIN".split(" "));
 const operators = new Set("( [ , = < > + - / % | & ^ ~ !".split(" "));
 /** Values that are words, which no dialect of CodeMirror lists as keywords. */
 const constants = ["NULL", "TRUE", "FALSE", "UNKNOWN"];
@@ -128,6 +132,7 @@ interface Analysis {
   at(index: number | undefined): Token;
   key(token: Token): string;
   matches(token: Token, name: string): boolean;
+  updatesDuplicate(index: number): boolean;
   scopes: Scope[];
   active: Scope;
   /** The relations visible at `pos`, the nearest scope's first. */
@@ -161,6 +166,8 @@ function analyze(sql: string, pos: number, catalog: CompletionCatalog, engine: s
   for (const open of stack) at(open).match = tokens.length;
   const key = (t: Token) => t.kind === "quoted" && engine === "postgres" ? t.value : t.value.toLowerCase();
   const matches = (t: Token, name: string) => engine === "postgres" ? (t.kind === "quoted" ? t.value : t.value.toLowerCase()) === name : t.value.toLowerCase() === name.toLowerCase();
+  /** MySQL's `INSERT … ON DUPLICATE KEY UPDATE a = 1`: what `SET` is in an `UPDATE`. */
+  const updatesDuplicate = (i: number) => upper(at(i)) === "UPDATE" && upper(at(i - 1)) === "KEY" && upper(at(i - 2)) === "DUPLICATE";
   const topOf = (start: number, end: number) => {
     const out: number[] = [];
     for (let i = start; i < end; i++) { out.push(i); if (at(i).text === "(" && at(i).match >= i) i = at(i).match; }
@@ -217,7 +224,7 @@ function analyze(sql: string, pos: number, catalog: CompletionCatalog, engine: s
     let inFrom = false, expectSource = false;
     const parsedChildren = new Set<number>();
     for (let n = 0; n < mainTop.length; n++) {
-      const i = mainTop[n]!, t = at(i), kw = upper(t);
+      const i = mainTop[n]!, t = at(i), kw = updatesDuplicate(i) ? "SET" : upper(t);
       if (["FROM", "JOIN", "UPDATE", "INTO"].includes(kw)) { inFrom = true; expectSource = true; continue; }
       if (["WHERE", "GROUP", "ORDER", "HAVING", "SET", "VALUES", "RETURNING", "QUALIFY", "LIMIT", "ON", "USING"].includes(kw)) { inFrom = false; expectSource = false; }
       if (inFrom && t.text === ",") { expectSource = true; continue; }
@@ -287,7 +294,7 @@ function analyze(sql: string, pos: number, catalog: CompletionCatalog, engine: s
   for (let scope: Scope | undefined = active; scope; scope = scope.derived ? undefined : scope.parent) {
     for (const source of scope.sources) if (!aliases.has(key(source.alias))) { visible.push(source); aliases.add(key(source.alias)); }
   }
-  return { tokens, at, key, matches, scopes, active, visible, columns, tableNamed };
+  return { tokens, at, key, matches, updatesDuplicate, scopes, active, visible, columns, tableNamed };
 }
 
 /** `functions`: the engine's, from the core (`suggestedFunctions`). They are offered only where
@@ -296,7 +303,7 @@ function analyze(sql: string, pos: number, catalog: CompletionCatalog, engine: s
 export function completeSql(sql: string, pos: number, catalog: CompletionCatalog, engine: string | null, keywordCase: KeywordCase, explicit = true, onLimit?: () => void, functions: readonly SuggestedFunction[] = []): CompletionResult | null {
   const analysis = analyze(sql, pos, catalog, engine, onLimit);
   if (!analysis) return null;
-  const { tokens, at, key, matches, active, visible, columns } = analysis;
+  const { tokens, at, key, matches, updatesDuplicate, active, visible, columns } = analysis;
   const current = tokens.find((t) => identifier(t) && t.from < pos && pos <= t.to);
   const from = current?.from ?? pos;
   const before = tokens.filter((t) => t.to <= from);
@@ -320,22 +327,47 @@ export function completeSql(sql: string, pos: number, catalog: CompletionCatalog
   const topBefore = active.top.filter((i) => at(i).to <= from);
   let clause = "", clauseAt = -1;
   for (const i of topBefore) {
-    const kw = upper(at(i));
+    const kw = updatesDuplicate(i) ? "SET" : upper(at(i));
     if (["SELECT", "FROM", "JOIN", "WHERE", "ON", "USING", "HAVING", "GROUP", "ORDER", "SET", "RETURNING", "UPDATE", "INTO", "VALUES", "QUALIFY"].includes(kw)) { clause = kw; clauseAt = i; }
   }
   if (["FROM", "JOIN", "INTO", "UPDATE"].includes(clause) && ![",", "."].includes(before.at(-1)?.text ?? "") && active.sources.some((source) => source.at > clauseAt && source.alias.to <= from)) clause = "afterRelation";
-  const canStartValue = () => {
-    const last = before.at(-1);
-    if (!last || current?.kind === "quoted") return false;
-    const typed = prefix.toUpperCase();
-    if ((reserved.has(typed) || constants.includes(typed)) && !functions.some((f) => f.name.toUpperCase() === typed)) return false;
-    if (last.kind === "word") return beforeValue.has(upper(last));
+  const statement = upper(tokens[0]);
+  // Whether the cursor is in a query or in a statement made of values, not of names. The SELECT
+  // of `GRANT SELECT ON` is a permission.
+  const readsValues = valueStatements.has(statement) || ["WHERE", "HAVING", "VALUES"].includes(clause)
+    || !["GRANT", "REVOKE"].includes(statement) && topBefore.some((i) => upper(at(i)) === "SELECT");
+  /** Whether the cursor is inside `DEFAULT (…)`, `CHECK (…)` or `AS (…)`, at any depth. */
+  const inExpression = () => before.some((token, i) => token.text === "(" && token.match >= before.length && ["DEFAULT", "CHECK", "AS"].includes(upper(before[i - 1])));
+  /** Whether the first `count` tokens end just before a list's first value, after `SELECT TOP
+   *  (10)` (SQL Server) or `SELECT DISTINCT ON (a)` (PostgreSQL). */
+  const afterSelectOption = (count: number) => {
+    let end = count;
+    if (upper(at(end - 1)) === "TIES" && upper(at(end - 2)) === "WITH") end -= 2;
+    if (upper(at(end - 1)) === "PERCENT") end--;
+    if (at(end - 1).text === ")") end = at(end - 1).match;
+    else { const digits = end; while (/^\d$/.test(at(end - 1).text)) end--; if (end === digits) return false; }
+    const option = upper(at(end - 1)), previous = upper(at(end - 2));
+    return option === "TOP" && engine === "sqlserver" && ["SELECT", "DISTINCT", "ALL"].includes(previous) || option === "ON" && previous === "DISTINCT";
+  };
+  /** Whether a value can follow the first `count` tokens. */
+  const valueFollows = (count: number): boolean => {
+    const last = at(count - 1);
+    if (count < 1) return false;
+    if (afterSelectOption(count)) return true;
+    if (last.kind === "word") return beforeValue.has(upper(last)) && (readsValues || !["ON", "NOT", "ALL", "SELECT"].includes(upper(last)));
     if (last.kind !== "symbol") return false;
-    // `SELECT *` and `count(*)` are complete; `a * ` waits for a value.
-    if (last.text === "*") { const previous = before.at(-2); return !!previous && !["SELECT", "DISTINCT", "ALL"].includes(upper(previous)) && !["(", ",", "."].includes(previous.text); }
+    // `SELECT *`, `count(*)` and `t.*` are complete; `a * ` waits for a value.
+    if (last.text === "*") return count > 1 && at(count - 2).text !== "." && !valueFollows(count - 1);
     // `UPDATE t SET a = 1, `: a column comes next.
-    if (last.text === "," && clause === "SET") return !active.top.some((i) => at(i) === last);
+    if (last.text === "," && clause === "SET" && active.top.some((i) => at(i) === last)) return false;
+    if (last.text === "(" || last.text === ",") return readsValues || inExpression();
     return operators.has(last.text);
+  };
+  const canStartValue = () => {
+    const typed = prefix.toUpperCase();
+    if (current?.kind === "quoted") return false;
+    if ((reserved.has(typed) || constants.includes(typed)) && !functions.some((f) => f.name.toUpperCase() === typed)) return false;
+    return valueFollows(before.length);
   };
   if (before.at(-1)?.text === ".") {
     const qualifier = before.at(-2);
