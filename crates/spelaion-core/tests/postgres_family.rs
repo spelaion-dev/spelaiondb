@@ -37,7 +37,9 @@ use spelaion_core::{
     WriteLimits, classify_read_only, count_table_rows, export_query, open_connection,
     value_condition,
 };
-use spelaion_driver_api::{ExecEvent, ExecOptions, LogicalType, TransactionState, Value};
+use spelaion_driver_api::{
+    ExecEvent, ExecOptions, LogicalType, NameFilter, TransactionState, Value,
+};
 use spelaion_ssh::{KnownHosts, NonInteractive};
 
 fn unique(prefix: &str) -> String {
@@ -1026,6 +1028,76 @@ async fn greptime_contains_filters_find_their_rows() {
             let drop_table = format!("drop table if exists public.{table}");
             async move {
                 support::run_cleanup("GreptimeDB", session, &[drop_table], panicked).await;
+            }
+        },
+    )
+    .await;
+    open.close().await;
+}
+
+/// GreptimeDB's PostgreSQL port is browsed (SDB-752): its schemas and tables are listed, with
+/// and without the explorer's name filters, and a row is its key and its time together.
+#[tokio::test]
+async fn greptime_is_browsed_with_and_without_name_filters() {
+    let Some(file) = GREPTIME.file(false) else {
+        return;
+    };
+    let ws = Workspace::new();
+    let open = ws.open(&file, false).await.unwrap();
+    let table = unique("sdb_greptime_names");
+    let other = format!("{table}_old");
+    for name in [&table, &other] {
+        run(
+            &open,
+            &format!(
+                "create table public.{name} (host string, ts timestamp time index, n int, \
+                 primary key (host))"
+            ),
+        )
+        .await
+        .unwrap();
+    }
+    support::cleaning_up(
+        async {
+            let connection = open.session.connection();
+            let schemas = connection.list_schemas().await.unwrap();
+            let system = |name: &str| schemas.iter().find(|s| s.name == name).map(|s| s.system);
+            assert_eq!(system("public"), Some(false), "{schemas:?}");
+            assert_eq!(system("information_schema"), Some(true), "{schemas:?}");
+            let only_public = NameFilter {
+                include: vec!["PUB*".into()],
+                exclude: vec!["information*".into()],
+            };
+            let schemas = connection
+                .list_schemas_matching(&only_public)
+                .await
+                .unwrap();
+            let schemas: Vec<_> = schemas.into_iter().map(|s| s.name).collect();
+            assert_eq!(schemas, ["public"]);
+
+            let objects = connection.list_objects("public").await.unwrap();
+            for name in [&table, &other] {
+                assert!(objects.iter().any(|o| o.name == *name), "{objects:?}");
+            }
+            let not_old = NameFilter {
+                include: vec![format!("{table}*")],
+                exclude: vec!["*_old".into()],
+            };
+            let objects = connection
+                .list_objects_matching("public", &not_old)
+                .await
+                .unwrap();
+            let names: Vec<_> = objects.into_iter().map(|o| o.name).collect();
+            assert_eq!(names, [table.as_str()]);
+            let info = connection.describe_table("public", &table).await.unwrap();
+            assert_eq!(info.columns.len(), 3);
+            assert_eq!(info.primary_key, ["host", "ts"]);
+        },
+        |panicked| {
+            let session = &open.session;
+            let drops = [&table, &other].map(|name| format!("drop table if exists public.{name}"));
+            async move {
+                support::run_cleanup("GreptimeDB", session, &drops, panicked).await;
             }
         },
     )
