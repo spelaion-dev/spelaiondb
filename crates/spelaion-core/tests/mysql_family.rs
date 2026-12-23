@@ -36,14 +36,14 @@ use spelaion_config::{
 use spelaion_core::{
     CellInput, CoreEvent, CsvOptions, DEFAULT_BATCH_ROWS, DataSearchError, DataSearchEvent,
     DataSearchOptions, DataSearchRequest, DataSearchSummary, EditError, Engines, ExportError,
-    ExportFormat, JobCancel, OpenConnection, OpenError, OpenOptions, ReadError, ReadLimits,
-    ResultId, ResultStore, RowChange, SearchHit, SearchTable, ServerFamily, StreamExport,
-    TableOutcome, TablePage, TableStatus, TextEncoding, TunnelPool, apply_edits, bind_params,
-    data_search, edit_statements, export_query, open_connection, open_data_search_connection,
-    query_pages_exactly, table_page_sql_by_key,
+    ExportFormat, FilterOp, JobCancel, OpenConnection, OpenError, OpenOptions, ReadError,
+    ReadLimits, ResultId, ResultStore, RowChange, SearchHit, SearchTable, ServerFamily,
+    StreamExport, TableOutcome, TablePage, TableStatus, TextEncoding, TunnelPool, apply_edits,
+    bind_params, count_table_rows, data_search, edit_statements, export_query, open_connection,
+    open_data_search_connection, query_pages_exactly, table_page_sql_by_key, value_condition,
 };
 use spelaion_driver_api::{
-    ExecEvent, ExecOptions, Secret, TransactionState, Value, bound_placeholder,
+    ExecEvent, ExecOptions, LogicalType, Secret, TransactionState, Value, bound_placeholder,
 };
 use spelaion_ssh::{KnownHosts, NonInteractive};
 
@@ -1229,6 +1229,62 @@ async fn greptime_numbers_are_searched_as_their_columns_type() {
             assert_eq!(found(table, "3.15").await, [], "{table}");
         }
         assert_eq!(found("floats", "42").await, one(&["f"]));
+    })
+    .await;
+}
+
+/// "Contains" and "does not contain" find the right rows, with the characters `LIKE` and the
+/// strings give a meaning to in the text (SDB-730).
+#[tokio::test]
+async fn greptime_contains_filters_find_their_rows() {
+    let setup = |db: &str| {
+        format!(
+            "create table {db}.contains (ts timestamp(3) time index, place string, n int);
+             insert into {db}.contains values (1000, '50%_a!', 42), (2000, '50xya!', 142), \
+                 (3000, 'C:\\\\logs', 1), (4000, 'C:/logs', 2), (5000, '[x]', 3), \
+                 (6000, 'it''s', 4);"
+        )
+    };
+    in_greptime_database(setup, async |open, _, db| {
+        for (value, rows) in [
+            ("%", 1),
+            ("_", 1),
+            ("0%_", 1),
+            ("!", 2),
+            ("\\", 1),
+            (r"C:\l", 1),
+            ("[x", 1),
+            ("'", 1),
+            ("a%b", 0),
+            ("xya", 1),
+        ] {
+            for (op, expected) in [
+                (FilterOp::Contains, rows),
+                (FilterOp::NotContains, 6 - rows),
+            ] {
+                let filter = value_condition(
+                    open.session.dialect().as_ref(),
+                    "place",
+                    LogicalType::Text,
+                    op,
+                    &Value::Text(value.into()),
+                )
+                .unwrap();
+                let found = count_table_rows(&open.session, db, "contains", &filter).await;
+                assert_eq!(found, Ok(expected), "{filter}");
+            }
+        }
+        // A column of another type is read as text.
+        let filter = value_condition(
+            open.session.dialect().as_ref(),
+            "n",
+            LogicalType::Int,
+            FilterOp::Contains,
+            &Value::Int(42),
+        )
+        .unwrap();
+        let found = count_table_rows(&open.session, db, "contains", &filter).await;
+        assert_eq!(found, Ok(2), "{filter}");
     })
     .await;
 }

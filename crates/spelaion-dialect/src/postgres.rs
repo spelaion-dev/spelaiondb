@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::ops::Range;
+use std::sync::Arc;
 
 use spelaion_driver_api::{Dialect, StatementSpan};
 
@@ -82,6 +83,49 @@ impl Dialect for PostgresDialect {
         } else {
             format!("\"{}\"", ident.replace('"', "\"\""))
         }
+    }
+
+    fn with_backslash_like(&self) -> Option<Arc<dyn Dialect>> {
+        Some(Arc::new(BackslashLikeDialect))
+    }
+}
+
+/// PostgreSQL's dialect for a server whose `LIKE` takes only `\` as its escape character
+/// (GreptimeDB's PostgreSQL port). Everything else is read as [`PostgresDialect`] reads it: a
+/// method that one gains is passed on here too.
+struct BackslashLikeDialect;
+
+impl Dialect for BackslashLikeDialect {
+    fn name(&self) -> &'static str {
+        PostgresDialect.name()
+    }
+
+    fn split_statements(&self, script: &str) -> Vec<StatementSpan> {
+        PostgresDialect.split_statements(script)
+    }
+
+    fn copy_data(&self, script: &str, span: &StatementSpan) -> Option<Range<usize>> {
+        PostgresDialect.copy_data(script, span)
+    }
+
+    fn refuse_statement(&self, statement: &str) -> Option<spelaion_driver_api::RequestError> {
+        PostgresDialect.refuse_statement(statement)
+    }
+
+    fn code_ranges(&self, script: &str) -> Vec<Range<usize>> {
+        PostgresDialect.code_ranges(script)
+    }
+
+    fn quote_identifier(&self, ident: &str) -> String {
+        PostgresDialect.quote_identifier(ident)
+    }
+
+    fn with_backslash_like(&self) -> Option<Arc<dyn Dialect>> {
+        PostgresDialect.with_backslash_like()
+    }
+
+    fn like_escapes_with_backslash(&self) -> bool {
+        true
     }
 }
 

@@ -352,7 +352,8 @@ pub fn cell_filter_value(
 /// the core from the typed value (a cell of the page, or a value typed for the column), so
 /// the UI never writes SQL. The column is quoted for the engine and the value is the engine's
 /// literal for its type; "contains" matches the text ignoring case where the engine allows
-/// (`ILIKE` in PostgreSQL and DuckDB) with its `%`, `_` and `!` taken literally. The page's
+/// (`ILIKE` in PostgreSQL and DuckDB) with its `%`, `_` and `!` taken literally, and its `\` too on a server whose
+/// `LIKE` escapes with it ([`Dialect::like_escapes_with_backslash`]). The page's
 /// SELECT is still checked whole by [`table_page_sql`].
 pub fn value_condition(
     dialect: &dyn Dialect,
@@ -413,7 +414,12 @@ pub fn value_condition(
             (_, false) => "LIKE",
             (_, true) => "NOT LIKE",
         };
-        let escape = if escaped { " ESCAPE '!'" } else { "" };
+        // The server that takes only `\` escapes with it without being told.
+        let escape = if escaped && !dialect.like_escapes_with_backslash() {
+            " ESCAPE '!'"
+        } else {
+            ""
+        };
         format!(
             "{} {operator} {}{escape}",
             as_text(),
@@ -437,8 +443,8 @@ pub fn value_condition(
         FilterOp::Le => compare("<=")?,
         FilterOp::Like => like(false, needle()?, false),
         FilterOp::NotLike => like(true, needle()?, false),
-        FilterOp::Contains => like(false, containing(&needle()?), true),
-        FilterOp::NotContains => like(true, containing(&needle()?), true),
+        FilterOp::Contains => like(false, containing(&needle()?, dialect), true),
+        FilterOp::NotContains => like(true, containing(&needle()?, dialect), true),
     })
 }
 
@@ -463,16 +469,22 @@ pub fn key_filter(
         .map(|conditions| conditions.join(" AND "))
 }
 
-/// `%…%` around a text, its own `%`, `_`, `!` and `[` escaped with `!` (MySQL reads `\` in
-/// strings, so `\` is not the escape anywhere).
-fn containing(text: &str) -> String {
+/// `%…%` around a text, its own `%`, `_`, `!` and `[` escaped with `!`: MySQL reads `\` in
+/// strings by its `sql_mode`, so `\` is the escape only on a server that takes no other
+/// (GreptimeDB, SDB-730).
+fn containing(text: &str, dialect: &dyn Dialect) -> String {
+    let (escape, special): (char, &[char]) = if dialect.like_escapes_with_backslash() {
+        ('\\', &['%', '_', '\\'])
+    } else {
+        // SQL Server also reads `[` as the start of a character class; escaping it is
+        // harmless elsewhere.
+        ('!', &['%', '_', '!', '['])
+    };
     let mut out = String::with_capacity(text.len() + 2);
     out.push('%');
     for c in text.chars() {
-        // SQL Server also reads `[` as the start of a character class; escaping it is
-        // harmless elsewhere.
-        if matches!(c, '%' | '_' | '!' | '[') {
-            out.push('!');
+        if special.contains(&c) {
+            out.push(escape);
         }
         out.push(c);
     }
@@ -806,6 +818,39 @@ mod tests {
             condition("duckdb", LogicalType::Text, FilterOp::Like, text("a%")),
             "\"my col\" ILIKE 'a%'"
         );
+    }
+
+    /// GreptimeDB's `LIKE` refuses any escape but `\`, which its MySQL port also reads in the
+    /// string and its PostgreSQL port does not (SDB-730).
+    #[test]
+    fn contains_escapes_with_a_backslash_where_like_takes_no_other() {
+        for (engine, contains, excludes) in [
+            (
+                "mysql",
+                r"`c` LIKE '%50\\%\\_a![\\\\\'%'",
+                r"`c` NOT LIKE '%50\\%\\_a![\\\\\'%'",
+            ),
+            (
+                "postgres",
+                r"c ILIKE '%50\%\_a![\\''%'",
+                r"c NOT ILIKE '%50\%\_a![\\''%'",
+            ),
+        ] {
+            let dialect = spelaion_dialect::for_engine(engine)
+                .and_then(|d| d.with_backslash_like())
+                .unwrap();
+            let value = Value::Text(r"50%_a![\'".into());
+            for (op, expected) in [
+                (FilterOp::Contains, contains),
+                (FilterOp::NotContains, excludes),
+            ] {
+                assert_eq!(
+                    value_condition(dialect.as_ref(), "c", LogicalType::Text, op, &value).unwrap(),
+                    expected,
+                    "{engine}"
+                );
+            }
+        }
     }
 
     #[test]

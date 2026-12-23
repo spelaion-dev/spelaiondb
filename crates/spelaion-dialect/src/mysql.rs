@@ -81,6 +81,11 @@ impl Dialect for MysqlDialect {
             fixed: true,
         }))
     }
+
+    /// The server without a `sql_mode` is the one whose `LIKE` takes only `\` (GreptimeDB).
+    fn with_backslash_like(&self) -> Option<Arc<dyn Dialect>> {
+        self.without_sql_mode()
+    }
 }
 
 /// The dialect of a session that has said its `sql_mode`: the default one, or one that reads
@@ -125,6 +130,14 @@ impl Dialect for MysqlModeDialect {
     }
 
     fn backslash_always_escapes(&self) -> bool {
+        self.fixed
+    }
+
+    fn with_backslash_like(&self) -> Option<Arc<dyn Dialect>> {
+        MysqlDialect.with_backslash_like()
+    }
+
+    fn like_escapes_with_backslash(&self) -> bool {
         self.fixed
     }
 
@@ -646,6 +659,8 @@ mod tests {
         let fixed = MysqlDialect.without_sql_mode().unwrap();
         assert_eq!(fixed.name(), "mysql");
         assert!(fixed.backslash_always_escapes());
+        assert!(fixed.like_escapes_with_backslash());
+        assert!(!MysqlDialect.like_escapes_with_backslash());
         assert_eq!(fixed.backslash_in_strings(), Some(true));
         assert_eq!(fixed.sql_mode(), None);
         assert!(fixed.with_sql_mode("NO_BACKSLASH_ESCAPES").is_none());
