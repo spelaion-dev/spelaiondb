@@ -107,7 +107,6 @@
     "client": "Cliente",
     "start": "Inicio",
     "end": "Última llamada",
-    "calls": "Llamadas",
     "callCount_one": "{{count}} llamada",
     "callCount_other": "{{count}} llamadas",
     "refusedCount_one": "{{count}} rechazada",

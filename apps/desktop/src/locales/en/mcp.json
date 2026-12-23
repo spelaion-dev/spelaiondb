@@ -107,7 +107,6 @@
     "client": "Client",
     "start": "Start",
     "end": "Last call",
-    "calls": "Calls",
     "callCount_one": "{{count}} call",
     "callCount_other": "{{count}} calls",
     "refusedCount_one": "{{count}} refused",

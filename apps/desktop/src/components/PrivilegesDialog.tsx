@@ -203,7 +203,7 @@ export function PrivilegesDialog({ session, identity, target, databases = null, 
       >
         {choosable.length > 1 && (
           <label className="privileges-database">
-            {t("privileges.database")}
+            {t("privileges.grantsDatabase")}
             <select value={grantsDatabase ?? choosable.find((d) => d.own)?.name ?? ""} disabled={busy} onChange={(e) => void chooseDatabase(e.target.value)}>
               {choosable.map((d) => <option key={d.name} value={d.name}>{d.own ? t("databases.own", { name: d.name }) : d.name}</option>)}
             </select>

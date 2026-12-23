@@ -9705,6 +9705,20 @@ try {
     await gisRestore.getByRole("button", { name: "Close", exact: true }).click();
     await gisRestore.waitFor({ state: "detached" });
 
+    // Privileges: which database's grants are shown, and the database a grant is for, are two
+    // fields, each with its own label (SDB-749).
+    const allRoles = node.getByRole("treeitem", { name: "Roles", exact: true });
+    if ((await allRoles.getAttribute("aria-expanded")) !== "true") await allRoles.click();
+    await node.locator(".leaf-row").filter({ hasText: /^spelaion/ }).first().click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Privileges…" }).click();
+    const allPrivileges = page.getByRole("dialog", { name: /^Privileges of spelaion/ });
+    await allPrivileges.getByLabel("Grants in database").selectOption("spelaion_gis");
+    await allPrivileges.getByLabel("On", { exact: true }).selectOption("database");
+    assert.equal(await allPrivileges.getByLabel("Database", { exact: true }).getAttribute("type"), "text", "the database of the grant is typed");
+    await shot("sdb-749-privileges");
+    await allPrivileges.getByRole("button", { name: "Close", exact: true }).last().click();
+    await allPrivileges.waitFor({ state: "detached" });
+
     // Disconnecting from its row closes its session; deleting the connection closes the rest.
     await gis.click({ button: "right" });
     await page.getByRole("menu", { name: "Database spelaion_gis" }).getByRole("menuitem", { name: "Disconnect", exact: true }).click();
