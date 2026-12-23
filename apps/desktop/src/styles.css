@@ -42,6 +42,7 @@
   /* The roles of docs/ui-guidelines.md. Older names above stay until their uses move. */
   --faint: #9aa1ab;
   --line-strong: #c4c9d1;
+  --line-field: #828996;
   --hover: rgba(31, 35, 40, 0.045);
   --success: #1a7f37;
   --success-soft: #dcf5e3;
@@ -236,6 +237,7 @@
   --tone-amber: #c27c0e;
   --faint: #5f6670;
   --line-strong: #434a54;
+  --line-field: #6b7380;
   --hover: rgba(228, 230, 234, 0.05);
   --success: #3fb950;
   --success-soft: #1d3326;
@@ -419,13 +421,14 @@ button.link {
 button.small {
   padding: 0 var(--space-sm);
 }
+/* A field's border says where to type: 3:1 on the panels and pages (SDB-739). */
 select,
 input[type="text"],
 input[type="password"],
 input[type="number"],
 input[type="search"] {
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
   padding: var(--space-xs) var(--space-md);
 }
@@ -628,7 +631,7 @@ select {
   box-sizing: border-box;
   padding: 0 var(--space-sm) 0 var(--space-md);
   background: var(--panel);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
 }
 .explorer-filter-field:focus-within {
@@ -997,7 +1000,7 @@ select {
   min-height: 30px;
   padding: 2px 4px;
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
 }
 .tag-input:focus-within {
@@ -1478,7 +1481,7 @@ select {
   font: inherit;
   color: var(--fg);
   background: var(--panel);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
 }
 .tab-menu {
@@ -2089,7 +2092,7 @@ select {
   height: 26px;
   padding-inline-end: 1px;
   background: var(--panel);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
 }
 .editor-find-field:has(input:focus-visible) {
@@ -2176,7 +2179,7 @@ select {
   height: 26px;
   padding: 0 var(--space-sm);
   background: var(--panel);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
   font-size: inherit;
 }
@@ -3970,7 +3973,7 @@ select {
   font: inherit;
   color: inherit;
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
 }
 .connection-form textarea.session-setup,
@@ -3987,7 +3990,7 @@ select {
   line-height: var(--leading-md);
   color: inherit;
   background: var(--panel);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
 }
 .connection-form input:disabled,
@@ -5182,7 +5185,7 @@ span.pick-key {
   min-width: 110px;
   height: var(--control-md);
   padding: 0 var(--space-sm);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
   background: var(--panel);
 }
@@ -5576,7 +5579,7 @@ span.pick-key {
   width: calc(100% - 20px);
   min-height: 0;
   margin: 0 10px 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
   background: var(--bg);
   color: var(--fg);
@@ -5964,7 +5967,7 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .new-table-element-fields .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .new-table-element-fields .field > span, .new-table-element-fields legend { color: var(--muted); font-size: var(--text-sm); }
 .new-table-element-fields input[type="text"], .new-table-element-fields select, .new-table-element-fields textarea { width: 100%; min-width: 0; min-height: 32px; }
-.new-table-element-fields textarea { min-height: 82px; resize: vertical; padding: var(--space-sm) var(--space-md); font-size: var(--text-sm); color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.new-table-element-fields textarea { min-height: 82px; resize: vertical; padding: var(--space-sm) var(--space-md); font-size: var(--text-sm); color: var(--fg); background: var(--panel); border: 1px solid var(--line-field); border-radius: var(--radius-md); }
 .new-table-element-fields input:focus-visible, .new-table-element-fields select:focus-visible, .new-table-element-fields textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .new-table-element-wide { grid-column: 1 / -1; }
 .new-table-element-fields fieldset { min-width: 0; margin: 0; padding: var(--space-md) var(--space-lg) var(--space-lg); border: 1px solid var(--line); border-radius: var(--radius-md); }
@@ -6636,7 +6639,7 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   width: 100%;
   height: var(--control-lg);
   padding: 0 var(--space-md);
-  border-color: var(--line-strong);
+  border-color: var(--line-field);
   border-radius: var(--radius-md);
   font-size: var(--text-md);
 }
@@ -7519,7 +7522,7 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   max-height: 240px;
   overflow: auto;
 }
-textarea.tasks-sql { width: 100%; max-height: none; resize: vertical; background: var(--bg); color: var(--fg); }
+textarea.tasks-sql { width: 100%; border-color: var(--line-field); max-height: none; resize: vertical; background: var(--bg); color: var(--fg); }
 .tasks-actions { display: flex; flex-wrap: wrap; gap: var(--space-md); margin-bottom: var(--space-sm); }
 .tasks-live, .tasks-result { margin: var(--space-lg) 0; }
 .tasks-live p { margin: 0 0 var(--space-sm); font-variant-numeric: tabular-nums; }
