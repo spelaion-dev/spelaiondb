@@ -329,7 +329,8 @@ body,
 }
 button,
 select,
-input {
+input,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -421,8 +422,12 @@ button.link {
 button.small {
   padding: 0 var(--space-sm);
 }
-/* A field's border says where to type: 3:1 on the panels and pages (SDB-739). */
+/* A field's border says where to type: 3:1 on the panels and pages (SDB-739). An input with no
+   type is a text one (SDB-740); `:where` and the bare `textarea` leave the look of a field that
+   has a class of its own (the grid's cell editor, a bar's clause) to that class. */
 select,
+textarea,
+input:where(:not([type])),
 input[type="text"],
 input[type="password"],
 input[type="number"],
@@ -3617,6 +3622,11 @@ select {
 .modal input[type="password"],
 .modal input[type="text"] {
   width: 100%;
+}
+/* Weaker than a dialog's own rule for a field that is not a whole line (a delimiter's box). */
+:where(.modal) input:where(:not([type])) {
+  width: 100%;
+  min-width: 0;
 }
 .modal-field { display: flex; flex-direction: column; gap: 4px; }
 .modal-field > span, .modal-field > label { color: var(--muted); font-size: var(--text-sm); }
