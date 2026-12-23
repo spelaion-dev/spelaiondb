@@ -410,7 +410,8 @@ test("every kind of field has the fields' border", () => {
     if (border) for (const selector of rule.selectors) borders.set(selector, border.value);
   });
   for (const selector of [
-    "select", 'input[type="text"]', 'input[type="password"]', 'input[type="number"]', 'input[type="search"]',
+    "select", "textarea", "input:where(:not([type]))",
+    'input[type="text"]', 'input[type="password"]', 'input[type="number"]', 'input[type="search"]',
     ".explorer-filter-field", ".tag-input", ".tab-rename", ".editor-find-field", ".table-clause", ".cell-viewer-editor",
     ".connection-form textarea.description", ".connection-form textarea.session-setup", ".new-table-element-fields textarea",
     "textarea.tasks-sql", ".command-palette .palette-input",
