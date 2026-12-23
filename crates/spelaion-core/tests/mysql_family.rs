@@ -23,6 +23,7 @@
 mod engines;
 mod support;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -37,8 +38,8 @@ use spelaion_core::{
     DataSearchOptions, DataSearchRequest, DataSearchSummary, EditError, Engines, ExportError,
     ExportFormat, JobCancel, OpenConnection, OpenError, OpenOptions, ReadError, ReadLimits,
     ResultId, ResultStore, RowChange, SearchHit, SearchTable, ServerFamily, StreamExport,
-    TableOutcome, TablePage, TableStatus, TextEncoding, TunnelPool, apply_edits, data_search,
-    edit_statements, export_query, open_connection, open_data_search_connection,
+    TableOutcome, TablePage, TableStatus, TextEncoding, TunnelPool, apply_edits, bind_params,
+    data_search, edit_statements, export_query, open_connection, open_data_search_connection,
     query_pages_exactly, table_page_sql_by_key,
 };
 use spelaion_driver_api::{
@@ -1228,6 +1229,104 @@ async fn greptime_numbers_are_searched_as_their_columns_type() {
             assert_eq!(found(table, "3.15").await, [], "{table}");
         }
         assert_eq!(found("floats", "42").await, one(&["f"]));
+    })
+    .await;
+}
+
+/// A value with a backslash is written as GreptimeDB reads it, which knows no `_utf8mb4 X'…'`
+/// and escapes with `\` whatever `sql_mode` was asked for (SDB-726): in a hit's filter, in a
+/// `:name` value and in an edit.
+#[tokio::test]
+async fn greptime_values_with_a_backslash_are_found_and_edited() {
+    let setup = |db: &str| {
+        format!(
+            "create table {db}.files (place string, ts timestamp(3) time index, msg string, \
+                 primary key (place));
+             insert into {db}.files values ('C:\\\\logs\\\\', 1000, 'needle'), \
+                 ('a''b\\\\', 1000, 'needle'), ('plain', 1000, 'needle');
+             create table {db}.log (ts timestamp(3) time index, msg string) \
+                 with (append_mode = 'true');
+             insert into {db}.log values (1000, 'needle {{\"p\": \"C:\\\\x\\\\\"}}\\n%_'), \
+                 (1000, 'other');"
+        )
+    };
+    in_greptime_database(setup, async |open, searching, db| {
+        for mode in ["", "NO_BACKSLASH_ESCAPES"] {
+            for session in [open, searching] {
+                run(session, &format!("set sql_mode = '{mode}'"))
+                    .await
+                    .unwrap();
+            }
+            let options = DataSearchOptions::default();
+            for (table, rows) in [("files", 3), ("log", 1)] {
+                let found =
+                    hits_and_their_rows(open, searching, (db, table), "needle", &options).await;
+                assert_eq!(
+                    found,
+                    vec![(vec!["msg".to_string()], "1".to_string()); rows],
+                    "{table}, mode {mode:?}"
+                );
+            }
+        }
+
+        let bound = bind_params(
+            open.session.dialect().as_ref(),
+            &format!("select place from {db}.files where place = :place"),
+            &HashMap::from([("place".to_string(), "C:\\logs\\".to_string())]),
+        )
+        .unwrap();
+        let id = stored(open, &bound).await;
+        assert_eq!(rows_of(open, id), [["C:\\logs\\"]]);
+        open.session.results().remove(id);
+
+        // A row added and one deleted in the grid.
+        let files = open
+            .session
+            .connection()
+            .describe_table(db, "files")
+            .await
+            .unwrap();
+        let target = open.session.edit_target().await.unwrap();
+        let sql = format!("select * from {db}.files order by place");
+        let id = stored(open, &sql).await;
+        let before = rows_of(open, id);
+        assert_eq!(before[0][0], "C:\\logs\\");
+        for change in [
+            RowChange::Insert {
+                values: vec![
+                    (0, CellInput::Text("D:\\'x\\".into())),
+                    (1, CellInput::Text("2024-02-29 01:02:03".into())),
+                    (2, CellInput::Text("new\\".into())),
+                ],
+            },
+            RowChange::Delete { row: 0 },
+        ] {
+            let statements = {
+                let stored = open.session.results().get(id).unwrap();
+                let stored = stored.read().unwrap();
+                edit_statements(&target, &files, &stored, &[change]).unwrap()
+            };
+            assert_eq!(
+                apply_edits(&open.session, &statements).await,
+                Ok(1),
+                "{statements:?}"
+            );
+        }
+        open.session.results().remove(id);
+        let id = stored(open, &sql).await;
+        let after = rows_of(open, id);
+        open.session.results().remove(id);
+        assert_eq!(
+            after
+                .iter()
+                .map(|row| [&row[0], &row[2]])
+                .collect::<Vec<_>>(),
+            [
+                ["D:\\'x\\", "new\\"],
+                ["a'b\\", "needle"],
+                ["plain", "needle"]
+            ]
+        );
     })
     .await;
 }

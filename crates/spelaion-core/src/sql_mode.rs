@@ -7,7 +7,9 @@
 //!
 //! Literals the core runs or writes to a file do not depend on it: `export::sql_literal`
 //! writes a MySQL string that holds a backslash in a form every mode reads the same way. Only
-//! the clipboard's follow the session's mode, to be readable (SDB-595).
+//! the clipboard's follow the session's mode, to be readable (SDB-595). A server that has no
+//! `sql_mode` (GreptimeDB) keeps one dialect, and may not read that form: what runs on its
+//! session is written by `export::session_literal` (SDB-726).
 
 use std::sync::{Arc, RwLock};
 

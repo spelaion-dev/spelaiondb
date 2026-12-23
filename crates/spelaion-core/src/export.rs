@@ -1908,11 +1908,20 @@ pub(crate) fn sql_literal(value: &Value, dialect: &str) -> String {
     }
 }
 
+/// A literal for a statement run on the session of `dialect` (a filter, an edit, a `:name`
+/// value): [`sql_literal`], except on a server without a `sql_mode`, which may not read
+/// `_utf8mb4 X'…'` and where no mode changes what an escaped `\` means
+/// ([`Dialect::backslash_always_escapes`]; SDB-726).
+pub(crate) fn session_literal(value: &Value, dialect: &dyn Dialect) -> String {
+    let escapes = dialect.backslash_always_escapes().then_some(true);
+    copied_literal(value, dialect.name(), escapes)
+}
+
 /// A literal for the clipboard, which a person reads and edits: [`sql_literal`], except that a
 /// MySQL string with a backslash stays `'…'` when the session it was copied from has said how
 /// it reads one (`backslash`, [`Dialect::backslash_in_strings`]; SDB-595). Run under the other
-/// mode, such a literal means another value: what the app runs itself and what it writes to a
-/// file keep [`sql_literal`].
+/// mode, such a literal means another value: what the app runs itself is a [`session_literal`],
+/// and what it writes to a file keeps [`sql_literal`].
 fn copied_literal(value: &Value, dialect: &str, backslash: Option<bool>) -> String {
     let portable = sql_literal(value, dialect);
     let Some(escapes) = backslash else {
@@ -2790,6 +2799,30 @@ mod tests {
         );
         assert!(!missing.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Only a server without a `sql_mode` gets the escaped string (SDB-726): under a mode, even
+    /// one the session has said, the literal is still the one every mode reads alike.
+    #[test]
+    fn a_sessions_literal_escapes_only_where_no_mode_changes_it() {
+        let text = Value::Text("it's C:\\x\\\n".into());
+        let mysql = spelaion_dialect::for_engine("mysql").unwrap();
+        for dialect in [mysql.clone(), mysql.with_sql_mode("").unwrap()] {
+            assert_eq!(
+                session_literal(&text, dialect.as_ref()),
+                "_utf8mb4 X'6974277320433A5C785C0A'"
+            );
+        }
+        let fixed = mysql.without_sql_mode().unwrap();
+        let literal = |value: &Value| session_literal(value, fixed.as_ref());
+        assert_eq!(literal(&text), r"'it\'s C:\\x\\\n'");
+        assert_eq!(literal(&Value::Text("it's".into())), "'it''s'");
+        assert_eq!(literal(&Value::Int(7)), "7");
+        assert_eq!(literal(&Value::Null), "NULL");
+        assert_eq!(
+            session_literal(&text, &spelaion_dialect::PostgresDialect),
+            "'it''s C:\\x\\\n'"
+        );
     }
 
     #[cfg(unix)]

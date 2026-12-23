@@ -21,7 +21,7 @@ use sqlparser::ast::{
 use sqlparser::parser::Parser;
 
 use crate::classify::{ReadKind, classify_read_only};
-use crate::export::sql_literal;
+use crate::export::session_literal;
 use crate::generate::scalar_count;
 use crate::guard::sql_dialect;
 use crate::objects::active_schema;
@@ -494,7 +494,7 @@ impl Keyset {
                 .iter()
                 .zip(&self.order)
                 .map(|(v, c)| {
-                    let literal = sql_literal(v, engine);
+                    let literal = session_literal(v, dialect);
                     if c.non_unicode && matches!(v, Value::Text(_)) {
                         format!("CAST({literal} AS varchar(max))")
                     } else {

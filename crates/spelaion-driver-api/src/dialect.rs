@@ -57,6 +57,19 @@ pub trait Dialect: Send + Sync {
         None
     }
 
+    /// This dialect for a server that speaks the engine's protocol and has no `sql_mode`
+    /// (GreptimeDB): it reads text as the default mode does, whatever a session sets. `None` for
+    /// a dialect the mode does not concern.
+    fn without_sql_mode(&self) -> Option<std::sync::Arc<dyn Dialect>> {
+        None
+    }
+
+    /// Whether `\` escapes inside a string and nothing the session says changes it: a dialect
+    /// [`Dialect::without_sql_mode`] made. Its literals need not be read alike by every mode.
+    fn backslash_always_escapes(&self) -> bool {
+        false
+    }
+
     /// The byte ranges of `script` that are code: outside its strings, quoted names and
     /// comments, read as this engine's own splitter reads them (SQL Server's `[names]`,
     /// PostgreSQL's `E'…\'…'` strings, nested block comments, `$tag$` bodies…). What looks for

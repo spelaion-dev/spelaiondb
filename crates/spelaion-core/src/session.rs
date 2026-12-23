@@ -453,8 +453,16 @@ impl Session {
         self
     }
 
-    /// The server this PostgreSQL session reached (SDB-169): which barriers it enforces.
+    /// The server this session of PostgreSQL's or MySQL's protocol reached (SDB-169): which
+    /// barriers it enforces, and how it reads strings (SDB-726).
     pub fn with_server_family(mut self, family: crate::ServerFamily) -> Self {
+        let fixed = family
+            .has_no_sql_mode()
+            .then(|| self.dialect().without_sql_mode())
+            .flatten();
+        if let Some(dialect) = fixed {
+            self.dialect = Arc::new(crate::sql_mode::SessionDialect::new(dialect));
+        }
         self.server_family = Some(family);
         self
     }
