@@ -5080,6 +5080,13 @@ span.pick-key {
   display: flex;
   flex-direction: column;
 }
+/* The item that opens it: its arrow at the right. */
+.grid-submenu > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xl);
+}
 .grid-submenu > .grid-child-menu {
   display: flex;
   z-index: var(--z-submenu);
@@ -6033,18 +6040,6 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .explorer-relation-menu {
   max-width: calc(100vw - 16px);
   max-height: min(70vh, 480px);
-  overflow: auto;
-}
-.explorer-generate-group {
-  display: flex;
-  flex-direction: column;
-}
-.explorer-generate-items {
-  position: fixed;
-  z-index: var(--z-submenu);
-  width: max-content;
-  max-width: calc(100vw - 16px);
-  max-height: calc(100vh - 16px);
   overflow: auto;
 }
 

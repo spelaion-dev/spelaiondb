@@ -618,7 +618,7 @@ try {
     await panel.locator(".cm-content").click();
     await page.keyboard.press("Control+Shift+Enter");
   }
-  // A grid menu's submenu (Filter ▸, Copy ▸…), opened by focusing its item: the menu opens it
+  // A grid menu's submenu (Filter, Copy…), opened by focusing its item: the menu opens it
   // when the item has the focus, as with the keyboard. A hover is not deterministic: when the
   // menu opens with that item already under the pointer, moving onto it fires no mouseenter
   // and the submenu never opens (SDB-420).
@@ -1949,7 +1949,7 @@ try {
   assert.deepEqual(withHeaders[0].split("\t"), ["country", "orders"]);
   assert.equal(withHeaders.length, 4);
   await page.mouse.click(gridBox.x + 80, gridBox.y + 34 + 12, { button: "right" });
-  await panel.getByRole("menuitem", { name: "Copy ▸" }).hover();
+  await panel.getByRole("menuitem", { name: "Copy", exact: true }).hover();
   await panel.getByRole("menuitem", { name: "Copy as JSON" }).waitFor();
   await shot("03b-copy-menu");
   await panel.getByRole("menuitem", { name: "Copy as JSON" }).click();
@@ -1960,7 +1960,7 @@ try {
   await panel.getByRole("status").filter({ hasText: "Copied 3 rows × 2 columns" }).waitFor();
   await page.mouse.click(gridBox.x + 80, gridBox.y + 34 + 12);
   await page.mouse.click(gridBox.x + 80, gridBox.y + 34 + 12, { button: "right" });
-  await panel.getByRole("menuitem", { name: "Copy ▸" }).hover();
+  await panel.getByRole("menuitem", { name: "Copy", exact: true }).hover();
   await panel.getByRole("menuitem", { name: "Copy as Markdown table" }).click();
   const markdown = (await copied(4)).trimEnd().split("\n");
   assert.equal(markdown[0], "| country |");
@@ -1971,11 +1971,11 @@ try {
   await page.keyboard.press("Shift+ArrowDown");
   await page.keyboard.press("Shift+ArrowDown");
   await page.mouse.click(gridBox.x + 80, gridBox.y + 34 + 12, { button: "right" });
-  await panel.getByRole("menuitem", { name: "Copy ▸" }).hover();
+  await panel.getByRole("menuitem", { name: "Copy", exact: true }).hover();
   await panel.getByRole("menuitem", { name: "Copy as SQL IN list" }).click();
   assert.match(await copied(5), /^\('[^']+', '[^']+', '[^']+'\)$/);
   await page.mouse.click(gridBox.x + 80, gridBox.y + 34 + 12, { button: "right" });
-  await panel.getByRole("menuitem", { name: "Copy ▸" }).hover();
+  await panel.getByRole("menuitem", { name: "Copy", exact: true }).hover();
   await panel.getByRole("menuitem", { name: "Copy as SQL INSERT" }).click();
   const tuples = json.map((row) => `('${row.country.replaceAll("'", "''")}')`).join(",\n  ");
   assert.equal(await copied(6), `INSERT INTO table_name (country) VALUES ${tuples};\n`);
@@ -1999,7 +1999,7 @@ try {
       await page.keyboard.press("Shift+ArrowDown");
       await page.keyboard.press("Shift+ArrowRight");
       await page.mouse.click(gridBox.x + 80, gridBox.y + 34 + 12, { button: "right" });
-      await panel.getByRole("menuitem", { name: "Copy ▸" }).hover();
+      await panel.getByRole("menuitem", { name: "Copy", exact: true }).hover();
       await panel.getByRole("menuitem", { name: "Copy special…" }).click();
       const dialog = page.getByRole("dialog", { name: "Copy special" });
       await dialog.waitFor();
@@ -2038,7 +2038,7 @@ try {
     await dialog.waitFor({ state: "detached" });
     // Copy as SQL UPDATE: a join is refused with its reason, nothing is copied.
     await page.mouse.click(gridBox.x + 80, gridBox.y + 34 + 12, { button: "right" });
-    await panel.getByRole("menuitem", { name: "Copy ▸" }).hover();
+    await panel.getByRole("menuitem", { name: "Copy", exact: true }).hover();
     await panel.getByRole("menuitem", { name: "Copy as SQL UPDATE" }).click();
     await panel.getByRole("status").filter({ hasText: "Could not copy as UPDATE: the result is not a plain SELECT of one table" }).waitFor();
     assert.equal(await page.evaluate(() => window.__copied.length), 8);
@@ -2412,19 +2412,19 @@ try {
     return hit !== null && element.contains(hit);
   });
   await withinWindow(edgeMenu);
-  await edgeMenu.getByRole("menuitem", { name: "Copy ▸" }).hover();
+  await edgeMenu.getByRole("menuitem", { name: "Copy", exact: true }).hover();
   const edgeCopy = panel.getByRole("menu", { name: "Copy", exact: true });
   await edgeCopy.waitFor();
   await withinWindow(edgeCopy);
   assert.ok(await hitTarget(edgeCopy.getByRole("menuitem", { name: "Copy as SQL INSERT" })));
-  const filterItem = edgeMenu.getByRole("menuitem", { name: "Filter ▸" });
+  const filterItem = edgeMenu.getByRole("menuitem", { name: "Filter", exact: true });
   await filterItem.hover();
   const edgeSubmenu = panel.getByRole("menu", { name: "Filter", exact: true });
   await edgeSubmenu.waitFor();
   await withinWindow(edgeSubmenu);
   const customFilter = edgeSubmenu.getByRole("menuitem", { name: "Custom filter…" });
   assert.ok(await hitTarget(customFilter));
-  // Into the submenu the way a person goes: sideways from "Filter ▸" into the submenu, which
+  // Into the submenu the way a person goes: sideways from "Filter" into the submenu, which
   // sits beside it, then along the submenu to the item, never over the menu's other items.
   {
     const from = await filterItem.boundingBox();
@@ -3200,7 +3200,7 @@ try {
   const cellMenu = panel.locator(".result-grid-menu");
   {
     const before = await page.evaluate(() => window.__copied.length);
-    await cellMenu.getByRole("menuitem", { name: "Copy ▸" }).hover();
+    await cellMenu.getByRole("menuitem", { name: "Copy", exact: true }).hover();
     await panel.getByRole("menuitem", { name: "Copy as HTML table" }).click();
     const html = await copied(before + 1);
     assert.ok(html.startsWith("<table>\n  <thead>\n    <tr><th>id</th><th>customer_id</th></tr>"), html);
@@ -3209,7 +3209,7 @@ try {
   await page.mouse.click(...(await sortAt(ID_X, 34 + 12)), { button: "right" });
   {
     const before = await page.evaluate(() => window.__copied.length);
-    await cellMenu.getByRole("menuitem", { name: "Copy column names ▸" }).hover();
+    await cellMenu.getByRole("menuitem", { name: "Copy column names", exact: true }).hover();
     await panel.getByRole("menuitem", { name: "Quoted for this database" }).click();
     assert.equal(await copied(before + 1), '"id", "customer_id"');
   }
@@ -3227,7 +3227,7 @@ try {
   // Needs (e2e/steps.mjs): on the 50,000-row grid, with the positions the sort step measured.
   step("filter by this value: contains, from the cell menu, on the loaded rows", { needs: ["sort: header clicks sort the 50,000 rows"] });
   await page.mouse.click(...(await sortAt(ID_X, 34 + 12)), { button: "right" });
-  await openSubmenu(cellMenu.getByRole("menuitem", { name: "Filter ▸" }));
+  await openSubmenu(cellMenu.getByRole("menuitem", { name: "Filter", exact: true }));
   await panel.getByRole("menuitem", { name: "id contains '1'" }).click();
   await panel.locator(".filter-chip", { hasText: "id contains '1'" }).waitFor();
   await panel.locator(ROWS, { hasText: /^[\d,]+ of 50,000 rows/ }).waitFor();
@@ -3615,7 +3615,7 @@ try {
     const openVariables = async () => {
       // In the editor menu's Run submenu (SDB-438).
       await actions.getByRole("button", { name: "Editor actions", exact: true }).click();
-      await page.getByRole("menuitem", { name: "Run ▸", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Run", exact: true }).click();
       await page.getByRole("menuitem", { name: "Variables…", exact: true }).click();
       await variables.waitFor();
     };
@@ -3790,7 +3790,7 @@ try {
   await sqlEditor.click();
   await page.keyboard.press("Control+End");
   await actions.getByRole("button", { name: "Editor actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Run ▸", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Run", exact: true }).click();
   const fromCursor = page.getByRole("menuitem", { name: "Run from the cursor to the end", exact: true });
   assert.equal(await fromCursor.locator(".menu-shortcut").innerText(), "Ctrl+Alt+Enter");
   await fromCursor.click();
@@ -4227,7 +4227,7 @@ try {
     // An item of the editor menu, or of one of its submenus (SDB-438), opened with a click.
     const menuAction = async (name, submenu) => {
       await panel.getByRole("button", { name: "Editor actions", exact: true }).click();
-      if (submenu) await menu.getByRole("menuitem", { name: `${submenu} ▸`, exact: true }).click();
+      if (submenu) await menu.getByRole("menuitem", { name: submenu, exact: true }).click();
       await menu.getByRole("menuitem", { name, exact: true }).click();
     };
     await replaceQuery(panel, "select 'before' as value;");
@@ -4384,9 +4384,9 @@ try {
     await menu.waitFor();
     const focusedItem = () => page.evaluate(() => document.activeElement.getAttribute("data-command") ?? document.activeElement.textContent);
     await page.keyboard.press("End");
-    assert.equal(await focusedItem(), "Session ▸");
+    assert.equal(await focusedItem(), "Session");
     await page.keyboard.press("ArrowUp");
-    assert.equal(await focusedItem(), "View ▸");
+    assert.equal(await focusedItem(), "View");
     await page.keyboard.press("ArrowRight");
     const viewMenu = page.getByRole("menu", { name: "View", exact: true });
     await viewMenu.waitFor();
@@ -4397,9 +4397,9 @@ try {
     await shot("sdb-438-editor-menu-submenu");
     await page.keyboard.press("ArrowLeft");
     await viewMenu.waitFor({ state: "detached" });
-    assert.equal(await focusedItem(), "View ▸");
+    assert.equal(await focusedItem(), "View");
     await page.keyboard.press("ArrowUp");
-    assert.equal(await focusedItem(), "Go to ▸");
+    assert.equal(await focusedItem(), "Go to");
     await page.keyboard.press("Enter");
     await page.getByRole("menu", { name: "Go to", exact: true }).waitFor();
     assert.equal(await focusedItem(), "editor.nextStatement");
@@ -5721,13 +5721,47 @@ try {
   const generateMenu = page.getByRole("menu", { name: "Generate SQL" });
   await generateMenu.waitFor();
   assert.equal(await generateMenu.evaluate((el) => getComputedStyle(el).overflowY), "auto");
-  assert.equal(await generateMenu.evaluate((el) => el.parentElement === document.body), true);
   await page.getByRole("menuitem", { name: "Generate DDL" }).click();
   await generatedEditor.waitFor();
   const ordersDdl = (await generatedEditor.inputValue()).trimEnd();
   assert.match(ordersDdl, /^CREATE TABLE orders \(/);
   assert.ok(ordersDdl.endsWith("CREATE INDEX orders_customer on orders (customer_id);"), ordersDdl);
   await generatedDialog.getByRole("button", { name: "Close", exact: true }).click();
+  // The same from the keyboard alone (SDB-732): the menu's first item has the focus, the arrows
+  // go round it, Right enters the submenu and Left leaves it; Escape, and closing the dialog an
+  // item opened, give the focus back to the table's row.
+  {
+    const focusedItem = () => page.evaluate(() => document.activeElement?.getAttribute("data-action") ?? document.activeElement?.textContent);
+    const row = await ordersNode.elementHandle();
+    const onRow = () => page.waitForFunction((element) => document.activeElement === element, row);
+    await ordersNode.focus();
+    await page.keyboard.press("Shift+F10");
+    const tableMenu = page.locator(".explorer-relation-menu");
+    await tableMenu.waitFor();
+    assert.equal(await focusedItem(), "openData");
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await focusedItem(), "openAsSql");
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowUp");
+    assert.equal(await focusedItem(), "drop", "Up from the first item goes to the last one");
+    await page.keyboard.press("ArrowUp");
+    assert.equal(await focusedItem(), "Generate SQL");
+    await page.keyboard.press("ArrowRight");
+    await generateMenu.waitFor();
+    assert.equal(await focusedItem(), "generateDdl");
+    await page.keyboard.press("ArrowLeft");
+    await generateMenu.waitFor({ state: "detached" });
+    assert.equal(await focusedItem(), "Generate SQL");
+    await page.keyboard.press("Escape");
+    await tableMenu.waitFor({ state: "detached" });
+    await onRow();
+    await page.keyboard.press("Shift+F10");
+    for (const key of ["End", "ArrowUp", "Enter", "Enter"]) await page.keyboard.press(key);
+    await generatedEditor.waitFor();
+    await page.keyboard.press("Escape");
+    await generatedDialog.waitFor({ state: "detached" });
+    await onRow();
+  }
   // Rows by a list of keys.
   await ordersNode.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Generate SQL" }).click();
@@ -6740,7 +6774,7 @@ try {
   {
     const grid = await panel.locator(".grid-scroller").boundingBox();
     await page.mouse.click(grid.x + 52 + 20, grid.y + 34 + 12, { button: "right" });
-    await openSubmenu(panel.locator(".result-grid-menu").getByRole("menuitem", { name: "Filter ▸" }));
+    await openSubmenu(panel.locator(".result-grid-menu").getByRole("menuitem", { name: "Filter", exact: true }));
     await panel.getByText("Added to the table's WHERE").waitFor();
     // The filtered page replaces the grid: the right-click below waits for the new one, or it
     // opens a menu on the grid going away and the menu goes with it.
@@ -6751,7 +6785,7 @@ try {
     const widths = (await panel.locator(".grid-scroller").getAttribute("data-column-widths")).split(",").map(Number);
     const createdX = box.x + 52 + widths[0] + widths[1] + 20;
     await page.mouse.click(createdX, box.y + 34 + 12, { button: "right" });
-    await openSubmenu(panel.locator(".result-grid-menu").getByRole("menuitem", { name: "Filter ▸" }));
+    await openSubmenu(panel.locator(".result-grid-menu").getByRole("menuitem", { name: "Filter", exact: true }));
     await panel.getByRole("menuitem", { name: /^created contains '/ }).click();
     // The active tab's own box: another table tab may be open (big_orders when run alone).
     await page.waitForFunction((input) => input.value.includes(" AND "), await panel.locator('input[aria-label="WHERE"]').elementHandle());
@@ -6762,7 +6796,7 @@ try {
     box = await panel.locator(".grid-scroller").boundingBox();
     await page.mouse.click(box.x + 52 + 20, box.y + 18, { button: "right" });
     const before = await page.evaluate(() => window.__copied.length);
-    await panel.locator(".result-grid-menu").getByRole("menuitem", { name: "Copy column names ▸" }).hover();
+    await panel.locator(".result-grid-menu").getByRole("menuitem", { name: "Copy column names", exact: true }).hover();
     await panel.getByRole("menuitem", { name: "Qualified with the table" }).click();
     assert.equal(await copied(before + 1), "orders.id");
   }
@@ -6900,7 +6934,7 @@ try {
       await page.mouse.click(box.x + 52 + 20, box.y + 34 + 12, { button: "right" });
       const cellMenu = panel.locator(".result-grid-menu");
       await cellMenu.waitFor();
-      await openSubmenu(cellMenu.getByRole("menuitem", { name: "Filter ▸" }));
+      await openSubmenu(cellMenu.getByRole("menuitem", { name: "Filter", exact: true }));
       await panel.getByRole("menuitem", { name: "Custom filter…" }).click();
       const dialog = page.getByRole("dialog", { name: "Custom filter" });
       await dialog.getByLabel("Column").selectOption({ label: "customer_id" });
@@ -6956,7 +6990,7 @@ try {
     const addFilter = async (value) => {
       const box = await settledBox(names.locator(".grid-scroller"));
       await page.mouse.click(box.x + 80, box.y + 34 + 12, { button: "right" });
-      await openSubmenu(names.getByRole("menuitem", { name: "Filter ▸" }));
+      await openSubmenu(names.getByRole("menuitem", { name: "Filter", exact: true }));
       await names.getByRole("menuitem", { name: "Custom filter…" }).click();
       const dialog = page.getByRole("dialog", { name: "Custom filter" });
       // Only a table data tab offers the server's most frequent values.
@@ -9933,7 +9967,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   };
   const filterBy = async (op, value) => {
     await rightClickFirstCell();
-    await openSubmenu(panel.getByRole("menuitem", { name: "Filter ▸" }));
+    await openSubmenu(panel.getByRole("menuitem", { name: "Filter", exact: true }));
     await panel.getByRole("menuitem", { name: "Custom filter…" }).click();
     const dialog = page.getByRole("dialog", { name: "Custom filter" });
     await dialog.getByLabel("Column").selectOption({ label: "Command" });
@@ -9963,7 +9997,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.equal(sleeping + busy, processlistTotal);
   // From the cell's own menu: the filter for its value, then reset.
   await rightClickFirstCell();
-  await openSubmenu(panel.getByRole("menuitem", { name: "Filter ▸" }));
+  await openSubmenu(panel.getByRole("menuitem", { name: "Filter", exact: true }));
   await panel.getByRole("menuitem", { name: /^Id <> \d+$/ }).click();
   await panel.locator(".filter-chip").nth(1).waitFor();
   await panel.getByRole("button", { name: "Reset filters" }).click();
@@ -10424,7 +10458,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await selectDown(110);
     await panel.getByText("1 column selected", { exact: true }).waitFor();
     await page.mouse.click(...(await cell(3, 110)), { button: "right" });
-    await panel.getByRole("menuitem", { name: "Change selected cells ▸" }).hover();
+    await panel.getByRole("menuitem", { name: "Change selected cells", exact: true }).hover();
     await panel.getByRole("menuitem", { name: "Upper case" }).waitFor();
     await shot("07e-bulk-edit-menu");
     await panel.getByRole("menuitem", { name: "Upper case" }).click();
@@ -11492,7 +11526,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
       const at = await cellPoint(col);
       await page.mouse.click(at.x, at.y);
       await page.mouse.click(at.x, at.y, { button: "right" });
-      await cellMenu.getByRole("menuitem", { name: "Copy ▸" }).hover();
+      await cellMenu.getByRole("menuitem", { name: "Copy", exact: true }).hover();
       await copyMenu.waitFor();
     };
     // "Copy as displayed": what the grid shows, only when the user picks it.
@@ -11647,7 +11681,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
       await page.waitForTimeout(300);
       // The row at the top is 12345 (rows are 24 px high).
       await page.mouse.click(box.x + rowNum + idW + 20, box.y + 34 + 12, { button: "right" });
-      await openSubmenu(big.locator(".result-grid-menu").getByRole("menuitem", { name: "Filter ▸" }));
+      await openSubmenu(big.locator(".result-grid-menu").getByRole("menuitem", { name: "Filter", exact: true }));
       await big.getByRole("menuitem", { name: "name contains 'item 12345'" }).click();
       await big.locator(ROWS, { hasText: "11 of 1,000,000 rows" }).waitFor({ timeout: 60_000 });
     });
@@ -15508,7 +15542,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     };
     // A filter before the edits: ids 1, 10, 11 and 12.
     await page.mouse.click(...(await at(0, 0)), { button: "right" });
-    await openSubmenu(shown.locator(".result-grid-menu").getByRole("menuitem", { name: "Filter ▸" }));
+    await openSubmenu(shown.locator(".result-grid-menu").getByRole("menuitem", { name: "Filter", exact: true }));
     await shown.getByRole("menuitem", { name: "id contains '1'" }).click();
     await shown.locator(ROWS, { hasText: /^4 of 12 rows/ }).waitFor();
     // The name of id 10, the second row shown, changed and not applied.
@@ -15526,7 +15560,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     assert.equal(await reset.getAttribute("title"), "Apply or discard the pending changes first");
     await page.mouse.click(...(await at(2, 0)), { button: "right" });
     await shown.locator(".result-grid-menu").waitFor();
-    assert.equal(await shown.locator(".result-grid-menu").getByRole("menuitem", { name: "Filter ▸" }).count(), 0);
+    assert.equal(await shown.locator(".result-grid-menu").getByRole("menuitem", { name: "Filter", exact: true }).count(), 0);
     await page.keyboard.press("Escape");
     await shown.locator(".result-grid-menu").waitFor({ state: "detached" });
     await shown.locator(ROWS, { hasText: /^4 of 12 rows/ }).waitFor();

@@ -39,7 +39,7 @@ import { ConfirmDelete } from "./ConfirmDelete";
 import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { Icon } from "./Icons";
 import { ObjectSource } from "./ObjectBar";
-import { ObjectMenu } from "./ObjectMenu";
+import { ButtonMenu, ObjectMenu } from "./ObjectMenu";
 import { Segmented } from "./Segmented";
 
 /** Ids the core keeps each tab's model under. */
@@ -1009,6 +1009,25 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
   const newCount = layout ? layout.nodes.filter((n) => n.new || newTables.has(tableKey(n.schema, n.name))).length : 0;
   const goneCount = layout?.gone.length ?? 0;
 
+  /** What a table, a note or a group is called: its menu's name. */
+  function targetName(target: Target): string {
+    if (!layout) return "";
+    switch (target.kind) {
+      case "node":
+        return layout.nodes[target.index]?.name ?? "";
+      case "gone":
+        return layout.gone[target.index]?.name ?? "";
+      case "note":
+        return t("diagram.noteCalled", { text: layout.notes[target.index]?.lines[0] ?? "" });
+      case "group":
+        return t("diagram.groupCalled", { name: layout.groups[target.index]?.label ?? "" });
+      default: {
+        const unknown: never = target;
+        return unknown;
+      }
+    }
+  }
+
   function menuItems(target: Target): ReactNode {
     if (!layout) return null;
     switch (target.kind) {
@@ -1075,13 +1094,13 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
                 {t("diagram.export")}
               </button>
               {exportMenu && (
-                <div className="grid-menu object-menu er-export-menu" role="menu">
+                <ButtonMenu className="er-export-menu" label={t("diagram.export")} onClose={() => setExportMenu(false)}>
                   <button role="menuitem" onClick={() => void exportAs("png")}>{t("diagram.exportPng")}</button>
                   <button role="menuitem" onClick={() => void exportAs("svg")}>{t("diagram.exportSvg")}</button>
                   <hr />
                   <button role="menuitem" onClick={() => void exportAs("mermaid")}>{t("diagram.exportMermaid")}</button>
                   <button role="menuitem" onClick={() => void exportAs("dbml")}>{t("diagram.exportDbml")}</button>
-                </div>
+                </ButtonMenu>
               )}
             </div>
             <button type="button" className="primary" onClick={() => void save()} disabled={!layout} title={t("diagram.save")}>
@@ -1092,13 +1111,13 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
                 <Icon name="chevronDown" />
               </button>
               {moreMenu && (
-                <div className="grid-menu object-menu er-export-menu" role="menu">
+                <ButtonMenu className="er-export-menu" label={t("diagram.more")} onClose={() => setMoreMenu(false)}>
                   <button role="menuitem" onClick={() => void save(true)}>{t("diagram.saveAs")}</button>
                   <button role="menuitem" onClick={() => void rename()} disabled={!savedDiagram}>{t("diagram.rename")}</button>
                   <button role="menuitem" onClick={layOutAgain} disabled={arrangement.positions.length === 0}>{t("diagram.layOutAgain")}</button>
                   <hr />
                   <button role="menuitem" className="danger" onClick={() => { setMoreMenu(false); setDeleting(true); }} disabled={!savedDiagram}>{t("diagram.delete")}</button>
-                </div>
+                </ButtonMenu>
               )}
             </div>
           </div>
@@ -1299,7 +1318,7 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
       </div>
       {menu && (
         // A table near the bottom or the right edge opens it inside the window too (SDB-255).
-        <ObjectMenu at={menu}>{menuItems(menu.target)}</ObjectMenu>
+        <ObjectMenu at={menu} label={t("diagram.actionsFor", { name: targetName(menu.target) })} onClose={() => setMenu(null)}>{menuItems(menu.target)}</ObjectMenu>
       )}
       {editor && <DiagramEditorDialog editor={editor} onCancel={() => setEditor(null)} onDone={finishEditor} />}
       {deleting && savedDiagram && (

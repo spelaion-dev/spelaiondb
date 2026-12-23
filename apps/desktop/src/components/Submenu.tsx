@@ -1,9 +1,11 @@
 // A context menu's submenu that stays inside the window, even near its edges, and tolerates a
-// pointer going diagonally into it. The result grid's menus and the SQL editor's menu (SDB-438)
-// share it.
+// pointer going diagonally into it. The result grid's menus, the SQL editor's menu (SDB-438) and
+// the explorer's (SDB-732) share it.
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { menuItems, moveInMenu } from "../menuKeys";
 import { MENU_MARGIN, placeMenu } from "../menuPlacement";
+import { Icon } from "./Icons";
 
 /** How long the pointer rests on a submenu's item before the submenu opens, and how long an
  *  open submenu stays once the pointer has left it. A pointer going diagonally into an open
@@ -14,29 +16,14 @@ const SUBMENU_CLOSE_DELAY = 400;
 /** The submenu open now: opening another one closes it at once. */
 let openSubmenu: { close(): void } | null = null;
 
-/** The items of a menu that the arrows move between: its own, not those of a submenu in it. */
-export function menuItems(menu: HTMLElement): HTMLButtonElement[] {
-  return [...menu.querySelectorAll<HTMLButtonElement>(":scope > button, :scope > .grid-submenu > button")].filter((item) => !item.disabled);
-}
-
-/** Up and Down (Home and End) move the focus among a menu's own items; true when it moved. */
-export function moveInMenu(menu: HTMLElement, key: string): boolean {
-  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) return false;
-  const items = menuItems(menu);
-  if (items.length === 0) return true;
-  const at = items.indexOf(document.activeElement as HTMLButtonElement);
-  const next = key === "Home" ? 0 : key === "End" ? items.length - 1 : at < 0 ? 0 : (at + (key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
-  items[next]?.focus();
-  return true;
-}
-
 /**
- * `keyboard`: the menu's keys, for a menu the arrows move through (the SQL editor's): Right or
+ * `keyboard`: the menu's keys, for a menu the arrows move through (the SQL editor's, the
+ * explorer's): Right or
  * Enter opens it and its first item takes the focus; Up and Down move inside it; Left or Escape
  * close it and give the focus back to its item. Without it (the grid's menus, which Tab goes
  * through), the submenu opens when its item has the focus.
  */
-export function Submenu({ label, children, keyboard = false }: { label: string; children: ReactNode; keyboard?: boolean }) {
+export function Submenu({ label, children, keyboard = false, action }: { label: string; children: ReactNode; keyboard?: boolean; action?: string }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const submenu = useRef<HTMLDivElement>(null);
@@ -106,6 +93,7 @@ export function Submenu({ label, children, keyboard = false }: { label: string; 
       <button
         ref={trigger}
         role="menuitem"
+        data-action={action}
         aria-haspopup="menu"
         aria-expanded={open}
         // A click (or Enter) opens it, or takes the focus into it when the pointer already did.
@@ -117,7 +105,8 @@ export function Submenu({ label, children, keyboard = false }: { label: string; 
           show(true);
         } : undefined}
       >
-        {label} ▸
+        <span>{label}</span>
+        <Icon name="chevronRight" />
       </button>
       {open && (
         <div

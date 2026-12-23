@@ -44,24 +44,16 @@ test("every explorer row menu is kept inside the window", () => {
   assert.ok((sidebar.match(/<ObjectMenu at=\{menu\}/g) ?? []).length >= 9);
   const objectMenu = readFileSync(resolve(import.meta.dirname, "../src/components/ObjectMenu.tsx"), "utf8");
   assert.match(objectMenu, /function ObjectMenu\([^]*?useMenuInWindow\(ref, at\.x, at\.y\)/);
-  const raw = sidebar.match(/<div[^>]*className="grid-menu object-menu[^"]*"/g) ?? [];
-  assert.deepEqual(
-    raw.map((tag) => tag.match(/className="([^"]*)"/)[1]),
-    ["grid-menu object-menu explorer-generate-items"],
-    "only the Generate SQL submenu (placed next to its item) is a menu of its own",
-  );
+  assert.doesNotMatch(sidebar, /<div[^>]*className="grid-menu/, "no menu of its own: Generate SQL is a `Submenu`, placed next to its item");
 });
 
 test("the ER diagram's table menu is kept inside the window", () => {
   const diagram = readFileSync(resolve(import.meta.dirname, "../src/components/ErDiagram.tsx"), "utf8");
   // SDB-255: it was placed at the raw click point, like the explorer's before SDB-246.
   assert.doesNotMatch(diagram, /left:\s*menu\.x/);
-  assert.match(diagram, /<ObjectMenu at=\{menu\}>/);
+  assert.match(diagram, /<ObjectMenu at=\{menu\}/);
   // The Export and More menus open under their toolbar buttons (CSS), not at a click: the only
   // other ones (ADR-084 added More).
-  const raw = diagram.match(/<div[^>]*className="grid-menu object-menu[^"]*"/g) ?? [];
-  assert.deepEqual(
-    raw.map((tag) => tag.match(/className="([^"]*)"/)[1]),
-    ["grid-menu object-menu er-export-menu", "grid-menu object-menu er-export-menu"],
-  );
+  assert.doesNotMatch(diagram, /<div[^>]*className="grid-menu/);
+  assert.equal((diagram.match(/<ButtonMenu className="er-export-menu"/g) ?? []).length, 2);
 });

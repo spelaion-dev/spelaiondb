@@ -3,10 +3,10 @@
 
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { moveInMenu } from "../menuKeys";
 import { useMenuInWindow } from "../menuPlacement";
 import { useApp } from "../store";
 import { windowConnection } from "../windowContext";
-import { moveInMenu } from "./ConnectionMenu";
 
 export type FolderMenuTarget =
   | {
@@ -74,7 +74,7 @@ export function ExplorerFolderMenu({ target, onClose, onDelete }: {
           if (target.kind === "folder") target.restore?.focus();
           return;
         }
-        moveInMenu(e, root.current);
+        if (root.current && moveInMenu(root.current, e.key)) e.preventDefault();
       }}
     >
       {item(t("folders.new"), () => setFolderDialog(target.kind === "space"
