@@ -59,6 +59,10 @@
   are commands of the console. They come from the agents' lists (ADR-072), plus what a parser
   reads as syntax (`CAST`); PostgreSQL has a shorter list of its own, without the functions behind
   operators and types, made by `scripts/suggested-functions-postgres.sh` after the agents' one.
+  DuckDB and Oracle have no agents' list: theirs are made from each engine's catalog by
+  `scripts/suggested-functions-duckdb.sh` and `scripts/suggested-functions-oracle.sh`, and
+  `tests/session_duckdb.rs` and `tests/oracle.rs` check every name against the engine, so a
+  plugin or server that drops one fails there: run the script again.
   Changing what is suggested never changes what an agent may call. `completeSql` offers them only
   where a value can start (`valueFollows`) and never for a finished keyword, because Enter accepts
   the first suggestion: `x IS null` must not become `NULLIF`, nor a new column's name in a `CREATE
