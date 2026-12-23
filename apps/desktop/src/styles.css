@@ -7273,6 +7273,8 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .er-node.focus .er-box { stroke: var(--accent); stroke-width: 2; }
 .er-node.selected .er-box { stroke: var(--accent); stroke-width: 2; }
 .er-node.dim, .er-edge.dim { opacity: 0.35; }
+/* The one the arrows move, set apart from its box so that it is told from a selected table. */
+.er-chosen { fill: none; stroke: var(--accent); stroke-width: 2; pointer-events: none; vector-effect: non-scaling-stroke; }
 .er-divider { stroke: var(--line); stroke-width: 1; }
 .er-node text { font-family: var(--font-code); font-size: var(--text-sm); }
 .er-title { fill: var(--fg); font-weight: 600; }
@@ -7298,7 +7300,6 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .er-note text { fill: var(--fg); }
 .er-group-frame rect { stroke-width: 1.5; }
 .er-group-frame text { fill: var(--fg); font-weight: 600; }
-.er-note.selected rect, .er-group-frame.selected rect { stroke: var(--accent); stroke-width: 2; }
 .er-color-gray rect { fill: var(--er-color-gray-soft); stroke: var(--er-color-gray); }
 .er-color-blue rect { fill: var(--er-color-blue-soft); stroke: var(--er-color-blue); }
 .er-color-green rect { fill: var(--er-color-green-soft); stroke: var(--er-color-green); }
