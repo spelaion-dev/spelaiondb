@@ -29,6 +29,7 @@ import { openSavedDiagram } from "../diagramTabs";
 import { useApp } from "../store";
 import { connectionTag, holdsConnection, keyOf, sameConnection } from "../connectionKey";
 import { windowConnection } from "../windowContext";
+import { shownPath } from "../folderLabels";
 
 /** At most this many matches are listed: typing more narrows them. */
 const MAX_RESULTS = 60;
@@ -170,10 +171,10 @@ export function CommandPalette({ onClose }: { onClose(): void }) {
       });
     }
     for (const file of recent) {
-      entries.push({ kind: "file", key: `file:${file.path}`, path: file.path, text: file.name, detail: file.path });
+      entries.push({ kind: "file", key: `file:${file.path}`, path: file.path, text: file.name, detail: shownPath(file.path) });
     }
     for (const folder of folders) {
-      entries.push({ kind: "folder", key: `folder:${folder.path}`, path: folder.path, text: folder.name, detail: folder.path });
+      entries.push({ kind: "folder", key: `folder:${folder.path}`, path: folder.path, text: folder.name, detail: shownPath(folder.path) });
     }
     // A connection's own window (SDB-30) offers only that connection's saved diagrams.
     const only = windowConnection();

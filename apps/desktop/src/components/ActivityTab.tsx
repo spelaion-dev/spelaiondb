@@ -8,7 +8,7 @@ import { answerApproval, useNow, usePendingApprovals } from "../approvals";
 import { secondsLeft, timeLeftText, visibleName } from "../approvalText";
 import { ApprovalConnection, StatementSummary, StatementText } from "./ApprovalDialog";
 import { chooseSavePath } from "../dialogs";
-import { folderLabels } from "../folderLabels";
+import { folderLabels, shownPath } from "../folderLabels";
 import { keyOf, listedConnection } from "../connectionIdentity";
 import { useApp } from "../store";
 import { DialogFooter, DialogFrame } from "./DialogFrame";
@@ -335,7 +335,7 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
           <tbody>
             {refusedFunctions.map((r) => (
               <tr key={`${r.folder ?? ""}\u0000${r.connection}\u0000${r.function}`} data-connection={r.connection}>
-                <td title={r.folder ?? t("activity.noFolderHint")}>{r.folder === null ? <span className="muted">{t("activity.noFolder")}</span> : (folderNames.get(r.folder) ?? r.folder)}</td>
+                <td title={r.folder === null ? t("activity.noFolderHint") : shownPath(r.folder)}>{r.folder === null ? <span className="muted">{t("activity.noFolder")}</span> : (folderNames.get(r.folder) ?? r.folder)}</td>
                 <td>{r.connection}</td>
                 <td><code>{r.function}</code></td>
                 <td className="count">{r.count}</td>
@@ -366,7 +366,7 @@ function Events({ session, onLeaveSession }: { session: AuditSessionItem | null;
             {events.map((e) => (
               <tr key={e.id}>
                 <td className="nowrap">{dates.format(new Date(e.atMs))}</td>
-                <td title={e.folder ?? t("activity.noFolderHint")}>{e.folder === null ? <span className="muted">{t("activity.noFolder")}</span> : (folderNames.get(e.folder) ?? e.folder)}</td>
+                <td title={e.folder === null ? t("activity.noFolderHint") : shownPath(e.folder)}>{e.folder === null ? <span className="muted">{t("activity.noFolder")}</span> : (folderNames.get(e.folder) ?? e.folder)}</td>
                 <td>{e.connection}</td>
                 <td title={e.database ? undefined : t("activity.noDatabaseHint")}>{e.database ?? <span className="muted">—</span>}</td>
                 <td>{e.tool ?? "—"}</td>
