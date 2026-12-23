@@ -335,6 +335,18 @@ code,
 .mono {
   font-family: var(--font-code);
 }
+/* The app's second weight (look.md): the browser's own bold is 700. */
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+th,
+b,
+strong {
+  font-weight: 600;
+}
 .muted {
   color: var(--muted);
 }
@@ -3318,15 +3330,15 @@ select {
   overflow: auto;
 }
 .settings-page h2 {
-  margin: 0 0 16px;
+  margin: 0 0 var(--space-xl);
   font-size: var(--text-xl);
-  font-weight: 600;
+  line-height: var(--leading-xl);
 }
 .modal .settings-page p {
   margin: 0 0 10px;
   line-height: 1.5;
 }
-.settings-page h3 { margin: 18px 0 8px; }
+.settings-page h3 { margin: var(--space-xl) 0 var(--space-md); font-size: var(--text-lg); line-height: var(--leading-lg); }
 .settings-page .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .settings-page .form-row { margin-top: 10px; }
 .settings-choice {
@@ -3588,9 +3600,12 @@ select {
   flex-direction: column;
   gap: 10px;
 }
-.modal h2 {
-  margin: 0 0 4px;
+/* A dialog's title. `:where` keeps it the weakest rule, so a page inside a dialog (Settings)
+   sizes its own titles wherever its rule is written. */
+:where(.modal) h2 {
+  margin: 0 0 var(--space-xs);
   font-size: var(--text-lg);
+  line-height: var(--leading-lg);
 }
 .modal p {
   margin: 0;
@@ -3827,8 +3842,9 @@ select {
   padding-right: 12px;
 }
 .engine-groups h3 {
-  margin: 12px 0 8px;
-  font-size: var(--text-sm);
+  margin: var(--space-lg) 0 var(--space-md);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--muted);
