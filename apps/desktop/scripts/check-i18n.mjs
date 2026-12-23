@@ -2,6 +2,7 @@
 // literal key the code asks for (`t("a.b")`, `t("ns:a.b")`) exists.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { repeatedKeys } from "./repeated-keys.mjs";
 
 const locales = resolve(import.meta.dirname, "../src/locales");
 const source = join(locales, "en");
@@ -20,13 +21,22 @@ function flatten(value, prefix = "", output = {}) {
   return output;
 }
 
+// JSON.parse keeps the last of two keys with the same name: the first text would never be shown.
+function read(path) {
+  const text = readFileSync(path, "utf8");
+  const messages = JSON.parse(text);
+  const repeated = repeatedKeys(text);
+  if (repeated.length > 0) throw new Error(`Translation keys given twice in ${path}: ${repeated.join(", ")}`);
+  return messages;
+}
+
 function placeholders(value) {
   return [...new Set([...value.matchAll(/{{\s*([^{},\s]+)(?:\s*,[^}]*)?\s*}}/g)].map((match) => match[1]))].sort();
 }
 
 for (const file of files) {
-  const en = flatten(JSON.parse(readFileSync(join(source, file), "utf8")));
-  const es = flatten(JSON.parse(readFileSync(join(target, file), "utf8")));
+  const en = flatten(read(join(source, file)));
+  const es = flatten(read(join(target, file)));
   const keys = Object.keys(en).sort();
   if (JSON.stringify(keys) !== JSON.stringify(Object.keys(es).sort())) throw new Error(`Translation keys do not match: ${file}`);
   for (const key of keys) {
@@ -37,7 +47,7 @@ for (const file of files) {
 // Keys used in the code. A file may use several namespaces (one per component): a key is
 // found if any of them has it. Keys built at run time (template strings) are not checked.
 const messages = Object.fromEntries(
-  files.map((file) => [file.replace(/\.json$/, ""), flatten(JSON.parse(readFileSync(join(source, file), "utf8")))]),
+  files.map((file) => [file.replace(/\.json$/, ""), flatten(read(join(source, file)))]),
 );
 const exists = (namespace, key) => {
   const table = messages[namespace] ?? {};

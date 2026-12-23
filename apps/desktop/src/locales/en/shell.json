@@ -516,7 +516,7 @@
     "failed": "Could not change the account: {{detail}}"
   },
   "privileges": {
-    "database": "Grants in database",
+    "grantsDatabase": "Grants in database",
     "menu": "Privileges…",
     "title": "Privileges of {{name}}",
     "has": "What it has",

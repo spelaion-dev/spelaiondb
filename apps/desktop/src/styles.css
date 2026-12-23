@@ -3143,6 +3143,7 @@ select {
   display: grid;
   gap: var(--space-xs);
 }
+.privileges-database { display: flex; align-items: center; gap: var(--space-md); }
 .privileges-granted .structure-scroll {
   max-height: 30vh;
 }
