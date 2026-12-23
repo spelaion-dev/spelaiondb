@@ -56,6 +56,13 @@
   Tests: `tests/connection_names.rs`.
   Every password written to the keychain goes through `secrets::store`, which reads it back
   (a store that answers `Ok` and keeps nothing is an error); never call `keychain_set` directly.
+  `SecretBackend::keychain_state` says what the keychain does with a saved password
+  (`KeychainState`: missing, only in memory, kept). On Linux it is only in memory when the Secret
+  Service's `default` alias is gnome-keyring's `session` collection (SDB-228), read without
+  unlocking anything; the page's `KeychainNote` says so wherever saving is offered. Its test,
+  `tests/linux_keyring.rs`, starts a gnome-keyring in a D-Bus session of its own, `#[ignore]`d
+  and run by name in `ci.yml`'s Linux job. The smoke's keychain says it while a file with its name
+  plus `.in-memory` exists.
   `test_keychain.rs` is a keychain in a plain JSON file for the Windows smoke (SDB-538), installed
   as `keyring-core`'s default store through `secrets::choose_store`, so `SystemBackend` runs as in
   a release. `use_test_keychain` and `choose_store` exist only with the `test-keychain` feature,
