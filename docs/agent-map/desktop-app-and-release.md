@@ -60,8 +60,9 @@
   reads as syntax (`CAST`); PostgreSQL has a shorter list of its own, without the functions behind
   operators and types, made by `scripts/suggested-functions-postgres.sh` after the agents' one.
   Changing what is suggested never changes what an agent may call. `completeSql` offers them only
-  where a value can start and never for a finished keyword, because Enter accepts the first
-  suggestion: `x IS null` must not become `NULLIF`. Smoke test against the real app:
+  where a value can start (`valueFollows`) and never for a finished keyword, because Enter accepts
+  the first suggestion: `x IS null` must not become `NULLIF`, nor a new column's name in a `CREATE
+  TABLE` a function. Smoke test against the real app:
   `node apps/desktop/e2e/smoke.mjs` (after building the app and the CLI in one command, so
   nothing is built twice: `npx tauri build --no-bundle -- -p spelaion-desktop -p
   spelaion-cli -p spelaion-plugin-fetch --features spelaion-desktop/e2e`; a release build on
