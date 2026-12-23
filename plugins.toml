@@ -311,34 +311,34 @@ program_sha256 = "ecc90fc83f3308ebd26ca11e3773a8ab6a6b129aac1b9173cfc88b14e82dad
 [[plugin]]
 name = "spelaiondb-plugin-oracle"
 repository = "spelaion-dev/spelaiondb-plugin-oracle"
-version = "0.1.1"
+version = "0.1.2"
 protocol = "1.5"
 engines = ["oracle"]
 min_app = "0.10.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-oracle-0.1.1-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "223d05b3b5983ccfc51d6631e95f19d614380371be43c0ceb6c065cbcd092326"
-archive_size = 2449018
-program_sha256 = "04cea810e3b74d265edfd2a0b36dd780ab98a4e3e32b0f9120473e6a234b0d2f"
+archive = "spelaiondb-plugin-oracle-0.1.2-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "f1cd874585cbef4e00355e0357334e88eaa630d88fb9a533248380292a036d06"
+archive_size = 2457694
+program_sha256 = "acbf05c61896cddfb06eda4ed9b22c577f287c8cb395717d0daa7db95759aaac"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-oracle-0.1.1-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "422af651cf8ba3294107fbd56758b9f4d18ccb00f2a0362db7f1cafcc4a34add"
-archive_size = 2673737
-program_sha256 = "fcda8eac358c1b24ea7bb1ae24ff733995d1f76150a1d6c796f03d0f926bf572"
+archive = "spelaiondb-plugin-oracle-0.1.2-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "b7b6a1a7cc1d4402a3ef078dbbd1f81413510b4e14d5c5e51ecf0b08d1b0aed8"
+archive_size = 2684908
+program_sha256 = "82abf9dfc0fd4ec2228caffea7b37234c53b88271d5b2c5a4bec444c4316c72f"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-oracle-0.1.1-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "971e60d507e46109b8c42eb1fcd696b30296fe4560cf6185c9bd4c0b3de7da84"
-archive_size = 2630236
-program_sha256 = "6f732926416144c80d8a306ba7fa3d483c4b9d3a16d4194213e6170f164c4d5a"
+archive = "spelaiondb-plugin-oracle-0.1.2-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "c39d41e4ebda4147b0a798ff55d6a17212c2ea2e38462662f586d5a466f70a5a"
+archive_size = 2642864
+program_sha256 = "b5a110a8c2e0156fe63c8ddca416e45f41303eb99e6a6a530f9714acc6f8ae27"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-oracle-0.1.1-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "58814f938b53378318a2f10d6a68c0fb12083caae6b897598f590ac7e0975a3a"
-archive_size = 2941731
-program_sha256 = "25fa299bd0dd4ea7932698d685fe2b49e3a5eb4c58791979cc8fcdcac7801ba8"
+archive = "spelaiondb-plugin-oracle-0.1.2-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "c9d0e11836697bd26ff7b5d18b423aab6acd7ab5de82823e94b332b4ac160148"
+archive_size = 2952920
+program_sha256 = "05bf5c9a847ad5391b31153248ac328a03aa67d7b86d778c6db4079457c3eff6"
 
 # libSQL (sqld, Turso): Hrana over HTTP, typed by spelaion-sqlite-schema (ADR-058).
 [[plugin]]
