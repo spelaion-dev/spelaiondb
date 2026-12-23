@@ -69,6 +69,80 @@ for (const engine of engines) {
   });
 }
 
+// Functions come from the core (SDB-753): some names in any letter case, some only as written.
+const functions = [
+  ...["ascii", "coalesce", "count", "date_format", "floor", "now", "nullif", "rand", "total_of"].map((name) => ({ name, anyCase: true })),
+  { name: "toDate", anyCase: false },
+];
+function offered(sql, engine, keywordCase = "upper") {
+  const pos = sql.indexOf("|"); assert.ok(pos >= 0);
+  return completeSql(sql.replace("|", ""), pos, catalog, engine, keywordCase, true, undefined, functions)?.options ?? [];
+}
+const offeredFunctions = (...args) => offered(...args).filter((option) => option.type === "function").map((option) => option.label);
+for (const engine of engines) {
+  test(`${engine}: functions are offered wherever a value can go`, () => {
+    for (const sql of [
+      "SELECT | FROM orders", "SELECT id, | FROM orders", "SELECT id + | FROM orders", "SELECT DISTINCT | FROM orders",
+      "SELECT * FROM orders WHERE |", "SELECT * FROM orders WHERE id = |", "SELECT * FROM orders WHERE id = 1 AND |",
+      "SELECT * FROM orders WHERE id IN (|", "SELECT * FROM orders WHERE id BETWEEN 1 AND |",
+      "SELECT * FROM orders o JOIN customers c ON |", "SELECT id FROM orders GROUP BY |",
+      "SELECT id FROM orders GROUP BY id HAVING |", "SELECT * FROM orders ORDER BY |",
+      "UPDATE orders SET total = |", "UPDATE orders SET total = 1, id = nullif(1, |", "INSERT INTO orders VALUES (|",
+      "SELECT CASE WHEN | FROM orders",
+    ]) assert.ok(offeredFunctions(sql, engine).includes("NOW"), sql);
+  });
+  test(`${engine}: functions are not offered where a value cannot go`, () => {
+    for (const sql of [
+      "|", "SELECT * FROM |", "SELECT * FROM orders o JOIN |", "SELECT * FROM orders o |", "SELECT o.| FROM orders o",
+      "SELECT * FROM orders WHERE id |", "SELECT * FROM orders WHERE id = 1 |", "SELECT * FROM orders WHERE id = 'a' |",
+      "SELECT * FROM orders WHERE (id = 1) |", "SELECT * FROM orders ORDER BY id |", "SELECT count(*) | FROM orders",
+      "SELECT * | FROM orders", "UPDATE orders SET |", "UPDATE orders SET total = 1, |", "SELECT * FROM orders JOIN customers USING (|",
+    ]) assert.deepEqual(offeredFunctions(sql, engine), [], sql);
+  });
+  test(`${engine}: a finished keyword is never turned into a function by Enter`, () => {
+    // Enter accepts the first suggestion: "x IS null" must stay so, not become NULLIF.
+    for (const sql of [
+      "SELECT * FROM orders WHERE id IS null|", "SELECT * FROM orders WHERE id = null|", "SELECT * FROM orders WHERE id IS NOT null|",
+      "SELECT * FROM orders WHERE id = 1 and|", "SELECT * FROM orders WHERE id = 1 or|", "SELECT * FROM orders WHERE not|",
+      "SELECT * FROM orders WHERE id = true|", "SELECT * FROM orders WHERE id = false|",
+      "SELECT * FROM orders ORDER BY id asc|", "SELECT * FROM orders ORDER BY id desc|",
+    ]) assert.deepEqual(offeredFunctions(sql, engine), [], sql);
+  });
+  test(`${engine}: function names follow the keyword case, except the ones written in one way only`, () => {
+    const names = (sql, keywordCase) => offeredFunctions(sql, engine, keywordCase);
+    assert.ok(names("SELECT |", "upper").includes("DATE_FORMAT"));
+    assert.ok(names("SELECT |", "lower").includes("date_format"));
+    assert.ok(names("SELECT da|", "preserve").includes("date_format"));
+    assert.ok(names("SELECT DA|", "preserve").includes("DATE_FORMAT"));
+    for (const keywordCase of ["upper", "lower", "preserve"]) assert.ok(names("SELECT |", keywordCase).includes("toDate"));
+  });
+  test(`${engine}: a function appears once, columns come before it, and no console command appears`, () => {
+    const options = offered("SELECT | FROM orders", engine);
+    assert.equal(options.filter((option) => option.label === "COUNT").length, 1);
+    const column = options.find((option) => option.displayLabel === "total"), named = options.find((option) => option.label === "TOTAL_OF");
+    assert.ok((column.boost ?? 0) > (named.boost ?? 0));
+    const every = new Set(offered("|", engine).concat(options).map((option) => option.label.toLowerCase()));
+    for (const command of ["pager", "nopager", "rehash", "quit", "ego", "fullschema", "bail"]) assert.ok(!every.has(command), command);
+  });
+}
+
+test("a column with a function's name stays the column", () => {
+  const data = { defaultSchema: "main", tables: [table("releases", ["floor", "id"])] };
+  const sql = "select * from releases where ";
+  const options = completeSql(sql, sql.length, data, "sqlite", "lower", true, undefined, functions).options.filter((option) => option.label === "floor");
+  assert.deepEqual(options.map((option) => option.type), ["property"]);
+});
+
+test("a very large script keeps its functions and offers no console command", () => {
+  const doc = " ".repeat(300001) + "SELECT ";
+  for (const engine of ["mysql", "sqlite"]) {
+    const state = EditorState.create({ doc, extensions: [sqlDialect(engine).extension] });
+    const labels = sqlCompletionSource(catalog, engine, "upper", functions)(new CompletionContext(state, doc.length, true)).options.map((option) => option.label.toLowerCase());
+    assert.ok(labels.includes("date_format"));
+    for (const command of ["pager", "quit", "bail"]) assert.ok(!labels.includes(command), command);
+  }
+});
+
 test("qualified schemas, escaped identifiers and exact quoted PostgreSQL names", () => {
   for (const engine of engines) {
     const quote = (s) => engine === "mysql" || engine === "mariadb" || engine === "clickhouse" ? `\`${s.replaceAll("`", "``")}\`` : engine === "sqlserver" ? `[${s.replaceAll("]", "]]")}]` : `"${s.replaceAll('"', '""')}"`;

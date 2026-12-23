@@ -101,6 +101,7 @@ mod sql_mode;
 mod standard_reading;
 mod startup;
 pub mod statement_database;
+mod suggested_functions;
 pub mod table_copy;
 mod table_data;
 mod table_filters;
@@ -378,6 +379,7 @@ pub use sql_file::{
     content_hash, read_sql_file, write_sql_file,
 };
 pub use startup::{StartOverError, StartupAction, StartupDialog, StartupFailure, start_over};
+pub use suggested_functions::{SuggestedFunction, suggested_functions};
 pub use table_data::{
     ColumnSort, ConditionError, LastPage, MAX_PAGE_ROWS, OrderError, PageError, TablePage,
     add_condition, cell_filter_value, count_table_rows, key_filter, last_page_of, last_table_page,

@@ -4916,6 +4916,13 @@ async fn neighbour_statement(
     )
 }
 
+/// The functions the SQL editor suggests on `engine`, from the core's lists (SDB-753); none for
+/// an engine without one. They never change while the app runs: the editor asks once.
+#[command]
+fn suggested_functions(engine: String) -> CmdResult<Vec<spelaion_core::SuggestedFunction>> {
+    Ok(spelaion_core::suggested_functions(engine_named(&engine)?))
+}
+
 /// Sorts a result by columns in the core, the first key being the most significant (no keys
 /// restore the server's order). The grid then asks for its windows again.
 #[command]
@@ -7804,6 +7811,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             statements_from_cursor,
             statement_to_run,
             script_outline,
+            suggested_functions,
             neighbour_statement,
             create_database,
             script_risks,

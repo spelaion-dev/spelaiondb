@@ -23,6 +23,7 @@ import { allSnippets, lowerKeywords, snippetBefore, snippetsStarting, type Edito
 import { useSnippets } from "../snippetStore";
 import { FORMAT_LANGUAGES, leadingCommas } from "../editorFormat";
 import { resolveName, sqlCompletionSource, sqlDialect, type CompletionCatalog, type KeywordCase, type ResolvedName } from "../sqlCompletion";
+import { useSuggestedFunctions } from "../suggestedFunctions";
 import { formatHttp, httpLanguage, isHttpLanguage } from "../httpLanguage";
 import { usePreferences, zoomed } from "../preferences";
 import type { EditorPreferencesItem, RunKindItem } from "../bindings";
@@ -360,6 +361,7 @@ export function SqlEditor({ handle, onFormatError, onActionError, value, revisio
   const [findPanel] = useState(() => new EditorFindPanel());
   const lang = useRef(new Compartment());
   const completionSource = useRef<CompletionSource | null>(null);
+  const functions = useSuggestedFunctions(engine);
   const languageKey = useRef(`${engine ?? ""}|${preferences.keywordCase as KeywordCase}`);
   const locale = useRef(new Compartment());
   // The registry's commands' keys, rebuilt when the user changes one (SDB-447).
@@ -737,7 +739,7 @@ export function SqlEditor({ handle, onFormatError, onActionError, value, revisio
 
   useEffect(() => {
     const keywordCase = preferences.keywordCase as KeywordCase;
-    completionSource.current = sqlCompletionSource(catalog, engine, keywordCase);
+    completionSource.current = sqlCompletionSource(catalog, engine, keywordCase, functions);
     // Only a new engine or keyword case reconfigures the language. The catalog loads in steps,
     // and each step would close the list the user is choosing from (SDB-635); the HTTP
     // languages read the catalog when they are built.
@@ -746,7 +748,7 @@ export function SqlEditor({ handle, onFormatError, onActionError, value, revisio
       languageKey.current = key;
       view.current?.dispatch({ effects: lang.current.reconfigure(language(engine, catalog, completionSource, describeSnippet)) });
     }
-  }, [engine, catalog, preferences.keywordCase]);
+  }, [engine, catalog, functions, preferences.keywordCase]);
 
   // Asked at once when the editor opens and when its engine changes: another engine reads the
   // same text otherwise, and with none only the whole script can be sent.

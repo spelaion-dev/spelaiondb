@@ -3,7 +3,7 @@
 import { MariaSQL, MSSQL, MySQL, PostgreSQL, SQLite, keywordCompletionSource, schemaCompletionSource, type SQLDialect } from "@codemirror/lang-sql";
 import { syntaxTree } from "@codemirror/language";
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
-import type { ForeignKeyDetails } from "./bindings";
+import type { ForeignKeyDetails, SuggestedFunction } from "./bindings";
 
 /** A column as the catalog describes it, for the editor's hover. */
 export interface CompletionColumn {
@@ -41,6 +41,19 @@ export type KeywordCase = "upper" | "lower" | "preserve";
 export function sqlDialect(engine: string | null): SQLDialect {
   // ClickHouse: MySQL's keywords and backticks are the closest CodeMirror has.
   return ({ sqlite: SQLite, mysql: MySQL, mariadb: MariaSQL, sqlserver: MSSQL, clickhouse: MySQL } as Record<string, SQLDialect>)[engine ?? ""] ?? PostgreSQL;
+}
+
+/** Words after which a value is written, so a function may start there. `SET` and `VALUES` are
+ *  not here: a column and a parenthesis follow them. */
+const beforeValue = new Set("SELECT DISTINCT ALL WHERE AND OR NOT XOR ON HAVING BY IN ANY SOME LIKE ILIKE RLIKE REGEXP BETWEEN CASE WHEN THEN ELSE RETURNING QUALIFY DIV MOD DEFAULT CALL EXEC EXECUTE DO IF WHILE RETURN PRINT".split(" "));
+const operators = new Set("( [ , = < > + - / % | & ^ ~ !".split(" "));
+/** Values that are words, which no dialect of CodeMirror lists as keywords. */
+const constants = ["NULL", "TRUE", "FALSE", "UNKNOWN"];
+
+/** The core's functions as the list shows them, below the columns that match as well. A name
+ *  the engine finds in any letter case follows the keyword case. */
+function functionOptions(functions: readonly SuggestedFunction[], lower: boolean): Completion[] {
+  return functions.map(({ name, anyCase }) => ({ label: !anyCase ? name : lower ? name.toLowerCase() : name.toUpperCase(), type: "function", boost: -1 }));
 }
 
 interface Token { text: string; value: string; from: number; to: number; kind: "word" | "quoted" | "literal" | "comment" | "symbol"; closed: boolean; match: number }
@@ -277,7 +290,10 @@ function analyze(sql: string, pos: number, catalog: CompletionCatalog, engine: s
   return { tokens, at, key, matches, scopes, active, visible, columns, tableNamed };
 }
 
-export function completeSql(sql: string, pos: number, catalog: CompletionCatalog, engine: string | null, keywordCase: KeywordCase, explicit = true, onLimit?: () => void): CompletionResult | null {
+/** `functions`: the engine's, from the core (`suggestedFunctions`). They are offered only where
+ *  a value can start, and never for a word that is already a keyword: Enter accepts the first
+ *  suggestion, and `x IS null` must not become `x IS NULLIF`. */
+export function completeSql(sql: string, pos: number, catalog: CompletionCatalog, engine: string | null, keywordCase: KeywordCase, explicit = true, onLimit?: () => void, functions: readonly SuggestedFunction[] = []): CompletionResult | null {
   const analysis = analyze(sql, pos, catalog, engine, onLimit);
   if (!analysis) return null;
   const { tokens, at, key, matches, active, visible, columns } = analysis;
@@ -308,6 +324,19 @@ export function completeSql(sql: string, pos: number, catalog: CompletionCatalog
     if (["SELECT", "FROM", "JOIN", "WHERE", "ON", "USING", "HAVING", "GROUP", "ORDER", "SET", "RETURNING", "UPDATE", "INTO", "VALUES", "QUALIFY"].includes(kw)) { clause = kw; clauseAt = i; }
   }
   if (["FROM", "JOIN", "INTO", "UPDATE"].includes(clause) && ![",", "."].includes(before.at(-1)?.text ?? "") && active.sources.some((source) => source.at > clauseAt && source.alias.to <= from)) clause = "afterRelation";
+  const canStartValue = () => {
+    const last = before.at(-1);
+    if (!last || current?.kind === "quoted") return false;
+    const typed = prefix.toUpperCase();
+    if ((reserved.has(typed) || constants.includes(typed)) && !functions.some((f) => f.name.toUpperCase() === typed)) return false;
+    if (last.kind === "word") return beforeValue.has(upper(last));
+    if (last.kind !== "symbol") return false;
+    // `SELECT *` and `count(*)` are complete; `a * ` waits for a value.
+    if (last.text === "*") { const previous = before.at(-2); return !!previous && !["SELECT", "DISTINCT", "ALL"].includes(upper(previous)) && !["(", ",", "."].includes(previous.text); }
+    // `UPDATE t SET a = 1, `: a column comes next.
+    if (last.text === "," && clause === "SET") return !active.top.some((i) => at(i) === last);
+    return operators.has(last.text);
+  };
   if (before.at(-1)?.text === ".") {
     const qualifier = before.at(-2);
     if (!qualifier) return null;
@@ -338,7 +367,11 @@ export function completeSql(sql: string, pos: number, catalog: CompletionCatalog
     }
     if (!clause || clause === "SELECT" || clause === "afterRelation") {
       for (const keyword of keywords) options.push({ label: lowerKeywords ? keyword.toLowerCase() : keyword.toUpperCase(), type: "keyword" });
-      if (clause !== "afterRelation") for (const builtin of (sqlDialect(engine).spec.builtin ?? "").split(/\s+/).filter(Boolean)) options.push({ label: builtin, type: "function" });
+    }
+    if (clause !== "afterRelation" && clause !== "USING" && canStartValue()) {
+      // Written alike, a column of the statement is the likelier one (`version`, `rank`).
+      const columnLabels = new Set(options.flatMap((option) => (option.type === "property" ? [option.label] : [])));
+      options.push(...functionOptions(functions, lowerKeywords).filter((option) => !columnLabels.has(option.label)));
     }
   }
   const unique = [...new Map(options.map((option) => [option.label, option])).values()];
@@ -422,7 +455,7 @@ export function resolveName(sql: string, pos: number, catalog: CompletionCatalog
   return owners.length === 1 ? columnOf(owners[0]!, token) : null;
 }
 
-export function sqlCompletionSource(catalog: CompletionCatalog, engine: string | null, keywordCase: KeywordCase) {
+export function sqlCompletionSource(catalog: CompletionCatalog, engine: string | null, keywordCase: KeywordCase, functions: readonly SuggestedFunction[] = []) {
   const dialect = sqlDialect(engine);
   const schema: Record<string, Record<string, string[]>> = Object.create(null);
   for (const table of catalog.tables) {
@@ -443,12 +476,15 @@ export function sqlCompletionSource(catalog: CompletionCatalog, engine: string |
       if (node.name === "Statement") { from = node.from; to = node.to; }
     }
     let limited = to - from > 300_000;
-    const rich = limited ? null : completeSql(context.state.sliceDoc(from, to), context.pos - from, catalog, engine, keywordCase, context.explicit, () => { limited = true; });
+    const rich = limited ? null : completeSql(context.state.sliceDoc(from, to), context.pos - from, catalog, engine, keywordCase, context.explicit, () => { limited = true; }, functions);
     if (!limited) return rich && { ...rich, from: rich.from + from, ...(rich.to === undefined ? {} : { to: rich.to + from }) };
     const prefix = context.matchBefore(/[\w$]+/)?.text;
     const lower = keywordCase === "lower" || keywordCase === "preserve" && prefix !== undefined && prefix === prefix.toLowerCase();
     const names = basicSchema(context) as CompletionResult | null;
-    const words = (lower ? basicLower : basicUpper)(context) as CompletionResult | null;
+    const basic = (lower ? basicLower : basicUpper)(context) as CompletionResult | null;
+    // The library's own "variables" are not functions: on MySQL and SQLite they are commands of
+    // the console (`pager`, `quit`).
+    const words = basic && { ...basic, options: [...basic.options.filter((option) => option.type !== "variable"), ...functionOptions(functions, lower)] };
     return names && words && names.from === words.from ? { ...names, options: [...names.options, ...words.options] } : names ?? words;
   };
 }
