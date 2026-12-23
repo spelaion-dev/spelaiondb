@@ -2,10 +2,15 @@
 
 use crate::engines;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use futures_util::StreamExt;
-use spelaion_core::{CellInput, CoreEvent, EditError, ResultStore, RowChange, Session, TablePage};
+use spelaion_config::Engine;
+use spelaion_core::{
+    CellInput, CoreEvent, EditError, ResultStore, RowChange, Session, TablePage,
+    suggested_functions,
+};
 use spelaion_driver_api::{ConnectParams, Driver};
 
 async fn session() -> Session {
@@ -304,4 +309,86 @@ async fn query_results_never_edit_a_table_shadowed_by_a_temporary_one() {
     )
     .await;
     assert_eq!(editable(&session, "select * from orders").await, None);
+}
+
+/// What the SQL editor suggests on DuckDB (SDB-754) exists in the DuckDB of the pinned plugin: in
+/// `duckdb_functions()`, or in the `json` and `icu` extensions, which DuckDB loads by itself when
+/// one of their functions is called, or as syntax, run here. The extensions are never downloaded:
+/// with their loading off, DuckDB's own error says that a function is theirs. A name missing here
+/// means the plugin's DuckDB changed: run `scripts/suggested-functions-duckdb.sh`.
+#[tokio::test]
+async fn every_suggested_function_exists() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let session = session().await;
+    run(
+        &session,
+        "set autoinstall_known_extensions = false; set autoload_known_extensions = false",
+    )
+    .await;
+    let catalog = texts(
+        &session,
+        "select string_agg(distinct lower(function_name), ' ') from duckdb_functions() \
+         where function_type in ('scalar', 'aggregate', 'window', 'macro')",
+    )
+    .await;
+    let catalog: BTreeSet<&str> = catalog[0].split(' ').collect();
+    let mut syntax = BTreeMap::from([
+        ("cast", "select cast('1' as integer)"),
+        ("coalesce", "select coalesce(null, 1)"),
+        ("columns", "select columns(*) from (select 1 as x)"),
+        ("current_time", "select current_time"),
+        ("current_timestamp", "select current_timestamp"),
+        ("extract", "select extract(year from date '2026-12-24')"),
+        (
+            "grouping",
+            "select grouping(x) from (select 1 as x) group by cube (x)",
+        ),
+        (
+            "grouping_id",
+            "select grouping_id(x) from (select 1 as x) group by cube (x)",
+        ),
+        ("ifnull", "select ifnull(null, 1)"),
+        ("localtime", "select localtime"),
+        ("localtimestamp", "select localtimestamp"),
+        ("try", "select try(1 / 0)"),
+        ("try_cast", "select try_cast('a' as integer)"),
+        ("unnest", "select unnest([1, 2])"),
+    ]);
+    let mut unknown = Vec::new();
+    for function in suggested_functions(Engine::Duckdb) {
+        let name = function.name.as_str();
+        if catalog.contains(name) {
+            continue;
+        }
+        let sql = syntax
+            .remove(name)
+            .map_or_else(|| format!("select {name}()"), String::from);
+        if let Some(error) = failure(&session, &sql).await
+            && !error.contains("it exists in the json extension")
+            && !error.contains("it exists in the icu extension")
+        {
+            unknown.push(format!("{name}: {error}"));
+        }
+    }
+    assert!(
+        unknown.is_empty(),
+        "suggested, and not in DuckDB: {unknown:#?}"
+    );
+    assert!(syntax.is_empty(), "no longer suggested: {syntax:?}");
+    let invented = failure(&session, "select spelaion_no_such_function()").await;
+    assert!(
+        invented
+            .as_deref()
+            .is_some_and(|e| e.contains("does not exist")),
+        "{invented:?}"
+    );
+}
+
+/// The message of the statement that fails in `script`, if one does.
+async fn failure(session: &Session, script: &str) -> Option<String> {
+    let events: Vec<CoreEvent> = session.run_script(script).collect().await;
+    events.into_iter().find_map(|e| match e {
+        CoreEvent::StatementFailed { error, .. } => Some(error.message),
+        _ => None,
+    })
 }

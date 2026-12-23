@@ -5,7 +5,7 @@ import { CompletionContext } from "@codemirror/autocomplete";
 import { completeSql, sqlCompletionSource, sqlDialect, mayChangeCompletionCatalog, referencedCompletionTables } from "../src/sqlCompletion.ts";
 import { CompletionCache, completionCacheKey } from "../src/completionCache.ts";
 
-const engines = ["postgres", "mysql", "mariadb", "sqlserver", "sqlite", "duckdb", "clickhouse"];
+const engines = ["postgres", "mysql", "mariadb", "sqlserver", "oracle", "sqlite", "duckdb", "clickhouse"];
 const table = (name, columns, foreignKeys = [], schema = "main") => ({ schema, name, columns, foreignKeys });
 const catalog = { defaultSchema: "main", tables: [
   table("orders", ["id", "customer_id", "total"], [{ name: "orders_customer_fk", columns: ["customer_id"], referencedSchema: "main", referencedTable: "customers", referencedColumns: ["id"] }]),

@@ -2,10 +2,13 @@
 //!
 //! They are hints for a person who is typing: nothing is allowed, refused or run from them.
 //! The names come from the lists agents may call (`agent_functions`, ADR-072), read here and
-//! never changed, because those were taken from real servers. Three things differ:
+//! never changed, because those were taken from real servers. Four things differ:
 //! - PostgreSQL's list also holds what is behind operators, types and indexes (`int82ne`,
 //!   `boolsend`): the editor has a shorter one, made from the server's own descriptions
 //!   (`scripts/suggested-functions-postgres.sh`);
+//! - DuckDB and Oracle have no list for agents: the editor has one of its own for each, made from
+//!   the engine's catalog (`scripts/suggested-functions-duckdb.sh` and `-oracle.sh`). It is not
+//!   a list of what an agent may call, and must not become one without ADR-072's review;
 //! - what a parser reads as syntax (`CAST`, `EXTRACT`, `COALESCE`) is missing from those lists
 //!   and is written like a function: it is added here, engine by engine;
 //! - table functions are left out: they go after `FROM`, where the editor offers tables.
@@ -22,6 +25,10 @@ use crate::agent_functions::{
 
 /// PostgreSQL's, out of the agents' list.
 const POSTGRES_LIST: &str = include_str!("suggested_functions/postgres.txt");
+
+/// DuckDB's and Oracle's, out of their catalogs (SDB-754).
+const DUCKDB_LIST: &str = include_str!("suggested_functions/duckdb.txt");
+const ORACLE_LIST: &str = include_str!("suggested_functions/oracle.txt");
 
 /// The names of a list file: one per line, `#` starts a comment line.
 fn listed(file: &'static str) -> impl Iterator<Item = &'static str> {
@@ -145,6 +152,61 @@ const SQLSERVER_MORE: &[&str] = &[
     "verifysignedbycert",
 ];
 
+/// DuckDB's syntax: its catalog lists the rest (`nullif` and `current_date` too).
+const DUCKDB_SYNTAX: &[&str] = &[
+    "cast",
+    "coalesce",
+    "columns",
+    "current_time",
+    "current_timestamp",
+    "extract",
+    "grouping",
+    "grouping_id",
+    "ifnull",
+    "localtime",
+    "localtimestamp",
+    "try",
+    "try_cast",
+    "unnest",
+];
+
+/// What `v$sqlfn_metadata` lacks: Oracle's syntax and the functions its parser reads by itself.
+/// `cast`, `extract` and `coalesce` are in it.
+const ORACLE_MORE: &[&str] = &[
+    "collect",
+    "current_date",
+    "current_timestamp",
+    "dbtimezone",
+    "every",
+    "from_vector",
+    "iteration_number",
+    "localtimestamp",
+    "ora_invoking_user",
+    "ora_invoking_userid",
+    "scn_to_timestamp",
+    "sys_xmlagg",
+    "sysdate",
+    "systimestamp",
+    "timestamp_to_scn",
+    "timestampdiff",
+    "to_vector",
+    "treat",
+    "uid",
+    "user",
+    "value",
+    "vector_dims",
+    "xmlagg",
+    "xmlcolattval",
+    "xmlelement",
+    "xmlexists",
+    "xmlforest",
+    "xmlparse",
+    "xmlpi",
+    "xmlroot",
+    "xmlsequence",
+    "xmlserialize",
+];
+
 /// Trino's and Presto's.
 const TRINO_SYNTAX: &[&str] = &[
     "coalesce",
@@ -223,10 +285,10 @@ pub fn suggested_functions(engine: Engine) -> Vec<SuggestedFunction> {
             .collect(),
         Engine::Trino => trino("trino"),
         Engine::Presto => trino("presto"),
-        Engine::Duckdb
-        | Engine::Mongodb
+        Engine::Duckdb => in_any_case(listed(DUCKDB_LIST).chain(DUCKDB_SYNTAX.iter().copied())),
+        Engine::Oracle => in_any_case(listed(ORACLE_LIST).chain(ORACLE_MORE.iter().copied())),
+        Engine::Mongodb
         | Engine::Redis
-        | Engine::Oracle
         | Engine::Libsql
         | Engine::Cassandra
         | Engine::Tdengine
@@ -302,6 +364,8 @@ mod tests {
         Engine::Clickhouse,
         Engine::Trino,
         Engine::Presto,
+        Engine::Duckdb,
+        Engine::Oracle,
     ];
 
     fn names(engine: Engine) -> HashSet<String> {
@@ -348,6 +412,16 @@ mod tests {
                 Engine::Presto,
                 "now concat date_trunc array_agg coalesce round count sum cast try_cast extract",
             ),
+            (
+                Engine::Duckdb,
+                "now concat date_trunc string_agg list_aggregate struct_pack coalesce round count \
+                 sum cast try_cast extract strftime row_number json_extract today unnest",
+            ),
+            (
+                Engine::Oracle,
+                "sysdate concat to_char to_date nvl decode listagg coalesce round count sum cast \
+                 extract add_months regexp_like substrb sys_context xmlelement",
+            ),
         ] {
             let suggested = names(engine);
             for name in wanted.split_whitespace() {
@@ -376,6 +450,17 @@ mod tests {
         }
         for name in ["_cast", "notin", "nullinignoreset"] {
             assert!(!names(Engine::Clickhouse).contains(name), "{name}");
+        }
+        for name in [
+            "read_csv",
+            "__internal_barrier",
+            "pg_sleep",
+            "icu_collate_de",
+        ] {
+            assert!(!names(Engine::Duckdb).contains(name), "{name}");
+        }
+        for name in ["opttad", "sys_op_descend", "hier_depth", "xmltable"] {
+            assert!(!names(Engine::Oracle).contains(name), "{name}");
         }
     }
 

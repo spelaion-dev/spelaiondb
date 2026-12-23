@@ -31,9 +31,10 @@ columns of the tables in the statement, keywords, and the engine's functions whe
 go. **Ctrl+Space** opens the list without typing. **Enter** or **Tab** accepts the marked one and
 **Escape** closes the list.
 
-Functions are suggested on MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, ClickHouse, Trino and
-Presto. Not every function is: some that wait, read files or reach other servers (such as MySQL's
-`SLEEP` and `LOAD_FILE`) are left out, and so are your own. You can still write them.
+Functions are suggested on MySQL, MariaDB, PostgreSQL, SQL Server, Oracle, SQLite, DuckDB,
+ClickHouse, Trino and Presto. Not every function is: some that wait, read files or reach other
+servers (such as MySQL's `SLEEP` and `LOAD_FILE`) are left out, and so are your own. You can still
+write them.
 
 Keywords and functions are written in the case chosen in **Settings › Editor › Keyword case**.
 Functions whose name must be written one way, as ClickHouse's `toDate`, keep it.

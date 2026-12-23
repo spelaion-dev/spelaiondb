@@ -222,6 +222,20 @@ async function run() {
   await wd.click(await wd.element((p) => document.querySelector(`${p} .cm-content`), [P]));
   await wd.press("Control+Shift+Enter");
 }
+/** The editor suggests the function `name` on the open tab's engine after `sql`, whose end is the
+ *  start of that name (SDB-754). Leaves `sql` in the tab. */
+async function suggestsFunction(sql, name) {
+  await replaceQuery(sql);
+  let labels = [];
+  for (let i = 0; i < 25 && !labels.includes(name); i++) {
+    await wd.press("Control+Space");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    labels = await wd.evaluate(() => [...document.querySelectorAll(".cm-tooltip-autocomplete li .cm-completionLabel")].map((label) => label.textContent.toLowerCase()));
+    if (!labels.includes(name)) await wd.press("Escape");
+  }
+  assert.ok(labels.includes(name), `${sql}: ${name} is suggested, among ${JSON.stringify(labels.slice(0, 20))}`);
+  await wd.press("Escape");
+}
 /** Fills a text field as typed text and leaves the focus there. */
 async function fill(field, text) {
   await wd.click(field);
@@ -494,6 +508,7 @@ try {
     await rowCount("3 rows");
     assert.equal(await wd.evaluate((p) => document.querySelectorAll(`${p} button[aria-label="Refresh"]`).length, P), 0, "a multi-statement run has no Refresh");
     await shot("04-duckdb");
+    await suggestsFunction("select * from sales where list_agg", "list_aggregate");
   });
 
   await step("import: the dialog takes the system clipboard's text (Ctrl+Alt+V, then Paste from clipboard) into a new table; Ctrl+V pastes into the editor", async () => {
@@ -599,6 +614,7 @@ try {
 
     await rowCount("1 row");
     await shot("10d-oracle-tunnel");
+    await suggestsFunction("select 1 from dual where sysd", "sysdate");
   });
 
   await step("libSQL (a plugin only) behind the same two bastions", async () => {
