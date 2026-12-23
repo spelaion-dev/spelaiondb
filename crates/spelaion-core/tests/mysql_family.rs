@@ -43,7 +43,8 @@ use spelaion_core::{
     open_data_search_connection, query_pages_exactly, table_page_sql_by_key, value_condition,
 };
 use spelaion_driver_api::{
-    ExecEvent, ExecOptions, LogicalType, Secret, TransactionState, Value, bound_placeholder,
+    ExecEvent, ExecOptions, LogicalType, NameFilter, Secret, TransactionState, Value,
+    bound_placeholder,
 };
 use spelaion_ssh::{KnownHosts, NonInteractive};
 
@@ -1285,6 +1286,45 @@ async fn greptime_contains_filters_find_their_rows() {
         .unwrap();
         let found = count_table_rows(&open.session, db, "contains", &filter).await;
         assert_eq!(found, Ok(2), "{filter}");
+    })
+    .await;
+}
+
+/// The explorer's name filters list the right schemas and objects (SDB-748): the MySQL plugin
+/// writes them as `LIKE … ESCAPE '!'`, which GreptimeDB refuses, so the core applies them.
+#[tokio::test]
+async fn greptime_name_filters_list_the_right_names() {
+    let setup = |db: &str| {
+        ["orders", "orders_old", "a_b", "axb"]
+            .map(|table| format!("create table {db}.{table} (ts timestamp(3) time index, n int);"))
+            .concat()
+    };
+    in_greptime_database(setup, async |open, _, db| {
+        let connection = open.session.connection();
+        let only = |include: &[&str], exclude: &[&str]| NameFilter {
+            include: include.iter().map(|p| p.to_string()).collect(),
+            exclude: exclude.iter().map(|p| p.to_string()).collect(),
+        };
+        let schemas = connection
+            .list_schemas_matching(&only(&[db], &["public"]))
+            .await
+            .unwrap();
+        let schemas: Vec<_> = schemas.into_iter().map(|s| s.name).collect();
+        assert_eq!(schemas, [db]);
+        for (filter, expected) in [
+            (only(&["ORD*"], &["*_old"]), vec!["orders"]),
+            (only(&["a_b"], &[]), vec!["a_b"]),
+            (only(&[], &["ord*"]), vec!["a_b", "axb"]),
+        ] {
+            let objects = connection.list_objects_matching(db, &filter).await.unwrap();
+            let mut names: Vec<_> = objects.into_iter().map(|o| o.name).collect();
+            names.sort();
+            assert_eq!(names, expected, "{filter:?}");
+        }
+        connection
+            .list_schema_objects_matching(db, &only(&["x*"], &[]))
+            .await
+            .unwrap();
     })
     .await;
 }

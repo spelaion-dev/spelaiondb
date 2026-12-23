@@ -175,6 +175,9 @@ pub(crate) struct Tracked {
     health: Health,
     /// The databases the connection shows (SDB-396), set once when the session opens.
     shown: std::sync::OnceLock<crate::shown::ShownDatabases>,
+    /// Name filters are applied here and never sent to the driver (SDB-748), set when the
+    /// session opens.
+    filters_here: std::sync::atomic::AtomicBool,
 }
 
 impl Tracked {
@@ -184,7 +187,20 @@ impl Tracked {
             activity: Arc::new(Activity::new()),
             health: Health::new(),
             shown: std::sync::OnceLock::new(),
+            filters_here: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// From now on a filtered list is the whole list narrowed here. A driver may put the filter
+    /// into its catalog query as `LIKE … ESCAPE '!'` ([`spelaion_driver_api::LikeFilter`]),
+    /// which GreptimeDB refuses (SDB-748). What is kept is the same: a driver's own filter only
+    /// narrows what the server sends.
+    pub(crate) fn filter_names_here(&self) {
+        self.filters_here.store(true, Ordering::Relaxed);
+    }
+
+    fn filters_here(&self) -> bool {
+        self.filters_here.load(Ordering::Relaxed)
     }
 
     /// Every list of databases is narrowed to `shown` from now on (SDB-396).
@@ -567,6 +583,11 @@ impl Connection for Tracked {
     }
 
     async fn list_schemas_matching(&self, filter: &NameFilter) -> Result<Vec<SchemaInfo>> {
+        if self.filters_here() {
+            let mut schemas = self.list_schemas().await?;
+            schemas.retain(|s| filter.matches(&s.name));
+            return Ok(schemas);
+        }
         let _busy = self.activity.begin().await;
         self.observe(self.inner.list_schemas_matching(filter).await)
             .map(|all| self.shown_schemas(all))
@@ -577,6 +598,11 @@ impl Connection for Tracked {
         schema: &str,
         filter: &NameFilter,
     ) -> Result<Vec<ObjectInfo>> {
+        if self.filters_here() {
+            let mut objects = self.list_objects(schema).await?;
+            objects.retain(|o| filter.matches(&o.name));
+            return Ok(objects);
+        }
         let _busy = self.activity.begin().await;
         self.observe(self.inner.list_objects_matching(schema, filter).await)
     }
@@ -586,6 +612,11 @@ impl Connection for Tracked {
         schema: &str,
         filter: &NameFilter,
     ) -> Result<Vec<SchemaObject>> {
+        if self.filters_here() {
+            let mut objects = self.list_schema_objects(schema).await?;
+            objects.retain(|o| filter.matches(&o.name));
+            return Ok(objects);
+        }
         let _busy = self.activity.begin().await;
         self.observe(
             self.inner
