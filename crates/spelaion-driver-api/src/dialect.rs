@@ -70,6 +70,18 @@ pub trait Dialect: Send + Sync {
         false
     }
 
+    /// This dialect for a server that speaks the engine's protocol and whose `LIKE` takes no
+    /// escape character but `\` (GreptimeDB). `None` for a dialect no such server is known for.
+    fn with_backslash_like(&self) -> Option<std::sync::Arc<dyn Dialect>> {
+        None
+    }
+
+    /// Whether the server's `LIKE` escapes with `\` and refuses any other character in its
+    /// `ESCAPE`: a dialect [`Dialect::with_backslash_like`] made.
+    fn like_escapes_with_backslash(&self) -> bool {
+        false
+    }
+
     /// The byte ranges of `script` that are code: outside its strings, quoted names and
     /// comments, read as this engine's own splitter reads them (SQL Server's `[names]`,
     /// PostgreSQL's `E'…\'…'` strings, nested block comments, `$tag$` bodies…). What looks for

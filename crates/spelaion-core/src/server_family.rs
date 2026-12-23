@@ -250,6 +250,31 @@ impl ServerFamily {
         }
     }
 
+    /// `LIKE` takes no escape character but `\`, and refuses a statement that names another
+    /// (GreptimeDB 1.3.1, checked on its MySQL and its PostgreSQL port; SDB-730).
+    pub(crate) fn like_escapes_only_with_backslash(&self) -> bool {
+        match self {
+            ServerFamily::GreptimeDb => true,
+            // GreptimeDB's PostgreSQL port, whose barriers are not checked.
+            ServerFamily::Unchecked(name) => name == "GreptimeDB",
+            ServerFamily::PostgreSql
+            | ServerFamily::CockroachDb
+            | ServerFamily::YugabyteDb
+            | ServerFamily::RisingWave
+            | ServerFamily::Materialize
+            | ServerFamily::CrateDb
+            | ServerFamily::MySql
+            | ServerFamily::MariaDb
+            | ServerFamily::OceanBase
+            | ServerFamily::TiDb
+            | ServerFamily::SingleStore
+            | ServerFamily::Doris
+            | ServerFamily::Databend
+            | ServerFamily::StarRocks
+            | ServerFamily::Babelfish => false,
+        }
+    }
+
     /// A transaction holds: a statement that fails after others in it leaves none of them
     /// applied once it is rolled back. Table edits and imports rely on it (ADR-014, ADR-038).
     /// False for servers that accept `BEGIN` and ignore it (GreptimeDB, CrateDB, checked;

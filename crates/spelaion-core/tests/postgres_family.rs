@@ -31,12 +31,13 @@ use spelaion_config::{
     ConnectionId, Resolver, Safeguards, Source, SystemBackend, TrustStore, load,
 };
 use spelaion_core::{
-    CoreEvent, CsvOptions, DEFAULT_BATCH_ROWS, Engines, ExportError, ExportFormat, JobCancel,
-    OpenConnection, OpenError, OpenOptions, ReadError, ReadLimits, ResultStore, ServerFamily,
-    StreamExport, TextEncoding, TransactionError, TunnelPool, WriteError, WriteLimits,
-    classify_read_only, export_query, open_connection,
+    CoreEvent, CsvOptions, DEFAULT_BATCH_ROWS, Engines, ExportError, ExportFormat, FilterOp,
+    JobCancel, OpenConnection, OpenError, OpenOptions, ReadError, ReadLimits, ResultStore,
+    ServerFamily, StreamExport, TextEncoding, TransactionError, TunnelPool, WriteError,
+    WriteLimits, classify_read_only, count_table_rows, export_query, open_connection,
+    value_condition,
 };
-use spelaion_driver_api::{ExecEvent, ExecOptions, TransactionState};
+use spelaion_driver_api::{ExecEvent, ExecOptions, LogicalType, TransactionState, Value};
 use spelaion_ssh::{KnownHosts, NonInteractive};
 
 fn unique(prefix: &str) -> String {
@@ -950,6 +951,86 @@ async fn greptime_read_only_transaction_does_not_stop_writes() {
         rows, 1,
         "GreptimeDB unexpectedly enforced its transaction barrier"
     );
+}
+
+/// "Contains" and "does not contain" find the right rows, with the characters `LIKE` and the
+/// strings give a meaning to in the text (SDB-730).
+#[tokio::test]
+async fn greptime_contains_filters_find_their_rows() {
+    let Some(file) = GREPTIME.file(false) else {
+        return;
+    };
+    let ws = Workspace::new();
+    let open = ws.open(&file, false).await.unwrap();
+    let table = unique("sdb_greptime_contains");
+    run(
+        &open,
+        &format!("create table public.{table} (ts timestamp time index, place string, n int)"),
+    )
+    .await
+    .unwrap();
+    support::cleaning_up(
+        async {
+            run(
+                &open,
+                &format!(
+                    "insert into public.{table} values (1000, '50%_a!', 42), \
+                         (2000, '50xya!', 142), (3000, 'C:\\logs', 1), (4000, 'C:/logs', 2), \
+                         (5000, '[x]', 3), (6000, 'it''s', 4)"
+                ),
+            )
+            .await
+            .unwrap();
+            for (value, rows) in [
+                ("%", 1),
+                ("_", 1),
+                ("0%_", 1),
+                ("!", 2),
+                ("\\", 1),
+                (r"C:\l", 1),
+                ("[x", 1),
+                ("'", 1),
+                ("a%b", 0),
+                ("xya", 1),
+            ] {
+                for (op, expected) in [
+                    (FilterOp::Contains, rows),
+                    (FilterOp::NotContains, 6 - rows),
+                ] {
+                    let filter = value_condition(
+                        open.session.dialect().as_ref(),
+                        "place",
+                        LogicalType::Text,
+                        op,
+                        &Value::Text(value.into()),
+                    )
+                    .unwrap();
+                    let found = count_table_rows(&open.session, "public", &table, &filter).await;
+                    assert_eq!(found, Ok(expected), "{filter}");
+                }
+            }
+            // A column of another type is read as text.
+            let filter = value_condition(
+                open.session.dialect().as_ref(),
+                "n",
+                LogicalType::Int,
+                FilterOp::Contains,
+                &Value::Int(42),
+            )
+            .unwrap();
+            let found = count_table_rows(&open.session, "public", &table, &filter).await;
+            assert_eq!(found, Ok(2), "{filter}");
+        },
+        |panicked| {
+            let session = &open.session;
+            let drop_table = format!("drop table if exists public.{table}");
+            async move {
+                support::run_cleanup("GreptimeDB", session, &[drop_table], panicked).await;
+            }
+        },
+    )
+    .await;
+    open.close().await;
 }
 
 /// Materialize browses through the PostgreSQL plugin (SDB-303): no `format`, no
