@@ -158,6 +158,55 @@ for (const [name, theme] of [["light", light], ["dark", dark]]) {
   });
 }
 
+// The neutral tint under the pointer (`--hover`, SDB-738): the muted text of what it covers (a
+// folder of the explorer, a menu item's shortcut) stays --muted, so the tint itself keeps it at
+// 4.5:1 on the panels and pages. The activity bar has icons only.
+for (const [name, theme] of [["light", light], ["dark", dark]]) {
+  test(`text under the pointer stays at 4.5:1 in the ${name} theme`, () => {
+    for (const surface of ["--sidebar", "--panel", "--bg"]) {
+      const bg = blended(theme, "--hover", surface);
+      for (const foreground of ["--fg", "--muted"]) {
+        const fg = tokenColor(theme, foreground);
+        const ratio = contrast(fg, bg);
+        assert.ok(ratio >= 4.5, `${foreground} ${fg} on --hover over ${surface} (${bg}) is ${ratio.toFixed(2)}:1`);
+      }
+    }
+  });
+}
+
+// On the soft fill --muted falls under 4.5:1 on some surface (as low as 3.64:1), so the details
+// of a selected row or item are --fg: one rule names every list whose selected item has some.
+test("the details of a selected row or item are --fg on the soft fill", () => {
+  let found = null;
+  postcss.parse(css).walkRules((rule) => {
+    if (rule.selectors.includes(".row.selected .muted")) found = rule;
+  });
+  assert.ok(found, "the rule of the selected details");
+  assert.equal(found.nodes.find((node) => node.prop === "color")?.value, "var(--fg)");
+  for (const selector of [
+    '.palette-item[aria-selected="true"] .muted',
+    '.palette-item[aria-selected="true"] .menu-shortcut',
+    '.open-object-results li[aria-selected="true"] .muted',
+    ".table-filter-suggestions li.active .muted",
+    ".row-field.active .muted",
+    ".value-picker-row.selected .muted",
+    ".schema-compare-objects button.selected .muted",
+    ".plan-table tr.selected .muted",
+  ]) assert.ok(found.selectors.includes(selector), selector);
+});
+
+// Hover is the neutral tint, never the selection's fill (look.md), so a menu item or a row under
+// the pointer is not taken for the chosen one. The one exception is a card of the "add
+// connection" picker, whose border turns to the accent too.
+test("only the engine cards take the selection's fill under the pointer", () => {
+  const hovered = [];
+  postcss.parse(css).walkRules((rule) => {
+    if (!rule.nodes.some((node) => node.prop === "background" && node.value.includes("var(--accent-soft)"))) return;
+    hovered.push(...rule.selectors.filter((selector) => selector.includes(":hover")));
+  });
+  assert.deepEqual(hovered, [".engine-card:not(:disabled):hover"]);
+});
+
 // Every toggle that draws a color on the soft accent fill when it is on (SDB-610: `.active`,
 // `[aria-pressed="true"]`, `-on`): one with text needs 4.5:1 on every surface the fill sits on,
 // an icon-only one 3:1. The icon-only toggles are named here; any other is read as text, so a
