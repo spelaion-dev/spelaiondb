@@ -1147,6 +1147,11 @@ export const commands = {
 	 */
 	scriptOutline: (engine: string, sql: string) => typedError<OutlineItem, string>(__TAURI_INVOKE("script_outline", { engine, sql })),
 	/**
+	 *  The functions the SQL editor suggests on `engine`, from the core's lists (SDB-753); none for
+	 *  an engine without one. They never change while the app runs: the editor asks once.
+	 */
+	suggestedFunctions: (engine: string) => typedError<SuggestedFunction[], string>(__TAURI_INVOKE("suggested_functions", { engine })),
+	/**
 	 *  The statement after (`forward`) or before the one at the cursor (`offset` in UTF-8
 	 *  bytes), for the editor's "next / previous statement"; `None` at the last or first one.
 	 */
@@ -8993,6 +8998,17 @@ export type StatementOriginItem_Serialize = {
 export type StatementToRunItem = {
 	picked: PickedTextItem,
 	statement: TextSpan,
+};
+
+/**  A function the editor suggests. */
+export type SuggestedFunction = {
+	/**  Its name as the engine's list writes it. */
+	name: string,
+	/**
+	 *  The engine finds it in any letter case, so the editor may write it as the user writes
+	 *  keywords. ClickHouse finds most of its functions only as written (`toDate`).
+	 */
+	anyCase: boolean,
 };
 
 /**  What a structure form asks for on one table; the core writes the SQL. */

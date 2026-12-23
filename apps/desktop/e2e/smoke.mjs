@@ -3311,6 +3311,28 @@ try {
   await clickHeader(ID_X);
   await sortedAs("");
 
+  step("editor suggestions: the engine's functions also after WHERE, and a finished keyword is left alone (SDB-753)");
+  panel = await newQuery("Shop (SQLite)", "");
+  {
+    const content = panel.locator(".cm-content");
+    const suggestion = (label) => page.locator(".cm-tooltip-autocomplete li", { has: page.getByText(label, { exact: true }) });
+    await page.keyboard.insertText("select * from customer where ");
+    await page.keyboard.type("strft", { delay: 40 });
+    await suggestion("strftime").waitFor();
+    await shot("sdb-753-function-suggestions");
+    await page.keyboard.press("Tab");
+    await page.locator(".cm-tooltip-autocomplete").waitFor({ state: "detached" });
+    assert.equal(await content.innerText(), "select * from customer where strftime");
+    // Enter accepts a suggestion: after a finished `null` there must be none to accept.
+    await replaceQuery(panel, "select * from customer where email is ");
+    await page.keyboard.type("nul", { delay: 40 });
+    await page.keyboard.type("l", { delay: 40 });
+    await page.locator(".cm-tooltip-autocomplete").waitFor({ state: "detached" });
+    await page.keyboard.press("Enter");
+    await page.keyboard.insertText("limit 1");
+    assert.equal(await content.innerText(), "select * from customer where email is null\nlimit 1");
+  }
+
   step("error with its position underlined");
   panel = await newQuery("Shop (SQLite)", "select id, total\nfrom ordrs\nwhere total > 100;");
   await run(panel);
@@ -9867,6 +9889,12 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
     assert.match(await panel.locator(".status-connected").innerText(), version);
     if (connection.startsWith("MySQL")) await shot("07b-mysql");
+    // The server's own functions are suggested, not the commands of MySQL's console (SDB-753).
+    await replaceQuery(panel, "select 1 from information_schema.tables where ");
+    await page.keyboard.type("date_f", { delay: 40 });
+    await page.locator(".cm-tooltip-autocomplete li", { has: page.getByText("date_format", { exact: true }) }).waitFor();
+    if (connection.startsWith("MySQL")) await shot("sdb-753-mysql-functions");
+    await page.keyboard.press("Escape");
     await page.waitForFunction((el) => !el.disabled && el.value === "spelaion", await database.elementHandle());
     await database.selectOption("information_schema");
     await page.waitForFunction((el) => !el.disabled && el.value === "information_schema", await database.elementHandle());

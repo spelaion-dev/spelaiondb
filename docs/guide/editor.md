@@ -24,6 +24,20 @@ Every shortcut is in the [keyboard shortcuts reference](../reference/shortcuts.m
 Keyboard shortcuts changes them, and the command palette (**Ctrl+Shift+P**) shows each command
 with its keys.
 
+## Use the suggestions
+
+While you type, the editor suggests what fits at the cursor: tables after `FROM` and `JOIN`,
+columns of the tables in the statement, keywords, and the engine's functions wherever a value can
+go. **Ctrl+Space** opens the list without typing. **Enter** or **Tab** accepts the marked one and
+**Escape** closes the list.
+
+Functions are suggested on MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, ClickHouse, Trino and
+Presto. Not every function is: some that wait, read files or reach other servers (such as MySQL's
+`SLEEP` and `LOAD_FILE`) are left out, and so are your own. You can still write them.
+
+Keywords and functions are written in the case chosen in **Settings › Editor › Keyword case**.
+Functions whose name must be written one way, as ClickHouse's `toDate`, keep it.
+
 ## Find and replace
 
 **Ctrl+F** opens the find box at the editor's top right, with the selected text in it. Every match
