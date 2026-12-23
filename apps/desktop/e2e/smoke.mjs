@@ -2439,7 +2439,9 @@ try {
   await queryPages.getByText("rows 1–500 of 50,000").waitFor();
   await shot("04a-query-pages");
   const previousPageResult = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
-  await queryPages.getByLabel("Rows per page").selectOption("100");
+  // With room for its controls the pager needs no menu for them (SDB-736).
+  assert.equal(await queryPages.getByRole("button", { name: "Rows per page and counting" }).isVisible(), false);
+  await queryPages.getByLabel("Rows per page", { exact: true }).selectOption("100");
   await page.waitForFunction((el) => !el.isConnected, previousPageResult);
   await panel.locator(ROWS, { hasText: "100 rows" }).waitFor();
   await panel.locator(".grid-scroller").evaluate((el) => { el.scrollTop = el.scrollHeight; });
@@ -9905,7 +9907,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await panel.locator(ROWS, { hasText: "230 rows" }).waitFor();
   let mysqlPages = panel.getByRole("group", { name: "Query result pages" });
   const firstMysqlResult = await panel.getByRole("button", { name: /^Result 1(?!\d)/ }).elementHandle();
-  await mysqlPages.getByLabel("Rows per page").selectOption("100");
+  await mysqlPages.getByLabel("Rows per page", { exact: true }).selectOption("100");
   await page.waitForFunction((el) => !el.isConnected, firstMysqlResult);
   await panel.locator(ROWS, { hasText: "100 rows" }).waitFor();
   await panel.getByRole("button", { name: "Add row" }).and(panel.locator(":enabled")).waitFor();
@@ -9914,7 +9916,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.mouse.dblclick(mysqlBox.x + 52 + 20, mysqlBox.y + 34 + 12);
   await panel.locator("input.cell-editor").and(panel.getByRole("textbox", { name: "New value for id" })).fill("901");
   await panel.locator("input.cell-editor").and(panel.getByRole("textbox", { name: "New value for id" })).press("Enter");
-  assert.ok(await mysqlPages.getByLabel("Rows per page").isDisabled());
+  assert.ok(await mysqlPages.getByLabel("Rows per page", { exact: true }).isDisabled());
   await mysqlGrid.evaluate((el) => new Promise((done) => {
     el.scrollTop = el.scrollHeight;
     requestAnimationFrame(() => requestAnimationFrame(done));

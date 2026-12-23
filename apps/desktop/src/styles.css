@@ -2634,14 +2634,20 @@ select {
   min-width: 0;
   margin-inline-start: auto;
 }
-/* In the results' header the toolbar gives way before the tabs: its filter narrows and the
-   filter's scope note is cut, down to the room its controls need. */
+/* The buttons keep their size, or one is drawn over the next (SDB-736): the filter narrows and
+   its scope note is cut. */
+.result-tools > :not(.result-filter-control) { flex-shrink: 0; }
+/* In the results' header the toolbar gives way before the tabs, down to the room its controls
+   need; where not even that is left, its last buttons go under the first. */
 .result-tabs > .result-tools {
   flex-shrink: 1000;
-  min-width: min(264px, 55%);
+  flex-wrap: wrap;
+  row-gap: var(--space-xs);
+  min-width: min(264px, 100% - 172px);
 }
-.result-tabs > .result-tools > :not(.result-filter-control) { flex-shrink: 0; }
-.result-tabs .result-filter { min-width: 72px; }
+.result-tools > .result-filter-control { flex: 1 1 72px; }
+.result-tools .result-filter { min-width: 72px; }
+.result-tools .result-filter-scope { flex-shrink: 1000; }
 /* Only the result tabs look like tabs (SDB-523): the toolbar beside them is in the same bar, and
    its buttons are ghost icon buttons and toggles, never tabs. */
 .result-tab-list button {
@@ -5175,6 +5181,12 @@ span.pick-key {
   margin-inline-start: auto;
 }
 .object-tools > .result-tools { margin-inline-start: 0; }
+/* A result's tools give way before the object's name, down to the room the buttons and a short
+   filter need. */
+.object-tools:has(> .result-tools) {
+  flex-shrink: 100;
+  min-width: min(240px, 85%);
+}
 /* An object tab whose content is not a result grid (a table's details) is the plain panel:
    `--line` and no shadow (ADR-100, point 2). */
 .object-panel.object-panel-plain {
@@ -5340,8 +5352,9 @@ span.pick-key {
 }
 .table-pager {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-md);
+  gap: var(--space-xs) var(--space-md);
   min-width: 0;
   white-space: nowrap;
 }
@@ -5484,6 +5497,23 @@ span.pick-key {
   font-variant-numeric: tabular-nums;
 }
 
+/* ---------------------------------------------------------------- bars that give way */
+/* The pager's rows per page, Count and "Load every row…" are in its menu where the bar is too
+   narrow for them (SDB-736). */
+.result-editing,
+.object-status-line { container-type: inline-size; }
+.icon-button.paging-more {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  padding: 0;
+}
+@container (max-width: 640px) {
+  :is(.table-pager, .query-paging) > .paging-extra { display: none; }
+  .icon-button.paging-more { display: inline-flex; }
+}
 /* The transposed view of rows (SDB-386): a result of its own, above which its rows are named. */
 .transposed-view {
   display: flex;
@@ -5570,8 +5600,10 @@ span.pick-key {
 }
 .query-paging {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+  min-width: 0;
   white-space: nowrap;
 }
 .query-paging .query-count {

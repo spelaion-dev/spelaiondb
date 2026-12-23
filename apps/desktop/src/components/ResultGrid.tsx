@@ -33,7 +33,7 @@ import { ColumnStatsPopover } from "./ColumnStatsPopover";
 import { CopySpecialDialog } from "./CopySpecialDialog";
 import { RevealPopover } from "./RevealPopover";
 import { FindBar } from "./GridFind";
-import { InsertRowDialog, PAGE_SIZES, PageControls } from "./TableDataBar";
+import { InsertRowDialog, PAGE_SIZES, PageControls, PagingMenu } from "./TableDataBar";
 import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { placeMenu } from "../menuPlacement";
 import { Submenu } from "./Submenu";
@@ -3277,7 +3277,7 @@ export function ResultGrid({
           {paging && <>
             <div className="spacer" />
             <div className="query-paging" role="group" aria-label={t("queryPaging.label")} title={pageViewChanged ? t("queryPaging.clearView") : t("queryPaging.hint")}>
-              <select aria-label={t("table.pageSize")} value={paging.pageSize} disabled={pageBusy} onChange={(e) => onQueryPageSize(Number(e.target.value))}>
+              <select className="paging-extra" aria-label={t("table.pageSize")} value={paging.pageSize} disabled={pageBusy} onChange={(e) => onQueryPageSize(Number(e.target.value))}>
                 {PAGE_SIZES.map((size) => <option key={size} value={size}>{t("table.perPage", { count: size, formattedCount: numbers.format(size) })}</option>)}
               </select>
               {paging.progress !== undefined ? (
@@ -3302,15 +3302,22 @@ export function ResultGrid({
                   range={`${result.rows === 0 ? t("table.noRows") : t("table.range", { from: numbers.format(pageStart + 1), to: numbers.format(Math.min(result.rows, pageStart + paging.pageSize)) })}${paging.total !== undefined && !pageViewChanged ? ` ${t("table.ofTotal", { total: numbers.format(paging.total) })}` : ""}`}
                 />
               )}
-              <button type="button" className="ghost query-count" disabled={pageBusy || pageViewChanged} aria-label={t("table.count")} aria-busy={paging.loading} title={t(paging.loading ? "queryPaging.loading" : "queryPaging.countHint")} onClick={onCountQuery}>
+              <button type="button" className="ghost query-count paging-extra" disabled={pageBusy || pageViewChanged} aria-label={t("table.count")} aria-busy={paging.loading} title={t(paging.loading ? "queryPaging.loading" : "queryPaging.countHint")} onClick={onCountQuery}>
                 <span className={paging.loading ? "query-count-label busy" : "query-count-label"}>{t("table.count")}</span>
                 {paging.loading && paging.progress === undefined && <span className="query-count-spinner" aria-hidden="true" />}
               </button>
               {pageCanLoad && onLoadRows && (
-                <button type="button" className="ghost query-load-all" disabled={pageBusy || pageViewChanged} title={pageViewChanged ? t("queryPaging.clearView") : t("pages.loadAllHint")} onClick={() => void onLoadRows(null)}>
+                <button type="button" className="ghost query-load-all paging-extra" disabled={pageBusy || pageViewChanged} title={pageViewChanged ? t("queryPaging.clearView") : t("pages.loadAllHint")} onClick={() => void onLoadRows(null)}>
                   {t("pages.loadAll")}
                 </button>
               )}
+              <PagingMenu
+                pageSize={paging.pageSize}
+                locked={pageBusy}
+                onPageSize={onQueryPageSize}
+                count={{ disabled: pageBusy || pageViewChanged, title: t(paging.loading ? "queryPaging.loading" : "queryPaging.countHint"), run: onCountQuery }}
+                loadAll={pageCanLoad && onLoadRows ? { disabled: pageBusy || pageViewChanged, title: pageViewChanged ? t("queryPaging.clearView") : t("pages.loadAllHint"), run: () => void onLoadRows(null) } : undefined}
+              />
             </div>
           </>}
         </div>

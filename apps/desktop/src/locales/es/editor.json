@@ -1695,6 +1695,7 @@
     "statsNote": "Esta columna está enmascarada: sus valores se muestran como la máscara."
   },
   "pages": {
+    "more": "Filas por página y recuento",
     "label": "Páginas",
     "first": "Primera página",
     "last": "Última página",
