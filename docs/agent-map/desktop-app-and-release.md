@@ -53,7 +53,15 @@
   `scripts/sql-completion.test.mjs` and `scripts/sql-names.test.mjs`) over the catalog the tab
   read in the background (`useCompletionCatalog.ts`): never a query per key or hover, and a
   name that is not certainly one table or column shows nothing. They are hints: nothing is run
-  or decided from them. Smoke test against the real app:
+  or decided from them.
+  The functions it suggests are the core's (`suggested_functions.rs`, SDB-753), read once per
+  engine (`suggestedFunctions.ts`), never CodeMirror's `builtin` words: on MySQL and SQLite those
+  are commands of the console. They come from the agents' lists (ADR-072), plus what a parser
+  reads as syntax (`CAST`); PostgreSQL has a shorter list of its own, without the functions behind
+  operators and types, made by `scripts/suggested-functions-postgres.sh` after the agents' one.
+  Changing what is suggested never changes what an agent may call. `completeSql` offers them only
+  where a value can start and never for a finished keyword, because Enter accepts the first
+  suggestion: `x IS null` must not become `NULLIF`. Smoke test against the real app:
   `node apps/desktop/e2e/smoke.mjs` (after building the app and the CLI in one command, so
   nothing is built twice: `npx tauri build --no-bundle -- -p spelaion-desktop -p
   spelaion-cli -p spelaion-plugin-fetch --features spelaion-desktop/e2e`; a release build on
