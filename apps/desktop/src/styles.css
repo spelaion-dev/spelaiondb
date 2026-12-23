@@ -776,6 +776,7 @@ select {
   align-items: center;
   gap: var(--space-2xs);
   min-height: var(--row-h);
+  margin: 0;
   padding: var(--space-xs) var(--space-xs) 0 var(--space-md);
   font-size: var(--text-md);
   letter-spacing: 0;
@@ -880,7 +881,8 @@ select {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.row[role="button"] {
+.row[role="button"],
+.row.opens:not(.connection-row, .database-row) {
   cursor: pointer;
 }
 /* A connection's logo, with a green dot on its corner only while it is connected (ADR-106): the
