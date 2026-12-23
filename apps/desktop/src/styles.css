@@ -42,7 +42,7 @@
   /* The roles of docs/ui-guidelines.md. Older names above stay until their uses move. */
   --faint: #9aa1ab;
   --line-strong: #c4c9d1;
-  --hover: rgba(31, 35, 40, 0.05);
+  --hover: rgba(31, 35, 40, 0.045);
   --success: #1a7f37;
   --success-soft: #dcf5e3;
   --success-fg: #14612a;
@@ -236,7 +236,7 @@
   --tone-amber: #c27c0e;
   --faint: #5f6670;
   --line-strong: #434a54;
-  --hover: rgba(228, 230, 234, 0.06);
+  --hover: rgba(228, 230, 234, 0.05);
   --success: #3fb950;
   --success-soft: #1d3326;
   --success-fg: #6bd47b;
@@ -1017,8 +1017,20 @@ select {
 .row.selected {
   background: var(--accent-soft);
 }
-/* On the soft fill, --muted text would fall under 4.5:1: a selected row's details are --fg. */
-.row.selected .muted {
+/* On the soft fill, --muted text would fall under 4.5:1: the details of a selected row or item
+   are --fg (SDB-738). A new list whose selected item holds muted text joins this rule. */
+.row.selected .muted,
+.palette-item[aria-selected="true"] .muted,
+.palette-item[aria-selected="true"] .menu-shortcut,
+.open-object-results li[aria-selected="true"] .muted,
+.table-filter-suggestions li.active .muted,
+.row-field.active .muted,
+.value-picker-row.selected .muted,
+.schema-compare-objects button.selected .muted,
+.plan-table tr.selected .muted,
+.lock-node.active .lock-node-who,
+.lock-node.active .lock-node-sql,
+.engine-card:not(:disabled):hover .engine-card-soon {
   color: var(--fg);
 }
 .folder-row .label {
@@ -1980,9 +1992,9 @@ select {
   border: 1px solid transparent;
   border-radius: var(--radius-md);
 }
-.editor-actions .editor-action:hover:not(:disabled) {
+.editor-actions .editor-action:hover:not(:disabled, .editor-action-on) {
   color: var(--fg);
-  background: var(--accent-soft);
+  background: var(--hover);
 }
 .editor-actions .editor-action:focus-visible {
   outline: 2px solid var(--accent);
@@ -2418,7 +2430,7 @@ select {
   border-radius: initial;
 }
 .script-outline-entry:hover:not(:disabled) {
-  background: var(--accent-soft);
+  background: var(--hover);
 }
 .script-outline-entry:focus-visible {
   outline: 2px solid var(--accent);
@@ -4167,7 +4179,7 @@ select {
   border-radius: var(--radius-sm);
 }
 .grid-menu button:hover {
-  background: var(--accent-soft);
+  background: var(--hover);
 }
 /* A shortcut sits at the right of its item. */
 .grid-menu button:has(> .menu-shortcut) {
@@ -4213,7 +4225,7 @@ select {
   overflow-wrap: anywhere;
 }
 .column-chooser-list .check:hover {
-  background: var(--accent-soft);
+  background: var(--hover);
 }
 .column-chooser-actions {
   display: flex;
@@ -5298,8 +5310,10 @@ span.pick-key {
   border-radius: var(--radius-md);
   cursor: pointer;
 }
-.table-filter-suggestions li.active,
 .table-filter-suggestions li:hover {
+  background: var(--hover);
+}
+.table-filter-suggestions li.active {
   background: var(--accent-soft);
 }
 .table-filter-suggestions code {
@@ -5926,7 +5940,7 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .table-details-scroll th { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--panel); color: var(--muted); font-weight: 600; white-space: nowrap; }
 .table-details-scroll td:first-child { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-weight: 600; }
 .table-details-scroll tbody tr:last-child td { border-bottom: 0; }
-.table-details-scroll tbody tr:hover { background: var(--accent-soft); }
+.table-details-scroll tbody tr:hover { background: var(--hover); }
 .table-details-empty { flex: 1; display: grid; place-items: center; padding: 32px; color: var(--muted); }
 .modal.new-table-element { width: min(620px, 94vw); }
 .modal .new-table-element-path { display: flex; flex-wrap: wrap; gap: var(--space-sm); color: var(--muted); font-family: var(--font-code); font-size: var(--text-xs); overflow-wrap: anywhere; }
@@ -6692,7 +6706,6 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   padding: 0 var(--space-md);
   border-radius: var(--radius-md);
 }
-.editor-menu button:hover { background: var(--hover); }
 
 /* Selection numbers (the calc panel) and a table column's statistics (SDB-12). */
 .calc-body { padding-left: var(--space-lg); padding-right: var(--space-lg); }
