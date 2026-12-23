@@ -541,10 +541,10 @@ export const commands = {
 	 */
 	engineCatalog: () => __TAURI_INVOKE<EngineItem_Serialize[]>("engine_catalog"),
 	/**
-	 *  Whether there is a system keychain. Without one (Linux with no Secret Service running) the
-	 *  forms cannot offer to save a password: it is asked when connecting.
+	 *  Whether there is a system keychain and it keeps what is saved. Without one (Linux with no
+	 *  Secret Service running) the forms cannot offer to save a password: it is asked when connecting.
 	 */
-	keychainAvailable: () => typedError<boolean, string>(__TAURI_INVOKE("keychain_available")),
+	keychainState: () => typedError<KeychainStateItem, string>(__TAURI_INVOKE("keychain_state")),
 	/**
 	 *  Tunnels a connection can use (from the repository and the personal directory).
 	 *  `repository` is the open folder the connection form reads (its root: the one it saves
@@ -5304,6 +5304,18 @@ export type KeyTargetItem = {
 	table: string,
 	filter: string,
 };
+
+/**
+ *  What the system keychain does with a password saved in it (`spelaion-config`'s
+ *  `KeychainState`).
+ */
+export type KeychainStateItem = 
+/**  There is none: passwords are asked when connecting. */
+"missing" | 
+/**  It is only in memory: what is saved is lost when it restarts. */
+"inMemory" | 
+/**  It keeps what is saved, or cannot say. */
+"kept";
 
 /**
  *  Which editor asks `kubectl` for its lists, so its values are checked against trust before

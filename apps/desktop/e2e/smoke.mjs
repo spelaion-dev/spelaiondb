@@ -13418,6 +13418,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await passphrase.waitFor();
     const remember = passphrase.getByRole("checkbox", { name: "Remember in the system keychain" });
     assert.equal(await remember.isChecked(), false, "off by default");
+    const inMemory = page.getByText("The default keyring only lives in memory");
+    assert.equal(await inMemory.count(), 0, "a keychain that keeps passwords gets no warning");
     await remember.check();
     await passphrase.locator("input[type=password]").fill("spelaion-test");
     await shot("14c-remember-passphrase");
@@ -13431,12 +13433,31 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     // Forgotten from the profile: the next test asks again (and is cancelled here).
     await locked.getByRole("button", { name: "Forget remembered passphrase" }).click();
     await locked.getByText("Forgotten: the passphrase is asked the next time this key is used.").waitFor();
-    await locked.getByRole("button", { name: "Test profile" }).click();
-    await passphrase.waitFor();
-    await passphrase.getByRole("button", { name: "Cancel", exact: true }).click();
-    await passphrase.waitFor({ state: "detached" });
-    await locked.getByRole("button", { name: "Cancel", exact: true }).last().click();
-    await locked.waitFor({ state: "detached" });
+    // By now the keychain says it is only in memory (SDB-228): remembering warns first, and so
+    // does saving a hop's password, but not asking for it.
+    const inMemoryMark = `${testKeychain}.in-memory`;
+    writeFileSync(inMemoryMark, "");
+    try {
+      await locked.getByRole("button", { name: "Test profile" }).click();
+      await passphrase.waitFor();
+      await passphrase.getByText("The default keyring only lives in memory").waitFor();
+      await shot("14d-keychain-in-memory");
+      await passphrase.getByRole("button", { name: "Cancel", exact: true }).click();
+      await passphrase.waitFor({ state: "detached" });
+      await locked.getByRole("button", { name: "Cancel", exact: true }).last().click();
+      await locked.waitFor({ state: "detached" });
+      await settings.getByRole("button", { name: "New network profile…" }).click();
+      await locked.getByLabel("Hop 1 Authentication").selectOption("password");
+      const savePassword = locked.getByRole("checkbox", { name: "Hop 1 Save password" });
+      await savePassword.check();
+      await inMemory.waitFor();
+      await savePassword.uncheck();
+      await inMemory.waitFor({ state: "detached" });
+      await locked.getByRole("button", { name: "Cancel", exact: true }).last().click();
+      await locked.waitFor({ state: "detached" });
+    } finally {
+      rmSync(inMemoryMark);
+    }
   });
 
   // Needs (e2e/steps.mjs): lists corp-proxy, which the SOCKS5 step made.

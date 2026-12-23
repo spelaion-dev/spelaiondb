@@ -1719,16 +1719,16 @@ async fn connection_scope(
     ))
 }
 
-/// Whether there is a system keychain. Without one (Linux with no Secret Service running) the
-/// forms cannot offer to save a password: it is asked when connecting.
+/// Whether there is a system keychain and it keeps what is saved. Without one (Linux with no
+/// Secret Service running) the forms cannot offer to save a password: it is asked when connecting.
 #[command]
-async fn keychain_available() -> CmdResult<bool> {
+async fn keychain_state() -> CmdResult<KeychainStateItem> {
     // Over D-Bus on Linux: kept off the async runtime.
     Ok(tokio::task::spawn_blocking(|| {
-        spelaion_config::SecretBackend::keychain_available(&SystemBackend)
+        spelaion_config::SecretBackend::keychain_state(&SystemBackend).into()
     })
     .await
-    .unwrap_or(false))
+    .unwrap_or(KeychainStateItem::Missing))
 }
 
 /// Engines shown when adding a connection, including the ones not supported yet, and after
@@ -7650,7 +7650,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             plugins::plugin_processes,
             plugins::plugin_restart,
             engine_catalog,
-            keychain_available,
+            keychain_state,
             list_tunnels,
             test_connection,
             add_connection,
