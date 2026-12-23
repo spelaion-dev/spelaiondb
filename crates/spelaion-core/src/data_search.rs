@@ -35,7 +35,7 @@ use crate::generate::qualified;
 use crate::job::JobCancel;
 use crate::masking::MaskPolicy;
 use crate::session::Session;
-use crate::table_data::{key_filter, value_condition};
+use crate::table_data::value_condition;
 
 /// Most tables one search reads.
 pub const MAX_SEARCH_TABLES: usize = 1_000;
@@ -640,6 +640,26 @@ fn shown(value: &Value) -> Option<String> {
     }
 }
 
+/// The filter that keeps the row with this key. Unlike a foreign key's
+/// ([`key_filter`](crate::table_data::key_filter)), whose NULL points at no row, a NULL here is
+/// what the row holds (SQLite's keys, GreptimeDB's tags): it is asked for as one.
+fn row_filter(
+    dialect: &dyn spelaion_driver_api::Dialect,
+    key: &[(String, LogicalType, Value)],
+) -> Option<String> {
+    let conditions: Vec<String> = key
+        .iter()
+        .map(|(column, logical, value)| {
+            let op = match value {
+                Value::Null => FilterOp::IsNull,
+                _ => FilterOp::Eq,
+            };
+            value_condition(dialect, column, *logical, op, value).ok()
+        })
+        .collect::<Option<_>>()?;
+    Some(conditions.join(" AND "))
+}
+
 /// The hits of a table's rows, read as [`TableSearchSql`] lays them out. A masked column
 /// (ADR-051) still finds its rows (the user typed the value), but shows the mask in place of
 /// its snippet and of a key value, and no filter is written from a masked value.
@@ -704,7 +724,7 @@ fn hits(
             }
             let filter = if keys > 0 {
                 (!key_masked)
-                    .then(|| key_filter(dialect, &key_values).ok())
+                    .then(|| row_filter(dialect, &key_values))
                     .flatten()
             } else {
                 fallback
