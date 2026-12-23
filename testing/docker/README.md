@@ -186,10 +186,12 @@ docker compose -f testing/docker/compose.yaml up -d --force-recreate --renew-ano
 
 ## CI memory budget
 
-The main Compose project has a hard limit on every container. CI uses two phases: the default
-twenty-two services total **11,664 MiB (11.39 GiB)**; after they stop, Hive, Trino, Presto, InfluxDB, GreptimeDB,
-OrientDB, Couchbase, Harper and the two bastions total **9,344 MiB (9.125 GiB)**. The smoke job starts only the servers its app tests
-use, for **9,952 MiB (9.719 GiB)**. Running all thirty at once would total 20,880 MiB
+The main Compose project has a hard limit on every container. CI uses three phases: the default
+twenty-four services total **11,760 MiB (11.48 GiB)**; after they stop, Hive, Trino, Presto, InfluxDB, GreptimeDB,
+OrientDB, Couchbase, Harper and the two bastions total **9,344 MiB (9.125 GiB)**; after those stop,
+Elasticsearch, OpenSearch, Solr, Meilisearch, Firestore, CouchDB, SurrealDB and the two bastions
+total **4,480 MiB (4.375 GiB)**. The smoke job starts only the servers its app tests
+use, for **9,952 MiB (9.719 GiB)**. Running all thirty-nine at once would total 25,328 MiB
 and leave too little room for compilation. Public GitHub `ubuntu-latest` runners have
 [16 GB of RAM](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-public-repositories).
 Before starting either CI job's services, `check-memory.py` checks the resolved Compose JSON:
@@ -197,7 +199,7 @@ no unbounded service (even inactive profiles), at most 11.5 GiB per active phase
 least 4 GB (3,815 MiB) of the Docker
 host's actual RAM left** for the operating system, the kind cluster and Rust compilation/tests.
 This uses the daemon's reported RAM: a real runner reported 15,700 MiB after kernel reservations,
-which leaves 4,164 MiB after the default phase or 5,748 MiB during smoke, rather than assuming
+which leaves 3,940 MiB after the default phase or 5,748 MiB during smoke, rather than assuming
 it has 16 GiB available.
 The smaller protocol-family projects below are separate, opt-in projects; CI does not add
 them to this budget.
@@ -255,6 +257,20 @@ SPELAION_TEST_HIVE=127.0.0.1:11010 SPELAION_TEST_TRINO=127.0.0.1:18080 \
   SPELAION_TEST_GREPTIME_MYSQL=127.0.0.1:18402 SPELAION_TEST_GREPTIME_PG=127.0.0.1:18403 \
   SPELAION_TEST_ORIENTDB=127.0.0.1:12480 SPELAION_TEST_COUCHBASE=127.0.0.1:18093 SPELAION_TEST_HARPER=127.0.0.1:19925 \
   cargo test -p spelaion-core --test hive --test trino --test influxdb --test mysql_family --test postgres_family --test orientdb --test couchbase --test harper
+```
+
+The search engines (Compose profile `search`) and Firestore, CouchDB and SurrealDB (profile
+`documents`) are CI's last phase, in the same required check. Stop the warehouses and run their
+suites the same way; the bastions are for the tunnel tests of CouchDB and SurrealDB:
+
+```bash
+docker compose -f testing/docker/compose.yaml stop
+docker compose -f testing/docker/compose.yaml up -d --build --wait elasticsearch opensearch solr meilisearch firestore couchdb surrealdb bastion1 bastion2
+SPELAION_TEST_ELASTICSEARCH=127.0.0.1:19200 SPELAION_TEST_OPENSEARCH=127.0.0.1:19201 \
+  SPELAION_TEST_SOLR=127.0.0.1:18983 SPELAION_TEST_MEILISEARCH=127.0.0.1:17700 \
+  SPELAION_TEST_FIRESTORE=127.0.0.1:18085 SPELAION_TEST_COUCHDB=127.0.0.1:15984 \
+  SPELAION_TEST_SURREALDB=127.0.0.1:18010 SPELAION_TEST_SSH=127.0.0.1:2221 \
+  cargo test -p spelaion-core --test search --test firestore --test couchdb --test surrealdb
 ```
 
 The JVMs see two processors so thread pools do not grow with a developer machine's CPU count.
