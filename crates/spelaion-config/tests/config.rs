@@ -1152,6 +1152,142 @@ fn invalid_drafts_explain_what_is_wrong() {
     );
 }
 
+/// The form marks each field to fill in or to correct (SDB-741): which ones and why is the
+/// core's, all at once and in the form's order.
+#[test]
+fn a_draft_says_which_fields_it_lacks() {
+    let _turn = crate::serial::file_turn(module_path!());
+    use spelaion_config::{ConnectionField as Field, FieldReason::*, KubernetesDraft};
+    let fx = Fixture::new("draft-fields");
+    fx.write(
+        "user/tunnels/bastion.toml",
+        "schema_version = 1\n[[hops]]\nhost = \"bastion.example.com\"\nuser = \"me\"\n",
+    );
+    fx.write(
+        "user/tunnels/cluster.toml",
+        "schema_version = 1\n[kubernetes]\nresource = \"svc/orders\"\n",
+    );
+    let config = load(Some(&fx.repo()), &fx.user());
+    let problems = |draft: &ConnectionDraft| {
+        draft
+            .field_problems(&config, false)
+            .into_iter()
+            .map(|problem| (problem.field, problem.reason))
+            .collect::<Vec<_>>()
+    };
+    let empty = ConnectionDraft {
+        source: Source::User,
+        folder: String::new(),
+        name: " ".into(),
+        host: String::new(),
+        database: String::new(),
+        user: String::new(),
+        ..postgres_draft()
+    };
+    let all = [
+        (Field::Name, Missing),
+        (Field::Host, Missing),
+        (Field::Database, Missing),
+        (Field::User, Missing),
+    ];
+    assert_eq!(problems(&empty), all);
+    assert_eq!(problems(&postgres_draft()), []);
+
+    // What saving refuses is what the form is told, field by field.
+    let mut filled = empty.clone();
+    for (field, _) in all {
+        assert!(filled.to_file(&config).is_err(), "{field:?} is missing");
+        assert_eq!(problems(&filled)[0].0, field);
+        match field {
+            Field::Name => filled.name = "Orders".into(),
+            Field::Host => filled.host = "db.internal".into(),
+            Field::Database => filled.database = "orders".into(),
+            Field::User => filled.user = "app".into(),
+            other => panic!("{other:?}"),
+        }
+    }
+    filled.to_file(&config).unwrap();
+    assert_eq!(problems(&filled), []);
+
+    // A file engine: its file, and no server nor login.
+    let file = ConnectionDraft {
+        engine: Engine::Sqlite,
+        ..empty.clone()
+    };
+    assert_eq!(
+        problems(&file),
+        [(Field::Name, Missing), (Field::Database, Missing)]
+    );
+    // MySQL opens with no default database.
+    let mysql = ConnectionDraft {
+        engine: Engine::Mysql,
+        name: "日本".into(),
+        ..empty.clone()
+    };
+    assert_eq!(
+        problems(&mysql),
+        [
+            (Field::Name, Unusable),
+            (Field::Host, Missing),
+            (Field::User, Missing)
+        ]
+    );
+    // An edited connection keeps its file, whatever its name becomes.
+    assert_eq!(
+        mysql.field_problems(&config, true)[0].field,
+        Field::Host,
+        "a name with no letter is only a problem for a new file"
+    );
+
+    // An SSH profile leads to a host, which has to be named; a Kubernetes one does not.
+    let without_host = ConnectionDraft {
+        host: String::new(),
+        ..filled.clone()
+    };
+    let through = |tunnel: &str| ConnectionDraft {
+        tunnel: tunnel.into(),
+        ..without_host.clone()
+    };
+    assert_eq!(problems(&through("bastion")), [(Field::Host, Missing)]);
+    assert_eq!(problems(&through("cluster")), []);
+    let kubernetes = ConnectionDraft {
+        kubernetes: Some(KubernetesDraft::default()),
+        ..without_host.clone()
+    };
+    assert_eq!(
+        problems(&kubernetes),
+        [(Field::KubernetesResource, Missing)]
+    );
+
+    for (variable, reason) in [(" ", Missing), ("1ABC", Unusable), ("A-B", Unusable)] {
+        let draft = ConnectionDraft {
+            password: PasswordChoice::Env(variable.into()),
+            ..filled.clone()
+        };
+        assert_eq!(
+            problems(&draft),
+            [(Field::PasswordVariable, reason)],
+            "{variable}"
+        );
+    }
+}
+
+/// An error about a draft with no name yet names no file, so nothing goes before its message.
+#[test]
+fn an_error_about_no_file_is_only_its_message() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("draft-no-file");
+    let config = load(Some(&fx.repo()), &fx.user());
+    let unnamed = ConnectionDraft {
+        name: String::new(),
+        ..postgres_draft()
+    };
+    assert_eq!(
+        unnamed.to_file(&config).unwrap_err().to_string(),
+        "the name needs at least one letter or digit"
+    );
+}
+
 #[test]
 fn drafts_resolve_for_testing_with_the_same_trust_rules() {
     let _turn = crate::serial::file_turn(module_path!());

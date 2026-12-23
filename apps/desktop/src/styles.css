@@ -4012,6 +4012,9 @@ select {
   color: var(--danger);
   line-height: 1.5;
 }
+.connection-form [aria-invalid="true"] {
+  border-color: var(--danger);
+}
 .connection-form .field > .field-error .icon {
   flex: none;
   margin-top: var(--space-2xs);

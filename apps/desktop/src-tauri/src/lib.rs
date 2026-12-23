@@ -1896,6 +1896,28 @@ fn connection_function_problems(lines: Vec<String>) -> Vec<FunctionEntryProblemI
         .collect()
 }
 
+/// The fields to fill in or to correct before the form can be saved or tested (SDB-741): the
+/// core says which and why, and the form marks each one. For `editing`, in its own folder's
+/// configuration; for a new one, in the folder it would be saved into.
+#[command]
+async fn connection_field_problems(
+    draft: ConnectionDraftItem,
+    editing: Option<ConnectionKeyItem>,
+    repository: Option<String>,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<FieldProblemItem>> {
+    let draft = ConnectionDraft::try_from(draft)?;
+    let config = match &editing {
+        Some(key) => state.connection_config(key).await?.0,
+        None => state.folder_config(repository.as_deref()).await?,
+    };
+    Ok(draft
+        .field_problems(&config, editing.is_some())
+        .into_iter()
+        .map(FieldProblemItem::from)
+        .collect())
+}
+
 /// Whether the form's name is free where the connection would be saved (ADR-116), with the
 /// rule saving applies: for a new connection, `personal`'s layer (else the open folder
 /// `repository`, or the shown one) and `folder`; for `editing`, the core's
@@ -7862,6 +7884,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             transpose_rows,
             draft_tls_warning,
             connection_function_problems,
+            connection_field_problems,
             connection_name_check,
             set_session_read_only,
             load_estimate,

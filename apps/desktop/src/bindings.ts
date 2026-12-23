@@ -1469,6 +1469,12 @@ export const commands = {
 	 */
 	connectionFunctionProblems: (lines: string[]) => __TAURI_INVOKE<FunctionEntryProblemItem[]>("connection_function_problems", { lines }),
 	/**
+	 *  The fields to fill in or to correct before the form can be saved or tested (SDB-741): the
+	 *  core says which and why, and the form marks each one. For `editing`, in its own folder's
+	 *  configuration; for a new one, in the folder it would be saved into.
+	 */
+	connectionFieldProblems: (draft: ConnectionDraftItem_Deserialize, editing: ConnectionKeyItem_Deserialize | null, repository: string | null) => typedError<FieldProblemItem[], string>(__TAURI_INVOKE("connection_field_problems", { draft, editing, repository })),
+	/**
 	 *  Whether the form's name is free where the connection would be saved (ADR-116), with the
 	 *  rule saving applies: for a new connection, `personal`'s layer (else the open folder
 	 *  `repository`, or the shown one) and `folder`; for `editing`, the core's
@@ -2917,6 +2923,9 @@ export type ConnectionDraftItem_Serialize = {
 	/**  Column patterns it leaves visible (`[masking] never`). */
 	maskNever: string[],
 };
+
+/**  A field of the connection form that keeps it from being saved or tested (SDB-741). */
+export type ConnectionFieldItem = "name" | "host" | "database" | "user" | "passwordVariable" | "kubernetesResource";
 
 /**  A folder of connections in the explorer, empty ones included. */
 export type ConnectionFolderItem = ConnectionFolderItem_Serialize | ConnectionFolderItem_Deserialize;
@@ -4431,6 +4440,15 @@ export type FieldChangeItem_Serialize = {
 	before: string | null,
 	after: string | null,
 };
+
+/**  One field of the connection form to fill in or to correct: the form says it beside the field. */
+export type FieldProblemItem = {
+	field: ConnectionFieldItem,
+	reason: FieldReasonItem,
+};
+
+/**  Why it does: it is empty and needed, or what it says cannot be used. */
+export type FieldReasonItem = "missing" | "unusable";
 
 /**  The encoding a `.sql` file was read in and is written back in. */
 export type FileEncodingItem = "utf8" | "utf8Bom" | "utf16Le" | "utf16Be" | "windows1252";

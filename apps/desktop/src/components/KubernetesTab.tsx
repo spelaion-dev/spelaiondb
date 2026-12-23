@@ -4,7 +4,7 @@
 // profile: what the profile sets is shown and locked, and the connection sets the rest. The
 // form only collects the choice; the core validates it, checks trust and runs kubectl.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type SelectHTMLAttributes } from "react";
 import { type ConnectionKey, connectionTag } from "../connectionKey";
 import { useTranslation } from "react-i18next";
 import { call, commands, type KubeEditor, type KubePort, type KubernetesDraftItem, type TunnelItem } from "../api";
@@ -89,6 +89,9 @@ type ConnectionProps = {
   onProfile(name: string): void;
   /** New and Edit buttons for the profiles, next to the picker. */
   profileActions: ReactNode;
+  /** How the form marks the resource's field, and what it says under it, when it is missing. */
+  resourceMark: SelectHTMLAttributes<HTMLSelectElement>;
+  resourceNote: ReactNode;
 };
 
 type ProfileProps = {
@@ -204,6 +207,8 @@ export function KubernetesTab(
             picked.current = true;
             set({ resource: next ? `${kind}/${next}` : "" });
           }}
+          mark={connection?.resourceMark}
+          note={connection?.resourceNote}
         >
           <option value="">{connection ? t("kubernetes.choose") : t("kubernetes.eachConnection")}</option>
           {withCurrent(names, name).map((n) => (
@@ -288,13 +293,14 @@ export function KubernetesTab(
   );
 }
 
-function Select(props: { label: string; value: string; disabled: boolean; className?: string; onChange(value: string): void; children: React.ReactNode }) {
+function Select(props: { label: string; value: string; disabled: boolean; className?: string; mark?: SelectHTMLAttributes<HTMLSelectElement>; note?: ReactNode; onChange(value: string): void; children: React.ReactNode }) {
   return (
     <label className={`field ${props.className ?? "grow"}`}>
       <span>{props.label}</span>
-      <select aria-label={props.label} value={props.value} disabled={props.disabled} onChange={(e) => props.onChange(e.target.value)}>
+      <select aria-label={props.label} value={props.value} disabled={props.disabled} onChange={(e) => props.onChange(e.target.value)} {...props.mark}>
         {props.children}
       </select>
+      {props.note}
     </label>
   );
 }

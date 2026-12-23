@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 
+use crate::draft::ConnectionField;
 use crate::error::ConfigError;
 use crate::model::{
     ConnectionFile, ConnectionTypeConfig, ConnectionTypesFile, Engine, KubernetesProfileConfig,
@@ -570,6 +571,84 @@ fn check_version(path: &Path, version: u32) -> Result<(), ConfigError> {
     Ok(())
 }
 
+/// What a connection of `engine` lacks of a host, a database and a user, in the form's order: the
+/// one rule for a file being loaded and for the form (SDB-741). `routed` says that something other
+/// than the host leads to the server (Kubernetes, a network profile).
+pub(crate) fn missing_fields(
+    engine: Engine,
+    host: Option<&str>,
+    database: bool,
+    user: bool,
+    routed: bool,
+) -> Vec<ConnectionField> {
+    // Which of the three this engine asks for.
+    let (needs_host, needs_database, needs_user) = match engine {
+        Engine::Postgres => (true, true, true),
+        // A MySQL connection may have no default database: `USE` or qualified names work.
+        Engine::Mysql | Engine::Mariadb => (true, false, true),
+        // The owner of a LocalDB instance logs in with the Windows account (SDB-312).
+        Engine::Sqlserver => (true, false, crate::localdb_instance(engine, host).is_none()),
+        // The service name is the database; the thin driver has no operating-system login,
+        // so a user is always needed (ADR-059). Firebird's database is its path on the server
+        // or an alias, and its plugin logs in with a user and a password (SDB-319). OrientDB's
+        // HTTP API names the database in every request and logs in as one of its users (SDB-346),
+        // and so does SurrealDB's, whose database is `namespace/database` (SDB-334).
+        Engine::Oracle | Engine::Firebird | Engine::Orientdb | Engine::Surrealdb => {
+            (true, true, true)
+        }
+        // A Couchbase or Harper connection logs in as one of its users; the bucket or the
+        // database is optional (a statement names its own), and narrows the explorer when given.
+        Engine::Couchbase | Engine::Harper => (true, false, true),
+        // ClickHouse logs in as `default` when no user is given; Trino and Presto take any
+        // name (the plugin sends `spelaiondb`). A libSQL server serves one database per address;
+        // its token is the password. MongoDB, Redis, Cassandra and Neo4j may need no login, and
+        // the database can be chosen in the explorer.
+        Engine::Clickhouse
+        | Engine::Trino
+        | Engine::Presto
+        | Engine::Flightsql
+        | Engine::Dremio
+        | Engine::Gizmosql
+        | Engine::Hive
+        | Engine::Spark
+        | Engine::Kyuubi
+        | Engine::Impala
+        | Engine::Databend
+        | Engine::Libsql
+        | Engine::Mongodb
+        | Engine::Redis
+        | Engine::Cassandra
+        | Engine::Tdengine
+        | Engine::Neo4j
+        | Engine::Elasticsearch
+        | Engine::Couchdb
+        | Engine::Opensearch
+        | Engine::Solr
+        | Engine::Meilisearch => (true, false, false),
+        // A file's database is its path. Without a host, a Google engine is Google's own
+        // service, whose host the core fixes (ADR-095).
+        Engine::Sqlite
+        | Engine::Duckdb
+        | Engine::H2
+        | Engine::Hsqldb
+        | Engine::Firestore
+        | Engine::Spanner => (false, true, false),
+        // What another person's engine needs is its plugin's to say, when it connects.
+        Engine::External => (false, false, false),
+    };
+    [
+        (
+            ConnectionField::Host,
+            needs_host && host.is_none() && !routed,
+        ),
+        (ConnectionField::Database, needs_database && !database),
+        (ConnectionField::User, needs_user && !user),
+    ]
+    .into_iter()
+    .filter_map(|(field, missing)| missing.then_some(field))
+    .collect()
+}
+
 pub(crate) fn validate_connection(
     path: &Path,
     file: ConnectionFile,
@@ -609,130 +688,18 @@ pub(crate) fn validate_connection(
     // A SQL Server LocalDB instance in place of a host (SDB-312, ADR-068): its owner logs in
     // with the Windows account when no user is given.
     let localdb = crate::localdb_instance(file.engine, file.host.as_deref());
-    let missing: Vec<&str> = match file.engine {
-        // Through Kubernetes the host is only a name for TLS: it may be left out. A network
-        // profile may be a Kubernetes one (ADR-050): the resolver asks for the host otherwise.
-        Engine::Postgres => [
-            (
-                "host",
-                file.host.is_none() && file.kubernetes.is_none() && file.tunnel.is_none(),
-            ),
-            ("database", file.database.is_none()),
-            ("user", file.user.is_none()),
-        ]
-        .into_iter()
-        .filter_map(|(k, missing)| missing.then_some(k))
-        .collect(),
-        // A MySQL connection may have no default database: `USE` or qualified names work.
-        Engine::Mysql | Engine::Mariadb | Engine::Sqlserver => [
-            (
-                "host",
-                file.host.is_none() && file.kubernetes.is_none() && file.tunnel.is_none(),
-            ),
-            ("user", file.user.is_none() && localdb.is_none()),
-        ]
-        .into_iter()
-        .filter_map(|(k, m)| m.then_some(k))
-        .collect(),
-        // ClickHouse logs in as `default` when no user is given; Trino and Presto take any
-        // name (the plugin sends `spelaiondb`). The database is optional on all three.
-        Engine::Clickhouse
-        | Engine::Trino
-        | Engine::Presto
-        | Engine::Flightsql
-        | Engine::Dremio
-        | Engine::Gizmosql
-        | Engine::Hive
-        | Engine::Spark
-        | Engine::Kyuubi
-        | Engine::Impala
-        | Engine::Databend => [(
-            "host",
-            file.host.is_none() && file.kubernetes.is_none() && file.tunnel.is_none(),
-        )]
-        .into_iter()
-        .filter_map(|(k, m)| m.then_some(k))
-        .collect(),
-        // The service name is the database; the thin driver has no operating-system login,
-        // so a user is always needed (ADR-059). Firebird's database is its path on the server
-        // or an alias, and its plugin logs in with a user and a password (SDB-319). OrientDB's
-        // HTTP API names the database in every request and logs in as one of its users (SDB-346),
-        // and so does SurrealDB's, whose database is `namespace/database` (SDB-334).
-        Engine::Oracle | Engine::Firebird | Engine::Orientdb | Engine::Surrealdb => [
-            (
-                "host",
-                file.host.is_none() && file.kubernetes.is_none() && file.tunnel.is_none(),
-            ),
-            ("database", file.database.is_none()),
-            ("user", file.user.is_none()),
-        ]
-        .into_iter()
-        .filter_map(|(k, m)| m.then_some(k))
-        .collect(),
-        // A Couchbase connection logs in to the cluster as one of its users; the bucket is
-        // optional (a statement names its keyspace), and narrows the explorer when given.
-        Engine::Couchbase => [
-            (
-                "host",
-                file.host.is_none() && file.kubernetes.is_none() && file.tunnel.is_none(),
-            ),
-            ("user", file.user.is_none()),
-        ]
-        .into_iter()
-        .filter_map(|(k, m)| m.then_some(k))
-        .collect(),
-        // A Harper connection logs in as one of its users; the database is optional (a statement
-        // names each table's database), and narrows the explorer when given.
-        Engine::Harper => [
-            (
-                "host",
-                file.host.is_none() && file.kubernetes.is_none() && file.tunnel.is_none(),
-            ),
-            ("user", file.user.is_none()),
-        ]
-        .into_iter()
-        .filter_map(|(k, m)| m.then_some(k))
-        .collect(),
-        // A libSQL server serves one database per address; its token is the password.
-        Engine::Libsql => [(
-            "host",
-            file.host.is_none() && file.kubernetes.is_none() && file.tunnel.is_none(),
-        )]
-        .into_iter()
-        .filter_map(|(k, m)| m.then_some(k))
-        .collect(),
-        Engine::Sqlite | Engine::Duckdb | Engine::H2 | Engine::Hsqldb => {
-            [("database", file.database.is_none())]
-                .into_iter()
-                .filter_map(|(k, m)| m.then_some(k))
-                .collect()
-        }
-        // MongoDB, Redis, Cassandra and Neo4j may need no login, and the database can be chosen
-        // in the explorer.
-        Engine::Mongodb
-        | Engine::Redis
-        | Engine::Cassandra
-        | Engine::Tdengine
-        | Engine::Neo4j
-        | Engine::Elasticsearch
-        | Engine::Couchdb
-        | Engine::Opensearch
-        | Engine::Solr
-        | Engine::Meilisearch => [(
-            "host",
-            file.host.is_none() && file.kubernetes.is_none() && file.tunnel.is_none(),
-        )]
-        .into_iter()
-        .filter_map(|(k, m)| m.then_some(k))
-        .collect(),
-        // What another person's engine needs is its plugin's to say, when it connects.
-        Engine::External => Vec::new(),
-        // Without a host it is Google's own service, whose host the core fixes (ADR-095).
-        Engine::Firestore | Engine::Spanner => [("database", file.database.is_none())]
-            .into_iter()
-            .filter_map(|(k, m)| m.then_some(k))
-            .collect(),
-    };
+    // Through Kubernetes the host is only a name for TLS: it may be left out. A network profile
+    // may be a Kubernetes one (ADR-050): the resolver asks for the host otherwise.
+    let missing: Vec<&str> = missing_fields(
+        file.engine,
+        file.host.as_deref(),
+        file.database.is_some(),
+        file.user.is_some(),
+        file.kubernetes.is_some() || file.tunnel.is_some(),
+    )
+    .into_iter()
+    .map(ConnectionField::key)
+    .collect();
     if !missing.is_empty() {
         return Err(ConfigError::new(
             path,
