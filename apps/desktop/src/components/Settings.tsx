@@ -787,7 +787,7 @@ function ConnectionSettings() {
         {preview?.variables.map((name) => (
           <button
             key={name}
-            className="ghost small"
+            className="small"
             title={t(`connections.variable.${name}`)}
             onClick={() => {
               setPattern(`${pattern}{${name}}`);

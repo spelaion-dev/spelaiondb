@@ -1529,7 +1529,8 @@ try {
     await shot("sdb-430-query-progress");
     await cancel.click();
     await progress.waitFor({ state: "detached" });
-    await busy.locator(".messages").getByText("Statement 1: Query cancelled", { exact: true }).waitFor();
+    await busy.locator(".messages .error-box", { hasText: "Query cancelled" }).waitFor();
+    assert.equal(await busy.locator(".messages .message-error").count(), 0, "a run of one statement says its end once");
     await busy.getByRole("button", { name: "Restore the editor (Ctrl+Alt+M)" }).click();
 
     // Send several batches, then block on the last row so cancellation can be tested during streaming.
@@ -1543,7 +1544,8 @@ try {
     await cancel.click();
     await progress.waitFor({ state: "detached" });
     await busy.locator(".result-tab-list").getByRole("button", { name: /^Messages/ }).click();
-    await busy.locator(".messages").getByText("Statement 1: Query cancelled", { exact: true }).waitFor();
+    await busy.locator(".messages .error-box", { hasText: "Query cancelled" }).waitFor();
+    assert.equal(await busy.locator(".messages .message-error").count(), 0, "a run of one statement says its end once");
 
     await replaceQuery(busy, "select id, name from customer order by id limit 1;");
     await run(busy);
@@ -3178,6 +3180,7 @@ try {
   await panel.locator(".cm-lintRange-error").waitFor();
   await setLanguage("es");
   await panel.locator(".error-box", { hasText: "no such table: ordrs" }).waitFor();
+  assert.equal(await panel.getByText("Statement 1: no such table", { exact: false }).count(), 0, "one statement's error is said once (SDB-747)");
   await page.getByRole("button", { name: "Historial de consultas", exact: true }).waitFor();
   await setLanguage("en");
   await shot("05-error");
