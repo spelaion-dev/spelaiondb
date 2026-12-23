@@ -45,6 +45,20 @@
     "databases": "Databases shown",
     "otherDatabases": "Databases"
   },
+  "fieldProblems": {
+    "name": "Type a name.",
+    "nameUnusable": "Use at least one letter or digit.",
+    "host": "Type the server's name or address.",
+    "database": "Type the database.",
+    "serviceName": "Type the service name.",
+    "file": "Choose the database's file, or create a new one.",
+    "serverFile": "Type the file's path on the server.",
+    "fileFolder": "Choose the folder.",
+    "user": "Type the user.",
+    "passwordVariable": "Type the variable that holds the password.",
+    "passwordVariableUnusable": "Use letters, digits and “_”, and start with a letter or “_”.",
+    "kubernetesResource": "Choose the resource to connect through."
+  },
   "fields": {
     "droppedTunnel": "There is no network profile {{name}} in {{place}}: the connection no longer goes through a tunnel. Choose one of its profiles on the SSH tab.",
     "droppedKubernetes": "There is no Kubernetes profile {{name}} in {{place}}: the connection keeps only its own Kubernetes settings. Choose one of its profiles on the Kubernetes tab.",

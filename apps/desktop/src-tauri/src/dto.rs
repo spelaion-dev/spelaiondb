@@ -7650,6 +7650,59 @@ impl From<spelaion_config::ConnectionNameCheck> for ConnectionNameCheckItem {
     }
 }
 
+/// A field of the connection form that keeps it from being saved or tested (SDB-741).
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ConnectionFieldItem {
+    Name,
+    Host,
+    Database,
+    User,
+    PasswordVariable,
+    KubernetesResource,
+}
+
+impl From<spelaion_config::ConnectionField> for ConnectionFieldItem {
+    fn from(field: spelaion_config::ConnectionField) -> Self {
+        match field {
+            spelaion_config::ConnectionField::Name => Self::Name,
+            spelaion_config::ConnectionField::Host => Self::Host,
+            spelaion_config::ConnectionField::Database => Self::Database,
+            spelaion_config::ConnectionField::User => Self::User,
+            spelaion_config::ConnectionField::PasswordVariable => Self::PasswordVariable,
+            spelaion_config::ConnectionField::KubernetesResource => Self::KubernetesResource,
+        }
+    }
+}
+
+/// Why it does: it is empty and needed, or what it says cannot be used.
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum FieldReasonItem {
+    Missing,
+    Unusable,
+}
+
+/// One field of the connection form to fill in or to correct: the form says it beside the field.
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldProblemItem {
+    pub field: ConnectionFieldItem,
+    pub reason: FieldReasonItem,
+}
+
+impl From<spelaion_config::FieldProblem> for FieldProblemItem {
+    fn from(problem: spelaion_config::FieldProblem) -> Self {
+        Self {
+            field: problem.field.into(),
+            reason: match problem.reason {
+                spelaion_config::FieldReason::Missing => FieldReasonItem::Missing,
+                spelaion_config::FieldReason::Unusable => FieldReasonItem::Unusable,
+            },
+        }
+    }
+}
+
 /// An entry of the connection form's functions the core refuses (ADR-072, point 3).
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]

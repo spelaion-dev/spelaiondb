@@ -1004,6 +1004,47 @@ try {
   await databasesWizard.getByRole("button", { name: "Cancel" }).click();
   await databasesWizard.waitFor({ state: "detached" });
 
+  step("connection form: Save and Test connection mark every field to fill in and go to the first (SDB-741)");
+  {
+    await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+    const form = page.locator(".modal.wizard");
+    await form.locator(".engine-card", { hasText: "PostgreSQL" }).click();
+    const name = form.locator('[data-field="name"]');
+    const host = form.locator('[data-field="host"]');
+    // The fields marked, in the form's order, each with what it is described by.
+    const marked = () => form.locator('[aria-invalid="true"]').evaluateAll((fields) => fields.map((field) => [field.dataset.field, document.getElementById(field.getAttribute("aria-describedby") ?? "")?.textContent ?? null]));
+    const markedAre = async (expected) => {
+      await page.waitForFunction((count) => document.querySelectorAll('.modal.wizard [aria-invalid="true"]').length === count, expected.length);
+      assert.deepEqual(await marked(), expected);
+    };
+    const focused = () => page.evaluate(() => document.activeElement?.dataset.field ?? null);
+    assert.deepEqual(await marked(), [], "nothing is marked before Save or Test connection");
+    await name.fill("");
+    await host.fill("");
+    // From another tab: the first field is on the form's own part, above the tabs.
+    await form.getByRole("tab", { name: "Options" }).click();
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await page.waitForFunction(() => document.activeElement?.dataset.field === "name");
+    assert.equal(await form.count(), 1, "nothing was saved");
+    // A mark goes as its field is filled in; the others stay.
+    await name.fill("Marked fields");
+    await form.locator("#connection-problem-name").waitFor({ state: "detached" });
+    // Test connection says the same, and opens the tab its first field is in.
+    await form.getByRole("button", { name: "Test connection" }).click();
+    await page.waitForFunction(() => document.activeElement?.dataset.field === "host");
+    await markedAre([["host", "Type the server's name or address."], ["database", "Type the database."], ["user", "Type the user."]]);
+    await shot("sdb-741-fields-marked");
+    await darkShot("sdb-741-fields-marked-dark");
+    await host.fill("db.invalid");
+    await form.locator('[data-field="database"]').fill("app");
+    await markedAre([["user", "Type the user."]]);
+    assert.equal(await focused(), "database", "a mark that goes leaves the focus where it is");
+    await form.locator('[data-field="user"]').fill("app");
+    await markedAre([]);
+    await form.getByRole("button", { name: "Cancel" }).click();
+    await form.waitFor({ state: "detached" });
+  }
+
   step("connections sidebar: drag, keyboard resizing, limits and reset");
   const sidebar = page.locator(".sidebar");
   const activities = page.getByRole("navigation", { name: "Activity bar" });
