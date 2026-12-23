@@ -231,6 +231,9 @@
     each statement as each reads it and asks when one is riskier (`versions_risk`,
     `Risk::OtherCommentEnd`, ADR-118, SDB-721). It is not `other_split`: the script is cut at the
     same places. A restricted session setup must pass as all of them read it (`setup_allowed`).
+    `Dialect::comment_ranges` gives each reading's comments from its scanner, so one that touches
+    a string (`'a'/* … */`) is blanked too (SDB-723); a dialect that answers `None` has them found
+    between its code ranges (guard.rs's `comments_between`), only up to the first string there.
     `tests/spark_comments.rs`.
   - **HSQLDB 2.7** (its `Scanner`'s source, not run) runs a `--` comment to the first
     carriage return after it, past any line feed, and only with none to the first line feed
