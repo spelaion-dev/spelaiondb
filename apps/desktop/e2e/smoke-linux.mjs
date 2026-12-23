@@ -653,7 +653,15 @@ try {
     assert.ok(formatted.includes("12345678901234567890") && formatted.includes("\n"), formatted);
     await wd.click(await button("Save changes", `${P} .result-editing`));
     await visibleText(P, "No pending changes");
-    await replaceQuery("select name from customer where id = 1;"); await run(); await rowCount("1 row");
+    // The result before this one has one row too, so its count says nothing: wait for the new one.
+    const before = await wd.evaluate((p) => document.querySelector(`${p} .result-view`).dataset.result, P);
+    await replaceQuery("select name from customer where id = 1;"); await run();
+    await wd.waitFor(
+      (p, before) => { const view = document.querySelector(`${p} .result-view`); return view && view.dataset.result !== before && view.querySelector(".grid-canvas"); },
+      [P, before],
+      { what: "the new query's grid" },
+    );
+    await rowCount("1 row");
     const target = await wd.evaluate((p) => { const r = document.querySelector(`${p} .grid-canvas`).getBoundingClientRect(); return { x: r.x, y: r.y }; }, P);
     clipboard.set("not copied");
     await wd.pointerAt(target.x + 65, target.y + 46); await wd.press("Control+c");
