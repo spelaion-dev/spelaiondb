@@ -39,7 +39,9 @@ Part of the [Desktop UI guidelines](../ui-guidelines.md).
   how many messages for Messages), then the run's time and connection in `--muted` once the run
   has ended (the first thing to shorten when the bar is narrow), then the result toolbar, detach
   and maximize at the end. A narrow header shortens the time and connection, then the toolbar's
-  filter and its scope note, and only then the tabs, which scroll (SDB-629). A result tab keeps
+  filter and its scope note, and only then the tabs, which scroll (SDB-629). The buttons keep their
+  size and never cover one another: where not even they fit, the last ones go under the first
+  (SDB-736). A result tab keeps
   its menu, pin, rename (F2) and close button whatever it looks like.
 - Each fact of a run shows once (SDB-591): the rows in the result tab, the time in the header.
   The status line under a SQL tab's grid says only what neither says: a partial result's words

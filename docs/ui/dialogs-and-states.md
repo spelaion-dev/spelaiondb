@@ -39,7 +39,10 @@ A confirmation reads:
 - **Body:** what will happen and to what: the connection by name, the file, who else is
   affected ("your team will lose it too when you commit the change"), what is lost and what is
   not ("Nothing has run yet."). Show the SQL the core will run, when it gives one. A muted line
-  may say how to avoid the loss ("To keep the changes, cancel and press Commit first").
+  may say how to avoid the loss ("To keep the changes, cancel and press Commit first"). Every Drop
+  dialog has `DropFacts` above the SQL (SDB-742): the connection with its type's badge, the
+  database, the schema and a line of what is lost with that kind of object (`dropLoss.ts`: a
+  table's rows, only the definition of a view, no rows with an index).
 - **Buttons:** Cancel first, the action last, named by what it does: "Close and roll back",
   "Clear the log", "Don't save" / "Save", "Run anyway". Never OK, Yes, No or Confirm. Only the
   button that loses data or cannot be undone is danger; when a run is confirmed only because

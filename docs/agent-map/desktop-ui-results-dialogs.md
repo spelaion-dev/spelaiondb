@@ -10,7 +10,10 @@
   grid's translucent highlights blended over its rows, the soft selection (`--accent-soft`)
   blended over each surface a selected item sits on, and each one-color engine mark's
   `light` and `dark` color from `src/assets/engines/marks.json` at 3:1 on the surfaces marks
-  are drawn on (ADR-099; the rule is in that folder's README). `EngineIcon` draws those marks as
+  are drawn on (ADR-099; the rule is in that folder's README). It also checks the fields' border
+  (`--line-field`), muted text under `--hover`, the details of a selected item (`--fg`, one rule
+  that names every such list), that only the engine cards hover with the selection's fill, and the
+  explorer's focus ring and Production icon. `EngineIcon` draws those marks as
   a CSS mask (`.engine-mark`, a `span`); a multicolored file (`colored`, ADR-103) replaces the
   mask by CSS in the themes it lists (`.engine-mark-file-light`/`-dark`). An
   engine in `without` (Oracle among them, ADR-105: its wordmark cannot be read at 18px) gets
