@@ -27,7 +27,7 @@ import { defaultChart, ResultChart, type ChartSettings } from "./ResultChart";
 import { editabilityStatus, ResultGrid, type ColumnView, type ColumnWidths, type GridEditing, type GridEditingState } from "./ResultGrid";
 import { TransposedView } from "./TransposedView";
 import { RunOptionsButton, runOptionsOf } from "./RunOptions";
-import { failureMessages, messagesSayMore, restAfter, showsSummary, summaryMessages, summaryShort, type ListedFailure } from "../scriptRun";
+import { failureMessages, messagesSayMore, messagesUnderError, restAfter, showsSummary, summaryMessages, summaryShort, type ListedFailure } from "../scriptRun";
 import { runStatus } from "../runState";
 import { NOT_WAITING, notRunKey, press, runBlock, settle, waitingKey, type RunBlock, type SessionNow, type WaitingRun } from "../runWait";
 import { CONNECTING, DISCONNECTED, cancelling, connectFailed, connectFailure, connectedWith, isRunning, isConnecting, lostSession, runStateOf, serverVersion, sessionReadOnly, statusName } from "../tabState";
@@ -2505,7 +2505,7 @@ export function Results({
           <div className="messages">
             {error && <pre className="error-box">{error}</pre>}
             {connectFailed && connectionEngine && <MissingPlugin engine={connectionEngine} />}
-            {run.messages.map((m, i) => {
+            {messagesUnderError(run).map((m, i) => {
               const text = m.translation ? translated(m.translation, t, numbers) : m.text;
               return (
                 <div key={i} className={`message message-${m.kind}`}>

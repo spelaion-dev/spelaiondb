@@ -420,6 +420,7 @@ button.link {
   text-decoration: underline;
 }
 button.small {
+  min-height: var(--control-sm);
   padding: 0 var(--space-sm);
 }
 /* A field's border says where to type: 3:1 on the panels and pages (SDB-739). An input with no
@@ -6006,11 +6007,11 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .pattern-variables {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  margin: 6px 0;
+  gap: var(--space-xs);
+  margin: var(--space-sm) 0;
 }
 .pattern-variables button {
-  font-family: var(--mono, monospace);
+  font-family: var(--font-code);
 }
 .pattern-preview {
   display: grid;
@@ -6570,11 +6571,11 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   font-family: var(--font-code);
 }
 .import-preview .removed {
-  color: var(--faint);
+  color: var(--muted);
   text-decoration: line-through;
 }
 .import-preview .null {
-  color: var(--faint);
+  color: var(--muted);
 }
 .import-column-head {
   display: flex;

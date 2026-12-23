@@ -2,7 +2,7 @@
 // decides; this only turns its summary into translated lines.
 
 import type { ScriptSummaryItem } from "./api";
-import type { Message, Translation } from "./store";
+import type { Message, RunState, Translation } from "./store";
 
 /** Whether the Messages tab sums the run up: a script of several statements, or one whose
  *  statement never ran. A single statement that failed or was cancelled already said so. */
@@ -24,6 +24,19 @@ export function summaryMessages(summary: ScriptSummaryItem, offersRest = false):
     });
   }
   return out;
+}
+
+/** The messages drawn under a run's error (SDB-747): a run of one statement has said its failure
+ *  in the error's box, so the statement's own line would only repeat it. With several, the line
+ *  says which one failed; the line of a timeout, or of a file that `@include` brought, says
+ *  more than the box. */
+export function messagesUnderError(run: Pick<RunState, "error" | "messages" | "summary">): Message[] {
+  const { error, messages, summary } = run;
+  if (!error || (summary ? showsSummary(summary) : messages.length > 1)) return messages;
+  return messages.filter(({ translation }) => {
+    if (translation?.key === "messages.statementCancelled") return false;
+    return translation?.key !== "messages.statementFailed" || translation.values?.reason !== error.message;
+  });
 }
 
 /** The statements that may run after a run that stopped at a failed one (SDB-570): those after
