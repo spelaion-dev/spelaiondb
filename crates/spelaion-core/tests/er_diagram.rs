@@ -314,9 +314,8 @@ async fn schemas_tables_and_focus_on_every_engine() {
             fixture("shop.dbml", &dbml(&model));
         }
 
-        // The schema's tables in one catalog call, where the engine (or its plugin's protocol)
-        // has one (SDB-220): each is exactly what describe_table says, and the diagram is the one
-        // the same tables make when each is described on its own.
+        // The schema's tables in one catalog call (SDB-220): each is exactly what describe_table
+        // says, and the diagram is the one the same tables make when each is described on its own.
         match conn.describe_tables(schema).await {
             Ok(Some(batched)) => {
                 for table in &batched {
@@ -328,7 +327,8 @@ async fn schemas_tables_and_focus_on_every_engine() {
                 }
                 eprintln!("{label}: {} tables read in one catalog call", batched.len());
             }
-            Ok(None) => eprintln!("{label}: no batched read, each table described on its own"),
+            // Every engine here has it: a plugin pinned later must not lose it unnoticed.
+            Ok(None) => panic!("{label}: no batched read"),
             Err(e) => panic!("{label}: {e}"),
         }
         let one_by_one = read_er_model(
