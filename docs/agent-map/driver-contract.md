@@ -38,7 +38,8 @@
   and for a listed table it did not bring). Its default is `None`; the host answers `None` for
   a plugin below 1.4, and `health.rs`'s wrapper passes it on. SQLite's is
   `spelaion-sqlite-schema`'s `tables_sql` and `tables` (five queries over `pragma_*`, which
-  libSQL's plugin can use too); SQLite over SSH (`remote.rs`) keeps the default. A driver
+  libSQL's plugin uses too); SQLite over SSH (`remote.rs`) keeps the default. The PostgreSQL,
+  MySQL, SQL Server, DuckDB, Oracle and libSQL plugins have it (SDB-524). A driver
   that adds one checks it against `describe_table` table by table in its own tests
   (SQLite's in `tests/sqlite.rs`; every engine's in the core's `tests/er_diagram.rs`), and
   `spelaion-plugin-host`'s `conformance.rs` compares it with `describe_table` (up to 100 tables
