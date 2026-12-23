@@ -58,6 +58,10 @@ impl Dialect for ExternalDialect {
         self.reads_as.code_ranges(script)
     }
 
+    fn comment_ranges(&self, script: &str) -> Option<Vec<Range<usize>>> {
+        self.reads_as.comment_ranges(script)
+    }
+
     /// The reading it borrows: a plugin that names no dialect is read as standard SQL, so the
     /// guard asks before text its server may read otherwise (ADR-079, point 6); one that names
     /// a dialect of the core's is read by that dialect, which answers for itself.

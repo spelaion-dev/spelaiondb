@@ -78,6 +78,12 @@ fn a_statement_another_spark_version_would_run_asks() {
             "delete from t /* /* */ -- */ where id = 1",
             // Spark's master opens a comment at the inner `/*+`, and ends it later.
             "/* /*+ */ select 1 -- */ drop table t",
+            // The comment touches a string or a quoted name (SDB-723).
+            "select 'a'/* /*+ */ -- */ ; drop table t",
+            "select \"a\"/* /*+ */ -- */ ; drop table t",
+            "select `a`/* /*+ */ -- */ ; drop table t",
+            "select 'a'/* b */'c'/* /*+ */ -- */ ; drop table t",
+            "select 'a'/* /* */ ; drop table t -- */",
         ] {
             for safeguards in [Safeguards::default(), production, every_run] {
                 assert_eq!(
@@ -133,6 +139,9 @@ fn a_statement_another_spark_version_would_run_asks() {
         for quiet in [
             "/* drop table a; */ select 1 -- insert",
             "select /*+ broadcast(a) */ 1 /* insert */",
+            // A comment that touches a string, and one written in a string.
+            "select 'a'/* drop table t */ -- insert",
+            "select 'a /* /*+ */ -- */ ; drop table t'",
         ] {
             assert_eq!(
                 risks_under(engine, quiet, &production),
@@ -156,6 +165,8 @@ fn a_restricted_setup_passes_only_as_every_spark_version_reads_it() {
             "/* /* */ drop table t -- */ select 1",
             "/* /* */ select 1 -- */ drop table t",
             "/* /*+ */ select 1 -- */ drop table t",
+            // The comment touches a string (SDB-723).
+            "select 'a'/* /*+ */ -- */ ; drop table t",
         ] {
             assert!(!check(refused), "{engine}: {refused:?}");
         }

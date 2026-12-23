@@ -990,7 +990,8 @@ pub(crate) fn sql_dialect(engine: &str) -> Box<dyn SqlDialect> {
 }
 
 /// A statement as its engine's dialect reads it (ADR-065, SDB-518): which bytes are code and
-/// which are comments, from the dialect's own `code_ranges`, the reading its splitter shares.
+/// which are comments, from the dialect's own `code_ranges` and `comment_ranges`, the reading its
+/// splitter shares.
 /// The guard never decides on its own what a comment is: a `#` is one only where the dialect
 /// says so, and a block comment nests only where the dialect nests it. Its first word is the
 /// dialect's scanner's, where the dialect has one (`Dialect::first_word`, SDB-455).
@@ -1019,35 +1020,9 @@ impl<'a> Lexical<'a> {
         for range in dialect.code_ranges(sql) {
             code[range].fill(true);
         }
-        let nested = nests_comments(dialect);
-        let continued = continues_line_comments(dialect);
-        // What is not code is a comment, a string or a quoted name. A comment is told by how it
-        // opens and ends where it ends; from the first region that opens otherwise (a string)
-        // on, nothing more of that stretch is taken for a comment.
-        let mut comments = Vec::new();
-        let mut i = 0;
-        while i < sql.len() {
-            if code[i] {
-                i += 1;
-                continue;
-            }
-            let gap_end = (i..sql.len()).find(|&j| code[j]).unwrap_or(sql.len());
-            let mut at = i;
-            while at < gap_end {
-                let rest = &sql[at..gap_end];
-                let end =
-                    if rest.starts_with("--") || rest.starts_with('#') || rest.starts_with("//") {
-                        at + line_comment_len(rest, continued)
-                    } else if rest.starts_with("/*") {
-                        at + block_comment_len(rest, nested)
-                    } else {
-                        break;
-                    };
-                comments.push(at..end);
-                at = end;
-            }
-            i = gap_end;
-        }
+        let comments = dialect
+            .comment_ranges(sql)
+            .unwrap_or_else(|| comments_between(dialect, sql, &code));
         Self {
             sql,
             scanned_first_word: dialect.first_word(sql),
@@ -1107,6 +1082,39 @@ impl<'a> Lexical<'a> {
         out.push_str(&self.sql[at..]);
         std::borrow::Cow::Owned(out)
     }
+}
+
+/// The comments of `sql` for a dialect that does not give them ([`Dialect::comment_ranges`]),
+/// found between its `code` bytes. What is not code is a comment, a string or a quoted name. A
+/// comment is told by how it opens and ends where it ends; from the first region that opens
+/// otherwise (a string) on, nothing more of that stretch is taken for a comment.
+fn comments_between(dialect: &dyn Dialect, sql: &str, code: &[bool]) -> Vec<Range<usize>> {
+    let nested = nests_comments(dialect);
+    let continued = continues_line_comments(dialect);
+    let mut comments = Vec::new();
+    let mut i = 0;
+    while i < sql.len() {
+        if code[i] {
+            i += 1;
+            continue;
+        }
+        let gap_end = (i..sql.len()).find(|&j| code[j]).unwrap_or(sql.len());
+        let mut at = i;
+        while at < gap_end {
+            let rest = &sql[at..gap_end];
+            let end = if rest.starts_with("--") || rest.starts_with('#') || rest.starts_with("//") {
+                at + line_comment_len(rest, continued)
+            } else if rest.starts_with("/*") {
+                at + block_comment_len(rest, nested)
+            } else {
+                break;
+            };
+            comments.push(at..end);
+            at = end;
+        }
+        i = gap_end;
+    }
+    comments
 }
 
 /// Whether the dialect nests block comments, as its own `code_ranges` reads them.
