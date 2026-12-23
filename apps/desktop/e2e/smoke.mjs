@@ -1177,6 +1177,63 @@ try {
   });
   await setTheme("light", "light");
 
+  step("Settings in the smallest window: its menu scrolls inside the dialog and every section opens (SDB-750)");
+  {
+    const nav = settingsDialog.locator(".settings-nav");
+    const buttons = nav.getByRole("button");
+    // Whole inside the menu, with room for the focus ring, and the menu inside the dialog.
+    const inSight = (button) => button.evaluate((element) => {
+      const ring = 4;
+      const box = element.getBoundingClientRect();
+      const menu = element.closest(".settings-nav").getBoundingClientRect();
+      const dialog = element.closest(".settings-dialog").getBoundingClientRect();
+      return box.top - ring >= menu.top && box.bottom + ring <= menu.bottom && box.left - ring >= menu.left && box.right + ring <= menu.right
+        && menu.top >= dialog.top && menu.bottom <= dialog.bottom && dialog.top >= 0 && dialog.bottom <= window.innerHeight;
+    });
+    await atSize(1400, 900, async () => {
+      await page.keyboard.press("Control+,");
+      await settingsDialog.waitFor();
+      assert.ok(await nav.evaluate((menu) => menu.scrollHeight <= menu.clientHeight), "nothing to scroll in a large window");
+      await page.keyboard.press("Escape");
+      await settingsDialog.waitFor({ state: "detached" });
+    });
+    // The smallest window, and the same one with the interface at 150 %.
+    for (const [width, height] of [[900, 600], [600, 400]]) {
+      await atSize(width, height, async (size) => {
+        await page.keyboard.press("Control+,");
+        await settingsDialog.waitFor();
+        const names = await buttons.allTextContents();
+        assert.equal(names.length, Object.keys(CATEGORY).length + 1, "every section of the menu (Updates is not in CATEGORY)");
+        assert.ok(await nav.evaluate((menu) => menu.scrollHeight > menu.clientHeight), `the menu scrolls at ${size}`);
+        const opened = (name) => settingsDialog.locator(".settings-page > h2").filter({ hasText: name }).waitFor();
+        for (const [i, name] of names.entries()) {
+          await buttons.nth(i).click();
+          await opened(name);
+        }
+        await shot(`sdb-750-settings-${width}`);
+        await buttons.first().focus();
+        for (const [i, name] of names.entries()) {
+          if (i > 0) await page.keyboard.press("Tab");
+          assert.equal(await page.evaluate(() => document.activeElement.textContent), name, `Tab reaches ${name} at ${size}`);
+          assert.ok(await inSight(buttons.nth(i)), `${name} is whole in sight at ${size}`);
+          await page.keyboard.press("Enter");
+          await opened(name);
+        }
+        // Opened from outside on a section further down, the menu shows it.
+        await page.keyboard.press("Escape");
+        await settingsDialog.waitFor({ state: "detached" });
+        await page.keyboard.press("Control+Shift+P");
+        const commandPalette = page.getByRole("dialog", { name: "Command palette" });
+        await commandPalette.getByRole("combobox").fill("Plugins");
+        await commandPalette.locator('[data-command="view.plugins"]').click();
+        await opened("Plugins");
+        assert.ok(await inSight(buttons.filter({ hasText: /^Plugins$/ })), `the open section is in sight at ${size}`);
+        await page.keyboard.press("Escape");
+        await settingsDialog.waitFor({ state: "detached" });
+      });
+    }
+  }
+
   // The active tab's panel, as newQuery returns it: set here too, so a step run alone without
   // the one before it (e2e/steps.mjs) still has it.
   let panel = page.locator(".tab-panel:not([hidden])");
