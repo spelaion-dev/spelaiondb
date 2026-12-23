@@ -3360,12 +3360,18 @@ select {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: none;
   width: 190px;
-  padding: 16px var(--space-sm);
+  /* 12px: at the dialog's full height the 17 sections fit without scrolling. */
+  padding: var(--space-lg) var(--space-sm);
+  /* Scrolls apart from the section's page; the padding keeps a focused button's ring whole. */
+  overflow-y: auto;
+  scroll-padding-block: var(--space-md);
   border-right: 1px solid var(--line);
   background: var(--bg);
 }
 .settings-nav button {
+  flex: none;
   text-align: left;
   border: none;
   background: none;

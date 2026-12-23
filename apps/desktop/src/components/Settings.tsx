@@ -66,9 +66,15 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
 
 function Settings({ category, onCategory: setCategory }: { category: Category; onCategory(category: Category): void }) {
   const { t } = useTranslation("settings");
+  const nav = useRef<HTMLElement>(null);
+  // In a small window the menu scrolls: the open section is in sight, also when something else
+  // opened it (the connection picker's Plugins).
+  useEffect(() => {
+    nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
+  }, [category]);
   return (
     <div className="settings">
-      <nav className="settings-nav" aria-label={t("categories")}>
+      <nav ref={nav} className="settings-nav" aria-label={t("categories")}>
         {CATEGORIES.map((c) => (
           <button key={c} aria-current={c === category ? "page" : undefined} onClick={() => setCategory(c)}>
             {t(`${c}.title`)}
