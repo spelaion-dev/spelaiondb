@@ -1120,6 +1120,118 @@ async fn greptime_is_searched_in_its_base_tables_only() {
     open.close().await;
 }
 
+/// Runs `body` on GreptimeDB with a database that `setup` (given its name) filled: an ordinary
+/// session, the session a data search runs in, and the database's name.
+async fn in_greptime_database(
+    setup: impl Fn(&str) -> String,
+    body: impl AsyncFnOnce(&OpenConnection, &OpenConnection, &str),
+) {
+    let ws = Workspace::new();
+    let Some(open) = ws.open(&GREPTIME, false, false).await else {
+        return;
+    };
+    let open = open.unwrap();
+    let db = unique("sdb726");
+    run(&open, &format!("create database {db}")).await.unwrap();
+    let searching = ws.open_search(&GREPTIME, false).await.unwrap().unwrap();
+    support::cleaning_up(
+        async {
+            run(&open, &setup(&db)).await.unwrap();
+            body(&open, &searching, &db).await;
+        },
+        |panicked| {
+            let session = &open.session;
+            let drop_db = format!("drop database if exists {db}");
+            async move {
+                support::run_cleanup("GreptimeDB", session, &[drop_db], panicked).await;
+            }
+        },
+    )
+    .await;
+    searching.close().await;
+    open.close().await;
+}
+
+/// The hits of `value` in one table, each as the columns that match and the rows its filter
+/// finds.
+async fn hits_and_their_rows(
+    open: &OpenConnection,
+    searching: &OpenConnection,
+    (db, table): (&str, &str),
+    value: &str,
+    options: &DataSearchOptions,
+) -> Vec<(Vec<String>, String)> {
+    let (summary, outcomes) = search(searching, value, &[(db, table)], options.clone()).await;
+    summary.unwrap();
+    let mut found = Vec::new();
+    for hit in hits(&outcomes[0]) {
+        let filter = hit.filter.as_deref().unwrap_or_else(|| panic!("{hit:?}"));
+        let sql = format!("select count(*) from {db}.{table} where {filter}");
+        let id = stored(open, &sql).await;
+        let rows = rows_of(open, id);
+        open.session.results().remove(id);
+        let columns = hit.matches.iter().map(|m| m.column.clone()).collect();
+        found.push((columns, rows[0][0].clone()));
+    }
+    found.sort();
+    found
+}
+
+/// A number is compared as its column's own type (SDB-727, SDB-728): one that does not fit in a
+/// column cannot be there and leaves the table's other columns searched, whatever they hold, and
+/// a `float` holds the nearest value to what was typed.
+#[tokio::test]
+async fn greptime_numbers_are_searched_as_their_columns_type() {
+    let setup = |db: &str| {
+        format!(
+            "create table {db}.wide (ts timestamp(3) time index, s string, n double, \
+                 d decimal(38, 30), b decimal(38, 0), i bigint);
+             insert into {db}.wide values \
+                 (1000, 'id 123456789012345678901234', 3.14, 3.14, \
+                  12345678901234567890123456789012345, 7), \
+                 (2000, 'x', 1.5, 1.5, 42, 42);
+             create table {db}.floats (f float, ts timestamp(3) time index, primary key (f));
+             insert into {db}.floats values (3.14, 1000), (0.1, 1000), (42, 1000);
+             create table {db}.log (ts timestamp(3) time index, f float) \
+                 with (append_mode = 'true');
+             insert into {db}.log values (1000, 3.14), (1000, 0.1);"
+        )
+    };
+    in_greptime_database(setup, async |open, searching, db| {
+        let numbers = DataSearchOptions {
+            numbers: true,
+            ..DataSearchOptions::default()
+        };
+        let found = async |table: &str, value: &str| {
+            hits_and_their_rows(open, searching, (db, table), value, &numbers).await
+        };
+        let one = |columns: &[&str]| {
+            let columns: Vec<String> = columns.iter().map(|c| c.to_string()).collect();
+            vec![(columns, "1".to_string())]
+        };
+        for (value, columns) in [
+            ("123456789012345678901234", &["s"][..]),
+            ("12345678901", &["s"]),
+            ("42", &["b", "i"]),
+            ("42.0", &["b", "i"]),
+            ("3.14", &["n", "d"]),
+            (" +3.140 ", &["n", "d"]),
+            ("1.5", &["n", "d"]),
+        ] {
+            assert_eq!(found("wide", value).await, one(columns), "{value}");
+        }
+        assert_eq!(found("wide", "9999999999999999999999999999").await, []);
+        for table in ["floats", "log"] {
+            for value in ["3.14", "0.1", " +3.140 "] {
+                assert_eq!(found(table, value).await, one(&["f"]), "{table}: {value}");
+            }
+            assert_eq!(found(table, "3.15").await, [], "{table}");
+        }
+        assert_eq!(found("floats", "42").await, one(&["f"]));
+    })
+    .await;
+}
+
 /// A cancel stops GreptimeDB's data search at the table it is reading, no table after it is
 /// read, and the session goes on.
 #[tokio::test(flavor = "multi_thread")]

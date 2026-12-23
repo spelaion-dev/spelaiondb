@@ -107,6 +107,65 @@ fn is_timestamp(native: &str) -> bool {
     native.trim().to_ascii_lowercase().starts_with("timestamp(")
 }
 
+/// The type the value (an [`is_search_number`]) is cast to, to be compared with a number column
+/// of this type; `None` when the column cannot hold it, so it is not searched. GreptimeDB
+/// compares two decimals as one that holds the digits of both, and fails the table's whole
+/// statement when a value has too many for it: a decimal column's value is cast to the column's
+/// own type, which needs no other. A `float` holds the nearest value to what was written, which
+/// only a value cast to `FLOAT` equals.
+fn number_type(native: &str, value: &str) -> Option<String> {
+    let native = native.trim().to_ascii_lowercase();
+    let Some(size) = native.strip_prefix("decimal(") else {
+        return Some(match native.as_str() {
+            "float" => "FLOAT".into(),
+            "double" => "DOUBLE".into(),
+            // An integer has 20 digits at most: it fits beside any value.
+            _ => "DECIMAL(38, 10)".into(),
+        });
+    };
+    let (precision, scale) = size.strip_suffix(')')?.split_once(',')?;
+    let precision: usize = precision.trim().parse().ok()?;
+    let scale: usize = scale.trim().parse().ok()?;
+    let digits = value.trim().trim_start_matches(['+', '-']);
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    let fits = whole.trim_start_matches('0').len() <= precision.checked_sub(scale)?
+        && fraction.trim_end_matches('0').len() <= scale;
+    fits.then(|| format!("DECIMAL({precision}, {scale})"))
+}
+
+/// How a value that came back as text is read again, for the hit and its filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadAs {
+    /// A timestamp, whose text is always UTC. It says so (`Z`): without it the filter of a hit
+    /// would be read in the session's time zone, and find another row.
+    Utc,
+    /// A `float`: the number its 32 bits hold, which is not the one its text names.
+    Float32,
+    Logical(LogicalType),
+}
+
+impl ReadAs {
+    fn of(native: &str, logical: LogicalType) -> Self {
+        if is_timestamp(native) {
+            ReadAs::Utc
+        } else if native.trim().eq_ignore_ascii_case("float") {
+            ReadAs::Float32
+        } else {
+            ReadAs::Logical(logical)
+        }
+    }
+
+    fn value(self, text: String) -> Value {
+        match self {
+            ReadAs::Utc => Value::Text(format!("{text}Z")),
+            ReadAs::Float32 => text
+                .parse::<f32>()
+                .map_or(Value::Text(text), |f| Value::Float(f.into())),
+            ReadAs::Logical(logical) => typed(logical, text),
+        }
+    }
+}
+
 /// Whether a key column of this type can be read as text and compared with that text again.
 fn is_key_type(native: &str) -> bool {
     declared_kind(native).is_some()
@@ -120,8 +179,17 @@ fn is_key_type(native: &str) -> bool {
 /// A table's search and what its text values are.
 pub(super) struct GreptimeSearch {
     pub search: TableSearchSql,
-    /// Which key columns are timestamps, whose text is always UTC.
-    instants: Vec<bool>,
+    /// How the key's columns and the searched ones are read, in the search's order.
+    keys: Vec<ReadAs>,
+    columns: Vec<ReadAs>,
+}
+
+/// A column that is searched.
+struct Searched {
+    column: SearchColumn,
+    /// What the value is cast to, for a number column.
+    number: String,
+    read: ReadAs,
 }
 
 /// The statement that searches `table`, laid out as [`TableSearchSql`] says with every column as
@@ -143,19 +211,28 @@ pub(super) fn search_sql(
             .map(|c| c.native_type.as_str())
     };
     let is_number = is_search_number(value);
-    let columns: Vec<SearchColumn> = probe
+    let columns: Vec<Searched> = probe
         .iter()
         .filter_map(|c| {
-            let kind = declared_kind(native(&c.name)?)?;
-            let wanted = match kind {
-                SearchColumnKind::Text => true,
-                SearchColumnKind::Number => options.numbers && is_number,
-                SearchColumnKind::LargeText | SearchColumnKind::Binary => false,
+            let native = native(&c.name)?;
+            let kind = declared_kind(native)?;
+            let number = match kind {
+                SearchColumnKind::Text => String::new(),
+                SearchColumnKind::Number if options.numbers && is_number => {
+                    number_type(native, value)?
+                }
+                SearchColumnKind::Number
+                | SearchColumnKind::LargeText
+                | SearchColumnKind::Binary => return None,
             };
-            wanted.then(|| SearchColumn {
-                name: c.name.clone(),
-                logical: c.logical,
-                kind,
+            Some(Searched {
+                column: SearchColumn {
+                    name: c.name.clone(),
+                    logical: c.logical,
+                    kind,
+                },
+                number,
+                read: ReadAs::of(native, c.logical),
             })
         })
         .collect();
@@ -164,12 +241,13 @@ pub(super) fn search_sql(
     }
     // A key that cannot be read whole as text identifies nothing here: the hits are then found
     // by their values, as in a table without a key.
-    let key: Vec<(String, LogicalType, bool)> = primary_key
+    let key: Vec<(String, LogicalType, ReadAs)> = primary_key
         .iter()
         .map(|name| {
             let native = native(name).filter(|native| is_key_type(native))?;
             let column = probe.iter().find(|c| &c.name == name)?;
-            Some((name.clone(), column.logical, is_timestamp(native)))
+            let read = ReadAs::of(native, column.logical);
+            Some((name.clone(), column.logical, read))
         })
         .collect::<Option<_>>()
         .unwrap_or_default();
@@ -185,17 +263,14 @@ pub(super) fn search_sql(
         })
         .collect();
     let mut conditions = Vec::new();
-    for (i, column) in columns.iter().enumerate() {
+    for (i, Searched { column, number, .. }) in columns.iter().enumerate() {
         let n = i + 1;
         let quoted = dialect.quote_identifier(&column.name);
         let text = as_text(&quoted);
         let (condition, shown) = match column.kind {
             SearchColumnKind::Number => (
                 // The value is bound as text, which only a cast from text reads as a number.
-                format!(
-                    "{quoted} = CAST({} AS DECIMAL(38, 10))",
-                    as_text(&placeholder)
-                ),
+                format!("{quoted} = CAST({} AS {number})", as_text(&placeholder)),
                 text.clone(),
             ),
             SearchColumnKind::Text | SearchColumnKind::LargeText | SearchColumnKind::Binary => {
@@ -227,6 +302,8 @@ pub(super) fn search_sql(
         options.rows_per_table
     );
     Some(GreptimeSearch {
+        keys: key.iter().map(|(_, _, read)| *read).collect(),
+        columns: columns.iter().map(|c| c.read).collect(),
         search: TableSearchSql {
             sql,
             params: vec![value.to_string()],
@@ -234,35 +311,29 @@ pub(super) fn search_sql(
                 .iter()
                 .map(|(name, logical, _)| (name.clone(), *logical))
                 .collect(),
-            columns,
+            columns: columns.into_iter().map(|c| c.column).collect(),
         },
-        instants: key.iter().map(|(_, _, instant)| *instant).collect(),
     })
 }
 
 impl GreptimeSearch {
-    /// The rows with their values typed again: a key's and a number's by the probe's type, and
-    /// the match flags as numbers. A timestamp says it is UTC (`Z`): without it the filter of a
-    /// hit would be read in the session's time zone, and find another row.
+    /// The rows with their values typed again: a key's and a number's as [`ReadAs`] says, and
+    /// the match flags as numbers.
     pub(super) fn typed(&self, rows: Vec<Vec<Value>>) -> Vec<Vec<Value>> {
-        let keys = self.search.key.len();
+        let keys = self.keys.len();
         let per_column = if keys == 0 { 3 } else { 2 };
         let one = |i: usize, value: Value| {
             let Value::Text(text) = value else {
                 return value;
             };
             if i < keys {
-                return if self.instants[i] {
-                    Value::Text(format!("{text}Z"))
-                } else {
-                    typed(self.search.key[i].1, text)
-                };
+                return self.keys[i].value(text);
             }
             match (i - keys) % per_column {
                 0 => typed(LogicalType::Int, text),
                 // The snippet is text whatever its column is.
                 1 => Value::Text(text),
-                _ => typed(self.search.columns[(i - keys) / per_column].logical, text),
+                _ => self.columns[(i - keys) / per_column].value(text),
             }
         };
         rows.into_iter()
@@ -450,10 +521,12 @@ mod tests {
         for sql in &statements {
             assert_eq!(checked(dialect.as_ref(), sql), Ok(()), "{sql}");
             for call in calls(sql) {
-                // `DECIMAL(38, 10)` is a type, only ever what a CAST casts to.
+                // `DECIMAL(38, 10)` and `DECIMAL(10, 2)` are types, only ever what a CAST casts to.
                 if call == "DECIMAL" {
                     let types = sql.matches("DECIMAL(").count();
-                    assert_eq!(types, sql.matches(" AS DECIMAL(38, 10))").count(), "{sql}");
+                    let cast = ["38, 10", "10, 2"]
+                        .map(|size| sql.matches(&format!(" AS DECIMAL({size}))")).count());
+                    assert_eq!(types, cast.iter().sum::<usize>(), "{sql}");
                     continue;
                 }
                 assert!(FUNCTIONS.contains(&call.as_str()), "{call} in {sql}");
@@ -507,6 +580,40 @@ mod tests {
     }
 
     #[test]
+    fn a_number_is_cast_to_its_columns_type_or_cannot_be_there() {
+        for (native, value, expected) in [
+            (
+                "bigint",
+                "9999999999999999999999999999",
+                Some("DECIMAL(38, 10)"),
+            ),
+            ("tinyint unsigned", "4.5", Some("DECIMAL(38, 10)")),
+            ("float", "3.14", Some("FLOAT")),
+            ("Double", "9999999999999999999999999999", Some("DOUBLE")),
+            ("decimal(10,2)", "3.14", Some("DECIMAL(10, 2)")),
+            (
+                "decimal(10, 2)",
+                " -0012345678.900 ",
+                Some("DECIMAL(10, 2)"),
+            ),
+            ("decimal(10,2)", "+123456789", None),
+            ("decimal(10,2)", "3.141", None),
+            ("decimal(2,2)", "0.5", Some("DECIMAL(2, 2)")),
+            ("decimal(38,0)", "42.0", Some("DECIMAL(38, 0)")),
+            ("decimal(38,30)", "12345678", Some("DECIMAL(38, 30)")),
+            ("decimal(38,30)", "123456789", None),
+            ("decimal(a) or flush_table('t'", "1", None),
+        ] {
+            assert!(is_search_number(value), "{value}");
+            assert_eq!(
+                number_type(native, value).as_deref(),
+                expected,
+                "{value} in {native}"
+            );
+        }
+    }
+
+    #[test]
     fn a_key_with_a_part_that_has_no_text_is_not_used() {
         let (probe, declared) = columns();
         let key = |natives: &[&str]| {
@@ -524,7 +631,15 @@ mod tests {
         };
         let whole = key(&["string", "boolean", "date", "timestamp(9)"]);
         assert_eq!(whole.search.key.len(), 4);
-        assert_eq!(whole.instants, [false, false, false, true]);
+        assert_eq!(
+            whole.keys,
+            [
+                ReadAs::Logical(LogicalType::Text),
+                ReadAs::Logical(LogicalType::Int),
+                ReadAs::Logical(LogicalType::Text),
+                ReadAs::Utc,
+            ]
+        );
         for part in ["varbinary", "json", "vector(3)", "DurationMillisecond"] {
             assert!(key(&["string", part]).search.key.is_empty(), "{part}");
         }
@@ -584,6 +699,16 @@ mod tests {
         assert_eq!(typed[7], text("1.5"));
         assert_eq!(typed[8], Value::Float(1.5));
         assert_eq!(typed[11], Value::Null);
+        // A `float`'s text names a value of 32 bits: as one of 64, it is another number, and a
+        // filter with it would find no row.
+        assert_eq!(
+            ReadAs::Float32.value("0.1".into()),
+            Value::Float(f64::from(0.1_f32))
+        );
+        assert_eq!(
+            ReadAs::Logical(LogicalType::Float).value("0.1".into()),
+            Value::Float(0.1)
+        );
     }
 
     #[test]
