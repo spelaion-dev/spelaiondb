@@ -648,6 +648,41 @@ try {
   // by then (its handler ran when the event was dispatched, and React drew the state it set).
   // A check that something did not happen waits for this instead of a fixed sleep (SDB-654).
   const twoFrames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  // The page as a window of `width`×`height` draws it, then back to the real window. A bigger
+  // interface size is a smaller page: the smallest window (900×600) at 150 % is 600×400.
+  const atSize = async (width, height, check) => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 0, mobile: false });
+    try {
+      await twoFrames();
+      await settled();
+      await check(`${width}×${height}`);
+    } finally {
+      await cdp.send("Emulation.clearDeviceMetricsOverride");
+      await cdp.detach();
+      await twoFrames();
+    }
+  };
+  // The controls of the bars found by `selector` in the active tab that their bar cuts, or that
+  // are drawn one over another (SDB-736).
+  const clashes = (selector) => page.locator(".tab-panel:not([hidden])").evaluate((tab, selector) => {
+    const found = [];
+    const name = (element) => element.getAttribute("aria-label") || element.textContent.trim();
+    for (const bar of tab.querySelectorAll(selector)) {
+      const controls = [...bar.querySelectorAll("button, input, select")]
+        .filter((element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible" && !element.closest(".result-tab-list"))
+        .map((element) => ({ element, box: element.getBoundingClientRect() }));
+      const edge = bar.getBoundingClientRect();
+      for (const [i, { element, box }] of controls.entries()) {
+        if (box.left < edge.left - 1 || box.right > edge.right + 1 || box.top < edge.top - 1 || box.bottom > edge.bottom + 1) found.push(`"${name(element)}" is cut by .${bar.classList[0]}`);
+        for (const other of controls.slice(i + 1)) {
+          const over = Math.min(box.right, other.box.right) - Math.max(box.left, other.box.left) > 1 && Math.min(box.bottom, other.box.bottom) - Math.max(box.top, other.box.top) > 1;
+          if (over) found.push(`"${name(element)}" and "${name(other.element)}" overlap`);
+        }
+      }
+    }
+    return found;
+  }, selector);
   // Scrolls a grid sideways and returns where it is once the browser has delivered the scroll
   // and drawn two frames, not after a fixed sleep (SDB-624).
   async function scrollGridTo(grid, left) {
@@ -4113,6 +4148,36 @@ try {
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
   step("editor actions: keyboard menu, snippets, comments, transforms and core statement selection", { needs: ["history: successes, error", "error with its position underlined"] });
+  // What does not fit in the column beside the editor is in its "More actions" menu, never cut
+  // (SDB-744): with every size, each action is in one or the other.
+  {
+    const column = panel.locator(".editor-actions");
+    const names = () => column.locator(".editor-action-slot:not(.out) button.editor-action").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
+    const more = column.getByRole("button", { name: "More actions" });
+    let every = null;
+    await atSize(1280, 1000, async () => {
+      every = await names();
+      assert.ok(every.length >= 7 && every.includes("Save"), every.join(", "));
+      assert.equal(await more.count(), 0, "all of them fit in a tall window");
+    });
+    for (const [width, height] of [[900, 600], [600, 400]]) {
+      await atSize(width, height, async (size) => {
+        await more.waitFor();
+        assert.deepEqual(await clashes(".editor-actions"), [], `the column at ${size}`);
+        const beside = await names();
+        await more.click();
+        const menu = page.getByRole("menu", { name: "More actions" });
+        const inMenu = await menu.getByRole("menuitem").evaluateAll((items) => items.map((item) => item.getAttribute("aria-label")));
+        assert.deepEqual([...beside, ...inMenu], every, `every action at ${size}`);
+        await shot(`sdb-744-more-${width}`);
+        // One of them that opens something of its own: the editor's menu.
+        await menu.getByRole("menuitem", { name: "Editor actions" }).click();
+        await page.getByRole("menu", { name: "Editor actions" }).waitFor();
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => document.activeElement?.classList.contains("editor-more"));
+      });
+    }
+  }
   {
     const menu = page.getByRole("menu", { name: "Editor actions" });
     const editorText = async (text) => { await page.waitForFunction((expected) => [...document.querySelectorAll('.tab-panel:not([hidden]) .cm-content .cm-line')].map((line) => line.textContent).join("\n") === expected, text); };

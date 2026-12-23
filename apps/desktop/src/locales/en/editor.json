@@ -41,6 +41,7 @@
   "production": "PRODUCTION",
   "cancel": "Cancel",
   "editorActions": "Query actions",
+  "moreActions": "More actions",
   "run": "Run",
   "runStatement": "Run statement",
   "runSelection": "Run selection",

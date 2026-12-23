@@ -33,6 +33,7 @@ import { NOT_WAITING, notRunKey, press, runBlock, settle, waitingKey, type RunBl
 import { CONNECTING, DISCONNECTED, cancelling, connectFailed, connectFailure, connectedWith, isRunning, isConnecting, lostSession, runStateOf, serverVersion, sessionReadOnly, statusName } from "../tabState";
 import { saveTab, saveTabAs } from "../sqlFiles";
 import { notifyFinished } from "../notify";
+import { EditorActions, type EditorColumnEntry } from "./EditorActions";
 import { EditorActionsButton } from "./EditorMenu";
 import { SqlEditor, type NameAction, type RunLabel, type RunRequest, type SqlEditorHandle } from "./SqlEditor";
 import { ScriptOutline } from "./ScriptOutline";
@@ -273,6 +274,8 @@ export function EditorTab({ tab }: { tab: Tab }) {
   const restRun = useRef<{ text: string; from: number; statements: number[] } | null>(null);
   // Asks the toolbar's run options to open, from a stop's link to "When a statement fails".
   const [runOptionsAsked, setRunOptionsAsked] = useState(0);
+  /** Each new value opens the editor's menu, from the action column's "More" (SDB-744). */
+  const [editorMenuAsked, setEditorMenuAsked] = useState(0);
   const [plan, setPlan] = useState<PlanSummary | null>(null);
   const [planOpen, setPlanOpen] = useState(false);
   const [analyzePlan, setAnalyzePlan] = useState(false);
@@ -1893,6 +1896,60 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
       /></>}
     </div>
   );
+  const runBlocked = running || historySaving || databaseBusy || tabStatus === "connecting" || workspaceChanging;
+  /** The actions beside the editor, in their order: Run and Cancel first, so they never go into
+   *  the column's "More" menu (SDB-744). */
+  const editorActions: EditorColumnEntry[] = [
+    running
+      ? { kind: "action", id: "cancel", label: t("cancel"), title: t("cancel"), icon: "stopped", filled: true, className: "editor-action-cancel", disabled: cancelRequested, run: () => void cancelRun() }
+      : {
+          kind: "action",
+          id: "run",
+          label: runName,
+          title: `${runPicks ? t("runSelectionPickHint", { count: runLabel?.statements }) : runName} (${commandShortcut("editor.run")})`,
+          icon: "run",
+          filled: true,
+          className: "editor-action-run",
+          runTarget: runLabel?.kind ?? "",
+          command: "editor.run",
+          disabled: runBlocked,
+          run: () => editor.current?.runCurrent(),
+        },
+    {
+      kind: "action",
+      id: "runScript",
+      label: t("runScript"),
+      title: t("runScriptHint", { shortcut: commandShortcut("editor.runScript") }),
+      icon: "runScript",
+      className: "editor-action-run",
+      command: "editor.runScript",
+      disabled: runBlocked,
+      run: () => editor.current?.runScript(),
+    },
+    {
+      kind: "own",
+      id: "runOptions",
+      label: t("runOptions.button"),
+      disabled: running,
+      button: <RunOptionsButton tab={tab} disabled={running} openAsked={runOptionsAsked} />,
+      run: () => setRunOptionsAsked((asked) => asked + 1),
+    },
+    { kind: "action", id: "explain", label: t("plan.explain"), title: t("plan.explain"), icon: "plan", command: "editor.explain", disabled: runBlocked, run: () => void explainPressed() },
+    {
+      kind: "own",
+      id: "menu",
+      label: t("actions.menu"),
+      button: <EditorActionsButton runName={runName} openAsked={editorMenuAsked} />,
+      run: () => setEditorMenuAsked((asked) => asked + 1),
+    },
+    { kind: "divider", id: "divider" },
+    { kind: "action", id: "format", label: t("format"), title: t("formatHint", { shortcut: commandShortcut("editor.format") }), icon: "format", command: "editor.format", run: () => editor.current?.format() },
+    tab.file
+      ? { kind: "action", id: "save", label: t("files.saveFile"), title: t("files.saveFileHint", { shortcut: commandShortcut("file.save") }), icon: "save", command: "file.save", run: () => void saveTab(tab.id) }
+      : { kind: "action", id: "save", label: t("snippets.save"), title: t("snippets.saveHint", { shortcut: commandShortcut("file.save") }), icon: "save", command: "file.save", run: () => void saveQuery() },
+    { kind: "action", id: "saveAs", label: t("files.saveAs"), title: t("files.saveAsHint", { shortcut: commandShortcut("file.saveAs") }), icon: "saveAs", command: "file.saveAs", run: () => void saveTabAs(tab.id) },
+  ];
+
   return (
     <div className="editor-tab">
       <span className="sr-only" role="status">{runStatusLine}</span>
@@ -2006,39 +2063,7 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
         {/* Maximized results hide the editor without unmounting it: its text, undo and
             cursor stay as they were. */}
         <div style={{ flex: resultsWindow ? "1 1 0" : `${editorShare} 1 0` }} className="editor-pane" hidden={maximized}>
-          <div className="editor-actions" role="toolbar" aria-label={t("editorActions")}>
-            {running ? (
-              <button className="editor-action editor-action-cancel" aria-label={t("cancel")} title={t("cancel")} disabled={cancelRequested} onClick={() => void cancelRun()}>
-                <Icon name="stopped" filled />
-              </button>
-            ) : (
-              <button className="editor-action editor-action-run" data-run-target={runLabel?.kind ?? ""} aria-label={runName} title={`${runPicks ? t("runSelectionPickHint", { count: runLabel?.statements }) : runName} (${commandShortcut("editor.run")})`} disabled={historySaving || databaseBusy || tabStatus === "connecting" || workspaceChanging} onClick={() => editor.current?.runCurrent()}>
-                <Icon name="run" filled />
-              </button>
-            )}
-            <button className="editor-action editor-action-run" aria-label={t("runScript")} title={t("runScriptHint", { shortcut: commandShortcut("editor.runScript") })} disabled={running || historySaving || databaseBusy || tabStatus === "connecting" || workspaceChanging} onClick={() => editor.current?.runScript()}>
-              <Icon name="runScript" />
-            </button>
-            <RunOptionsButton tab={tab} disabled={running} openAsked={runOptionsAsked} />
-            <button className="editor-action" aria-label={t("plan.explain")} title={t("plan.explain")} disabled={running || historySaving || databaseBusy || tabStatus === "connecting" || workspaceChanging} onClick={() => void explainPressed()}><Icon name="plan" /></button>
-            <EditorActionsButton runName={runName} />
-            <span className="editor-actions-divider" aria-hidden="true" />
-            <button className="editor-action" aria-label={t("format")} title={t("formatHint", { shortcut: commandShortcut("editor.format") })} onClick={() => editor.current?.format()}>
-              <Icon name="format" />
-            </button>
-            {tab.file ? (
-              <button className="editor-action" aria-label={t("files.saveFile")} title={t("files.saveFileHint", { shortcut: commandShortcut("file.save") })} onClick={() => void saveTab(tab.id)}>
-                <Icon name="save" />
-              </button>
-            ) : (
-              <button className="editor-action" aria-label={t("snippets.save")} title={t("snippets.saveHint", { shortcut: commandShortcut("file.save") })} onClick={() => void saveQuery()}>
-                <Icon name="save" />
-              </button>
-            )}
-            <button className="editor-action" aria-label={t("files.saveAs")} title={t("files.saveAsHint", { shortcut: commandShortcut("file.saveAs") })} onClick={() => void saveTabAs(tab.id)}>
-              <Icon name="saveAs" />
-            </button>
-          </div>
+          <EditorActions entries={editorActions} />
           <SqlEditor
             handle={editor}
             onActionError={(reason) => setNotice({ text: t("actions.failed", { reason }), error: true })}
