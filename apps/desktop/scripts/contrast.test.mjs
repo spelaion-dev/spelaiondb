@@ -355,6 +355,22 @@ test("the explorer's focused row has the accent ring at 3:1 on its surfaces in b
   }
 });
 
+// Production's icon in the explorer (SDB-735), in any of the tones its type can have.
+for (const [name, theme] of [["light", light], ["dark", dark]]) {
+  test(`Production's icon stays at 3:1 on the explorer's rows in the ${name} theme`, () => {
+    for (const token of ["neutral", "green", "blue", "amber", "red"].map((tone) => `--tone-${tone}-fg`)) {
+      for (const [surface, bg] of [
+        ["--sidebar", tokenColor(theme, "--sidebar")],
+        ["--hover over --sidebar", blended(theme, "--hover", "--sidebar")],
+        ["--accent-soft over --sidebar", blended(theme, "--accent-soft", "--sidebar")],
+      ]) {
+        const ratio = contrast(tokenColor(theme, token), bg);
+        assert.ok(ratio >= 3, `${token} on ${surface} is ${ratio.toFixed(2)}:1`);
+      }
+    }
+  });
+}
+
 test("the connected dot is drawn from --success, not a literal color", () => {
   const start = css.indexOf("\n.status-dot::after {");
   assert.ok(start >= 0, ".status-dot::after");

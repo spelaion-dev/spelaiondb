@@ -50,6 +50,7 @@ import {
   Minus,
   Network,
   NotebookText,
+  OctagonAlert,
   PanelLeftClose,
   PanelRight,
   PictureInPicture2,
@@ -117,6 +118,8 @@ const ICONS = {
   transpose: TableProperties,
   // The neutral mark of an engine without a licensed one (SDB-363).
   database: Database,
+  // A connection of a Production type whose name does not fit in its explorer row (SDB-735).
+  production: OctagonAlert,
   shieldAlert: ShieldAlert,
   star: Star,
   // A step's state: waiting, running, done, failed, cancelled (`minus` and `x` too).
