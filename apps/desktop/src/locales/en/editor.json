@@ -1695,6 +1695,7 @@
     "statsNote": "This column is masked: its values are shown as the mask."
   },
   "pages": {
+    "more": "Rows per page and counting",
     "label": "Pages",
     "first": "First page",
     "last": "Last page",

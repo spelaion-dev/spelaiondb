@@ -4,12 +4,13 @@
 // count on demand and "Load every row" (SDB-386).
 
 import { type ConnectionKey } from "../connectionKey";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { CellEditItem, ColumnItem } from "../api";
 import type { TableView } from "../store";
 import { TableFilterBox } from "./TableFilterBox";
 import { keyText } from "../shortcuts";
+import { EditorMenuFrame } from "./EditorMenu";
 import { Icon } from "./Icons";
 import { DialogFooter, DialogFrame } from "./DialogFrame";
 
@@ -132,6 +133,7 @@ export function TablePager(props: {
         />
       )}
       <select
+        className="paging-extra"
         aria-label={t("table.pageSize")}
         value={view.pageSize}
         disabled={locked}
@@ -143,16 +145,79 @@ export function TablePager(props: {
           </option>
         ))}
       </select>
-      {props.keyless && !view.all && <span className="muted small" title={t("pages.keylessHint")}>{t("pages.keyless")}</span>}
-      <button type="button" className="ghost" disabled={busy} title={t("table.countHint")} onClick={props.onCount}>
+      {props.keyless && !view.all && <span className="muted small paging-extra" title={t("pages.keylessHint")}>{t("pages.keyless")}</span>}
+      <button type="button" className="ghost paging-extra" disabled={busy} title={t("table.countHint")} onClick={props.onCount}>
         {t("table.count")}
       </button>
       {!view.all && (
-        <button type="button" className="ghost" disabled={locked || shown === null} title={t("pages.loadAllHint")} onClick={props.onLoadAll}>
+        <button type="button" className="ghost paging-extra" disabled={locked || shown === null} title={t("pages.loadAllHint")} onClick={props.onLoadAll}>
           {t("pages.loadAll")}
         </button>
       )}
+      <PagingMenu
+        pageSize={view.pageSize}
+        locked={locked}
+        onPageSize={(pageSize) => props.onChange({ pageSize, page: 0, all: undefined })}
+        note={props.keyless && !view.all ? t("pages.keyless") : undefined}
+        count={{ disabled: busy, title: t("table.countHint"), run: props.onCount }}
+        loadAll={view.all ? undefined : { disabled: locked || shown === null, title: t("pages.loadAllHint"), run: props.onLoadAll }}
+      />
     </div>
+  );
+}
+
+/**
+ * The pager's rows per page, Count and "Load every row…" as a menu. In a short window, where the
+ * grid needs the height, its button is drawn in their place (`.paging-extra`, SDB-737): the styles
+ * pick one of the two, so the pages stay on one line.
+ */
+export function PagingMenu(props: {
+  pageSize: number;
+  locked: boolean;
+  onPageSize(size: number): void;
+  /** What the pager says beside its pages, when it has something to say. */
+  note?: string;
+  count: { disabled: boolean; title: string; run(): void };
+  loadAll?: { disabled: boolean; title: string; run(): void };
+}) {
+  const { t, i18n } = useTranslation("editor");
+  const numbers = useMemo(() => new Intl.NumberFormat(i18n.language), [i18n.language]);
+  const button = useRef<HTMLButtonElement>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const close = () => { setMenu(null); button.current?.focus(); };
+  const pick = (run: () => void) => () => { close(); run(); };
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className="ghost icon-button paging-more"
+        aria-label={t("pages.more")}
+        title={t("pages.more")}
+        aria-haspopup="menu"
+        aria-expanded={menu !== null}
+        onClick={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          setMenu(menu ? null : { x: rect.left, y: rect.bottom });
+        }}
+      >
+        <Icon name="more" />
+      </button>
+      {menu && (
+        <EditorMenuFrame {...menu} label={t("pages.more")} trigger=".paging-more" onClose={close}>
+          {props.note !== undefined && <p className="grid-menu-note muted small">{props.note}</p>}
+          {PAGE_SIZES.map((size) => (
+            <button key={size} role="menuitemradio" aria-checked={size === props.pageSize} disabled={props.locked} onClick={pick(() => props.onPageSize(size))}>
+              <span>{t("table.perPage", { count: size, formattedCount: numbers.format(size) })}</span>
+              {size === props.pageSize && <Icon name="check" />}
+            </button>
+          ))}
+          <hr />
+          <button role="menuitem" title={props.count.title} disabled={props.count.disabled} onClick={pick(props.count.run)}>{t("table.count")}</button>
+          {props.loadAll && <button role="menuitem" title={props.loadAll.title} disabled={props.loadAll.disabled} onClick={pick(props.loadAll.run)}>{t("pages.loadAll")}</button>}
+        </EditorMenuFrame>
+      )}
+    </>
   );
 }
 

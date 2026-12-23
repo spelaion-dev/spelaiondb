@@ -2560,11 +2560,13 @@ export function Results({
       {objectLayout ? (
         // A table data tab's status line (ADR-100): its pages at the left; at the right how its
         // rows can be edited, then the rows and the time.
-        <div className="object-status">
-          {objectLayout.pager}
-          <div className="object-status-end">
-            {objectLayout.editability && <TableEditability {...objectLayout.editability} />}
-            {statusLine}
+        <div className="object-status-line">
+          <div className="object-status">
+            {objectLayout.pager}
+            <div className="object-status-end">
+              {objectLayout.editability && <TableEditability {...objectLayout.editability} />}
+              {statusLine}
+            </div>
           </div>
         </div>
       ) : statusLine}
