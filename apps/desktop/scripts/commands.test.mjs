@@ -201,12 +201,11 @@ test("a table's or a view's explorer menu and its palette actions offer the same
     FilterMenuItems: ["hide", "showOnly"],
     MaintenanceMenu: ["maintenance"],
   };
-  const sidebar = read("components/Sidebar.tsx");
   for (const [part, ids] of Object.entries(parts)) {
     const source = functionSource("components/Sidebar.tsx", part);
     for (const id of ids) assert.match(source, new RegExp(`action="${id}"`), `${part} marks its item ${id}`);
   }
-  assert.match(sidebar, /function GenerateMenu\([^)]*action/, "GenerateMenu passes its trigger's action on");
+  assert.match(read("components/Submenu.tsx"), /data-action=\{action\}/, "Submenu passes its item's action on");
   const ids = (source, pattern) => new Set([...source.matchAll(pattern)].map((m) => m[1]));
   const templates = "generate:*";
 

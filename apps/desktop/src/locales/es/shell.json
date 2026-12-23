@@ -977,6 +977,9 @@
   },
   "diagram": {
     "titleSchema": "{{schema}} · Diagrama ER",
+    "actionsFor": "Acciones de {{name}}",
+    "noteCalled": "Nota: {{text}}",
+    "groupCalled": "Grupo: {{name}}",
     "titleFocus": "{{table}} · Diagrama ER",
     "titleTables_one": "{{count}} tabla · Diagrama ER",
     "titleTables_other": "{{count}} tablas · Diagrama ER",

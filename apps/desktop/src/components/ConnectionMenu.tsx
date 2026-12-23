@@ -10,6 +10,7 @@ import { useApp } from "../store";
 import { keyOf } from "../connectionKey";
 import { folderOf } from "../connectionMoves";
 import { disconnectAll, hasSessions } from "../connectionControl";
+import { moveInMenu } from "../menuKeys";
 import { ariaKeyShortcuts, shortcutText } from "../shortcuts";
 import { openConnectionWindow } from "../resultsWindow";
 import { windowConnection } from "../windowContext";
@@ -57,23 +58,6 @@ const SHORTCUTS = {
   copy: "Ctrl+C",
   paste: "Ctrl+V",
 } as const;
-
-/** The arrow keys, Home and End in a menu: the focus goes from item to item. */
-export function moveInMenu(e: React.KeyboardEvent, menu: HTMLElement | null) {
-  if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
-  e.preventDefault();
-  const items = [...(menu?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
-  const at = items.indexOf(document.activeElement as HTMLButtonElement);
-  const next =
-    e.key === "Home"
-      ? 0
-      : e.key === "End"
-        ? items.length - 1
-        : e.key === "ArrowDown"
-          ? (at + 1) % items.length
-          : (at + items.length - 1) % items.length;
-  items[next]?.focus();
-}
 
 export function ConnectionMenu({
   connection,
@@ -142,7 +126,7 @@ export function ConnectionMenu({
           onClose(true);
           return;
         }
-        moveInMenu(e, root.current);
+        if (root.current && moveInMenu(root.current, e.key)) e.preventDefault();
       }}
     >
       {/* Open: what double-clicking the row does, then what needs the connection opened. */}

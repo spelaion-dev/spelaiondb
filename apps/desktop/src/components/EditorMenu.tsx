@@ -8,7 +8,8 @@ import { useTranslation } from "react-i18next";
 import { editorMenu, type CommandId } from "../commandRegistry";
 import { commandShortcut } from "../shortcuts";
 import { activeContext, commandEnabled, commandLabel, runCommand } from "../commands";
-import { Submenu, moveInMenu } from "./Submenu";
+import { moveInMenu } from "../menuKeys";
+import { Submenu } from "./Submenu";
 import { Icon } from "./Icons";
 
 /** `openAsked`: each new value opens the menu, as the column's "More" menu does when this button

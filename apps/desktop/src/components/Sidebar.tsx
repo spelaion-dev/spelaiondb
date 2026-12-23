@@ -1,9 +1,8 @@
 // Side panel: open repository, connections (by folder) and schema explorer.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { explorerSession, windowConnection } from "../windowContext";
 import { connectionTag, databaseOf, holdsConnection, keyOf, listedConnection, onDatabase, sameConnection, tabConnectionOf, tabOnConnection, type ConnectionKey } from "../connectionKey";
-import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import { chooseFolder, workspaceParent } from "../dialogs";
 import { compareSchemas } from "../schemaCompare";
@@ -81,8 +80,8 @@ import type { ConnectionDatabasesItem_Serialize as ConnectionDatabasesItem, Expl
 import { MaintenanceDialog } from "./MaintenanceDialog";
 import { TypeBadge } from "./TypeBadge";
 import { openFound } from "./OpenObjectDialog";
-import { MENU_MARGIN, placeMenu } from "../menuPlacement";
 import { ObjectMenu } from "./ObjectMenu";
+import { Submenu } from "./Submenu";
 import { MissingPlugin } from "./MissingPlugin";
 import { FolderMenuButton } from "./FolderMenu";
 import { HideSidePanelButton } from "./SidePanelButtons";
@@ -237,10 +236,6 @@ function AddConnectionButton() {
   const { t } = useTranslation(["shell", "connections"]);
   const [menu, setMenu] = useContextMenu();
   const arrow = useRef<HTMLButtonElement>(null);
-  const item = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (menu) item.current?.focus();
-  }, [menu]);
   const open = () => {
     const rect = arrow.current?.getBoundingClientRect();
     if (rect) setMenu({ x: rect.left, y: rect.bottom });
@@ -273,13 +268,9 @@ function AddConnectionButton() {
         <Icon name="chevronDown" />
       </button>
       {menu && (
-        <ObjectMenu at={menu} label={t("connections:moreWaysToAdd")}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)} label={t("connections:moreWaysToAdd")}>
           <button
-            ref={item}
             role="menuitem"
-            onKeyDown={(e) => {
-              if (e.key === "Escape") arrow.current?.focus();
-            }}
             onClick={() => {
               setMenu(null);
               useApp.getState().setConnectionDialog({ kind: "add", imports: true });
@@ -329,47 +320,6 @@ function matchesFilter(name: string, filter: string): boolean {
   return filter === "" || name.toLocaleLowerCase().includes(filter.toLocaleLowerCase());
 }
 
-/** A separate submenu, positioned outside the scrollable explorer menu. */
-function GenerateMenu({ children, label, action }: { children: ReactNode; label?: string; action?: string }) {
-  const { t } = useTranslation("shell");
-  const title = label ?? t("generateSql");
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const submenu = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (!open) return;
-    const position = () => {
-      if (!trigger.current || !submenu.current) return;
-      const anchor = trigger.current.getBoundingClientRect();
-      const width = submenu.current.getBoundingClientRect().width;
-      const x = anchor.right + width <= window.innerWidth - MENU_MARGIN ? anchor.right : anchor.left - width;
-      placeMenu(submenu.current, x, anchor.top);
-    };
-    position();
-    window.addEventListener("resize", position);
-    window.addEventListener("scroll", position, true);
-    return () => {
-      window.removeEventListener("resize", position);
-      window.removeEventListener("scroll", position, true);
-    };
-  }, [open, children]);
-  return (
-    <div className="explorer-generate-group" onMouseEnter={() => setOpen(true)} onMouseLeave={(e) => {
-      if (!submenu.current?.contains(e.relatedTarget as Node | null) && !e.currentTarget.contains(document.activeElement)) setOpen(false);
-    }} onBlur={(e) => {
-      if (!e.currentTarget.contains(e.relatedTarget) && !submenu.current?.contains(e.relatedTarget)) setOpen(false);
-    }}>
-      <button ref={trigger} role="menuitem" data-action={action} aria-haspopup="menu" aria-expanded={open} onFocus={() => setOpen(true)} onClick={() => setOpen(true)}>
-        {title} ▸
-      </button>
-      {open && createPortal(
-        <div ref={submenu} className="grid-menu object-menu explorer-generate-items" role="menu" aria-label={title}>{children}</div>,
-        document.body,
-      )}
-    </div>
-  );
-}
-
 /** The Maintenance submenu of a table, a materialized view or a SQLite / DuckDB schema
  *  (SDB-392): the actions the core offers there on this engine, each opening its dialog. */
 function MaintenanceMenu({ session, target, onPick }: { session: string; target: ObjectTargetItem; onPick(kind: MaintenanceKindItem): void }) {
@@ -386,13 +336,13 @@ function MaintenanceMenu({ session, target, onPick }: { session: string; target:
   }, [session, key]);
   if (kinds.length === 0) return null;
   return (
-    <GenerateMenu label={t("maintenance.menu")} action="maintenance">
+    <Submenu label={t("maintenance.menu")} action="maintenance" keyboard>
       {kinds.map((kind) => (
         <button key={kind} role="menuitem" onClick={() => onPick(kind)}>
           {t("maintenance.menuItem", { action: t(`maintenance.kinds.${kind}`) })}
         </button>
       ))}
-    </GenerateMenu>
+    </Submenu>
   );
 }
 
@@ -660,7 +610,7 @@ function CollectionNode({ session, identity, object }: { session: string; identi
       </div>
       {error && <div className="error small">{error}</div>}
       {menu && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <button role="menuitem" onClick={() => void open()}>
             {t(key ? "openKey" : object.kind === "collection" ? "openCollection" : "openRows")}
           </button>
@@ -745,7 +695,7 @@ function LeafRow({
         <span className="muted small">{detail}</span>
       </div>
       {menu && target && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <DropMenuItem
             onClick={() => {
               setMenu(null);
@@ -941,7 +891,7 @@ function BookmarkRow({ bookmark }: { bookmark: BookmarkItem }) {
         <span className="muted small">{where}</span>
       </div>
       {menu && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <button role="menuitem" onClick={open}>
             {t("bookmarkOpenMenu")}
           </button>
@@ -1057,7 +1007,7 @@ function RecentRow({ row }: { row: ShownRecentConnection }) {
         <span className="muted small recent-when">{whenText}</span>
       </div>
       {menu && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <button role="menuitem" onClick={open}>
             {t("recentOpen", { name: connection.name })}
           </button>
@@ -1432,7 +1382,7 @@ function AccountRow({ object, kind, actions, onAct }: {
         {object.detail && <span className="muted small">{object.detail}</span>}
       </div>
       {menu && any && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           {canPassword && <button role="menuitem" onClick={() => act("password")}>{t("accounts.passwordMenu")}</button>}
           {canLock && <button role="menuitem" onClick={() => act("lock")}>{t("accounts.lockMenu")}</button>}
           {canPrivileges && <button role="menuitem" onClick={() => act("privileges")}>{t("privileges.menu")}</button>}
@@ -1531,7 +1481,7 @@ function Folder({
         {count !== undefined && <span className="muted small">{count.toLocaleString(i18n.language)}</span>}
       </div>
       {menu && (onConfigureFilter || create) && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           {create && (
             <button
               role="menuitem"
@@ -2954,7 +2904,7 @@ function DatabaseNode({
         )}
       </div>
       {menu && (
-        <ObjectMenu at={menu} label={t("databases.menu", { name: database.name })}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)} label={t("databases.menu", { name: database.name })}>
           <button type="button" role="menuitem" autoFocus onClick={() => { setMenu(null); void newQuery(); }}>{t("newQuery")}</button>
           {/* Backup and restore of this database, through the connection's route (SDB-506). */}
           {backupFamily(connection.engine) && (
@@ -3024,7 +2974,7 @@ function ServerObjectRow({ identity, session, object }: {
         {object.detail && <span className="muted small">{object.detail}</span>}
       </div>
       {menu && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <button role="menuitem" data-action="openDefinition" onClick={openDefinition}>
             {t("openDefinition")}
           </button>
@@ -3247,7 +3197,7 @@ function SchemaNode({
         )}
       </div>
       {menu && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <CopyMenuItems
             session={session}
             paths={[{ schema: "", names: [schema] }]}
@@ -3628,7 +3578,7 @@ function ObjectNode({
         )}
       </div>
       {menu && (
-        <ObjectMenu at={menu} className="explorer-relation-menu">
+        <ObjectMenu at={menu} onClose={() => setMenu(null)} className="explorer-relation-menu">
           {/* Each item's `data-action` is the id of the same action in the command palette
               (`relationActions` in commands.ts); scripts/commands.test.mjs compares them. */}
           <button role="menuitem" data-action="openData" onClick={preview}>
@@ -3695,7 +3645,7 @@ function ObjectNode({
             close={() => setMenu(null)}
           />
           <hr />
-          <GenerateMenu>
+          <Submenu label={t("generateSql")} keyboard>
             {chosen && selection.length > 1 && (
               <>
                 <button role="menuitem" data-action="join" onClick={() => openJoin(false)}>
@@ -3719,7 +3669,7 @@ function ObjectNode({
                 {t(`sql.${template}`)}
               </button>
             ))}
-          </GenerateMenu>
+          </Submenu>
           <MaintenanceMenu
             session={session}
             target={{ kind: "relation", schema: object.schema, name: object.name, relation: object.kind }}
@@ -3962,7 +3912,7 @@ function ColumnRow({
         </span>
       </div>
       {menu && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <CopyMenuItems session={session} paths={paths} close={() => setMenu(null)} onError={setError} />
           <ShortcutMenuItem
             action="rename"
@@ -4119,7 +4069,7 @@ function IndexNode({
         )}
       </div>
       {menu && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <button role="menuitem" data-action="openDefinition" onClick={openDefinition}>
             {t("openDefinition")}
           </button>
@@ -4241,7 +4191,7 @@ function SchemaObjectNode({
         {detail && <span className="muted small">{detail}</span>}
       </div>
       {menu && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <button role="menuitem" data-action="openDefinition" onClick={openDefinition}>
             {t("openDefinition")}
           </button>
