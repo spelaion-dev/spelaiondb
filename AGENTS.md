@@ -130,12 +130,11 @@ outside the team.
   SPELAION_TEST_REDIS=127.0.0.1:16379 SPELAION_TEST_CASSANDRA=127.0.0.1:19142
   SPELAION_TEST_TDENGINE=127.0.0.1:16141 SPELAION_TEST_FIREBIRD=127.0.0.1:13150
   cargo test --workspace`.
-- Hive, Trino, Presto and InfluxDB run in a separate memory-bounded phase: on an isolated test Compose
-  project, stop the first phase, start `hive trino presto influxdb bastion1 bastion2`, then run
-  `SPELAION_TEST_HIVE=127.0.0.1:11010 SPELAION_TEST_TRINO=127.0.0.1:18080
-  SPELAION_TEST_PRESTO=127.0.0.1:18081 SPELAION_TEST_INFLUXDB=127.0.0.1:18181 SPELAION_TEST_SSH=127.0.0.1:2221
-  cargo test -p spelaion-core --test hive --test trino --test influxdb`. See `testing/docker/README.md`;
-  the first workspace pass alone does not count as testing these engines.
+- That pass skips the engines that run in two later memory-bounded phases, so it does not count as
+  testing them. `testing/docker/README.md` ("CI memory budget") has the command of each:
+  - warehouses: Hive, Trino, Presto, InfluxDB, GreptimeDB, OrientDB, Couchbase and Harper;
+  - search and documents: Elasticsearch, OpenSearch, Solr, Meilisearch, Firestore, CouchDB and
+    SurrealDB.
 - `cargo deny check` if dependencies change.
 - Frontend (`apps/desktop`): `npm run build` with no type errors and, if the UI changes,
   the smoke test: `node e2e/smoke.mjs` on Windows (drives the real app over WebView2 CDP; build
@@ -145,8 +144,9 @@ outside the team.
   `smoke-windows.yml` runs `smoke.mjs` only up to the "SQL files" step, because GitHub's Windows
   runners have no `testing/docker`. That covers start, trust, SQLite, the grid, the editor, tabs,
   the explorer, table data, charts and SQL files. Every step from "direct PostgreSQL" to the end
-  still has to be run by hand on Windows with `testing/docker` up: the server engines, tunnels,
-  imports, DuckDB, the large results, restarts, the MCP page and quitting.
+  still has to be run by hand on Windows, with `scripts/full-smoke.ps1`, which builds, starts the
+  servers it needs and cleans up after itself: the server engines, tunnels, imports, DuckDB, the
+  large results, restarts, the MCP page and quitting.
 - A change that users can see (a screen, a dialog, a shortcut, a command, a flag, an MCP tool, a
   setting, a configuration key) updates the matching page of `docs/guide/` in the same pull
   request, or the description says why no page applies (ADR-114).
