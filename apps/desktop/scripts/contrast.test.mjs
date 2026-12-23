@@ -287,6 +287,25 @@ for (const [name, theme] of [["light", light], ["dark", dark]]) {
   });
 }
 
+// The focused row of the explorer (SDB-733): the accent ring of the other dense lists, drawn
+// inside the row, at 3:1 on each fill the row can have. Without a rule of its own the browser
+// drew a 1px near-black outline, 1.13:1 on the dark theme's panel.
+test("the explorer's focused row has the accent ring at 3:1 on its surfaces in both themes", () => {
+  const ring = declarations(".row:focus-visible");
+  assert.equal(ring.outline, "2px solid var(--accent)");
+  assert.equal(ring["outline-offset"], "-2px");
+  for (const [name, theme] of [["light", light], ["dark", dark]]) {
+    for (const [surface, bg] of [
+      ["--sidebar", tokenColor(theme, "--sidebar")],
+      ["--hover over --sidebar", blended(theme, "--hover", "--sidebar")],
+      ["--accent-soft over --sidebar", blended(theme, "--accent-soft", "--sidebar")],
+    ]) {
+      const ratio = contrast(tokenColor(theme, "--accent"), bg);
+      assert.ok(ratio >= 3, `--accent on ${surface} (${bg}) is ${ratio.toFixed(2)}:1 in the ${name} theme`);
+    }
+  }
+});
+
 test("the connected dot is drawn from --success, not a literal color", () => {
   const start = css.indexOf("\n.status-dot::after {");
   assert.ok(start >= 0, ".status-dot::after");
