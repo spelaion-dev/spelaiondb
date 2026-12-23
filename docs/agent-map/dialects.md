@@ -10,7 +10,9 @@
   as executable comments (how `mysqldump` writes views and triggers) as a statement, and reads
   quotes as the session's `sql_mode` does (`NO_BACKSLASH_ESCAPES`, `ANSI_QUOTES`):
   `Dialect::with_sql_mode` gives the session's dialect, which `spelaion-core`'s `sql_mode.rs`
-  reads when the session opens and after a statement that names `sql_mode`. T-SQL batches
+  reads when the session opens and after a statement that names `sql_mode`. A server that
+  accepts a `sql_mode` and ignores it (GreptimeDB, `ServerFamily::has_no_sql_mode`) gets
+  `Dialect::without_sql_mode`, which nothing the session says changes. T-SQL batches
   (`GO`, `BEGIN … END`) are split in `sqlserver.rs`; a `DECLARE` keeps the rest of its batch,
   where its variables live (the guard still checks each statement in it). The remote
   SQLite check (`remote.rs`, ADR-065 step 6) reads SQLite's scanner through `sqlite.rs`'s
