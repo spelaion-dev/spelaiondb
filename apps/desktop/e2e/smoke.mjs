@@ -7815,6 +7815,36 @@ try {
       await groupDialog.getByRole("radio", { name: "Blue" }).click();
       await groupDialog.getByRole("button", { name: "Done" }).click();
       await canvas.locator(".er-group-frame.er-color-blue", { hasText: "Sales" }).waitFor();
+      // The same with the keyboard alone (SDB-734): from one to the next, the arrows move the
+      // chosen one, Shift+F10 opens its menu and Escape lets it go.
+      {
+        const said = view.locator(".sr-only[aria-live]");
+        await canvas.focus();
+        await page.keyboard.press("Home");
+        for (let i = 0; i < 4 && !(await said.innerText()).startsWith("customer,"); i++) await page.keyboard.press("PageDown");
+        assert.match(await said.innerText(), /^customer, \d of 4$/);
+        assert.equal(await canvas.locator(".er-chosen").count(), 1);
+        const place = async () => (await customer.getAttribute("transform")).match(/-?[\d.]+/g).map(Number);
+        const [x, y] = await place();
+        await page.keyboard.press("ArrowLeft");
+        await page.keyboard.press("ArrowLeft");
+        await page.keyboard.press("Shift+ArrowDown");
+        await page.waitForFunction(
+          ([left, top]) => document.querySelector(".tab-panel:not([hidden]) .er-node:not(.focus)")?.getAttribute("transform") === `translate(${left} ${top})`,
+          [x - 20, y + 50],
+        );
+        await page.keyboard.press("Shift+F10");
+        const chosenMenu = page.getByRole("menu", { name: "Actions for customer" });
+        await chosenMenu.waitFor();
+        await shot("sdb-734-diagram-keyboard");
+        await page.keyboard.press("Escape");
+        await chosenMenu.waitFor({ state: "detached" });
+        assert.ok(await canvas.evaluate((el) => el === document.activeElement), "the diagram has the focus again");
+        await page.keyboard.press("End");
+        assert.equal(await said.innerText(), "Group: Sales, 4 of 4");
+        await page.keyboard.press("Escape");
+        assert.equal(await canvas.locator(".er-chosen").count(), 0);
+      }
       // Saved under a name: the tab takes it and the unsaved mark goes.
       await view.getByRole("button", { name: "Save", exact: true }).click();
       const saveDialog = page.getByRole("dialog", { name: "Save the diagram" });

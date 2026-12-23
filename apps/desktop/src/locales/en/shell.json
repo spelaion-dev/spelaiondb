@@ -975,6 +975,12 @@
   "diagram": {
     "titleSchema": "{{schema}} · ER diagram",
     "actionsFor": "Actions for {{name}}",
+    "keys": "Diagram. {{next}} and {{previous}} go from one table, note or group to another, the arrows move the chosen one and {{menu}} opens its menu.",
+    "chosen": "{{name}}, {{position}} of {{total}}",
+    "chosenWith_one": "{{name}}, {{position}} of {{total}}. {{formattedCount}} table selected.",
+    "chosenWith_other": "{{name}}, {{position}} of {{total}}. {{formattedCount}} tables selected.",
+    "chosenNone": "Nothing chosen",
+    "moved": "{{name}} moved",
     "noteCalled": "Note: {{text}}",
     "groupCalled": "Group: {{name}}",
     "titleFocus": "{{table}} · ER diagram",

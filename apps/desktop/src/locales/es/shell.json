@@ -975,6 +975,12 @@
   "diagram": {
     "titleSchema": "{{schema}} · Diagrama ER",
     "actionsFor": "Acciones de {{name}}",
+    "keys": "Diagrama. {{next}} y {{previous}} van de una tabla, nota o grupo a otro, las flechas mueven lo elegido y {{menu}} abre su menú.",
+    "chosen": "{{name}}, {{position}} de {{total}}",
+    "chosenWith_one": "{{name}}, {{position}} de {{total}}. {{formattedCount}} tabla seleccionada.",
+    "chosenWith_other": "{{name}}, {{position}} de {{total}}. {{formattedCount}} tablas seleccionadas.",
+    "chosenNone": "Nada elegido",
+    "moved": "Se ha movido: {{name}}",
     "noteCalled": "Nota: {{text}}",
     "groupCalled": "Grupo: {{name}}",
     "titleFocus": "{{table}} · Diagrama ER",
