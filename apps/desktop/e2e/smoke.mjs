@@ -7890,6 +7890,25 @@ try {
           ([left, top]) => document.querySelector(".tab-panel:not([hidden]) .er-node:not(.focus)")?.getAttribute("transform") === `translate(${left} ${top})`,
           [x - 20, y + 50],
         );
+        // Arrows pressed as fast as the page takes them, so some land between the core's layout
+        // and its drawing: none is lost (SDB-751). As many back leave the table where it was.
+        for (const [key, left] of [["ArrowLeft", x - 420], ["ArrowRight", x - 20]]) {
+          await canvas.evaluate(async (el, key) => {
+            const { port1, port2 } = new MessageChannel();
+            const turn = () => new Promise((done) => { port1.onmessage = done; port2.postMessage(null); });
+            for (let i = 0; i < 40; i++) {
+              el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+              el.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true }));
+              const until = performance.now() + (i % 5);
+              do await turn(); while (performance.now() < until);
+            }
+            port1.close();
+          }, key);
+          await page.waitForFunction(
+            ([left, top]) => document.querySelector(".tab-panel:not([hidden]) .er-node:not(.focus)")?.getAttribute("transform") === `translate(${left} ${top})`,
+            [left, y + 50],
+          );
+        }
         await page.keyboard.press("Shift+F10");
         const chosenMenu = page.getByRole("menu", { name: "Actions for customer" });
         await chosenMenu.waitFor();

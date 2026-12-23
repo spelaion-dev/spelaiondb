@@ -665,9 +665,6 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
         if (!current) return;
         accepted.current = arrangement;
         layouts.current += 1;
-        settling.current = false;
-        // An arrow pressed meanwhile goes on from the new positions.
-        setMoving(nudge.current?.move ?? null);
         setLayout(next);
         const fresh = next.nodes.filter((n) => n.new);
         if (fresh.length > 0) {
@@ -696,6 +693,15 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
       current = false;
     };
   }, [load, options, arrangement, savedReady, t]);
+
+  // The last move is settled once its layout is drawn, not when the core answers: an arrow
+  // pressed in between would move from the old positions and undo it (SDB-751).
+  useLayoutEffect(() => {
+    if (!layout) return;
+    settling.current = false;
+    // An arrow pressed meanwhile goes on from the new positions.
+    setMoving(nudge.current?.move ?? null);
+  }, [layout]);
 
   const fit = useCallback(() => {
     const element = host.current;
