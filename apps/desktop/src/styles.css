@@ -7386,6 +7386,8 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   min-width: 0;
 }
 .notebook-cell:focus-within { border-color: var(--line-strong); }
+/* Several editors on one page: the one that takes what is typed has the accent (SDB-746). */
+.notebook-cell:has(.cm-focused) { border-color: var(--accent); }
 .notebook-cell-header {
   display: flex;
   align-items: center;

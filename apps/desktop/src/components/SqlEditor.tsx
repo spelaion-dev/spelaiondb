@@ -113,6 +113,9 @@ const theme = EditorView.theme({
   ".cm-selectionMatch": { backgroundColor: "var(--accent-soft)" },
   ".cm-selectionMatch-main": { backgroundColor: "transparent" },
   ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "var(--editor-active)" },
+  // CodeMirror's own is a dotted near-black outline, of which the panel left only the left side.
+  // The caret, drawn only in the focused editor, says where the focus is.
+  "&.cm-focused": { outline: "none" },
   "&.cm-focused .cm-cursor": { borderLeftColor: "var(--accent)" },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": {
     backgroundColor: "var(--accent-soft) !important",
