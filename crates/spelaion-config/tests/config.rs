@@ -3258,6 +3258,30 @@ fn tunnel_paths_are_relative_to_the_tunnels_layer() {
     );
 }
 
+/// An `identity_file` left empty, or whose variable is, names no key, as the editor's empty
+/// field: it is not the folder it would be relative to.
+#[test]
+fn an_empty_key_file_names_none() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("empty-key-file");
+    fx.write("user/user.toml", "[vars]\nno_key = \"\"\n");
+    fx.write("repo/.spelaion/connections/app.toml", &through("bastion"));
+    let backend = FakeBackend::default();
+    for empty in ["", " ", "${user.no_key}"] {
+        fx.write(
+            "repo/.spelaion/tunnels/bastion.toml",
+            &KEYED_TUNNEL.replace("../keys/id_ed25519", empty),
+        );
+        let config = load(Some(&fx.repo()), &fx.user());
+        assert!(config.problems.is_empty(), "{:?}", config.problems);
+        let trust = fx.trusted();
+        let r = Resolver::new(&config, &trust, &backend)
+            .resolve(&ws("app"))
+            .unwrap();
+        assert_eq!(r.tunnel.unwrap().hops[0].identity_file, None, "{empty:?}");
+    }
+}
+
 /// Two projects with a connection of the same name used to share its keychain entry, so the
 /// password of one project's server could be sent to the other's. Now each repository has
 /// its own entries, named after its path (which its files cannot choose).
