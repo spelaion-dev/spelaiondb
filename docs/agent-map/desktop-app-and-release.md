@@ -75,7 +75,8 @@
   the selected cell as `firstCellShows` reads it, `settledBox` for a place to click,
   `twoFrames` before checking that something did not happen), not on a fixed
   `waitForTimeout`, which stays only where nothing observable says the moment has come
-  (SDB-654).
+  (SDB-654). The editor's list of suggestions is on screen before it takes Tab, Enter or the
+  arrows: wait as the "editor suggestions" step does (SDB-776).
   It drives WebView2 over CDP, so the whole test runs on **Windows** only. The app opens the
   debugging port itself, but only in a build with the `e2e` feature, which only the smoke's
   builds turn on and never a release. `open_main_window` passes WebView2 the switches named in
