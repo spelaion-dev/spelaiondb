@@ -168,9 +168,9 @@
     replaces the document), `collection(…).add` is a `create`, whose id the server gives, so that
     reading a statement twice gives the same request. All are `Write` to `request_class`, which
     says `Unknown` for anything it did not write: a new kind of write or a new key of one goes
-    into `commit_is_known` and into the plugin's own check. The plugin sends a write once, and an
-    error or a cancel after it left says that it may have been applied. **No read-only mode and no agents** (ADR-056,
-    point 6). Its tests: `tests/firestore.rs`, a binary of its own run in CI's search and
+    into `commit_is_known` and into the plugin's own check. The plugin sends a write once, and
+    a cancel after it left, or any error but a 4xx, says that it may have been applied. **No
+    read-only mode and no agents** (ADR-056, point 6). Its tests: `tests/firestore.rs`, a binary of its own run in CI's search and
     document phase (the default phase has no room for the emulator's JVM), with
     `SPELAION_TEST_FIRESTORE=127.0.0.1:18085` and `SPELAION_DEV_PLUGIN_FIRESTORE` in a
     development build. Google itself is not tested.
