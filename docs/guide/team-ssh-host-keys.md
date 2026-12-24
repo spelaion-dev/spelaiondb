@@ -11,15 +11,23 @@ it is used.
 
 ## Keys that must not be used again
 
-Put `@revoked` in front of a server's line to refuse that key from then on:
+Put `@revoked` in front of a server's line to refuse that key from then on, and write the line of
+the server's new key in the same file:
 
 ```text
-@revoked bastion.example.com ssh-ed25519 AAAA…
+@revoked bastion.example.com ssh-ed25519 AAAA…old
+bastion.example.com ssh-ed25519 AAAA…new
 ```
 
-It counts in any of the files (the team's, your `~/.ssh/known_hosts` and SpelaionDB's own), even
-when another of them still has the key as good. So all of them are read: if one exists and cannot
-be read, the connection is refused and the message names the file.
+- With the `@revoked` line alone the connection is refused: SpelaionDB does not ask whether to
+  trust the new key. The error says "no supported host key is pinned", with the file and the line.
+- To get the new line, ask whoever runs the server. Or connect once with `ssh`, check the
+  fingerprint it shows and copy the line it adds to your `~/.ssh/known_hosts`.
+- In your own files the `@revoked` line is enough when the team's file has the new key.
+
+A `@revoked` line counts in any of the files (the team's, your `~/.ssh/known_hosts` and
+SpelaionDB's own), even when another of them still has the key as good. So all of them are read:
+if one exists and cannot be read, the connection is refused and the message names the file.
 
 ## Post-quantum hybrid host keys
 
