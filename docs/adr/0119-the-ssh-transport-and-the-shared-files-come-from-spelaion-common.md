@@ -1,8 +1,8 @@
 # ADR-119: The SSH transport and the shared files' code come from `spelaion-common`, by tag, in two steps
 
-- **Status:** Proposed
+- **Status:** Accepted (not implemented)
 - **Date:** 2026-12-23
-- **Would amend:** ADR-007 (where the transport's code lives; a hop's command runs with no shell;
+- **Amends:** ADR-007 (where the transport's code lives; a hop's command runs with no shell;
   host certificates are read), ADR-097 (more post-quantum key exchanges) and ADR-012 (one
   git source is allowed, by tag)
 - **Builds on:** ADR-001 of SpelaionAPI
@@ -22,17 +22,19 @@ SpelaionSSH moved to `v0.2.0` on 2026-12-23, in two pull requests
 its own code: `crates/spelaion-ssh` and part of `crates/spelaion-config`.
 
 What follows was read on 2026-12-23, with `dev` here at `6b8088d5` and `v0.2.0` there. **Nothing was
-compiled or run.**
+compiled or run.** `v0.3.0`, of 2026-12-24, changes only the files' crate: it reads `[before]`. What
+is said of the transport is the same in it.
 
 ### The copies come apart
 - **The transport.** SpelaionSSH's started as a copy of ours on 2026-12-02 (`8b0c3d42`). Since then
   ours has had 9 commits and theirs 58. Several did the same work twice: SOCKS4 proxies, stopping
   everything a hop's command started, post-quantum host keys, and saying what each hop agreed.
 - **The files.** ADR-001 of SpelaionAPI found two breaks between products that mirrored each other
-  by hand. **There is now a third:** `[before]` in a network profile (ADR-076) reached our `dev` on
+  by hand. **Then there was a third:** `[before]` in a network profile (ADR-076) reached our `dev` on
   2026-12-22 (`73dc4d56`), the morning after the commit the shared crate was checked against
   (`1057086c`). `v0.2.0` does not know the key and refuses the whole profile; so does SpelaionSSH
-  0.11.1. No release of ours has it yet: 0.23.0 is from the day before.
+  0.11.1. It was closed on 2026-12-24, before our 0.24.0, the first release of ours with the key:
+  `v0.3.0` reads it, and SpelaionSSH 0.12.0 came out with `v0.3.0` that day.
 
 ### Whether the transport fits
 Ours opens the hops and also serves the local port that drivers connect to. The shared one stops
@@ -55,8 +57,8 @@ So the answer to the question ADR-001 left open is: **yes, with two additions th
 one that is convenient.** None changes what the other two products do.
 
 ### Whether the files fit
-The fields, limits and checks of `connection-types.toml` and `user.toml` are the same, and those of
-`tunnels/*.toml` too but for `[before]`. The names of keychain entries follow the same rules
+The fields, limits and checks of `connection-types.toml` and `user.toml` are the same, and since
+`v0.3.0` those of `tunnels/*.toml` too, `[before]` included. The names of keychain entries follow the same rules
 (ADR-111 and ADR-113 were the model), older names included.
 
 What is not the same is what a product decides, and stays here: the snapshots and file of trust,
@@ -70,7 +72,7 @@ what a setting means, how layers add up, and the walk that finds files.
 | **B. Only the files, by tag.** | Ends the breaks between products, for little work. | Leaves apart the transport, which changes most: 58 commits against 9 in three weeks. The shared one gets the tests and the fixes, and ours gets them by hand. |
 | **C. The copies stay apart**, with a rule for carrying fixes. | Nothing to rebuild, no release at risk, no change for anyone. | Every fix is judged and written twice, by an agent that knows one side. The rule has existed since 2026-12-21 (ADR-001, point 6), and `[before]` got past it the next day. |
 
-## Decision proposed
+## Decision
 **A, in two steps and two releases: the transport (SDB-711), then the files (SDB-712).** Two
 releases, so that a problem points at one of them.
 
@@ -100,14 +102,16 @@ most. A and not C, because C is what we have.
 
 | For | What | Needed? |
 |---|---|---|
-| SDB-712, and **before our next release** | `[before]`: the key, its checks, a profile that has nothing else, and its program among the ones `programs()` lists | Yes |
+| SDB-712 | `[before]`: the key, its checks, a profile that has nothing else, and its program among the ones `programs()` lists | **Done** in `v0.3.0` |
 | SDB-711 | A first hop reached at another address than the one its key is checked under | Yes |
 | SDB-711 | A signal to a command that is running on a session channel | Yes |
 | SDB-711 | What each hop agreed, told by a `Route` too, with the MAC of each direction | Convenient: without it the connection test shows one MAC |
 | SDB-712 | Descriptions of the keys that a person can use. Ours say defaults and limits, and become `docs/reference/configuration.md` | Yes, or ours are put over them |
 
-**`[before]` does not wait for this decision.** ADR-001, point 4, says a new key is read by a
-release of all three products before any of them writes it. Our next release writes it.
+**`[before]` did not wait for this decision.** ADR-001, point 4, says a new key is read by a
+release of all three products before any of them writes it. SpelaionSSH 0.12.0 reads it, and came
+out before our 0.24.0. SpelaionAPI has no release yet: it takes `v0.3.0` before its first one
+(API-60).
 
 ### 3. What people would notice
 
@@ -151,11 +155,13 @@ versions are ordinary pull requests** that say what changed between the two tags
 - a fixture with folders and a trust file **written by the release before it** asks nothing, and
   trusting them again writes the same text;
 - every fixture is read before and after, and gives the same;
+- the one file that stops loading (point 3) has its own test: a `${user.…}` name with a space, which
+  `[vars]` defines, is read before and refused after, and the error shows the name;
 - the four schemas accept the same: a test compares them without titles, descriptions and names of
   inner types;
 - the keychain names, today's and the older ones, are compared one by one.
 
-### 6. Until then, and if C is chosen
+### 6. Until both steps are released
 1. Shared code changes in `spelaion-common`. `crates/spelaion-ssh` and the shared part of
    `crates/spelaion-config` get only fixes and what a release needs.
 2. **A pull request that touches shared code, in any of the four repositories, says what happens
@@ -166,7 +172,7 @@ versions are ordinary pull requests** that say what changed between the two tags
 5. A security fix follows ADR-001, point 6: in private, and merged wherever the code is before it
    is made public.
 
-Points 2 to 4 are new. If C is chosen they are the decision, and go to `AGENTS.md`.
+Points 2 to 4 are new.
 
 ## Consequences
 - About 2,400 lines go from `crates/spelaion-ssh` whole (`auth.rs`, `hostkeys.rs`, `proxy.rs`), and
@@ -197,24 +203,25 @@ Points 2 to 4 are new. If C is chosen they are the decision, and go to `AGENTS.m
 - **By commit, a submodule or crates.io.** SpelaionSSH's ADR-043 compares them. Nothing here
   changes its answer.
 
-## What would change the recommendation
+## What would change this decision
 - **To B:** `spelaion-common` does not take the first hop's address or the signal, or our tunnel's
   tests cannot pass on the shared route without giving up something ADR-007 or ADR-050 promises.
 - **To B, or to an option there:** people depend on a hop's `command` being a line of shell.
 - **To C:** most versions of `spelaion-common` turn out to be terminal features of SpelaionSSH that
   we have to take and test for nothing. ADR-001 has the same reason to look again.
 
-## What the owners decide
-1. **Which option?** A (recommended) / B / C, with the rule of point 6.
-2. **May a hop's `command` stop running in a shell**, with a clear error and a line in the release
-   notes? Yes (recommended) / only if the shared crate lets each product choose.
-3. **When?** After our next release, one step in each of the two that follow (recommended) / now.
-4. **Who approves later versions?** An ordinary pull request with the check of point 4
-   (recommended) / an owner, every time.
+## What the owners decided
+@petilolz and @frglez, on 2026-12-24:
 
-## Work items if accepted
-- **New, first, and whatever is decided:** `spelaion-common` reads `[before]`, and SpelaionSSH and
-  SpelaionAPI release a version with it before SpelaionDB releases ADR-076.
-- **New:** `spelaion-common` gets the rest of point 2 for the transport, in a version.
+1. **Which option?** A, both crates by tag, in two steps, with the rule of point 6 until then.
+2. **May a hop's `command` stop running in a shell?** Yes, with a clear error and a line in the
+   release notes.
+3. **When?** After 0.24.0, one step in each of the two releases that follow.
+4. **Who approves later versions?** They are ordinary pull requests, with the check of point 4.
+
+## Work items
+- **Done:** `spelaion-common` reads `[before]` (`v0.3.0`), and SpelaionSSH released with it (0.12.0)
+  before SpelaionDB released ADR-076 (0.24.0).
+- **New, first:** `spelaion-common` gets the rest of point 2 for the transport, in a version.
 - **SDB-711:** the transport. Needs the one above.
 - **SDB-712:** the shared files. After SDB-711.
