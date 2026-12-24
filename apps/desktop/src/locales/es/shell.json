@@ -1178,7 +1178,16 @@
     "created": "Creada",
     "updated": "Modificada",
     "options": "Opciones",
-    "persistence": "Persistencia"
+    "persistence": "Persistencia",
+    "row_format": "Formato de fila",
+    "security_type": "Seguridad SQL",
+    "check_option": "Opción de comprobación",
+    "filegroup": "Grupo de archivos",
+    "partition_scheme": "Esquema de partición",
+    "compression": "Compresión",
+    "temporal_type": "Tabla temporal con versiones",
+    "memory_optimized": "Optimizada para memoria",
+    "file": "Archivo"
   },
   "dependencyKinds": {
     "table": "Tabla",
