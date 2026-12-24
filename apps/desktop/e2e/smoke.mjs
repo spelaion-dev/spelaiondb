@@ -12874,7 +12874,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.doesNotMatch(saved, /wrong|password = "/);
   assert.ok(!existsSync(join(demo, ".spelaion", "connections", "shop-copy.toml")), "personal connections stay out of the repository");
 
-  step("Firestore: the emulator without a credential, queries read by the core, a collection opened from the explorer (SDB-336)");
+  step("Firestore: the emulator without a credential, queries and writes read by the core, a collection opened from the explorer (SDB-336, SDB-558)");
   // A project of this run's own: the emulator makes one for any name it is given.
   const firestoreDatabase = `projects/spelaion-smoke-${runTag}/databases/(default)`;
   {
@@ -12938,9 +12938,21 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.keyboard.press("ArrowRight");
   await firestoreGrid.getByRole("gridcell", { name: /^Row 1, age \(.*\): 30$/ }).waitFor();
   // What the core cannot read is refused where it is, and nothing is sent.
-  await replaceQuery(panel, 'collection("smoke").add({"name": "Carol"})');
+  await replaceQuery(panel, 'collection("smoke").where("age", "<", 18).delete()');
   await run(panel);
-  await panel.getByText(/add\(…\) is not read/).first().waitFor();
+  await panel.getByText(/delete\(…\) is not read/).first().waitFor();
+  // Writes, each of one document: the one added is a row, with the id the emulator gave it, and
+  // the query after them finds what they left.
+  await replaceQuery(panel, 'collection("smoke").add({"name": "Carol", "age": 50})');
+  await run(panel);
+  await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
+  await firestoreGrid.focus();
+  await firestoreGrid.getByRole("gridcell", { name: /^Row 1, _id \(.*\): \w{20}$/ }).waitFor();
+  await replaceQuery(panel, 'doc("smoke/alice").update({"age": 31})\ndoc("smoke/bob").delete()\ncollection("smoke").where("age", ">=", 31)');
+  await run(panel);
+  await panel.locator(ROWS, { hasText: "2 rows" }).waitFor();
+  await firestoreGrid.focus();
+  await firestoreGrid.getByRole("gridcell", { name: /^Row 1, _id \(.*\): alice$/ }).waitFor();
   // The explorer lists the root collections; opening one runs a bounded query.
   await page.locator('.connection-row:has-text("Firestore emulator (Docker)") .twisty').click();
   const firestoreSchema = page.getByRole("treeitem", { name: "(default)", exact: true });
