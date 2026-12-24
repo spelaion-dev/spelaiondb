@@ -472,6 +472,91 @@ async fn writes_change_the_document_they_name() {
     open.close().await;
 }
 
+/// The document at `path` as its result shows it: each column's name and its cell.
+async fn row(open: &OpenConnection, path: &str) -> Vec<(String, String)> {
+    let ran = run(open, &format!("doc(\"{path}\")")).await;
+    assert!(ran.errors.is_empty(), "{:?}", ran.errors);
+    columns(open, ran.results[0])
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| (name, cell(open, ran.results[0], 0, i)))
+        .collect()
+}
+
+/// The special values of Firestore's libraries: the server works them out, or the field is gone,
+/// and what is beside them stays.
+#[tokio::test]
+async fn special_values_are_worked_out_by_the_server() {
+    let Some((host, port)) = server() else {
+        return;
+    };
+    let project = "core-special";
+    seed(&host, port, project, &[]);
+    let ws = Workspace::new("firestore-special");
+    ws.write(
+        ".spelaion/connections/fs.toml",
+        &emulator(&host, port, project, ""),
+    );
+    let open = ws.open("fs").await;
+    let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+    let value = |row: &[(String, String)], name: &str| {
+        row.iter()
+            .find(|(column, _)| column == name)
+            .unwrap_or_else(|| panic!("no {name} in {row:?}"))
+            .1
+            .clone()
+    };
+    // The whole document: an increment starts from nothing, the server's time is there.
+    changed(
+        &open,
+        r#"doc("users/alice").set({"old": 1})
+        doc("users/alice").set({"n": increment(2), "tags": ["a", "b"], "away": 1, "kept": true, "at": serverTimestamp(), "m": {"x": 1, "y": 2}})"#,
+    )
+    .await;
+    let first = row(&open, "users/alice").await;
+    assert_eq!(value(&first, "n"), "2");
+    assert!(value(&first, "at").starts_with("20"), "{first:?}");
+    assert!(!first.iter().any(|(name, _)| name == "old"), "{first:?}");
+
+    // Each of them in an update, a field inside a map too.
+    changed(
+        &open,
+        r#"doc("users/alice").update({"n": increment(0.5), "tags": arrayUnion("b", "c"), "away": deleteField(), "m.x": increment(-3), "m.y": deleteField()})"#,
+    )
+    .await;
+    let second = row(&open, "users/alice").await;
+    assert_eq!(value(&second, "n"), "2.5");
+    assert_eq!(
+        json(&value(&second, "tags")),
+        serde_json::json!(["a", "b", "c"])
+    );
+    assert_eq!(json(&value(&second, "m")), serde_json::json!({"x": -2}));
+    assert_eq!(value(&second, "kept"), "true");
+    assert_eq!(value(&second, "at"), value(&first, "at"));
+    assert!(!second.iter().any(|(name, _)| name == "away"), "{second:?}");
+
+    // And in a merge, where a map that holds only special values keeps the rest of it.
+    changed(
+        &open,
+        r#"doc("users/alice").set({"tags": arrayRemove("a", "z"), "m": {"z": serverTimestamp()}, "n": deleteField()}, {"merge": true})"#,
+    )
+    .await;
+    let third = row(&open, "users/alice").await;
+    assert_eq!(json(&value(&third, "tags")), serde_json::json!(["b", "c"]));
+    let m = json(&value(&third, "m"));
+    assert_eq!(m["x"], -2, "{m}");
+    assert!(m["z"].is_string(), "{m}");
+    assert_eq!(value(&third, "kept"), "true");
+    assert!(!third.iter().any(|(name, _)| name == "n"), "{third:?}");
+
+    // An update still creates nothing.
+    let ran = run(&open, "doc(\"users/nobody\").update({\"n\": increment(1)})").await;
+    assert_eq!(ran.errors.len(), 1, "{ran:?}");
+    let ran = run(&open, "doc(\"users/nobody\")").await;
+    assert_eq!(rows(&open, ran.results[0]), 0);
+    open.close().await;
+}
+
 #[test]
 fn queries_read_and_writes_ask_where_the_type_confirms_changes() {
     let dialect = spelaion_core::dialect_of(Engine::Firestore).expect("Firestore's language");
@@ -493,6 +578,8 @@ fn queries_read_and_writes_ask_where_the_type_confirms_changes() {
         "doc(\"users/alice\").set({\"a\": 1})",
         "doc(\"users/alice\").set({\"a\": 1}, {\"merge\": true})",
         "doc(\"users/alice\").update({\"a\": 1})",
+        "doc(\"users/alice\").update({\"a\": increment(1)})",
+        "doc(\"users/alice\").update({\"a\": deleteField()})",
         "doc(\"users/alice\").delete()",
         "db.doc('users/alice') // note\n  .delete()",
         "collection(\"users\").add({\"a\": 1})",

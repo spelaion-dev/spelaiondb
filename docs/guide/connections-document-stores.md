@@ -71,14 +71,34 @@ doc("users/alice").delete()
   another.
 - `delete` deletes that document. Its subcollections stay, as Firestore keeps them.
 
+In `set` and `update`, a field can also take one of Firestore's special values:
+
+```js
+doc("users/alice").update({
+  "visits": increment(1),
+  "lastSeen": serverTimestamp(),
+  "tags": arrayUnion("vip", "beta"),
+  "pending": arrayRemove("welcome"),
+  "address.door": deleteField()
+})
+```
+
+- `serverTimestamp()` is the server's time when it applies the write.
+- `increment(n)` adds `n` to the number there. Use a negative number to subtract.
+- `arrayUnion(…)` adds to a list the elements it does not have, and `arrayRemove(…)` takes them
+  out.
+- `deleteField()` removes the field. In `set` it needs `{"merge": true}`.
+
+`add` does not take them: use `doc("users/<id>").set(…)` with an id of your own.
+
 A connection type that confirms data changes, such as Production, asks before each of them. If the
 connection is lost before Firestore answers, or Google's server fails, the message says that the
 write may have been applied: check the data before you run it again, because a second `add` creates
-another document.
+another document and a second `increment` counts twice.
 
-**Not available:** writes that change several documents by a filter, transactions,
-`serverTimestamp()` and the other special values, read-only mode and AI agents, subcollections in
-the explorer and aggregations. Tested against Google's emulator only.
+**Not available:** writes that change several documents by a filter, transactions, read-only mode
+and AI agents, subcollections in the explorer and aggregations. Tested against Google's emulator
+only.
 
 ## CouchDB
 
