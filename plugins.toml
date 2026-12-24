@@ -49,133 +49,133 @@ schema_version = 1
 [[plugin]]
 name = "spelaiondb-plugin-sqlserver"
 repository = "spelaion-dev/spelaiondb-plugin-sqlserver"
-version = "0.1.5"
+version = "0.1.6"
 protocol = "1.5"
 engines = ["sqlserver"]
 min_app = "0.10.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-sqlserver-0.1.5-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "c180a8f8dd921d53a54ead0d16bd3b34dc48558ca403fd2f8542a1f742463ed7"
-archive_size = 3658516
-program_sha256 = "ea5fc8e1093cd81f8ac04d8730ded3355aee8e7914aab266622b48230079bab5"
+archive = "spelaiondb-plugin-sqlserver-0.1.6-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "2c03e98a1ac2347192d0751a83aa46c063c468ecde26406d823eba451b623921"
+archive_size = 3675326
+program_sha256 = "b41a030952b1d47be223a3b92cb1ed673ade6233ecb50ecceedd2a50eff6f03b"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-sqlserver-0.1.5-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "97cea35ee8a0e2de287ee8946aa9ae3b60a198715ed1993f83dabc75f22dc493"
-archive_size = 3948452
-program_sha256 = "795e3006294eb332d33f502a1fb54cb2589bf5b65ced173faf27a33f1cf23c4d"
+archive = "spelaiondb-plugin-sqlserver-0.1.6-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "0a6b548edafe9112da9c68bedb5eac3d62e7905f46b42c0fa3f977a4b0517797"
+archive_size = 3969346
+program_sha256 = "68d44e166448846bc65b495fc26829798f45baf9751e38aff0892371c04cd258"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-sqlserver-0.1.5-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "d823417c54b9225f08b872c783d280f3e9bb4632e6443f53234fd055ef932add"
-archive_size = 3754235
-program_sha256 = "28c0c7f7493f548af3c3a097227e7a4d082f5a975577b6bbad56c1d964c34ebc"
+archive = "spelaiondb-plugin-sqlserver-0.1.6-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "77b67f1eb7141b8bda573667a9ff5bf2646aebd2ace74f855a8314a90605cf27"
+archive_size = 3780694
+program_sha256 = "84d8c7bc794b030f656308904465a9186b0ffe245e7dce5e23ed4db559c34a31"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-sqlserver-0.1.5-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "2a23543fb8279c9ef3ef4c368671254d8b6b209a116af2ad807e434d3b76cb85"
-archive_size = 4180652
-program_sha256 = "e9e79318cf832c04bec7046915f63617a9f649e5d1d95a8433aae1df496738f4"
+archive = "spelaiondb-plugin-sqlserver-0.1.6-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "266341b27312079d20da7d320779bdfa112e3a4ce1b6d7e799f0bf0cb485851b"
+archive_size = 4198037
+program_sha256 = "faaa2a89a2f0e0f0d51451314bd125bc6ade8cfa66d62097dc4e2c6a52f39909"
 
 # MySQL and MariaDB.
 [[plugin]]
 name = "spelaiondb-plugin-mysql"
 repository = "spelaion-dev/spelaiondb-plugin-mysql"
-version = "0.1.10"
+version = "0.1.11"
 protocol = "1.5"
 engines = ["mysql", "mariadb"]
 min_app = "0.20.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-mysql-0.1.10-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "3768a1865e7cac1292b368258cc1c1fb9db16854bc22dd25dc33ee7c3b80a6ec"
-archive_size = 3177295
-program_sha256 = "877d263043114dcbc9a5d87eb1b8a19d1ad98d8f6023c06ac5022ef28d10e073"
+archive = "spelaiondb-plugin-mysql-0.1.11-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "f4c13a6fbe1e8ddf2e0e984839dc7bc622ed3de3275d652cdf332f53502c2082"
+archive_size = 3197738
+program_sha256 = "61c6ab7a3c88c04ccdb818d38de2ca43d9221562d171c006f7c487d03fca6d57"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-mysql-0.1.10-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "8d34046f11ea6e4ac8e30b1b94b563c017b8ec3f099513bad43665d17511e978"
-archive_size = 3427350
-program_sha256 = "5296c5b2246003f8e092637cd60eddff42916e570c785c2ca56a3833b1004c51"
+archive = "spelaiondb-plugin-mysql-0.1.11-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "e8aecd565c2ccaef53777048984139257ba6af45dc47d29a82554bd89bc818f3"
+archive_size = 3447807
+program_sha256 = "acdabbbbabbbeccc9688e417105af81bc8647203bcac7f00e5eb0d5424d8cedc"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-mysql-0.1.10-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "d1a2d49077c8fe24d4c5a1cff1a1e6b5e76003e24c108b68fef844b415db9274"
-archive_size = 3456072
-program_sha256 = "ba62fc6cc7847691ba02653ce42f3e0a44aa1e664d363f7d1e984315b6b04369"
+archive = "spelaiondb-plugin-mysql-0.1.11-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "d5ecf2d43c7bc2c732283ef669d9656c45e90f3fe7428d3d8a7f57bae9aa23a4"
+archive_size = 3480323
+program_sha256 = "2f2f7f1102944da9c3c59c622582a112f8dcc996063e9aaf7df8e18dc9f3ace7"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-mysql-0.1.10-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "e367927332ceea9950503ad245efe931b17011c6b298f405db4bd36676b18d37"
-archive_size = 3752357
-program_sha256 = "eb7289e96dc5915f4eb3976cac7f435ee70f39020c08da88d59aa89ca4af46df"
+archive = "spelaiondb-plugin-mysql-0.1.11-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "5058870ea1c4021de964701b7ffeac675a1945a058e08797cdad1e7dcd8a7546"
+archive_size = 3773151
+program_sha256 = "67a7107e0578ac6ed344f9d2ddb3986ce7617a7076c82dd6cac0eddd60a5c69d"
 
 # PostgreSQL.
 [[plugin]]
 name = "spelaiondb-plugin-postgres"
 repository = "spelaion-dev/spelaiondb-plugin-postgres"
-version = "0.1.10"
+version = "0.1.11"
 protocol = "1.4"
 engines = ["postgres"]
 min_app = "0.10.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-postgres-0.1.10-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "f6a313b71daf315de99b24d70dfed7a017a39f90891b2bae6388ef93605cd08d"
-archive_size = 2573805
-program_sha256 = "4444bc4377c2ea67077dd3e479536c33bf41e867148612d802d0e2f643daba0a"
+archive = "spelaiondb-plugin-postgres-0.1.11-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "3d4919c78c47b95252b48ccccacc26f6f24d7396dae571976e98c4d62df81e41"
+archive_size = 2588381
+program_sha256 = "bfdd109522be6975dae5b7420f0f0c2956e3ba2c654cdf5ae0e7027f8ae02149"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-postgres-0.1.10-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "4f4773cfbd2e6cfbb28ab1f3a317c412f8938627c87aaa3bc304494363975408"
-archive_size = 2769078
-program_sha256 = "89f53c79d8421c990dde0bdd98f831c730ed0e4cc59712b7b51a46b906cb564a"
+archive = "spelaiondb-plugin-postgres-0.1.11-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "b9333f02b6c16ae4c558fc5b68c7a5cad9c8a1667742b5c6005c94dbdf83389c"
+archive_size = 2792320
+program_sha256 = "0735c23038437788048af311d848968133d145a272501493a71624bd1bfd1113"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-postgres-0.1.10-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "a6501b6239d8b0ae1359f1d332e4057854595d3b1fa691a26ee6c5b8d5cf4d5b"
-archive_size = 2782297
-program_sha256 = "3b8b0838232b3d6a608821cfbd18ce1d91a50a506f6aac4f7021a39bb99407e3"
+archive = "spelaiondb-plugin-postgres-0.1.11-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "0199e4320b53a89961b0de9befef16f37b2bf2f2ddb4b0ee9977a0606090e997"
+archive_size = 2795680
+program_sha256 = "738fa34c368a99862d2fbb1b9e980b57a21ec158abdd80594508761fb03272a0"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-postgres-0.1.10-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "e666caed45e7e353287255a1538cc78307279080fedeacdc8843d92b2c08cc78"
-archive_size = 3021784
-program_sha256 = "c24531fabbd28b1971c0b8e9f30939c7978b8cc953551b08408c462784aa7a06"
+archive = "spelaiondb-plugin-postgres-0.1.11-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "f5633f01b2bbe452fd96a3b3551b9248bd65348add4c311f47b0205c24bc57f6"
+archive_size = 3038537
+program_sha256 = "686993ac57d9624eaa5961fee076cdefe80b63f7006f8a1ddfa0179d2b2c7622"
 
 # DuckDB.
 [[plugin]]
 name = "spelaiondb-plugin-duckdb"
 repository = "spelaion-dev/spelaiondb-plugin-duckdb"
-version = "0.1.5"
+version = "0.1.6"
 protocol = "1.5"
 engines = ["duckdb"]
 min_app = "0.10.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-duckdb-0.1.5-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "8e1160d54058857b952afa98d8d14c19bf84980f2157d5d860fb96be614eff2c"
-archive_size = 19427833
-program_sha256 = "afd5b606dbb08802d9cb67b0355d576428e30f054373df084bee6f0dc7f19450"
+archive = "spelaiondb-plugin-duckdb-0.1.6-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "0aa71c90f25fdf7dac13ddb12fb5ea2a69358f671fe77fffde112b4220081b7c"
+archive_size = 19440719
+program_sha256 = "b8ef5faec5ebaf219db068b5d1a98349bb94b3fcfcbc97da48e77f2728928210"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-duckdb-0.1.5-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "df92f0ca3229db363b62d69a292ce58918df7747f33bc154e82a26544c19f73f"
-archive_size = 21036057
-program_sha256 = "ebd68f0d9ba0762611deeb48d937c5b59b51a693d721df09064dab5bbfccd29d"
+archive = "spelaiondb-plugin-duckdb-0.1.6-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "0eabc42291dea47f2ac0437ab85c7d087141492eca8fd4ee54e4d357cc5fdcfd"
+archive_size = 21046122
+program_sha256 = "45777610bd791846f6fcc99a261f63080710993046c25b7112e43df630fc064d"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-duckdb-0.1.5-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "f937a1ff7060658f401c139ea3be950994f8a70f868e851fe33413a44f289368"
-archive_size = 16719775
-program_sha256 = "d7150abdddc4efa0dbaddadb1efee694727bab6e4bea6665839c3e43d495769c"
+archive = "spelaiondb-plugin-duckdb-0.1.6-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "54e12e57e178c15efa76307f869e565334439da122067b7fd4cb757e4ce47817"
+archive_size = 16729318
+program_sha256 = "21f96deed341565afeff7ccaff429ae08295bf8bd43306332f99cf1a149daf58"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-duckdb-0.1.5-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "3d5cead7f90aed489ef50a53b77209194f8da19e30f536ef6bda9f109dfd89ea"
-archive_size = 22968522
-program_sha256 = "6fa21dfa771965c5f4c8a324732c9a103aefa6226a4569b38427f9e2166c37bf"
+archive = "spelaiondb-plugin-duckdb-0.1.6-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "612968cf0eadbfec4066c486d094cbf172201da21368092cda6f1e30797a275d"
+archive_size = 22976913
+program_sha256 = "82e62b2d05c5bebeff06b31f9171fab48505ea7d246193938fac0daab05554fa"
 
 [[plugin]]
 name = "spelaiondb-plugin-mongodb"
