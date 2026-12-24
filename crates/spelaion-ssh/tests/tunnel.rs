@@ -1843,6 +1843,98 @@ async fn a_failing_hop_command_says_why() {
     }
 }
 
+/// What a hop's command said on its error output before it ended without speaking SSH.
+async fn hop_command_said(host: &str, command: &str) -> String {
+    let known = TempKnownHosts::new("command-said");
+    let spec = hop_with_command(command.into(), host, 22);
+    match Tunnel::connect(&spec, &known.known(), Arc::new(NonInteractive)).await {
+        Err(SshError::Connect { message, .. }) => message,
+        other => panic!(
+            "{host}: expected the command to have run: {:?}",
+            other.err()
+        ),
+    }
+}
+
+/// A hop's command is a line for the shell: its quotes, pipes and variables work, and `%h` is
+/// every name and address a host has. Needs no server.
+#[tokio::test]
+async fn a_hop_command_keeps_its_shell_and_every_real_host() {
+    let (command, before, after) = if cfg!(windows) {
+        let command = "(echo %OS% to \"%h:%p\"| findstr /c:\"%h\") 1>&2 & exit 1";
+        (command, "Windows_NT to \"", ":22\"")
+    } else {
+        let command = "to=\"%h:%p\"; echo \"to '$to'\" | sed 's/^/sent /' 1>&2; exit 1";
+        (command, "sent to '", ":22'")
+    };
+    let hosts = [
+        "bastion",
+        "my_bastion-1.example.com",
+        "192.0.2.10",
+        "::1",
+        "2001:db8::10",
+        "[2001:db8::10]",
+        "fe80::1%eth0.100",
+        "fe80::1%12",
+        // A zone that begins like `%p`.
+        "fe80::1%ppp0",
+    ];
+    for host in hosts {
+        let said = hop_command_said(host, command).await;
+        assert!(
+            said.ends_with(&format!("the command said: {before}{host}{after}")),
+            "{host}: {said}"
+        );
+    }
+}
+
+/// A host the shell would read as part of the command, or the program as an option, is refused
+/// where `%h` puts it, and nothing is run. Needs no server.
+#[tokio::test]
+async fn a_hop_command_is_not_run_with_a_host_that_would_change_it() {
+    let known = TempKnownHosts::new("command-host");
+    let ran = known.0.join("ran");
+    let file = ran.display();
+    let hosts = if cfg!(windows) {
+        [
+            format!("x&echo.>\"{file}\"&rem "),
+            format!("x|sort>\"{file}\"&rem "),
+            format!("x>\"{file}\"&rem "),
+        ]
+    } else {
+        [
+            format!("x;touch '{file}';:"),
+            format!("$(touch '{file}')"),
+            format!("x>'{file}'"),
+        ]
+    };
+    for host in hosts {
+        let spec = hop_with_command("echo %h 1>&2".into(), &host, 22);
+        let result = Tunnel::connect(&spec, &known.known(), Arc::new(NonInteractive)).await;
+        assert!(!ran.exists(), "the shell read the host {host}");
+        match result {
+            Err(SshError::Hop {
+                hop: 0, message, ..
+            }) => assert!(
+                message.starts_with("its command was not run: the host "),
+                "{message}"
+            ),
+            other => panic!("{host}: expected a refusal: {:?}", other.err()),
+        }
+    }
+    // An option to the program, whichever it is.
+    let spec = hop_with_command("echo %h 1>&2".into(), "-oProxyCommand", 22);
+    match Tunnel::connect(&spec, &known.known(), Arc::new(NonInteractive)).await {
+        Err(SshError::Hop { message, .. }) => {
+            assert!(message.contains("begins with '-'"), "{message}")
+        }
+        other => panic!("expected a refusal: {:?}", other.err()),
+    }
+    // The command does not take the host: whatever it is called, it is run.
+    let said = hop_command_said("-x&y", "echo no-host-here 1>&2").await;
+    assert!(said.contains("the command said: no-host-here"), "{said}");
+}
+
 // --- A hop command's process tree (SDB-511) ------------------------------------------------
 //
 // The hop command runs the stand-in `tests/support/fake_hop.rs` through the shell, and the

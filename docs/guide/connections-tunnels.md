@@ -30,6 +30,11 @@ In a tunnel's file, the first hop can have a `command`, like OpenSSH's `ProxyCom
 reached through what the command reads and writes, with `%h` and `%p` for its host and port. It
 runs only in a trusted project.
 
+The command is a line for the shell (`sh`, or `cmd` on Windows), so quotes, pipes and variables
+work in it. With `%h`, the hop's host must be a name or an address: one that starts with `-`, or
+has a space or a sign the shell reads as its own (`&`, `;`, `$`…), is refused and the command is
+not run.
+
 On Linux and macOS the command cannot ask for anything on the terminal: it waits until the
 connection times out. Keep its key in an SSH agent, or have it ask through an askpass program
 (`SSH_ASKPASS`, with `SSH_ASKPASS_REQUIRE=force`).
