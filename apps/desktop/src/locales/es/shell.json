@@ -254,7 +254,8 @@
     "partitionedBy": "Particionada por {{method}} sobre {{key}}.",
     "notPartitioned": "Esta tabla no está particionada, o el motor de esta conexión aún no lista particiones.",
     "dependenciesUnknown": "El motor de esta conexión no puede decir qué usa este objeto ni qué lo usa.",
-    "untracked": "El motor no registra todas las dependencias de estos tipos, así que puede faltar alguna: {{kinds}}."
+    "untracked": "El motor no registra todas las dependencias de estos tipos, así que puede faltar alguna: {{kinds}}.",
+    "unrecorded": "No hay ninguna dependencia registrada de {{table}}, pero puede tener alguna."
   },
   "newTableElement": {
     "title": "Añadir a {{section}} de {{table}}",
