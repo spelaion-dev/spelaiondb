@@ -134,7 +134,7 @@
   database), and `SPELAION_TEST_SSH` and `SPELAION_TEST_SOCKS`; `SPELAION_DEV_PLUGIN_SPANNER` in a
   development build. Google itself is not tested.
 - **Firestore only exists as a plugin** (SDB-336): `spelaion-dev/spelaiondb-plugin-firestore`
-  (its REST API v1), pinned at 0.1.0. Its picker card is supported; the form's Firestore branch
+  (its REST API v1), pinned at 0.1.1. Its picker card is supported; the form's Firestore branch
   (`AddConnection.tsx`, `firestore`) has no user, TLS tab or Kubernetes, shows the port and asks
   for no credential once an emulator address is typed, and the desktop stores a typed key through
   `spelaion_core::secret_to_keep` (four fields, ADR-095). What the core has:
@@ -162,8 +162,14 @@
   - `spelaion-dialect`'s `firestore.rs`: the query builder of Firestore's libraries
     (`collection`, `collectionGroup`, `doc`, then `where`, `orderBy`, `limit`, `offset`,
     `select`, `get`), each statement the `runQuery` body or the document's name the plugin is
-    sent, under the session's `current_database`. Everything reads; `request_class` says
-    `Unknown` for anything it did not write. **No read-only mode and no agents** (ADR-056,
+    sent, under the session's `current_database`. Writes (SDB-558) are of one document each, and
+    nothing follows them: `doc(…).set`, `.update` and `.delete` are a `commit` with one write
+    (`set` with `merge` and `update` carry an `updateMask`; an empty mask changes nothing, no mask
+    replaces the document), `collection(…).add` is a `create`, whose id the server gives, so that
+    reading a statement twice gives the same request. All are `Write` to `request_class`, which
+    says `Unknown` for anything it did not write: a new kind of write or a new key of one goes
+    into `commit_is_known` and into the plugin's own check. The plugin sends a write once, and an
+    error or a cancel after it left says that it may have been applied. **No read-only mode and no agents** (ADR-056,
     point 6). Its tests: `tests/firestore.rs`, a binary of its own run in CI's search and
     document phase (the default phase has no room for the emulator's JVM), with
     `SPELAION_TEST_FIRESTORE=127.0.0.1:18085` and `SPELAION_DEV_PLUGIN_FIRESTORE` in a
