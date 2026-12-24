@@ -24,10 +24,16 @@ pub(crate) async fn authenticate(
     let mut tried = Vec::new();
     for method in &spec.auth {
         let ok = match method {
-            AuthMethod::Agent => {
-                tried.push("agent".to_string());
-                with_agent(session, hop, spec).await?
-            }
+            AuthMethod::Agent => match chosen_key(spec) {
+                Ok(only) => {
+                    tried.push("agent".to_string());
+                    with_agent(session, hop, spec, only).await?
+                }
+                Err(why) => {
+                    tried.push(format!("agent ({why})"));
+                    false
+                }
+            },
             AuthMethod::Key => {
                 tried.push("key".to_string());
                 with_key(session, hop, spec, ui).await?
@@ -67,18 +73,36 @@ fn accepted(result: &AuthResult) -> bool {
 
 // ----------------------------------------------------------------------------- agent
 
+/// The only key of the agent a hop offers: the one its `identity_file` names. `None` when it names
+/// none, and the agent's keys are all offered. One whose public key cannot be read offers none,
+/// for the reason given: the person chose one key, and the server is not shown the others.
+fn chosen_key(spec: &HopSpec) -> Result<Option<PublicKey>, String> {
+    let Some(identity) = spec.identity_file.as_deref() else {
+        return Ok(None);
+    };
+    public_key_of(identity).map(Some).ok_or_else(|| {
+        format!(
+            "no key offered: the public key of {} cannot be read; put its .pub beside it",
+            identity.display()
+        )
+    })
+}
+
 /// Public key of `identity_file`, to filter the agent's keys: from the `.pub` next to it, from
-/// the key itself when it is not encrypted, or from a PuTTY key's own public lines, which are
-/// never encrypted (Pageant holds `.ppk` keys).
+/// the file itself when it is a public key, from an OpenSSH key's own public part (never
+/// encrypted), from the key itself when it is not encrypted, or from a PuTTY key's own public
+/// lines, which are never encrypted (Pageant holds `.ppk` keys).
 fn public_key_of(identity: &Path) -> Option<PublicKey> {
     let mut pub_path = identity.as_os_str().to_owned();
     pub_path.push(".pub");
     russh::keys::load_public_key(PathBuf::from(pub_path))
+        .or_else(|_| russh::keys::load_public_key(identity))
         .ok()
         .or_else(|| {
             let text = std::fs::read_to_string(identity).ok()?;
-            russh::keys::decode_secret_key(&text, None)
+            PrivateKey::from_openssh(&text)
                 .ok()
+                .or_else(|| russh::keys::decode_secret_key(&text, None).ok())
                 .map(|k| k.public_key().clone())
                 .or_else(|| ppk_public_key(&text))
         })
@@ -123,9 +147,8 @@ async fn with_agent(
     session: &mut Handle<HopHandler>,
     hop: usize,
     spec: &HopSpec,
+    only: Option<PublicKey>,
 ) -> Result<bool, SshError> {
-    let only = spec.identity_file.as_deref().and_then(public_key_of);
-
     #[cfg(unix)]
     {
         match AgentClient::connect_env().await {
@@ -708,5 +731,64 @@ mod tests {
             let key = public_key_of(&fixture(name)).unwrap_or_else(|| panic!("{name}"));
             assert_eq!(key.key_data(), exported(algorithm).key_data(), "{name}");
         }
+    }
+
+    /// A key made with OpenSSH 10.0's `ssh-keygen`, with the passphrase `spelaion-test` and no
+    /// `.pub` beside it, and its public key.
+    fn openssh(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/openssh")
+            .join(name)
+    }
+
+    /// OpenSSH keeps a key's public part readable whatever its passphrase; and the file named
+    /// may be the public key itself, as OpenSSH's `IdentityFile` may.
+    #[test]
+    fn the_agent_filter_reads_an_encrypted_openssh_key_and_a_public_key_itself() {
+        let public = openssh("openssh_ed25519.pub");
+        let exported = russh::keys::load_public_key(&public).unwrap();
+        for named in [openssh("openssh_ed25519_pass"), public] {
+            let key = public_key_of(&named).unwrap_or_else(|| panic!("{}", named.display()));
+            assert_eq!(key.key_data(), exported.key_data(), "{}", named.display());
+        }
+    }
+
+    /// Only naming no key offers them all. One that is not there, is no key, or is encrypted
+    /// whole with no `.pub` beside it, offers none and says what to do.
+    #[test]
+    fn a_chosen_key_that_cannot_be_read_offers_none() {
+        let dir = std::env::temp_dir().join(format!("spelaion-chosen-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let named = |identity_file: Option<PathBuf>| {
+            chosen_key(&HopSpec {
+                identity_file,
+                ..spec()
+            })
+        };
+        assert_eq!(named(None), Ok(None));
+
+        let encrypted = dir.join("id_pem");
+        std::fs::write(
+            &encrypted,
+            "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIGj\n-----END ENCRYPTED PRIVATE KEY-----\n",
+        )
+        .unwrap();
+        let empty = dir.join("empty");
+        std::fs::write(&empty, "").unwrap();
+        for identity in [dir.join("missing"), empty, encrypted.clone()] {
+            assert_eq!(
+                named(Some(identity.clone())),
+                Err(format!(
+                    "no key offered: the public key of {} cannot be read; put its .pub beside it",
+                    identity.display()
+                ))
+            );
+        }
+        // As it says: with its `.pub` beside it, that key alone.
+        let public = openssh("openssh_ed25519.pub");
+        std::fs::copy(&public, dir.join("id_pem.pub")).unwrap();
+        let exported = russh::keys::load_public_key(&public).unwrap();
+        assert_eq!(named(Some(encrypted)), Ok(Some(exported)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

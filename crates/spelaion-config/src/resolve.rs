@@ -1094,8 +1094,11 @@ impl<'a> Resolver<'a> {
                 identity_file: hop
                     .identity_file
                     .as_deref()
-                    .map(|f| self.expand(errors_at, f).map(|f| resolve_path(&f, base)))
-                    .transpose()?,
+                    .map(|f| self.expand(errors_at, f))
+                    .transpose()?
+                    // Empty, as the editor's field, names no key.
+                    .filter(|f| !f.trim().is_empty())
+                    .map(|f| resolve_path(&f, base)),
                 password: self.password(
                     errors_at,
                     hop.password.as_ref(),

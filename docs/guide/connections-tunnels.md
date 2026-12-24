@@ -24,6 +24,13 @@ your SSH agent has it. Tick **Remember in the system keychain** to keep it there
 that uses the same key file then opens without asking. **Forget remembered passphrase**, under
 the key file in the tunnel, forgets it.
 
+### One key of the agent
+
+With **SSH agent**, **Only this key from the agent** names the key file of the one to use. Its
+public key is read from the `.pub` file beside it, or from the file itself. If it cannot be read,
+no key of the agent is offered and the message says which file it was: put its `.pub` beside it, or
+leave the field empty to offer every key the agent has.
+
 ### A command as the way to the first hop
 
 In a tunnel's file, the first hop can have a `command`, like OpenSSH's `ProxyCommand`: the hop is
