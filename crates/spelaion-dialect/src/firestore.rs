@@ -35,6 +35,10 @@ use spelaion_driver_api::{
     Dialect, ObjectInfo, ObjectKind, RequestClass, RequestError, StatementSpan,
 };
 
+/// How many maps and lists Firestore takes one inside another in a field's value. It also bounds
+/// how far the reading of a value calls itself, so that no text can run out of stack.
+const MAX_DEPTH: usize = 20;
+
 /// Firestore's language.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FirestoreDialect;
@@ -516,6 +520,21 @@ enum Literal {
 }
 
 impl Literal {
+    /// How many maps and lists are one inside another here: 0 for a plain value.
+    fn depth(&self) -> usize {
+        match self {
+            Literal::Array(items) => 1 + items.iter().map(Literal::depth).max().unwrap_or(0),
+            Literal::Map(entries) => 1 + entries.iter().map(|(_, v)| v.depth()).max().unwrap_or(0),
+            Literal::Null
+            | Literal::Bool(_)
+            | Literal::Integer(_)
+            | Literal::Double(_)
+            | Literal::String(_)
+            | Literal::Timestamp(_)
+            | Literal::Reference(_) => 0,
+        }
+    }
+
     /// Firestore's REST form of this value; `root` turns a `ref(…)` into a document's name.
     fn value(&self, root: &str) -> Value {
         match self {
@@ -747,7 +766,8 @@ impl<'a> Parser<'a> {
     fn data(&mut self, method: &str) -> Result<(Vec<(String, Literal)>, usize), RequestError> {
         self.skip_space();
         let at = self.pos;
-        match self.literal() {
+        // The document's own brackets are not a level of any field's value.
+        match self.literal_within(MAX_DEPTH + 1) {
             Ok(Literal::Map(entries)) => Ok((entries, at)),
             Ok(_) => Err(error(
                 at,
@@ -799,6 +819,10 @@ impl<'a> Parser<'a> {
             let path = field_segments(&key, at)?;
             path.iter().try_for_each(|name| writable_name(name, at))?;
             writable(&item, at)?;
+            // Each name of the path but the first is inside a map.
+            if path.len() - 1 + item.depth() > MAX_DEPTH {
+                return Err(too_deep(at));
+            }
             changes.push((path, item));
         }
         // A field given twice, or inside another that is given, has no one value.
@@ -1184,9 +1208,15 @@ impl<'a> Parser<'a> {
 
     /// A value: JSON, a string in single quotes, `timestamp("…")` or `ref("path")`.
     fn literal(&mut self) -> Result<Literal, RequestError> {
+        self.literal_within(MAX_DEPTH)
+    }
+
+    /// A value with at most `levels` maps and lists one inside another.
+    fn literal_within(&mut self, levels: usize) -> Result<Literal, RequestError> {
         self.skip_space();
         let at = self.pos;
         match self.peek() {
+            Some(b'[' | b'{') if levels == 0 => Err(too_deep(at)),
             Some(b'"' | b'\'') => Ok(Literal::String(self.string()?)),
             Some(b'[') => {
                 self.pos += 1;
@@ -1197,7 +1227,7 @@ impl<'a> Parser<'a> {
                     return Ok(Literal::Array(items));
                 }
                 loop {
-                    items.push(self.literal()?);
+                    items.push(self.literal_within(levels - 1)?);
                     self.skip_space();
                     match self.peek() {
                         Some(b',') => self.pos += 1,
@@ -1223,7 +1253,7 @@ impl<'a> Parser<'a> {
                         return Err(error(key_at, format!("the key {key:?} is given twice")));
                     }
                     self.expect(b':')?;
-                    entries.push((key, self.literal()?));
+                    entries.push((key, self.literal_within(levels - 1)?));
                     self.skip_space();
                     match self.peek() {
                         Some(b',') => self.pos += 1,
@@ -1246,12 +1276,7 @@ impl<'a> Parser<'a> {
                         self.expect(b'(')?;
                         let (text, text_at) = self.string_argument()?;
                         self.expect(b')')?;
-                        if !is_timestamp(&text) {
-                            return Err(error(
-                                text_at,
-                                "a timestamp is RFC 3339: 2024-05-01T12:00:00Z or with an offset",
-                            ));
-                        }
+                        check_timestamp(&text).map_err(|why| error(text_at, why))?;
                         Ok(Literal::Timestamp(text))
                     }
                     "ref" => {
@@ -1318,44 +1343,101 @@ fn unicode_escape(text: &str, i: usize) -> Option<(char, usize)> {
     char::from_u32(high).map(|c| (c, 6))
 }
 
-/// RFC 3339 as Firestore takes it: `YYYY-MM-DDTHH:MM:SS`, optional fraction, `Z` or `±HH:MM`.
-fn is_timestamp(text: &str) -> bool {
-    let b = text.as_bytes();
-    let digits = |range: std::ops::Range<usize>| {
-        b.get(range.clone())
-            .is_some_and(|part| part.iter().all(u8::is_ascii_digit))
+/// The refusal of a value with more than [`MAX_DEPTH`] levels.
+fn too_deep(at: usize) -> RequestError {
+    error(
+        at,
+        format!("a value has at most {MAX_DEPTH} maps and lists one inside another"),
+    )
+}
+
+/// RFC 3339 as Firestore takes it: `YYYY-MM-DDTHH:MM:SS`, optional fraction, `Z` or `±HH:MM`,
+/// of a day and a time that exist. A server may take February 30 as March 2 without a word
+/// (the emulator does), so a mistake would be kept as another day.
+fn check_timestamp(text: &str) -> Result<(), String> {
+    let parts = timestamp_parts(text)
+        .ok_or("a timestamp is RFC 3339: 2024-05-01T12:00:00Z or with an offset")?;
+    let [
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+        ahead_hour,
+        ahead_minute,
+    ] = parts;
+    let within = |what: &str, value: u32, from: u32, to: u32| {
+        if (from..=to).contains(&value) {
+            Ok(())
+        } else {
+            Err(format!(
+                "a timestamp's {what} is from {from:02} to {to:02}, not {value:02}"
+            ))
+        }
     };
-    if b.len() < 20
-        || !digits(0..4)
-        || b[4] != b'-'
-        || !digits(5..7)
-        || b[7] != b'-'
-        || !digits(8..10)
-        || !matches!(b[10], b'T' | b't')
-        || !digits(11..13)
-        || b[13] != b':'
-        || !digits(14..16)
-        || b[16] != b':'
-        || !digits(17..19)
-    {
-        return false;
+    if year == 0 {
+        return Err("a timestamp's year is from 0001 to 9999".to_string());
     }
-    let mut i = 19;
-    if b.get(i) == Some(&b'.') {
-        i += 1;
-        let start = i;
-        while b.get(i).is_some_and(u8::is_ascii_digit) {
-            i += 1;
+    within("month", month, 1, 12)?;
+    let leap = year.is_multiple_of(4) && !year.is_multiple_of(100) || year.is_multiple_of(400);
+    let days = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if !(1..=days).contains(&day) {
+        return Err(format!(
+            "{} does not exist: that month has {days} days",
+            &text[..10]
+        ));
+    }
+    within("hour", hour, 0, 23)?;
+    within("minute", minute, 0, 59)?;
+    // Firestore keeps no leap second: 23:59:60 would become the next day.
+    within("second", second, 0, 59)?;
+    within("offset's hours", ahead_hour, 0, 23)?;
+    within("offset's minutes", ahead_minute, 0, 59)
+}
+
+/// The numbers of an RFC 3339 timestamp (year, month, day, hour, minute, second and its offset's
+/// hours and minutes, 0 for `Z`), or nothing when it is not written as one.
+fn timestamp_parts(text: &str) -> Option<[u32; 8]> {
+    let b = text.as_bytes();
+    let number = |range: std::ops::Range<usize>| {
+        b.get(range)?.iter().try_fold(0u32, |n, c| {
+            c.is_ascii_digit().then(|| n * 10 + u32::from(c - b'0'))
+        })
+    };
+    let is = |at: usize, wanted: &[u8]| b.get(at).is_some_and(|c| wanted.contains(c));
+    if !(is(4, b"-") && is(7, b"-") && is(10, b"Tt") && is(13, b":") && is(16, b":")) {
+        return None;
+    }
+    let mut end = 19;
+    if is(end, b".") {
+        let digits = b[end + 1..].iter().take_while(|c| c.is_ascii_digit());
+        let count = digits.count();
+        if !(1..=9).contains(&count) {
+            return None;
         }
-        if i == start || i - start > 9 {
-            return false;
-        }
+        end += 1 + count;
     }
-    match &b[i..] {
-        [b'Z' | b'z'] => true,
-        [b'+' | b'-', h1, h2, b':', m1, m2] => [h1, h2, m1, m2].iter().all(|d| d.is_ascii_digit()),
-        _ => false,
-    }
+    let (ahead_hour, ahead_minute) = match b.get(end..)? {
+        [b'Z' | b'z'] => (0, 0),
+        [b'+' | b'-', _, _, b':', _, _] => (number(end + 1..end + 3)?, number(end + 4..end + 6)?),
+        _ => return None,
+    };
+    Some([
+        number(0..4)?,
+        number(5..7)?,
+        number(8..10)?,
+        number(11..13)?,
+        number(14..16)?,
+        number(17..19)?,
+        ahead_hour,
+        ahead_minute,
+    ])
 }
 
 #[cfg(test)]
@@ -1463,6 +1545,94 @@ mod tests {
                 "r": {"referenceValue": format!("{ROOT}/users/bob")},
             }}})
         );
+    }
+
+    #[test]
+    fn a_date_or_a_time_that_does_not_exist_is_refused() {
+        let read =
+            |t: &str| to_request(&format!(r#"doc("a/b").set({{"t": timestamp("{t}")}})"#), DB);
+        for good in [
+            "2024-02-29T00:00:00Z",
+            "2000-02-29T00:00:00Z",
+            "2023-02-28T23:59:59.999999999Z",
+            "2024-04-30T00:00:00Z",
+            "2024-12-31T00:00:00-23:59",
+            "0001-01-01T00:00:00Z",
+            "9999-12-31T23:59:59Z",
+        ] {
+            assert!(read(good).is_ok(), "{good}");
+        }
+        for (bad, why) in [
+            (
+                "2023-02-29T00:00:00Z",
+                "2023-02-29 does not exist: that month has 28 days",
+            ),
+            ("1900-02-29T00:00:00Z", "28 days"),
+            ("2024-02-30T00:00:00Z", "29 days"),
+            ("2024-04-31T00:00:00Z", "30 days"),
+            ("2024-01-32T00:00:00Z", "31 days"),
+            ("2024-01-00T00:00:00Z", "does not exist"),
+            ("0000-01-01T00:00:00Z", "year is from 0001"),
+            ("2024-00-01T00:00:00Z", "month is from 01 to 12, not 00"),
+            ("2024-13-01T00:00:00Z", "month is from 01 to 12, not 13"),
+            ("2024-01-01T24:00:00Z", "hour is from 00 to 23"),
+            ("2024-01-01T00:60:00Z", "minute is from 00 to 59"),
+            ("2016-12-31T23:59:60Z", "second is from 00 to 59"),
+            ("2024-01-01T00:00:00+24:00", "offset's hours"),
+            ("2024-01-01T00:00:00+01:60", "offset's minutes"),
+            ("2024-01-01T00:00:00", "RFC 3339"),
+            ("2024-01-01T00:00:00.Z", "RFC 3339"),
+            ("2024-01-01T00:00:00.1234567890Z", "RFC 3339"),
+            ("2024-01-01T00:00:0", "RFC 3339"),
+            ("2024-01-01T00:00:00Zé", "RFC 3339"),
+            ("20é4-01-01T00:00:00Z", "RFC 3339"),
+        ] {
+            let e = read(bad).expect_err(bad);
+            assert!(e.message.contains(why), "{bad}: {}", e.message);
+            assert_eq!(e.position, 31, "{bad}: at the text of the timestamp");
+        }
+    }
+
+    #[test]
+    fn a_value_nested_too_deep_is_refused_before_going_down() {
+        let lists = |n: usize| format!("{}1{}", "[".repeat(n), "]".repeat(n));
+        let maps = |n: usize| format!("{}1{}", r#"{"a":"#.repeat(n), "}".repeat(n));
+        // The most Firestore takes in a field's value: the document's own brackets do not count.
+        for value in [lists(MAX_DEPTH), maps(MAX_DEPTH)] {
+            write(&format!(r#"doc("a/b").set({{"f": {value}}})"#));
+            write(&format!(r#"doc("a/b").update({{"f": {value}}})"#));
+            request(&format!(r#"collection("c").add({{"f": {value}}})"#));
+        }
+        request(&format!(
+            r#"collection("c").where("f", "==", {})"#,
+            maps(MAX_DEPTH)
+        ));
+        for n in [MAX_DEPTH + 1, 100_000] {
+            for value in [lists(n), maps(n)] {
+                for before in [
+                    r#"doc("a/b").set({"f": "#,
+                    r#"doc("a/b").update({"f": "#,
+                    r#"collection("c").add({"f": "#,
+                    r#"collection("c").where("f", "==", "#,
+                ] {
+                    let e = refused(&format!("{before}{value}"));
+                    assert!(e.message.contains("at most 20"), "{before}: {}", e.message);
+                    let level = if value.starts_with('[') { 1 } else { 5 };
+                    assert_eq!(e.position, before.len() + MAX_DEPTH * level, "{before}");
+                }
+            }
+        }
+        // A path's names are levels too.
+        let path = |names: usize| vec!["a"; names].join(".");
+        write(&format!(r#"doc("a/b").update({{"{}": 1}})"#, path(21)));
+        write(&format!(r#"doc("a/b").update({{"{}": [1]}})"#, path(20)));
+        for (names, value) in [(22, "1"), (21, "[1]"), (100_000, "1")] {
+            let e = refused(&format!(
+                r#"doc("a/b").update({{"{}": {value}}})"#,
+                path(names)
+            ));
+            assert!(e.message.contains("at most 20"), "{names}: {}", e.message);
+        }
     }
 
     #[test]

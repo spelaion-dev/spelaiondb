@@ -45,7 +45,8 @@ doc("users/alice")
 
 You can use `where`, `orderBy`, `limit`, `offset`, `select` and `get()`, with Firestore's
 operators (`==`, `<`, `array-contains`, `in`…) and JSON values, plus `timestamp("…")` and
-`ref("path")`. Anything else is refused before it is sent.
+`ref("path")`. Anything else is refused before it is sent, and so is a date that does not exist,
+such as February 30, or a value with more than 20 lists and maps one inside another.
 
 Results show one row per document: `_id` first, then the fields as columns, and a last `…`
 column with whatever did not fit. Opening a collection in the explorer shows its first 200
