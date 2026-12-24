@@ -169,6 +169,10 @@ export function TableDetailsView({ tab }: { tab: Tab }) {
       break;
     }
   }
+  // The engine tells no list at all, or lists nothing and leaves kinds out: neither may read as
+  // "it has none", so there is no "No items to show." and no count of zero.
+  const untold = (kind === "partitions" && !partitioning) || (kind === "dependencies" && !dependencies);
+  const unrecorded = kind === "dependencies" && rows.length === 0 && dependencies !== null && dependencies.untracked.length > 0;
   const title = t(`folders.${kind}`);
   // References are created as a foreign key of the other table, from its own details; what the
   // catalog says of a table (SDB-393) is not created here.
@@ -198,7 +202,7 @@ export function TableDetailsView({ tab }: { tab: Tab }) {
           <ObjectSource connection={tabConnection(tab)} schema={schema} name={table} />
           <h2 className="object-section">{title}</h2>
           <div className="object-tools table-details-actions" role="toolbar" aria-label={t("tableDetails.tools", { section: title })}>
-            <span className="table-details-count">{t("tableDetails.count", { count: rows.length })}</span>
+            {!untold && !unrecorded && <span className="table-details-count">{t("tableDetails.count", { count: rows.length })}</span>}
             {creates && <button type="button" className="primary" disabled={status !== "connected" || loading || !details || !canCreate}
               title={!canCreate ? t("newTableElement.unsupported") : undefined} onClick={() => setCreating(true)}>{t("newTableElement.add")}</button>}
             {kind === "columns" && <button type="button" disabled={status !== "connected" || loading || !details}
@@ -234,7 +238,7 @@ export function TableDetailsView({ tab }: { tab: Tab }) {
               <button key={indexKind} type="button" onClick={() => void newIndex(indexKind)}>{t(`newIndex.${indexKind}`, { columns: selected.join(", ") })}</button>)}
           </div>
         )}
-        {status === "connected" && details && ((kind === "partitions" && !partitioning) || (kind === "dependencies" && !dependencies) ? null : rows.length === 0 ? <div className="table-details-empty">{t("tableDetails.empty")}</div> : (
+        {status === "connected" && details && (untold ? null : rows.length === 0 ? <div className="table-details-empty">{unrecorded ? t("tableDetails.unrecorded", { table }) : t("tableDetails.empty")}</div> : (
           <div className="table-details-scroll" tabIndex={0}>
             <table>
               <thead><tr>{kind === "columns" && <th scope="col">{t("tableDetails.select")}</th>}{headers.map((header) => <th scope="col" key={header}>{header}</th>)}<th scope="col">{t("tableDetails.actions")}</th></tr></thead>

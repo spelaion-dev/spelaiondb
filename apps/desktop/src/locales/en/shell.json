@@ -254,7 +254,8 @@
     "partitionedBy": "Partitioned by {{method}} on {{key}}.",
     "notPartitioned": "This table is not partitioned, or this connection's engine does not list partitions yet.",
     "dependenciesUnknown": "This connection's engine cannot tell what this object uses or what uses it.",
-    "untracked": "The engine does not record every dependency of these kinds, so some may be missing: {{kinds}}."
+    "untracked": "The engine does not record every dependency of these kinds, so some may be missing: {{kinds}}.",
+    "unrecorded": "No dependency of {{table}} is recorded, but it may have some."
   },
   "newTableElement": {
     "title": "Add to {{section}} of {{table}}",
