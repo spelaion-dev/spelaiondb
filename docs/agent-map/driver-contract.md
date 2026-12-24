@@ -22,7 +22,10 @@
   tablespace, engine…, how it is partitioned, and what it uses and what uses it: their defaults
   tell none (no properties, `None`), and dependencies an engine cannot tell are `None`, never an
   empty list; `Dependencies::untracked` names the kinds it does not record. A plugin of an older
-  protocol is not asked (`spelaion-plugin-host`). SQLite's are `spelaion-sqlite-schema`'s
+  protocol is not asked (`spelaion-plugin-host`). `spelaion-core`'s `tests/object_details.rs`
+  fails when a pinned build stops telling any of the three. A property name a driver or a plugin
+  sends that is new needs its label in `properties` of both `shell.json`: without one the app
+  shows the name as it came. SQLite's are `spelaion-sqlite-schema`'s
   `details.rs` (a view's tables read from the program `EXPLAIN` shows, by root page).
   Protocol 1.3 (ADR-082) adds the schema object kinds `sink`, `connection` and `secret`, the
   server object kinds `cluster` and `cluster_replica` (Materialize's), and
