@@ -1,6 +1,6 @@
 //! Opening the tunnel, local port forwarding and lifecycle.
 
-use std::net::SocketAddr;
+use std::net::{Ipv6Addr, SocketAddr};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1423,15 +1423,62 @@ impl HopProcess {
     }
 }
 
+/// Why `host` cannot take the place of `%h` in a hop's command, if it cannot. The command is a
+/// line for `sh` or `cmd`: a host with a character either of them reads as its own would change
+/// what is run, and one that begins with `-` is an option to the program. No host name or
+/// address has any of these, and they are refused on every system: a team's file is read on all
+/// of them. An address keeps its brackets and its zone (`[::1]`, `fe80::1%eth0`), and a name what
+/// means nothing to a shell (`_`, another alphabet, the `/` or `@` of a program's own names).
+fn unfit_for_command(host: &str) -> Option<String> {
+    let option = "which the program would read as an option";
+    let first = host.chars().next();
+    match first {
+        None => return Some("is empty".into()),
+        Some('-') => return Some(format!("begins with '-', {option}")),
+        // Windows' own programs take options with `/`.
+        Some('/') if cfg!(windows) => return Some(format!("begins with '/', {option}")),
+        // Windows gives a program that does not use Unicode a '-' for some of these.
+        Some(c) if !c.is_ascii() && !c.is_alphanumeric() => {
+            return Some(format!("begins with {c:?}, {option}"));
+        }
+        Some(_) => {}
+    }
+    let is_ipv6 = |text: &str| text.parse::<Ipv6Addr>().is_ok();
+    let unbracketed = host
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(host);
+    let text = match unbracketed.split_once('%') {
+        Some((address, zone)) if is_ipv6(address) => zone,
+        None if is_ipv6(unbracketed) => "",
+        _ => host,
+    };
+    text.chars()
+        .find(|c| {
+            c.is_whitespace() || c.is_control() || r##"|&;<>()$`\"'*?[]{}#~=%!^,"##.contains(*c)
+        })
+        .map(|c| format!("has {c:?}, which the shell would read as part of the command"))
+}
+
 /// Launches a hop's command (`ProxyCommand`) and uses its stdin/stdout as the connection.
 fn spawn_command(
     command: &str,
     spec: &HopSpec,
     hop: usize,
 ) -> Result<(CommandStream, HopProcess, CommandStderr), SshError> {
+    if command.contains("%h")
+        && let Some(why) = unfit_for_command(&spec.host)
+    {
+        return Err(SshError::Hop {
+            hop,
+            host: spec.host.clone(),
+            message: format!("its command was not run: the host {why}"),
+        });
+    }
+    // The port first: a host's zone may begin like `%p` (`fe80::1%ppp0`).
     let command = command
-        .replace("%h", &spec.host)
-        .replace("%p", &spec.port.to_string());
+        .replace("%p", &spec.port.to_string())
+        .replace("%h", &spec.host);
     let mut process = shell_command(&command);
     let (mut child, tree) = ProcessTree::spawn(
         process
@@ -1553,6 +1600,72 @@ mod tests {
         assert_eq!(
             preferred_key_types(&[P256, Algorithm::MlDsa44Ed25519], &Preferred::DEFAULT.key),
             [Algorithm::MlDsa44Ed25519]
+        );
+    }
+
+    #[test]
+    fn a_hop_command_takes_every_real_host_and_nothing_a_shell_reads() {
+        for host in [
+            "bastion",
+            "my_bastion-1.example.com.",
+            "192.0.2.10",
+            "::1",
+            "::ffff:192.0.2.10",
+            "[2001:db8::10]",
+            "fe80::1%eth0.100",
+            "fe80::1%12",
+            "[fe80::1%br-lan]",
+            // Names in other alphabets: with a combining mark, a joiner, a middle dot.
+            "bücher.example",
+            "例え.テスト",
+            "ที่.example",
+            "نامه\u{200c}ای.example",
+            "paral·lel.example",
+            // No host names, but a program's own ones, which mean nothing to a shell.
+            "ops@bastion",
+            "i-0123456789abcdef0",
+            "pod/db-0",
+            "project:region:db",
+        ] {
+            assert_eq!(unfit_for_command(host), None, "{host}");
+        }
+        for c in "|&;<>()$`\\\"'*?[]{}#~=%!^, \t\r\n\0\u{a0}\u{3000}".chars() {
+            for host in [
+                format!("a{c}b"),
+                format!("{c}b"),
+                format!("a{c}"),
+                format!("fe80::1%{c}"),
+                format!("[{c}]"),
+            ] {
+                assert!(unfit_for_command(&host).is_some(), "{host:?}");
+            }
+        }
+        // The program would take them as options; the last two are what Windows gives as '-' to
+        // a program that does not use Unicode.
+        for host in [
+            "",
+            "-",
+            "-oProxyCommand",
+            "--help",
+            "\u{2010}x",
+            "\u{ff0d}x",
+        ] {
+            assert!(unfit_for_command(host).is_some(), "{host:?}");
+        }
+        assert_eq!(unfit_for_command("/x").is_some(), cfg!(windows));
+        // A zone goes only with an address, and brackets only around one.
+        for host in [
+            "bastion%eth0",
+            "192.0.2.10%PATH",
+            "[bastion]",
+            "::1]",
+            "[::1",
+        ] {
+            assert!(unfit_for_command(host).is_some(), "{host:?}");
+        }
+        assert_eq!(
+            unfit_for_command("x&y").as_deref(),
+            Some("has '&', which the shell would read as part of the command")
         );
     }
 
