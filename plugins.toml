@@ -747,34 +747,34 @@ program_sha256 = "540292a8d04fe23008b789859ed1e618a8832461b4f38a5afeb311b39ff80f
 [[plugin]]
 name = "spelaiondb-plugin-firestore"
 repository = "spelaion-dev/spelaiondb-plugin-firestore"
-version = "0.1.0"
+version = "0.1.1"
 protocol = "1.5"
 engines = ["firestore"]
 min_app = "0.20.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-firestore-0.1.0-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "3c1fefb30d5fe89329d774bdf77a4ec39c26865bfe888ae580f946f0c24d82b3"
-archive_size = 2281720
-program_sha256 = "ebfa63fefcb036a661c314b39064207785759d2a8cdf750c28e6ccf4f355d1cb"
+archive = "spelaiondb-plugin-firestore-0.1.1-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "645c6f9d7e893f8cdb8c0ffcff4470771a6e04d5880dbb0c26684bff66ec3e69"
+archive_size = 2293644
+program_sha256 = "87c60811cc224cea16847a8d22283aa7faf8b172401ef8731324d456cf52831a"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-firestore-0.1.0-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "8d86a8ebc39788e1b291a9a25cc9aa5bd31b8209c2bb924e00516d7df6d159b9"
-archive_size = 2444783
-program_sha256 = "9b7183fa9519dad0a5ceecefbff6eb448e9a25a82fa78a2285a9c03259503d1e"
+archive = "spelaiondb-plugin-firestore-0.1.1-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "fd0981da1339387217132c661b8bcc94f1e339c69c1dfa8bf76a2ac9a5fb6557"
+archive_size = 2463189
+program_sha256 = "b26258a07643e13b3aa0b6d313f03cb3848cf63d0ecc8bf6097ca51b027f293a"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-firestore-0.1.0-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "959ab235d7f162bd75525c0fab322d085c1a4f4a8f148752f3eb5856312ed85d"
-archive_size = 2412922
-program_sha256 = "b4d23ff7e57131de4ea6a93026f8c629b92232a1cb7b9fbe4f3f2dd199206932"
+archive = "spelaiondb-plugin-firestore-0.1.1-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "32b1056d95ef6509e5e77195bef3c96b8e1eec5faeddfd14733f1cbec5bdde62"
+archive_size = 2431492
+program_sha256 = "c7f67d0285852c0e211355242cc8b099cd217a650f5ae85ec54ae83e0cfbaa85"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-firestore-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "81abc632b4cfbcda259b6d23ef3ea47478a947d014a2233df3aa36a3f9c86192"
-archive_size = 2687161
-program_sha256 = "6660ee29eda9062d026b219b219d6f97598941d0d2971a45a65e76940d04f61e"
+archive = "spelaiondb-plugin-firestore-0.1.1-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "1dcab3b6496c1a4879ea0962b5bc48f821ce08a9d9ebc91a5e11f3119d2c6808"
+archive_size = 2700766
+program_sha256 = "80fe7cad552a4bc30bd80f186c1ffc28c537204b92e1d5a8af128403c5f3c614"
 
 # Apache CouchDB 3: its HTTP API, in the core's HTTP request language with CouchDB's own routes
 # (ADR-056, SDB-333).
