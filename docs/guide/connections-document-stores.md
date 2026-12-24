@@ -71,8 +71,9 @@ doc("users/alice").delete()
 - `delete` deletes that document. Its subcollections stay, as Firestore keeps them.
 
 A connection type that confirms data changes, such as Production, asks before each of them. If the
-connection is lost before Firestore answers, the message says that the write may have been
-applied: read the document before you write it again.
+connection is lost before Firestore answers, or Google's server fails, the message says that the
+write may have been applied: check the data before you run it again, because a second `add` creates
+another document.
 
 **Not available:** writes that change several documents by a filter, transactions,
 `serverTimestamp()` and the other special values, read-only mode and AI agents, subcollections in
