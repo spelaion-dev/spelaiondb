@@ -3320,6 +3320,15 @@ try {
     await page.keyboard.type("strft", { delay: 40 });
     await suggestion("strftime").waitFor();
     await shot("sdb-753-function-suggestions");
+    // On screen is not enough: CodeMirror refuses keys for a list's first 75 ms
+    // (`interactionDelay`) and, after each letter, until its sources have answered again (the
+    // list is `-disabled`). Tab would indent the line (SDB-776).
+    await page.waitForFunction(() => {
+      const list = document.querySelector(".cm-tooltip-autocomplete:not(.cm-tooltip-autocomplete-disabled)");
+      if (!list) return false;
+      list.__takesKeysAt ??= Date.now() + 75;
+      return Date.now() >= list.__takesKeysAt;
+    });
     await page.keyboard.press("Tab");
     await page.locator(".cm-tooltip-autocomplete").waitFor({ state: "detached" });
     assert.equal(await content.innerText(), "select * from customer where strftime");
