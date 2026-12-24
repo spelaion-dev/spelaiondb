@@ -7,7 +7,10 @@
   folder's, and a personal one checks every open trusted folder's (ADR-075). A key any of them pins
   differently blocks, and one pinning the presented key is enough only when none differs
   (`hostkeys::verify`, `a_key_any_open_folder_pins_differently_blocks`). Then the user's and
-  SpelaionDB's, where the first that names the host decides. Each hop
+  SpelaionDB's, where the first that names the host decides. A key it trusts must not be revoked
+  in the person's files that did not decide: `verify` reads those too, for `@revoked` lines alone
+  (`revoked_in`). One that cannot be read refuses the host, since it may revoke the key; one that
+  is not there, and any other broken line, does not. Each hop
   asks its server for the key types pinned for it first (`hostkeys::pinned`, as
   OpenSSH does), so a file that pins only an ECDSA or RSA key still verifies the server; the
   check never changes. Post-quantum hybrid host keys (SDB-639, russh's `key-mldsa`): where the
@@ -44,7 +47,10 @@
   russh): `auth.rs` asks for its passphrase (three attempts) when russh says it is encrypted
   or, for a `.ppk`, when its `Encryption` header does, since russh reports that case with an
   error of its own (SDB-528); the agent filter reads a `.ppk`'s public key from its unencrypted
-  public lines. A key's passphrase may be remembered (ADR-090): `load_key` asks the interaction
+  public lines, and an OpenSSH key's from its own public part. A hop that names a key offers that
+  one of the agent's or none: when its public key cannot be read, `chosen_key` gives the reason
+  and the agent is not asked (`tests/agent.rs`, Unix only: an agent and a server of its own, never
+  the person's). A key's passphrase may be remembered (ADR-090): `load_key` asks the interaction
   for one remembered under the key file's canonical path before asking the person, forgets one
   that no longer decrypts the key, and remembers a typed one only after it decrypted the key and
   only when the answer asks (`ask_key_passphrase`'s `remember`; the box is offered when
@@ -67,8 +73,9 @@
   `tunnel_draft.rs`, the desktop's `ProxyTypeItem` and `TunnelEditor.tsx`.
   Every program a tunnel starts is stopped with its whole process tree (SDB-511): the first hop's
   `command` (ADR-007's `ProxyCommand`, run through `sh -c` or `cmd /C`, which starts `ssh -W`,
-  `cloudflared` or `aws ssm`), the AWS CLI with its Session Manager plugin, and `kubectl
-  port-forward` with any credential plugin it starts. All three start through
+  `cloudflared` or `aws ssm`; the shell stays, for the pipes, quotes and variables people write,
+  so `unfit_for_command` checks the host that replaces `%h`), the AWS CLI with its Session
+  Manager plugin, and `kubectl port-forward` with any credential plugin it starts. All three start through
   `process_tree.rs`'s `ProcessTree::spawn` (a process group on Unix; on Windows a job object that
   ends its processes when closed, with `taskkill /T` when Windows refuses a job; no `unsafe`, no
   other dependency) and never get a copy of their own. So on Unix a hop command that reads the
