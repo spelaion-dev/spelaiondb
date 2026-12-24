@@ -975,7 +975,7 @@ mod tests {
         );
         assert_eq!(kept.connection.password, PasswordChoice::Keychain);
         assert_eq!(kept.connection.tunnel, "bastion-example-com");
-        assert_eq!(kept.connection.folder, "prod");
+        assert_eq!(kept.connection.folder, "Prod");
         assert_eq!(kept.password.as_ref().map(Secret::expose), Some("s3cret"));
         let (tunnel, secrets) = kept.tunnel.unwrap();
         assert_eq!(tunnel.hops[0].password, PasswordChoice::Keychain);

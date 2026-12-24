@@ -5,7 +5,7 @@ import { CompletionContext } from "@codemirror/autocomplete";
 import { completeSql, sqlCompletionSource, sqlDialect, mayChangeCompletionCatalog, referencedCompletionTables } from "../src/sqlCompletion.ts";
 import { CompletionCache, completionCacheKey } from "../src/completionCache.ts";
 
-const engines = ["postgres", "mysql", "mariadb", "sqlserver", "sqlite", "duckdb", "clickhouse"];
+const engines = ["postgres", "mysql", "mariadb", "sqlserver", "oracle", "sqlite", "duckdb", "clickhouse"];
 const table = (name, columns, foreignKeys = [], schema = "main") => ({ schema, name, columns, foreignKeys });
 const catalog = { defaultSchema: "main", tables: [
   table("orders", ["id", "customer_id", "total"], [{ name: "orders_customer_fk", columns: ["customer_id"], referencedSchema: "main", referencedTable: "customers", referencedColumns: ["id"] }]),
@@ -68,6 +68,112 @@ for (const engine of engines) {
     assert.deepEqual(labels("SELECT * FROM orders o JOIN (SELECT o.| FROM other x) q ON 1=1", engine), []);
   });
 }
+
+// Functions come from the core (SDB-753): some names in any letter case, some only as written.
+const functions = [
+  ...["ascii", "coalesce", "count", "date_format", "floor", "now", "nullif", "rand", "total_of"].map((name) => ({ name, anyCase: true })),
+  { name: "toDate", anyCase: false },
+];
+function offered(sql, engine, keywordCase = "upper") {
+  const pos = sql.indexOf("|"); assert.ok(pos >= 0);
+  return completeSql(sql.replace("|", ""), pos, catalog, engine, keywordCase, true, undefined, functions)?.options ?? [];
+}
+const offeredFunctions = (...args) => offered(...args).filter((option) => option.type === "function").map((option) => option.label);
+for (const engine of engines) {
+  test(`${engine}: functions are offered wherever a value can go`, () => {
+    for (const sql of [
+      "SELECT | FROM orders", "SELECT id, | FROM orders", "SELECT id + | FROM orders", "SELECT DISTINCT | FROM orders",
+      "SELECT * FROM orders WHERE |", "SELECT * FROM orders WHERE id = |", "SELECT * FROM orders WHERE id = 1 AND |",
+      "SELECT * FROM orders WHERE id IN (|", "SELECT * FROM orders WHERE id BETWEEN 1 AND |",
+      "SELECT * FROM orders o JOIN customers c ON |", "SELECT id FROM orders GROUP BY |",
+      "SELECT id FROM orders GROUP BY id HAVING |", "SELECT * FROM orders ORDER BY |",
+      "UPDATE orders SET total = |", "UPDATE orders SET total = 1, id = nullif(1, |", "INSERT INTO orders VALUES (|",
+      "SELECT CASE WHEN | FROM orders",
+    ]) assert.ok(offeredFunctions(sql, engine).includes("NOW"), sql);
+  });
+  test(`${engine}: functions are not offered where a value cannot go`, () => {
+    for (const sql of [
+      "|", "SELECT * FROM |", "SELECT * FROM orders o JOIN |", "SELECT * FROM orders o |", "SELECT o.| FROM orders o",
+      "SELECT * FROM orders WHERE id |", "SELECT * FROM orders WHERE id = 1 |", "SELECT * FROM orders WHERE id = 'a' |",
+      "SELECT * FROM orders WHERE (id = 1) |", "SELECT * FROM orders ORDER BY id |", "SELECT count(*) | FROM orders",
+      "SELECT * | FROM orders", "UPDATE orders SET |", "UPDATE orders SET total = 1, |", "SELECT * FROM orders JOIN customers USING (|",
+    ]) assert.deepEqual(offeredFunctions(sql, engine), [], sql);
+  });
+  test(`${engine}: a statement that names things gets functions only in its expressions`, () => {
+    for (const sql of [
+      "CREATE TABLE t (|", "CREATE TABLE t (id int, dat|", "CREATE TABLE t (id int NOT |", "CREATE INDEX i ON |", "CREATE INDEX i ON orders (|",
+      "ALTER TABLE t ADD PRIMARY KEY (|", "ALTER TABLE t ADD FOREIGN KEY (id, |", "DROP TABLE a, |", "TRUNCATE TABLE a, |", "ANALYZE TABLE a, |",
+      "GRANT SELECT ON |", "GRANT SELECT, |", "GRANT SELECT (|", "REVOKE SELECT ON |", "INSERT INTO orders (|", "WITH x (|", "WITH x (a, |",
+    ]) assert.deepEqual(offeredFunctions(sql, engine), [], sql);
+    for (const sql of [
+      "CREATE TABLE t (d date DEFAULT |", "CREATE TABLE t (d date DEFAULT (|", "CREATE TABLE t (id int, CHECK (|", "CREATE TABLE t (id int CHECK (nullif(id, |",
+      "CREATE TABLE t (a int, b int GENERATED ALWAYS AS (|", "CREATE INDEX i ON orders (id) WHERE |", "CREATE VIEW v AS SELECT |", "CREATE VIEW v AS SELECT id, |",
+      "CREATE TABLE t AS SELECT id FROM orders WHERE id = |", "CREATE VIEW v AS SELECT * FROM orders o JOIN customers c ON |",
+      "CREATE VIEW v AS WITH x AS (SELECT |", "EXPLAIN SELECT |", "EXPLAIN DELETE FROM orders WHERE |", "SET @x = |", "CALL p(|", "CALL p(1, |",
+    ]) assert.ok(offeredFunctions(sql, engine).includes("NOW"), sql);
+  });
+  test(`${engine}: a finished keyword is never turned into a function by Enter`, () => {
+    // Enter accepts the first suggestion: "x IS null" must stay so, not become NULLIF.
+    for (const sql of [
+      "SELECT * FROM orders WHERE id IS null|", "SELECT * FROM orders WHERE id = null|", "SELECT * FROM orders WHERE id IS NOT null|",
+      "SELECT * FROM orders WHERE id = 1 and|", "SELECT * FROM orders WHERE id = 1 or|", "SELECT * FROM orders WHERE not|",
+      "SELECT * FROM orders WHERE id = true|", "SELECT * FROM orders WHERE id = false|",
+      "SELECT * FROM orders ORDER BY id asc|", "SELECT * FROM orders ORDER BY id desc|",
+    ]) assert.deepEqual(offeredFunctions(sql, engine), [], sql);
+  });
+  test(`${engine}: function names follow the keyword case, except the ones written in one way only`, () => {
+    const names = (sql, keywordCase) => offeredFunctions(sql, engine, keywordCase);
+    assert.ok(names("SELECT |", "upper").includes("DATE_FORMAT"));
+    assert.ok(names("SELECT |", "lower").includes("date_format"));
+    assert.ok(names("SELECT da|", "preserve").includes("date_format"));
+    assert.ok(names("SELECT DA|", "preserve").includes("DATE_FORMAT"));
+    for (const keywordCase of ["upper", "lower", "preserve"]) assert.ok(names("SELECT |", keywordCase).includes("toDate"));
+  });
+  test(`${engine}: a function appears once, columns come before it, and no console command appears`, () => {
+    const options = offered("SELECT | FROM orders", engine);
+    assert.equal(options.filter((option) => option.label === "COUNT").length, 1);
+    const column = options.find((option) => option.displayLabel === "total"), named = options.find((option) => option.label === "TOTAL_OF");
+    assert.ok((column.boost ?? 0) > (named.boost ?? 0));
+    const every = new Set(offered("|", engine).concat(options).map((option) => option.label.toLowerCase()));
+    for (const command of ["pager", "nopager", "rehash", "quit", "ego", "fullschema", "bail"]) assert.ok(!every.has(command), command);
+  });
+}
+
+test("a column with a function's name stays the column", () => {
+  const data = { defaultSchema: "main", tables: [table("releases", ["floor", "id"])] };
+  const sql = "select * from releases where ";
+  const options = completeSql(sql, sql.length, data, "sqlite", "lower", true, undefined, functions).options.filter((option) => option.label === "floor");
+  assert.deepEqual(options.map((option) => option.type), ["property"]);
+});
+
+test("SQL Server's TOP and PostgreSQL's DISTINCT ON come before the first value", () => {
+  for (const sql of ["SELECT TOP 10 |", "SELECT TOP (10) |", "SELECT TOP (@n + 1) |", "SELECT DISTINCT TOP 5 |", "SELECT TOP 10 PERCENT |", "SELECT TOP (10) WITH TIES |", "SELECT TOP 10 id, |"]) assert.ok(offeredFunctions(sql, "sqlserver").includes("NOW"), sql);
+  for (const sql of ["SELECT TOP |", "SELECT TOP 10 * |", "SELECT TOP 10 id |", "SELECT TOP (10) id, (1) |", "SELECT 10 |"]) assert.deepEqual(offeredFunctions(sql, "sqlserver"), [], sql);
+  assert.ok(offeredFunctions("SELECT DISTINCT ON (id) | FROM orders", "postgres").includes("NOW"));
+});
+
+test("MySQL's ON DUPLICATE KEY UPDATE sets the columns of the table inserted into", () => {
+  const start = "INSERT INTO orders (id) VALUES (1) ON DUPLICATE KEY UPDATE ";
+  for (const engine of ["mysql", "mariadb"]) {
+    const kinds = (sql) => [...new Set(offered(sql, engine).map((option) => option.type))].sort();
+    assert.deepEqual(kinds(`${start}|`), ["property"]);
+    assert.deepEqual(kinds(`${start}total = |`), ["function", "property"]);
+    assert.deepEqual(kinds(`${start}total = 1, |`), ["property"]);
+    // A column with a table's name is still a column there.
+    assert.ok(offered(`${start}customers = |`, engine).some((option) => option.label === "total"));
+    assert.deepEqual(kinds("UPDATE |"), ["class"]);
+  }
+});
+
+test("a very large script keeps its functions and offers no console command", () => {
+  const doc = " ".repeat(300001) + "SELECT ";
+  for (const engine of ["mysql", "sqlite"]) {
+    const state = EditorState.create({ doc, extensions: [sqlDialect(engine).extension] });
+    const labels = sqlCompletionSource(catalog, engine, "upper", functions)(new CompletionContext(state, doc.length, true)).options.map((option) => option.label.toLowerCase());
+    assert.ok(labels.includes("date_format"));
+    for (const command of ["pager", "quit", "bail"]) assert.ok(!labels.includes(command), command);
+  }
+});
 
 test("qualified schemas, escaped identifiers and exact quoted PostgreSQL names", () => {
   for (const engine of engines) {

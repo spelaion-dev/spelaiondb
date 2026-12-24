@@ -1,5 +1,6 @@
 //! Configuration tests with temporary directories and a fake secret backend
-//! (the real keychain and environment are never touched).
+//! (the real keychain and environment are never touched, but for the two `#[ignore]`d
+//! `system_keychain_…` tests, which CI's Windows job runs by name).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -845,23 +846,64 @@ fn json_schemas_are_up_to_date() {
     }
 }
 
-/// The real keychain of this machine (Credential Manager, Keychain or Secret Service). It does
-/// not run by default because it writes to the user's keychain and CI usually has none:
-/// `cargo test -p spelaion-config -- --ignored`. Creates a test entry and deletes it.
+/// An entry a test writes to the system's real keychain. It is this run's alone: taking it fails,
+/// before anything is written, if the keychain already holds that name. It is deleted when it is
+/// dropped, so a failed assertion leaves nothing behind either.
+struct SystemEntry {
+    account: String,
+}
+
+impl SystemEntry {
+    fn take(account: String) -> Self {
+        match SystemBackend.keychain_get(&account) {
+            Ok(None) => Self { account },
+            // Its value is somebody's password: never printed.
+            Ok(Some(_)) => panic!("the keychain already has {account}, which is not this test's"),
+            Err(error) => panic!("reading the system keychain: {error}"),
+        }
+    }
+
+    fn read(&self) -> Option<String> {
+        SystemBackend
+            .keychain_get(&self.account)
+            .expect("reading the entry")
+    }
+}
+
+impl Drop for SystemEntry {
+    fn drop(&mut self) {
+        // Never a panic here: the test may already be failing.
+        if let Err(error) = SystemBackend.keychain_delete(&self.account) {
+            eprintln!("{} is still in the keychain: {error}", self.account);
+        }
+    }
+}
+
+/// A name no other run has, for an entry in the real keychain.
+fn selftest_name() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    format!("selftest-{}-{}", std::process::id(), now.as_nanos())
+}
+
+/// The real keychain of this machine (Credential Manager, Keychain or Secret Service).
+/// `#[ignore]`d because it writes to the user's keychain and a Linux machine may have none: CI's
+/// Windows job runs it by name in a step of its own (`ci.yml`, SDB-715), and so can you:
+/// `cargo test -p spelaion-config --test config -- --ignored system_keychain`.
 #[test]
-#[ignore]
+#[ignore = "writes to the system's real keychain: CI's Windows job runs it by name"]
 fn system_keychain_round_trip() {
     let _turn = crate::serial::file_turn(module_path!());
-    let account = format!("selftest/{}", std::process::id());
+    let entry = SystemEntry::take(selftest_name());
     SystemBackend
-        .keychain_set(&account, "test-value")
+        .keychain_set(&entry.account, "test-value")
         .expect("storing in the keychain");
-    let read = SystemBackend.keychain_get(&account);
+    assert_eq!(entry.read().as_deref(), Some("test-value"));
     SystemBackend
-        .keychain_delete(&account)
+        .keychain_delete(&entry.account)
         .expect("deleting the entry");
-    assert_eq!(read.unwrap().as_deref(), Some("test-value"));
-    assert_eq!(SystemBackend.keychain_get(&account).unwrap(), None);
+    assert_eq!(entry.read(), None);
 }
 
 /// Regression: on Windows, Rust escapes quotes as `\"` and `cmd.exe` does not understand it.
@@ -1107,6 +1149,142 @@ fn invalid_drafts_explain_what_is_wrong() {
             .unwrap_err()
             .message
             .contains("repository")
+    );
+}
+
+/// The form marks each field to fill in or to correct (SDB-741): which ones and why is the
+/// core's, all at once and in the form's order.
+#[test]
+fn a_draft_says_which_fields_it_lacks() {
+    let _turn = crate::serial::file_turn(module_path!());
+    use spelaion_config::{ConnectionField as Field, FieldReason::*, KubernetesDraft};
+    let fx = Fixture::new("draft-fields");
+    fx.write(
+        "user/tunnels/bastion.toml",
+        "schema_version = 1\n[[hops]]\nhost = \"bastion.example.com\"\nuser = \"me\"\n",
+    );
+    fx.write(
+        "user/tunnels/cluster.toml",
+        "schema_version = 1\n[kubernetes]\nresource = \"svc/orders\"\n",
+    );
+    let config = load(Some(&fx.repo()), &fx.user());
+    let problems = |draft: &ConnectionDraft| {
+        draft
+            .field_problems(&config, false)
+            .into_iter()
+            .map(|problem| (problem.field, problem.reason))
+            .collect::<Vec<_>>()
+    };
+    let empty = ConnectionDraft {
+        source: Source::User,
+        folder: String::new(),
+        name: " ".into(),
+        host: String::new(),
+        database: String::new(),
+        user: String::new(),
+        ..postgres_draft()
+    };
+    let all = [
+        (Field::Name, Missing),
+        (Field::Host, Missing),
+        (Field::Database, Missing),
+        (Field::User, Missing),
+    ];
+    assert_eq!(problems(&empty), all);
+    assert_eq!(problems(&postgres_draft()), []);
+
+    // What saving refuses is what the form is told, field by field.
+    let mut filled = empty.clone();
+    for (field, _) in all {
+        assert!(filled.to_file(&config).is_err(), "{field:?} is missing");
+        assert_eq!(problems(&filled)[0].0, field);
+        match field {
+            Field::Name => filled.name = "Orders".into(),
+            Field::Host => filled.host = "db.internal".into(),
+            Field::Database => filled.database = "orders".into(),
+            Field::User => filled.user = "app".into(),
+            other => panic!("{other:?}"),
+        }
+    }
+    filled.to_file(&config).unwrap();
+    assert_eq!(problems(&filled), []);
+
+    // A file engine: its file, and no server nor login.
+    let file = ConnectionDraft {
+        engine: Engine::Sqlite,
+        ..empty.clone()
+    };
+    assert_eq!(
+        problems(&file),
+        [(Field::Name, Missing), (Field::Database, Missing)]
+    );
+    // MySQL opens with no default database.
+    let mysql = ConnectionDraft {
+        engine: Engine::Mysql,
+        name: "日本".into(),
+        ..empty.clone()
+    };
+    assert_eq!(
+        problems(&mysql),
+        [
+            (Field::Name, Unusable),
+            (Field::Host, Missing),
+            (Field::User, Missing)
+        ]
+    );
+    // An edited connection keeps its file, whatever its name becomes.
+    assert_eq!(
+        mysql.field_problems(&config, true)[0].field,
+        Field::Host,
+        "a name with no letter is only a problem for a new file"
+    );
+
+    // An SSH profile leads to a host, which has to be named; a Kubernetes one does not.
+    let without_host = ConnectionDraft {
+        host: String::new(),
+        ..filled.clone()
+    };
+    let through = |tunnel: &str| ConnectionDraft {
+        tunnel: tunnel.into(),
+        ..without_host.clone()
+    };
+    assert_eq!(problems(&through("bastion")), [(Field::Host, Missing)]);
+    assert_eq!(problems(&through("cluster")), []);
+    let kubernetes = ConnectionDraft {
+        kubernetes: Some(KubernetesDraft::default()),
+        ..without_host.clone()
+    };
+    assert_eq!(
+        problems(&kubernetes),
+        [(Field::KubernetesResource, Missing)]
+    );
+
+    for (variable, reason) in [(" ", Missing), ("1ABC", Unusable), ("A-B", Unusable)] {
+        let draft = ConnectionDraft {
+            password: PasswordChoice::Env(variable.into()),
+            ..filled.clone()
+        };
+        assert_eq!(
+            problems(&draft),
+            [(Field::PasswordVariable, reason)],
+            "{variable}"
+        );
+    }
+}
+
+/// An error about a draft with no name yet names no file, so nothing goes before its message.
+#[test]
+fn an_error_about_no_file_is_only_its_message() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("draft-no-file");
+    let config = load(Some(&fx.repo()), &fx.user());
+    let unnamed = ConnectionDraft {
+        name: String::new(),
+        ..postgres_draft()
+    };
+    assert_eq!(
+        unnamed.to_file(&config).unwrap_err().to_string(),
+        "the name needs at least one letter or digit"
     );
 }
 
@@ -1725,6 +1903,7 @@ fn hop(host: &str, user: &str, auth: Vec<SshAuth>, password: PasswordChoice) -> 
 
 fn two_hop_tunnel() -> TunnelDraft {
     TunnelDraft {
+        before: None,
         source: Source::Workspace,
         name: "Bastion EU".into(),
         hops: vec![
@@ -2697,6 +2876,7 @@ fn proxies_are_written_without_their_password_and_resolved() {
     let backend = FakeBackend::default();
     // A proxy alone: no hops.
     let draft = TunnelDraft {
+        before: None,
         source: Source::User,
         name: "Corp proxy".into(),
         hops: Vec::new(),
@@ -2856,6 +3036,7 @@ fn socks4_proxies_load_without_a_password_and_refuse_one() {
     proxy.kind = ProxyType::Socks4;
     proxy.password = PasswordChoice::None;
     let mut draft = TunnelDraft {
+        before: None,
         source: Source::User,
         name: "Socks four".into(),
         hops: Vec::new(),
@@ -2888,6 +3069,7 @@ fn invalid_proxies_explain_what_is_wrong() {
     let config = load(Some(&fx.repo()), &fx.user());
     let error = |draft: TunnelDraft| draft.to_file(&config).unwrap_err().message;
     let alone = |proxy: Option<ProxyDraft>| TunnelDraft {
+        before: None,
         source: Source::User,
         name: "p".into(),
         hops: Vec::new(),
@@ -3074,6 +3256,30 @@ fn tunnel_paths_are_relative_to_the_tunnels_layer() {
         r.params.ca_certificate.as_deref(),
         Some(fx.repo().join("certs/ca.pem").as_path())
     );
+}
+
+/// An `identity_file` left empty, or whose variable is, names no key, as the editor's empty
+/// field: it is not the folder it would be relative to.
+#[test]
+fn an_empty_key_file_names_none() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("empty-key-file");
+    fx.write("user/user.toml", "[vars]\nno_key = \"\"\n");
+    fx.write("repo/.spelaion/connections/app.toml", &through("bastion"));
+    let backend = FakeBackend::default();
+    for empty in ["", " ", "${user.no_key}"] {
+        fx.write(
+            "repo/.spelaion/tunnels/bastion.toml",
+            &KEYED_TUNNEL.replace("../keys/id_ed25519", empty),
+        );
+        let config = load(Some(&fx.repo()), &fx.user());
+        assert!(config.problems.is_empty(), "{:?}", config.problems);
+        let trust = fx.trusted();
+        let r = Resolver::new(&config, &trust, &backend)
+            .resolve(&ws("app"))
+            .unwrap();
+        assert_eq!(r.tunnel.unwrap().hops[0].identity_file, None, "{empty:?}");
+    }
 }
 
 /// Two projects with a connection of the same name used to share its keychain entry, so the
@@ -4788,38 +4994,35 @@ fn the_editor_is_told_whether_a_password_is_stored_never_its_value() {
 }
 
 /// Saving from the form against the system's real keychain: the password is there
-/// afterwards and the editor is told so. Not run by default, like
+/// afterwards and the editor is told so. `#[ignore]`d and run by CI's Windows job like
 /// `system_keychain_round_trip`; on Linux run it inside a D-Bus session of its own with a
 /// test Secret Service, never against the user's keyring.
 #[test]
-#[ignore]
+#[ignore = "writes to the system's real keychain: CI's Windows job runs it by name"]
 fn system_keychain_keeps_a_password_saved_from_the_form() {
     let _turn = crate::serial::file_turn(module_path!());
     let fx = Fixture::new("system-keychain-form");
     let config = load(Some(&fx.repo()), &fx.user());
     let draft = ConnectionDraft {
         source: Source::User,
-        name: format!("selftest-{}", std::process::id()),
+        name: selftest_name(),
         ..postgres_draft()
     };
-    let id = add_connection(
+    // Its entry is taken before saving, so it goes away even if saving fails halfway.
+    let id = draft.id(&config).unwrap();
+    let stored = SystemEntry::take(connection_account(&config, &id));
+    let saved = add_connection(
         &config,
         &draft,
         Some(&Secret::new("saved-from-the-form")),
         &SystemBackend,
     )
     .expect("saving with the system keychain");
+    assert_eq!(saved, id);
     let config = load(Some(&fx.repo()), &fx.user());
     let entry = config.connection(&id).unwrap();
-    let stored = connection_password_stored(&config, entry, &SystemBackend);
-    let read = SystemBackend.keychain_get(&connection_account(&config, &id));
+    assert!(connection_password_stored(&config, entry, &SystemBackend));
+    assert_eq!(stored.read().as_deref(), Some("saved-from-the-form"));
     delete_connection(&config, &id, &SystemBackend).expect("deleting it");
-    assert!(stored);
-    assert_eq!(read.unwrap().as_deref(), Some("saved-from-the-form"));
-    assert_eq!(
-        SystemBackend
-            .keychain_get(&connection_account(&config, &id))
-            .unwrap(),
-        None
-    );
+    assert_eq!(stored.read(), None);
 }

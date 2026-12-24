@@ -2,12 +2,12 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use spelaion_config::{
-    Engine, Password, ProxyType, ResolvedConnection, ResolvedHop, ResolvedProxy, ResolvedSsm,
-    ResolvedTunnel, SshAuth, TunnelPasswords,
+    ConnectionId, Engine, Password, ProxyType, ResolvedBefore, ResolvedConnection, ResolvedHop,
+    ResolvedProxy, ResolvedSsm, ResolvedTunnel, SshAuth, TunnelPasswords,
 };
 use spelaion_driver_api::{
     ConnectParams, Connection, Dialect, Driver, DriverError, Remote, RemoteCommand, RemoteControl,
@@ -20,6 +20,8 @@ use spelaion_ssh::{
 };
 use tokio::sync::watch;
 
+use crate::before::{BeforeError, BeforeRuns, run_before};
+use crate::conn_test::{Redactor, learn_connection_secrets};
 use crate::kube::{KubeError, KubeTunnel};
 use crate::session_setup::{SetupError, SetupReport, apply_session_setup, setup_is_restricted};
 use crate::{ResultStore, Session};
@@ -455,6 +457,11 @@ pub enum OpenError {
     #[error("{0}")]
     Kube(#[from] KubeError),
 
+    /// The network profile's program did not let the route open (ADR-076). This text never has
+    /// what the program wrote: [`OpenError::shown`] does.
+    #[error("{0}")]
+    Before(#[from] BeforeError),
+
     #[error("{0}")]
     Driver(#[from] DriverError),
 
@@ -488,6 +495,33 @@ pub enum OpenError {
     RefusedServer(String),
 }
 
+impl OpenError {
+    /// The error for the person who connects, with what a network profile's program wrote
+    /// (ADR-076, point 6). Never for a log, a history, an audit or an agent: `to_string` is
+    /// what goes there.
+    pub fn shown(&self) -> String {
+        match self {
+            OpenError::Before(e) => e.shown(),
+            OpenError::PasswordRequired { .. }
+            | OpenError::UnknownEngine(_)
+            | OpenError::ExternalEngineMissing { .. }
+            | OpenError::Tunnel(_)
+            | OpenError::Kube(_)
+            | OpenError::Driver(_)
+            | OpenError::Timeout { .. }
+            | OpenError::Setup(_)
+            | OpenError::NoReadOnlyBarrier(_)
+            | OpenError::FileFolder(_)
+            | OpenError::Cleartext(_)
+            | OpenError::RefusedServer(_) => self.to_string(),
+        }
+    }
+}
+
+/// A direct route a network profile's program prepared (ADR-076): nothing of ours is open. It
+/// is pooled like a tunnel, so the program does not run again while a session uses the route.
+struct PreparedRoute;
+
 /// Open tunnels, shared between connections (ADR-004): two tabs against the same database,
 /// or two databases behind the same bastion, use a single SSH chain. It only keeps weak
 /// references: the tunnel closes when its last connection closes.
@@ -496,6 +530,12 @@ pub struct TunnelPool {
     tunnels: tokio::sync::Mutex<HashMap<TunnelPoolKey, Weak<Tunnel>>>,
     /// Kubernetes tunnels (ADR-015), shared the same way.
     kube: tokio::sync::Mutex<HashMap<String, Weak<KubeTunnel>>>,
+    /// Direct routes a profile's program prepared (ADR-076), shared the same way.
+    prepared: tokio::sync::Mutex<HashMap<String, Weak<PreparedRoute>>>,
+    /// One opening at a time of each route with a `[before]`, by its key: its program may take
+    /// minutes, and the pool's own locks are not held meanwhile.
+    openings: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
+    before: BeforeRuns,
 }
 
 impl TunnelPool {
@@ -529,6 +569,8 @@ impl TunnelPool {
     /// outlive a program that exits without dropping its pool (Tauri ends with
     /// `process::exit`), so the app calls this when it is about to exit.
     pub async fn close_all(&self) {
+        // First: an opening waits for its program.
+        self.before.stop_all().await;
         let ssh: Vec<Arc<Tunnel>> = self
             .tunnels
             .lock()
@@ -551,6 +593,69 @@ impl TunnelPool {
         }
     }
 
+    /// The turn to open the route `key`, kept until it is dropped.
+    async fn opening(&self, key: String) -> tokio::sync::OwnedMutexGuard<()> {
+        let turn = {
+            let mut openings = self.openings.lock().expect("lock poisoned");
+            openings.retain(|_, turn| turn.strong_count() > 0);
+            match openings.get(&key).and_then(Weak::upgrade) {
+                Some(turn) => turn,
+                None => {
+                    let turn = Arc::new(tokio::sync::Mutex::new(()));
+                    openings.insert(key, Arc::downgrade(&turn));
+                    turn
+                }
+            }
+        };
+        turn.lock_owned().await
+    }
+
+    /// A direct route: `before` runs unless a session already uses it.
+    async fn get_or_prepare(
+        &self,
+        key: String,
+        before: &ResolvedBefore,
+        redactor: &Redactor,
+    ) -> Result<Arc<PreparedRoute>, BeforeError> {
+        let _turn = self.opening(key.clone()).await;
+        {
+            let mut prepared = self.prepared.lock().await;
+            prepared.retain(|_, route| route.strong_count() > 0);
+            if let Some(route) = prepared.get(&key).and_then(Weak::upgrade) {
+                return Ok(route);
+            }
+        }
+        run_before(before, redactor, &self.before).await?;
+        let route = Arc::new(PreparedRoute);
+        self.prepared
+            .lock()
+            .await
+            .insert(key, Arc::downgrade(&route));
+        Ok(route)
+    }
+
+    /// A Kubernetes tunnel, running `before` first when a new one is started.
+    async fn get_or_prepare_kube(
+        &self,
+        key: String,
+        spec: &spelaion_config::ResolvedKubernetes,
+        before: Option<&ResolvedBefore>,
+        redactor: &Redactor,
+    ) -> Result<Arc<KubeTunnel>, BeforeError> {
+        let Some(before) = before else {
+            return Ok(self.get_or_start_kube(key, spec).await);
+        };
+        let _turn = self.opening(key.clone()).await;
+        let open = self.kube.lock().await.get(&key).and_then(Weak::upgrade);
+        if let Some(tunnel) = open
+            && reusable(&tunnel.state().borrow())
+        {
+            return Ok(tunnel);
+        }
+        run_before(before, redactor, &self.before).await?;
+        Ok(self.get_or_start_kube(key, spec).await)
+    }
+
     async fn get_or_start_kube(
         &self,
         key: String,
@@ -567,6 +672,30 @@ impl TunnelPool {
         let tunnel = Arc::new(KubeTunnel::new(spec.clone()));
         tunnels.insert(key, Arc::downgrade(&tunnel));
         tunnel
+    }
+
+    /// An SSH tunnel, running `before` first when a new one is opened.
+    async fn get_or_prepare_ssh(
+        &self,
+        key: TunnelPoolKey,
+        spec: &TunnelSpec,
+        known_hosts: &KnownHosts,
+        ui: Arc<dyn Interaction>,
+        before: Option<&ResolvedBefore>,
+        redactor: &Redactor,
+    ) -> Result<Arc<Tunnel>, OpenError> {
+        let Some(before) = before else {
+            return Ok(self.get_or_connect(key, spec, known_hosts, ui).await?);
+        };
+        let _turn = self.opening(format!("{key:?}")).await;
+        let open = self.tunnels.lock().await.get(&key).and_then(Weak::upgrade);
+        if let Some(tunnel) = open
+            && reusable(&tunnel.state().borrow())
+        {
+            return Ok(tunnel);
+        }
+        run_before(before, redactor, &self.before).await?;
+        Ok(self.get_or_connect(key, spec, known_hosts, ui).await?)
     }
 
     async fn get_or_connect(
@@ -657,13 +786,41 @@ pub struct OpenOptions {
 enum ActiveTunnel {
     Ssh(Arc<Tunnel>),
     Kube(Arc<KubeTunnel>),
+    /// None: a direct route its network profile's program prepared (ADR-076). Held so that the
+    /// program does not run again while the route is in use.
+    Direct(#[allow(dead_code)] Arc<PreparedRoute>),
+}
+
+impl ActiveTunnel {
+    /// The tunnel's state; a direct route has none.
+    fn state(&self) -> Option<watch::Receiver<TunnelState>> {
+        match self {
+            ActiveTunnel::Ssh(tunnel) => Some(tunnel.state()),
+            ActiveTunnel::Kube(tunnel) => Some(tunnel.state()),
+            ActiveTunnel::Direct(_) => None,
+        }
+    }
+
+    /// Closes the tunnel if nothing else uses it.
+    async fn close_if_last(self) {
+        match self {
+            ActiveTunnel::Ssh(tunnel) if Arc::strong_count(&tunnel) == 1 => tunnel.close().await,
+            ActiveTunnel::Kube(tunnel) if Arc::strong_count(&tunnel) == 1 => tunnel.close().await,
+            ActiveTunnel::Ssh(_) | ActiveTunnel::Kube(_) | ActiveTunnel::Direct(_) => {}
+        }
+    }
 }
 
 /// An open connection. The tunnel lives as long as the session.
 pub struct OpenConnection {
     // Field order = drop order: first the session, then the tunnel.
     pub session: Session,
+    /// What it was opened from. Its `id` is the one it had then: a connection moved to another
+    /// folder keeps its open sessions, so who needs its identity asks [`Self::connection_id`],
+    /// and who opens or resolves again takes [`Self::resolved_now`].
     pub resolved: ResolvedConnection,
+    /// Its identifier since it moved to another folder; `None` if it has not.
+    moved: std::sync::RwLock<Option<ConnectionId>>,
     /// What the connection's session setup did (ADR-037).
     pub setup: SetupReport,
     /// For a folder of files (SDB-316), the views made of it and the files left out.
@@ -710,12 +867,31 @@ impl Liveness {
 }
 
 impl OpenConnection {
+    /// The connection's identifier now, which a move to another folder changes.
+    pub fn connection_id(&self) -> ConnectionId {
+        self.moved
+            .read()
+            .expect("lock poisoned")
+            .clone()
+            .unwrap_or_else(|| self.resolved.id.clone())
+    }
+
+    /// Its connection moved to `id`: the session goes on as it is, under the new identifier.
+    pub fn moved_to(&self, id: ConnectionId) {
+        *self.moved.write().expect("lock poisoned") = Some(id);
+    }
+
+    /// What it was opened from, under its identifier now.
+    pub fn resolved_now(&self) -> ResolvedConnection {
+        ResolvedConnection {
+            id: self.connection_id(),
+            ..self.resolved.clone()
+        }
+    }
+
     /// Tunnel state, if the connection goes through one.
     pub fn tunnel_state(&self) -> Option<watch::Receiver<TunnelState>> {
-        self.tunnel.as_ref().map(|t| match t {
-            ActiveTunnel::Ssh(t) => t.state(),
-            ActiveTunnel::Kube(t) => t.state(),
-        })
+        self.tunnel.as_ref().and_then(ActiveTunnel::state)
     }
 
     /// What says whether this connection can still be used, to read while a call holds it.
@@ -733,16 +909,20 @@ impl OpenConnection {
             session, tunnel, ..
         } = self;
         drop(session);
-        match tunnel {
-            Some(ActiveTunnel::Ssh(tunnel)) if Arc::strong_count(&tunnel) == 1 => {
-                tunnel.close().await
-            }
-            Some(ActiveTunnel::Kube(tunnel)) if Arc::strong_count(&tunnel) == 1 => {
-                tunnel.close().await
-            }
-            Some(ActiveTunnel::Ssh(_) | ActiveTunnel::Kube(_)) | None => {}
+        if let Some(tunnel) = tunnel {
+            tunnel.close_if_last().await;
         }
     }
+}
+
+/// What the sessions opened with [`OpenOptions::read_only_session`] run, which decides what the
+/// server must hold for them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadsFor {
+    /// What a user or an agent wrote: the engine's read-only transaction must stop its writes.
+    AnyRead,
+    /// Only [`crate::data_search`], whose statements the core writes (ADR-091).
+    DataSearch,
 }
 
 /// Opens the connection: if it has a tunnel, opens it first and connects the driver to its
@@ -752,6 +932,34 @@ pub async fn open_connection(
     engines: &Engines,
     options: OpenOptions,
     results: Arc<ResultStore>,
+) -> Result<OpenConnection, OpenError> {
+    open_for(resolved, engines, options, results, ReadsFor::AnyRead).await
+}
+
+/// Opens the session of its own a data search runs in, for reads only whatever `options` says.
+/// It also opens on a server whose read-only transaction holds nothing where the search was
+/// checked to need none ([`crate::ServerFamily::searches_without_read_only_transaction`]); any
+/// other read is still refused on that session. A read-only connection is refused there as
+/// always.
+pub async fn open_data_search_connection(
+    resolved: ResolvedConnection,
+    engines: &Engines,
+    options: OpenOptions,
+    results: Arc<ResultStore>,
+) -> Result<OpenConnection, OpenError> {
+    let options = OpenOptions {
+        read_only_session: true,
+        ..options
+    };
+    open_for(resolved, engines, options, results, ReadsFor::DataSearch).await
+}
+
+async fn open_for(
+    resolved: ResolvedConnection,
+    engines: &Engines,
+    options: OpenOptions,
+    results: Arc<ResultStore>,
+    reads_for: ReadsFor,
 ) -> Result<OpenConnection, OpenError> {
     let driver = engines.driver_for(&resolved)?;
     let dialect = engines.dialect_for(&resolved)?;
@@ -855,7 +1063,10 @@ pub async fn open_connection(
                 .flatten();
             let reads = options
                 .read_only_session
-                .then(|| family.read_only_transactions_refusal())
+                .then(|| match reads_for {
+                    ReadsFor::AnyRead => family.read_only_transactions_refusal(),
+                    ReadsFor::DataSearch => family.data_search_refusal(),
+                })
                 .flatten();
             read_only.or(reads)
         })
@@ -876,16 +1087,15 @@ pub async fn open_connection(
         session = session.with_database_file(file);
     }
     // A tunnel that goes down takes its sessions with it (ADR-028).
-    match &tunnel {
-        Some(ActiveTunnel::Ssh(t)) => session.health_handle().watch_tunnel(t.state()),
-        Some(ActiveTunnel::Kube(t)) => session.health_handle().watch_tunnel(t.state()),
-        None => {}
+    if let Some(state) = tunnel.as_ref().and_then(ActiveTunnel::state) {
+        session.health_handle().watch_tunnel(state);
     }
     // The session starts as its connection says, every time it opens (ADR-037).
     let restricted = options.read_only_session || setup_is_restricted(&resolved);
     let mut open = OpenConnection {
         session,
         resolved,
+        moved: std::sync::RwLock::new(None),
         setup: SetupReport::default(),
         folder,
         tunnel,
@@ -962,7 +1172,8 @@ async fn stays_in_its_database(
     }
 }
 
-/// Opens the tunnel a connection goes through, if any, and points `params` at its local end:
+/// Opens the tunnel a connection goes through, if any, after the program its network profile
+/// runs first (ADR-076), and points `params` at its local end:
 /// `connect_addr` for a database reached through a forward, `remote` for a SQLite file on the
 /// last hop (ADR-018). Tunnels come from the shared pool.
 async fn start_tunnel(
@@ -972,22 +1183,38 @@ async fn start_tunnel(
     known_hosts: &KnownHosts,
     interaction: Arc<dyn Interaction>,
 ) -> Result<Option<ActiveTunnel>, OpenError> {
+    let before = resolved.before.as_ref();
+    // What the program writes is redacted as the connection test's texts are.
+    let redactor = Redactor::new();
+    learn_connection_secrets(&redactor, resolved);
+    if let Some(password) = &params.password {
+        redactor.add(password.expose());
+    }
     let tunnel = match (&resolved.tunnel, &resolved.kubernetes) {
-        (None, None) => None,
+        (None, None) => match before {
+            None => None,
+            Some(before) => {
+                let key = format!("{:?}|{before:?}", resolved.id.source);
+                let route = tunnels.get_or_prepare(key, before, &redactor).await?;
+                Some(ActiveTunnel::Direct(route))
+            }
+        },
         // Kubernetes: the connection's port is the remote port of the resource (ADR-015).
         // The configuration never has both: an SSH tunnel would be ignored here.
         (_, Some(kubernetes)) => {
-            let key = format!("{:?}|{kubernetes:?}", resolved.id.source);
-            let tunnel = tunnels.get_or_start_kube(key, kubernetes).await;
+            let key = format!("{:?}|{kubernetes:?}|{before:?}", resolved.id.source);
+            let tunnel = tunnels
+                .get_or_prepare_kube(key, kubernetes, before, &redactor)
+                .await?;
             params.connect_addr = Some(tunnel.forward(params.port).await?);
             Some(ActiveTunnel::Kube(tunnel))
         }
         (Some(resolved_tunnel), None) => {
             let spec = tunnel_spec(resolved_tunnel);
-            let key = tunnel_pool_key(resolved.id.source, resolved_tunnel);
+            let key = tunnel_pool_key(resolved.id.source, resolved_tunnel, before);
             let known_hosts = team_known_hosts(resolved_tunnel, known_hosts);
             let tunnel = tunnels
-                .get_or_connect(key, &spec, &known_hosts, interaction)
+                .get_or_prepare_ssh(key, &spec, &known_hosts, interaction, before, &redactor)
                 .await?;
             if resolved.engine == Engine::Sqlite {
                 // The file is on the last hop: its sqlite3 is run there (ADR-018).
@@ -1029,21 +1256,15 @@ pub struct Route {
 impl Route {
     /// Closes the tunnel too if nothing else uses it.
     pub async fn close(self) {
-        match self.tunnel {
-            Some(ActiveTunnel::Ssh(tunnel)) if Arc::strong_count(&tunnel) == 1 => {
-                tunnel.close().await
-            }
-            Some(ActiveTunnel::Kube(tunnel)) if Arc::strong_count(&tunnel) == 1 => {
-                tunnel.close().await
-            }
-            Some(ActiveTunnel::Ssh(_) | ActiveTunnel::Kube(_)) | None => {}
+        if let Some(tunnel) = self.tunnel {
+            tunnel.close_if_last().await;
         }
     }
 }
 
 /// Opens a connection's route: its SSH tunnel (hops, a proxy, or a proxy alone), its Kubernetes
-/// forward, or nothing, from the same pool as its sessions, so an open connection's tunnel is
-/// reused. A SQLite file on a server has no address to give.
+/// forward, or nothing, after its network profile's program, from the same pool as its sessions,
+/// so an open connection's tunnel is reused. A SQLite file on a server has no address to give.
 pub async fn open_route(
     resolved: &ResolvedConnection,
     options: RouteOptions,
@@ -1083,7 +1304,8 @@ pub async fn open_route(
 /// Opens a tunnel and closes it again, to check it from the UI before saving. A typed
 /// password (`passwords.hops[i]` for hop `i`, `passwords.proxy`) is used when it would
 /// otherwise be asked; unknown hosts and other questions go through `interaction` as usual.
-/// Nothing is reused or kept.
+/// Nothing is reused or kept. The profile's `[before]` is not run here:
+/// [`crate::test_network_profile`] does.
 pub async fn test_tunnel(
     tunnel: &ResolvedTunnel,
     passwords: TunnelPasswords,
@@ -1152,8 +1374,8 @@ pub(crate) fn team_known_hosts(tunnel: &ResolvedTunnel, base: &KnownHosts) -> Kn
 
 /// What tells one pooled SSH tunnel from another: the connection's layer, the folder whose
 /// profile it is, the teams' `known_hosts` it is verified against (ADR-075), and its name,
-/// settings, proxy, SSM and hops. Two folders' profiles of the same name and settings, or one
-/// profile checked against different folders' host keys, are never one chain. Secrets are not
+/// settings, proxy, SSM, hops and `[before]`. Two folders' profiles of the same name and
+/// settings, or one profile checked against different folders' host keys, are never one chain. Secrets are not
 /// part of the key (their Debug is `***`).
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct TunnelPoolKey {
@@ -1161,10 +1383,21 @@ struct TunnelPoolKey {
     team_hosts: Vec<spelaion_ssh::KnownHostsFile>,
 }
 
-fn tunnel_pool_key(source: spelaion_config::Source, tunnel: &ResolvedTunnel) -> TunnelPoolKey {
+fn tunnel_pool_key(
+    source: spelaion_config::Source,
+    tunnel: &ResolvedTunnel,
+    before: Option<&ResolvedBefore>,
+) -> TunnelPoolKey {
     let profile = format!(
-        "{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}",
-        source, tunnel.folder, tunnel.name, tunnel.options, tunnel.proxy, tunnel.ssm, tunnel.hops
+        "{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}",
+        source,
+        tunnel.folder,
+        tunnel.name,
+        tunnel.options,
+        tunnel.proxy,
+        tunnel.ssm,
+        tunnel.hops,
+        before
     );
     TunnelPoolKey {
         profile,
@@ -1341,6 +1574,7 @@ mod tests {
         known_hosts: Vec<spelaion_ssh::KnownHostsFile>,
     ) -> ResolvedTunnel {
         ResolvedTunnel {
+            before: None,
             name: "bastion".into(),
             hops: vec![ResolvedHop {
                 host: "bastion.internal".into(),
@@ -1369,7 +1603,7 @@ mod tests {
     /// same profile is one entry, as before.
     #[test]
     fn two_folders_identical_tunnels_are_two_pool_entries() {
-        let key = |source, tunnel: &ResolvedTunnel| tunnel_pool_key(source, tunnel);
+        let key = |source, tunnel: &ResolvedTunnel| tunnel_pool_key(source, tunnel, None);
         let dir =
             std::env::temp_dir().join(format!("spelaion-tunnel-pool-key-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

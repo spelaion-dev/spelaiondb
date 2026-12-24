@@ -28,7 +28,10 @@
   the smoke tests find it by `.welcome-panel`, `.welcome-actions button.primary` and the
   "Recent connections" and "Recent files" lists. A connection is "used" when `connect` or
   `connect_from_session` opens a session on it; agents, the CLI and connection tests do not
-  count. The user can change a command's keys (SDB-447, ADR-064): read a command's
+  count. The explorer's "Recent connections" section (SDB-708, `RecentSection` in `Sidebar.tsx`)
+  lists the same ones, `explorer.recentConnections` of them, narrowed by the explorer's filters;
+  its rows are not `ConnectionNode`s, so nothing is expanded twice. The core's commands that
+  change the list emit `RecentConnectionsChanged`, which the section reads it again on. The user can change a command's keys (SDB-447, ADR-064): read a command's
   keys with `commandKeys` (the user's or the default), never its `shortcut` alone, and bind the
   SQL editor's keys through `editorKeyBindings` (`editorActions.ts`). The user's changes come
   from the core (`shortcutPreferences.ts`), which checks the keys; the registry judges clashes
@@ -50,7 +53,20 @@
   `scripts/sql-completion.test.mjs` and `scripts/sql-names.test.mjs`) over the catalog the tab
   read in the background (`useCompletionCatalog.ts`): never a query per key or hover, and a
   name that is not certainly one table or column shows nothing. They are hints: nothing is run
-  or decided from them. Smoke test against the real app:
+  or decided from them.
+  The functions it suggests are the core's (`suggested_functions.rs`, SDB-753), read once per
+  engine (`suggestedFunctions.ts`), never CodeMirror's `builtin` words: on MySQL and SQLite those
+  are commands of the console. They come from the agents' lists (ADR-072), plus what a parser
+  reads as syntax (`CAST`); PostgreSQL has a shorter list of its own, without the functions behind
+  operators and types, made by `scripts/suggested-functions-postgres.sh` after the agents' one.
+  DuckDB and Oracle have no agents' list: theirs are made from each engine's catalog by
+  `scripts/suggested-functions-duckdb.sh` and `scripts/suggested-functions-oracle.sh`, and
+  `tests/session_duckdb.rs` and `tests/oracle.rs` check every name against the engine, so a
+  plugin or server that drops one fails there: run the script again.
+  Changing what is suggested never changes what an agent may call. `completeSql` offers them only
+  where a value can start (`valueFollows`) and never for a finished keyword, because Enter accepts
+  the first suggestion: `x IS null` must not become `NULLIF`, nor a new column's name in a `CREATE
+  TABLE` a function. Smoke test against the real app:
   `node apps/desktop/e2e/smoke.mjs` (after building the app and the CLI in one command, so
   nothing is built twice: `npx tauri build --no-bundle -- -p spelaion-desktop -p
   spelaion-cli -p spelaion-plugin-fetch --features spelaion-desktop/e2e`; a release build on
@@ -59,7 +75,8 @@
   the selected cell as `firstCellShows` reads it, `settledBox` for a place to click,
   `twoFrames` before checking that something did not happen), not on a fixed
   `waitForTimeout`, which stays only where nothing observable says the moment has come
-  (SDB-654).
+  (SDB-654). The editor's list of suggestions is on screen before it takes Tab, Enter or the
+  arrows: wait as the "editor suggestions" step does (SDB-776).
   It drives WebView2 over CDP, so the whole test runs on **Windows** only. The app opens the
   debugging port itself, but only in a build with the `e2e` feature, which only the smoke's
   builds turn on and never a release. `open_main_window` passes WebView2 the switches named in
@@ -116,9 +133,18 @@
   `testing/docker/keys` is missing or not in the `authorized_keys` of the checkout whose
   containers run (Compose's `working_dir` label); that name is the third copy of the CI cut.
   Each run writes `e2e-checkout.txt` in its temporary folder, and `full-smoke.ps1` removes only
-  its own checkout's folders and stops only an app that opened its own `examples\demo`. Still
-  shared between concurrent runs: the test servers' fixed tables, and `examples/demo` within one
-  checkout.
+  its own checkout's folders and stops only an app that opened its own `examples\demo`. What a
+  run makes on testing/docker's servers carries its suffix (SDB-664): `own("<name>")` gives
+  `<name>_r<pid in base 36, 7 wide>`; the fixed width keeps one run's name from being the start
+  of another's, since steps find rows by the text they contain. A new step that creates
+  anything on a shared server names it with `own()` (MySQL tables several steps read are
+  module-level constants), finds it by that name rather than by "the first row" or a count, and
+  leaves its drop to `e2e/run-objects.mjs`, which `smoke.mjs`'s last `finally` calls after the
+  app has closed: on the SQL servers it drops whatever the catalogs list with the suffix, on the
+  others the names it knows (OrientDB's class, Couchbase's key, SurrealDB's table and database,
+  the Firestore emulator's project), so a step that adds an object of a new kind there adds it
+  there too. Still shared: `examples/demo` within one checkout, and the fixtures the servers
+  start with, which the steps only read.
   Step selection (SDB-618, `e2e/steps.mjs`, flags in `CONTRIBUTING.md`): `--list`, `--from`,
   `--only` and `--skip` parse `smoke.mjs` with TypeScript and run a copy without the steps left
   out. Without them nothing changes, and CI uses none (it keeps `SPELAION_E2E_UNTIL`). A step is
@@ -145,7 +171,7 @@
   per platform by that platform's app job, which ships it inside the app and uploads its archive,
   SDB-129, so a change to the CLI's packaging goes in both app jobs, notes from
   `docs/releases/vX.Y.Z.md` plus every commit since the previous tag, from
-  `scripts/release-notes.sh`, so commit subjects must read well in a changelog; it leaves out `fixup!`/`squash!` subjects and commits that only touch `docs/agent-map/` or `docs/ui-guidelines.md`); the tag must
+  `scripts/release-notes.sh`, so commit subjects must read well in a changelog; it leaves out `fixup!`/`squash!` subjects and commits that only touch `docs/agent-map/`, `docs/ui-guidelines.md` or `docs/ui/`); the tag must
   match the version in `Cargo.toml` and `tauri.conf.json`. Pushing a branch `release-test/<x>`
   runs the same workflow as a rehearsal: the same installers and CLI archives, uploaded as the
   run's artifacts and checked by `scripts/check-release-plugins.sh` (each pinned plugin next to

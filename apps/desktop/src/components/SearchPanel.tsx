@@ -458,6 +458,7 @@ function TableHits({ connection, outcome }: { connection: ConnectionKey; outcome
   const name = `${outcome.schema}.${outcome.table}`;
   const { status } = outcome;
   if (status.kind === "failed") return <div className="row-note" role="alert">{t("search.tableFailed", { table: name, detail: status.message })}</div>;
+  if (status.kind === "notSearched") return <div className="row-note muted small">{t("search.notSearched", { table: name, reason: status.reason })}</div>;
   if (status.kind !== "searched" || status.hits.length === 0) return null;
   const open = (hit: SearchHitItem) => openTableData(connection, explorerSession(connection), outcome.schema, outcome.table, hit.filter ?? "");
   return (

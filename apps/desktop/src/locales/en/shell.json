@@ -129,8 +129,6 @@
   "refresh": "Refresh",
   "refreshSchema": "Refresh schema",
   "refreshAllSchemas": "Refresh all schemas",
-  "toggleSchema": "Expand or collapse schema {{name}}",
-  "toggleObject": "Expand or collapse {{name}}",
   "viewRowsHint": "Double-click: view rows. Right-click: generate SQL",
   "connectionState": {
     "connected": "Connected",
@@ -145,7 +143,6 @@
   },
   "toggleFolder": "Expand or collapse {{name}}",
   "collapseAllFolders": "Collapse all connection folders",
-  "openObject": "{{name}}: open its definition",
   "openDefinition": "Generate DDL",
   "generatedSql": {
     "title": "Generated SQL",
@@ -257,7 +254,8 @@
     "partitionedBy": "Partitioned by {{method}} on {{key}}.",
     "notPartitioned": "This table is not partitioned, or this connection's engine does not list partitions yet.",
     "dependenciesUnknown": "This connection's engine cannot tell what this object uses or what uses it.",
-    "untracked": "The engine does not record every dependency of these kinds, so some may be missing: {{kinds}}."
+    "untracked": "The engine does not record every dependency of these kinds, so some may be missing: {{kinds}}.",
+    "unrecorded": "No dependency of {{table}} is recorded, but it may have some."
   },
   "newTableElement": {
     "title": "Add to {{section}} of {{table}}",
@@ -321,6 +319,7 @@
       "secretCommand": "A shell command, for a password",
       "onePassword": "1Password's CLI (op), for a password",
       "hopCommand": "A shell command, as the way to the SSH server",
+      "beforeRoute": "A program, before a network profile connects",
       "kubectl": "kubectl",
       "kubeconfig": "A kubeconfig, whose credential plugins kubectl runs",
       "awsCli": "The AWS CLI, for an SSM session",
@@ -354,8 +353,10 @@
     "uncheckedWrite": "DELETE or UPDATE that could not be checked for a WHERE",
     "dataChange": "Changes data where the connection's type asks first",
     "execution": "Runs on a connection that asks before every run",
-    "otherReading": "May not be the statement that runs: it holds a backslash before a quote or a dollar quote, which some servers read otherwise than standard SQL",
+    "otherReading": "May not be the statement that runs: it holds a backslash before a quote, a dollar quote or a carriage return in a comment, which some servers read otherwise than standard SQL",
     "otherReadingExplanation": "{{connection}}'s SQL is read as standard SQL, and its server may read these statements differently: what runs may not be split as shown. Nothing has run yet.",
+    "otherCommentEnd": "May not be the statement that runs: it holds a comment inside a comment, and server versions differ on where the outer one ends",
+    "otherCommentEndExplanation": "What {{connection}} runs depends on its version: some would run text that is inside a comment here. Nothing has run yet.",
     "executionExplanation": "{{connection}} asks before running anything. Nothing has run yet.",
     "more_one": "…and {{count}} more statement",
     "more_other": "…and {{count}} more statements",
@@ -441,6 +442,23 @@
   "copyNames": "Copy {{count}} names",
   "copyQualifiedName": "Copy qualified name",
   "copyQualifiedNames": "Copy {{count}} qualified names",
+  "dropFacts": {
+    "connection": "Connection",
+    "database": "Database",
+    "schema": "Schema",
+    "lost": {
+      "schema": "Everything in it is lost too, its tables' rows included. SpelaionDB cannot bring it back.",
+      "rows": "Its rows are lost with it. SpelaionDB cannot bring them back.",
+      "storedRows": "The rows it stores are lost with it. The tables it reads keep theirs.",
+      "foreignTable": "Only its definition is lost. The rows stay where they are stored.",
+      "view": "Only its definition is lost. The tables it reads keep their rows.",
+      "column": "Its value in every row is lost. SpelaionDB cannot bring them back.",
+      "index": "No rows are lost. Queries that used it may be slower.",
+      "constraint": "No rows are lost. The database stops checking it.",
+      "definition": "Its definition is lost. SpelaionDB cannot bring it back.",
+      "account": "Its privileges are lost, and nothing can log in with it any more."
+    }
+  },
   "objectChange": {
     "renameMenu": "Rename…",
     "renameTitle": "Rename {{name}}",
@@ -499,7 +517,7 @@
     "failed": "Could not change the account: {{detail}}"
   },
   "privileges": {
-    "database": "Grants in database",
+    "grantsDatabase": "Grants in database",
     "menu": "Privileges…",
     "title": "Privileges of {{name}}",
     "has": "What it has",
@@ -674,6 +692,11 @@
   },
   "setActiveSchema": "Set as the editor's schema",
   "activeSchemaHint": "For the active query tab, once it is connected to this connection",
+  "recentConnections": "Recent connections",
+  "recentOpen": "Open a query on {{name}}",
+  "recentHint": "Click to show in the explorer, double-click for a new query",
+  "recentUsedAt": "Last used {{when}}",
+  "removeFromRecent": "Remove from recent",
   "linkWithEditor": "Link with editor",
   "linkWithEditorHint": "Link with editor: the tree shows the active tab's connection, schema and table",
   "addBookmark": "Add bookmark",
@@ -842,6 +865,7 @@
     "done_other": "{{count}} hits in {{tables}} tables.",
     "noColumns_one": "{{count}} table has no column to search with these options.",
     "noColumns_other": "{{count}} tables have no column to search with these options.",
+    "notSearched": "{{table}} was not searched: {{reason}}.",
     "tableFailed": "Could not search {{table}}: {{detail}}",
     "more": "first rows only",
     "openRow": "Open this row in a table data tab",
@@ -951,6 +975,15 @@
   },
   "diagram": {
     "titleSchema": "{{schema}} · ER diagram",
+    "actionsFor": "Actions for {{name}}",
+    "keys": "Diagram. {{next}} and {{previous}} go from one table, note or group to another, the arrows move the chosen one and {{menu}} opens its menu.",
+    "chosen": "{{name}}, {{position}} of {{total}}",
+    "chosenWith_one": "{{name}}, {{position}} of {{total}}. {{formattedCount}} table selected.",
+    "chosenWith_other": "{{name}}, {{position}} of {{total}}. {{formattedCount}} tables selected.",
+    "chosenNone": "Nothing chosen",
+    "moved": "{{name}} moved",
+    "noteCalled": "Note: {{text}}",
+    "groupCalled": "Group: {{name}}",
     "titleFocus": "{{table}} · ER diagram",
     "titleTables_one": "{{count}} table · ER diagram",
     "titleTables_other": "{{count}} tables · ER diagram",
@@ -1145,7 +1178,16 @@
     "created": "Created",
     "updated": "Updated",
     "options": "Options",
-    "persistence": "Persistence"
+    "persistence": "Persistence",
+    "row_format": "Row format",
+    "security_type": "SQL security",
+    "check_option": "Check option",
+    "filegroup": "Filegroup",
+    "partition_scheme": "Partition scheme",
+    "compression": "Compression",
+    "temporal_type": "Temporal table",
+    "memory_optimized": "Memory-optimized",
+    "file": "File"
   },
   "dependencyKinds": {
     "table": "Table",

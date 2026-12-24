@@ -27,9 +27,11 @@ do on each connection.
   tab, wins over every connection; `spelaiondb mcp --read-only` does the same for one server.
 - **Every call is recorded** on your computer: see [Activity log of AI agents](mcp-activity.md).
 
-Agents work on PostgreSQL, MySQL, MariaDB, SQL Server, SQLite and DuckDB, and on Oracle only
-when a DBA has set it up: see [Oracle: read-only mode and AI agents](connections-oracle.md).
-Agents never write on Oracle.
+Agents work on the main SQL engines, such as PostgreSQL, MySQL, SQL Server, SQLite, DuckDB and
+ClickHouse. [Supported engines](../reference/engines.md) says on which ones they can work
+(*Read-only and agents*) and on which they can also write (*Agent writes*). On Oracle they work
+only when a DBA has set it up, and never write: see
+[Oracle: read-only mode and AI agents](connections-oracle.md).
 
 ## Set up an agent
 

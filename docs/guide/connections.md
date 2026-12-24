@@ -2,7 +2,8 @@
 
 Use the **+** button at the top of the sidebar to open **Add connection**. Pick a database from
 the catalog, fill in its form, choose **Test connection**, then **Save**. Testing writes nothing,
-and saving never overwrites an existing connection. The
+and saving never overwrites an existing connection. If something is missing, both mark every
+field to fill in, say what to write in it and take you to the first one. The
 [supported engines reference](../reference/engines.md) lists every engine and what each supports.
 
 A database behind a bastion, a proxy, Kubernetes or AWS SSM is reached through a
@@ -37,6 +38,9 @@ It accepts `postgres://`, `mysql://`, `mariadb://`, `sqlserver://`, their `jdbc:
   pasted connection is always personal.
 - **Password:** kept in the system keychain, asked every time, or read from an environment
   variable. It is never written to the connection file.
+  On Linux, the form warns you if the default keyring only lives in memory: passwords saved in it
+  are lost when it restarts. To keep them, make a saved keyring the default one (in GNOME's
+  *Passwords and Keys*, right-click a keyring and choose **Set as default**).
 
 ## Let AI agents use the connection
 
@@ -87,9 +91,44 @@ database.
 The list is what SpelaionDB opens, not a permission: a statement can still name another database
 (`other.dbo.t`) if the server allows it.
 
+## Google Cloud Spanner
+
+**Database** is `projects/<project>/instances/<instance>/databases/<database>`. Leave **Emulator
+address** empty and put your credential in **Service account key or access token**, as for
+[Firestore](connections-document-stores.md#sign-in-to-google). To use the **emulator**, type its
+address and port instead: it takes no credential.
+
+A connection file written for an earlier version, with `host = "spanner.googleapis.com"` and a
+token, keeps working, unless it turns TLS off or names certificates in `[tls]`. SpelaionDB sends
+a credential to that host only: a file that names another host and a password does not open, and
+says what to remove. An emulator reached through Kubernetes names its address too, for example
+`localhost`.
+
+## Organize connections in folders
+
+- **New folder:** right-click the empty space of the explorer, a folder or a connection and choose
+  **New folder…**. From a folder or a connection, the new one goes inside that folder. Type
+  `prod/eu` to make one inside another.
+- **Move:** drag a connection or a folder. Its row follows the pointer and the folder it would go
+  into lights up. Let go to move it, or press **Escape** to leave it where it was. Hold it over a
+  folded folder to open it, near the top or bottom to scroll, and over **No folder** to take it out
+  of its folder.
+- **Move without the mouse:** **Move to folder…** in its menu, which the **Menu** key or
+  **Shift+F10** opens.
+- **Delete a folder:** **Delete folder** in its menu, once it holds no connections.
+
+You can move a connection while you use it: its tabs, their text and their open transactions stay
+as they are. Its saved password, filters and bookmarks go with it, and its
+saved tasks keep running.
+
+Project connections move among the folders of their own project, and personal ones among the
+personal folders. In a project, your team gets the move when you commit it; git does not keep empty
+folders, so they see a new folder once it holds a connection. Folders are listed by name; the
+connections in a folder cannot be put in an order of your own.
+
 ## Edit or delete a connection
 
-The **⋯** menu next to each connection has **Edit…** and **Delete…**.
+Right-click a connection for **Edit…** and **Delete…**.
 
 - Editing rewrites only the values you change, so comments and settings the form does not show
   are kept.

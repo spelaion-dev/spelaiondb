@@ -17,6 +17,7 @@ use crate::model::{
     ConnectionFile, Engine, IsolationLevel, KubernetesConfig, MaskingConfig, McpConfig, PoolerMode,
     SCHEMA_VERSION, SecretSpec, SessionConfig, TlsConfig, TlsModeConfig, WritePolicy,
 };
+use crate::relocate::destination_parts;
 use crate::secrets::{SecretBackend, SecretRef};
 use crate::vars::home_dir;
 
@@ -104,7 +105,7 @@ pub struct ConnectionDraft {
     /// `Workspace` writes to the repository's `.spelaion/` (shared through git); `User`, to
     /// the personal directory.
     pub source: Source,
-    /// Optional folders, such as `prod/eu`.
+    /// Optional folders, such as `prod/eu`: one that exists by its name on disk, a new one as typed.
     pub folder: String,
     pub name: String,
     /// Free text, over lines if needed; empty for none.
@@ -389,8 +390,10 @@ pub(crate) fn portable_path(path: &str, root: Option<&Path>) -> String {
     path.to_string()
 }
 
-/// The folders of a typed folder path (`Prod / EU` → `["prod", "eu"]`): each part made a slug,
-/// empty parts dropped (`""` is no folder). A part with nothing left of it is an error.
+/// The folders a typed folder path makes when none of it exists (`Prod / EU` → `["prod",
+/// "eu"]`): each part made a slug, empty parts dropped (`""` is no folder). A part with nothing
+/// left of it is an error. Where something is saved is [`destination_parts`], which looks at the
+/// disk first: never this alone.
 pub(crate) fn folder_parts(folder: &str) -> Result<Vec<String>, ConfigError> {
     let normalized = folder.trim().trim_matches('/').replace('\\', "/");
     let mut parts = Vec::new();
@@ -407,9 +410,109 @@ pub(crate) fn folder_parts(folder: &str) -> Result<Vec<String>, ConfigError> {
     Ok(parts)
 }
 
+/// A field of the connection form that can keep it from being saved or tested (SDB-741).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionField {
+    Name,
+    Host,
+    Database,
+    User,
+    /// The environment variable the password comes from.
+    PasswordVariable,
+    KubernetesResource,
+}
+
+impl ConnectionField {
+    /// Its key in a connection file, as the errors about a file name it.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Host => "host",
+            Self::Database => "database",
+            Self::User => "user",
+            Self::PasswordVariable => "password",
+            Self::KubernetesResource => "resource",
+        }
+    }
+}
+
+/// Why a field keeps the form from being saved or tested.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldReason {
+    /// It is empty and the connection needs it.
+    Missing,
+    /// What it says cannot be used: a name with no letter or digit, a variable's name that is
+    /// not one.
+    Unusable,
+}
+
+/// One field of the form to fill in or to correct, and why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldProblem {
+    pub field: ConnectionField,
+    pub reason: FieldReason,
+}
+
 impl ConnectionDraft {
-    /// Identifier (and file path without `.toml`): `folder/slug(name)`.
-    pub fn id(&self) -> Result<ConnectionId, ConfigError> {
+    /// The fields to fill in or to correct before the form can be saved or tested, all of them
+    /// and in the form's order (SDB-741). It says which and why, never a sentence: the form
+    /// marks each one in the user's language. Saving and testing check the same again, with
+    /// everything that belongs to no field. `editing`: the connection keeps its file, so its
+    /// name only has to be there.
+    pub fn field_problems(&self, config: &Config, editing: bool) -> Vec<FieldProblem> {
+        let missing = |field| FieldProblem {
+            field,
+            reason: FieldReason::Missing,
+        };
+        let unusable = |field| FieldProblem {
+            field,
+            reason: FieldReason::Unusable,
+        };
+        let mut problems = Vec::new();
+        if non_empty(&self.name).is_none() {
+            problems.push(missing(ConnectionField::Name));
+        } else if !editing && slug(&self.name).is_empty() {
+            problems.push(unusable(ConnectionField::Name));
+        }
+        let network = !self.engine.is_file();
+        let profile = non_empty(&self.tunnel)
+            .filter(|_| network)
+            .and_then(|name| config.tunnel_for(self.source, &name));
+        let kube_profile = profile.is_some_and(|t| t.file.kubernetes.is_some());
+        let kubernetes = self.kubernetes.as_ref().filter(|_| network);
+        problems.extend(
+            crate::load::missing_fields(
+                self.engine,
+                non_empty(&self.host).filter(|_| network).as_deref(),
+                non_empty(&self.database).is_some(),
+                non_empty(&self.user).is_some(),
+                // An SSH profile leads to a host, which has to be named: only opening the
+                // connection would find it missing.
+                kubernetes.is_some() || kube_profile,
+            )
+            .into_iter()
+            .map(missing),
+        );
+        if self.engine.takes_login()
+            && let PasswordChoice::Env(variable) = &self.password
+        {
+            let variable = variable.trim();
+            if variable.is_empty() {
+                problems.push(missing(ConnectionField::PasswordVariable));
+            } else if !valid_env_var(variable) {
+                problems.push(unusable(ConnectionField::PasswordVariable));
+            }
+        }
+        if !kube_profile && kubernetes.is_some_and(|k| non_empty(&k.resource).is_none()) {
+            problems.push(missing(ConnectionField::KubernetesResource));
+        }
+        problems
+    }
+
+    /// Identifier (and file path without `.toml`) it is saved under in `config`:
+    /// `folder/slug(name)`, where a folder that exists keeps the name it has on disk (`Prod`)
+    /// and only a new one is made a slug, as a move does ([`destination_parts`]).
+    pub fn id(&self, config: &Config) -> Result<ConnectionId, ConfigError> {
         let file = slug(&self.name);
         if file.is_empty() {
             return Err(ConfigError::new(
@@ -417,7 +520,7 @@ impl ConnectionDraft {
                 "the name needs at least one letter or digit",
             ));
         }
-        let mut parts = folder_parts(&self.folder)?;
+        let mut parts = destination_parts(config, self.source, &self.folder)?;
         parts.push(file);
         Ok(ConnectionId {
             source: self.source,
@@ -427,7 +530,7 @@ impl ConnectionDraft {
 
     /// The file this draft will be saved as, validated like the ones loaded from disk.
     pub fn to_file(&self, config: &Config) -> Result<ConnectionFile, ConfigError> {
-        let id = self.id()?;
+        let id = self.id(config)?;
         let path = connections_dir(config, self.source)?.join(format!("{}.toml", id.path));
         self.build_file(config, &path)
     }
@@ -691,7 +794,7 @@ impl ConnectionDraft {
 
     /// An in-memory entry, as if the draft had been saved (to resolve and test it).
     pub(crate) fn entry(&self, config: &Config) -> Result<ConnectionEntry, ConfigError> {
-        let id = self.id()?;
+        let id = self.id(config)?;
         let file_path = connections_dir(config, self.source)?.join(format!("{}.toml", id.path));
         Ok(ConnectionEntry {
             file: self.to_file(config)?,
@@ -727,7 +830,7 @@ pub fn connection_name_taken(
         return ConnectionNameCheck::Free;
     }
     // A folder saving would refuse is left to saving's own error.
-    let Ok(mut parts) = folder_parts(folder) else {
+    let Ok(mut parts) = destination_parts(config, source, folder) else {
         return ConnectionNameCheck::Free;
     };
     let folder = parts.join("/");

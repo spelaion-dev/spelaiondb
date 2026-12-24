@@ -62,6 +62,8 @@ the server.
    (`table_data::key_filter`, as following a foreign key does) or, without one, by the value of
    a matching text or numeric column ("filter by this value"). The filter is checked like any
    other filter of that tab.
+   - Note (2026-12-23, SDB-729): where a key may hold a NULL (SQLite, GreptimeDB), the hit's
+     filter says `IS NULL` for it; a foreign key's filter still refuses one.
 
 ## Alternatives
 - **Writing the value into the SQL as a literal** (as `bind_params` does for a template the user

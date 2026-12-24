@@ -22,6 +22,7 @@ use crate::load::{
     validate_connection, validate_tunnel,
 };
 use crate::model::{ConnectionFile, SecretSpec, TunnelFile};
+use crate::relocate::name_on_disk;
 use crate::secrets::{SecretBackend, SecretRef, store};
 
 /// The plaintext's version, inside the encrypted file.
@@ -137,6 +138,8 @@ pub enum ItemOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportResult {
     pub kind: ItemKind,
+    /// The id the file gives it; for a connection that was written, the one it loads under
+    /// here, which may differ in case ([`id_on_disk`]).
     pub id: String,
     pub outcome: ItemOutcome,
 }
@@ -671,6 +674,39 @@ fn connection_exists(config: &Config, id: &str) -> bool {
             .exists()
 }
 
+/// The id a connection of the file loads under once written here: where the disk ignores case
+/// (Windows, macOS), a folder or a file that is here keeps the name it has (`Prod` for `prod`),
+/// and the configuration reads that one. What is not here keeps the name it has in the file: an
+/// import restores the tree as it was and makes no slugs. Only for an id [`valid_id`] accepts,
+/// and right before it is written: an earlier item may have made its folder.
+fn id_on_disk(config: &Config, id: &str) -> String {
+    let mut dir = config.user_dir.join("connections");
+    let (folders, stem) = match id.rsplit_once('/') {
+        Some((folders, stem)) => (folders.split('/').collect(), stem),
+        None => (Vec::new(), id),
+    };
+    let here = |dir: &Path, name: &str| {
+        dir.join(name)
+            .exists()
+            .then(|| name_on_disk(dir, name))
+            .flatten()
+    };
+    let mut parts = Vec::new();
+    for folder in folders {
+        let name = here(&dir, folder).unwrap_or_else(|| folder.to_string());
+        dir.push(&name);
+        parts.push(name);
+    }
+    let file = here(&dir, &format!("{stem}.toml"));
+    parts.push(
+        file.as_deref()
+            .and_then(|file| file.strip_suffix(".toml"))
+            .unwrap_or(stem)
+            .to_string(),
+    );
+    parts.join("/")
+}
+
 fn profile_exists(config: &Config, name: &str) -> bool {
     personal_profile(config, name).is_some()
         || config
@@ -792,14 +828,19 @@ fn plan(
     })
 }
 
-/// The keychain entries a connection's file reads on this computer, with what to do to each.
-fn connection_secrets(config: &Config, checked: &Checked<ConnectionFile>) -> Vec<Planned> {
+/// The keychain entries a connection's file reads on this computer once it is written as `id`
+/// ([`id_on_disk`]), with what to do to each.
+fn connection_secrets(
+    config: &Config,
+    checked: &Checked<ConnectionFile>,
+    id: &str,
+) -> Vec<Planned> {
     let Ok(file) = &checked.file else {
         return Vec::new();
     };
     let id = ConnectionId {
         source: Source::User,
-        path: checked.item.id.clone(),
+        path: id.to_string(),
     };
     plan(
         file.password.as_ref(),
@@ -885,7 +926,7 @@ pub fn import_connections(
         });
     }
     for checked in &opened.connections {
-        let id = checked.item.id.clone();
+        let mut id = checked.item.id.clone();
         let exists = connection_exists(config, &id);
         // A profile of the file that failed to write leaves its connections out too.
         let profile_failed = checked
@@ -908,8 +949,9 @@ pub fn import_connections(
                 ItemOutcome::NotImported("its network profile was not imported".into())
             }
             Ok(_) => {
+                id = id_on_disk(config, &id);
                 let secrets = if keychain {
-                    connection_secrets(config, checked)
+                    connection_secrets(config, checked, &id)
                 } else {
                     Vec::new()
                 };

@@ -9,8 +9,7 @@
   repository's connection and tunnel files can start, for the first trust question (ADR-076
   point 7, SDB-507): from the loaded files as written, never resolved (no variable, secret,
   program or path), texts through `load::shown_text`, and files that did not load in `unread`
-  so the list is never read as empty. A new key that starts or names a program (`[before]`
-  once ADR-076 lands) is added there and to `tests/repository_programs.rs`. If you change `model.rs`,
+  so the list is never read as empty. A new key that starts or names a program is added there and to `tests/repository_programs.rs`. If you change `model.rs`,
   regenerate the schema: `SPELAION_UPDATE_SCHEMA=1 cargo test -p spelaion-config`.
   The schemas also write `docs/reference/configuration.md` (SDB-688, `spelaion_config::reference`;
   `tests/configuration_page.rs` fails when it differs): after changing a key or its doc comment, run
@@ -57,6 +56,24 @@
   Tests: `tests/connection_names.rs`.
   Every password written to the keychain goes through `secrets::store`, which reads it back
   (a store that answers `Ok` and keeps nothing is an error); never call `keychain_set` directly.
+  `SecretBackend::keychain_state` says what the keychain does with a saved password
+  (`KeychainState`: missing, only in memory, kept). On Linux it is only in memory when the Secret
+  Service's `default` alias is gnome-keyring's `session` collection (SDB-228), read without
+  unlocking anything; the page's `KeychainNote` says so wherever saving is offered. Its test,
+  `tests/linux_keyring.rs`, starts a gnome-keyring in a D-Bus session of its own, `#[ignore]`d
+  and run by name in `ci.yml`'s Linux job. The smoke's keychain says it while a file with its name
+  plus `.in-memory` exists.
+  `test_keychain.rs` is a keychain in a plain JSON file for the Windows smoke (SDB-538), installed
+  as `keyring-core`'s default store through `secrets::choose_store`, so `SystemBackend` runs as in
+  a release. `use_test_keychain` and `choose_store` exist only with the `test-keychain` feature,
+  which only `spelaion-desktop`'s `e2e` turns on (its `e2e_keychain.rs` reads
+  `SPELAION_E2E_KEYCHAIN`); `apps/desktop/scripts/e2e-feature.test.mjs` checks the gates, the
+  manifests and the workflows. Keep it that way: nothing a release reads may choose it.
+  The real keychain is tested by the two `#[ignore]`d `system_keychain_…` tests of
+  `tests/config.rs`, which `ci.yml`'s Windows job runs by name in a step of its own (SDB-715) that
+  fails unless both passed: rename or add one there too. A test that writes it takes its entry
+  through `SystemEntry` (a name no other run has, refused if the keychain already holds it,
+  deleted on drop, so also when an assertion fails).
   A secret's command (`cmd:`, so the cloud token presets too, and `op read` for `op://`) has
   a time limit, `secrets::SECRET_COMMAND_LIMIT`, 30 seconds (SDB-510): past it, the program and
   every process it started are killed (its process group on Unix, a job object on Windows,
@@ -142,7 +159,10 @@
   `command`, an `aws` or `kubectl` path), never a password this computer already keeps (a
   `keychain:<name>` only with its value in the file and no other value here; an item's own entry
   the file does not carry is cleared), each item's secrets through `secrets::store` and then
-  its file, the keychain put back when a step fails. Any change there needs tests that try to get
+  its file, the keychain put back when a step fails. A connection is written, answered and its
+  entry named by the id it loads under here (`id_on_disk`, SDB-722): where the disk ignores case,
+  the folder and file that are here keep their names; new ones keep the file's, never slugs.
+  Any change there needs tests that try to get
   around it (`tests/connection_transfer.rs` and the format's own tests). Argon2 and blake2 build
   optimized in dev (the workspace's `Cargo.toml`): unoptimized, one key takes minutes.
   Importing connections from other clients (ADR-039): `import.rs` is the flow every client
@@ -210,7 +230,18 @@
   around it.
   `relocate.rs` moves a connection to another folder (its file, its keychain password, and the
   trust pin as it was, so a move never makes a changed or new repository connection usable);
-  any change there needs tests that try to get around it (`tests/moves.rs`).
+  any change there needs tests that try to get around it (`tests/moves.rs`). It also moves a
+  whole folder in one rename, undone if the trust or a password cannot follow, and creates and
+  deletes empty folders (SDB-717). A move leaves the folder it empties; deleting a folder refuses
+  one that holds any file.
+  A folder's move answers, and carries the password, pin and store rows of, every `.toml` in it,
+  loaded or not (`folder_connections`, with the loader's own `toml_files`/`id_from_path`). A
+  destination that exists keeps its name on disk (`Prod`, `EU West`) and only new parts are made
+  slugs (`destination_parts`): never `folder_parts` alone there. A new connection, typed or
+  imported, and the check of a name in use find their folder the same way
+  (`ConnectionDraft::id`, `connection_name_taken`, SDB-720), so the file, the keychain entry and
+  the answer agree. Every identifier a move, a save or an import answers must be one the
+  configuration loads afterwards.
   `types.rs` resolves a connection's type (ADR-029): `env` names one by id (built-in `dev`,
   `test`, `prod`/`production`, or one in `.spelaion/connection-types.toml`, honoured only as
   trusted, or in the user's `connection-types.toml`); looks come from the user first, and

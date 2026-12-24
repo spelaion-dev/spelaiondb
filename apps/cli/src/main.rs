@@ -98,6 +98,7 @@ fn program_kind_text(kind: ProgramKind) -> &'static str {
         ProgramKind::SecretCommand => "a shell command, for a password",
         ProgramKind::OnePassword => "1Password's CLI (op), for a password",
         ProgramKind::HopCommand => "a shell command, as the way to the SSH server",
+        ProgramKind::BeforeRoute => "a program, before a network profile connects",
         ProgramKind::Kubectl => "kubectl",
         ProgramKind::Kubeconfig => "a kubeconfig, whose credential plugins kubectl runs",
         ProgramKind::AwsCli => "the AWS CLI, for an SSM session",

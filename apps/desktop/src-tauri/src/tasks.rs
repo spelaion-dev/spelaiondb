@@ -4,11 +4,12 @@
 //! the page and its events while it runs. Nothing here starts a task on its own.
 
 use spelaion_desktop_macros::command;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use spelaion_config::ConnectionId;
 use spelaion_core::ImportSource;
 use spelaion_core::backup::ToolSource;
 use spelaion_core::task::{
@@ -318,6 +319,15 @@ fn store(state: &AppState) -> CmdResult<Store> {
     Store::open(&spelaion_config::state_db(&state.user_dir)).map_err(|e| e.to_string())
 }
 
+/// Makes the saved tasks of connections that moved name them where they are now.
+pub fn follow_moved_connections(
+    state: &AppState,
+    folder: Option<&Path>,
+    moves: &[(ConnectionId, ConnectionId)],
+) -> CmdResult<usize> {
+    task::follow_moved_connections(&store(state)?, folder, moves).map_err(error)
+}
+
 fn error(e: TaskError) -> String {
     e.to_string()
 }
@@ -418,7 +428,7 @@ async fn session_connection(
             .get(session)
             .ok_or("the connection of this dialog is closed")?;
         (
-            source.open.resolved.clone(),
+            source.open.resolved_now(),
             source.password.clone(),
             source.folder.clone(),
         )

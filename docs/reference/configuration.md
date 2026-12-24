@@ -77,7 +77,7 @@ One of:
 - `h2`: H2's database files, opened through SpelaionDB's JDBC bridge, a plugin that runs the user's Java (ADR-059). No read-only mode and no agents.
 - `hsqldb`: HSQLDB's database files, through the same JDBC bridge as H2 (ADR-059).
 - `external`: An engine served by a plugin the user added themselves, which is not part of SpelaionDB (ADR-041, point 5; ADR-055, point 5): the connection's `external_engine` names which. It has no read-only mode and agents never see it.
-- `firebird`: Firebird 3 to 5, served by its plugin over Firebird's wire protocol (SDB-319). Its read barrier is a read-only transaction, read back from `MON$TRANSACTIONS`. A running statement cannot be cancelled yet.
+- `firebird`: Firebird 3 to 5, served by its plugin over Firebird's wire protocol (SDB-319). Its read barrier is a read-only transaction, read back from `MON$TRANSACTIONS`. A running statement can be cancelled (SDB-547).
 - `firestore`: Google Cloud Firestore, served only by its plugin over its REST API (SDB-336). Its language is the query builder of Firestore's libraries, read by the core (ADR-056); its credentials are a service account key the core signs with, or an access token (ADR-095). A connection with a host is the emulator, without credentials. No read-only mode and no agents.
 - `orientdb`: OrientDB 3.2, a multi-model (document and graph) database served only by its plugin over the server's HTTP API, one database per connection. Its SQL is shaped like SQL but its own: sent as text, one statement per request, read by the core's own lists (ADR-056). No read-only mode and no agents.
 - `couchdb`: Apache CouchDB 3, a document database served only by its plugin over its HTTP API. Its language is the core's HTTP requests (a method, a plain path, a JSON body), the same the search engines use; the explorer shows its databases as schemas. No read-only mode and no agents.
@@ -195,13 +195,24 @@ Schema: `https://spelaion.dev/schema/db/tunnel.schema.json`
 | Key | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `schema_version` | integer | yes |  |  |
+| `before` | `BeforeConfig` | no |  | A program run before the route opens, and waited for (ADR-076). It may stand alone: a profile that only prepares a direct route. |
 | `connect_timeout` | integer | no |  | Seconds each hop may take to answer and finish the SSH handshake (authentication, which may wait for the person, is not counted). 15 when absent. |
-| `hops` | list of `HopConfig` | no |  | Hops in order; the last one is the one that reaches the database. None with a proxy that reaches the database alone, or with Kubernetes. |
+| `hops` | list of `HopConfig` | no |  | Hops in order; the last one is the one that reaches the database. None with a proxy that reaches the database alone, with Kubernetes, or with only a `[before]`. |
 | `keepalive_count` | integer | no |  | Unanswered keep-alives before the tunnel is closed as down (`ServerAliveCountMax`). 3 when absent; 0 never gives up. |
 | `keepalive_interval` | integer | no |  | Seconds without hearing from a server before sending it an SSH keep-alive (OpenSSH's `ServerAliveInterval`), so a NAT or firewall does not drop an idle tunnel. 15 when absent; 0 sends none. |
 | `kubernetes` | `KubernetesProfileConfig` | no |  | `kubectl port-forward` through a cluster, shared by every connection that names this profile (ADR-050). It has no hops or proxy. |
 | `proxy` | `ProxyConfig` | no |  | A SOCKS5, SOCKS4 or HTTP proxy (ADR-027): the first hop is reached through it or, with no hops, it reaches the database itself. |
 | `ssm` | `SsmConfig` | no |  | AWS SSM Session Manager port forwarding through a managed node (ADR-050): the first hop is reached through it or, with no hops, it reaches the database itself. |
+
+### `BeforeConfig`
+
+The program a network profile runs before its route opens (ADR-076): an argument list, never a line of shell. The route opens once it exits with 0. It must be safe to run twice.
+
+| Key | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `program` | text | yes |  | A program's name (found on the PATH), an absolute path or one under the home folder (`~/…`). A repository profile's cannot be a file inside the repository. |
+| `args` | list of text | no |  | Its arguments, each its own text. Only `${user.…}` variables are expanded. |
+| `timeout` | integer | no |  | Seconds it may take before it is stopped and the opening fails, at most 600. 30 when absent. |
 
 ### `HopConfig`
 

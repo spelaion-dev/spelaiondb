@@ -10,6 +10,7 @@ mod app_log;
 pub mod approval;
 pub mod audit;
 pub mod backup;
+mod before;
 mod catalog;
 mod chart;
 mod classify;
@@ -100,6 +101,7 @@ mod sql_mode;
 mod standard_reading;
 mod startup;
 pub mod statement_database;
+mod suggested_functions;
 pub mod table_copy;
 mod table_data;
 mod table_filters;
@@ -135,6 +137,7 @@ pub use agent_state::{
 pub use app_log::{
     AppLog, LogEntry, LogLevel, LogPage, MAX_LOG_BYTES, MAX_LOG_ENTRIES, scrub as scrub_log,
 };
+pub use before::{BEFORE_OUTPUT_MAX, BeforeError, BeforeOutput};
 pub use catalog::{EngineAccess, EngineCategory, EngineInfo, engine_catalog};
 pub use chart::{
     ChartAggregate, ChartData, ChartError, ChartImageFormat, ChartKind, ChartLabel, ChartReduction,
@@ -279,7 +282,8 @@ pub use objects::{
 };
 pub use open::{
     Engines, Liveness, OpenConnection, OpenError, OpenOptions, Route, RouteOptions, TunnelPool,
-    create_file_database, dialect_of, open_connection, open_route, test_tunnel,
+    create_file_database, dialect_of, open_connection, open_data_search_connection, open_route,
+    test_tunnel,
 };
 pub use open_tabs::{
     RestoreNote, RestoredTab, TAB_SAVE_DELAY, TabKeeper, restore_tabs, restore_window_tabs,
@@ -375,6 +379,7 @@ pub use sql_file::{
     content_hash, read_sql_file, write_sql_file,
 };
 pub use startup::{StartOverError, StartupAction, StartupDialog, StartupFailure, start_over};
+pub use suggested_functions::{SuggestedFunction, suggested_functions};
 pub use table_data::{
     ColumnSort, ConditionError, LastPage, MAX_PAGE_ROWS, OrderError, PageError, TablePage,
     add_condition, cell_filter_value, count_table_rows, key_filter, last_page_of, last_table_page,

@@ -2,14 +2,16 @@
 // An SSH profile has hops in order (the last one reaches the database), each with its server
 // and authentication, after a proxy or an AWS SSM session (ADR-050), or one of those alone; a
 // Kubernetes profile (ADR-050) has a cluster's settings,
-// shared by the connections that use it. The core validates and writes the file; passwords
-// go to the keychain, never to the file.
+// shared by the connections that use it. Any of them, or none, may run a program first
+// (ADR-076). The core validates and writes the file; passwords go to the keychain, never to
+// the file.
 
 import { useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { chooseOpenFile } from "../dialogs";
-import { useKeychainAvailable } from "../keychain";
-import { call, commands, type HopDraft, type KubernetesDraftItem, type PasswordMode, type ProxyDraft, type SshAuthItem, type SsmDraftItem, type TunnelDraft, type TunnelItem } from "../api";
+import { useKeychain } from "../keychain";
+import { KeychainNote } from "./KeychainNote";
+import { call, commands, type BeforeDraftItem, type HopDraft, type KubernetesDraftItem, type PasswordMode, type ProxyDraft, type SshAuthItem, type SsmDraftItem, type TunnelDraft, type TunnelItem } from "../api";
 import { useApp, useDialogs } from "../store";
 import { questionOpen } from "../tabState";
 import { ConfirmDelete } from "./ConfirmDelete";
@@ -26,7 +28,7 @@ export type TunnelEditorMode =
   | { kind: "add"; personal: boolean; repository: string | null; kubernetes?: boolean }
   | { kind: "edit"; name: string; personal: boolean; repository: string | null };
 
-type Route = "ssh" | "ssm" | "kubernetes";
+type Route = "ssh" | "ssm" | "kubernetes" | "direct";
 
 const EMPTY_SSM: SsmDraftItem = { target: "", region: "", profile: "", aws: "" };
 
@@ -165,6 +167,30 @@ function proxyToDraft(proxy: ProxyState): ProxyDraft | null {
   return { kind: proxy.kind, host: proxy.host, port: proxy.port, user: proxy.user, passwordMode, passwordEnv: proxy.passwordEnv, passwordOther: proxy.passwordOther };
 }
 
+/** The program run before the route opens (ADR-076). Its arguments are written one per line. */
+interface BeforeState {
+  enabled: boolean;
+  program: string;
+  argsText: string;
+  /** The file's arguments, kept as they are while the text is not changed. */
+  args: string[];
+  timeout: number | null;
+}
+
+const noBefore: BeforeState = { enabled: false, program: "", argsText: "", args: [], timeout: null };
+
+function beforeFromDraft(before: BeforeDraftItem | null | undefined): BeforeState {
+  if (!before) return noBefore;
+  return { enabled: true, program: before.program, argsText: before.args.join("\n"), args: before.args, timeout: before.timeout ?? null };
+}
+
+function beforeToDraft(before: BeforeState): BeforeDraftItem {
+  // A line break after the last argument is not one more, empty, argument.
+  const typed = before.argsText.replace(/\n+$/, "");
+  const args = before.argsText === before.args.join("\n") ? before.args : typed === "" ? [] : typed.split("\n");
+  return { program: before.program, args, timeout: before.timeout };
+}
+
 export function TunnelEditor(props: {
   mode: TunnelEditorMode;
   onClose(): void;
@@ -196,6 +222,7 @@ export function TunnelEditor(props: {
   const [route, setRoute] = useState<Route>(mode.kind === "add" && mode.kubernetes ? "kubernetes" : "ssh");
   const [kubernetes, setKubernetes] = useState<KubernetesDraftItem>(EMPTY_KUBERNETES);
   const [ssm, setSsm] = useState<SsmDraftItem>(EMPTY_SSM);
+  const [before, setBefore] = useState<BeforeState>(noBefore);
   const [revision, setRevision] = useState<string | null>(null);
   // An edited profile is shown only once its file is read: until then the route would be the
   // default one (SSH, with no hops) and a save would write that over the file.
@@ -227,12 +254,12 @@ export function TunnelEditor(props: {
   }, [confirmDelete, deletedName, mode.personal, profileRoot]);
   // Without a system keychain a new tunnel asks for its passwords; an edited one keeps what
   // its file says (a repository file is the team's) unless the user unticks it.
-  const keychain = useKeychainAvailable();
+  const keychain = useKeychain();
   /** An edited password field's hint: keep the stored password, or there is none to keep. */
   const storedPlaceholder = (stored: boolean) =>
-    stored ? t("auth.keepPlaceholder") : keychain === false ? "" : t("auth.notStoredPlaceholder");
+    stored ? t("auth.keepPlaceholder") : keychain === "missing" ? "" : t("auth.notStoredPlaceholder");
   useEffect(() => {
-    if (keychain !== false || editing) return;
+    if (keychain !== "missing" || editing) return;
     setHops((list) => list.map((hop) => ({ ...hop, savePassword: false })));
     setProxy((current) => ({ ...current, savePassword: false }));
   }, [keychain, editing]);
@@ -248,6 +275,8 @@ export function TunnelEditor(props: {
         setKeepaliveCount(loaded.keepaliveCount ?? null);
         setConnectTimeout(loaded.connectTimeout ?? null);
         setProxy(proxyFromDraft(loaded.proxy, edited.proxyPasswordStored));
+        setBefore(beforeFromDraft(loaded.before));
+        if (loaded.before && loaded.hops.length === 0 && !loaded.proxy && !loaded.ssm && !loaded.kubernetes) setRoute("direct");
         if (loaded.ssm) {
           setRoute("ssm");
           setSsm(loaded.ssm);
@@ -288,8 +317,12 @@ export function TunnelEditor(props: {
 
   const kube = route === "kubernetes";
   const viaSsm = route === "ssm";
-  const draft: TunnelDraft = kube
-    ? { personal, name, hops: [], keepaliveInterval: null, keepaliveCount: null, connectTimeout: null, proxy: null, ssm: null, kubernetes }
+  // Only a program, and then the connection's own host: nothing else of the profile is saved.
+  const direct = route === "direct";
+  const runsBefore = direct || before.enabled;
+  const beforeDraft = runsBefore ? beforeToDraft(before) : null;
+  const draft: TunnelDraft = kube || direct
+    ? { personal, name, hops: [], keepaliveInterval: null, keepaliveCount: null, connectTimeout: null, proxy: null, ssm: null, kubernetes: kube ? kubernetes : null, before: beforeDraft }
     : {
         personal,
         name,
@@ -300,10 +333,16 @@ export function TunnelEditor(props: {
         proxy: viaSsm ? null : proxyToDraft(proxy),
         ssm: viaSsm ? ssm : null,
         kubernetes: null,
+        before: beforeDraft,
       };
   const proxyPassword = route === "ssh" && proxy.enabled && proxyHasPassword(proxy.kind) && proxy.password ? proxy.password : null;
   const updateSsm = (patch: Partial<SsmDraftItem>) => {
     setSsm((current) => ({ ...current, ...patch }));
+    setStatus({ kind: "idle" });
+  };
+
+  const updateBefore = (patch: Partial<BeforeState>) => {
+    setBefore((current) => ({ ...current, ...patch }));
     setStatus({ kind: "idle" });
   };
 
@@ -337,7 +376,7 @@ export function TunnelEditor(props: {
   };
   /** A whole number typed in a field, or null when it is empty. */
   const numberOrNull = (text: string) => (text.trim() === "" ? null : Math.max(0, Math.trunc(Number(text))));
-  const passwords = kube ? [] : hops.map((hop) => hop.password || null);
+  const passwords = kube || direct ? [] : hops.map((hop) => hop.password || null);
   // Any change to the profile makes the last test's log stale (and stops a running one).
   const testedKey = JSON.stringify([draft, passwords, proxyPassword]);
   useEffect(() => log.clear(), [testedKey]);
@@ -347,7 +386,29 @@ export function TunnelEditor(props: {
     if (path) updateHop(i, { identityFile: path });
   }
 
-  /** Tests the profile step by step (ADR-032): the proxy and each hop, in the log. */
+  async function browseProgram() {
+    const path = await chooseOpenFile(undefined, [], before.program);
+    if (path) updateBefore({ program: path });
+  }
+
+  /** What a passed test says: how far the profile alone reaches. */
+  function okText(): string {
+    switch (route) {
+      case "direct":
+        return t("tunnel.okBefore");
+      case "ssm":
+        return hops.length === 0 ? t("tunnel.okSsm") : t("tunnel.ok", { count: hops.length });
+      case "ssh":
+      case "kubernetes":
+        return hops.length === 0 ? t("tunnel.okProxy") : t("tunnel.ok", { count: hops.length });
+      default: {
+        const never: never = route;
+        return never;
+      }
+    }
+  }
+
+  /** Tests the profile step by step (ADR-032): the program, the proxy and each hop, in the log. */
   async function test() {
     setStatus({ kind: "idle" });
     try {
@@ -454,7 +515,44 @@ export function TunnelEditor(props: {
                   <input type="radio" name="tunnel-route" checked={kube} onChange={() => void chooseRoute("kubernetes")} />
                   {t("tunnel.routeKubernetes")}
                 </label>
+                <label className="check">
+                  <input type="radio" name="tunnel-route" checked={direct} onChange={() => void chooseRoute("direct")} />
+                  {t("tunnel.routeDirect")}
+                </label>
               </div>
+            </fieldset>
+
+            <fieldset aria-label={t("tunnel.before")}>
+              <legend>{t("tunnel.before")}</legend>
+              {!direct && (
+                <label className="check">
+                  <input type="checkbox" checked={before.enabled} onChange={(e) => updateBefore({ enabled: e.target.checked })} />
+                  {t("tunnel.useBefore")}
+                </label>
+              )}
+              {runsBefore && (
+                <>
+                  <div className="form-pair">
+                    <label className="field grow">
+                      <span>{t("tunnel.beforeProgram")}</span>
+                      <input type="text" value={before.program} autoComplete="off" spellCheck={false} placeholder="tailscale" onChange={(e) => updateBefore({ program: e.target.value })} />
+                    </label>
+                    <button type="button" aria-label={t("tunnel.beforeBrowse")} onClick={() => void browseProgram()}>
+                      {t("browse")}
+                    </button>
+                    <label className="field">
+                      <span>{t("tunnel.beforeTimeout")}</span>
+                      <input type="number" min={1} max={600} value={before.timeout ?? ""} placeholder="30" onChange={(e) => updateBefore({ timeout: numberOrNull(e.target.value) })} />
+                    </label>
+                  </div>
+                  <label className="field">
+                    <span>{t("tunnel.beforeArgs")}</span>
+                    <textarea className="before-args" rows={3} value={before.argsText} autoComplete="off" spellCheck={false} onChange={(e) => updateBefore({ argsText: e.target.value })} />
+                  </label>
+                  <p className="muted small">{t("tunnel.beforeHint")}</p>
+                  <p className="muted small">{direct ? t("tunnel.beforeDirectHint") : t("tunnel.beforeRouteHint")}</p>
+                </>
+              )}
             </fieldset>
 
             {kube && (
@@ -498,7 +596,7 @@ export function TunnelEditor(props: {
                 {hops.length > 0 && <p className="muted small">{t("tunnel.ssmHopsHint")}</p>}
               </fieldset>
             )}
-            {!kube && (
+            {!kube && !direct && (
               <>
 
             {hops.map((hop, i) => {
@@ -598,19 +696,19 @@ export function TunnelEditor(props: {
                             type="checkbox"
                             aria-label={`${label} ${t("fields.savePassword")}`}
                             checked={hop.savePassword}
-                            disabled={keychain === false && !hop.savePassword}
+                            disabled={keychain === "missing" && !hop.savePassword}
                             onChange={(e) => updateHop(i, { savePassword: e.target.checked })}
                           />
                           {t("fields.savePassword")}
                         </label>
-                        {keychain === false && <p className="muted small">{t("auth.noKeychainHint")}</p>}
+                        <KeychainNote keychain={keychain} saving={hop.savePassword} />
                       </>
                     ))}
                   <p className="muted small">{t(`tunnel.methodHints.${hop.method}`)}</p>
                 </fieldset>
               );
             })}
-            <button type="button" className="add-hop" onClick={() => setHops((list) => [...list, emptyHop(keychain !== false)])}>
+            <button type="button" className="add-hop" onClick={() => setHops((list) => [...list, emptyHop(keychain !== "missing")])}>
               {t("tunnel.addHop")}
             </button>
 
@@ -671,13 +769,13 @@ export function TunnelEditor(props: {
                         type="checkbox"
                         aria-label={t("tunnel.proxySavePassword")}
                         checked={proxy.savePassword}
-                        disabled={keychain === false && !proxy.savePassword}
+                        disabled={keychain === "missing" && !proxy.savePassword}
                         onChange={(e) => updateProxy({ savePassword: e.target.checked })}
                       />
                       {t("tunnel.proxySavePassword")}
                     </label>
                   )}
-                  {proxy.user.trim() && proxyHasPassword(proxy.kind) && !proxy.fixedMode && keychain === false && <p className="muted small">{t("auth.noKeychainHint")}</p>}
+                  {proxy.user.trim() && proxyHasPassword(proxy.kind) && !proxy.fixedMode && <KeychainNote keychain={keychain} saving={proxy.savePassword} />}
                   {!proxyHasPassword(proxy.kind) && <p className="muted small">{t("tunnel.socks4Hint")}</p>}
                   <p className="muted small">{hops.length === 0 ? t("tunnel.proxyAloneHint") : t("tunnel.proxyHint")}</p>
                 </>
@@ -752,7 +850,7 @@ export function TunnelEditor(props: {
                 steps={log.steps}
                 report={log.report}
                 running={log.running}
-                okText={() => (hops.length === 0 ? (viaSsm ? t("tunnel.okSsm") : t("tunnel.okProxy")) : t("tunnel.ok", { count: hops.length }))}
+                okText={okText}
               />
               {status.kind === "error" && <span className="error">{status.message}</span>}
             </div>

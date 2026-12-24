@@ -7,9 +7,10 @@ use crate::common;
 
 use common::{FakeBackend, Fixture, personal, team};
 use spelaion_config::{
-    ConnectionDraft, Engine, ImportClient, ImportedConnection, ImportedPassword, ImportedProxy,
-    ImportedSsh, ImportedTls, KeychainItem, PasswordChoice, SessionDraft, Source, TargetFolder,
-    TlsModeConfig, add_connection, connection_account, find_duplicate, import_names, import_plan,
+    ConnectionDraft, ConnectionNameCheck, Engine, ImportClient, ImportedConnection,
+    ImportedPassword, ImportedProxy, ImportedSsh, ImportedTls, KeychainItem, PasswordChoice,
+    SessionDraft, Source, TargetFolder, TlsModeConfig, add_connection, connection_account,
+    connection_folders, connection_name_taken, find_duplicate, import_names, import_plan,
     read_stored_passwords, replacement_draft, update_connection,
 };
 use spelaion_driver_api::Secret;
@@ -132,26 +133,28 @@ fn the_target_folder_holds_the_clients_folders_or_replaces_them() {
         folder: "Imported/DataGrip".into(),
         keep_client_folders: true,
     };
-    assert_eq!(keep.for_connection("Prod/EU"), "imported/datagrip/prod/eu");
-    assert_eq!(keep.for_connection(""), "imported/datagrip");
+    assert_eq!(keep.for_connection("Prod/EU"), "Imported/DataGrip/Prod/EU");
+    assert_eq!(keep.for_connection(""), "Imported/DataGrip");
     let flat = TargetFolder {
         folder: " /Imported/ ".into(),
         keep_client_folders: false,
     };
-    assert_eq!(flat.for_connection("Prod"), "imported");
+    assert_eq!(flat.for_connection("Prod"), "Imported");
     assert_eq!(top_level().for_connection("Prod"), "");
     let kept = TargetFolder {
         folder: String::new(),
         keep_client_folders: true,
     };
-    assert_eq!(kept.for_connection("Prod"), "prod");
+    assert_eq!(kept.for_connection("Prod"), "Prod");
     // A folder that cannot be a folder is refused before anything is written.
-    assert!(keep.check().is_ok());
+    let fx = Fixture::new("target-folder");
+    let config = fx.config();
+    assert!(keep.check(&config, Source::User).is_ok());
     let bad = TargetFolder {
         folder: "..".into(),
         keep_client_folders: false,
     };
-    assert!(bad.check().is_err());
+    assert!(bad.check(&config, Source::User).is_err());
 
     let plan = import_plan(
         &ImportedConnection {
@@ -164,7 +167,103 @@ fn the_target_folder_holds_the_clients_folders_or_replaces_them() {
         "",
         &keep,
     );
-    assert_eq!(plan.connection.folder, "imported/datagrip/prod");
+    assert_eq!(plan.connection.folder, "Imported/DataGrip/Prod");
+    // Nothing of it exists: every part is made a slug.
+    assert_eq!(
+        plan.connection.id(&config).unwrap(),
+        personal("imported/datagrip/prod/orders")
+    );
+}
+
+/// SDB-720: an existing folder keeps its name on disk, so the identifier answered, and the
+/// password's entry, are the ones the configuration loads.
+#[test]
+fn a_connection_created_or_imported_into_an_existing_folder_has_the_identifier_that_loads() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("into-named-folder");
+    let backend = FakeBackend::default();
+    const FOLDERS: [&str; 5] = ["Prod", "EU West", "Año", "Prod/Sub Dir", "日本"];
+    for source in [Source::User, Source::Workspace] {
+        let (dir, id) = match source {
+            Source::User => ("user/connections", personal as fn(&str) -> _),
+            Source::Workspace => ("repo/.spelaion/connections", team as fn(&str) -> _),
+        };
+        for folder in FOLDERS {
+            fx.write(&format!("{dir}/{folder}/x.toml"), ORDERS);
+        }
+        let before = connection_folders(&fx.config(), source);
+        let plan = |name: &str, client_folder: &str, target: &TargetFolder| {
+            target.check(&fx.config(), source).unwrap();
+            let connection = ImportedConnection {
+                folder: client_folder.into(),
+                password: ImportedPassword::Read(Secret::new("s3cret")),
+                ..imported(name)
+            };
+            import_plan(&connection, Engine::Postgres, source, true, "", target)
+        };
+        for folder in FOLDERS {
+            // Typed in the form, and imported into it or into the client's folder of that name.
+            let mut typed = plan("Typed", "", &top_level());
+            typed.connection.folder = folder.into();
+            let into = plan(
+                "Into",
+                "Other",
+                &TargetFolder {
+                    folder: folder.into(),
+                    keep_client_folders: false,
+                },
+            );
+            let kept = plan(
+                "Kept",
+                folder,
+                &TargetFolder {
+                    folder: String::new(),
+                    keep_client_folders: true,
+                },
+            );
+            for (name, plan) in [("typed", typed), ("into", into), ("kept", kept)] {
+                let draft = &plan.connection;
+                let config = fx.config();
+                let expected = id(&format!("{folder}/{name}"));
+                assert_eq!(draft.id(&config).unwrap(), expected);
+                let free = |config| {
+                    connection_name_taken(config, source, &draft.folder, &draft.name, None)
+                        == ConnectionNameCheck::Free
+                };
+                assert!(free(&config), "{expected}");
+                let answered =
+                    add_connection(&config, draft, plan.password.as_ref(), &backend).unwrap();
+                assert_eq!(answered, expected);
+                let config = fx.config();
+                assert!(config.connection(&answered).is_some(), "{answered}");
+                assert!(
+                    backend
+                        .keychain
+                        .lock()
+                        .unwrap()
+                        .contains_key(&connection_account(&config, &answered)),
+                    "{answered}"
+                );
+                assert!(!free(&config), "{expected}");
+                add_connection(&config, draft, None, &backend).unwrap_err();
+            }
+        }
+        assert_eq!(connection_folders(&fx.config(), source), before);
+
+        // Under an existing folder only the new part is made a slug, spaces around `/` aside.
+        let mut nested = plan("Nested", "", &top_level());
+        nested.connection.folder = "EU West / New One".into();
+        let answered = add_connection(&fx.config(), &nested.connection, None, &backend).unwrap();
+        assert_eq!(answered, id("EU West/new-one/nested"));
+        assert!(fx.config().connection(&answered).is_some());
+
+        // `prod` is `Prod` where the disk ignores case, and a new folder where it does not:
+        // either way the answer is what loads.
+        let mut lower = plan("Lower", "", &top_level());
+        lower.connection.folder = "prod".into();
+        let answered = add_connection(&fx.config(), &lower.connection, None, &backend).unwrap();
+        assert!(fx.config().connection(&answered).is_some(), "{answered}");
+    }
 }
 
 #[test]

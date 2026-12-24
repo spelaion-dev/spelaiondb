@@ -12,6 +12,7 @@ import type { ReadOnlyReasonItem } from "../bindings";
 import { call, commands, type CopySpecialItem, type UpdateSourceItem, type BlockItem, type BulkActionItem, type CellEditItem, type CellRange, type ColumnFilterItem, type FilterOpItem, type KeyTargetItem, type NameStyleItem, type TableKeyItem, type TextFormat } from "../api";
 import { startJob, type Job } from "../jobs";
 import { readClipboardText } from "../clipboardText";
+import { isTextField, useFocusedPaste } from "../focusedPaste";
 import { openTableData } from "../connect";
 import type { ConnectionKey } from "../connectionKey";
 import { THEME_CHANGE_EVENT, onPixelRatioChange, usePreferences } from "../preferences";
@@ -33,7 +34,7 @@ import { ColumnStatsPopover } from "./ColumnStatsPopover";
 import { CopySpecialDialog } from "./CopySpecialDialog";
 import { RevealPopover } from "./RevealPopover";
 import { FindBar } from "./GridFind";
-import { InsertRowDialog, PAGE_SIZES, PageControls } from "./TableDataBar";
+import { InsertRowDialog, PAGE_SIZES, PageControls, PagingMenu } from "./TableDataBar";
 import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { placeMenu } from "../menuPlacement";
 import { Submenu } from "./Submenu";
@@ -829,6 +830,16 @@ export function ResultGrid({
     const from = visibleCols.indexOf(block.columns[0] ?? -1);
     editing.onPaste(block, from < 0 ? block.columns : visibleCols.slice(from), text);
   }
+
+  // Ctrl+V with the focus on the grid pastes into the selected cells; text boxes and dialogs keep
+  // their own paste. Judged by the focused element: on WebKitGTK the event can go to the SQL editor
+  // that last held the selection, so a grid that cannot be edited takes it too, and does nothing.
+  useFocusedPaste((e, focused) => {
+    if (!focused || !wrapRef.current?.contains(focused)) return false;
+    if (isTextField(focused) || focused.closest('[role="dialog"]')) return false;
+    if (editing) pasteText(e.clipboardData?.getData("text/plain") ?? "");
+    return true;
+  });
 
   async function pasteFromMenu() {
     setMenu(null);
@@ -2569,13 +2580,6 @@ export function ResultGrid({
       className="grid-wrap"
       ref={wrapRef}
       onKeyDown={onResultShortcut}
-      onPaste={(e) => {
-        // Ctrl+V on the grid pastes into the selected cells; text boxes keep their own paste.
-        const target = e.target instanceof HTMLElement ? e.target : null;
-        if (!editing || target?.closest('input, textarea, [contenteditable="true"], [role="dialog"]')) return;
-        e.preventDefault();
-        pasteText(e.clipboardData.getData("text/plain"));
-      }}
     >
     <div className="grid-main">
     {(result.columnFilters?.length ?? 0) > 0 && (
@@ -3277,7 +3281,7 @@ export function ResultGrid({
           {paging && <>
             <div className="spacer" />
             <div className="query-paging" role="group" aria-label={t("queryPaging.label")} title={pageViewChanged ? t("queryPaging.clearView") : t("queryPaging.hint")}>
-              <select aria-label={t("table.pageSize")} value={paging.pageSize} disabled={pageBusy} onChange={(e) => onQueryPageSize(Number(e.target.value))}>
+              <select className="paging-extra" aria-label={t("table.pageSize")} value={paging.pageSize} disabled={pageBusy} onChange={(e) => onQueryPageSize(Number(e.target.value))}>
                 {PAGE_SIZES.map((size) => <option key={size} value={size}>{t("table.perPage", { count: size, formattedCount: numbers.format(size) })}</option>)}
               </select>
               {paging.progress !== undefined ? (
@@ -3302,15 +3306,22 @@ export function ResultGrid({
                   range={`${result.rows === 0 ? t("table.noRows") : t("table.range", { from: numbers.format(pageStart + 1), to: numbers.format(Math.min(result.rows, pageStart + paging.pageSize)) })}${paging.total !== undefined && !pageViewChanged ? ` ${t("table.ofTotal", { total: numbers.format(paging.total) })}` : ""}`}
                 />
               )}
-              <button type="button" className="ghost query-count" disabled={pageBusy || pageViewChanged} aria-label={t("table.count")} aria-busy={paging.loading} title={t(paging.loading ? "queryPaging.loading" : "queryPaging.countHint")} onClick={onCountQuery}>
+              <button type="button" className="ghost query-count paging-extra" disabled={pageBusy || pageViewChanged} aria-label={t("table.count")} aria-busy={paging.loading} title={t(paging.loading ? "queryPaging.loading" : "queryPaging.countHint")} onClick={onCountQuery}>
                 <span className={paging.loading ? "query-count-label busy" : "query-count-label"}>{t("table.count")}</span>
                 {paging.loading && paging.progress === undefined && <span className="query-count-spinner" aria-hidden="true" />}
               </button>
               {pageCanLoad && onLoadRows && (
-                <button type="button" className="ghost query-load-all" disabled={pageBusy || pageViewChanged} title={pageViewChanged ? t("queryPaging.clearView") : t("pages.loadAllHint")} onClick={() => void onLoadRows(null)}>
+                <button type="button" className="ghost query-load-all paging-extra" disabled={pageBusy || pageViewChanged} title={pageViewChanged ? t("queryPaging.clearView") : t("pages.loadAllHint")} onClick={() => void onLoadRows(null)}>
                   {t("pages.loadAll")}
                 </button>
               )}
+              <PagingMenu
+                pageSize={paging.pageSize}
+                locked={pageBusy}
+                onPageSize={onQueryPageSize}
+                count={{ disabled: pageBusy || pageViewChanged, title: t(paging.loading ? "queryPaging.loading" : "queryPaging.countHint"), run: onCountQuery }}
+                loadAll={pageCanLoad && onLoadRows ? { disabled: pageBusy || pageViewChanged, title: pageViewChanged ? t("queryPaging.clearView") : t("pages.loadAllHint"), run: () => void onLoadRows(null) } : undefined}
+              />
             </div>
           </>}
         </div>

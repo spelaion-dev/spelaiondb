@@ -8,7 +8,9 @@
 // editing (positions, notes, groups) and sends it with each layout; the core checks it, places
 // the tables, wraps the notes and frames the groups, and keeps it in the local store when it is
 // saved. Dragging a table, a note or a group's frame moves it here until the pointer is
-// released, then the core lays the diagram out again with the new positions.
+// released, then the core lays the diagram out again with the new positions. From the keyboard
+// (SDB-734), Page Down and Page Up go from one to the next and the arrows move the chosen one
+// the same way, until the key is released.
 
 import { Channel } from "@tauri-apps/api/core";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -32,6 +34,7 @@ import { connectTabFromExplorer, explorerDatabase, openTabSession, openTableData
 import { chooseSavePath } from "../dialogs";
 import { SAVE_DIAGRAM_EVENT, openDiagram } from "../diagramTabs";
 import { NOTE_WIDTH, placeNewNote } from "../erNotes";
+import { shortcutText } from "../shortcuts";
 import { useApp, useDialogs, type Tab } from "../store";
 import { tabConnection, tabConnectionOf, tabOnConnection } from "../connectionKey";
 import { CONNECTING, DISCONNECTED, connectedWith, lostSession, statusName } from "../tabState";
@@ -39,7 +42,7 @@ import { ConfirmDelete } from "./ConfirmDelete";
 import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { Icon } from "./Icons";
 import { ObjectSource } from "./ObjectBar";
-import { ObjectMenu } from "./ObjectMenu";
+import { ButtonMenu, ObjectMenu } from "./ObjectMenu";
 import { Segmented } from "./Segmented";
 
 /** Ids the core keeps each tab's model under. */
@@ -52,7 +55,19 @@ const ZOOM_IN_KEYS = ["+", "="];
 const ZOOM_OUT_KEYS = ["-", "_"];
 const FIT_KEY = "0";
 const ACTUAL_SIZE_KEY = "1";
+const ARROWS: Partial<Record<string, { x: number; y: number }>> = {
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+};
+/** From one table, note or group to another. */
+const GO_KEYS: Partial<Record<string, "next" | "previous" | "first" | "last">> = { PageDown: "next", PageUp: "previous", Home: "first", End: "last" };
 const PAN_STEP = 48;
+/** How far an arrow moves what is chosen, in the layout's pixels; with Shift, five times. */
+const MOVE_STEP = 10;
+/** The space left between the chosen one and the canvas's edge when it is brought into view. */
+const VIEW_MARGIN = 24;
 /** Rows of a box are this tall; the core lays them out at this height. */
 const ROW_HEIGHT = 18;
 /** Largest PNG export, in pixels (WebView2 refuses bigger canvases). */
@@ -112,6 +127,30 @@ interface Items {
 interface Moving extends Items {
   dx: number;
   dy: number;
+}
+
+/** Where a target is drawn, in the layout's pixels; null when it is not there any more. */
+function boxOf(layout: DiagramLayout, target: Target): { x: number; y: number; width: number; height: number } | null {
+  switch (target.kind) {
+    case "node":
+      return layout.nodes[target.index] ?? null;
+    case "gone":
+      return layout.gone[target.index] ?? null;
+    case "note":
+      return layout.notes[target.index] ?? null;
+    case "group":
+      return layout.groups[target.index] ?? null;
+    default: {
+      const unknown: never = target;
+      return unknown;
+    }
+  }
+}
+
+/** Everything the keyboard goes through, in an order that moving something does not change. */
+function allTargets(layout: DiagramLayout): Target[] {
+  const each = (kind: Target["kind"], items: readonly unknown[]) => items.map((_, index): Target => ({ kind, index }));
+  return [...each("node", layout.nodes), ...each("gone", layout.gone), ...each("note", layout.notes), ...each("group", layout.groups)];
 }
 
 type Editor =
@@ -184,10 +223,29 @@ function endMarks(x: number, y: number, side: DiagramSideItem, cardinality: Card
   }
 }
 
+/** Whether a move under way takes `target` with it. */
+function isMoving(moving: Moving, target: Target): boolean {
+  switch (target.kind) {
+    case "node":
+      return moving.nodes.includes(target.index);
+    case "gone":
+      return moving.gone.includes(target.index);
+    case "note":
+      return moving.notes.includes(target.index);
+    case "group":
+      return moving.groups.includes(target.index);
+    default: {
+      const unknown: never = target;
+      return unknown;
+    }
+  }
+}
+
 /** The drawing of a layout, memoized so a pan or zoom re-renders nothing inside it. */
 const DiagramContent = memo(function DiagramContent({
   layout,
   selection,
+  chosen,
   newTables,
   moving,
   relationLabel,
@@ -198,6 +256,8 @@ const DiagramContent = memo(function DiagramContent({
 }: {
   layout: DiagramLayout;
   selection: number[];
+  /** The one the arrows and the menu's key act on: a ring marks it. */
+  chosen: Target | null;
   newTables: ReadonlySet<string>;
   moving: Moving | null;
   relationLabel: (edge: DiagramEdgeItem) => string;
@@ -216,6 +276,8 @@ const DiagramContent = memo(function DiagramContent({
     return near;
   }, [layout, selection]);
   const shift = (moved: boolean) => (moved && moving ? { dx: moving.dx, dy: moving.dy } : { dx: 0, dy: 0 });
+  const ring = chosen && boxOf(layout, chosen);
+  const ringShift = shift(chosen !== null && moving !== null && isMoving(moving, chosen));
   return (
     <>
       <g className="er-groups">
@@ -285,6 +347,10 @@ const DiagramContent = memo(function DiagramContent({
           );
         })}
       </g>
+      {ring && (
+        // Never in an exported image.
+        <rect className="er-chosen" data-screen-only="" x={ring.x + ringShift.dx - 5} y={ring.y + ringShift.dy - 5} width={ring.width + 10} height={ring.height + 10} rx={10} />
+      )}
     </>
   );
 });
@@ -502,7 +568,15 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
   const layouts = useRef(0);
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });
   const [selection, setSelection] = useState<number[]>([]);
+  // The one the arrows and the menu's key act on: a table is in the selection too.
+  const [chosen, setChosen] = useState<Target | null>(null);
+  // What a key did, for a screen reader: the canvas is one stop.
+  const [said, setSaid] = useState("");
   const [moving, setMoving] = useState<Moving | null>(null);
+  // A move from the keyboard not yet given to the core: from the first arrow to its release.
+  const nudge = useRef<{ move: Moving; name: string; held: boolean } | null>(null);
+  // Moved, and the core has not laid it out yet: `layout` still has the old positions.
+  const settling = useRef(false);
   const [menu, setMenu] = useState<{ x: number; y: number; target: Target } | null>(null);
   const [exportMenu, setExportMenu] = useState(false);
   const [moreMenu, setMoreMenu] = useState(false);
@@ -552,6 +626,9 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
     setLoad({ kind: "reading", progress: null });
     setLayout(null);
     setSelection([]);
+    setChosen(null);
+    nudge.current = null;
+    settling.current = false;
     const channel = new Channel<DiagramProgressItem>();
     channel.onmessage = (progress) => {
       if (current) setLoad({ kind: "reading", progress });
@@ -588,7 +665,6 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
         if (!current) return;
         accepted.current = arrangement;
         layouts.current += 1;
-        setMoving(null);
         setLayout(next);
         const fresh = next.nodes.filter((n) => n.new);
         if (fresh.length > 0) {
@@ -601,6 +677,8 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
       })
       .catch((e: unknown) => {
         if (!current) return;
+        settling.current = false;
+        nudge.current = null;
         setMoving(null);
         const previous = accepted.current;
         if (previous && previous !== arrangement) {
@@ -615,6 +693,15 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
       current = false;
     };
   }, [load, options, arrangement, savedReady, t]);
+
+  // The last move is settled once its layout is drawn, not when the core answers: an arrow
+  // pressed in between would move from the old positions and undo it (SDB-751).
+  useLayoutEffect(() => {
+    if (!layout) return;
+    settling.current = false;
+    // An arrow pressed meanwhile goes on from the new positions.
+    setMoving(nudge.current?.move ?? null);
+  }, [layout]);
 
   const fit = useCallback(() => {
     const element = host.current;
@@ -741,13 +828,99 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
     );
     const movedNotes = new Set(items.notes.map((i) => layout.notes[i]?.note).filter((n): n is number => n !== undefined));
     const notes = arrangement.notes.map((n, i) => (movedNotes.has(i) ? { ...n, x: moveBy(n.x, dx), y: moveBy(n.y, dy) } : n));
+    settling.current = true;
     setArrangement({ ...arrangement, positions, notes });
     markModified();
   }
 
-  function changeArrangement(next: DiagramArrangementItem) {
+  /** Changes what is drawn. A note, a group or a gone table may be another one then, by its place
+   *  in the lists: it is let go, unless the change keeps them (`same`). */
+  function changeArrangement(next: DiagramArrangementItem, same = false) {
+    if (!same) setChosen((target) => (target?.kind === "node" ? target : null));
     setArrangement(next);
     markModified();
+  }
+
+  /** Chooses a target, for the arrows and its menu; a table is selected with it. */
+  function choose(target: Target | null, add = false) {
+    setChosen(target);
+    const table = target?.kind === "node" ? target.index : null;
+    setSelection((s) => (table === null ? [] : add ? [...s.filter((i) => i !== table), table] : [table]));
+  }
+
+  /** Pans just enough to show a box, moved by `dx`, `dy`; its top left corner when it is larger. */
+  function reveal(box: { x: number; y: number; width: number; height: number }, dx = 0, dy = 0) {
+    const element = host.current;
+    if (!element) return;
+    const into = (start: number, size: number, room: number) =>
+      start < VIEW_MARGIN || size > room - 2 * VIEW_MARGIN ? VIEW_MARGIN - start : Math.min(0, room - VIEW_MARGIN - start - size);
+    setView((v) => {
+      const x = into(v.x + (box.x + dx) * v.k, box.width * v.k, element.clientWidth);
+      const y = into(v.y + (box.y + dy) * v.k, box.height * v.k, element.clientHeight);
+      return x === 0 && y === 0 ? v : { ...v, x: v.x + x, y: v.y + y };
+    });
+  }
+
+  /** Goes to the next, the previous, the first or the last; `add` keeps the tables selected. */
+  function goTo(where: "next" | "previous" | "first" | "last", add: boolean) {
+    if (!layout) return;
+    const targets = allTargets(layout);
+    const at = targets.findIndex((target) => target.kind === chosen?.kind && target.index === chosen.index);
+    const last = targets.length - 1;
+    const to = { next: at < last ? at + 1 : 0, previous: at > 0 ? at - 1 : last, first: 0, last }[where];
+    const target = targets[to];
+    const box = target && boxOf(layout, target);
+    if (!target || !box) return;
+    const adding = add && target.kind === "node";
+    choose(target, adding);
+    reveal(box);
+    const place = { name: targetName(target), position: number(to + 1), total: number(targets.length) };
+    const tables = adding ? new Set([...selection, target.index]).size : 1;
+    setSaid(tables > 1 ? t("diagram.chosenWith", { ...place, count: tables, formattedCount: number(tables) }) : t("diagram.chosen", place));
+  }
+
+  /** Moves what is chosen by an arrow's step, on the page only until the key is released. */
+  function nudgeBy(dx: number, dy: number): boolean {
+    if (!layout) return false;
+    const target = chosen ?? (selection[0] === undefined ? null : { kind: "node" as const, index: selection[0] });
+    const box = target && boxOf(layout, target);
+    if (!target || !box) return false;
+    const from = nudge.current?.move ?? { ...itemsFor(target), dx: 0, dy: 0 };
+    const move = { ...from, dx: from.dx + dx, dy: from.dy + dy };
+    nudge.current = { move, name: targetName(target), held: true };
+    // While the core lays the last move out, what is on screen stays where that one left it.
+    if (!settling.current) setMoving(move);
+    reveal(box, move.dx, move.dy);
+    return true;
+  }
+
+  /** The arrow is released: the move is kept as a drag's is, once the last one is laid out. */
+  function settleNudge() {
+    const done = nudge.current;
+    if (!done) return;
+    done.held = false;
+    if (settling.current) return;
+    nudge.current = null;
+    commitMove(done.move, done.move.dx, done.move.dy);
+    setSaid(t("diagram.moved", { name: done.name }));
+  }
+  const settle = useRef(settleNudge);
+  settle.current = settleNudge;
+  useEffect(() => {
+    if (layout && nudge.current && !nudge.current.held) settle.current();
+  }, [layout]);
+
+  /** The chosen one's menu, opened with a key: at its corner, inside the canvas. */
+  function openChosenMenu() {
+    const box = layout && chosen && boxOf(layout, chosen);
+    const area = host.current?.getBoundingClientRect();
+    if (!box || !area) return;
+    const inside = (at: number, room: number) => Math.min(Math.max(at, 0), room);
+    setMenu({
+      x: area.left + inside(view.x + (box.x + 12) * view.k, area.width),
+      y: area.top + inside(view.y + (box.y + ROW_HEIGHT) * view.k, area.height),
+      target: chosen,
+    });
   }
 
   async function reconnect() {
@@ -910,7 +1083,7 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
     if (done.kind === "note") {
       const kept = { x: done.x, y: done.y, width: done.index === null ? NOTE_WIDTH : (arrangement.notes[done.index]?.width ?? NOTE_WIDTH), text: done.text, color: done.color };
       const notes = done.index === null ? [...arrangement.notes, kept] : arrangement.notes.map((n, i) => (i === done.index ? kept : n));
-      changeArrangement({ ...arrangement, notes });
+      changeArrangement({ ...arrangement, notes }, true);
       return;
     }
     const members = new Set(done.tables.map((tbl) => tableKey(tbl.schema, tbl.name)));
@@ -920,7 +1093,7 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
       .map((g, i) => (i === done.index ? g : { ...g, tables: g.tables.filter((tbl) => !members.has(tableKey(tbl.schema, tbl.name))) }))
       .filter((g) => g.tables.length > 0);
     const groups = done.index === null ? [...others, group] : others.map((g) => (g === arrangement.groups[done.index!] ? group : g));
-    changeArrangement({ ...arrangement, groups });
+    changeArrangement({ ...arrangement, groups }, done.index !== null);
   }
 
   function deleteNote(target: Target) {
@@ -1009,6 +1182,25 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
   const newCount = layout ? layout.nodes.filter((n) => n.new || newTables.has(tableKey(n.schema, n.name))).length : 0;
   const goneCount = layout?.gone.length ?? 0;
 
+  /** What a table, a note or a group is called: its menu's name. */
+  function targetName(target: Target): string {
+    if (!layout) return "";
+    switch (target.kind) {
+      case "node":
+        return layout.nodes[target.index]?.name ?? "";
+      case "gone":
+        return layout.gone[target.index]?.name ?? "";
+      case "note":
+        return t("diagram.noteCalled", { text: arrangement.notes[layout.notes[target.index]?.note ?? -1]?.text.split("\n")[0] ?? "" });
+      case "group":
+        return t("diagram.groupCalled", { name: layout.groups[target.index]?.label ?? "" });
+      default: {
+        const unknown: never = target;
+        return unknown;
+      }
+    }
+  }
+
   function menuItems(target: Target): ReactNode {
     if (!layout) return null;
     switch (target.kind) {
@@ -1075,13 +1267,13 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
                 {t("diagram.export")}
               </button>
               {exportMenu && (
-                <div className="grid-menu object-menu er-export-menu" role="menu">
+                <ButtonMenu className="er-export-menu" label={t("diagram.export")} onClose={() => setExportMenu(false)}>
                   <button role="menuitem" onClick={() => void exportAs("png")}>{t("diagram.exportPng")}</button>
                   <button role="menuitem" onClick={() => void exportAs("svg")}>{t("diagram.exportSvg")}</button>
                   <hr />
                   <button role="menuitem" onClick={() => void exportAs("mermaid")}>{t("diagram.exportMermaid")}</button>
                   <button role="menuitem" onClick={() => void exportAs("dbml")}>{t("diagram.exportDbml")}</button>
-                </div>
+                </ButtonMenu>
               )}
             </div>
             <button type="button" className="primary" onClick={() => void save()} disabled={!layout} title={t("diagram.save")}>
@@ -1092,13 +1284,13 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
                 <Icon name="chevronDown" />
               </button>
               {moreMenu && (
-                <div className="grid-menu object-menu er-export-menu" role="menu">
+                <ButtonMenu className="er-export-menu" label={t("diagram.more")} onClose={() => setMoreMenu(false)}>
                   <button role="menuitem" onClick={() => void save(true)}>{t("diagram.saveAs")}</button>
                   <button role="menuitem" onClick={() => void rename()} disabled={!savedDiagram}>{t("diagram.rename")}</button>
                   <button role="menuitem" onClick={layOutAgain} disabled={arrangement.positions.length === 0}>{t("diagram.layOutAgain")}</button>
                   <hr />
                   <button role="menuitem" className="danger" onClick={() => { setMoreMenu(false); setDeleting(true); }} disabled={!savedDiagram}>{t("diagram.delete")}</button>
-                </div>
+                </ButtonMenu>
               )}
             </div>
           </div>
@@ -1186,8 +1378,10 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
           ref={host}
           className={`er-canvas${drag.current?.moved && !drag.current.items ? " panning" : ""}`}
           tabIndex={0}
-          role="img"
+          // Its tables, notes and groups are chosen and moved with its own keys (SDB-734).
+          role="application"
           aria-label={summary ? `${title}: ${countText(summary)}` : title}
+          aria-description={t("diagram.keys", { next: shortcutText("PageDown"), previous: shortcutText("PageUp"), menu: shortcutText("Shift+F10") })}
           data-layouts={layouts.current}
           onPointerDown={(e) => {
             if (e.button !== 0) return;
@@ -1231,12 +1425,15 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
             if (start.moved) return;
             // A click: a table is selected (Ctrl, Shift or Cmd adds or takes it out).
             const node = start.target?.kind === "node" ? start.target.index : null;
-            if (node === null) {
-              if (!start.additive) setSelection([]);
-            } else if (start.additive) {
-              setSelection((s) => (s.includes(node) ? s.filter((i) => i !== node) : [...s, node]));
-            } else {
-              setSelection([node]);
+            if (!start.additive) {
+              choose(start.target);
+            } else if (node !== null && selection.includes(node)) {
+              const rest = selection.filter((i) => i !== node);
+              const last = rest[rest.length - 1];
+              setSelection(rest);
+              setChosen(last === undefined ? null : { kind: "node", index: last });
+            } else if (node !== null) {
+              choose({ kind: "node", index: node }, true);
             }
           }}
           onDoubleClick={(e) => {
@@ -1247,17 +1444,35 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
             const target = targetAt(e.target);
             if (target === null) return;
             e.preventDefault();
-            if (target.kind === "node" && !selection.includes(target.index)) setSelection([target.index]);
+            if (target.kind === "node" && selection.includes(target.index)) setChosen(target);
+            else choose(target);
             setMenu({ x: e.clientX, y: e.clientY, target });
           }}
+          onKeyUp={(e) => {
+            if (ARROWS[e.key]) settleNudge();
+          }}
+          onBlur={settleNudge}
           onKeyDown={(e) => {
             if (!layout || e.ctrlKey || e.metaKey || e.altKey) return;
-            const step = e.shiftKey ? PAN_STEP * 4 : PAN_STEP;
-            const pan = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[e.key];
-            if (pan) {
+            const arrow = ARROWS[e.key];
+            const go = GO_KEYS[e.key];
+            if (arrow) {
               e.preventDefault();
-              const [dx = 0, dy = 0] = pan;
-              setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
+              const move = e.shiftKey ? MOVE_STEP * 5 : MOVE_STEP;
+              if (nudgeBy(arrow.x * move, arrow.y * move)) return;
+              // With nothing chosen, the arrows look around.
+              const pan = e.shiftKey ? PAN_STEP * 4 : PAN_STEP;
+              setView((v) => ({ ...v, x: v.x - arrow.x * pan, y: v.y - arrow.y * pan }));
+            } else if (go) {
+              e.preventDefault();
+              settleNudge();
+              goTo(go, e.shiftKey);
+            } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+              e.preventDefault();
+              openChosenMenu();
+            } else if (e.key === "Enter" && chosen) {
+              e.preventDefault();
+              editTarget(chosen);
             } else if (ZOOM_IN_KEYS.includes(e.key)) {
               e.preventDefault();
               zoomAt(1.25);
@@ -1271,7 +1486,8 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
               e.preventDefault();
               zoomAt(1 / view.k);
             } else if (e.key === "Escape") {
-              setSelection([]);
+              if (chosen) setSaid(t("diagram.chosenNone"));
+              choose(null);
             }
           }}
         >
@@ -1281,6 +1497,7 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
                 <DiagramContent
                   layout={layout}
                   selection={selection}
+                  chosen={chosen}
                   newTables={newTables}
                   moving={moving}
                   relationLabel={relationLabel}
@@ -1297,9 +1514,10 @@ export function ErDiagramView({ tab }: { tab: Tab }) {
           )}
         </div>
       </div>
+      <div className="sr-only" aria-live="polite">{said}</div>
       {menu && (
         // A table near the bottom or the right edge opens it inside the window too (SDB-255).
-        <ObjectMenu at={menu}>{menuItems(menu.target)}</ObjectMenu>
+        <ObjectMenu at={menu} label={t("diagram.actionsFor", { name: targetName(menu.target) })} onClose={() => setMenu(null)}>{menuItems(menu.target)}</ObjectMenu>
       )}
       {editor && <DiagramEditorDialog editor={editor} onCancel={() => setEditor(null)} onDone={finishEditor} />}
       {deleting && savedDiagram && (

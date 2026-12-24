@@ -57,6 +57,31 @@ pub trait Dialect: Send + Sync {
         None
     }
 
+    /// This dialect for a server that speaks the engine's protocol and has no `sql_mode`
+    /// (GreptimeDB): it reads text as the default mode does, whatever a session sets. `None` for
+    /// a dialect the mode does not concern.
+    fn without_sql_mode(&self) -> Option<std::sync::Arc<dyn Dialect>> {
+        None
+    }
+
+    /// Whether `\` escapes inside a string and nothing the session says changes it: a dialect
+    /// [`Dialect::without_sql_mode`] made. Its literals need not be read alike by every mode.
+    fn backslash_always_escapes(&self) -> bool {
+        false
+    }
+
+    /// This dialect for a server that speaks the engine's protocol and whose `LIKE` takes no
+    /// escape character but `\` (GreptimeDB). `None` for a dialect no such server is known for.
+    fn with_backslash_like(&self) -> Option<std::sync::Arc<dyn Dialect>> {
+        None
+    }
+
+    /// Whether the server's `LIKE` escapes with `\` and refuses any other character in its
+    /// `ESCAPE`: a dialect [`Dialect::with_backslash_like`] made.
+    fn like_escapes_with_backslash(&self) -> bool {
+        false
+    }
+
     /// The byte ranges of `script` that are code: outside its strings, quoted names and
     /// comments, read as this engine's own splitter reads them (SQL Server's `[names]`,
     /// PostgreSQL's `E'…\'…'` strings, nested block comments, `$tag$` bodies…). What looks for
@@ -64,6 +89,14 @@ pub trait Dialect: Send + Sync {
     /// The default reads standard SQL: `'…'` and `"…"` with doubled quotes, `--` and `/* */`.
     fn code_ranges(&self, script: &str) -> Vec<Range<usize>> {
         code_ranges(script, standard_skip)
+    }
+
+    /// The byte ranges of `script`'s comments, markers included, read by this dialect's lexical
+    /// scanner (ADR-065): also one that touches a string or a quoted name, which
+    /// [`Dialect::code_ranges`] cannot tell apart from it. `None` for a dialect that does not say:
+    /// the guard then finds what comments it can between the code ranges.
+    fn comment_ranges(&self, _script: &str) -> Option<Vec<Range<usize>>> {
+        None
     }
 
     /// The first word of `statement` in lower case, read by this dialect's lexical scanner
@@ -132,6 +165,30 @@ pub trait Dialect: Send + Sync {
     /// before a statement holding text such a server may read otherwise (point 6). False for
     /// every engine with a dialect of its own.
     fn standard_reading(&self) -> bool {
+        false
+    }
+
+    /// Another reading the same server may be set to, which the core cannot know of (H2's
+    /// compatibility modes). Statements are split and sent by this dialect; the guard asks
+    /// before a script the other one splits otherwise (ADR-079, point 6).
+    fn other_split(&self) -> Option<&'static dyn Dialect> {
+        None
+    }
+
+    /// The other places servers of this engine end their comments, one dialect each, where its
+    /// versions differ and the core does not know which one it is connected to (Spark). Unlike
+    /// [`Dialect::other_split`], they may cut a script at the same places and still read a
+    /// statement where this dialect reads a comment, so the guard judges each statement as every
+    /// one of them reads it, and asks when one is riskier (ADR-118).
+    fn other_comments(&self) -> &'static [&'static dyn Dialect] {
+        &[]
+    }
+
+    /// Whether the core does not know if the server ends a `--` comment at a lone carriage
+    /// return (DuckDB does, InfluxDB 3 does not). This dialect reads it as ending there; the
+    /// guard asks before text after one that the other servers read as comment (ADR-079,
+    /// point 6).
+    fn line_comment_end_unknown(&self) -> bool {
         false
     }
 }

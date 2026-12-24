@@ -24,6 +24,7 @@ async fn open(read_only: bool) -> Option<OpenConnection> {
     };
     let (host, port) = address.rsplit_once(':').unwrap();
     let resolved = ResolvedConnection {
+        before: None,
         id: ConnectionId {
             source: Source::User,
             path: "plans.toml".into(),

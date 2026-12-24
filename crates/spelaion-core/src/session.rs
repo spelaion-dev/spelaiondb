@@ -453,8 +453,21 @@ impl Session {
         self
     }
 
-    /// The server this PostgreSQL session reached (SDB-169): which barriers it enforces.
+    /// The server this session of PostgreSQL's or MySQL's protocol reached (SDB-169): which
+    /// barriers it enforces, how it reads strings (SDB-726) and what escapes in its `LIKE`
+    /// (SDB-730), which also decides who applies the explorer's name filters (SDB-748).
     pub fn with_server_family(mut self, family: crate::ServerFamily) -> Self {
+        let mut own = None;
+        if family.has_no_sql_mode() {
+            own = self.dialect().without_sql_mode();
+        }
+        if family.like_escapes_only_with_backslash() {
+            self.tracked.filter_names_here();
+            own = own.unwrap_or_else(|| self.dialect()).with_backslash_like();
+        }
+        if let Some(dialect) = own {
+            self.dialect = Arc::new(crate::sql_mode::SessionDialect::new(dialect));
+        }
         self.server_family = Some(family);
         self
     }

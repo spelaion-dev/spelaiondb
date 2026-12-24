@@ -201,9 +201,12 @@ fn backup_failure<T>(error: BackupError) -> JobEnd<T, ()> {
         BackupError::Open(OpenError::PasswordRequired { .. }) => {
             JobEnd::Refused(Refusal::PasswordRequired)
         }
+        BackupError::Open(e) => JobEnd::Failed {
+            message: e.shown(),
+            kept: (),
+        },
         e @ (BackupError::Tool(_)
         | BackupError::ReadOnly
-        | BackupError::Open(_)
         | BackupError::Io { .. }
         | BackupError::Invalid(_)
         | BackupError::Failed(_)) => JobEnd::Failed {

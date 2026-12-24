@@ -492,8 +492,12 @@ fn risk_text(risk: Risk) -> &'static str {
         Risk::DataChange => "a data change, which this connection's type asks about",
         Risk::Execution => "this connection's type asks before anything runs",
         Risk::OtherReading => {
-            "text the server may read otherwise than standard SQL (a backslash before a quote, or \
-             a dollar quote)"
+            "text the server may read otherwise than standard SQL (a backslash before a quote, a \
+             dollar quote, or a carriage return in a comment)"
+        }
+        Risk::OtherCommentEnd => {
+            "a comment inside a comment, which the server's version may end elsewhere and run what \
+             follows"
         }
     }
 }
@@ -1142,6 +1146,10 @@ fn name_in(
 
 /// A backup step that failed before its tool ran.
 fn backup_error(error: backup::BackupError) -> Step {
+    // A run is kept in the history, and what a network profile's program wrote is not (ADR-076).
+    if let backup::BackupError::Open(e @ OpenError::Before(_)) = &error {
+        return Step::Failed(e.to_string());
+    }
     let end: JobEnd<(), ()> = Err(error).into();
     Step::of(end, |()| String::new(), |()| String::new())
 }

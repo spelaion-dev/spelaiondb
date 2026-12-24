@@ -23,6 +23,8 @@ testing/docker/keys/
 .DS_Store
 Thumbs.db
 *.log
+# Worktrees of sessions that run beside the main checkout (CLAUDE.md, "Worktrees").
+.claude/worktrees/
 # Local Kubernetes test cluster (kind binary and its own kubeconfig).
 testing/k8s/bin/
 testing/k8s/kubeconfig

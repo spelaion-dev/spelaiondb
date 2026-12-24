@@ -158,6 +158,55 @@ for (const [name, theme] of [["light", light], ["dark", dark]]) {
   });
 }
 
+// The neutral tint under the pointer (`--hover`, SDB-738): the muted text of what it covers (a
+// folder of the explorer, a menu item's shortcut) stays --muted, so the tint itself keeps it at
+// 4.5:1 on the panels and pages. The activity bar has icons only.
+for (const [name, theme] of [["light", light], ["dark", dark]]) {
+  test(`text under the pointer stays at 4.5:1 in the ${name} theme`, () => {
+    for (const surface of ["--sidebar", "--panel", "--bg"]) {
+      const bg = blended(theme, "--hover", surface);
+      for (const foreground of ["--fg", "--muted"]) {
+        const fg = tokenColor(theme, foreground);
+        const ratio = contrast(fg, bg);
+        assert.ok(ratio >= 4.5, `${foreground} ${fg} on --hover over ${surface} (${bg}) is ${ratio.toFixed(2)}:1`);
+      }
+    }
+  });
+}
+
+// On the soft fill --muted falls under 4.5:1 on some surface (as low as 3.64:1), so the details
+// of a selected row or item are --fg: one rule names every list whose selected item has some.
+test("the details of a selected row or item are --fg on the soft fill", () => {
+  let found = null;
+  postcss.parse(css).walkRules((rule) => {
+    if (rule.selectors.includes(".row.selected .muted")) found = rule;
+  });
+  assert.ok(found, "the rule of the selected details");
+  assert.equal(found.nodes.find((node) => node.prop === "color")?.value, "var(--fg)");
+  for (const selector of [
+    '.palette-item[aria-selected="true"] .muted',
+    '.palette-item[aria-selected="true"] .menu-shortcut',
+    '.open-object-results li[aria-selected="true"] .muted',
+    ".table-filter-suggestions li.active .muted",
+    ".row-field.active .muted",
+    ".value-picker-row.selected .muted",
+    ".schema-compare-objects button.selected .muted",
+    ".plan-table tr.selected .muted",
+  ]) assert.ok(found.selectors.includes(selector), selector);
+});
+
+// Hover is the neutral tint, never the selection's fill (look.md), so a menu item or a row under
+// the pointer is not taken for the chosen one. The one exception is a card of the "add
+// connection" picker, whose border turns to the accent too.
+test("only the engine cards take the selection's fill under the pointer", () => {
+  const hovered = [];
+  postcss.parse(css).walkRules((rule) => {
+    if (!rule.nodes.some((node) => node.prop === "background" && node.value.includes("var(--accent-soft)"))) return;
+    hovered.push(...rule.selectors.filter((selector) => selector.includes(":hover")));
+  });
+  assert.deepEqual(hovered, [".engine-card:not(:disabled):hover"]);
+});
+
 // Every toggle that draws a color on the soft accent fill when it is on (SDB-610: `.active`,
 // `[aria-pressed="true"]`, `-on`): one with text needs 4.5:1 on every surface the fill sits on,
 // an icon-only one 3:1. The icon-only toggles are named here; any other is read as text, so a
@@ -287,6 +336,41 @@ for (const [name, theme] of [["light", light], ["dark", dark]]) {
   });
 }
 
+// The focused row of the explorer (SDB-733): the accent ring of the other dense lists, drawn
+// inside the row, at 3:1 on each fill the row can have. Without a rule of its own the browser
+// drew a 1px near-black outline, 1.13:1 on the dark theme's panel.
+test("the explorer's focused row has the accent ring at 3:1 on its surfaces in both themes", () => {
+  const ring = declarations(".row:focus-visible");
+  assert.equal(ring.outline, "2px solid var(--accent)");
+  assert.equal(ring["outline-offset"], "-2px");
+  for (const [name, theme] of [["light", light], ["dark", dark]]) {
+    for (const [surface, bg] of [
+      ["--sidebar", tokenColor(theme, "--sidebar")],
+      ["--hover over --sidebar", blended(theme, "--hover", "--sidebar")],
+      ["--accent-soft over --sidebar", blended(theme, "--accent-soft", "--sidebar")],
+    ]) {
+      const ratio = contrast(tokenColor(theme, "--accent"), bg);
+      assert.ok(ratio >= 3, `--accent on ${surface} (${bg}) is ${ratio.toFixed(2)}:1 in the ${name} theme`);
+    }
+  }
+});
+
+// Production's icon in the explorer (SDB-735), in any of the tones its type can have.
+for (const [name, theme] of [["light", light], ["dark", dark]]) {
+  test(`Production's icon stays at 3:1 on the explorer's rows in the ${name} theme`, () => {
+    for (const token of ["neutral", "green", "blue", "amber", "red"].map((tone) => `--tone-${tone}-fg`)) {
+      for (const [surface, bg] of [
+        ["--sidebar", tokenColor(theme, "--sidebar")],
+        ["--hover over --sidebar", blended(theme, "--hover", "--sidebar")],
+        ["--accent-soft over --sidebar", blended(theme, "--accent-soft", "--sidebar")],
+      ]) {
+        const ratio = contrast(tokenColor(theme, token), bg);
+        assert.ok(ratio >= 3, `${token} on ${surface} is ${ratio.toFixed(2)}:1`);
+      }
+    }
+  });
+}
+
 test("the connected dot is drawn from --success, not a literal color", () => {
   const start = css.indexOf("\n.status-dot::after {");
   assert.ok(start >= 0, ".status-dot::after");
@@ -322,6 +406,32 @@ test("a segmented control's options keep their text at 4.5:1 in both themes", ()
       assert.ok(ratio >= 4.5, `${foreground} on ${surface} is ${ratio.toFixed(2)}:1`);
     }
   }
+});
+
+// The border of a field says where to type (SDB-739, WCAG 1.4.11): 3:1 on each surface a field
+// sits on. The dividers' --line was 1.29:1 there and --line-strong 1.67:1.
+test("the fields' border reaches 3:1 on its surfaces in both themes", () => {
+  for (const [name, theme] of [["light", light], ["dark", dark]]) {
+    for (const surface of ["--panel", "--sidebar", "--bg", "--editor-bg"]) {
+      const ratio = contrast(tokenColor(theme, "--line-field"), tokenColor(theme, surface));
+      assert.ok(ratio >= 3, `--line-field on ${surface} is ${ratio.toFixed(2)}:1 in the ${name} theme`);
+    }
+  }
+});
+
+test("every kind of field has the fields' border", () => {
+  const borders = new Map();
+  postcss.parse(css).walkRules((rule) => {
+    const border = rule.nodes.findLast((node) => node.prop === "border" || node.prop === "border-color");
+    if (border) for (const selector of rule.selectors) borders.set(selector, border.value);
+  });
+  for (const selector of [
+    "select", "textarea", "input:where(:not([type]))",
+    'input[type="text"]', 'input[type="password"]', 'input[type="number"]', 'input[type="search"]',
+    ".explorer-filter-field", ".tag-input", ".tab-rename", ".editor-find-field", ".table-clause", ".cell-viewer-editor",
+    ".connection-form textarea.description", ".connection-form textarea.session-setup", ".new-table-element-fields textarea",
+    "textarea.tasks-sql", ".command-palette .palette-input",
+  ]) assert.match(borders.get(selector) ?? "none", /var\(--line-field\)$/, selector);
 });
 
 // One segmented control (SDB-605): the old bordered `.segmented`, its chosen option --fg on

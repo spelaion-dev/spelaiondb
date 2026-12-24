@@ -1,7 +1,8 @@
 //! Google Cloud Firestore, served only by its plugin, through the core (SDB-336): what is typed
 //! is read by the core's Firestore language and sent as the request it checked (ADR-056), a
 //! statement the core cannot read is refused before anything is sent, the explorer lists the
-//! root collections and opens one as a bounded query, results are stored rows, there is no
+//! root collections and opens one as a bounded query, results are stored rows, a write changes
+//! the one document it names and asks where a data change is confirmed, there is no
 //! read-only mode nor agents, and the credential rules of ADR-095 hold: an emulator gets none,
 //! Google's own host is fixed by the core.
 //!
@@ -21,7 +22,7 @@ use spelaion_config::{
 };
 use spelaion_core::{
     AgentRules, AgentView, CoreEvent, Engines, OpenConnection, OpenOptions, ResultId, ResultStore,
-    TunnelPool, agent_view, open_connection, script_risks,
+    Risk, TunnelPool, agent_view, open_connection, script_risks,
 };
 use spelaion_driver_api::{ObjectKind, Secret, TlsMode, Value};
 use spelaion_ssh::KnownHosts;
@@ -318,14 +319,14 @@ async fn what_the_core_cannot_read_stops_at_its_statement() {
     let open = ws.open("fs").await;
     let ran = run(
         &open,
-        "doc(\"users/alice\"); collection(\"users\").add({\"n\": 2}); doc(\"users/alice\")",
+        "doc(\"users/alice\"); collection(\"users\").where(\"n\", \"==\", 1).delete(); doc(\"users/alice\")",
     )
     .await;
     assert_eq!(ran.results.len(), 1, "{ran:?}");
     let (index, message) = ran.errors.first().expect("an error").clone();
     assert_eq!(index, 1);
-    assert!(message.contains("add(…) is not read"), "{message}");
-    // Nothing was written.
+    assert!(message.contains("delete(…) is not read"), "{message}");
+    // Nothing was deleted.
     let ran = run(&open, "collection(\"users\")").await;
     assert_eq!(rows(&open, ran.results[0]), 1);
     // The server's own refusal is its error.
@@ -377,8 +378,102 @@ async fn the_explorer_opens_a_collection_as_a_bounded_query() {
     open.close().await;
 }
 
+/// The rows each finished statement says it changed.
+async fn changed(open: &OpenConnection, script: &str) -> Vec<Option<u64>> {
+    let mut changed = Vec::new();
+    let mut events = open.session.run_script(script);
+    while let Some(event) = events.next().await {
+        match event {
+            CoreEvent::StatementFinished { rows_affected, .. } => changed.push(rows_affected),
+            CoreEvent::StatementFailed { error, .. } => panic!("{script}: {}", error.message),
+            _ => {}
+        }
+    }
+    changed
+}
+
+/// Each write runs through the core and the plugin, changes the document it names and leaves
+/// what it does not name as it was.
+#[tokio::test]
+async fn writes_change_the_document_they_name() {
+    let Some((host, port)) = server() else {
+        return;
+    };
+    let project = "core-writes";
+    seed(
+        &host,
+        port,
+        project,
+        &[("users/bob", r#"{"n":{"integerValue":"7"}}"#)],
+    );
+    let ws = Workspace::new("firestore-writes");
+    ws.write(
+        ".spelaion/connections/fs.toml",
+        &emulator(&host, port, project, ""),
+    );
+    let open = ws.open("fs").await;
+    assert_eq!(
+        changed(
+            &open,
+            r#"doc("users/alice").set({"n": 1, "address": {"city": "Lugo", "zip": "27001"}})
+            doc("users/alice").update({"address.city": "Vigo", "seen": timestamp("2026-01-02T03:04:05Z")})
+            doc("users/alice").set({"address": {"door": 3}, "boss": ref("users/bob")}, {"merge": true})"#
+        )
+        .await,
+        [Some(1), Some(1), Some(1)]
+    );
+    let ran = run(&open, "doc(\"users/alice\").get()").await;
+    let row: Vec<(String, String)> = columns(&open, ran.results[0])
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| (name, cell(&open, ran.results[0], 0, i)))
+        .collect();
+    let value = |name: &str| {
+        row.iter()
+            .find(|(column, _)| column == name)
+            .unwrap_or_else(|| panic!("no {name} in {row:?}"))
+            .1
+            .clone()
+    };
+    assert_eq!(value("n"), "1");
+    assert!(value("seen").contains("2026-01-02"), "{row:?}");
+    assert!(value("boss").contains("users/bob"), "{row:?}");
+    let address: serde_json::Value = serde_json::from_str(&value("address")).unwrap();
+    assert_eq!(
+        address,
+        serde_json::json!({"city": "Vigo", "zip": "27001", "door": 3})
+    );
+
+    // Without merge the document is what is given and nothing else.
+    changed(&open, "doc(\"users/alice\").set({\"only\": true})").await;
+    let ran = run(&open, "doc(\"users/alice\")").await;
+    assert_eq!(columns(&open, ran.results[0]), ["_id", "only", "…"]);
+
+    // An added document is a row, which shows the id it was given.
+    let ran = run(&open, "collection(\"users\").add({\"n\": 2})").await;
+    assert!(ran.errors.is_empty(), "{:?}", ran.errors);
+    let id = cell(&open, ran.results[0], 0, 0);
+    let ran = run(&open, &format!("doc(\"users/{id}\")")).await;
+    assert_eq!(cell(&open, ran.results[0], 0, 1), "2");
+
+    // A delete is of one document; whether it was there is not known.
+    assert_eq!(
+        changed(&open, "doc(\"users/alice\").delete()").await,
+        [None]
+    );
+    let ran = run(&open, "collection(\"users\")").await;
+    assert_eq!(rows(&open, ran.results[0]), 2);
+
+    // update(…) does not create, and the session goes on after its error.
+    let ran = run(&open, "doc(\"users/nobody\").update({\"n\": 1})").await;
+    assert_eq!(ran.errors.len(), 1, "{ran:?}");
+    let ran = run(&open, "doc(\"users/nobody\")").await;
+    assert_eq!(rows(&open, ran.results[0]), 0);
+    open.close().await;
+}
+
 #[test]
-fn every_statement_is_a_read_to_the_guard() {
+fn queries_read_and_writes_ask_where_the_type_confirms_changes() {
     let dialect = spelaion_core::dialect_of(Engine::Firestore).expect("Firestore's language");
     let production = Safeguards {
         confirm_data_changes: true,
@@ -392,6 +487,26 @@ fn every_statement_is_a_read_to_the_guard() {
         assert!(
             script_risks(dialect.as_ref(), script, &production).is_empty(),
             "{script}"
+        );
+    }
+    for write in [
+        "doc(\"users/alice\").set({\"a\": 1})",
+        "doc(\"users/alice\").set({\"a\": 1}, {\"merge\": true})",
+        "doc(\"users/alice\").update({\"a\": 1})",
+        "doc(\"users/alice\").delete()",
+        "db.doc('users/alice') // note\n  .delete()",
+        "collection(\"users\").add({\"a\": 1})",
+        // What cannot be read asks too: it is never taken for a read.
+        "collection(\"users\").delete()",
+    ] {
+        let script = format!("collection(\"users\")\n{write}");
+        let risks = script_risks(dialect.as_ref(), &script, &production);
+        let found: Vec<_> = risks.iter().map(|r| (r.index, r.risk)).collect();
+        assert_eq!(found, [(1, Risk::DataChange)], "{write}");
+        // Each is of one document: a type that confirms nothing does not ask.
+        assert!(
+            script_risks(dialect.as_ref(), &script, &Safeguards::default()).is_empty(),
+            "{write}"
         );
     }
     assert!(!spelaion_core::has_read_barrier(Engine::Firestore));

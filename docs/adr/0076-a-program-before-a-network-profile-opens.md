@@ -1,6 +1,6 @@
 # ADR-076: A network profile may run one program before its route opens: an argument list, waited for, pinned by trust; nothing runs on disconnect and a connection file never names a program for it
 
-- **Status:** Accepted (not implemented)
+- **Status:** Accepted (implemented)
 - **Date:** 2026-11-24
 - **Builds on:** ADR-007 (a hop through an external command), ADR-009 and ADR-022 (repository
   trust, pinned to content), ADR-015 and ADR-050 (`kubectl`, `aws ssm`), ADR-030 (pasted

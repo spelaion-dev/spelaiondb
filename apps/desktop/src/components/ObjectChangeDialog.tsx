@@ -4,13 +4,15 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { listedConnection, type ConnectionKey } from "../connectionKey";
 import { useTranslation } from "react-i18next";
-import { call, commands, type ObjectChangeItem } from "../api";
+import { call, commands, type ObjectChangeItem, type ObjectTargetItem } from "../api";
 import type { ObjectChangePreview } from "../bindings";
 import { connectTabFromExplorer, explorerDatabase } from "../connect";
 import { scriptText } from "../dialogState";
+import { dropLoss } from "../dropLoss";
 import { useApp } from "../store";
 import { usePreviewThenApply } from "../useDialogState";
 import { DialogFooter, DialogFrame } from "./DialogFrame";
+import { DropFacts } from "./DropFacts";
 
 export function ObjectChangeDialog({
   session,
@@ -18,7 +20,7 @@ export function ObjectChangeDialog({
   schema,
   title,
   confirmLabel,
-  danger = false,
+  dropped,
   rename,
   change,
   onClose,
@@ -31,7 +33,9 @@ export function ObjectChangeDialog({
   title: string;
   /** The button that runs it: "Rename", "Drop". */
   confirmLabel: string;
-  danger?: boolean;
+  /** What is dropped: the dialog says where it is and what is lost with it, and Cancel has the
+   *  focus. */
+  dropped?: ObjectTargetItem;
   /** Asks for a new name, starting from the current one. */
   rename?: { current: string };
   /** The change for what the dialog holds now. */
@@ -49,6 +53,7 @@ export function ObjectChangeDialog({
   const nameBox = useRef<HTMLInputElement>(null);
   // The footer's action submits the form from outside it.
   const formId = useId();
+  const factsId = useId();
   const latest = useRef(change);
   latest.current = change;
 
@@ -90,6 +95,7 @@ export function ObjectChangeDialog({
     <DialogFrame
       title={title}
       className="object-change-dialog"
+      describedBy={dropped && factsId}
       onClose={onClose}
       closeDisabled={busy}
       onKeyDown={(e) => {
@@ -103,15 +109,15 @@ export function ObjectChangeDialog({
             </button>
           }
         >
-          <button type="button" onClick={onClose} disabled={busy} autoFocus={danger && !rename}>
+          <button type="button" onClick={onClose} disabled={busy} autoFocus={dropped !== undefined}>
             {t("cancel")}
           </button>
           <button
             type="submit"
             form={formId}
-            className={danger ? "danger" : "primary"}
+            className={dropped ? "danger" : "primary"}
             disabled={!sql || readOnly || busy}
-            autoFocus={!rename && !danger}
+            autoFocus={!rename && !dropped}
           >
             {busy ? t("objectChange.running") : confirmLabel}
           </button>
@@ -126,6 +132,7 @@ export function ObjectChangeDialog({
           if (sql && !readOnly && !busy) void run();
         }}
       >
+        {dropped && <DropFacts id={factsId} identity={identity} schema={dropped.kind === "schema" ? "" : schema} loss={dropLoss(dropped)} />}
         {rename && (
           <label className="field">
             <span>{t("objectChange.newName")}</span>

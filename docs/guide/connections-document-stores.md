@@ -45,14 +45,40 @@ doc("users/alice")
 
 You can use `where`, `orderBy`, `limit`, `offset`, `select` and `get()`, with Firestore's
 operators (`==`, `<`, `array-contains`, `in`…) and JSON values, plus `timestamp("…")` and
-`ref("path")`. Anything else, writes included, is refused before it is sent.
+`ref("path")`. Anything else is refused before it is sent, and so is a date that does not exist,
+such as February 30, or a value with more than 20 lists and maps one inside another.
 
 Results show one row per document: `_id` first, then the fields as columns, and a last `…`
 column with whatever did not fit. Opening a collection in the explorer shows its first 200
 documents.
 
-**Not available:** writes, read-only mode and AI agents, subcollections in the explorer and
-aggregations. Tested against Google's emulator only.
+### Change documents
+
+A write changes one document:
+
+```js
+collection("users").add({"name": "Alice", "age": 30})
+doc("users/alice").set({"name": "Alice"})
+doc("users/alice").set({"city": "Lugo"}, {"merge": true})
+doc("users/alice").update({"address.city": "Vigo"})
+doc("users/alice").delete()
+```
+
+- `add` creates a document, and its result shows the `_id` Firestore gave it.
+- `set` **replaces the whole document**, or creates it. With `{"merge": true}` it changes only the
+  fields you give.
+- `update` changes fields of a document that already exists. A key with dots is a field inside
+  another.
+- `delete` deletes that document. Its subcollections stay, as Firestore keeps them.
+
+A connection type that confirms data changes, such as Production, asks before each of them. If the
+connection is lost before Firestore answers, or Google's server fails, the message says that the
+write may have been applied: check the data before you run it again, because a second `add` creates
+another document.
+
+**Not available:** writes that change several documents by a filter, transactions,
+`serverTimestamp()` and the other special values, read-only mode and AI agents, subcollections in
+the explorer and aggregations. Tested against Google's emulator only.
 
 ## CouchDB
 

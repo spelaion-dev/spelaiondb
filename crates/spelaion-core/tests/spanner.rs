@@ -127,6 +127,19 @@ impl Workspace {
         load(Some(&self.base.join("repo")), &self.base.join("user"))
     }
 
+    fn resolved(&self, id: &str) -> spelaion_config::ResolvedConnection {
+        let config = self.config();
+        assert!(config.problems.is_empty(), "{:?}", config.problems);
+        let mut trust = TrustStore::load(&self.base.join("user")).unwrap();
+        trust.trust(&config).unwrap();
+        Resolver::new(&config, &trust, &SystemBackend)
+            .resolve(&ConnectionId {
+                source: Source::Workspace,
+                path: id.into(),
+            })
+            .expect("resolving")
+    }
+
     async fn open(&self, id: &str) -> OpenConnection {
         let config = self.config();
         assert!(config.problems.is_empty(), "{:?}", config.problems);
@@ -487,4 +500,70 @@ async fn spanner_through_a_socks_proxy() {
     let ran = run(&open, "SELECT 'through the proxy'").await;
     assert_eq!(cell(&open, ran.results[0], 0, 0), "through the proxy");
     open.close().await;
+}
+
+/// Without a host (or with Google's) the connection is Google's own Spanner: the core fixes its
+/// host, port and verified TLS; with another host it is the emulator over plain HTTP (ADR-095).
+#[test]
+fn the_core_fixes_googles_host_and_the_emulators_plain_http() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let ws = Workspace::new("spanner-resolve");
+    let base = "schema_version = 1\nengine = \"spanner\"\ndatabase = \"p/i/d\"\n";
+    let token = "password = { secret = \"prompt\" }\n";
+    ws.write(
+        ".spelaion/connections/google.toml",
+        &format!("{base}{token}"),
+    );
+    ws.write(
+        ".spelaion/connections/before.toml",
+        &format!("{base}host = \"spanner.googleapis.com\"\n{token}"),
+    );
+    ws.write(
+        ".spelaion/connections/emulator.toml",
+        &format!("{base}host = \"127.0.0.1\"\n"),
+    );
+    for name in ["google", "before"] {
+        let google = ws.resolved(name);
+        assert_eq!(google.params.host, spelaion_config::SPANNER_HOST);
+        assert_eq!(google.params.port, 443);
+        assert_eq!(google.params.tls, spelaion_driver_api::TlsMode::VerifyFull);
+    }
+    let emulator = ws.resolved("emulator");
+    assert_eq!(emulator.params.port, 9020);
+    assert_eq!(emulator.params.tls, spelaion_driver_api::TlsMode::Disable);
+}
+
+/// A network profile is not in the connection file: through it too, a credential goes nowhere
+/// and an emulator names its host.
+#[test]
+fn a_kubernetes_profile_takes_an_emulator_that_names_its_host() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let ws = Workspace::new("spanner-kube");
+    ws.write(
+        ".spelaion/tunnels/cluster.toml",
+        "schema_version = 1\n[kubernetes]\nresource = \"svc/spanner\"\n",
+    );
+    let base =
+        "schema_version = 1\nengine = \"spanner\"\ndatabase = \"p/i/d\"\ntunnel = \"cluster\"\n";
+    ws.write(
+        ".spelaion/connections/named.toml",
+        &format!("{base}host = \"localhost\"\n"),
+    );
+    ws.write(
+        ".spelaion/connections/unnamed.toml",
+        &format!("{base}password = {{ secret = \"prompt\" }}\n"),
+    );
+    let emulator = ws.resolved("named");
+    assert_eq!(emulator.params.tls, spelaion_driver_api::TlsMode::Disable);
+    let config = ws.config();
+    let mut trust = TrustStore::load(&ws.base.join("user")).unwrap();
+    trust.trust(&config).unwrap();
+    let Err(refused) = Resolver::new(&config, &trust, &SystemBackend).resolve(&ConnectionId {
+        source: Source::Workspace,
+        path: "unnamed".into(),
+    }) else {
+        panic!("a credential went through Kubernetes");
+    };
+    let refused = refused.to_string();
+    assert!(refused.contains("host = \"localhost\""), "{refused}");
 }

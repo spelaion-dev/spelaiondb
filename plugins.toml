@@ -49,133 +49,133 @@ schema_version = 1
 [[plugin]]
 name = "spelaiondb-plugin-sqlserver"
 repository = "spelaion-dev/spelaiondb-plugin-sqlserver"
-version = "0.1.4"
-protocol = "1.3"
+version = "0.1.6"
+protocol = "1.5"
 engines = ["sqlserver"]
 min_app = "0.10.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-sqlserver-0.1.4-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "e3c2ba3868265fb762dc5ccc7994617eb05a7823e3d6b6dc84ebf42e62a9e53a"
-archive_size = 3644125
-program_sha256 = "dacb992e59e51da72346d9436e69e55493adc0a5a80ed3f18be0bda869d8001e"
+archive = "spelaiondb-plugin-sqlserver-0.1.6-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "2c03e98a1ac2347192d0751a83aa46c063c468ecde26406d823eba451b623921"
+archive_size = 3675326
+program_sha256 = "b41a030952b1d47be223a3b92cb1ed673ade6233ecb50ecceedd2a50eff6f03b"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-sqlserver-0.1.4-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "626b3305616b0c9e7407771743aca9ca5d7a079bfc6830f36f0d2e9c2487cdfa"
-archive_size = 3934997
-program_sha256 = "cd1c216ea4731fb1d06a9344543887ff8a32f7fd2408c851df5b8e36db9abc8e"
+archive = "spelaiondb-plugin-sqlserver-0.1.6-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "0a6b548edafe9112da9c68bedb5eac3d62e7905f46b42c0fa3f977a4b0517797"
+archive_size = 3969346
+program_sha256 = "68d44e166448846bc65b495fc26829798f45baf9751e38aff0892371c04cd258"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-sqlserver-0.1.4-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "985ff26f3da8b2e952e101973343182448a8762f8edf181f217c663d6f354f1f"
-archive_size = 3747647
-program_sha256 = "afb4f4e153c9181b6c9613a2c6ed47f34228ab198135695a2ed6ad7d2d3f23a9"
+archive = "spelaiondb-plugin-sqlserver-0.1.6-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "77b67f1eb7141b8bda573667a9ff5bf2646aebd2ace74f855a8314a90605cf27"
+archive_size = 3780694
+program_sha256 = "84d8c7bc794b030f656308904465a9186b0ffe245e7dce5e23ed4db559c34a31"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-sqlserver-0.1.4-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "ece245d2eaab81da769051bb252fa706050e360eff812b5fe3be29976e5e777f"
-archive_size = 4158069
-program_sha256 = "cc96b6a65a4caca31851f59bf6df77a4019da8bc43a5c2988cc83784e253c9f9"
+archive = "spelaiondb-plugin-sqlserver-0.1.6-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "266341b27312079d20da7d320779bdfa112e3a4ce1b6d7e799f0bf0cb485851b"
+archive_size = 4198037
+program_sha256 = "faaa2a89a2f0e0f0d51451314bd125bc6ade8cfa66d62097dc4e2c6a52f39909"
 
 # MySQL and MariaDB.
 [[plugin]]
 name = "spelaiondb-plugin-mysql"
 repository = "spelaion-dev/spelaiondb-plugin-mysql"
-version = "0.1.8"
-protocol = "1.3"
+version = "0.1.11"
+protocol = "1.5"
 engines = ["mysql", "mariadb"]
-min_app = "0.12.0"
+min_app = "0.20.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-mysql-0.1.8-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "a5422cfc581318851aa2c2450460944c7988013da7fe76fd4a5b6bad7c459af2"
-archive_size = 3161799
-program_sha256 = "87ab1506971633bd8be2e6c8234d673cc27e60400b2157c1b8d434a6443ba211"
+archive = "spelaiondb-plugin-mysql-0.1.11-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "f4c13a6fbe1e8ddf2e0e984839dc7bc622ed3de3275d652cdf332f53502c2082"
+archive_size = 3197738
+program_sha256 = "61c6ab7a3c88c04ccdb818d38de2ca43d9221562d171c006f7c487d03fca6d57"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-mysql-0.1.8-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "16f5011a28e7b506a2b0504a2dab6e175fbd2ff688cc89dbf25e3de98d3407b5"
-archive_size = 3410215
-program_sha256 = "2bff7d40bed10f157d0015e7862bd0f96bac2c8f471673d5360b1d29268a7351"
+archive = "spelaiondb-plugin-mysql-0.1.11-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "e8aecd565c2ccaef53777048984139257ba6af45dc47d29a82554bd89bc818f3"
+archive_size = 3447807
+program_sha256 = "acdabbbbabbbeccc9688e417105af81bc8647203bcac7f00e5eb0d5424d8cedc"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-mysql-0.1.8-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "51bdddfd1928f8fe9cedde16230cdf0848b90c00dde05d01ba340e8fdfbaea37"
-archive_size = 3432069
-program_sha256 = "1eb23c191d066f4beadf858de29001faafce67a2592cb3a5ac38da067eea701a"
+archive = "spelaiondb-plugin-mysql-0.1.11-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "d5ecf2d43c7bc2c732283ef669d9656c45e90f3fe7428d3d8a7f57bae9aa23a4"
+archive_size = 3480323
+program_sha256 = "2f2f7f1102944da9c3c59c622582a112f8dcc996063e9aaf7df8e18dc9f3ace7"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-mysql-0.1.8-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "ea142a37ee41e995fa9197f3a8f77dae394e61ac3b08e5f725196103505dbe9f"
-archive_size = 3723415
-program_sha256 = "cdb3f2aeb15c49a524f79f42ed40404738fcb30d7490cbb1330a640842301e0a"
+archive = "spelaiondb-plugin-mysql-0.1.11-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "5058870ea1c4021de964701b7ffeac675a1945a058e08797cdad1e7dcd8a7546"
+archive_size = 3773151
+program_sha256 = "67a7107e0578ac6ed344f9d2ddb3986ce7617a7076c82dd6cac0eddd60a5c69d"
 
 # PostgreSQL.
 [[plugin]]
 name = "spelaiondb-plugin-postgres"
 repository = "spelaion-dev/spelaiondb-plugin-postgres"
-version = "0.1.9"
+version = "0.1.11"
 protocol = "1.4"
 engines = ["postgres"]
 min_app = "0.10.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-postgres-0.1.9-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "f5e887f3b6e51aacdaa1490d5af56792b78bab544570672fdb455aed7c8553a1"
-archive_size = 2553622
-program_sha256 = "1e1face9a6509be5a76fcc299ef942ffc3310edd7a9a4e895b32747b1014b54f"
+archive = "spelaiondb-plugin-postgres-0.1.11-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "3d4919c78c47b95252b48ccccacc26f6f24d7396dae571976e98c4d62df81e41"
+archive_size = 2588381
+program_sha256 = "bfdd109522be6975dae5b7420f0f0c2956e3ba2c654cdf5ae0e7027f8ae02149"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-postgres-0.1.9-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "6ec89c8ae3ab5722f0f5bdbf96cd1a0fe97d1a1bba1de377cfb76dc5d2b0d288"
-archive_size = 2749712
-program_sha256 = "95573580a4722e36716f0d95dfbbb299d54c21616c3e0ceec5cc6317c4f7e933"
+archive = "spelaiondb-plugin-postgres-0.1.11-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "b9333f02b6c16ae4c558fc5b68c7a5cad9c8a1667742b5c6005c94dbdf83389c"
+archive_size = 2792320
+program_sha256 = "0735c23038437788048af311d848968133d145a272501493a71624bd1bfd1113"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-postgres-0.1.9-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "b9d18b8dc460f9139d04a6f7bf4dbad41d22b8f0df5fbbd4969a12ddc72b5440"
-archive_size = 2762432
-program_sha256 = "710ac8758a9731d969bdd2135fb98571a376c34ebaabcb8e17e5e2deee779de7"
+archive = "spelaiondb-plugin-postgres-0.1.11-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "0199e4320b53a89961b0de9befef16f37b2bf2f2ddb4b0ee9977a0606090e997"
+archive_size = 2795680
+program_sha256 = "738fa34c368a99862d2fbb1b9e980b57a21ec158abdd80594508761fb03272a0"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-postgres-0.1.9-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "f78e7e2645f37e1808dce187d1bc424ec2571bbe0cc3d767fa87187aa8858731"
-archive_size = 3001238
-program_sha256 = "844b07de5738ef0489a7e208ba63c3de6b98e207899f2c0515f0f7e6c1397415"
+archive = "spelaiondb-plugin-postgres-0.1.11-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "f5633f01b2bbe452fd96a3b3551b9248bd65348add4c311f47b0205c24bc57f6"
+archive_size = 3038537
+program_sha256 = "686993ac57d9624eaa5961fee076cdefe80b63f7006f8a1ddfa0179d2b2c7622"
 
 # DuckDB.
 [[plugin]]
 name = "spelaiondb-plugin-duckdb"
 repository = "spelaion-dev/spelaiondb-plugin-duckdb"
-version = "0.1.4"
-protocol = "1.3"
+version = "0.1.6"
+protocol = "1.5"
 engines = ["duckdb"]
 min_app = "0.10.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-duckdb-0.1.4-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "b78a734607ab57a788f91515ff2928927d30f728dc6dd159e196c5521a33d468"
-archive_size = 19413767
-program_sha256 = "30b5842495a0da5bdc34e6f7dd7bfb7ef8600f42d077f23ef3af814f6716c520"
+archive = "spelaiondb-plugin-duckdb-0.1.6-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "0aa71c90f25fdf7dac13ddb12fb5ea2a69358f671fe77fffde112b4220081b7c"
+archive_size = 19440719
+program_sha256 = "b8ef5faec5ebaf219db068b5d1a98349bb94b3fcfcbc97da48e77f2728928210"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-duckdb-0.1.4-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "b44e7ecdf998b3ce700c9d05c0a0a00db9d53b1dc8cd808ba9e02ff0cac2cc32"
-archive_size = 21023001
-program_sha256 = "4017957802c96f46ff0b15023a32cdb6bd40784d86f08922edafae5160652e42"
+archive = "spelaiondb-plugin-duckdb-0.1.6-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "0eabc42291dea47f2ac0437ab85c7d087141492eca8fd4ee54e4d357cc5fdcfd"
+archive_size = 21046122
+program_sha256 = "45777610bd791846f6fcc99a261f63080710993046c25b7112e43df630fc064d"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-duckdb-0.1.4-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "07198f012e639df61634cc01af889a8ea611c8bc092fb74fdc53433ac07ada94"
-archive_size = 16706356
-program_sha256 = "0f3176302a08e113672897a1389f8a831a9f62d4dedf596e5bf36ea1cb195370"
+archive = "spelaiondb-plugin-duckdb-0.1.6-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "54e12e57e178c15efa76307f869e565334439da122067b7fd4cb757e4ce47817"
+archive_size = 16729318
+program_sha256 = "21f96deed341565afeff7ccaff429ae08295bf8bd43306332f99cf1a149daf58"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-duckdb-0.1.4-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "e5714f110f09adeb584fe66536d91754a3aad04a70e1f9f5a5dd6017964224af"
-archive_size = 22949696
-program_sha256 = "aeb7e42c69d621c8c9f22dc6fbd14b88b18039b72528dbff39dbb85828727c9a"
+archive = "spelaiondb-plugin-duckdb-0.1.6-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "612968cf0eadbfec4066c486d094cbf172201da21368092cda6f1e30797a275d"
+archive_size = 22976913
+program_sha256 = "82e62b2d05c5bebeff06b31f9171fab48505ea7d246193938fac0daab05554fa"
 
 [[plugin]]
 name = "spelaiondb-plugin-mongodb"
@@ -311,67 +311,67 @@ program_sha256 = "ecc90fc83f3308ebd26ca11e3773a8ab6a6b129aac1b9173cfc88b14e82dad
 [[plugin]]
 name = "spelaiondb-plugin-oracle"
 repository = "spelaion-dev/spelaiondb-plugin-oracle"
-version = "0.1.0"
-protocol = "1.1"
+version = "0.1.2"
+protocol = "1.5"
 engines = ["oracle"]
 min_app = "0.10.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-oracle-0.1.0-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "5a73e65490d6e517e6a0f0ce593482ff8b56ff3eec16ef47a0803508cd7161a4"
-archive_size = 2391456
-program_sha256 = "8188ab532cb31dc5309e6a6d4839bb873f9661c185288128ff1929ff0f1d7465"
+archive = "spelaiondb-plugin-oracle-0.1.2-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "f1cd874585cbef4e00355e0357334e88eaa630d88fb9a533248380292a036d06"
+archive_size = 2457694
+program_sha256 = "acbf05c61896cddfb06eda4ed9b22c577f287c8cb395717d0daa7db95759aaac"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-oracle-0.1.0-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "2d4e39a5a9ba68fdcc8e9f45da74350e37d02ba89ab736d559a8ed1c3bacd301"
-archive_size = 2611375
-program_sha256 = "4c359b3206eed1290805699684fcf127e168f71eb8a71148350ed46ad0102893"
+archive = "spelaiondb-plugin-oracle-0.1.2-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "b7b6a1a7cc1d4402a3ef078dbbd1f81413510b4e14d5c5e51ecf0b08d1b0aed8"
+archive_size = 2684908
+program_sha256 = "82abf9dfc0fd4ec2228caffea7b37234c53b88271d5b2c5a4bec444c4316c72f"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-oracle-0.1.0-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "2a22ba0d0a0fb125d6650eb53cc47150c6364f767976194d9f19d28bc5b9dd43"
-archive_size = 2561254
-program_sha256 = "71110b61c50850718281ae04f9ad22c27a26cbaf7f3e981151e4b3410fe55170"
+archive = "spelaiondb-plugin-oracle-0.1.2-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "c39d41e4ebda4147b0a798ff55d6a17212c2ea2e38462662f586d5a466f70a5a"
+archive_size = 2642864
+program_sha256 = "b5a110a8c2e0156fe63c8ddca416e45f41303eb99e6a6a530f9714acc6f8ae27"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-oracle-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "231629a6feafa1e878eecf0d3027f4ce22afeeaaa2c2c8661e21aa2e786973db"
-archive_size = 2876624
-program_sha256 = "31e45361023b6922ea2646e44c90da35e3d6cd933b0fa8f69bede4fdc9b4b872"
+archive = "spelaiondb-plugin-oracle-0.1.2-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "c9d0e11836697bd26ff7b5d18b423aab6acd7ab5de82823e94b332b4ac160148"
+archive_size = 2952920
+program_sha256 = "05bf5c9a847ad5391b31153248ac328a03aa67d7b86d778c6db4079457c3eff6"
 
 # libSQL (sqld, Turso): Hrana over HTTP, typed by spelaion-sqlite-schema (ADR-058).
 [[plugin]]
 name = "spelaiondb-plugin-libsql"
 repository = "spelaion-dev/spelaiondb-plugin-libsql"
-version = "0.1.0"
-protocol = "1.1"
+version = "0.1.1"
+protocol = "1.5"
 engines = ["libsql"]
 min_app = "0.10.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-libsql-0.1.0-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "269b9c814f9d6e63c77cc7f923fd30a0813132bc7ba2ccf8beb04d53ab4981d0"
-archive_size = 2236981
-program_sha256 = "7deaebc4a952f8cfeb53bea2611fe96dd46f47f1a622dbf88181457494d4053e"
+archive = "spelaiondb-plugin-libsql-0.1.1-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "5d07787387ac7142c95f80340abd6ef1fe8188101525dd0e8484dc9d7d69fb96"
+archive_size = 4351057
+program_sha256 = "6a6ef40e8ddf242174d70ff4516c1dc3a3ec0cf90b51a2b03114ce17d7e5bbc3"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-libsql-0.1.0-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "2a6a61de5c15197ea16686f603edb500741bb8832a46dcb4108fdba6dc4ebdf9"
-archive_size = 2396975
-program_sha256 = "b1e47368e5e93dde7b1159a352cb6d05acb1cc2678cb6aab58d407e478514f53"
+archive = "spelaiondb-plugin-libsql-0.1.1-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "1dcce408128ac2966f06e42e016bf01c3c118a788729f8799b67f30d2d26f83e"
+archive_size = 4682975
+program_sha256 = "775b21e8f5daaff259debeef9086d1955d82dd32f6103fe6461680ac90104d1a"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-libsql-0.1.0-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "e2e848ee5b01eb14cb55c5bb5bd75bf83c02e5d6ac4f0f2f526909b9fc71daca"
-archive_size = 2356576
-program_sha256 = "79a5560f0fc16e3575033181a6c006dc11022dd6e832382fb39ef8b0be84e151"
+archive = "spelaiondb-plugin-libsql-0.1.1-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "ac4eb8b4f4e6da4e4a180bd2cad6a6e64811786f0685b852f58fc2e0529445cc"
+archive_size = 4703613
+program_sha256 = "7ef134cd20f3cba8e85572700c0e21ddf5b97f1a79d42e1bfd01d2f6993fe1ed"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-libsql-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "3dd4f38d10a4849f65ba3c299e9441279098bbb2895cb40ad9ef75ca21ab7b8f"
-archive_size = 2653191
-program_sha256 = "c78fb5ff6ceecbebbd9536b6a01acc237ce3e5310ceac892f249ffc4391bf864"
+archive = "spelaiondb-plugin-libsql-0.1.1-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "f5a4c9b606fe2ca96133545f29a234e0af8f088a66a6088c4366ed415d31aaf2"
+archive_size = 4991891
+program_sha256 = "5f65cac805be6b09537a86f804b1a0e456f4835ec0d3e241b01a54484e682ac6"
 
 [[plugin]]
 name = "spelaiondb-plugin-cassandra"
@@ -578,34 +578,34 @@ program_sha256 = "b249ea76cdce36974bc070e338e6d2488fd0083be5853d3b8b7a43aa7cd196
 [[plugin]]
 name = "spelaiondb-plugin-spanner"
 repository = "spelaion-dev/spelaiondb-plugin-spanner"
-version = "0.1.1"
-protocol = "1.1"
+version = "0.2.0"
+protocol = "1.5"
 engines = ["spanner"]
-min_app = "0.10.0"
+min_app = "0.24.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-spanner-0.1.1-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "c35e168ca07b46cec0e640b5274ef022a5b34afffcfc0b921335d134492dba3d"
-archive_size = 2249020
-program_sha256 = "d590028604d38cf3e4b10674ee164aa009e2577c5c3e3951d580bd51928b01e2"
+archive = "spelaiondb-plugin-spanner-0.2.0-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "b9bf39cbe2fcfd12e2dd7e0564644288195ca1fcedc894a31fad6936d278f5ff"
+archive_size = 2296687
+program_sha256 = "1a0e68d10492f6b2100ce1a08b63f96f0b2222605fdf979e3fe74b81bc24ba27"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-spanner-0.1.1-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "d5ad1e19b456d7594c8986998d8dd2b3692596a4cb405e9d17bb770ed83c9242"
-archive_size = 2410057
-program_sha256 = "0365ee03d332848081136611b5f7d629c5d23152867c0a59f2ee4b1eedd0183f"
+archive = "spelaiondb-plugin-spanner-0.2.0-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "43424b98a982414c95d7c0253f3f9f3774546778cec8d558b1e9c26e35a1a664"
+archive_size = 2471026
+program_sha256 = "27457cbaa67b86fbefca5f4ab065ea8b9f08c1449a337c2180bae0a60dc7562d"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-spanner-0.1.1-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "c5d921d269a6aa092a55286777eb6a94305ee88c3d4a3d7e53993cab97a05a9e"
-archive_size = 2370547
-program_sha256 = "5b79113099cab05fa86aeb7240d11b085ca56c93f4d9d4791a07063f47d84785"
+archive = "spelaiondb-plugin-spanner-0.2.0-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "550cdf7608fa1fc8d402b03a44b5f7337578c0dcee6b09ce1b6d59ec47c3d03e"
+archive_size = 2436493
+program_sha256 = "244cf71509254f1e900e0e9b1ea3a84fc591c4e1eeed94aa91bedaaa5009b212"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-spanner-0.1.1-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "f08a2fef847098f2600785ec31c23f7269dbdf57d24e1c6885bfe4f13581db87"
-archive_size = 2661309
-program_sha256 = "43fcc9c040952085cbf501c4b6e257d95b2c48fe7391a44e7e56bb9dcf31d728"
+archive = "spelaiondb-plugin-spanner-0.2.0-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "a3678aec0b72580e09e88c6b0322fdebd615c2e80b6c99e6239f77c0ecf5da2a"
+archive_size = 2714560
+program_sha256 = "c9d3d0eb559c518b0540b496bace3de54c0288a3f786cfca82483798b7a719fb"
 
 # HTTP search engines, one plugin (SDB-183).
 [[plugin]]
@@ -675,38 +675,38 @@ archive_size = 10126222
 program_sha256 = "cdfb727425635d257cb9cbdd6e0de77cbe6ecc84e86e82a9c16bdca3381c7e79"
 
 # Firebird 3 to 5: its wire protocol through rsfbclient's pure Rust client, patched in the
-# plugin's repository (SDB-319). A running statement cannot be cancelled yet (SDB-547).
+# plugin's repository (SDB-319). A running statement is cancelled with op_cancel (SDB-547).
 [[plugin]]
 name = "spelaiondb-plugin-firebird"
 repository = "spelaion-dev/spelaiondb-plugin-firebird"
-version = "0.1.0"
+version = "0.1.1"
 protocol = "1.4"
 engines = ["firebird"]
 min_app = "0.10.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-firebird-0.1.0-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "df29e495623b5a9997e4ca587e27ef67b4ea010e825596d72ce8347d54512a37"
-archive_size = 1555022
-program_sha256 = "c907c48588a50ed5d18d91978241c31664089f6691a87d9c6431573b746eed91"
+archive = "spelaiondb-plugin-firebird-0.1.1-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "56965e9dafd3d9873d921d160b1c5d9538828fc745328954daae8c1ed90eef04"
+archive_size = 1567463
+program_sha256 = "82ca1e19d8d2f39e8ec16a881bfb5154caaf4f720dab9455087295405f326690"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-firebird-0.1.0-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "dac6b505e907157d56bfed38fd822306a59e12856e7a0a93f4d080c0d3389d9a"
-archive_size = 1663996
-program_sha256 = "718ea6dc4c83c7a6d59d7e94fbf30a0906654ff98600a0995117e764742a6038"
+archive = "spelaiondb-plugin-firebird-0.1.1-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "7db21d23f3fefee286592adebd0cbbe8dd97144e6cb4abdf60bc47cedd757d3c"
+archive_size = 1677172
+program_sha256 = "d2ea6ce313f44d07673174fadc49f268482a96a56bf1149d9350e7f085198f12"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-firebird-0.1.0-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "8acffc0885d25b68fa6899878d403fa13a7b4bf7064c56d0dd2d9774aa061bbc"
-archive_size = 1638298
-program_sha256 = "eed0c225b1c7110505297fc8950eda344201b59817264597844cd55e7b3cb94c"
+archive = "spelaiondb-plugin-firebird-0.1.1-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "99f0c2d1a0373505e64b375930c090bd7e477f57ea4217f49bb2935767c0d8bd"
+archive_size = 1649523
+program_sha256 = "21e358a3f6c5a1753120bdfa28afbfd7420c635a0d9da82425bcb2561e9741e3"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-firebird-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "4844b5c89c976e0cedf3d1a2890d453695316d9d965d13d31fc2f430a6f0ca4b"
-archive_size = 1887172
-program_sha256 = "61d31c152eb1d68aac993f1a49556e8651c78b31c91f2315bdbd66adae0d4627"
+archive = "spelaiondb-plugin-firebird-0.1.1-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "8d0759732e2c27f4840dcac634dc12cc70abdae772426a51c98ce5fc54be2586"
+archive_size = 1899074
+program_sha256 = "f86966aef30e142665681fded8d705fba4dd991cd02ae52b1cc5082abf24b237"
 
 # OrientDB 3.x: its SQL over the HTTP API, one statement per request (SDB-346). A running
 # statement cannot be cancelled: the HTTP API has no way to.
@@ -747,34 +747,34 @@ program_sha256 = "540292a8d04fe23008b789859ed1e618a8832461b4f38a5afeb311b39ff80f
 [[plugin]]
 name = "spelaiondb-plugin-firestore"
 repository = "spelaion-dev/spelaiondb-plugin-firestore"
-version = "0.1.0"
+version = "0.1.1"
 protocol = "1.5"
 engines = ["firestore"]
 min_app = "0.20.0"
 
 [plugin.platform.aarch64-apple-darwin]
-archive = "spelaiondb-plugin-firestore-0.1.0-aarch64-apple-darwin.tar.gz"
-archive_sha256 = "3c1fefb30d5fe89329d774bdf77a4ec39c26865bfe888ae580f946f0c24d82b3"
-archive_size = 2281720
-program_sha256 = "ebfa63fefcb036a661c314b39064207785759d2a8cdf750c28e6ccf4f355d1cb"
+archive = "spelaiondb-plugin-firestore-0.1.1-aarch64-apple-darwin.tar.gz"
+archive_sha256 = "645c6f9d7e893f8cdb8c0ffcff4470771a6e04d5880dbb0c26684bff66ec3e69"
+archive_size = 2293644
+program_sha256 = "87c60811cc224cea16847a8d22283aa7faf8b172401ef8731324d456cf52831a"
 
 [plugin.platform.x86_64-apple-darwin]
-archive = "spelaiondb-plugin-firestore-0.1.0-x86_64-apple-darwin.tar.gz"
-archive_sha256 = "8d86a8ebc39788e1b291a9a25cc9aa5bd31b8209c2bb924e00516d7df6d159b9"
-archive_size = 2444783
-program_sha256 = "9b7183fa9519dad0a5ceecefbff6eb448e9a25a82fa78a2285a9c03259503d1e"
+archive = "spelaiondb-plugin-firestore-0.1.1-x86_64-apple-darwin.tar.gz"
+archive_sha256 = "fd0981da1339387217132c661b8bcc94f1e339c69c1dfa8bf76a2ac9a5fb6557"
+archive_size = 2463189
+program_sha256 = "b26258a07643e13b3aa0b6d313f03cb3848cf63d0ecc8bf6097ca51b027f293a"
 
 [plugin.platform.x86_64-pc-windows-msvc]
-archive = "spelaiondb-plugin-firestore-0.1.0-x86_64-pc-windows-msvc.tar.gz"
-archive_sha256 = "959ab235d7f162bd75525c0fab322d085c1a4f4a8f148752f3eb5856312ed85d"
-archive_size = 2412922
-program_sha256 = "b4d23ff7e57131de4ea6a93026f8c629b92232a1cb7b9fbe4f3f2dd199206932"
+archive = "spelaiondb-plugin-firestore-0.1.1-x86_64-pc-windows-msvc.tar.gz"
+archive_sha256 = "32b1056d95ef6509e5e77195bef3c96b8e1eec5faeddfd14733f1cbec5bdde62"
+archive_size = 2431492
+program_sha256 = "c7f67d0285852c0e211355242cc8b099cd217a650f5ae85ec54ae83e0cfbaa85"
 
 [plugin.platform.x86_64-unknown-linux-gnu]
-archive = "spelaiondb-plugin-firestore-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
-archive_sha256 = "81abc632b4cfbcda259b6d23ef3ea47478a947d014a2233df3aa36a3f9c86192"
-archive_size = 2687161
-program_sha256 = "6660ee29eda9062d026b219b219d6f97598941d0d2971a45a65e76940d04f61e"
+archive = "spelaiondb-plugin-firestore-0.1.1-x86_64-unknown-linux-gnu.tar.gz"
+archive_sha256 = "1dcab3b6496c1a4879ea0962b5bc48f821ce08a9d9ebc91a5e11f3119d2c6808"
+archive_size = 2700766
+program_sha256 = "80fe7cad552a4bc30bd80f186c1ffc28c537204b92e1d5a8af128403c5f3c614"
 
 # Apache CouchDB 3: its HTTP API, in the core's HTTP request language with CouchDB's own routes
 # (ADR-056, SDB-333).

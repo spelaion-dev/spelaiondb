@@ -1,5 +1,5 @@
 // The command registry (src/commandRegistry.ts) against the menus, the locales and the shortcut
-// map of docs/ui-guidelines.md, run by `npm run build` with `node --test` (SDB-18). Every menu
+// map of docs/ui/actions.md, run by `npm run build` with `node --test` (SDB-18). Every menu
 // item of the app's menus is a command of the registry, so the palette reaches all of them.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -118,7 +118,7 @@ test("every command has an action, and commands.ts binds no command the registry
 });
 
 test("shortcuts are written as the guidelines say, unique, and in the shortcut map", () => {
-  const docs = readFileSync(resolve(import.meta.dirname, "../../../docs/ui-guidelines.md"), "utf8");
+  const docs = readFileSync(resolve(import.meta.dirname, "../../../docs/ui/actions.md"), "utf8");
   const row = (where) => docs.split("\n").find((line) => line.startsWith(`| ${where} |`)) ?? "";
   const seen = new Set();
   for (const command of COMMANDS) {
@@ -139,7 +139,7 @@ test("shortcuts are written as the guidelines say, unique, and in the shortcut m
 
 /** A row of the shortcut map itself (the table after "| Where | Keys |"), not of the places table. */
 function shortcutMapRow(where) {
-  const docs = readFileSync(resolve(import.meta.dirname, "../../../docs/ui-guidelines.md"), "utf8");
+  const docs = readFileSync(resolve(import.meta.dirname, "../../../docs/ui/actions.md"), "utf8");
   const map = docs.slice(docs.indexOf("| Where | Keys |"));
   return map.split("\n").find((line) => line.startsWith(`| ${where} |`)) ?? "";
 }
@@ -201,12 +201,11 @@ test("a table's or a view's explorer menu and its palette actions offer the same
     FilterMenuItems: ["hide", "showOnly"],
     MaintenanceMenu: ["maintenance"],
   };
-  const sidebar = read("components/Sidebar.tsx");
   for (const [part, ids] of Object.entries(parts)) {
     const source = functionSource("components/Sidebar.tsx", part);
     for (const id of ids) assert.match(source, new RegExp(`action="${id}"`), `${part} marks its item ${id}`);
   }
-  assert.match(sidebar, /function GenerateMenu\([^)]*action/, "GenerateMenu passes its trigger's action on");
+  assert.match(read("components/Submenu.tsx"), /data-action=\{action\}/, "Submenu passes its item's action on");
   const ids = (source, pattern) => new Set([...source.matchAll(pattern)].map((m) => m[1]));
   const templates = "generate:*";
 

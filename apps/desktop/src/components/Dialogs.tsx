@@ -7,11 +7,14 @@ import type { TFunction } from "i18next";
 import { call, commands } from "../api";
 import type { ProgramKindItem, RepositoryProgramsItem_Serialize } from "../bindings";
 import { errorText, type Loaded } from "../dialogState";
+import { useKeychain } from "../keychain";
 import { usePreferences } from "../preferences";
 import { tabLabel } from "../connect";
 import { useApp, useDialogs } from "../store";
+import { shownPath } from "../folderLabels";
 import { refreshConnections } from "./Sidebar";
 import { DialogFooter, DialogFrame } from "./DialogFrame";
+import { KeychainNote } from "./KeychainNote";
 
 export function Dialogs() {
   const password = useDialogs((s) => s.password);
@@ -65,6 +68,7 @@ function PasswordDialog() {
   const request = useDialogs((s) => s.password);
   const [value, setValue] = useState("");
   const [remember, setRemember] = useState(false);
+  const keychain = useKeychain();
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
   if (!request) return null;
@@ -98,6 +102,7 @@ function PasswordDialog() {
           {t("rememberPassword")}
         </label>
       )}
+      {request.canRemember && <KeychainNote keychain={keychain} saving />}
     </Modal>
   );
 }
@@ -111,6 +116,8 @@ function programKindLabel(kind: ProgramKindItem, t: TFunction<"shell">): string 
       return t("programs.kind.onePassword");
     case "hopCommand":
       return t("programs.kind.hopCommand");
+    case "beforeRoute":
+      return t("programs.kind.beforeRoute");
     case "kubectl":
       return t("programs.kind.kubectl");
     case "kubeconfig":
@@ -226,7 +233,7 @@ function TrustDialog() {
         </button>
       </DialogFooter>
     }>
-      <p className="mono small">{request.workspace ?? t("thisRepository")}</p>
+      <p className="mono small shown-path">{request.workspace == null ? t("thisRepository") : shownPath(request.workspace)}</p>
       <p>
         {t("trustExplanation")}
       </p>
@@ -509,6 +516,8 @@ function RiskDialog() {
   // The engine is read as standard SQL, and its server may read these statements otherwise
   // (ADR-079, point 6): the explanation says so instead of "can lose or change data".
   const onlyOtherReading = request?.statements.every((s) => s.risk === "otherReading") ?? false;
+  // The server's version may end a comment elsewhere than the core does (ADR-118).
+  const onlyOtherCommentEnd = request?.statements.every((s) => s.risk === "otherCommentEnd") ?? false;
   // The personal pause before "Run anyway" (Settings → Scripts): read once, when it opens. It
   // only delays the button; the core decided that this run must be confirmed (guard.rs).
   const [wait, setWait] = useState(() => (onlyExecution ? 0 : usePreferences.getState().script.confirmDelaySeconds));
@@ -569,9 +578,16 @@ function RiskDialog() {
       </DialogFooter>
     }>
       <p>
-        {t(onlyExecution ? "risk.executionExplanation" : onlyOtherReading ? "risk.otherReadingExplanation" : "risk.explanation", {
-          connection: request.connection,
-        })}
+        {t(
+          onlyExecution
+            ? "risk.executionExplanation"
+            : onlyOtherReading
+              ? "risk.otherReadingExplanation"
+              : onlyOtherCommentEnd
+                ? "risk.otherCommentEndExplanation"
+                : "risk.explanation",
+          { connection: request.connection },
+        )}
       </p>
       <ul className="risk-list">
         {request.statements.slice(0, SHOWN_STATEMENTS).map((s, i) => (
@@ -731,6 +747,7 @@ function InteractionDialog() {
   const [value, setValue] = useState("");
   // Off each time the question opens (ADR-090): remembering is the person's choice every time.
   const [remember, setRemember] = useState(false);
+  const keychain = useKeychain();
   if (!item) return null;
   const canRemember = item.request.kind === "secret" && item.request.label.kind === "keyPassphrase" && item.request.label.canRemember;
   const answer = (accept: boolean) => {
@@ -811,6 +828,7 @@ function InteractionDialog() {
           {t("rememberPassphrase")}
         </label>
       )}
+      {canRemember && <KeychainNote keychain={keychain} saving />}
     </Modal>
   );
 }

@@ -14,6 +14,12 @@ autotests = false
 name = "config"
 path = "tests/main.rs"
 
+[features]
+# A keychain in a plain file instead of the system's (test_keychain.rs, SDB-538): only for the
+# smoke test's builds, through `spelaion-desktop`'s `e2e` feature, never a release
+# (apps/desktop/scripts/e2e-feature.test.mjs checks that nothing else turns it on).
+test-keychain = []
+
 [dependencies]
 # DBeaver obscures its saved credentials with AES-128-CBC (dbeaver.rs); TablePlus encrypts
 # its exports in RNCryptor's format: PBKDF2-SHA1, AES-256-CBC, HMAC-SHA256 (tableplus.rs).
@@ -64,6 +70,9 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 # crypto-rust: the secret travels encrypted over D-Bus without depending on OpenSSL.
 dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
+# The library under that store, which does not say where the default collection is: asked
+# whether it is the in-memory one (secrets.rs, SDB-228).
+dbus-secret-service = "4.1"
 
 [dev-dependencies]
 proptest.workspace = true

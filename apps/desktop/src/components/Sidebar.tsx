@@ -1,9 +1,8 @@
 // Side panel: open repository, connections (by folder) and schema explorer.
 
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { explorerSession, windowConnection } from "../windowContext";
 import { connectionTag, databaseOf, holdsConnection, keyOf, listedConnection, onDatabase, sameConnection, tabConnectionOf, tabOnConnection, type ConnectionKey } from "../connectionKey";
-import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import { chooseFolder, workspaceParent } from "../dialogs";
 import { compareSchemas } from "../schemaCompare";
@@ -11,6 +10,7 @@ import { Trans, useTranslation } from "react-i18next";
 import {
   call,
   commands,
+  events,
   type BookmarkItem,
   type ConnectionItem,
   type CreateKindItem,
@@ -44,8 +44,12 @@ import {
   type ExplorerSessionClosed,
 } from "../connect";
 import { connectionTooltip, hasTags, sameTag, tagsInUse } from "../connectionInfo";
+import { recentDetail, shownRecentConnections, usedWhen, type ShownRecentConnection } from "../recentConnections";
+import type { RecentConnectionItem_Serialize as RecentConnectionItem } from "../bindings";
 import { connectionMatch } from "../connectionSearch";
-import { folderOf, moveConnection } from "../connectionMoves";
+import { applyMoves, deleteFolder, folderOf, moveConnection, moveFolder, takeResumed } from "../connectionMoves";
+import { moveMark, movedSince, type ConnectionMove } from "../connectionMoveLog";
+import { connectionRowId, folderName as lastPart, folderRowId, insideFolder, parentFolder, type DragItem } from "../explorerFolders";
 import { sortByName } from "../explorerSort";
 import { useCatalog } from "../catalog";
 import { usePreferences } from "../preferences";
@@ -54,10 +58,13 @@ import { connectedConnections, explorerSessionOpen, isConnected, isRunning, stat
 import { backupFamily, familyRestores, useBackup } from "./BackupDialog";
 import { useRunFile } from "./RunFileDialog";
 import { ConnectionMenu } from "./ConnectionMenu";
+import { ExplorerFolderMenu, type FolderMenuTarget } from "./ExplorerFolderMenu";
+import { useExplorerDrag } from "./explorerDrag";
 import { DialogFooter, DialogFrame } from "./DialogFrame";
 import { copyConnection, duplicateConnection, pasteConnection, pasteFromClipboard } from "../connectionCopies";
 import { isTextField, useFocusedPaste } from "../focusedPaste";
 import { topDialog } from "../modalFocus";
+import { useTreeKeys } from "../treeKeys";
 import { ExplorerFilterDialog, isFilterEmpty, type FilterKind } from "./ExplorerFilterDialog";
 import { EngineIcon } from "./EngineIcon";
 import { useFittingMarks } from "../connectionMarks";
@@ -74,8 +81,9 @@ import type { ConnectionDatabasesItem_Serialize as ConnectionDatabasesItem, Expl
 import { MaintenanceDialog } from "./MaintenanceDialog";
 import { TypeBadge } from "./TypeBadge";
 import { openFound } from "./OpenObjectDialog";
-import { MENU_MARGIN, placeMenu } from "../menuPlacement";
 import { ObjectMenu } from "./ObjectMenu";
+import { Submenu } from "./Submenu";
+import { TreeChildren, TreeRow } from "./TreeRow";
 import { MissingPlugin } from "./MissingPlugin";
 import { FolderMenuButton } from "./FolderMenu";
 import { HideSidePanelButton } from "./SidePanelButtons";
@@ -127,6 +135,7 @@ import {
   toggleBookmark,
   useExplorerDialog,
 } from "../explorerActions";
+import { shownPath } from "../folderLabels";
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -229,10 +238,6 @@ function AddConnectionButton() {
   const { t } = useTranslation(["shell", "connections"]);
   const [menu, setMenu] = useContextMenu();
   const arrow = useRef<HTMLButtonElement>(null);
-  const item = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (menu) item.current?.focus();
-  }, [menu]);
   const open = () => {
     const rect = arrow.current?.getBoundingClientRect();
     if (rect) setMenu({ x: rect.left, y: rect.bottom });
@@ -265,13 +270,9 @@ function AddConnectionButton() {
         <Icon name="chevronDown" />
       </button>
       {menu && (
-        <ObjectMenu at={menu} label={t("connections:moreWaysToAdd")}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)} label={t("connections:moreWaysToAdd")}>
           <button
-            ref={item}
             role="menuitem"
-            onKeyDown={(e) => {
-              if (e.key === "Escape") arrow.current?.focus();
-            }}
             onClick={() => {
               setMenu(null);
               useApp.getState().setConnectionDialog({ kind: "add", imports: true });
@@ -316,84 +317,9 @@ function connectionFolderKey(scope: string, path: string): string {
   return JSON.stringify([scope, path]);
 }
 
-/** How far the pointer moves before pressing a connection becomes dragging it. */
-const DRAG_THRESHOLD = 5;
-
-/** A connection being dragged to another folder, and the folder under the pointer. */
-interface ConnectionDrag {
-  /** The dragged connection's `connectionTag`. */
-  tag: string;
-  scope: string;
-  from: string;
-  pointer: number;
-  startX: number;
-  startY: number;
-  dragging: boolean;
-  /** The folder it would drop into (`""` for none), or null over nothing it can drop on. */
-  target: string | null;
-}
-
-/** The pointer handlers that make a connection row draggable, and what the tree shows. */
-interface DragSupport {
-  drag: ConnectionDrag | null;
-  rowHandlers(connection: ConnectionItem): Pick<
-    React.HTMLAttributes<HTMLDivElement>,
-    "onPointerDown" | "onPointerMove" | "onPointerUp" | "onPointerCancel" | "onClickCapture"
-  >;
-}
-
-/** The folder a drop target at this point stands for, among the dragged connection's scope's
- *  (its layer, and for a folder's connection that folder). */
-function dropFolderAt(x: number, y: number, scope: string): string | null {
-  const target = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-drop-folder]");
-  if (!target || (target.dataset.dropScope ?? "") !== scope) return null;
-  return target.dataset.dropFolder ?? null;
-}
-
 /** Whether a name contains the quick filter's text, ignoring case. An empty filter keeps all. */
 function matchesFilter(name: string, filter: string): boolean {
   return filter === "" || name.toLocaleLowerCase().includes(filter.toLocaleLowerCase());
-}
-
-/** A separate submenu, positioned outside the scrollable explorer menu. */
-function GenerateMenu({ children, label, action }: { children: ReactNode; label?: string; action?: string }) {
-  const { t } = useTranslation("shell");
-  const title = label ?? t("generateSql");
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const submenu = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (!open) return;
-    const position = () => {
-      if (!trigger.current || !submenu.current) return;
-      const anchor = trigger.current.getBoundingClientRect();
-      const width = submenu.current.getBoundingClientRect().width;
-      const x = anchor.right + width <= window.innerWidth - MENU_MARGIN ? anchor.right : anchor.left - width;
-      placeMenu(submenu.current, x, anchor.top);
-    };
-    position();
-    window.addEventListener("resize", position);
-    window.addEventListener("scroll", position, true);
-    return () => {
-      window.removeEventListener("resize", position);
-      window.removeEventListener("scroll", position, true);
-    };
-  }, [open, children]);
-  return (
-    <div className="explorer-generate-group" onMouseEnter={() => setOpen(true)} onMouseLeave={(e) => {
-      if (!submenu.current?.contains(e.relatedTarget as Node | null) && !e.currentTarget.contains(document.activeElement)) setOpen(false);
-    }} onBlur={(e) => {
-      if (!e.currentTarget.contains(e.relatedTarget) && !submenu.current?.contains(e.relatedTarget)) setOpen(false);
-    }}>
-      <button ref={trigger} role="menuitem" data-action={action} aria-haspopup="menu" aria-expanded={open} onFocus={() => setOpen(true)} onClick={() => setOpen(true)}>
-        {title} ▸
-      </button>
-      {open && createPortal(
-        <div ref={submenu} className="grid-menu object-menu explorer-generate-items" role="menu" aria-label={title}>{children}</div>,
-        document.body,
-      )}
-    </div>
-  );
 }
 
 /** The Maintenance submenu of a table, a materialized view or a SQLite / DuckDB schema
@@ -412,13 +338,13 @@ function MaintenanceMenu({ session, target, onPick }: { session: string; target:
   }, [session, key]);
   if (kinds.length === 0) return null;
   return (
-    <GenerateMenu label={t("maintenance.menu")} action="maintenance">
+    <Submenu label={t("maintenance.menu")} action="maintenance" keyboard>
       {kinds.map((kind) => (
         <button key={kind} role="menuitem" onClick={() => onPick(kind)}>
           {t("maintenance.menuItem", { action: t(`maintenance.kinds.${kind}`) })}
         </button>
       ))}
-    </GenerateMenu>
+    </Submenu>
   );
 }
 
@@ -554,7 +480,7 @@ function DropDialog({
       schema={schema}
       title={t("objectChange.dropTitle", { name })}
       confirmLabel={t("objectChange.drop")}
-      danger
+      dropped={target}
       change={({ cascade }) => ({ action: "drop", target, cascade })}
       onClose={onClose}
       onDone={onDone}
@@ -665,16 +591,14 @@ function CollectionNode({ session, identity, object }: { session: string; identi
   };
   return (
     <div className="node">
-      <div
+      <TreeRow
         ref={row}
-        className={`row leaf-row${revealed}`}
+        name={object.name}
+        className={`leaf-row${revealed}`}
         title={object.comment ?? undefined}
-        tabIndex={0}
+        onOpen={() => void open()}
         onDoubleClick={() => void open()}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") void open();
-          handleCopyKey(e, session, () => [{ schema: object.schema, names: [object.name] }], setError);
-        }}
+        onKeyDown={(e) => handleCopyKey(e, session, () => [{ schema: object.schema, names: [object.name] }], setError)}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY });
@@ -683,10 +607,10 @@ function CollectionNode({ session, identity, object }: { session: string; identi
         <TreeIcon kind="table" />
         <span className="label">{object.name}</span>
         {object.comment && <span className="muted small">{object.comment}</span>}
-      </div>
+      </TreeRow>
       {error && <div className="error small">{error}</div>}
       {menu && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <button role="menuitem" onClick={() => void open()}>
             {t(key ? "openKey" : object.kind === "collection" ? "openCollection" : "openRows")}
           </button>
@@ -708,23 +632,18 @@ function DetailRow({ label, icon, onOpen }: { label: string; icon: TreeIconKind;
   const { t } = useTranslation("shell");
   return (
     <div className="node">
-      <div
-        className="row leaf-row"
-        role="button"
-        tabIndex={0}
+      <TreeRow
+        name={label}
+        className="leaf-row"
         title={t("tableDetails.openHint", { shortcut: keyText("openOverview") })}
         onClick={onOpen}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            onOpen();
-          }
-        }}
+        onToggle={onOpen}
+        onOpen={onOpen}
       >
         <span className="twisty" />
         <TreeIcon kind={icon} />
         <span className="label">{label}</span>
-      </div>
+      </TreeRow>
     </div>
   );
 }
@@ -753,10 +672,10 @@ function LeafRow({
   const [dropping, setDropping] = useState(false);
   return (
     <div className="node">
-      <div
-        className="row leaf-row"
+      <TreeRow
+        name={label}
+        className="leaf-row"
         title={detail}
-        tabIndex={target ? 0 : undefined}
         onKeyDown={(e) => {
           if (target && isDropKey(e)) setDropping(true);
         }}
@@ -769,9 +688,9 @@ function LeafRow({
         <TreeIcon kind={icon} />
         <span className="label">{label}</span>
         <span className="muted small">{detail}</span>
-      </div>
+      </TreeRow>
       {menu && target && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <DropMenuItem
             onClick={() => {
               setMenu(null);
@@ -939,12 +858,12 @@ function BookmarkRow({ bookmark }: { bookmark: BookmarkItem }) {
   };
   return (
     <div className="node">
-      <div
-        className="row leaf-row"
-        role="button"
-        tabIndex={0}
-        aria-label={t("bookmarkOpen", { name: label })}
+      <TreeRow
+        name={t("bookmarkOpen", { name: label })}
+        className="leaf-row"
+        aria-description={where}
         title={t("bookmarkHint")}
+        onOpen={open}
         onClick={(e) => {
           if (e.detail === 1) showBookmark(bookmark);
         }}
@@ -954,10 +873,7 @@ function BookmarkRow({ bookmark }: { bookmark: BookmarkItem }) {
           setMenu({ x: e.clientX, y: e.clientY });
         }}
         onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            open();
-          } else if (isDropKey(e)) remove();
+          if (isDropKey(e)) remove();
         }}
       >
         <span className="bookmark-star" aria-hidden="true">
@@ -965,9 +881,9 @@ function BookmarkRow({ bookmark }: { bookmark: BookmarkItem }) {
         </span>
         <span className="label">{label}</span>
         <span className="muted small">{where}</span>
-      </div>
+      </TreeRow>
       {menu && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <button role="menuitem" onClick={open}>
             {t("bookmarkOpenMenu")}
           </button>
@@ -982,6 +898,112 @@ function BookmarkRow({ bookmark }: { bookmark: BookmarkItem }) {
           </button>
           <hr />
           <ShortcutMenuItem label={t("removeBookmark")} shortcut={EXPLORER_SHORTCUTS.drop} onClick={remove} />
+        </ObjectMenu>
+      )}
+      {error && (
+        <p className="error small" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The recently used connections (SDB-708), under the bookmarks: plain rows, not connection
+ *  nodes, so a connection is never expanded or connected twice in the tree. `connections` are
+ *  those the explorer shows with its filters, which therefore apply here too. */
+function RecentSection({ connections, filtering }: { connections: ConnectionItem[]; filtering: boolean }) {
+  const { t } = useTranslation("shell");
+  const max = usePreferences((s) => s.explorer.recentConnections);
+  const [used, setUsed] = useState<RecentConnectionItem[]>([]);
+  useEffect(() => {
+    let alive = true;
+    // Answers can arrive out of order: only the last read counts.
+    let last = 0;
+    const load = () => {
+      const read = ++last;
+      void call(commands.recentConnections())
+        .then((items) => alive && read === last && setUsed(items))
+        .catch(() => undefined);
+    };
+    // Listening first, so a change during the first read is not missed.
+    const unlisten = events.recentConnectionsChanged.listen(load);
+    void unlisten.then(load);
+    return () => {
+      alive = false;
+      void unlisten.then((stop) => stop());
+    };
+  }, []);
+  const rows = shownRecentConnections(used, connections, max);
+  if (rows.length === 0) return null;
+  return (
+    <div className="recent-connections">
+      <Folder label={t("recentConnections")} count={rows.length} initiallyOpen forceOpen={filtering}>
+        {rows.map((row) => (
+          <RecentRow key={connectionTag(keyOf(row.connection))} row={row} />
+        ))}
+      </Folder>
+    </div>
+  );
+}
+
+function RecentRow({ row }: { row: ShownRecentConnection }) {
+  const { t, i18n } = useTranslation("shell");
+  const { connection, usedMs } = row;
+  const [menu, setMenu] = useContextMenu();
+  const [error, setError] = useState<string | null>(null);
+  const key = keyOf(connection);
+  const when = usedWhen(usedMs, Date.now());
+  const whenText = new Intl.RelativeTimeFormat(i18n.language, { numeric: "auto", style: "narrow" }).format(when.value, when.unit);
+  const at = new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" }).format(usedMs);
+  const show = () => {
+    setMenu(null);
+    useApp.getState().revealInExplorer({ connection: key });
+  };
+  const open = () => {
+    setMenu(null);
+    newQueryOnConnection(key);
+  };
+  const remove = () => {
+    setMenu(null);
+    setError(null);
+    call(commands.forgetRecentConnection(key)).catch((e: unknown) => setError(errorText(e)));
+  };
+  return (
+    <div className="node">
+      <TreeRow
+        name={t("recentOpen", { name: connection.name })}
+        className="leaf-row"
+        data-recent-connection={connection.id}
+        onOpen={open}
+        title={`${t("recentHint")}\n${t("recentUsedAt", { when: at })}`}
+        onClick={(e) => {
+          if (e.detail === 1) show();
+        }}
+        onDoubleClick={open}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setMenu({ x: e.clientX, y: e.clientY });
+        }}
+        onKeyDown={(e) => {
+          if (isDropKey(e)) remove();
+        }}
+      >
+        <EngineIcon engine={connection.engineMark} fallback={connection.engine} />
+        <span className="label">{connection.name}</span>
+        <span className="muted small recent-detail">{recentDetail(connection)}</span>
+        <span className="muted small recent-when">{whenText}</span>
+      </TreeRow>
+      {menu && (
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
+          <button role="menuitem" onClick={open}>
+            {t("recentOpen", { name: connection.name })}
+          </button>
+          <button role="menuitem" onClick={show}>
+            {t("showInExplorer")}
+          </button>
+          <hr />
+          <ShortcutMenuItem label={t("removeFromRecent")} shortcut={EXPLORER_SHORTCUTS.drop} onClick={remove} />
         </ObjectMenu>
       )}
       {error && (
@@ -1271,10 +1293,10 @@ function DatabaseObjectFolders({ objects, filter }: { objects: ServerObjectItem[
         return items.length > 0 && (
           <Folder key={folder} label={t(`folders.${folder}`)} count={items.length} forceOpen={filter !== ""}>
             {items.map((o) => (
-              <div key={`${o.kind}:${o.name}`} className="row leaf-row" title={o.detail ?? ""}>
+              <TreeRow key={`${o.kind}:${o.name}`} name={o.name} className="leaf-row" title={o.detail ?? ""}>
                 <span className="label">{o.name}</span>
                 {o.detail && <span className="muted small">{o.detail}</span>}
-              </div>
+              </TreeRow>
             ))}
           </Folder>
         );
@@ -1326,10 +1348,10 @@ function AccountRow({ object, kind, actions, onAct }: {
   };
   return (
     <div className="node">
-      <div
-        className="row leaf-row"
+      <TreeRow
+        name={object.name}
+        className="leaf-row"
         title={object.detail ?? ""}
-        tabIndex={any ? 0 : undefined}
         onKeyDown={(e) => {
           if (canDrop && isDropKey(e)) act("drop");
           else if (any && (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) {
@@ -1346,12 +1368,13 @@ function AccountRow({ object, kind, actions, onAct }: {
       >
         <span className="label">{object.name}</span>
         {object.detail && <span className="muted small">{object.detail}</span>}
-      </div>
+      </TreeRow>
       {menu && any && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           {canPassword && <button role="menuitem" onClick={() => act("password")}>{t("accounts.passwordMenu")}</button>}
           {canLock && <button role="menuitem" onClick={() => act("lock")}>{t("accounts.lockMenu")}</button>}
           {canPrivileges && <button role="menuitem" onClick={() => act("privileges")}>{t("privileges.menu")}</button>}
+          {canDrop && (canPassword || canLock || canPrivileges) && <hr />}
           {canDrop && <DropMenuItem onClick={() => act("drop")} />}
         </ObjectMenu>
       )}
@@ -1402,8 +1425,12 @@ function Folder({
   }, [reveal]);
   return (
     <div className="node">
-      <div
-        className="row folder-row"
+      <TreeRow
+        name={label}
+        className="folder-row"
+        expanded={open}
+        onToggle={forceOpen ? undefined : () => setOpen(!open)}
+        onOpen={onOpenView}
         onContextMenu={(e) => {
           if (!onConfigureFilter && !create) return;
           e.preventDefault();
@@ -1412,22 +1439,6 @@ function Folder({
         onClick={() => { if (!onOpenView) setOpen(!open); }}
         onDoubleClick={onOpenView}
         title={onOpenView ? t("tableDetails.openHint", { shortcut: keyText("openOverview") }) : undefined}
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        aria-label={t("toggleFolder", { name: label })}
-        onKeyDown={(e) => {
-          if (onOpenView && e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-            e.preventDefault();
-            e.stopPropagation();
-            onOpenView();
-            return;
-          }
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            setOpen(!open);
-          }
-        }}
       >
         <span
           className="twisty"
@@ -1444,9 +1455,9 @@ function Folder({
           </span>
         )}
         {count !== undefined && <span className="muted small">{count.toLocaleString(i18n.language)}</span>}
-      </div>
+      </TreeRow>
       {menu && (onConfigureFilter || create) && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           {create && (
             <button
               role="menuitem"
@@ -1471,20 +1482,26 @@ function Folder({
           )}
         </ObjectMenu>
       )}
-      {open && <div className="children">{children}</div>}
+      {open && <TreeChildren>{children}</TreeChildren>}
     </div>
   );
 }
 
-export async function refreshConnections() {
+/** Reads the connections and folders again. `moves`: what just moved, which everything here
+ *  follows in the same step as the new list, so nothing is ever drawn half moved (SDB-717). */
+export async function refreshConnections(moves: ConnectionMove[] = []) {
   // Everything is read first and set together: the explorer never shows the open folders of one
   // moment with the connections of another (a closed folder's connections under the one left,
   // or an added folder's group empty, ADR-075).
-  const [list, workspace, folders] = await Promise.all([
+  const read = await Promise.all([
     call(commands.listConnections()),
     call(commands.workspaceInfo()),
     call(commands.listFolders()),
-  ]);
+  ]).then((answers) => ({ answers }), (error: unknown) => ({ error }));
+  // What moved has moved, whatever became of the list.
+  applyMoves(moves);
+  if ("error" in read) throw read.error;
+  const [list, workspace, folders] = read.answers;
   const app = useApp.getState();
   // A connection's own window (SDB-30) offers that connection only, in its explorer, its
   // pickers and its palette.
@@ -1503,6 +1520,7 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
   const grouped = openFolders.length > 1;
   const personalProblems = useApp((s) => s.personalProblems);
   const connections = useApp((s) => s.connections);
+  const connectionFolders = useApp((s) => s.connectionFolders);
   const cannotSwitch = useApp((s) => folderSwitchBlocked(s));
   const [showProblems, setShowProblems] = useState(false);
   /** The groups whose configuration problems are listed, by root. */
@@ -1511,6 +1529,7 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
   /** What the last paste of a connection (Ctrl+V) went wrong with. */
   const [pasteError, setPasteError] = useState<string | null>(null);
   const tree = useRef<HTMLDivElement>(null);
+  const keys = useTreeKeys(tree);
   // Ctrl+V with the focus on the explorer (a row, not a text field such as the filter): a
   // connection from the clipboard, checked by the core as untrusted text. Taken before the event
   // reaches its target, which on WebKitGTK can be the SQL editor that last held the selection.
@@ -1603,73 +1622,65 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     hasTags(c, activeTags) &&
     (connectionFound(c, filterText) || holdsConnection(openConnections, keyOf(c)));
 
-  /** What went wrong moving a connection to another folder. */
-  const [moveError, setMoveError] = useState<string | null>(null);
-  const [drag, setDragState] = useState<ConnectionDrag | null>(null);
-  const dragRef = useRef<ConnectionDrag | null>(null);
-  /** A drag ends with a click on the row it started from: it must not act. */
-  const swallowClick = useRef(false);
-  const setDrag = (next: ConnectionDrag | null) => {
-    dragRef.current = next;
-    setDragState(next);
-  };
-  useEffect(() => {
-    if (!drag?.dragging) return;
-    // Escape puts it back where it was.
-    const cancel = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      setDrag(null);
-    };
-    window.addEventListener("keydown", cancel, true);
-    return () => window.removeEventListener("keydown", cancel, true);
-  }, [drag?.dragging]);
-  const dragSupport: DragSupport = {
-    drag,
-    rowHandlers: (c) => ({
-      onPointerDown: (e) => {
-        if (e.button !== 0 || (e.target as Element).closest("button, input, a")) return;
-        setDrag({ tag: connectionTag(keyOf(c)), scope: scopeOf(c), from: folderOf(c), pointer: e.pointerId, startX: e.clientX, startY: e.clientY, dragging: false, target: null });
-      },
-      onPointerMove: (e) => {
-        const current = dragRef.current;
-        if (!current || current.tag !== connectionTag(keyOf(c)) || current.pointer !== e.pointerId) return;
-        if (!current.dragging) {
-          if (Math.hypot(e.clientX - current.startX, e.clientY - current.startY) < DRAG_THRESHOLD) return;
-          e.currentTarget.setPointerCapture(e.pointerId);
+  /** What went wrong moving something here, or could not follow it. */
+  const moveNotice = useApp((s) => s.moveNotice);
+  const setMoveNotice = useApp.getState().setMoveNotice;
+  const { state: drag, start: startDrag } = useExplorerDrag(tree, {
+    async move(item, folder) {
+      setMoveNotice(null);
+      const at = item.kind === "connection" ? connections.find((c) => connectionTag(keyOf(c)) === item.tag) : null;
+      try {
+        switch (item.kind) {
+          case "connection": {
+            if (!at) return null;
+            const answer = await moveConnection(at, folder);
+            return connectionRowId(connectionTag(answer.moves[0]?.to ?? keyOf(at)));
+          }
+          case "folder":
+            return folderRowId(item.scope, (await moveFolder(item.scope || null, item.path, folder)).folder);
+          default: {
+            const unknown: never = item;
+            return unknown;
+          }
         }
-        const target = dropFolderAt(e.clientX, e.clientY, current.scope);
-        if (!current.dragging || target !== current.target) setDrag({ ...current, dragging: true, target });
-      },
-      onPointerUp: (e) => {
-        const current = dragRef.current;
-        if (!current || current.tag !== connectionTag(keyOf(c))) return;
-        setDrag(null);
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
-        if (!current.dragging) return;
-        swallowClick.current = true;
-        setTimeout(() => {
-          swallowClick.current = false;
-        }, 0);
-        if (current.target === null || current.target === current.from) return;
-        setMoveError(null);
-        const target = current.target;
-        moveConnection(c, target)
-          .then(() => showConnectionFolder(scopeOf(c), target))
-          .catch((err: unknown) => setMoveError(t("moveFailed", { name: c.name, detail: errorText(err) })));
-      },
-      onPointerCancel: () => setDrag(null),
-      onClickCapture: (e) => {
-        if (!swallowClick.current) return;
-        swallowClick.current = false;
-        e.stopPropagation();
-        e.preventDefault();
-      },
-    }),
+      } catch (err) {
+        setMoveNotice(t("moveFailed", { name: at?.name ?? (item.kind === "folder" ? lastPart(item.path) : ""), detail: errorText(err) }));
+        return null;
+      }
+    },
+    folderClosed: (scope, folder) => (filtering || explorer.connectedOnly ? closedFilteredFolders : closedFolders).has(connectionFolderKey(scope, folder)),
+    openFolder: showConnectionFolder,
+  });
+  const dragging = drag?.kind === "dragging" ? drag : null;
+  /** The classes of a row by its `data-row`: lifted, or waiting for its copy to land. */
+  const rowDragClass = (row: string) => {
+    if (drag?.kind === "landing") return drag.row === row ? " landing" : "";
+    if (!dragging) return "";
+    const { item } = dragging;
+    return row === (item.kind === "connection" ? connectionRowId(item.tag) : folderRowId(item.scope, item.path)) ? " dragged" : "";
   };
-  const dropClass = (scope: string, folder: string) =>
-    drag?.dragging && drag.scope === scope && drag.target === folder ? " drop-target" : "";
+  const isTarget = (scope: string, folder: string) => dragging !== null && dragging.item.scope === scope && dragging.target === folder;
+  const dropClass = (scope: string, folder: string) => (isTarget(scope, folder) ? " drop-target" : "");
+  /** A folder's whole block: marked while something would drop into it, and quiet while what is
+   *  dragged is another scope's (it can only move within its own, ADR-075). */
+  const blockClass = (scope: string, folder: string) => `${isTarget(scope, folder) ? " drop-into" : ""}${dragging && dragging.item.scope !== scope ? " no-drop" : ""}`;
+  /** A folder just made or moved from its dialog: shown, and outlined for a moment. */
+  const revealedFolder = useApp((s) => s.revealedFolder);
+  const [outlinedFolder, setOutlinedFolder] = useState<string | null>(null);
+  useEffect(() => {
+    if (!revealedFolder) return;
+    const row = folderRowId(revealedFolder.scope, revealedFolder.path);
+    showConnectionFolder(revealedFolder.scope, parentFolder(revealedFolder.path));
+    setOutlinedFolder(row);
+    const frame = requestAnimationFrame(() => tree.current?.querySelector(`[data-row="${CSS.escape(row)}"]`)?.scrollIntoView({ block: "nearest" }));
+    const timer = window.setTimeout(() => setOutlinedFolder(null), REVEAL_OUTLINE_MS);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [revealedFolder?.nonce]);
+  /** The menu of a folder's row, or of the panel's empty space. */
+  const [folderMenu, setFolderMenu] = useState<FolderMenuTarget | null>(null);
 
   async function openFolder() {
     const path = await chooseFolder(t("openFolderTitle"), workspaceParent());
@@ -1699,18 +1710,32 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
   };
   for (const folder of openFolders) repositoryOf(folder.root);
   const personal: ConnectionFolder = { name: t("personal"), path: "", personal: true, scope: "", items: [], children: new Map() };
-  for (const c of connections.filter(shown)) {
-    let folder = c.personal ? personal : repositoryOf(scopeOf(c));
-    for (const name of c.folders) {
+  const folderAt = (root: ConnectionFolder, parts: string[]) => {
+    let folder = root;
+    for (const name of parts) {
       let child = folder.children.get(name);
       if (!child) {
-        child = { name, path: folder.path ? `${folder.path}/${name}` : name, personal: c.personal, scope: folder.scope, items: [], children: new Map() };
+        child = { name, path: folder.path ? `${folder.path}/${name}` : name, personal: root.personal, scope: folder.scope, items: [], children: new Map() };
         folder.children.set(name, child);
       }
       folder = child;
     }
-    folder.items.push(c);
+    return folder;
+  };
+  for (const c of connections.filter(shown)) folderAt(c.personal ? personal : repositoryOf(scopeOf(c)), c.folders).items.push(c);
+  // The empty folders too, where nothing is filtered out: a filter shows what it finds, and a
+  // connection's own window shows that connection only.
+  if (!filtering && !explorer.connectedOnly && windowConnection() === null) {
+    for (const folder of connectionFolders) {
+      const root = folder.repository == null ? personal : repositories.get(folder.repository);
+      if (root) folderAt(root, folder.path.split("/"));
+    }
   }
+  const sortFolders = (folder: ConnectionFolder) => {
+    folder.children = new Map([...folder.children].sort(([a], [b]) => a.localeCompare(b)));
+    folder.children.forEach(sortFolders);
+  };
+  [personal, ...repositories.values()].forEach(sortFolders);
 
   /** The connections a folder holds, its subfolders' included, as a schema's folder counts. */
   const folderCount = (folder: ConnectionFolder): number =>
@@ -1729,6 +1754,32 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     set(new Set(folderKeys));
   };
 
+  /** Whether any connection is in a folder, those a filter hides included. */
+  const folderHolds = (scope: string, path: string) => connections.some((c) => scopeOf(c) === scope && insideFolder(folderOf(c), path));
+  /** Right click, the Menu key and Shift+F10 on a folder's row or title. */
+  const folderMenuHandlers = (scope: string, path: string): Pick<React.HTMLAttributes<HTMLElement>, "onContextMenu" | "onKeyDown"> => {
+    const open = (x: number, y: number, row: HTMLElement) => setFolderMenu({
+      kind: "folder", x, y, repository: scope || null, path, empty: !folderHolds(scope, path), restore: row,
+    });
+    return {
+      onContextMenu: (e) => {
+        e.preventDefault();
+        open(e.clientX, e.clientY, e.currentTarget);
+      },
+      onKeyDown: (e) => {
+        if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey)) return;
+        e.preventDefault();
+        const rect = e.currentTarget.getBoundingClientRect();
+        open(rect.left + 24, rect.bottom, e.currentTarget);
+      },
+    };
+  };
+
+  const toggleFolder = (key: string) => (filtering || explorer.connectedOnly ? setClosedFilteredFolders : setClosedFolders)((previous) => {
+    const next = new Set(previous);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
   const connectionRows = (items: ConnectionItem[]) => items.map((c) => (
     <ConnectionNode
       key={`${connectionTag(keyOf(c))}:${c.engine}`}
@@ -1736,8 +1787,8 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
       connected={connected(c)}
       filter={filterText}
       onPasteError={setPasteError}
-      dragSupport={dragSupport}
-      dropClass={dropClass(scopeOf(c), folderOf(c))}
+      dragClass={rowDragClass(connectionRowId(connectionTag(keyOf(c))))}
+      onDragStart={startDrag}
     />
   ));
   const renderFolder = (folder: ConnectionFolder): ReactNode => {
@@ -1745,12 +1796,20 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     // Filtering reveals matches temporarily without changing the user's folded state.
     const filtered = filtering || explorer.connectedOnly;
     const expanded = !(filtered ? closedFilteredFolders : closedFolders).has(key);
+    const row = folderRowId(folder.scope, folder.path);
     // A folder of the same tree as a schema's (ADR-099): its row, chevron and indentation. The
-    // whole row is where a dragged connection drops.
+    // whole block, what is in it included, is where a dragged row drops. The personal folder is
+    // a title: it stays where it is.
     return (
-      <div key={key} className="connection-folder">
-        <div
-          className={`row folder-row connection-folder-row${dropClass(folder.scope, folder.path)}`}
+      <div key={key} className={`connection-folder${blockClass(folder.scope, folder.path)}`} data-drop-folder={folder.path} data-drop-scope={folder.scope}>
+        <TreeRow
+          name={folder.name}
+          className={`folder-row connection-folder-row${dropClass(folder.scope, folder.path)}${rowDragClass(row)}${outlinedFolder === row ? " revealed" : ""}`}
+          data-row={row}
+          expanded={expanded}
+          onToggle={() => toggleFolder(key)}
+          onPointerDown={folder.path === "" ? undefined : (e) => startDrag(e, { kind: "folder", scope: folder.scope, path: folder.path, from: parentFolder(folder.path) })}
+          {...folderMenuHandlers(folder.scope, folder.path)}
           data-drop-folder={folder.path}
           data-drop-personal={String(folder.personal)}
           data-drop-scope={folder.scope}
@@ -1758,13 +1817,10 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
           <button
             type="button"
             className="connection-folder-toggle"
+            tabIndex={-1}
             aria-label={t("toggleFolder", { name: folder.name })}
             aria-expanded={expanded}
-            onClick={() => (filtered ? setClosedFilteredFolders : setClosedFolders)((previous) => {
-              const next = new Set(previous);
-              if (next.has(key)) next.delete(key); else next.add(key);
-              return next;
-            })}
+            onClick={() => toggleFolder(key)}
           >
             <span className="twisty">
               <Icon name={expanded ? "chevronDown" : "chevronRight"} />
@@ -1773,11 +1829,11 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
             <span className="label">{folder.name}</span>
             <span className="muted small">{folderCount(folder).toLocaleString(i18n.language)}</span>
           </button>
-        </div>
-        <div className="connection-folder-children" hidden={!expanded}>
+        </TreeRow>
+        <TreeChildren className="connection-folder-children" hidden={!expanded}>
           {connectionRows(folder.items)}
           {[...folder.children.values()].map(renderFolder)}
-        </div>
+        </TreeChildren>
       </div>
     );
   };
@@ -1788,10 +1844,15 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
 
   const folderName = workspace?.workspace?.split(/[\\/]/).filter(Boolean).pop();
   const names = folderNames(openFolders);
-  /** Where a repository connection without a folder is dropped: its scope's own zone. */
-  const noFolderZone = (scope: string) => drag?.dragging && drag.scope === scope && scope !== "" && drag.from !== "" && (
-    // Repository connections without a folder have no title to drop on: this is theirs.
-    <div className={`group-title drop-zone${dropClass(scope, "")}`} data-drop-folder="" data-drop-personal="false" data-drop-scope={scope}>
+  /** Out of every folder: over the bottom of the tree while something in a folder is dragged, so
+   *  it is always in reach and moves no row. */
+  const noFolderZone = dragging !== null && dragging.item.from !== "" && (
+    <div
+      className={`group-title drop-zone${dropClass(dragging.item.scope, "")}`}
+      data-drop-folder=""
+      data-drop-personal={String(dragging.item.scope === "")}
+      data-drop-scope={dragging.item.scope}
+    >
       {t("moveToNoFolder")}
     </div>
   );
@@ -1834,25 +1895,24 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     const expanded = !(filtered ? closedFilteredFolders : closedFolders).has(key);
     const empty = !connections.some((c) => c.folder === folder.root);
     return (
-      <div key={key} className="connection-folder folder-group" role="group" aria-label={t("folderGroup", { name })}>
-        <div className="group-title folder-group-title">
+      <div key={key} className={`connection-folder folder-group${blockClass(folder.root, "")}`} data-drop-folder="" data-drop-scope={folder.root} role="group" aria-label={t("folderGroup", { name })}>
+        <TreeRow name={name} className="group-title folder-group-title" title={folder.path} expanded={expanded} onToggle={() => toggleFolder(key)} {...folderMenuHandlers(folder.root, "")}>
           <button
             type="button"
             className="connection-folder-toggle"
+            tabIndex={-1}
             aria-label={t("toggleFolder", { name })}
             aria-expanded={expanded}
             title={folder.path}
-            onClick={() => (filtered ? setClosedFilteredFolders : setClosedFolders)((previous) => {
-              const next = new Set(previous);
-              if (next.has(key)) next.delete(key); else next.add(key);
-              return next;
-            })}
+            onClick={() => toggleFolder(key)}
           >
             <Icon name={expanded ? "chevronDown" : "chevronRight"} />
-            <span className={`group-segment folder-group-name${dropClass(folder.root, "")}`}>{name}</span>
+            <span className="folder-group-name">{name}</span>
           </button>
           <button
             type="button"
+            // With the keyboard, a folder is closed from the "Open…" menu above.
+            tabIndex={-1}
             className="ghost icon-button folder-group-close"
             aria-label={t("closeFolder", { name })}
             title={t("closeFolder", { name })}
@@ -1861,14 +1921,13 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
           >
             <Icon name="x" />
           </button>
-        </div>
-        <div className="connection-folder-children" hidden={!expanded}>
+        </TreeRow>
+        <TreeChildren className="connection-folder-children" hidden={!expanded}>
           {folderBanners(folder)}
           {empty && <div className="empty small">{t("folderEmpty")}</div>}
-          {noFolderZone(folder.root)}
           {connectionRows(repository.items)}
           {[...repository.children.values()].map(renderFolder)}
-        </div>
+        </TreeChildren>
       </div>
     );
   };
@@ -1877,7 +1936,7 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     <aside id="connections-sidebar" className="sidebar" hidden={hidden}>
       <div className="sidebar-header connections-header">
         <div className="sidebar-workspace">
-          <div className="workspace-name" title={grouped ? openFolders.map((folder) => folder.path).join("\n") : workspace?.workspace ?? ""}>
+          <div className="workspace-name" title={grouped ? openFolders.map((folder) => shownPath(folder.path)).join("\n") : shownPath(workspace?.workspace ?? "")}>
             {grouped ? t("foldersOpen", { count: openFolders.length }) : folderName ?? t("noFolder")}
           </div>
           {/* Open folder… and the recent folders (SDB-397). */}
@@ -1945,6 +2004,9 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
                 if (e.key === "Escape") {
                   e.preventDefault();
                   useApp.getState().setExplorerFilter(filter === "" || filter === null ? null : "");
+                } else if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  keys.focus();
                 }
               }}
             />
@@ -2021,10 +2083,10 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
           )}
         </div>
       )}
-      {moveError && (
+      {moveNotice && (
         <div className="banner" role="alert">
-          {moveError}
-          <button className="ghost small" aria-label={t("connections:close")} title={t("connections:close")} onClick={() => setMoveError(null)}>
+          {moveNotice}
+          <button className="ghost small" aria-label={t("connections:close")} title={t("connections:close")} onClick={() => setMoveNotice(null)}>
             <Icon name="x" />
           </button>
         </div>
@@ -2039,9 +2101,22 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
       )}
       <div
         ref={tree}
-        className={`tree${drag?.dragging ? " drag-active" : ""}`}
+        role="tree"
+        aria-label={t("connections")}
+        aria-multiselectable="true"
+        onKeyDown={keys.onKeyDown}
+        onFocus={keys.onFocus}
+        onBlur={keys.onBlur}
+        className={`tree${dragging ? ` drag-active${dragging.target === null ? " drag-nowhere" : ""}` : ""}`}
+        onContextMenu={(e) => {
+          // The empty space only: every row has its own menu.
+          if (e.target !== e.currentTarget && !(e.target as Element).matches(".connection-root, .empty")) return;
+          e.preventDefault();
+          setFolderMenu({ kind: "space", x: e.clientX, y: e.clientY });
+        }}
       >
         <BookmarksSection />
+        <RecentSection connections={connections.filter(shown)} filtering={filtering || explorer.connectedOnly} />
         {connections.length > 0 && filtering && !connections.some(shown) && (
           <div className="empty small">{t("quickFilterNothing")}</div>
         )}
@@ -2063,14 +2138,24 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
           </div>
         )}
         {grouped ? openFolders.map(renderFolderGroup) : [...repositories.values()].map((repository) => (
-          <Fragment key={repository.scope}>
-            {noFolderZone(repository.scope)}
+          <div key={repository.scope} className={`connection-root${blockClass(repository.scope, "")}`} data-drop-folder="" data-drop-scope={repository.scope}>
             {connectionRows(repository.items)}
             {[...repository.children.values()].map(renderFolder)}
-          </Fragment>
+          </div>
         ))}
         {(personal.items.length > 0 || personal.children.size > 0) && renderFolder(personal)}
+        {noFolderZone}
       </div>
+      {folderMenu && (
+        <ExplorerFolderMenu
+          target={folderMenu}
+          onClose={() => setFolderMenu(null)}
+          onDelete={(repository, path) => {
+            setMoveNotice(null);
+            deleteFolder(repository, path).catch((err: unknown) => setMoveNotice(t("connections:folders.deleteFailed", { name: lastPart(path), detail: errorText(err) })));
+          }}
+        />
+      )}
       {connections.length > 0 && (
         // How many are connected of all the window lists (ADR-099), whatever the filter shows.
         <div className="explorer-count">
@@ -2089,18 +2174,17 @@ function ConnectionNode({
   connected,
   filter,
   onPasteError,
-  dragSupport,
-  dropClass,
+  dragClass,
+  onDragStart,
 }: {
   connection: ConnectionItem;
   /** Open in the explorer or used by a connected tab: its logo's status dot (ADR-099). */
   connected: boolean;
   filter: string;
   onPasteError(message: string | null): void;
-  /** Dragging this row to another folder. */
-  dragSupport: DragSupport;
-  /** " drop-target" while a dragged connection would land in this row's folder. */
-  dropClass: string;
+  /** " dragged" while this row is lifted, " landing" while its copy is on its way back to it. */
+  dragClass: string;
+  onDragStart(e: React.PointerEvent<HTMLElement>, item: DragItem): void;
 }) {
   const { t } = useTranslation("shell");
   /** The connection's identity (ADR-075), the same object while its folder and id stay: what
@@ -2126,7 +2210,10 @@ function ConnectionNode({
     setRowNote(null);
     duplicateConnection(connection).catch(rowError);
   }
-  const [open, setOpen] = useState(false);
+  /** It moved to another folder while it was connected (SDB-717): this row goes on with the
+   *  session that is still open, expanded if it was. */
+  const [resumed] = useState(() => takeResumed(key));
+  const [open, setOpen] = useState(resumed?.open ?? false);
   const [schemas, setSchemas] = useState<SchemaItem[] | null>(null);
   const [serverObjects, setServerObjects] = useState<ServerObjectItem[]>([]);
   /** The databases it shows (ADR-074, SDB-504), as the core answers once it is connected: a
@@ -2216,6 +2303,18 @@ function ConnectionNode({
     [tag],
   );
 
+  useEffect(() => {
+    if (!resumed) return;
+    setBusy(true);
+    load()
+      .catch((e: unknown) => {
+        useApp.getState().setExplorerConnected(key, false);
+        setError(errorText(e));
+      })
+      .finally(() => setBusy(false));
+    // Once, when it is drawn in its new place.
+  }, []);
+
   async function toggle() {
     if (open) return setOpen(false);
     await expand();
@@ -2243,6 +2342,7 @@ function ConnectionNode({
   async function load() {
     // The connection may have been edited to point to another engine; asked again now, so
     // tables' menus have the list before they open.
+    const mark = moveMark();
     forgetExplorerSession(session);
     const filter = await call(commands.getExplorerFilter(key));
     setFilters(filter);
@@ -2260,7 +2360,8 @@ function ConnectionNode({
     setSchemas(all);
     setServerObjects(server);
     setDatabases(listed);
-    useApp.getState().setExplorerConnected(key, true);
+    // One that moved while it was being read is connected under its new identity.
+    useApp.getState().setExplorerConnected(movedSince(mark, key), true);
     void templatesOf(session).catch(() => undefined);
   }
 
@@ -2333,10 +2434,10 @@ function ConnectionNode({
             ) : o.hasDefinition ? (
               <ServerObjectRow key={`${o.kind}:${o.name}`} identity={key} session={session} object={o} />
             ) : (
-              <div key={`${o.kind}:${o.name}`} className="row leaf-row" title={o.detail ?? ""}>
+              <TreeRow key={`${o.kind}:${o.name}`} name={o.name} className="leaf-row" title={o.detail ?? ""}>
                 <span className="label">{o.name}</span>
                 {o.detail && <span className="muted small">{o.detail}</span>}
-              </div>
+              </TreeRow>
             ),
           )}
         </Folder>
@@ -2363,21 +2464,32 @@ function ConnectionNode({
   // The type comes from the core (ADR-029).
   const kind = connection.kind;
   const stateText = t(connected ? "connectionState.connected" : "connectionState.notConnected");
+  /** What its marks say, for its tooltip and for screen readers. */
+  const facts = [
+    stateText,
+    kind ? t("typeTooltip", { name: kind.name }) : null,
+    connection.externalEngine ? t("notOursMarkHint", { engine: connection.externalEngine }) : null,
+    connection.tlsWarning ? tlsWarningText(t, connection.tlsWarning) : null,
+    connection.tunnel ? t("tunnel", { name: connection.tunnel }) : null,
+    connection.tags.length > 0 ? t("tagsTooltip", { tags: connection.tags.join(", ") }) : null,
+  ].filter((fact) => fact !== null);
   return (
     <div
       className="node"
+      data-row={connectionRowId(tag)}
       onKeyDown={(e) => {
         if (isRefreshKey(e)) void refreshAll();
       }}
     >
-      <div
+      <TreeRow
         ref={connectionRow}
-        className={`row connection-row${connectionRevealed}${dropClass}${dragSupport.drag?.dragging && dragSupport.drag.tag === connectionTag(keyOf(connection)) ? " dragged" : ""}`}
-        tabIndex={-1}
-        data-drop-folder={folderOf(connection)}
-        data-drop-personal={String(connection.personal)}
-        data-drop-scope={connection.folder ?? ""}
-        {...dragSupport.rowHandlers(connection)}
+        name={connection.name}
+        aria-description={facts.join(", ")}
+        className={`connection-row${connectionRevealed}${dragClass}`}
+        expanded={open}
+        onToggle={() => void toggle()}
+        onOpen={newQuery}
+        onPointerDown={(e) => onDragStart(e, { kind: "connection", tag, scope: scopeOf(connection), from: folderOf(connection) })}
         onContextMenu={(e) => {
           e.preventDefault();
           setRowMenu({ x: e.clientX, y: e.clientY });
@@ -2401,6 +2513,7 @@ function ConnectionNode({
       >
         <button
           className="twisty"
+          tabIndex={-1}
           onClick={() => void toggle()}
           aria-expanded={open}
           aria-label={t("toggleConnection", { connection: connection.name })}
@@ -2417,14 +2530,7 @@ function ConnectionNode({
         <span
           className="label"
           // The description, then the state and the marks after the name, which may not fit.
-          title={connectionTooltip(connection, [
-            stateText,
-            kind ? t("typeTooltip", { name: kind.name }) : null,
-            connection.externalEngine ? t("notOursMarkHint", { engine: connection.externalEngine }) : null,
-            connection.tlsWarning ? tlsWarningText(t, connection.tlsWarning) : null,
-            connection.tunnel ? t("tunnel", { name: connection.tunnel }) : null,
-            connection.tags.length > 0 ? t("tagsTooltip", { tags: connection.tags.join(", ") }) : null,
-          ])}
+          title={connectionTooltip(connection, facts)}
         >
           {connection.name}
         </span>
@@ -2459,6 +2565,8 @@ function ConnectionNode({
               <button
                 key={tag}
                 type="button"
+                // With the keyboard, the quick filter's own tags do the same.
+                tabIndex={-1}
                 className="connection-tag"
                 aria-label={t("tagFilterHint", { tag })}
                 title={t("tagFilterHint", { tag })}
@@ -2477,7 +2585,7 @@ function ConnectionNode({
             {t("filtered")}
           </span>
         )}
-      </div>
+      </TreeRow>
       {rowNote && (
         <div className={`${rowNote.error ? "error" : "muted"} small row-note`} role={rowNote.error ? "alert" : "status"}>
           {rowNote.text}
@@ -2527,12 +2635,12 @@ function ConnectionNode({
           }}
           onClose={(restoreFocus) => {
             setRowMenu(null);
-            if (restoreFocus) connectionRow.current?.querySelector<HTMLButtonElement>(".twisty")?.focus();
+            if (restoreFocus) connectionRow.current?.focus();
           }}
         />
       )}
       {open && (
-        <div className="children">
+        <TreeChildren>
           {busy && <div className="muted small">{t(schemas ? "refreshing" : "connecting")}</div>}
           {error && <div className="error small">{error}</div>}
           {error && schemas === null && <MissingPlugin engine={connection.engine} />}
@@ -2542,7 +2650,7 @@ function ConnectionNode({
           {schemas && serverFolderNodes((folder) => !byDatabase || !inDatabase(folder))}
           {byDatabase && foldersFirst && databaseNodes}
           {!byDatabase && foldersFirst && schemaNodes}
-        </div>
+        </TreeChildren>
       )}
       {account?.action === "privileges" && (
         <PrivilegesDialog session={session} identity={key} target={account.target} databases={databases !== null && databases.kind !== "own" ? databases.databases : null} onClose={() => setAccount(null)} />
@@ -2745,12 +2853,22 @@ function DatabaseNode({
       />
     ));
   const label = own ? t("databases.own", { name: database.name }) : database.name;
+  /** Shows the connection that opens this database. */
+  const showOwner = () => {
+    if (!owner) return;
+    useApp.getState().setSidebarSection("connections");
+    useApp.getState().revealInExplorer({ connection: owner.connection });
+  };
   return (
     <div className="node database-node">
-      <div
+      <TreeRow
+        name={label}
         // A database with a connection of its own has no children here: it lines up as a leaf.
-        className={`row database-row${owner ? " leaf-row" : ""}`}
-        tabIndex={-1}
+        className={`database-row${owner ? " leaf-row" : ""}`}
+        aria-description={owner ? t("databases.ownedHint", { name: database.name, connection: owner.name }) : undefined}
+        expanded={owner ? undefined : open}
+        onToggle={owner ? undefined : () => void (open ? setOpen(false) : expand())}
+        onOpen={owner ? showOwner : () => void newQuery()}
         onContextMenu={(e) => {
           e.preventDefault();
           if (!owner) setMenu({ x: e.clientX, y: e.clientY });
@@ -2770,6 +2888,7 @@ function DatabaseNode({
         {!owner && (
           <button
             className="twisty"
+            tabIndex={-1}
             onClick={() => void (open ? setOpen(false) : expand())}
             aria-expanded={open}
             aria-label={t("databases.toggle", { name: database.name })}
@@ -2783,19 +2902,17 @@ function DatabaseNode({
         {owner && (
           <button
             type="button"
+            tabIndex={-1}
             className="link small"
             title={t("databases.ownedHint", { name: database.name, connection: owner.name })}
-            onClick={() => {
-              useApp.getState().setSidebarSection("connections");
-              useApp.getState().revealInExplorer({ connection: owner.connection });
-            }}
+            onClick={showOwner}
           >
             {t("databases.openOwner", { connection: owner.name })}
           </button>
         )}
-      </div>
+      </TreeRow>
       {menu && (
-        <ObjectMenu at={menu} label={t("databases.menu", { name: database.name })}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)} label={t("databases.menu", { name: database.name })}>
           <button type="button" role="menuitem" autoFocus onClick={() => { setMenu(null); void newQuery(); }}>{t("newQuery")}</button>
           {/* Backup and restore of this database, through the connection's route (SDB-506). */}
           {backupFamily(connection.engine) && (
@@ -2813,12 +2930,12 @@ function DatabaseNode({
         </ObjectMenu>
       )}
       {open && !owner && (
-        <div className="children">
+        <TreeChildren>
           {busy && <div className="muted small">{t("connecting")}</div>}
           {error && <div className="error small" role="alert">{error}</div>}
           {own ? ownObjectNodes : <DatabaseObjectFolders objects={shownObjects} filter={filter} />}
           {schemaNodes}
-        </div>
+        </TreeChildren>
       )}
       {!open && error && <div className="error small row-note" role="alert">{error}</div>}
     </div>
@@ -2842,30 +2959,23 @@ function ServerObjectRow({ identity, session, object }: {
   };
   return (
     <div className="node">
-      <div
-        className="row leaf-row"
+      <TreeRow
+        name={object.name}
+        className="leaf-row"
+        onOpen={openDefinition}
         onDoubleClick={openDefinition}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY });
         }}
         title={object.detail ?? t("definitionHint")}
-        role="button"
-        tabIndex={0}
-        aria-label={t("openObject", { name: object.name })}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            openDefinition();
-          }
-        }}
       >
         <TreeIcon kind="folder" />
         <span className="label">{object.name}</span>
         {object.detail && <span className="muted small">{object.detail}</span>}
-      </div>
+      </TreeRow>
       {menu && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <button role="menuitem" data-action="openDefinition" onClick={openDefinition}>
             {t("openDefinition")}
           </button>
@@ -3040,6 +3150,10 @@ function SchemaNode({
     (objects.some((o) => matchesFilter(o.name, inner)) || others.some((o) => matchesFilter(o.name, inner)));
   if (inner !== "" && !open && !anyMatch) return null;
 
+  /** Where a schema is a database (MySQL, MariaDB): a new query in it. */
+  const database = explorerDatabase(identity, schema);
+  const newQueryHere = database === undefined ? undefined : () => connectTabFromExplorer(useApp.getState().addTab(identity), session, database);
+
   return (
     <div
       className="node"
@@ -3047,20 +3161,15 @@ function SchemaNode({
         if (isRefreshKey(e)) refresh();
       }}
     >
-      <div
+      <TreeRow
         ref={schemaRow}
-        className={`row${schemaRevealed}`}
+        name={schema}
+        className={schemaRevealed}
+        expanded={open}
+        onToggle={() => void toggle()}
+        onOpen={newQueryHere}
         onClick={(e) => { if (e.detail === 1) void toggle(); }}
-        onDoubleClick={() => {
-          const database = explorerDatabase(identity, schema);
-          if (!database) return;
-          const tab = useApp.getState().addTab(identity);
-          connectTabFromExplorer(tab, session, database);
-        }}
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        aria-label={t("toggleSchema", { name: schema })}
+        onDoubleClick={newQueryHere}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY });
@@ -3069,11 +3178,6 @@ function SchemaNode({
           if (handleCopyKey(e, session, () => [{ schema: "", names: [schema] }], setError)) return;
           if (isDropKey(e)) {
             if (actions?.dropSchemas) act(() => dropSchema(identity, session, schema, onRefreshAll));
-            return;
-          }
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            void toggle();
           }
         }}
       >
@@ -3086,9 +3190,9 @@ function SchemaNode({
             {(objects.length + others.length).toLocaleString(i18n.language)}
           </span>
         )}
-      </div>
+      </TreeRow>
       {menu && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <CopyMenuItems
             session={session}
             paths={[{ schema: "", names: [schema] }]}
@@ -3170,7 +3274,7 @@ function SchemaNode({
         />
       )}
       {open && (
-        <div className="children">
+        <TreeChildren>
           {error && <div className="error small">{error}</div>}
           {objects &&
             SCHEMA_FOLDERS.map((folder) => {
@@ -3236,7 +3340,7 @@ function SchemaNode({
                 )
               );
             })}
-        </div>
+        </TreeChildren>
       )}
     </div>
   );
@@ -3394,6 +3498,7 @@ function ObjectNode({
   /** What "Copy" takes: every table chosen with Ctrl+click, or this one. */
   const copyPaths: ObjectPathItem[] = (chosen ? selection : [object]).map((o) => ({ schema: o.schema, names: [o.name] }));
   const rowCount = typeof count === "number" ? count : count === null ? object.estimatedRows : null;
+  const choose = () => useApp.getState().toggleExplorerSelection({ session, schema: object.schema, name: object.name });
   const countDescription = rowCount == null ? undefined : `${t(typeof count === "number" ? "sql.exactCount" : "sql.estimate")}: ${rowCount.toLocaleString(i18n.language)}`;
   return (
     <div
@@ -3402,13 +3507,18 @@ function ObjectNode({
         if (isRefreshKey(e)) refresh();
       }}
     >
-      <div
+      <TreeRow
         ref={objectRow}
-        className={`row${chosen ? " selected" : ""}${objectRevealed}`}
-        aria-selected={chosen}
+        name={object.name}
+        className={`${chosen ? "selected" : ""}${objectRevealed}`}
+        chosen={chosen}
+        expanded={open}
+        onToggle={() => void toggle()}
+        onOpen={preview}
+        onChoose={choose}
         onClick={(e) => {
           if (e.ctrlKey || e.metaKey) {
-            useApp.getState().toggleExplorerSelection({ session, schema: object.schema, name: object.name });
+            choose();
             return;
           }
           useApp.getState().clearExplorerSelection();
@@ -3419,25 +3529,14 @@ function ObjectNode({
           setMenu({ x: e.clientX, y: e.clientY });
         }}
         title={object.comment ?? t("viewRowsHint")}
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        aria-label={t("toggleObject", { name: object.name })}
-        aria-description={countDescription}
+        aria-description={[countDescription, object.comment].filter(Boolean).join(", ") || undefined}
         onKeyDown={(e) => {
           if (handleCopyKey(e, session, () => copyPaths, setError)) return;
           if (isRenameKey(e)) {
             if (canRename) rename();
             return;
           }
-          if (isDropKey(e)) {
-            drop();
-            return;
-          }
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            void toggle();
-          }
+          if (isDropKey(e)) drop();
         }}
       >
         <span
@@ -3467,9 +3566,9 @@ function ObjectNode({
             </span>
           )
         )}
-      </div>
+      </TreeRow>
       {menu && (
-        <ObjectMenu at={menu} className="explorer-relation-menu">
+        <ObjectMenu at={menu} onClose={() => setMenu(null)} className="explorer-relation-menu">
           {/* Each item's `data-action` is the id of the same action in the command palette
               (`relationActions` in commands.ts); scripts/commands.test.mjs compares them. */}
           <button role="menuitem" data-action="openData" onClick={preview}>
@@ -3529,7 +3628,6 @@ function ObjectNode({
             </button>
           )}
           {canRename && <ShortcutMenuItem action="rename" label={t("objectChange.renameMenu")} shortcut={EXPLORER_SHORTCUTS.rename} onClick={() => act(rename)} />}
-          <DropMenuItem onClick={() => act(drop)} />
           <FilterMenuItems
             kind="objects"
             names={chosen ? selection.map((o) => o.name) : [object.name]}
@@ -3537,7 +3635,7 @@ function ObjectNode({
             close={() => setMenu(null)}
           />
           <hr />
-          <GenerateMenu>
+          <Submenu label={t("generateSql")} keyboard>
             {chosen && selection.length > 1 && (
               <>
                 <button role="menuitem" data-action="join" onClick={() => openJoin(false)}>
@@ -3561,7 +3659,7 @@ function ObjectNode({
                 {t(`sql.${template}`)}
               </button>
             ))}
-          </GenerateMenu>
+          </Submenu>
           <MaintenanceMenu
             session={session}
             target={{ kind: "relation", schema: object.schema, name: object.name, relation: object.kind }}
@@ -3570,6 +3668,8 @@ function ObjectNode({
               setMaintaining(kind);
             }}
           />
+          <hr />
+          <DropMenuItem onClick={() => act(drop)} />
         </ObjectMenu>
       )}
       {error && (
@@ -3591,7 +3691,7 @@ function ObjectNode({
         />
       )}
       {open && details && (
-        <div className="children">
+        <TreeChildren>
           <Folder
             label={t("folders.columns")}
             count={details.columns.length}
@@ -3718,7 +3818,7 @@ function ObjectNode({
           )}
           <DetailRow label={t("folders.properties")} icon="properties" onOpen={() => openDetails("properties")} />
           <DetailRow label={t("folders.dependencies")} icon="dependencies" onOpen={() => openDetails("dependencies")} />
-        </div>
+        </TreeChildren>
       )}
     </div>
   );
@@ -3776,12 +3876,14 @@ function ColumnRow({
   }
   return (
     <div className="node">
-      <div
-        className={`row leaf-row${chosen ? " selected" : ""}`}
-        aria-selected={chosen}
+      <TreeRow
+        name={column.name}
+        className={`leaf-row${chosen ? " selected" : ""}`}
+        chosen={chosen}
         onClick={(e) => onChoose(e.ctrlKey || e.metaKey)}
+        onChoose={() => onChoose(true)}
         title={column.comment ?? ""}
-        tabIndex={0}
+        aria-description={[`${column.nativeType}${column.nullable ? "" : " not null"}`, column.comment].filter(Boolean).join(", ")}
         onKeyDown={(e) => {
           if (handleCopyKey(e, session, () => paths, setError)) return;
           if (isRenameKey(e)) setRenaming(true);
@@ -3800,9 +3902,9 @@ function ColumnRow({
           {column.nativeType}
           {column.nullable ? "" : " not null"}
         </span>
-      </div>
+      </TreeRow>
       {menu && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <CopyMenuItems session={session} paths={paths} close={() => setMenu(null)} onError={setError} />
           <ShortcutMenuItem
             action="rename"
@@ -3823,12 +3925,6 @@ function ColumnRow({
           >
             {t(indexColumns.length > 1 ? "structure.editSelected" : "structure.editColumn", { count: indexColumns.length })}
           </button>
-          <DropMenuItem
-            onClick={() => {
-              setMenu(null);
-              setDropping(true);
-            }}
-          />
           <FilterMenuItems kind="columns" names={[column.name]} onFilterName={onFilterName} close={() => setMenu(null)} />
           {actions && actions.newIndex.length > 0 && <hr />}
           {actions?.newIndex
@@ -3838,6 +3934,13 @@ function ColumnRow({
                 {t(`newIndex.${kind}`, { columns: indexColumns.join(", ") })}
               </button>
             ))}
+          <hr />
+          <DropMenuItem
+            onClick={() => {
+              setMenu(null);
+              setDropping(true);
+            }}
+          />
         </ObjectMenu>
       )}
       {editing && (
@@ -3928,27 +4031,19 @@ function IndexNode({
   };
   return (
     <div className="node">
-      <div
-        className="row leaf-row"
+      <TreeRow
+        name={index.name}
+        className="leaf-row"
+        onOpen={openDefinition}
         onDoubleClick={openDefinition}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY });
         }}
         title={index.definition}
-        role="button"
-        tabIndex={0}
-        aria-label={t("openObject", { name: index.name })}
         onKeyDown={(e) => {
           if (handleCopyKey(e, session, () => paths, setError)) return;
-          if (isDropKey(e)) {
-            setDropping(true);
-            return;
-          }
-          if (e.key === "Enter") {
-            e.preventDefault();
-            openDefinition();
-          }
+          if (isDropKey(e)) setDropping(true);
         }}
       >
         <TreeIcon kind="indexes" />
@@ -3956,14 +4051,15 @@ function IndexNode({
         {(index.primary || index.unique) && (
           <span className="muted small">{index.primary ? "PRIMARY KEY" : "UNIQUE"}</span>
         )}
-      </div>
+      </TreeRow>
       {menu && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <button role="menuitem" data-action="openDefinition" onClick={openDefinition}>
             {t("openDefinition")}
           </button>
           <hr />
           <CopyMenuItems session={session} paths={paths} close={() => setMenu(null)} onError={setError} />
+          <hr />
           <DropMenuItem
             onClick={() => {
               setMenu(null);
@@ -4044,28 +4140,21 @@ function SchemaObjectNode({
             : object.detail;
   return (
     <div className="node">
-      <div
+      <TreeRow
         ref={row}
-        className={`row leaf-row${revealed}`}
+        name={object.name}
+        className={`leaf-row${revealed}`}
+        onOpen={openDefinition}
         onDoubleClick={openDefinition}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY });
         }}
         title={object.comment ?? t("definitionHint")}
-        role="button"
-        tabIndex={0}
-        aria-label={t("openObject", { name: object.name })}
+        aria-description={[detail, object.comment].filter(Boolean).join(", ") || undefined}
         onKeyDown={(e) => {
           if (handleCopyKey(e, session, () => [{ schema: object.schema, names: [object.name] }], setError)) return;
-          if (isDropKey(e)) {
-            drop();
-            return;
-          }
-          if (e.key === "Enter") {
-            e.preventDefault();
-            openDefinition();
-          }
+          if (isDropKey(e)) drop();
         }}
       >
         <TreeIcon kind={object.kind === "trigger" ? "triggers" : "folder"} />
@@ -4077,9 +4166,9 @@ function SchemaObjectNode({
         </span>
         <BookmarkStar bookmark={bookmark} />
         {detail && <span className="muted small">{detail}</span>}
-      </div>
+      </TreeRow>
       {menu && (
-        <ObjectMenu at={menu}>
+        <ObjectMenu at={menu} onClose={() => setMenu(null)}>
           <button role="menuitem" data-action="openDefinition" onClick={openDefinition}>
             {t("openDefinition")}
           </button>
@@ -4106,8 +4195,9 @@ function SchemaObjectNode({
             onError={setError}
           />
           <BookmarkMenuItem bookmark={bookmark} close={() => setMenu(null)} onError={setError} />
-          <DropMenuItem onClick={drop} />
           <FilterMenuItems kind="objects" names={[object.name]} onFilterName={onFilterName} close={() => setMenu(null)} />
+          <hr />
+          <DropMenuItem onClick={drop} />
         </ObjectMenu>
       )}
       {error && (

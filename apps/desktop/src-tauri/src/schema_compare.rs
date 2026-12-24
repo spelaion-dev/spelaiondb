@@ -299,16 +299,18 @@ pub async fn compare_schemas(
         let open = state.session(side).await?;
         spelaion_core::compare_support(&open.session)?;
     }
-    let running = jobs::start(&state, jobs::JobKind::SchemaCompare, &job);
+    let kind = jobs::JobKind::SchemaCompare;
+    let running = jobs::start(&state, kind, &job);
     let cancel = running.cancel().clone();
-    let (source_tab, source_open) = crate::open_read_session(&state, &app, &source).await?;
-    let (target_tab, target_open) = match crate::open_read_session(&state, &app, &target).await {
-        Ok(opened) => opened,
-        Err(e) => {
-            crate::close_export_session(running, source_open).await;
-            return Err(e);
-        }
-    };
+    let (source_tab, source_open) = crate::open_read_session(&state, &app, &source, kind).await?;
+    let (target_tab, target_open) =
+        match crate::open_read_session(&state, &app, &target, kind).await {
+            Ok(opened) => opened,
+            Err(e) => {
+                crate::close_export_session(running, source_open).await;
+                return Err(e);
+            }
+        };
     let context = match spelaion_core::follow_session_context(
         &source_tab.session,
         &source_open.session,

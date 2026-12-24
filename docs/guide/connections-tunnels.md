@@ -24,6 +24,28 @@ your SSH agent has it. Tick **Remember in the system keychain** to keep it there
 that uses the same key file then opens without asking. **Forget remembered passphrase**, under
 the key file in the tunnel, forgets it.
 
+### One key of the agent
+
+With **SSH agent**, **Only this key from the agent** names the key file of the one to use. Its
+public key is read from the `.pub` file beside it, or from the file itself. If it cannot be read,
+no key of the agent is offered and the message says which file it was: put its `.pub` beside it, or
+leave the field empty to offer every key the agent has.
+
+### A command as the way to the first hop
+
+In a tunnel's file, the first hop can have a `command`, like OpenSSH's `ProxyCommand`: the hop is
+reached through what the command reads and writes, with `%h` and `%p` for its host and port. It
+runs only in a trusted project.
+
+The command is a line for the shell (`sh`, or `cmd` on Windows), so quotes, pipes and variables
+work in it. With `%h`, the hop's host must be a name or an address: one that starts with `-`, or
+has a space or a sign the shell reads as its own (`&`, `;`, `$`…), is refused and the command is
+not run.
+
+On Linux and macOS the command cannot ask for anything on the terminal: it waits until the
+connection times out. Keep its key in an SSH agent, or have it ask through an askpass program
+(`SSH_ASKPASS`, with `SSH_ASKPASS_REQUIRE=force`).
+
 ## Go through a proxy
 
 A tunnel can also go through a **proxy**, in front of its first hop or alone, with no hops.
@@ -104,3 +126,30 @@ target = "i-0123456789abcdef0"
 region = "eu-west-1"
 profile = "${user.aws_profile}"
 ```
+
+## Run a program before connecting
+
+A network profile can run one program first, such as the one that brings your VPN up or signs
+you in. In the network profile editor tick **Run a program before connecting**, or choose the
+**Only a program** route when the connection then goes straight to its own host. Give the
+program, its arguments (one per line) and a time limit: 30 seconds if you leave it empty, 600 at
+most.
+
+- The connection opens only once the program ends well. If it fails or reaches its time limit,
+  you see what it wrote and nothing is opened.
+- It runs each time the profile is opened, and again after a reconnection, so it must be **safe
+  to run twice**. Connections that share an open profile do not run it again.
+- What it leaves running, such as the VPN itself, stays. Nothing runs when you disconnect.
+- **Test profile** runs it and shows what it wrote.
+- Do not put a password in its arguments: they are saved in the file.
+
+```toml
+# .spelaion/tunnels/office.toml
+[before]
+program = "tailscale"
+args = ["up", "--operator=${user.name}"]
+timeout = 60
+```
+
+In a team repository the program is one each person has installed, by name or by its full path:
+it cannot be a file of the repository.

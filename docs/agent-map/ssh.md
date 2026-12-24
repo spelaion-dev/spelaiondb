@@ -7,7 +7,10 @@
   folder's, and a personal one checks every open trusted folder's (ADR-075). A key any of them pins
   differently blocks, and one pinning the presented key is enough only when none differs
   (`hostkeys::verify`, `a_key_any_open_folder_pins_differently_blocks`). Then the user's and
-  SpelaionDB's, where the first that names the host decides. Each hop
+  SpelaionDB's, where the first that names the host decides. A key it trusts must not be revoked
+  in the person's files that did not decide: `verify` reads those too, for `@revoked` lines alone
+  (`revoked_in`). One that cannot be read refuses the host, since it may revoke the key; one that
+  is not there, and any other broken line, does not. Each hop
   asks its server for the key types pinned for it first (`hostkeys::pinned`, as
   OpenSSH does), so a file that pins only an ECDSA or RSA key still verifies the server; the
   check never changes. Post-quantum hybrid host keys (SDB-639, russh's `key-mldsa`): where the
@@ -44,7 +47,10 @@
   russh): `auth.rs` asks for its passphrase (three attempts) when russh says it is encrypted
   or, for a `.ppk`, when its `Encryption` header does, since russh reports that case with an
   error of its own (SDB-528); the agent filter reads a `.ppk`'s public key from its unencrypted
-  public lines. A key's passphrase may be remembered (ADR-090): `load_key` asks the interaction
+  public lines, and an OpenSSH key's from its own public part. A hop that names a key offers that
+  one of the agent's or none: when its public key cannot be read, `chosen_key` gives the reason
+  and the agent is not asked (`tests/agent.rs`, Unix only: an agent and a server of its own, never
+  the person's). A key's passphrase may be remembered (ADR-090): `load_key` asks the interaction
   for one remembered under the key file's canonical path before asking the person, forgets one
   that no longer decrypts the key, and remembers a typed one only after it decrypted the key and
   only when the answer asks (`ask_key_passphrase`'s `remember`; the box is offered when
@@ -67,11 +73,14 @@
   `tunnel_draft.rs`, the desktop's `ProxyTypeItem` and `TunnelEditor.tsx`.
   Every program a tunnel starts is stopped with its whole process tree (SDB-511): the first hop's
   `command` (ADR-007's `ProxyCommand`, run through `sh -c` or `cmd /C`, which starts `ssh -W`,
-  `cloudflared` or `aws ssm`), the AWS CLI with its Session Manager plugin, and `kubectl
-  port-forward` with any credential plugin it starts. All three start through
+  `cloudflared` or `aws ssm`; the shell stays, for the pipes, quotes and variables people write,
+  so `unfit_for_command` checks the host that replaces `%h`), the AWS CLI with its Session
+  Manager plugin, and `kubectl port-forward` with any credential plugin it starts. All three start through
   `process_tree.rs`'s `ProcessTree::spawn` (a process group on Unix; on Windows a job object that
   ends its processes when closed, with `taskkill /T` when Windows refuses a job; no `unsafe`, no
-  other dependency) and never get a copy of their own. A secret's command (spelaion-config's
+  other dependency) and never get a copy of their own. So on Unix a hop command that reads the
+  terminal is stopped (SIGTTIN): we do not hand it the terminal (SDB-658), and its timeout says so
+  (`SshError::Timeout::command`). A secret's command (spelaion-config's
   `secrets.rs`, synchronous code) uses the same tree through `ProcessTree::spawn_sync` and
   `stop_sync`, with `OnDrop::Leave`: its tree is killed only at the time limit, never on drop.
   A close (and a hop or kubectl that fails while opening) waits until every process of the tree has exited (`ProcessTree::stop`); a drop,
@@ -93,6 +102,24 @@
   other failure is retried. Its tests run the stand-in
   `tests/support/fake_aws.rs` (the `spelaion-test-fake-aws` binary); a real AWS account is only
   tested by hand.
+  A program before the route (ADR-076) is a tunnel file's `[before]` table, with any route or
+  alone (then the connection has no tunnel: `ResolvedConnection::before` is the only trace of the
+  profile, and the pool holds an `ActiveTunnel::Direct`). `spelaion-config`'s `before.rs` has the
+  load rules and refuses a repository's program inside that repository, as written and resolved;
+  `spelaion-core`'s `before.rs` is the only place that starts it, and asks again once it has
+  found the file on the `PATH`. `TunnelPool` takes one turn per route key while a route is
+  prepared (`openings`), so two openings run it once and a program that takes minutes does not
+  hold the pool's locks. It is stopped with its tree at the time limit, on a cancel and on the
+  app's exit; once it ends by itself, what it left running stays (`OnDrop::Leave`). Its outputs
+  are read on threads of their own: as tokio reads they would keep the MCP server from ending
+  while what it left running held them open. On Windows `.cmd` and `.bat` files are started too,
+  their arguments quoted by Rust's standard library.
+  What it wrote is only for the person who connects: `BeforeError`'s `Display` and `Debug` never
+  have it, so nothing that logs, stores or sends an error to an agent can; the app's commands use
+  `OpenError::shown` for what they answer. A new place that opens a route and shows its error to
+  the user does the same. Tests: `tests/before.rs` in both crates (the core's with the stand-in
+  `tests/support/fake_before.rs`), and `spelaion-mcp`'s
+  `an_agent_never_gets_what_a_profiles_program_wrote`.
   Kubernetes (ADR-015) is a connection's `[kubernetes]` section, or a tunnel file's (a
   Kubernetes network profile, ADR-050: the resolver merges the two, each setting from one
   place, into the connection's `ResolvedKubernetes`):

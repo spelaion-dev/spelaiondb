@@ -92,6 +92,11 @@ demo or a careful look at production, with this ADR's barrier and no lighter one
 - A read-only connection's sessions are read-only for the core's own work too: on PostgreSQL,
   MySQL and MariaDB anything that would write fails in the engine, which every such path
   already refused before.
+- **2026-12-21 (SDB-565): `SHOW CREATE USER` is not read as a read.** It only reads, but it
+  prints the account's password hash, and what `classify_read_only` accepts is what agents and
+  streaming exports may run. So a read-only connection refuses it, and a connection type that
+  confirms data changes asks. Reading it as a read for the guard alone would split the guard's
+  question from the classifier for one statement that is rarely run: not worth a second list.
 
 ## What would change this
 - SQL Server gains a read-only session or transaction mode: it is set there too.

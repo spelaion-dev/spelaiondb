@@ -33,7 +33,7 @@ result with other columns starts afresh.
   server's order. Numbers sort by value, dates by date, and NULLs go last.
 - **Filter rows**, above the grid, keeps the rows where some cell contains the text, ignoring
   case. The status line shows how many are left ("15 of 50,000 rows"); **Esc** clears it.
-- **Filter ▸**, in a cell's right-click menu, keeps the rows whose column is `=`, `<>`, `>` or `<`
+- **Filter**, in a cell's right-click menu, keeps the rows whose column is `=`, `<>`, `>` or `<`
   that cell's value, is `LIKE` it, or `IS NULL`. **Custom filter…** picks any column, operator
   and value. Filters add up, show above the grid with a × each, and **Reset filters** removes
   them all.

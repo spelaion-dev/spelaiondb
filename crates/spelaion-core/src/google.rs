@@ -1,6 +1,6 @@
 //! Google credentials, held by the core (ADR-095).
 //!
-//! A Google engine's connection (Firestore) reaches either Google's own host, which the
+//! A Google engine's connection (Firestore, Spanner) reaches either Google's own host, which the
 //! resolver fixed with its port and TLS, or an emulator the file named, which takes no
 //! credential. For Google's host the connection's password is one of:
 //!
@@ -47,6 +47,7 @@ const RETRY_AFTER: Duration = Duration::from_secs(60);
 pub(crate) fn google_host(engine: Engine) -> Option<&'static str> {
     match engine {
         Engine::Firestore => Some(spelaion_config::FIRESTORE_HOST),
+        Engine::Spanner => Some(spelaion_config::SPANNER_HOST),
         Engine::Postgres
         | Engine::Sqlite
         | Engine::Mysql
@@ -71,9 +72,6 @@ pub(crate) fn google_host(engine: Engine) -> Option<&'static str> {
         | Engine::Kyuubi
         | Engine::Impala
         | Engine::Databend
-        // Spanner sends its token to the host its connection names until it moves to ADR-095
-        // in an item of its own.
-        | Engine::Spanner
         | Engine::Elasticsearch
         | Engine::Couchdb
         | Engine::Opensearch
@@ -796,7 +794,8 @@ mod tests {
         assert!(error.contains("takes no credential"));
         assert!(!error.contains("ya29"));
         assert!(prepare(Engine::Postgres, &params, None).is_none());
-        assert!(prepare(Engine::Spanner, &params, None).is_none());
+        // Spanner too: with a host of its own it is the emulator.
+        assert!(prepare(Engine::Spanner, &params, None).unwrap().is_err());
     }
 
     /// A connection that records the passwords it was renewed with.

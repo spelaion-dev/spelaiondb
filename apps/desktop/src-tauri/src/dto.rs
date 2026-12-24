@@ -26,6 +26,30 @@ impl From<NameFilterItem> for spelaion_driver_api::NameFilter {
     }
 }
 
+/// What the system keychain does with a password saved in it (`spelaion-config`'s
+/// `KeychainState`).
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum KeychainStateItem {
+    /// There is none: passwords are asked when connecting.
+    Missing,
+    /// It is only in memory: what is saved is lost when it restarts.
+    InMemory,
+    /// It keeps what is saved, or cannot say.
+    Kept,
+}
+
+impl From<spelaion_config::KeychainState> for KeychainStateItem {
+    fn from(state: spelaion_config::KeychainState) -> Self {
+        use spelaion_config::KeychainState;
+        match state {
+            KeychainState::Missing => Self::Missing,
+            KeychainState::InMemory => Self::InMemory,
+            KeychainState::Kept => Self::Kept,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum FilterKindItem {
@@ -1108,6 +1132,7 @@ pub struct ExplorerPreferencesItem {
     pub connected_only: bool,
     pub server_side_filters: bool,
     pub link_with_editor: bool,
+    pub recent_connections: u32,
 }
 
 impl From<spelaion_core::ExplorerPreferences> for ExplorerPreferencesItem {
@@ -1120,6 +1145,7 @@ impl From<spelaion_core::ExplorerPreferences> for ExplorerPreferencesItem {
             connected_only,
             server_side_filters,
             link_with_editor,
+            recent_connections,
         } = p;
         Self {
             show_system,
@@ -1129,6 +1155,7 @@ impl From<spelaion_core::ExplorerPreferences> for ExplorerPreferencesItem {
             connected_only,
             server_side_filters,
             link_with_editor,
+            recent_connections,
         }
     }
 }
@@ -1143,6 +1170,7 @@ impl From<ExplorerPreferencesItem> for spelaion_core::ExplorerPreferences {
             connected_only,
             server_side_filters,
             link_with_editor,
+            recent_connections,
         } = p;
         Self {
             show_system,
@@ -1152,6 +1180,7 @@ impl From<ExplorerPreferencesItem> for spelaion_core::ExplorerPreferences {
             connected_only,
             server_side_filters,
             link_with_editor,
+            recent_connections,
         }
     }
 }
@@ -1853,6 +1882,9 @@ pub struct OpenFoldersItem {
     /// folder loads the same personal layer, so they are listed once, not in each folder's
     /// `problems` (SDB-530).
     pub personal_problems: Vec<String>,
+    /// Every folder of connections there is, empty ones included: the explorer draws those no
+    /// connection's identifier names.
+    pub connection_folders: Vec<crate::connection_moves::ConnectionFolderItem>,
 }
 
 /// A folder `add_folder` opened, or found open already (ADR-075).
@@ -2553,6 +2585,7 @@ pub enum ProgramKindItem {
     SecretCommand,
     OnePassword,
     HopCommand,
+    BeforeRoute,
     Kubectl,
     Kubeconfig,
     AwsCli,
@@ -2584,6 +2617,7 @@ impl From<spelaion_config::RepositoryPrograms> for RepositoryProgramsItem {
                         ProgramKind::SecretCommand => ProgramKindItem::SecretCommand,
                         ProgramKind::OnePassword => ProgramKindItem::OnePassword,
                         ProgramKind::HopCommand => ProgramKindItem::HopCommand,
+                        ProgramKind::BeforeRoute => ProgramKindItem::BeforeRoute,
                         ProgramKind::Kubectl => ProgramKindItem::Kubectl,
                         ProgramKind::Kubeconfig => ProgramKindItem::Kubeconfig,
                         ProgramKind::AwsCli => ProgramKindItem::AwsCli,
@@ -5105,6 +5139,19 @@ pub struct TunnelDraftItem {
     pub ssm: Option<SsmDraftItem>,
     /// A Kubernetes profile (ADR-050): then no hops, proxy or SSH settings are saved.
     pub kubernetes: Option<KubernetesDraftItem>,
+    /// A program run before the route opens, with any route or alone (ADR-076).
+    pub before: Option<BeforeDraftItem>,
+}
+
+/// The program a network profile runs before its route opens (ADR-076). It holds no secret.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BeforeDraftItem {
+    pub program: String,
+    /// Each its own argument.
+    pub args: Vec<String>,
+    /// Seconds; null for the default (30).
+    pub timeout: Option<u32>,
 }
 
 /// The AWS SSM section of the network profile editor (ADR-050); empty fields mean the AWS
@@ -5266,6 +5313,8 @@ pub struct NetworkProfileItem {
     /// A Kubernetes profile (ADR-050): `context / namespace / resource`, with `…` where the
     /// profile leaves it out.
     pub kubernetes: Option<String>,
+    /// The program it runs before its route opens, or alone (ADR-076), as the file writes it.
+    pub before: Option<String>,
     /// Display names of the connections that use it.
     pub used_by: Vec<String>,
 }
@@ -5310,6 +5359,7 @@ impl NetworkProfileItem {
                     part(&k.resource)
                 )
             }),
+            before: entry.file.before.as_ref().map(|b| b.program.clone()),
             used_by: spelaion_config::tunnel_users(config, entry.source, &entry.name),
         }
     }
@@ -5448,6 +5498,11 @@ impl From<TunnelDraftItem> for spelaion_config::TunnelDraft {
                     kubeconfig: k.kubeconfig,
                     kubectl: k.kubectl,
                 }),
+            before: item.before.map(|before| spelaion_config::BeforeDraft {
+                program: before.program,
+                args: before.args,
+                timeout: before.timeout,
+            }),
         }
     }
 }
@@ -5509,6 +5564,11 @@ impl From<spelaion_config::TunnelDraft> for TunnelDraftItem {
                 resource: k.resource,
                 kubeconfig: k.kubeconfig,
                 kubectl: k.kubectl,
+            }),
+            before: draft.before.map(|before| BeforeDraftItem {
+                program: before.program,
+                args: before.args,
+                timeout: before.timeout,
             }),
         }
     }
@@ -5747,16 +5807,6 @@ pub struct DuplicatedItem {
     pub password_copied: bool,
 }
 
-/// A connection moved to another folder.
-#[derive(Debug, Clone, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct MovedItem {
-    /// Its identifier now.
-    pub id: String,
-    /// Its keychain password moved to the new identifier's entry.
-    pub password_moved: bool,
-}
-
 /// The clipboard form of a connection: no secrets, nothing that runs a program.
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -5806,6 +5856,9 @@ pub enum RiskKind {
     /// The engine is read as standard SQL and the statement holds text its server may read
     /// otherwise (ADR-079, point 6).
     OtherReading,
+    /// The engine's versions end the statement's comments in different places, and one of them
+    /// runs something riskier than what is read here (ADR-118).
+    OtherCommentEnd,
 }
 
 impl From<spelaion_core::Risk> for RiskKind {
@@ -5820,6 +5873,7 @@ impl From<spelaion_core::Risk> for RiskKind {
             Risk::DataChange => Self::DataChange,
             Risk::Execution => Self::Execution,
             Risk::OtherReading => Self::OtherReading,
+            Risk::OtherCommentEnd => Self::OtherCommentEnd,
         }
     }
 }
@@ -6827,6 +6881,8 @@ pub struct TestStepItem {
     pub title: String,
     /// An SSH hop's: what its key exchange agreed (SDB-564).
     pub agreed: Option<HopAlgorithmsItem>,
+    /// What the network profile's program wrote (ADR-076), bounded and redacted by the core.
+    pub output: Option<String>,
 }
 
 /// What an SSH hop agreed with its server, as the core reports it (SDB-564).
@@ -6888,6 +6944,9 @@ impl From<&spelaion_core::TestStep> for TestStepItem {
                 StepKind::Resolve => TestStepKindItem::Resolve,
                 StepKind::SessionSetup => TestStepKindItem::SessionSetup,
                 StepKind::ReadBarrier => TestStepKindItem::ReadBarrier,
+                StepKind::Before { program } => TestStepKindItem::Before {
+                    program: program.clone(),
+                },
                 StepKind::Proxy {
                     proxy_type,
                     host,
@@ -6957,6 +7016,7 @@ impl From<&spelaion_core::TestStep> for TestStepItem {
                 .map(|e| u32::try_from(e.as_millis()).unwrap_or(u32::MAX)),
             title: step.title(),
             agreed: step.agreed.as_ref().map(HopAlgorithmsItem::from),
+            output: step.output.clone(),
         }
     }
 }
@@ -6972,6 +7032,10 @@ pub enum TestStepKindItem {
     SessionSetup,
     /// Oracle's read barrier (ADR-092, SDB-477).
     ReadBarrier,
+    /// The program the network profile runs first (ADR-076).
+    Before {
+        program: String,
+    },
     Proxy {
         proxy_type: String,
         host: String,
@@ -7043,6 +7107,7 @@ pub enum FailureKindItem {
     Tls,
     Timeout,
     Kubernetes,
+    Before,
     Ssm,
     OracleWritable,
     OracleNoReadOnlyUsers,
@@ -7074,6 +7139,7 @@ impl From<spelaion_core::FailureKind> for FailureKindItem {
             FailureKind::Tls => Self::Tls,
             FailureKind::Timeout => Self::Timeout,
             FailureKind::Kubernetes => Self::Kubernetes,
+            FailureKind::Before => Self::Before,
             FailureKind::Ssm => Self::Ssm,
             FailureKind::OracleWritable => Self::OracleWritable,
             FailureKind::OracleNoReadOnlyUsers => Self::OracleNoReadOnlyUsers,
@@ -7580,6 +7646,59 @@ impl From<spelaion_config::ConnectionNameCheck> for ConnectionNameCheckItem {
         match check {
             spelaion_config::ConnectionNameCheck::Free => Self::Free,
             spelaion_config::ConnectionNameCheck::Taken { name } => Self::Taken { name },
+        }
+    }
+}
+
+/// A field of the connection form that keeps it from being saved or tested (SDB-741).
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ConnectionFieldItem {
+    Name,
+    Host,
+    Database,
+    User,
+    PasswordVariable,
+    KubernetesResource,
+}
+
+impl From<spelaion_config::ConnectionField> for ConnectionFieldItem {
+    fn from(field: spelaion_config::ConnectionField) -> Self {
+        match field {
+            spelaion_config::ConnectionField::Name => Self::Name,
+            spelaion_config::ConnectionField::Host => Self::Host,
+            spelaion_config::ConnectionField::Database => Self::Database,
+            spelaion_config::ConnectionField::User => Self::User,
+            spelaion_config::ConnectionField::PasswordVariable => Self::PasswordVariable,
+            spelaion_config::ConnectionField::KubernetesResource => Self::KubernetesResource,
+        }
+    }
+}
+
+/// Why it does: it is empty and needed, or what it says cannot be used.
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum FieldReasonItem {
+    Missing,
+    Unusable,
+}
+
+/// One field of the connection form to fill in or to correct: the form says it beside the field.
+#[derive(Debug, Clone, Copy, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldProblemItem {
+    pub field: ConnectionFieldItem,
+    pub reason: FieldReasonItem,
+}
+
+impl From<spelaion_config::FieldProblem> for FieldProblemItem {
+    fn from(problem: spelaion_config::FieldProblem) -> Self {
+        Self {
+            field: problem.field.into(),
+            reason: match problem.reason {
+                spelaion_config::FieldReason::Missing => FieldReasonItem::Missing,
+                spelaion_config::FieldReason::Unusable => FieldReasonItem::Unusable,
+            },
         }
     }
 }
@@ -8956,6 +9075,10 @@ pub enum TableStatusItem {
         more: bool,
     },
     NoColumns,
+    /// Left out on purpose, and why (ADR-091: only a server's own base tables are read there).
+    NotSearched {
+        reason: String,
+    },
     Failed {
         message: String,
     },
@@ -9029,6 +9152,9 @@ impl From<spelaion_core::DataSearchEvent> for DataSearchEventItem {
                             .collect(),
                     },
                     spelaion_core::TableStatus::NoColumns => TableStatusItem::NoColumns,
+                    spelaion_core::TableStatus::NotSearched(reason) => {
+                        TableStatusItem::NotSearched { reason }
+                    }
                     spelaion_core::TableStatus::Failed(message) => {
                         TableStatusItem::Failed { message }
                     }

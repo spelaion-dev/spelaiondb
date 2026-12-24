@@ -41,6 +41,7 @@ impl Quoting {
         Arc::new(MysqlModeDialect {
             quoting: self,
             sql_mode: sql_mode.to_string(),
+            fixed: false,
         })
     }
 }
@@ -72,6 +73,19 @@ impl Dialect for MysqlDialect {
     fn with_sql_mode(&self, sql_mode: &str) -> Option<Arc<dyn Dialect>> {
         Some(Quoting::of(sql_mode).dialect(sql_mode))
     }
+
+    fn without_sql_mode(&self) -> Option<Arc<dyn Dialect>> {
+        Some(Arc::new(MysqlModeDialect {
+            quoting: Quoting::DEFAULT,
+            sql_mode: String::new(),
+            fixed: true,
+        }))
+    }
+
+    /// The server without a `sql_mode` is the one whose `LIKE` takes only `\` (GreptimeDB).
+    fn with_backslash_like(&self) -> Option<Arc<dyn Dialect>> {
+        self.without_sql_mode()
+    }
 }
 
 /// The dialect of a session that has said its `sql_mode`: the default one, or one that reads
@@ -79,6 +93,8 @@ impl Dialect for MysqlDialect {
 struct MysqlModeDialect {
     quoting: Quoting,
     sql_mode: String,
+    /// The server has no `sql_mode`: no session changes the quoting.
+    fixed: bool,
 }
 
 impl Dialect for MysqlModeDialect {
@@ -106,7 +122,23 @@ impl Dialect for MysqlModeDialect {
     }
 
     fn with_sql_mode(&self, sql_mode: &str) -> Option<Arc<dyn Dialect>> {
-        Some(Quoting::of(sql_mode).dialect(sql_mode))
+        (!self.fixed).then(|| Quoting::of(sql_mode).dialect(sql_mode))
+    }
+
+    fn without_sql_mode(&self) -> Option<Arc<dyn Dialect>> {
+        MysqlDialect.without_sql_mode()
+    }
+
+    fn backslash_always_escapes(&self) -> bool {
+        self.fixed
+    }
+
+    fn with_backslash_like(&self) -> Option<Arc<dyn Dialect>> {
+        MysqlDialect.with_backslash_like()
+    }
+
+    fn like_escapes_with_backslash(&self) -> bool {
+        self.fixed
     }
 
     fn sql_mode(&self) -> Option<String> {
@@ -618,6 +650,27 @@ mod tests {
         );
         // The default mode gives back the plain dialect.
         assert_eq!(parts_in("", script), parts(script));
+    }
+
+    /// A server without a `sql_mode` reads text as the default mode does, and nothing a session
+    /// says changes it.
+    #[test]
+    fn without_a_sql_mode_a_backslash_always_escapes() {
+        let fixed = MysqlDialect.without_sql_mode().unwrap();
+        assert_eq!(fixed.name(), "mysql");
+        assert!(fixed.backslash_always_escapes());
+        assert!(fixed.like_escapes_with_backslash());
+        assert!(!MysqlDialect.like_escapes_with_backslash());
+        assert_eq!(fixed.backslash_in_strings(), Some(true));
+        assert_eq!(fixed.sql_mode(), None);
+        assert!(fixed.with_sql_mode("NO_BACKSLASH_ESCAPES").is_none());
+        let script = r"insert into t values ('C:\'); select 1;";
+        assert_eq!(fixed.split_statements(script).len(), 1);
+        for moody in ["", "NO_BACKSLASH_ESCAPES"] {
+            let dialect = MysqlDialect.with_sql_mode(moody).unwrap();
+            assert!(!dialect.backslash_always_escapes(), "{moody:?}");
+        }
+        assert!(!MysqlDialect.backslash_always_escapes());
     }
 
     #[test]

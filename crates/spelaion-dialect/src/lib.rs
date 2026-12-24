@@ -239,11 +239,9 @@ pub fn for_engine(engine: &str) -> Option<Arc<dyn Dialect>> {
             LineCommentEnd::LineBreak,
         ))),
         // The JDBC bridge's engines (ADR-059): standard SQL under each engine's own name, which
-        // no barrier answers to (ADR-079), with each one's end of a `--` comment (SDB-551).
-        "h2" => Some(Arc::new(StandardDialect::reading(
-            "h2",
-            LineCommentEnd::LineBreak,
-        ))),
+        // no barrier answers to (ADR-079), with what each one's lexer reads of its own: H2's
+        // comments and backquotes (SDB-665), HSQLDB's end of a `--` comment (SDB-551).
+        "h2" => Some(Arc::new(StandardDialect::h2())),
         "hsqldb" => Some(Arc::new(StandardDialect::reading(
             "hsqldb",
             LineCommentEnd::FirstCarriageReturn,
@@ -252,8 +250,8 @@ pub fn for_engine(engine: &str) -> Option<Arc<dyn Dialect>> {
         "firebird" => Some(Arc::new(FirebirdDialect)),
         // HiveServer2's engines: HiveQL's lexical rules under each engine's own name.
         "hive" => Some(Arc::new(HiveDialect::named("hive"))),
-        "spark" => Some(Arc::new(HiveDialect::named("spark"))),
-        "kyuubi" => Some(Arc::new(HiveDialect::named("kyuubi"))),
+        "spark" => Some(Arc::new(HiveDialect::spark("spark"))),
+        "kyuubi" => Some(Arc::new(HiveDialect::spark("kyuubi"))),
         "impala" => Some(Arc::new(HiveDialect::named("impala"))),
         "firestore" => Some(Arc::new(FirestoreDialect)),
         "elasticsearch" => Some(Arc::new(HttpDialect::named("elasticsearch"))),
@@ -428,7 +426,7 @@ mod tests {
             ("surrealdb", "--", false),
             ("surrealdb", "#", false),
             ("surrealdb", "//", false),
-            // A server not known, InfluxDB 3 among them: the side that fails closed.
+            // A server not known, InfluxDB 3 among them: the guard asks too (SDB-666).
             ("flightsql", "--", true),
         ] {
             let dialect = for_engine(engine).unwrap();

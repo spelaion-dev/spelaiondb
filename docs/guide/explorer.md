@@ -3,8 +3,9 @@
 Expanding a connection in the sidebar lists its schemas (databases in MySQL) and, inside each,
 folders by type. Only the folders with something in them appear.
 
-Double-click a table to [open its data](explorer-table-data.md) and [edit it](explorer-editing.md),
-and [hide what you do not need](explorer-filters.md).
+Double-click a table to [open its data](explorer-table-data.md) and [edit it](explorer-editing.md).
+You can also [draw a diagram](explorer-diagrams.md) of your tables and
+[hide what you do not need](explorer-filters.md).
 
 ## What the explorer lists
 
@@ -19,6 +20,27 @@ Expanding a table shows its **Columns** (the primary key marked 🔑), and folde
 `CREATE TABLE` text), **Foreign keys** and **Indexes**. Double-click an index to open its
 definition. Tables and views show their estimated rows; **Count rows** in the right-click menu
 gets the exact number.
+
+## Use it with the keyboard
+
+**Tab** goes to the row you were last on. From the quick filter (**Ctrl+Shift+F**), **Down** goes
+there too.
+
+| Keys | Action |
+| --- | --- |
+| **Up**, **Down**, **Home**, **End** | Go from row to row |
+| **Right** | Open the row, then go to the first one inside |
+| **Left** | Close the row, then go to the one it is in |
+| **Enter** | Open or close the row; open the definition of an index, a function or another object with nothing inside |
+| **Ctrl+Enter** | What a double click does: a table's data, a new query on a connection, a folder's overview |
+| **Ctrl+Space** | Add a table or a column to the selection, or take it out |
+| **Shift+F10** or the Menu key | Open the row's menu |
+
+## Drop an object
+
+**Drop…** is the last item of an object's menu. Before anything runs, the dialog says which object it
+is, on which connection and in which schema, what is lost with it (a table's rows, only the
+definition of a view), and the statement it will run.
 
 ## Create a database or a schema
 
@@ -35,6 +57,16 @@ The dialog shows the statement it will run; **Open in editor** takes it there in
 runs it once, as you would: a Production connection asks for confirmation first, a read-only
 connection refuses, and it is saved in the connection's history. The explorer then lists the new
 database or schema.
+
+## Recent connections
+
+**Recent connections**, above the tree (under your bookmarks), lists the connections you used
+last, newest first, with when you used each one. Click a row to show the connection in the tree,
+or double-click it (or press **Enter**) to open a new query on it. Its right-click menu has
+**Remove from recent** (also **Del**), which takes it out of the list and keeps the connection.
+
+It lists 5 connections; change that in **Settings → Explorer** (1 to 20). The plug, the quick
+filter and the tags narrow this list as they narrow the tree.
 
 ## Show only connected connections, or find a name
 

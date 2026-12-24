@@ -10,7 +10,14 @@
   as executable comments (how `mysqldump` writes views and triggers) as a statement, and reads
   quotes as the session's `sql_mode` does (`NO_BACKSLASH_ESCAPES`, `ANSI_QUOTES`):
   `Dialect::with_sql_mode` gives the session's dialect, which `spelaion-core`'s `sql_mode.rs`
-  reads when the session opens and after a statement that names `sql_mode`. T-SQL batches
+  reads when the session opens and after a statement that names `sql_mode`. A server that
+  accepts a `sql_mode` and ignores it (GreptimeDB, `ServerFamily::has_no_sql_mode`) gets
+  `Dialect::without_sql_mode`, which nothing the session says changes. GreptimeDB's `LIKE`
+  also refuses any escape but `\`, on its MySQL and its PostgreSQL port
+  (`ServerFamily::like_escapes_only_with_backslash`): its session's dialect says so
+  (`Dialect::like_escapes_with_backslash`), and what writes a `LIKE` with an `ESCAPE` for a
+  session asks it (`table_data.rs`, SDB-730). The explorer's name filters, which a plugin writes
+  as `LIKE … ESCAPE '!'`, are not sent to it: `health.rs`'s `Tracked` applies them (SDB-748). T-SQL batches
   (`GO`, `BEGIN … END`) are split in `sqlserver.rs`; a `DECLARE` keeps the rest of its batch,
   where its variables live (the guard still checks each statement in it). The remote
   SQLite check (`remote.rs`, ADR-065 step 6) reads SQLite's scanner through `sqlite.rs`'s
@@ -90,7 +97,8 @@
   hands everything else to `trino::opening`. What showed each rule is in `engines-standard-sql-and-more.md` and in
   the Flight SQL plugin's `tests/dremio_reading.rs`.
   Hive has moved (SDB-456): `opening` in `hive.rs` reads HiveQL's strings (`'…'` and `"…"`,
-  backslash escapes), backquoted names and comments for Hive, Spark, Kyuubi and Impala alike.
+  backslash escapes), backquoted names and comments for Hive, Spark, Kyuubi and Impala alike;
+  `spark_opening` then reads Spark's and Kyuubi's comments their own way (see below).
   Spanner has moved (SDB-456): `opening` in `spanner.rs` reads GoogleSQL's `'…'` and `"…"`
   strings (triple-quoted too), backquoted names and `--`, `#` and block comments.
   Databend has moved (SDB-456): `opening` in `databend.rs` reads its strings and names
@@ -196,15 +204,44 @@
     Python driver), Firebird 5.0.3 (`EXECUTE STATEMENT` with `ASCII_CHAR(13)`), Couchbase
     8.0.2 (Query Service), Harper 5.4.3 (`sql` operation), Neo4j 5.26 (`//`, HTTP API) and
     Dremio (SDB-472). From their lexers' source, not run: Spark's and Kyuubi's
-    (`SqlBaseLexer.g4`), Impala's (`sql-scanner.flex`) and H2's (`Tokenizer`), which also
-    reads `//` as a line comment that the standard reading does not.
+    carriage returns (`SqlBaseLexer.g4`) and Impala's (`sql-scanner.flex`). H2 2.5.252 was run (SDB-665).
+  - **H2 has a reading of its own** (`StandardDialect::h2`, SDB-665, run against 2.5.252):
+    `//` is a line comment, block comments nest and backquotes quote a name. Each hid a `DROP`
+    from the standard reading. HSQLDB 2.7.4 scans `//` too, but its parser refuses every
+    statement that holds it, a nested comment or a backquote, so it keeps the standard reading.
+    H2's `[…]` names, which only `MODE=MSSQLServer` takes, are not read for the split:
+    `Dialect::other_split` reads them, and the guard asks when it cuts the script elsewhere
+    (SDB-709).
   - **At a line feed only**: MySQL 8.4 and MariaDB 11.4 (`--` and `#`, `PREPARE` of a string
     with `CHAR(13)`), SQLite 3.37 and libSQL 0.24.33, Oracle 26ai (`DBMS_SQL.PARSE` with
     `CHR(13)`), ClickHouse 25.8 (`--` and `#`), Databend 1.2.881, TDengine 3.3.6, SurrealDB
     4.0.1 (`--`, `#`, `//`) and InfluxDB 3.12.2 (DataFusion).
-  - **A server not known** (`flightsql`, a plugin's engine) is read with `LineBreak`, as
-    GizmoSQL and H2 are: the side that fails closed. InfluxDB 3 connects as `flightsql`, so a
-    lone carriage return in its comments reads as ending them.
+  - **A server not known** (`flightsql`, a plugin's engine) is `LineCommentEnd::Unknown`: read
+    as GizmoSQL and H2 are, and `Dialect::line_comment_end_unknown` has the guard ask before
+    text after a lone carriage return in a `--` comment (ADR-079, point 6, SDB-666; guard.rs's
+    `comment_carriage_returns`). InfluxDB 3 connects as `flightsql`, so it asks there too. An
+    engine whose answer is known says so with another `LineCommentEnd` and is not asked.
+  - **Spark goes on past a backslash right before a line feed** (`spark_opening` in `hive.rs`,
+    SDB-666): `SqlBaseLexer.g4`'s `'--' ('\\\n' | ~[\r\n])*`, checked with the parsers of
+    3.5.10 and 4.3.0 (not before a carriage return). Kyuubi is read the same, since it hands the statement to
+    its engine (Spark unless it is set to another). Hive's (`HiveLexerParent.g`) and Impala's
+    (`sql-scanner.flex`) lexers have no such rule. The guard's `Lexical` asks the dialect
+    (`continues_line_comments`), so a `WHERE` in the continued comment does not count.
+  - **Block comments nest on Spark and Kyuubi, not on Hive or Impala** (`spark_comment_end` in
+    `hive.rs`, SDB-714): read to its first `*/`, `/* /* */ ' */ drop table t` was an open string
+    and its `DROP` did not ask. A `/*+` inside a comment opens nothing, so
+    `/* /*+ */ drop table t` drops; a statement's own hint (`/*+ … */`) is read to its first
+    `*/`. Checked with the parsers of Spark 3.5.10 and 4.3.0 (`sqlParser.parsePlan`, which the
+    Thrift server uses too), not through Kyuubi. Spark 3.0 and older do
+    not nest, and Spark's `master` also nests a `/*+` inside a comment: `Dialect::other_comments`
+    gives those two readings (`SPARK_OTHERS`, not run against those versions), and the guard judges
+    each statement as each reads it and asks when one is riskier (`versions_risk`,
+    `Risk::OtherCommentEnd`, ADR-118, SDB-721). It is not `other_split`: the script is cut at the
+    same places. A restricted session setup must pass as all of them read it (`setup_allowed`).
+    `Dialect::comment_ranges` gives each reading's comments from its scanner, so one that touches
+    a string (`'a'/* … */`) is blanked too (SDB-723); a dialect that answers `None` has them found
+    between its code ranges (guard.rs's `comments_between`), only up to the first string there.
+    `tests/spark_comments.rs`.
   - **HSQLDB 2.7** (its `Scanner`'s source, not run) runs a `--` comment to the first
     carriage return after it, past any line feed, and only with none to the first line feed
     (`hsqldb_opening` in `standard.rs`). A carriage return the core does not send (only white

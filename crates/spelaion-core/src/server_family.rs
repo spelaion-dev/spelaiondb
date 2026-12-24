@@ -225,6 +225,56 @@ impl ServerFamily {
         }
     }
 
+    /// The server has no `sql_mode`: `\` escapes in a string whatever a session sets, and
+    /// `_utf8mb4 X'…'`, which every mode reads alike, is not SQL there (SDB-726). True only where
+    /// both were checked (GreptimeDB 1.3.1); no question for PostgreSQL's servers.
+    pub(crate) fn has_no_sql_mode(&self) -> bool {
+        match self {
+            ServerFamily::GreptimeDb => true,
+            ServerFamily::PostgreSql
+            | ServerFamily::CockroachDb
+            | ServerFamily::YugabyteDb
+            | ServerFamily::RisingWave
+            | ServerFamily::Materialize
+            | ServerFamily::CrateDb
+            | ServerFamily::Unchecked(_)
+            | ServerFamily::MySql
+            | ServerFamily::MariaDb
+            | ServerFamily::OceanBase
+            | ServerFamily::TiDb
+            | ServerFamily::SingleStore
+            | ServerFamily::Doris
+            | ServerFamily::Databend
+            | ServerFamily::StarRocks
+            | ServerFamily::Babelfish => false,
+        }
+    }
+
+    /// `LIKE` takes no escape character but `\`, and refuses a statement that names another
+    /// (GreptimeDB 1.3.1, checked on its MySQL and its PostgreSQL port; SDB-730).
+    pub(crate) fn like_escapes_only_with_backslash(&self) -> bool {
+        match self {
+            ServerFamily::GreptimeDb => true,
+            // GreptimeDB's PostgreSQL port, whose barriers are not checked.
+            ServerFamily::Unchecked(name) => name == "GreptimeDB",
+            ServerFamily::PostgreSql
+            | ServerFamily::CockroachDb
+            | ServerFamily::YugabyteDb
+            | ServerFamily::RisingWave
+            | ServerFamily::Materialize
+            | ServerFamily::CrateDb
+            | ServerFamily::MySql
+            | ServerFamily::MariaDb
+            | ServerFamily::OceanBase
+            | ServerFamily::TiDb
+            | ServerFamily::SingleStore
+            | ServerFamily::Doris
+            | ServerFamily::Databend
+            | ServerFamily::StarRocks
+            | ServerFamily::Babelfish => false,
+        }
+    }
+
     /// A transaction holds: a statement that fails after others in it leaves none of them
     /// applied once it is rolled back. Table edits and imports rely on it (ADR-014, ADR-038).
     /// False for servers that accept `BEGIN` and ignore it (GreptimeDB, CrateDB, checked;
@@ -358,6 +408,32 @@ impl ServerFamily {
         }
     }
 
+    /// The data search may read each table without the read-only transaction (ADR-091): true only
+    /// where it was checked that the search's own statements, over base tables, cannot write
+    /// (GreptimeDB 1.3.1). It says nothing about what a user or an agent types: agents, streaming
+    /// exports, column statistics and read-only connections never ask it.
+    pub fn searches_without_read_only_transaction(&self) -> bool {
+        match self {
+            ServerFamily::GreptimeDb => true,
+            ServerFamily::PostgreSql
+            | ServerFamily::CockroachDb
+            | ServerFamily::YugabyteDb
+            | ServerFamily::RisingWave
+            | ServerFamily::Materialize
+            | ServerFamily::CrateDb
+            | ServerFamily::Unchecked(_)
+            | ServerFamily::MySql
+            | ServerFamily::MariaDb
+            | ServerFamily::OceanBase
+            | ServerFamily::TiDb
+            | ServerFamily::SingleStore
+            | ServerFamily::Doris
+            | ServerFamily::Databend
+            | ServerFamily::StarRocks
+            | ServerFamily::Babelfish => false,
+        }
+    }
+
     fn transaction_statement(&self) -> &'static str {
         if self.speaks_mysql() {
             "START TRANSACTION READ ONLY"
@@ -396,6 +472,17 @@ impl ServerFamily {
                 self.transaction_statement()
             )
         })
+    }
+
+    /// Why the data search is refused here, if it is: as every read that relies on the read-only
+    /// transaction, except where it needs none
+    /// ([`Self::searches_without_read_only_transaction`]).
+    pub fn data_search_refusal(&self) -> Option<String> {
+        if self.searches_without_read_only_transaction() {
+            None
+        } else {
+            self.read_only_transactions_refusal()
+        }
     }
 
     /// Why a read-only connection is refused here, if it is.
@@ -733,6 +820,44 @@ mod tests {
             Databend,
         ] {
             assert!(family.opens_transactions(), "{family:?}");
+        }
+    }
+
+    /// The data search does without the read-only transaction on GreptimeDB alone (ADR-091), and
+    /// nothing else is let through there; everywhere else its refusal is the transaction's.
+    #[test]
+    fn only_greptimedb_is_searched_without_the_read_only_transaction() {
+        assert!(GreptimeDb.searches_without_read_only_transaction());
+        assert_eq!(GreptimeDb.data_search_refusal(), None);
+        assert!(GreptimeDb.read_only_transactions_refusal().is_some());
+        assert!(GreptimeDb.read_only_sessions_refusal().is_some());
+        for family in [
+            PostgreSql,
+            CockroachDb,
+            YugabyteDb,
+            RisingWave,
+            Materialize,
+            CrateDb,
+            Unchecked("GreptimeDB".into()),
+            MySql,
+            MariaDb,
+            OceanBase,
+            TiDb,
+            SingleStore,
+            Doris,
+            Databend,
+            StarRocks,
+            Babelfish,
+        ] {
+            assert!(
+                !family.searches_without_read_only_transaction(),
+                "{family:?}"
+            );
+            assert_eq!(
+                family.data_search_refusal(),
+                family.read_only_transactions_refusal(),
+                "{family:?}"
+            );
         }
     }
 

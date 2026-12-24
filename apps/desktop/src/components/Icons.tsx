@@ -11,6 +11,7 @@ import {
   ArrowUp,
   ArrowUpRight,
   Bookmark,
+  CaseSensitive,
   ChartColumn,
   Check,
   ChevronDown,
@@ -25,6 +26,7 @@ import {
   Copy,
   CopyPlus,
   Database,
+  Ellipsis,
   FileCode,
   FileDown,
   FilePlus2,
@@ -49,6 +51,7 @@ import {
   Minus,
   Network,
   NotebookText,
+  OctagonAlert,
   PanelLeftClose,
   PanelRight,
   PictureInPicture2,
@@ -59,6 +62,9 @@ import {
   RectangleVertical,
   RefreshCw,
   Redo2,
+  Regex,
+  Replace,
+  ReplaceAll,
   RotateCcw,
   Rows3,
   Save,
@@ -73,9 +79,11 @@ import {
   Star,
   Table,
   TableProperties,
+  TextSelect,
   Trash2,
   TriangleAlert,
   Undo2,
+  WholeWord,
   Workflow,
   WrapText,
   X,
@@ -111,6 +119,8 @@ const ICONS = {
   transpose: TableProperties,
   // The neutral mark of an engine without a licensed one (SDB-363).
   database: Database,
+  // A connection of a Production type whose name does not fit in its explorer row (SDB-735).
+  production: OctagonAlert,
   shieldAlert: ShieldAlert,
   star: Star,
   // A step's state: waiting, running, done, failed, cancelled (`minus` and `x` too).
@@ -142,6 +152,8 @@ const ICONS = {
   runScript: ListVideo,
   runOptions: SlidersHorizontal,
   menu: Menu,
+  // What does not fit in the column.
+  more: Ellipsis,
   format: AlignLeft,
   save: Save,
   saveAs: FilePlus2,
@@ -173,6 +185,13 @@ const ICONS = {
   wrap: WrapText,
   copy: Copy,
   saveFile: FileDown,
+  // The SQL editor's find and replace (SDB-716).
+  matchCase: CaseSensitive,
+  wholeWord: WholeWord,
+  regexp: Regex,
+  selectMatches: TextSelect,
+  replace: Replace,
+  replaceAll: ReplaceAll,
   // "Hide side panel" (SDB-451).
   panelHide: PanelLeftClose,
 } satisfies Record<string, LucideIcon>;

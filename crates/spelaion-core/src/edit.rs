@@ -17,7 +17,7 @@ use sqlparser::ast::{
 };
 use sqlparser::parser::Parser;
 
-use crate::export::sql_literal;
+use crate::export::{session_literal, sql_literal};
 use crate::generate::{qualified, scalar_count, scalar_metadata, scalar_value};
 use crate::guard::sql_dialect;
 use crate::params::is_number;
@@ -932,7 +932,7 @@ pub fn edit_statements(
                 format!(
                     "{} = {}",
                     dialect.quote_identifier(key),
-                    sql_literal(&value, dialect.name())
+                    session_literal(&value, dialect)
                 )
             })
             .collect();
@@ -954,7 +954,7 @@ pub fn edit_statements(
                         }
                         let value = match input {
                             CellInput::Default => default_value(dialect.name(), table, name),
-                            other => literal(dialect.name(), name, logical, other)?,
+                            other => literal(dialect, name, logical, other)?,
                         };
                         Ok(format!("{} = {value}", dialect.quote_identifier(name)))
                     })
@@ -978,7 +978,7 @@ pub fn edit_statements(
                         continue;
                     }
                     names.push(dialect.quote_identifier(column_name));
-                    literals.push(literal(dialect.name(), column_name, logical, input)?);
+                    literals.push(literal(dialect, column_name, logical, input)?);
                 }
                 statements.push(if names.is_empty() {
                     // MySQL has no DEFAULT VALUES; an empty list means the same there.
@@ -1113,13 +1113,13 @@ pub(crate) fn check_input(
 ) -> Result<(), EditError> {
     match input {
         CellInput::Default => Ok(()),
-        other => literal("postgres", column, logical, other).map(|_| ()),
+        other => literal(&spelaion_dialect::PostgresDialect, column, logical, other).map(|_| ()),
     }
 }
 
 /// What the user typed, as a literal for a column of this type.
 fn literal(
-    dialect: &str,
+    dialect: &dyn Dialect,
     column: &str,
     logical: LogicalType,
     input: &CellInput,
@@ -1132,7 +1132,7 @@ fn literal(
         // Raw bytes only go to a binary column; anything else takes text.
         CellInput::Bytes(bytes) => {
             return if logical == LogicalType::Bytes {
-                Ok(sql_literal(&Value::Bytes(bytes.clone()), dialect))
+                Ok(session_literal(&Value::Bytes(bytes.clone()), dialect))
             } else {
                 Err(EditError::BadValue {
                     column: column.to_string(),
@@ -1177,7 +1177,9 @@ fn literal(
         }
         // The grid shows a time zone as `+00` (UTC), which SQL Server does not read back: it
         // takes `+00:00`.
-        LogicalType::TimestampTz if dialect == "sqlserver" => Value::Text(sqlserver_offset(text)),
+        LogicalType::TimestampTz if dialect.name() == "sqlserver" => {
+            Value::Text(sqlserver_offset(text))
+        }
         LogicalType::Text
         | LogicalType::Date
         | LogicalType::Time
@@ -1189,7 +1191,7 @@ fn literal(
         | LogicalType::Array
         | LogicalType::Native => Value::Text(text.clone()),
     };
-    Ok(sql_literal(&value, dialect))
+    Ok(session_literal(&value, dialect))
 }
 
 /// `… 08:00:00+02` → `… 08:00:00+02:00`: an offset of whole hours, as the grid writes it, with
@@ -1214,6 +1216,17 @@ fn sqlserver_offset(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`super::literal`] for an engine's default dialect.
+    fn literal(
+        engine: &str,
+        column: &str,
+        logical: LogicalType,
+        input: &CellInput,
+    ) -> Result<String, EditError> {
+        let dialect = spelaion_dialect::for_engine(engine).expect("a dialect");
+        super::literal(dialect.as_ref(), column, logical, input)
+    }
 
     #[test]
     fn editable_query_requires_one_unambiguous_table_projection() {

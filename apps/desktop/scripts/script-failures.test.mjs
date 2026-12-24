@@ -3,7 +3,7 @@
 // by `npm run build` with `node --test`.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { failureMessages, restAfter, summaryMessages } from "../src/scriptRun.ts";
+import { failureMessages, messagesUnderError, restAfter, summaryMessages } from "../src/scriptRun.ts";
 import { byteIndexes, byteToIndex } from "../src/text.ts";
 
 const summary = (stop, statements = 10) => ({
@@ -47,6 +47,24 @@ test("the list says each statement's line and error, links what the editor marks
   assert.equal("goTo" in lines[2], false, "an included file's statement is not in the editor");
   assert.deepEqual(lines[3].translation.values, { count: 3 });
   assert.deepEqual(failureMessages([], 0), []);
+});
+
+test("a run of one statement says its error once, in the error's box (SDB-747)", () => {
+  const line = (key, reason) => ({ kind: "error", text: reason, translation: { key, values: { index: 1, reason } } });
+  const failed = line("messages.statementFailed", "no such table: nope");
+  const error = { message: "no such table: nope", offset: 14 };
+  const one = { ...summary(null, 1), failed: 1 };
+  const notice = { kind: "notice", text: "a server's notice" };
+  assert.deepEqual(messagesUnderError({ error, messages: [notice, failed], summary: one }), [notice]);
+  assert.deepEqual(messagesUnderError({ error, messages: [failed], summary: undefined }), [], "before its summary arrives");
+  const cancelled = line("messages.statementCancelled", "interrupted");
+  assert.deepEqual(messagesUnderError({ error: { message: "interrupted", offset: null }, messages: [cancelled], summary: one }), []);
+  for (const said of [line("messages.statementTimedOut", "no such table: nope"), line("messages.statementFailed", "sub/a.sql, line 3: no such table: nope")]) {
+    assert.deepEqual(messagesUnderError({ error, messages: [said], summary: one }), [said], "it says more than the box");
+  }
+  const script = { ...summary({ kind: "failed", index: 0 }, 3) };
+  assert.deepEqual(messagesUnderError({ error, messages: [failed], summary: script }), [failed], "which of several failed");
+  assert.deepEqual(messagesUnderError({ error: null, messages: [failed], summary: one }), [failed]);
 });
 
 test("byte offsets become JS indices in one pass, in the order given", () => {

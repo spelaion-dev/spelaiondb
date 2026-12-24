@@ -7,8 +7,8 @@ repository, nothing personal, so it runs in CI.
 
 | Result | Cases |
 | --- | --- |
-| **Fails** | files that do not load; references to tunnels that do not exist; malformed `${…}` variables; passwords written inside a `cmd:` (`--password`, `PGPASSWORD=`, `user:pass@` in a URL…); private keys in the repository |
-| **Warns** | production connections that let agents write, name functions agents may call (`[mcp] functions`) or do not verify the server's certificate; SSH keys inside the repository; broken `.spelaion/known_hosts` lines |
+| **Fails** | files that do not load; references to tunnels that do not exist; malformed `${…}` variables; passwords written inside a `cmd:` (`--password`, `PGPASSWORD=`, `user:pass@` in a URL…); private keys in the repository; a [program run before connecting](connections-tunnels.md#run-a-program-before-connecting) that is a file of the repository or has a password in its arguments |
+| **Warns** | production connections that let agents write, name functions agents may call (`[mcp] functions`) or do not verify the server's certificate; SSH keys inside the repository; a program run before connecting that is a shell or an interpreter; broken `.spelaion/known_hosts` lines |
 
 `--strict` fails on warnings too. Every flag is in the [command-line reference](../reference/cli.md).
 

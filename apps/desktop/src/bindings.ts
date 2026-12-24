@@ -404,6 +404,11 @@ export const commands = {
 	 */
 	recentConnections: () => typedError<RecentConnectionItem_Serialize[], string>(__TAURI_INVOKE("recent_connections")),
 	/**
+	 *  Takes a connection out of the recent ones (SDB-708): the explorer's "Remove from recent".
+	 *  The connection itself stays.
+	 */
+	forgetRecentConnection: (connection: ConnectionKeyItem_Deserialize) => typedError<null, string>(__TAURI_INVOKE("forget_recent_connection", { connection })),
+	/**
 	 *  The kept tabs of the window and of every open folder (ADR-075), checked by the core: every
 	 *  one comes back disconnected, in the window's order, with its text and a note when its
 	 *  connection or file is gone. A connection is looked up in the folder the tab was kept under
@@ -536,10 +541,10 @@ export const commands = {
 	 */
 	engineCatalog: () => __TAURI_INVOKE<EngineItem_Serialize[]>("engine_catalog"),
 	/**
-	 *  Whether there is a system keychain. Without one (Linux with no Secret Service running) the
-	 *  forms cannot offer to save a password: it is asked when connecting.
+	 *  Whether there is a system keychain and it keeps what is saved. Without one (Linux with no
+	 *  Secret Service running) the forms cannot offer to save a password: it is asked when connecting.
 	 */
-	keychainAvailable: () => typedError<boolean, string>(__TAURI_INVOKE("keychain_available")),
+	keychainState: () => typedError<KeychainStateItem, string>(__TAURI_INVOKE("keychain_state")),
 	/**
 	 *  Tunnels a connection can use (from the repository and the personal directory).
 	 *  `repository` is the open folder the connection form reads (its root: the one it saves
@@ -586,12 +591,22 @@ export const commands = {
 	 */
 	duplicateConnection: (connection: ConnectionKeyItem_Deserialize) => typedError<DuplicatedItem, string>(__TAURI_INVOKE("duplicate_connection", { connection })),
 	/**
-	 *  Moves a connection to another folder (`""` for none) in its layer. The core moves its
-	 *  file, its keychain password and, for a repository connection, what trust pinned for it,
-	 *  without adding any (ADR-022); its explorer filter, bookmarks, history setting and saved
-	 *  tabs follow. A connection in use is not moved: the UI disconnects it first.
+	 *  Moves a connection to another folder (`""` for none) in its layer, also while it is in use:
+	 *  its sessions stay open. The core moves its file, its keychain password and, for a repository
+	 *  connection, what trust pinned for it, without adding any (ADR-022); its explorer filter,
+	 *  bookmarks, variables, history setting, saved tabs and saved tasks follow.
 	 */
-	moveConnection: (connection: ConnectionKeyItem_Deserialize, folder: string) => typedError<MovedItem, string>(__TAURI_INVOKE("move_connection", { connection, folder })),
+	moveConnection: (connection: ConnectionKeyItem_Deserialize, folder: string) => typedError<MovedItem_Serialize, string>(__TAURI_INVOKE("move_connection", { connection, folder })),
+	/**
+	 *  Moves a folder of connections, with everything in it, into the folder `parent` (`""` for
+	 *  none) of the same layer, as [`move_connection`] moves one. `repository` is the open folder
+	 *  whose it is; `None`: the personal connections'.
+	 */
+	moveConnectionFolder: (repository: string | null, folder: string, parent: string) => typedError<MovedItem_Serialize, string>(__TAURI_INVOKE("move_connection_folder", { repository, folder, parent })),
+	/**  Creates an empty folder (`prod/eu`, each part made a slug) and returns its path. */
+	createConnectionFolder: (repository: string | null, folder: string) => typedError<string, string>(__TAURI_INVOKE("create_connection_folder", { repository, folder })),
+	/**  Deletes a folder that holds no file; any other is refused. */
+	deleteConnectionFolder: (repository: string | null, folder: string) => typedError<null, string>(__TAURI_INVOKE("delete_connection_folder", { repository, folder })),
 	/**  The text Ctrl+C puts on the clipboard for a connection: without secrets or programs. */
 	copyConnection: (connection: ConnectionKeyItem_Deserialize) => typedError<ClipboardConnectionItem, string>(__TAURI_INVOKE("copy_connection", { connection })),
 	/**  A personal connection from clipboard text, checked by the core as untrusted input. */
@@ -770,7 +785,8 @@ export const commands = {
 	/**
 	 *  Searches a value in the chosen tables of `source`'s connection (ADR-043): the core writes
 	 *  one read per table with the value bound as a parameter, in a new session opened for reads
-	 *  only, each table inside the engine's read-only transaction. Each table's start and end go to
+	 *  only, each table inside the engine's read-only transaction (or, on a server that has none
+	 *  that holds and was checked, base tables only: ADR-091). Each table's start and end go to
 	 *  `on_event`, its ticket to `job`; `cancel_job` stops it.
 	 */
 	dataSearch: (source: string, job: Channel<JobTicket>, request: DataSearchRequestItem, onEvent: Channel<DataSearchEventItem_Deserialize>) => typedError<JobOutcome<DataSearchSummaryItem, DataSearchSummaryItem>, string>(__TAURI_INVOKE("data_search", { source, job, request, onEvent })),
@@ -1131,6 +1147,11 @@ export const commands = {
 	 */
 	scriptOutline: (engine: string, sql: string) => typedError<OutlineItem, string>(__TAURI_INVOKE("script_outline", { engine, sql })),
 	/**
+	 *  The functions the SQL editor suggests on `engine`, from the core's lists (SDB-753); none for
+	 *  an engine without one. They never change while the app runs: the editor asks once.
+	 */
+	suggestedFunctions: (engine: string) => typedError<SuggestedFunction[], string>(__TAURI_INVOKE("suggested_functions", { engine })),
+	/**
 	 *  The statement after (`forward`) or before the one at the cursor (`offset` in UTF-8
 	 *  bytes), for the editor's "next / previous statement"; `None` at the last or first one.
 	 */
@@ -1233,9 +1254,9 @@ export const commands = {
 	 *  Closes the open folder of `root` (as listed) and its sessions (ADR-075). Personal
 	 *  connections' sessions and other folders' stay.
 	 */
-	closeFolder: (root: string) => typedError<OpenFoldersItem, string>(__TAURI_INVOKE("close_folder", { root })),
+	closeFolder: (root: string) => typedError<OpenFoldersItem_Serialize, string>(__TAURI_INVOKE("close_folder", { root })),
 	/**  The open folders, in the order they were opened, each with its trust. */
-	listFolders: () => typedError<OpenFoldersItem, string>(__TAURI_INVOKE("list_folders")),
+	listFolders: () => typedError<OpenFoldersItem_Serialize, string>(__TAURI_INVOKE("list_folders")),
 	/**
 	 *  Trusts the open repository `root` (ADR-009), one of the open folders (ADR-075). The UI asks
 	 *  for it after showing what it implies.
@@ -1453,6 +1474,12 @@ export const commands = {
 	 */
 	connectionFunctionProblems: (lines: string[]) => __TAURI_INVOKE<FunctionEntryProblemItem[]>("connection_function_problems", { lines }),
 	/**
+	 *  The fields to fill in or to correct before the form can be saved or tested (SDB-741): the
+	 *  core says which and why, and the form marks each one. For `editing`, in its own folder's
+	 *  configuration; for a new one, in the folder it would be saved into.
+	 */
+	connectionFieldProblems: (draft: ConnectionDraftItem_Deserialize, editing: ConnectionKeyItem_Deserialize | null, repository: string | null) => typedError<FieldProblemItem[], string>(__TAURI_INVOKE("connection_field_problems", { draft, editing, repository })),
+	/**
 	 *  Whether the form's name is free where the connection would be saved (ADR-116), with the
 	 *  rule saving applies: for a new connection, `personal`'s layer (else the open folder
 	 *  `repository`, or the shown one) and `folder`; for `editing`, the core's
@@ -1648,6 +1675,7 @@ export const commands = {
 /** Events */
 export const events = {
 	approvalsChanged: makeEvent<ApprovalsChanged_Serialize, ApprovalsChanged_Deserialize>("approvals-changed"),
+	connectionsMoved: makeEvent<ConnectionsMoved_Serialize, ConnectionsMoved_Deserialize>("connections-moved"),
 	idleTransactionRolledBack: makeEvent<IdleTransactionRolledBack, IdleTransactionRolledBack>("idle-transaction-rolled-back"),
 	interactionClosed: makeEvent<InteractionClosed, InteractionClosed>("interaction-closed"),
 	interactionRequest: makeEvent<InteractionRequest, InteractionRequest>("interaction-request"),
@@ -1656,6 +1684,7 @@ export const events = {
 	pluginsChanged: makeEvent<PluginsChanged, PluginsChanged>("plugins-changed"),
 	preferencesChanged: makeEvent<PreferencesChanged, PreferencesChanged>("preferences-changed"),
 	quitRequested: makeEvent<QuitRequested, QuitRequested>("quit-requested"),
+	recentConnectionsChanged: makeEvent<RecentConnectionsChanged, RecentConnectionsChanged>("recent-connections-changed"),
 	resultsWindowClosed: makeEvent<ResultsWindowClosed, ResultsWindowClosed>("results-window-closed"),
 	runChanged: makeEvent<RunChanged, RunChanged>("run-changed"),
 	sessionLost: makeEvent<SessionLost_Serialize, SessionLost_Deserialize>("session-lost"),
@@ -2047,6 +2076,27 @@ export type BackupToolsItem_Serialize = {
 	/**  The database the connection opens (what a backup dumps by default). */
 	database: string,
 	tools: ToolItem_Serialize[],
+};
+
+/**  The program a network profile runs before its route opens (ADR-076). It holds no secret. */
+export type BeforeDraftItem = BeforeDraftItem_Serialize | BeforeDraftItem_Deserialize;
+
+/**  The program a network profile runs before its route opens (ADR-076). It holds no secret. */
+export type BeforeDraftItem_Deserialize = {
+	program: string,
+	/**  Each its own argument. */
+	args: string[],
+	/**  Seconds; null for the default (30). */
+	timeout?: number | null,
+};
+
+/**  The program a network profile runs before its route opens (ADR-076). It holds no secret. */
+export type BeforeDraftItem_Serialize = {
+	program: string,
+	/**  Each its own argument. */
+	args: string[],
+	/**  Seconds; null for the default (30). */
+	timeout: number | null,
 };
 
 /**  A block of a Markdown cell. */
@@ -2879,6 +2929,28 @@ export type ConnectionDraftItem_Serialize = {
 	maskNever: string[],
 };
 
+/**  A field of the connection form that keeps it from being saved or tested (SDB-741). */
+export type ConnectionFieldItem = "name" | "host" | "database" | "user" | "passwordVariable" | "kubernetesResource";
+
+/**  A folder of connections in the explorer, empty ones included. */
+export type ConnectionFolderItem = ConnectionFolderItem_Serialize | ConnectionFolderItem_Deserialize;
+
+/**  A folder of connections in the explorer, empty ones included. */
+export type ConnectionFolderItem_Deserialize = {
+	/**  The open folder whose it is (its root); `None`: the personal connections'. */
+	repository?: string | null,
+	/**  Its path, `prod/eu`. */
+	path: string,
+};
+
+/**  A folder of connections in the explorer, empty ones included. */
+export type ConnectionFolderItem_Serialize = {
+	/**  The open folder whose it is (its root); `None`: the personal connections'. */
+	repository: string | null,
+	/**  Its path, `prod/eu`. */
+	path: string,
+};
+
 /**  One item of a connections file, as its import preview shows it. */
 export type ConnectionImportItem = {
 	kind: TransferItemKindItem,
@@ -3013,6 +3085,21 @@ export type ConnectionKeyItem_Deserialize = {
 export type ConnectionKeyItem_Serialize = {
 	folder: string | null,
 	id: string,
+};
+
+/**  One connection's identity before and after a move. */
+export type ConnectionMoveItem = ConnectionMoveItem_Serialize | ConnectionMoveItem_Deserialize;
+
+/**  One connection's identity before and after a move. */
+export type ConnectionMoveItem_Deserialize = {
+	from: ConnectionKeyItem_Deserialize,
+	to: ConnectionKeyItem_Deserialize,
+};
+
+/**  One connection's identity before and after a move. */
+export type ConnectionMoveItem_Serialize = {
+	from: ConnectionKeyItem_Serialize,
+	to: ConnectionKeyItem_Serialize,
 };
 
 /**
@@ -3203,6 +3290,19 @@ export type ConnectionsExportedItem = {
 	withoutKeychain: boolean,
 	/**  Network profiles the connections name that are not personal: not in the file. */
 	profilesNotCarried: string[],
+};
+
+/**  Connections moved in another window: a window that has them open follows. */
+export type ConnectionsMoved = ConnectionsMoved_Serialize | ConnectionsMoved_Deserialize;
+
+/**  Connections moved in another window: a window that has them open follows. */
+export type ConnectionsMoved_Deserialize = {
+	moves: ConnectionMoveItem_Deserialize[],
+};
+
+/**  Connections moved in another window: a window that has them open follows. */
+export type ConnectionsMoved_Serialize = {
+	moves: ConnectionMoveItem_Serialize[],
 };
 
 export type ConstraintDetails = ConstraintDetails_Serialize | ConstraintDetails_Deserialize;
@@ -4204,6 +4304,7 @@ export type ExplorerPreferencesItem = {
 	connectedOnly: boolean,
 	serverSideFilters: boolean,
 	linkWithEditor: boolean,
+	recentConnections: number,
 };
 
 /**
@@ -4317,7 +4418,7 @@ export type FailedStatementItem = {
 	message: string,
 };
 
-export type FailureKindItem = "config" | "passwordRequired" | "keychainEmpty" | "cancelled" | "proxyAuth" | "sshAuth" | "hostUnreachable" | "hostKeyChanged" | "hostKeyRejected" | "dbAuth" | "dbNotFound" | "tls" | "timeout" | "kubernetes" | "ssm" | "oracleWritable" | "oracleNoReadOnlyUsers" | "oracleCommonUser" | "oracleMissingGrant" | "oracleLinks" | "oracleUserJava" | "oracleHostAces" | "oracleLibraries" | "oracleCheckFailed" | "other";
+export type FailureKindItem = "config" | "passwordRequired" | "keychainEmpty" | "cancelled" | "proxyAuth" | "sshAuth" | "hostUnreachable" | "hostKeyChanged" | "hostKeyRejected" | "dbAuth" | "dbNotFound" | "tls" | "timeout" | "kubernetes" | "before" | "ssm" | "oracleWritable" | "oracleNoReadOnlyUsers" | "oracleCommonUser" | "oracleMissingGrant" | "oracleLinks" | "oracleUserJava" | "oracleHostAces" | "oracleLibraries" | "oracleCheckFailed" | "other";
 
 /**
  *  One field of a changed repository item. Repository files hold secret references, never
@@ -4344,6 +4445,15 @@ export type FieldChangeItem_Serialize = {
 	before: string | null,
 	after: string | null,
 };
+
+/**  One field of the connection form to fill in or to correct: the form says it beside the field. */
+export type FieldProblemItem = {
+	field: ConnectionFieldItem,
+	reason: FieldReasonItem,
+};
+
+/**  Why it does: it is empty and needed, or what it says cannot be used. */
+export type FieldReasonItem = "missing" | "unusable";
 
 /**  The encoding a `.sql` file was read in and is written back in. */
 export type FileEncodingItem = "utf8" | "utf8Bom" | "utf16Le" | "utf16Be" | "windows1252";
@@ -5219,6 +5329,18 @@ export type KeyTargetItem = {
 };
 
 /**
+ *  What the system keychain does with a password saved in it (`spelaion-config`'s
+ *  `KeychainState`).
+ */
+export type KeychainStateItem = 
+/**  There is none: passwords are asked when connecting. */
+"missing" | 
+/**  It is only in memory: what is saved is lost when it restarts. */
+"inMemory" | 
+/**  It keeps what is saved, or cannot say. */
+"kept";
+
+/**
  *  Which editor asks `kubectl` for its lists, so its values are checked against trust before
  *  a process starts (ADR-015, ADR-050).
  */
@@ -5809,12 +5931,27 @@ export type MigrationScriptItem = {
 	notScripted: NotScriptedItem[],
 };
 
-/**  A connection moved to another folder. */
-export type MovedItem = {
-	/**  Its identifier now. */
-	id: string,
-	/**  Its keychain password moved to the new identifier's entry. */
-	passwordMoved: boolean,
+/**  What a move did. */
+export type MovedItem = MovedItem_Serialize | MovedItem_Deserialize;
+
+/**  What a move did. */
+export type MovedItem_Deserialize = {
+	/**  The folder it is in now, or the moved folder's own path now. */
+	folder: string,
+	/**  Every connection whose identifier changed. */
+	moves: ConnectionMoveItem_Deserialize[],
+	/**  What could not follow (the move itself is done), to show. */
+	warning?: string | null,
+};
+
+/**  What a move did. */
+export type MovedItem_Serialize = {
+	/**  The folder it is in now, or the moved folder's own path now. */
+	folder: string,
+	/**  Every connection whose identifier changed. */
+	moves: ConnectionMoveItem_Serialize[],
+	/**  What could not follow (the move itself is done), to show. */
+	warning: string | null,
 };
 
 export type MysqlConsistencyItem = "singleTransaction" | "lockAllTables" | "noLocks";
@@ -5888,6 +6025,8 @@ export type NetworkProfileItem_Deserialize = {
 	 *  profile leaves it out.
 	 */
 	kubernetes?: string | null,
+	/**  The program it runs before its route opens, or alone (ADR-076), as the file writes it. */
+	before?: string | null,
 	/**  Display names of the connections that use it. */
 	usedBy: string[],
 };
@@ -5915,6 +6054,8 @@ export type NetworkProfileItem_Serialize = {
 	 *  profile leaves it out.
 	 */
 	kubernetes: string | null,
+	/**  The program it runs before its route opens, or alone (ADR-076), as the file writes it. */
+	before: string | null,
 	/**  Display names of the connections that use it. */
 	usedBy: string[],
 };
@@ -6281,7 +6422,13 @@ export type OpenFolderItem = {
  *  The folders the window holds open (ADR-075, SDB-500), in the order they were opened. The
  *  page shows the last one (`WorkspaceInfo`) until it shows several.
  */
-export type OpenFoldersItem = {
+export type OpenFoldersItem = OpenFoldersItem_Serialize | OpenFoldersItem_Deserialize;
+
+/**
+ *  The folders the window holds open (ADR-075, SDB-500), in the order they were opened. The
+ *  page shows the last one (`WorkspaceInfo`) until it shows several.
+ */
+export type OpenFoldersItem_Deserialize = {
 	folders: OpenFolderItem[],
 	/**
 	 *  The personal layer's configuration files with errors, with file:line:column: every
@@ -6289,6 +6436,30 @@ export type OpenFoldersItem = {
 	 *  `problems` (SDB-530).
 	 */
 	personalProblems: string[],
+	/**
+	 *  Every folder of connections there is, empty ones included: the explorer draws those no
+	 *  connection's identifier names.
+	 */
+	connectionFolders: ConnectionFolderItem_Deserialize[],
+};
+
+/**
+ *  The folders the window holds open (ADR-075, SDB-500), in the order they were opened. The
+ *  page shows the last one (`WorkspaceInfo`) until it shows several.
+ */
+export type OpenFoldersItem_Serialize = {
+	folders: OpenFolderItem[],
+	/**
+	 *  The personal layer's configuration files with errors, with file:line:column: every
+	 *  folder loads the same personal layer, so they are listed once, not in each folder's
+	 *  `problems` (SDB-530).
+	 */
+	personalProblems: string[],
+	/**
+	 *  Every folder of connections there is, empty ones included: the explorer draws those no
+	 *  connection's identifier names.
+	 */
+	connectionFolders: ConnectionFolderItem_Serialize[],
 };
 
 /**  The file behind a kept file tab. */
@@ -7446,7 +7617,7 @@ export type ProcessTargetItem_Serialize = {
 };
 
 /**  What a key makes this computer start (`spelaion_config::ProgramKind`). */
-export type ProgramKindItem = "secretCommand" | "onePassword" | "hopCommand" | "kubectl" | "kubeconfig" | "awsCli" | "remoteSqlite3" | "localDb" | "java" | "externalPlugin";
+export type ProgramKindItem = "secretCommand" | "onePassword" | "hopCommand" | "beforeRoute" | "kubectl" | "kubeconfig" | "awsCli" | "remoteSqlite3" | "localDb" | "java" | "externalPlugin";
 
 export type PropertyChangeItem = PropertyChangeItem_Serialize | PropertyChangeItem_Deserialize;
 
@@ -7573,6 +7744,9 @@ export type RecentConnectionItem_Serialize = {
 	/**  Milliseconds since the Unix epoch. */
 	usedMs: number,
 };
+
+/**  The core changed the recent connections: every window reads them again. */
+export type RecentConnectionsChanged = null;
 
 export type RecentFileItem = {
 	path: string,
@@ -7917,7 +8091,12 @@ export type RiskKind = "deleteAll" | "updateAll" | "drop" | "truncate" | "unchec
  *  The engine is read as standard SQL and the statement holds text its server may read
  *  otherwise (ADR-079, point 6).
  */
-"otherReading";
+"otherReading" | 
+/**
+ *  The engine's versions end the statement's comments in different places, and one of them
+ *  runs something riskier than what is read here (ADR-118).
+ */
+"otherCommentEnd";
 
 /**  A statement of a script that needs confirmation; `start`/`end` in UTF-8 bytes. */
 export type RiskyItem = {
@@ -8821,6 +9000,17 @@ export type StatementToRunItem = {
 	statement: TextSpan,
 };
 
+/**  A function the editor suggests. */
+export type SuggestedFunction = {
+	/**  Its name as the engine's list writes it. */
+	name: string,
+	/**
+	 *  The engine finds it in any letter case, so the editor may write it as the user writes
+	 *  keywords. ClickHouse finds most of its functions only as written (`toDate`).
+	 */
+	anyCase: boolean,
+};
+
 /**  What a structure form asks for on one table; the core writes the SQL. */
 export type TableAlterationItem = TableAlterationItem_Serialize | TableAlterationItem_Deserialize;
 
@@ -8963,10 +9153,14 @@ export type TableStatsItem_Serialize = {
 export type TableStatusItem = TableStatusItem_Serialize | TableStatusItem_Deserialize;
 
 /**  How searching one table ended. */
-export type TableStatusItem_Deserialize = { kind: "searched"; columns: number; hits: SearchHitItem_Deserialize[]; more: boolean } | { kind: "noColumns" } | { kind: "failed"; message: string } | { kind: "cancelled" };
+export type TableStatusItem_Deserialize = { kind: "searched"; columns: number; hits: SearchHitItem_Deserialize[]; more: boolean } | { kind: "noColumns" } | 
+/**  Left out on purpose, and why (ADR-091: only a server's own base tables are read there). */
+{ kind: "notSearched"; reason: string } | { kind: "failed"; message: string } | { kind: "cancelled" };
 
 /**  How searching one table ended. */
-export type TableStatusItem_Serialize = { kind: "searched"; columns: number; hits: SearchHitItem_Serialize[]; more: boolean } | { kind: "noColumns" } | { kind: "failed"; message: string } | { kind: "cancelled" };
+export type TableStatusItem_Serialize = { kind: "searched"; columns: number; hits: SearchHitItem_Serialize[]; more: boolean } | { kind: "noColumns" } | 
+/**  Left out on purpose, and why (ADR-091: only a server's own base tables are read there). */
+{ kind: "notSearched"; reason: string } | { kind: "failed"; message: string } | { kind: "cancelled" };
 
 /**  A table's columns for its structure form, and what the engine does with a change. */
 export type TableStructureItem = TableStructureItem_Serialize | TableStructureItem_Deserialize;
@@ -9208,6 +9402,8 @@ export type TestStepItem_Deserialize = {
 	title: string,
 	/**  An SSH hop's: what its key exchange agreed (SDB-564). */
 	agreed?: HopAlgorithmsItem | null,
+	/**  What the network profile's program wrote (ADR-076), bounded and redacted by the core. */
+	output?: string | null,
 };
 
 /**  One line of the connection test's log. */
@@ -9220,19 +9416,25 @@ export type TestStepItem_Serialize = {
 	title: string,
 	/**  An SSH hop's: what its key exchange agreed (SDB-564). */
 	agreed: HopAlgorithmsItem | null,
+	/**  What the network profile's program wrote (ADR-076), bounded and redacted by the core. */
+	output: string | null,
 };
 
 export type TestStepKindItem = TestStepKindItem_Serialize | TestStepKindItem_Deserialize;
 
 export type TestStepKindItem_Deserialize = { kind: "resolve" } | { kind: "sessionSetup" } | 
 /**  Oracle's read barrier (ADR-092, SDB-477). */
-{ kind: "readBarrier" } | { kind: "proxy"; proxyType: string; host: string; port: number } | 
+{ kind: "readBarrier" } | 
+/**  The program the network profile runs first (ADR-076). */
+{ kind: "before"; program: string } | { kind: "proxy"; proxyType: string; host: string; port: number } | 
 /**  `hop` counts from 1. */
 { kind: "hop"; hop: number; user: string; host: string; port: number; command: boolean } | { kind: "kubernetes"; resource: string; context?: string | null; namespace?: string | null } | { kind: "ssm"; target: string; region?: string | null } | { kind: "target"; host: string; port: number } | { kind: "database"; engine: string; database: string; user: string; file: boolean };
 
 export type TestStepKindItem_Serialize = { kind: "resolve" } | { kind: "sessionSetup" } | 
 /**  Oracle's read barrier (ADR-092, SDB-477). */
-{ kind: "readBarrier" } | { kind: "proxy"; proxyType: string; host: string; port: number } | 
+{ kind: "readBarrier" } | 
+/**  The program the network profile runs first (ADR-076). */
+{ kind: "before"; program: string } | { kind: "proxy"; proxyType: string; host: string; port: number } | 
 /**  `hop` counts from 1. */
 { kind: "hop"; hop: number; user: string; host: string; port: number; command: boolean } | { kind: "kubernetes"; resource: string; context: string | null; namespace: string | null } | { kind: "ssm"; target: string; region: string | null } | { kind: "target"; host: string; port: number } | { kind: "database"; engine: string; database: string; user: string; file: boolean };
 
@@ -9491,6 +9693,8 @@ export type TunnelDraftItem_Deserialize = {
 	ssm?: SsmDraftItem | null,
 	/**  A Kubernetes profile (ADR-050): then no hops, proxy or SSH settings are saved. */
 	kubernetes?: KubernetesDraftItem | null,
+	/**  A program run before the route opens, with any route or alone (ADR-076). */
+	before?: BeforeDraftItem_Deserialize | null,
 };
 
 export type TunnelDraftItem_Serialize = {
@@ -9509,6 +9713,8 @@ export type TunnelDraftItem_Serialize = {
 	ssm: SsmDraftItem | null,
 	/**  A Kubernetes profile (ADR-050): then no hops, proxy or SSH settings are saved. */
 	kubernetes: KubernetesDraftItem | null,
+	/**  A program run before the route opens, with any route or alone (ADR-076). */
+	before: BeforeDraftItem_Serialize | null,
 };
 
 /**  A tunnel (a network profile) that a new connection can use. */

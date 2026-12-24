@@ -15,39 +15,113 @@ use crate::scanner::{self, Opening, RegionKind, SemicolonScanner};
 pub struct StandardDialect {
     name: &'static str,
     opening: Opening,
+    /// See [`Dialect::other_split`].
+    other: Option<&'static StandardDialect>,
+    /// See [`Dialect::line_comment_end_unknown`].
+    end_unknown: bool,
 }
 
 /// Where a server read the standard way ends a `--` comment (SDB-551). The standard leaves the
 /// newline to the implementation, and servers differ: `SELECT 1 AS a -- c\r, 2 AS b` returns
 /// two columns on DuckDB and one on InfluxDB 3.
 ///
-/// A server not known is read with [`LineCommentEnd::LineBreak`], the side that fails closed: a
-/// server that ends the comment at `\r` would run what a line-feed-only reading hides, while one
-/// that does not only has a comment read as code. InfluxDB 3 connects as `flightsql`, so it is
-/// read this way too.
+/// No one reading is right for a server not known. It is read as ending the comment at `\r`, so
+/// the core sees what such a server would run, and the guard asks before text that a server
+/// ending it only at `\n` would take for the comment's rest (SDB-666): there, `update t set a = 1
+/// -- c\r where id = 1` changes every row. InfluxDB 3 connects as `flightsql`, so it is read this
+/// way too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LineCommentEnd {
-    /// At a carriage return or a line feed: DuckDB's (GizmoSQL) and H2's, and the reading of
-    /// a server not known.
+    /// At a carriage return or a line feed: DuckDB's (GizmoSQL).
     LineBreak,
+    /// Read as [`LineCommentEnd::LineBreak`], for a server not known.
+    Unknown,
     /// At the first carriage return after the comment, past any line feed before it, or, with
     /// none, at the first line feed: HSQLDB's `Scanner`.
     FirstCarriageReturn,
 }
 
 impl StandardDialect {
-    /// The standard reading, with `--` comments that end at a carriage return or a line feed.
+    /// The standard reading of a server not known, with `--` comments that end at a carriage
+    /// return or a line feed.
     pub const fn named(name: &'static str) -> Self {
-        Self::reading(name, LineCommentEnd::LineBreak)
+        Self::reading(name, LineCommentEnd::Unknown)
     }
 
     /// The standard reading, with `--` comments that end where `end` says.
     pub(crate) const fn reading(name: &'static str, end: LineCommentEnd) -> Self {
         let opening: Opening = match end {
-            LineCommentEnd::LineBreak => crate::trino::opening,
+            LineCommentEnd::LineBreak | LineCommentEnd::Unknown => crate::trino::opening,
             LineCommentEnd::FirstCarriageReturn => hsqldb_opening,
         };
-        Self { name, opening }
+        Self {
+            name,
+            opening,
+            other: None,
+            end_unknown: matches!(end, LineCommentEnd::Unknown),
+        }
+    }
+
+    /// H2's reading: see [`h2_opening`].
+    pub(crate) const fn h2() -> Self {
+        Self {
+            name: "h2",
+            opening: h2_opening,
+            other: Some(&H2_BRACKETS),
+            end_unknown: false,
+        }
+    }
+}
+
+/// H2 in `MODE=MSSQLServer`, a setting of the database that a statement can change.
+static H2_BRACKETS: StandardDialect = StandardDialect {
+    name: "h2",
+    opening: h2_brackets_opening,
+    other: None,
+    end_unknown: false,
+};
+
+/// [`h2_opening`], with names in `[…]` too, which end at the first `]` (SDB-709).
+fn h2_brackets_opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
+    let b = script.as_bytes();
+    if b[i] != b'[' {
+        return h2_opening(script, i);
+    }
+    let end = b[i..]
+        .iter()
+        .position(|&c| c == b']')
+        .map_or(b.len(), |p| i + p + 1);
+    Some((RegionKind::QuotedName, end))
+}
+
+/// H2's reading (SDB-665, checked against H2 2.5.252): the standard one, with `//` as a line
+/// comment too, both kinds ended at a carriage return or a line feed, block comments that nest,
+/// and names in backquotes (a backquote doubled inside one). Read the standard way, each of
+/// the three could hide a statement behind a quote the server never sees.
+fn h2_opening(script: &str, i: usize) -> Option<(RegionKind, usize)> {
+    let b = script.as_bytes();
+    match b[i..] {
+        [b'-', b'-', ..] | [b'/', b'/', ..] => {
+            Some((RegionKind::Comment, crate::through_line_break(b, i)))
+        }
+        [b'/', b'*', ..] => Some((
+            RegionKind::Comment,
+            crate::postgres::block_comment_end(b, i),
+        )),
+        [b'`', ..] => {
+            let mut j = i + 1;
+            while j < b.len() {
+                if b[j] == b'`' {
+                    if b.get(j + 1) != Some(&b'`') {
+                        return Some((RegionKind::QuotedName, j + 1));
+                    }
+                    j += 1;
+                }
+                j += 1;
+            }
+            Some((RegionKind::QuotedName, b.len()))
+        }
+        _ => crate::trino::standard_opening(script, i),
     }
 }
 
@@ -120,6 +194,14 @@ impl Dialect for StandardDialect {
     fn standard_reading(&self) -> bool {
         true
     }
+
+    fn other_split(&self) -> Option<&'static dyn Dialect> {
+        self.other.map(|other| other as &dyn Dialect)
+    }
+
+    fn line_comment_end_unknown(&self) -> bool {
+        self.end_unknown
+    }
 }
 
 #[cfg(test)]
@@ -145,6 +227,40 @@ mod tests {
             .into_iter()
             .map(|r| &script[r])
             .collect()
+    }
+
+    /// What H2 reads that the standard does not (SDB-665): each of these ran the `drop` on H2
+    /// 2.5.252.
+    #[test]
+    fn h2_reads_its_own_comments_and_backquotes() {
+        let h2 = StandardDialect::h2();
+        let parts = |script: &'static str| -> Vec<&'static str> {
+            h2.split_statements(script)
+                .iter()
+                .map(|s| s.text(script))
+                .collect()
+        };
+        for script in [
+            "// '\ndrop table t --'",
+            "// c\rdrop table t",
+            "/* /* */ ' */ drop table t",
+        ] {
+            assert!(
+                code(&h2, script).trim().starts_with("drop table t"),
+                "{script:?}"
+            );
+        }
+        assert_eq!(
+            parts("select 1 /*/*/ ' */*/ ; drop table t"),
+            ["select 1 /*/*/ ' */*/", "drop table t"]
+        );
+        assert_eq!(
+            parts("select 1 as `a``'`; drop table t"),
+            ["select 1 as `a``'`", "drop table t"]
+        );
+        assert_eq!(parts("select 1 // a; b"), ["select 1 // a; b"]);
+        assert_eq!(code(&h2, "x `never closed"), "x ");
+        assert_eq!(code(&h2, "x /* /* */ never closed"), "x ");
     }
 
     /// Where a `--` comment ends on each server read this way (SDB-551).

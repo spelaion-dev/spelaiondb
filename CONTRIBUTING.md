@@ -59,6 +59,11 @@ does not test these engines.
   `SPELAION_FUZZ_CASES=100000 cargo test -p spelaion-dialect --test split_properties`. A long run
   never goes in a pull request's job. What one finds becomes a regression test, `#[ignore]`d
   with its reason until its own fix.
+- Two tests write the system's real keychain, so `cargo test` skips them; CI's Windows job runs
+  them (SDB-715). If you change how passwords are stored, run them too, with
+  `cargo test -p spelaion-config --test config -- --ignored system_keychain`: each deletes its own
+  entry and never touches one it did not create. On Linux, run them inside a D-Bus session of
+  their own with a test Secret Service.
 - If dependencies change: `cargo deny check`.
 - If the desktop app changes: `npm run build` in `apps/desktop` with no type errors and, if the
   UI changes, the smoke test (`node e2e/smoke.mjs` on Windows, `node e2e/smoke-linux.mjs` on
@@ -123,7 +128,10 @@ rebuilt.
 
 ### The smoke test
 Both drive the release build in `target/release` with `examples/demo` and a temporary personal
-folder, so they never touch your configuration, AI clients, kubeconfig or keychain. Both need
+folder, so they never touch your configuration, AI clients, kubeconfig or keychain. The Windows
+build with the `e2e` feature keeps every saved password in `e2e-keychain.json` in that folder,
+named by `SPELAION_E2E_KEYCHAIN`, instead of the system keychain (SDB-538); a release build has
+no code that reads that variable. Both need
 `python examples/demo/make-shop-db.py` run once (the Windows one runs it again at the start of
 every run, since the run changes that database) and the Docker services up
 (`docker compose -f testing/docker/compose.yaml up -d --wait`). The Windows test also needs six
@@ -202,10 +210,15 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
   steps that need `testing/docker` (from "direct PostgreSQL" on), when
   `testing/docker/keys` is missing (it is generated, not in git) or is not what the running
   bastions accept. When `testing/docker` runs from another checkout, copy that checkout's
-  `testing/docker/keys` rather than running `gen-keys.sh`. Runs at the same time still share the
-  test servers and their tables (`smoke_part`, `smoke_locks`, the edited tables), so only the
-  steps before "direct PostgreSQL" are safe side by side; `scripts\full-smoke.ps1` stays one run
-  at a time.
+  `testing/docker/keys` rather than running `gen-keys.sh`. Runs at the same time share the test
+  servers but not what they make there (SDB-664): every table, schema, role, key, collection or
+  database a run makes on them ends in that run's own suffix (`_r` and its process id), and the
+  run drops what carries it when it ends, also after a failed step (`e2e/run-objects.mjs`; a
+  killed run leaves its objects behind). So two whole runs from two checkouts can share one
+  `testing/docker`: start its services first (or keep them from a run with `-KeepContainers`) and
+  run `node e2e/smoke.mjs` in each. `scripts\full-smoke.ps1` stays one run at a time, since it
+  starts and removes the containers. `e2e/completion.mjs` and `e2e/library.mjs` pick a free
+  debugging port too.
 
   To check one step again without the whole run (40–50 minutes), select steps
   (`e2e/steps.mjs`, SDB-618). Without these flags the run is the same as before:

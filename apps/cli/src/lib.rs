@@ -25,8 +25,8 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Opens a saved PostgreSQL, MySQL, MariaDB, SQL Server, SQLite or DuckDB execution plan
-    /// locally, without connecting or executing SQL.
+    /// Opens a saved PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, DuckDB or ClickHouse
+    /// execution plan locally, without connecting or executing SQL.
     Plan {
         /// The saved execution plan file.
         path: PathBuf,

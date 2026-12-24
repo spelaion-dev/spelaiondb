@@ -216,13 +216,13 @@ async fn open_from(
         read_only_session: read_only,
     };
     let opened = open_connection(
-        existing.resolved.clone(),
+        existing.resolved_now(),
         &state.engines(),
         options,
         state.results.clone(),
     )
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.shown())?;
     Ok((existing, opened))
 }
 

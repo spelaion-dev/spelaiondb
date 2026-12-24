@@ -12,7 +12,7 @@ mod definer;
 mod embedded;
 mod name;
 mod options;
-mod process;
+pub(crate) mod process;
 mod run_file;
 pub mod tools;
 

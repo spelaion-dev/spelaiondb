@@ -20,7 +20,7 @@ import {
 } from "../api";
 import { tagsInUse } from "../connectionInfo";
 import { tlsWarningText } from "../tlsWarning";
-import type { AgentWritesItem, ConnectionNameCheckItem, ConnectionTypeItem, FunctionEntryProblemItem, TlsWarningItem } from "../bindings";
+import type { AgentWritesItem, ConnectionFieldItem, ConnectionNameCheckItem, ConnectionTypeItem, FieldProblemItem, FunctionEntryProblemItem, TlsWarningItem } from "../bindings";
 import { Icon } from "./Icons";
 import { type ConnectionDialog, useApp, useDialogs } from "../store";
 import { DISCONNECTED, questionOpen } from "../tabState";
@@ -30,7 +30,8 @@ import { TagInput } from "./TagInput";
 import { refreshConnections } from "./Sidebar";
 import { chooseFolder, chooseOpenFile, chooseSavePath } from "../dialogs";
 import { confirmOpenTransactions, reviewChanges } from "../connect";
-import { useKeychainAvailable } from "../keychain";
+import { useKeychain } from "../keychain";
+import { KeychainNote } from "./KeychainNote";
 import { ensureEditorAccess } from "../connectionCopies";
 import { saveHistoryPreference } from "../historyPreference";
 import { fieldList } from "../fieldNames";
@@ -399,6 +400,16 @@ const CLOUD_TOKENS: CloudToken[] = ["awsRds", "azureAd", "googleCloudSql"];
 const PASSWORDLESS_ENGINES = ["postgres", "mysql", "mariadb"];
 type FormTab = "main" | "ssl" | "ssh" | "kubernetes" | "session" | "options";
 
+/** The tab each field the core may ask for is in; the name is above the tabs (SDB-741). */
+const FIELD_TAB: Record<ConnectionFieldItem, FormTab | null> = {
+  name: null,
+  host: "main",
+  database: "main",
+  user: "main",
+  passwordVariable: "main",
+  kubernetesResource: "kubernetes",
+};
+
 /** A choice the form took off because the folder chosen in "Save in" does not have it
  *  (SDB-529): its network profile (SSH or Kubernetes) or its connection type, by name. */
 type DroppedChoice = { kind: "tunnel" | "kubernetes" | "type"; name: string };
@@ -573,10 +584,12 @@ function ConnectionForm(props: {
   // SQL Server LocalDB (ADR-068): the instance is named in place of a host and reached through
   // its pipe on this machine, so there is no port, tunnel, Kubernetes or certificate to set.
   const localdb = (props.initial?.engineKind ?? props.engineKind) === "localdb";
-  // Firestore (ADR-095): without a host it is Google's own, whose host, port and TLS the core
-  // fixes and whose credential is a service account key or an access token; with a host it is
-  // the emulator, which takes no credential.
+  // Firestore and Spanner (ADR-095): without a host it is Google's own, whose host, port and
+  // TLS the core fixes and whose credential is a service account key or an access token; with a
+  // host it is the emulator, which takes no credential.
   const firestore = engine.id === "firestore";
+  const spanner = engine.id === "spanner";
+  const google = firestore || spanner;
   // A SQLite file may be on a server, opened there through an SSH tunnel (ADR-018).
   const remoteFile = engine.id === "sqlite";
   const tunnelsAllowed = (network && !localdb) || remoteFile;
@@ -595,9 +608,9 @@ function ConnectionForm(props: {
   const [savePassword, setSavePassword] = useState(initial ? initial.passwordMode !== "prompt" : true);
   // Without a system keychain a new connection asks for its password; an edited one keeps
   // what its file says (a repository file is the team's) unless the user unticks it.
-  const keychain = useKeychainAvailable();
+  const keychain = useKeychain();
   useEffect(() => {
-    if (keychain === false && !initial) setSavePassword(false);
+    if (keychain === "missing" && !initial) setSavePassword(false);
   }, [keychain, initial]);
   const [useTunnel, setUseTunnel] = useState(Boolean(initial?.tunnel));
   // Kubernetes and an SSH tunnel exclude each other (the core rejects both).
@@ -632,7 +645,7 @@ function ConnectionForm(props: {
     engineKind: props.engineKind ?? null,
     externalEngine: engine.externalEngine ?? null,
     env: "",
-    host: prefill?.host || (localdb ? `${LOCALDB_PREFIX}${LOCALDB_DEFAULT}` : network && !firestore ? "localhost" : ""),
+    host: prefill?.host || (localdb ? `${LOCALDB_PREFIX}${LOCALDB_DEFAULT}` : network && !["firestore", "spanner"].includes(engine.id) ? "localhost" : ""),
     port: prefill?.port ?? null,
     database: prefill?.database ?? "",
     fileFolder,
@@ -795,7 +808,9 @@ function ConnectionForm(props: {
   const selectedType = pickedType(connectionTypes, draft.env, savedType);
   // The type may ask for approval itself: the core then asks whatever the connection says.
   const typeApproves = Boolean(selectedType?.safeguards.confirmAgentWrites);
-  const firestoreEmulator = firestore && draft.host.trim() !== "";
+  // A Spanner file may name Google's host: it is Google's own all the same.
+  const googleHost = spanner && draft.host.trim().toLowerCase() === "spanner.googleapis.com";
+  const emulator = google && draft.host.trim() !== "" && !googleHost;
   // What the core receives: the form's choices mapped to the configuration format.
   const passwordMode: PasswordMode =
     (!network && !fileLogin) || auth === "none"
@@ -823,17 +838,17 @@ function ConnectionForm(props: {
     kubernetes: tunnelsAllowed && network && useKubernetes ? kubernetes : null,
     // A LocalDB instance has no port and no certificate to verify (the core refuses both).
     ...(localdb ? { port: null, tlsCa: "", tlsMode: draft.tlsMode === "verify-ca" || draft.tlsMode === "verify-full" ? "prefer" : draft.tlsMode } : {}),
-    // Firestore has no user and no TLS of the file's; the emulator takes no credential, and
-    // Google's own has no port (the core refuses each, ADR-095).
-    ...(firestore
+    // A Google engine has no user and no TLS of the file's; the emulator takes no credential,
+    // and Google's own has no port of the file's (the core refuses each, ADR-095).
+    ...(google
       ? {
           user: "",
           tlsMode: "prefer" as TlsModeItem,
           tlsCa: "",
           tlsCert: "",
           tlsKey: "",
-          port: firestoreEmulator ? draft.port : null,
-          passwordMode: firestoreEmulator ? ("none" as PasswordMode) : passwordMode === "none" ? ("prompt" as PasswordMode) : passwordMode,
+          port: emulator ? draft.port : null,
+          passwordMode: emulator ? ("none" as PasswordMode) : passwordMode === "none" ? ("prompt" as PasswordMode) : passwordMode,
         }
       : {}),
     // ADR-056: nothing of what such an engine has not got yet is saved (the form hides it, but
@@ -853,7 +868,7 @@ function ConnectionForm(props: {
       ? { readOnly: false, sessionSetup: "", ignoreSetupErrors: false, defaultSchema: "", isolation: null }
       : {}),
   };
-  const typedPassword = auth === "password" && !firestoreEmulator ? password : "";
+  const typedPassword = auth === "password" && !emulator ? password : "";
   const busy = saving || test.running;
 
   // A TLS mode that does not check the server, on a host that is not this machine (SDB-395):
@@ -949,6 +964,82 @@ function ConnectionForm(props: {
     }
   })();
 
+  // The fields to fill in or to correct, as the core says when Save or Test is pressed (SDB-741):
+  // each one is marked where it is. While there are any they are asked for again as the form
+  // changes, so a mark goes as soon as its field is right. Saving and testing check the same.
+  const form = useRef<HTMLFormElement>(null);
+  const [fieldProblems, setFieldProblems] = useState<FieldProblemItem[]>([]);
+  const askFieldProblems = () => call(commands.connectionFieldProblems(request, editing ?? null, editing ? null : formFolder));
+  const fieldProblemsKey = JSON.stringify([request, formFolder]);
+  useEffect(() => {
+    if (fieldProblems.length === 0) return;
+    let current = true;
+    const timer = window.setTimeout(() => {
+      askFieldProblems()
+        .then((problems) => { if (current) setFieldProblems(problems); })
+        .catch(() => undefined);
+    }, 250);
+    return () => { current = false; window.clearTimeout(timer); };
+    // Only what the core reads.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fieldProblemsKey]);
+  /** The field to focus once its tab is drawn: a new object each time it is asked. */
+  const [focusAsked, setFocusAsked] = useState<{ field: ConnectionFieldItem } | null>(null);
+  const formField = (field: ConnectionFieldItem) => form.current?.querySelector<HTMLElement>(`[data-field="${field}"]`) ?? null;
+  useEffect(() => {
+    if (focusAsked) formField(focusAsked.field)?.focus();
+  }, [focusAsked]);
+  /** Whether no field keeps the form from being saved or tested; otherwise each one says what it
+   *  needs and the first takes the focus, in its tab. */
+  async function fieldsReady(): Promise<boolean> {
+    const problems = await askFieldProblems();
+    setFieldProblems(problems);
+    // A field this form does not draw cannot be marked: the core's own error says it.
+    const first = problems.find(({ field }) => formField(field) !== null);
+    if (!first) return true;
+    const itsTab = FIELD_TAB[first.field];
+    if (itsTab) setTab(itsTab);
+    setFocusAsked({ field: first.field });
+    return false;
+  }
+  const problemOf = (field: ConnectionFieldItem) => fieldProblems.find((problem) => problem.field === field);
+  /** What marks a field: which one it is, whether it is wrong, and the text that says why. */
+  const fieldMark = (field: ConnectionFieldItem) => ({
+    "data-field": field,
+    "aria-invalid": problemOf(field) !== undefined,
+    "aria-describedby": problemOf(field) ? `connection-problem-${field}` : undefined,
+  });
+  const fieldProblemText = ({ field, reason }: FieldProblemItem): string => {
+    switch (field) {
+      case "name":
+        return t(reason === "missing" ? "fieldProblems.name" : "fieldProblems.nameUnusable");
+      case "host":
+        return t("fieldProblems.host");
+      case "database":
+        if (network) return t(engine.id === "oracle" ? "fieldProblems.serviceName" : "fieldProblems.database");
+        return t(fileFolder ? "fieldProblems.fileFolder" : onServer ? "fieldProblems.serverFile" : "fieldProblems.file");
+      case "user":
+        return t("fieldProblems.user");
+      case "passwordVariable":
+        return t(reason === "missing" ? "fieldProblems.passwordVariable" : "fieldProblems.passwordVariableUnusable");
+      case "kubernetesResource":
+        return t("fieldProblems.kubernetesResource");
+      default: {
+        const unknown: never = field;
+        return unknown;
+      }
+    }
+  };
+  const fieldNote = (field: ConnectionFieldItem) => {
+    const problem = problemOf(field);
+    return problem && (
+      <span id={`connection-problem-${field}`} className="field-error small">
+        <Icon name="warning" />
+        <span>{fieldProblemText(problem)}</span>
+      </span>
+    );
+  };
+
   /** Trusts the open folder `root` (null: the shown one) after the trust dialog, before a
    *  Kubernetes route is used for a connection saved there (ADR-075: that folder only). */
   async function trustForKubernetes(root: string | null): Promise<boolean> {
@@ -1013,6 +1104,7 @@ function ConnectionForm(props: {
   async function runTest(networkOnly: boolean) {
     setTestError(null);
     try {
+      if (!(await fieldsReady())) return;
       const attempt = () =>
         // A new connection is tested in the folder it would be saved into (SDB-529).
         test.run((job, onStep) => call(commands.testConnection(request, typedPassword || null, editing ?? null, editing ? null : formFolder, networkOnly, job, onStep)));
@@ -1044,6 +1136,7 @@ function ConnectionForm(props: {
     setSaving(true);
     setSaveError(null);
     try {
+      if (!(await fieldsReady())) return;
       // Only a saved password reaches the keychain; otherwise it was just for the test.
       const stored = passwordMode === "keychain" && password ? password : null;
       // Changing the engine closes its tabs' sessions: ask first if a transaction is open.
@@ -1096,14 +1189,14 @@ function ConnectionForm(props: {
     <>
       {auth === "password" && (
         <>
-          <Field label={firestore ? t("fields.firestoreCredential") : t("fields.password")}>
+          <Field label={google ? t("fields.googleCredential") : t("fields.password")}>
             <input
               type="password"
               name="password"
               value={password}
               autoComplete="off"
               placeholder={editing && initial?.passwordMode === "keychain" && savePassword
-                ? props.passwordStored ? t("auth.keepPlaceholder") : keychain === false ? "" : t("auth.notStoredPlaceholder")
+                ? props.passwordStored ? t("auth.keepPlaceholder") : keychain === "missing" ? "" : t("auth.notStoredPlaceholder")
                 : ""}
               onChange={(e) => { setPassword(e.target.value); changed(); }}
             />
@@ -1112,13 +1205,14 @@ function ConnectionForm(props: {
             <input
               type="checkbox"
               checked={savePassword}
-              disabled={keychain === false && !savePassword}
+              disabled={keychain === "missing" && !savePassword}
               onChange={(e) => { setSavePassword(e.target.checked); changed(); }}
             />
             {t("fields.savePassword")}
           </label>
-          <p className="muted small">{keychain === false ? t("auth.noKeychainHint") : savePassword ? t("auth.savedHint") : t("auth.askHint")}</p>
-          {firestore && <p className="muted small">{t("fields.firestoreCredentialHint")}</p>}
+          {keychain !== "missing" && <p className="muted small">{savePassword ? t("auth.savedHint") : t("auth.askHint")}</p>}
+          <KeychainNote keychain={keychain} saving={savePassword} />
+          {google && <p className="muted small">{t("fields.googleCredentialHint")}</p>}
         </>
       )}
       {auth === "other" && (
@@ -1132,7 +1226,8 @@ function ConnectionForm(props: {
       {auth === "env" && (
         <>
           <Field label={t("fields.passwordEnv")}>
-            <input type="text" value={draft.passwordEnv} placeholder="PGPASSWORD" onChange={(e) => update({ passwordEnv: e.target.value })} />
+            <input type="text" value={draft.passwordEnv} placeholder="PGPASSWORD" onChange={(e) => update({ passwordEnv: e.target.value })} {...fieldMark("passwordVariable")} />
+            {fieldNote("passwordVariable")}
           </Field>
           <p className="muted small">{t("auth.envHint")}</p>
         </>
@@ -1144,6 +1239,8 @@ function ConnectionForm(props: {
     ? ["main", "session", "options"] as FormTab[]
     : network && firestore
     ? ["main", "ssh", "session", "options"] as FormTab[]
+    : network && spanner
+    ? ["main", "ssh", "kubernetes", "session", "options"] as FormTab[]
     : network
     ? ["main", "ssl", "ssh", "kubernetes", "session", "options"] as FormTab[]
     : remoteFile
@@ -1177,6 +1274,7 @@ function ConnectionForm(props: {
   return (
     <>
     <form
+      ref={form}
       className="connection-form"
       noValidate
       onSubmit={(e) => {
@@ -1192,8 +1290,8 @@ function ConnectionForm(props: {
             value={draft.name}
             placeholder={nameSuggestion || t("fields.namePlaceholder", { engine: engine.name })}
             aria-labelledby="connection-name-label"
-            aria-invalid={nameTaken !== null}
-            aria-describedby={nameTaken !== null ? "connection-name-taken" : undefined}
+            {...fieldMark("name")}
+            {...(nameTaken !== null ? { "aria-invalid": true, "aria-describedby": "connection-name-taken" } : {})}
             onChange={(e) => {
               update({ name: e.target.value });
               // Typed, deleted or pasted: the name is the user's from now on (ADR-116).
@@ -1206,6 +1304,7 @@ function ConnectionForm(props: {
               <span>{t("fields.nameTaken", { name: nameTaken })}</span>
             </span>
           )}
+          {nameTaken === null && fieldNote("name")}
         </Field>
         {props.engines && props.onChangeEngine && (
           <Field label={t("fields.engine")}>
@@ -1264,15 +1363,17 @@ function ConnectionForm(props: {
                   </>
                 ) : (
                 <div className="form-pair">
-                  <Field label={firestore ? t("fields.firestoreHost") : t("fields.host")} className="grow">
+                  <Field label={google ? t("fields.firestoreHost") : t("fields.host")} className="grow">
                     <input
                       type="text"
                       value={draft.host}
-                      placeholder={firestore ? t("fields.firestoreHostPlaceholder") : ""}
+                      placeholder={firestore ? t("fields.firestoreHostPlaceholder") : spanner ? t("fields.spannerHostPlaceholder") : ""}
                       onChange={(e) => update({ host: e.target.value })}
+                      {...fieldMark("host")}
                     />
+                    {fieldNote("host")}
                   </Field>
-                  {(!firestore || firestoreEmulator) && (
+                  {(!google || emulator) && (
                   <Field label={t("fields.port")} className="port">
                     <input
                       type="number"
@@ -1286,8 +1387,9 @@ function ConnectionForm(props: {
                   )}
                 </div>
                 )}
-                {firestore && <p className="muted small">{firestoreEmulator ? t("fields.firestoreEmulatorHint") : t("fields.firestoreGoogleHint")}</p>}
-                {!localdb && !firestore && tlsNote(tlsWarning)}
+                {firestore && <p className="muted small">{emulator ? t("fields.firestoreEmulatorHint") : t("fields.firestoreGoogleHint")}</p>}
+                {spanner && <p className="muted small">{emulator ? t("fields.firestoreEmulatorHint") : t("fields.spannerGoogleHint")}</p>}
+                {!localdb && !google && tlsNote(tlsWarning)}
                 {/* A libSQL server serves one database per address (ADR-058). */}
                 {engine.id !== "libsql" && (
                   <Field label={engine.id === "oracle" ? t("fields.serviceName") : t("fields.database")}>
@@ -1296,7 +1398,9 @@ function ConnectionForm(props: {
                       value={draft.database}
                       placeholder={engine.id === "oracle" ? "FREEPDB1" : firestore ? "projects/my-project/databases/(default)" : engine.id === "surrealdb" ? "main/main" : ""}
                       onChange={(e) => update({ database: e.target.value })}
+                      {...fieldMark("database")}
                     />
+                    {fieldNote("database")}
                   </Field>
                 )}
                 {useKubernetes && <p className="muted small">{t("kubernetes.mainHint")}</p>}
@@ -1332,15 +1436,15 @@ function ConnectionForm(props: {
               </fieldset>
               <fieldset>
                 <legend>{t("sections.authentication")}</legend>
-                {firestoreEmulator ? (
-                  <p className="muted small">{t("fields.firestoreEmulatorAuth")}</p>
+                {emulator ? (
+                  <p className="muted small">{t(spanner ? "fields.spannerEmulatorAuth" : "fields.firestoreEmulatorAuth")}</p>
                 ) : (
                 <>
                 <Field label={t("fields.authentication")}>
                   <select aria-label={t("fields.authentication")} value={auth} onChange={(e) => { setAuth(e.target.value as AuthMethod); changed(); }}>
                     <option value="password">{t("auth.password")}</option>
                     <option value="env">{t("auth.env")}</option>
-                    {!firestore && <option value="none">{t("auth.none")}</option>}
+                    {!google && <option value="none">{t("auth.none")}</option>}
                     {passwordless && <option value="token">{t("auth.token")}</option>}
                     {initial?.passwordMode === "other" && <option value="other">{t("auth.other")}</option>}
                   </select>
@@ -1359,9 +1463,10 @@ function ConnectionForm(props: {
                     <p className="muted small">{t(`cloudToken.${cloudToken}Hint`)}</p>
                   </>
                 )}
-                {!firestore && (
+                {!google && (
                 <Field label={t("fields.user")}>
-                  <input type="text" value={draft.user} autoComplete="off" onChange={(e) => update({ user: e.target.value })} />
+                  <input type="text" value={draft.user} autoComplete="off" onChange={(e) => update({ user: e.target.value })} {...fieldMark("user")} />
+                  {fieldNote("user")}
                 </Field>
                 )}
                 {localdb && <p className="muted small">{t("fields.localdbWindowsAccount")}</p>}
@@ -1450,7 +1555,8 @@ function ConnectionForm(props: {
               <legend>{t("sections.fileFolder")}</legend>
               <div className="form-pair">
                 <Field label={t("fields.fileFolder")} className="grow">
-                  <input type="text" value={draft.database} onChange={(e) => update({ database: e.target.value })} />
+                  <input type="text" value={draft.database} onChange={(e) => update({ database: e.target.value })} {...fieldMark("database")} />
+                  {fieldNote("database")}
                 </Field>
                 <button type="button" onClick={() => void browse("database")}>
                   {t("browse")}
@@ -1463,7 +1569,8 @@ function ConnectionForm(props: {
               <legend>{t("sections.file")}</legend>
               <div className="form-pair">
                 <Field label={onServer ? t("fields.serverFile") : t("fields.file")} className="grow">
-                  <input type="text" value={draft.database} placeholder={onServer ? "/srv/app/data.db" : ""} onChange={(e) => update({ database: e.target.value })} />
+                  <input type="text" value={draft.database} placeholder={onServer ? "/srv/app/data.db" : ""} onChange={(e) => update({ database: e.target.value })} {...fieldMark("database")} />
+                  {fieldNote("database")}
                 </Field>
                 {!onServer && (
                   <>
@@ -1633,6 +1740,8 @@ function ConnectionForm(props: {
           <div id="connection-tab-kubernetes" role="tabpanel" hidden={tab !== "kubernetes"}>
             <KubernetesTab
               mode="connection"
+              resourceMark={fieldMark("kubernetesResource")}
+              resourceNote={fieldNote("kubernetesResource")}
               enabled={useKubernetes}
               personal={draft.personal}
               editing={editing ?? null}

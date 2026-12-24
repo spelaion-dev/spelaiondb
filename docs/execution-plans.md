@@ -1,9 +1,10 @@
 # Execution plans
 
-In a PostgreSQL, MySQL, MariaDB, SQL Server, SQLite or DuckDB query tab, choose **Explain query** in the action column, editor menu or
-command palette. The selected text, or the statement under the cursor, is planned on that
-tab's existing session. Temporary tables, search paths and the current transaction are
-preserved. Parameters use the same value dialog as an ordinary query.
+In a query tab of an engine with *Agent plans* in [supported engines](reference/engines.md),
+choose **Explain query** in the action column, editor menu or command palette. The selected
+text, or the statement under the cursor, is planned on that tab's existing session. Temporary
+tables, search paths and the current transaction are preserved. Parameters use the same value
+dialog as an ordinary query.
 Connection setup (ADR-037) has already run when that session opens; explaining a query
 neither opens a replacement session nor reapplies that setup. The schema picker and any
 skipped-setup warning remain the same tab's state.
@@ -26,6 +27,7 @@ What runs on each engine:
 | SQL Server | `SET SHOWPLAN_XML ON` | `SET STATISTICS XML ON` |
 | SQLite (local or on a server) | `EXPLAIN QUERY PLAN` (one row per step) | none: the toggle is disabled and the core refuses it |
 | DuckDB | `EXPLAIN (FORMAT JSON)` | `EXPLAIN (ANALYZE, FORMAT JSON)` |
+| ClickHouse | `EXPLAIN json = 1, indexes = 1, description = 1` | none: the toggle is disabled and the core refuses it |
 
 BUFFERS exists only on PostgreSQL. MySQL and MariaDB share a dialect, so the ANALYZE syntax
 comes from the engine the connection was opened as. Each flavor's ANALYZE is a syntax error on
@@ -33,8 +35,8 @@ the other one: a connection that names the wrong engine is refused by the server
 statement runs. MySQL does not analyze every statement (a single-table UPDATE, for one); its
 `<not executable by iterator executor>` answer is reported as such, and nothing ran.
 
-SQLite has no ANALYZE that executes the query: the view says so beside the disabled toggle,
-and a request that asks for it anyway is refused before anything runs.
+SQLite and ClickHouse have no ANALYZE that executes the query here: the view says so beside the
+disabled toggle, and a request that asks for it anyway is refused before anything runs.
 
 Read-only connections permit estimated read plans only. ANALYZE is refused in the core,
 including when a caller bypasses the disabled UI control. The policy comes from the actual
@@ -176,14 +178,16 @@ spelaiondb plan path/to/plan.sqlplan --offset 0 --limit 100
 
 JSON pages include `summary`, `page.nodes` and `page.nextOffset`; continue with the returned
 offset. CSV exports the full tree from the local file. Plans are recognized by their shape:
-PostgreSQL, MySQL/MariaDB, SQLite or DuckDB JSON, MySQL's text tree, the `sqlite3` shell's
-`QUERY PLAN` tree, or SQL Server Showplan XML. Saving a raw MySQL ANALYZE plan or an opened
-`QUERY PLAN` tree writes a `.txt` file, and SQL Server writes `.sqlplan`; other plans use JSON.
+PostgreSQL, MySQL/MariaDB, SQLite, DuckDB or ClickHouse JSON, MySQL's text tree, the
+`sqlite3` shell's `QUERY PLAN` tree, or SQL Server Showplan XML. Saving a raw MySQL ANALYZE
+plan or an opened `QUERY PLAN` tree writes a `.txt` file, and SQL Server writes `.sqlplan`;
+other plans use JSON.
 
 ## MCP
 
 Existing `explain_query` JSON/TOON output and the user's format preference are preserved.
-Set `structured: true` for PostgreSQL, MySQL, MariaDB, SQL Server, SQLite or DuckDB to receive the same core tree, metrics and findings:
+Set `structured: true` on the engines with *Agent plans* in
+[supported engines](reference/engines.md) to receive the same core tree, metrics and findings:
 
 ```json
 {"connection":"~/reporting","sql":"SELECT * FROM orders WHERE id=1","structured":true,"limit":50}

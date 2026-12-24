@@ -103,6 +103,22 @@
   connection; `add_connection` returns the new identity. Only a launch and the MCP page still
   look a bare id up with `connectionKey(id)`. The metadata search (`dbSearch.ts`) gets each
   connection as its tag.
+- Moving connections and their folders (SDB-717): a connection's id is its file's path, so a move
+  changes it, also while it is in use. `src-tauri/src/connection_moves.rs` (`relocate`) moves the
+  files, then what names the connection by its id: the store, the saved tasks
+  (`task::follow_moved_connections`, SDB-718), the open sessions
+  (`OpenConnection::moved_to`; ask `connection_id()` and `resolved_now()`, never `resolved.id`),
+  the windows, and sessions that were still opening (`MoveLog`, `AppState.moves`). No session is
+  opened, closed or run again. The window that asked applies the moves from the answer and the
+  others from `ConnectionsMoved`, exactly once each (`applyMoves`, called by
+  `refreshConnections(moves)` in the same step as the new list). In the page,
+  `connectionMoveLog.ts` keeps the explorer's session key across a move (`explorerSession` and
+  `explorerConnectionOf` go through it), and code that compares a connection after an `await`
+  uses `movedSince(mark, key)`. A moved row is a new `ConnectionNode`: `takeResumed` tells it to
+  read its tree from the session still open. `explorerFolders.ts` says where a drag may drop;
+  the core checks every move again. Tests: `connection-moves.test.mjs`,
+  `explorer-folders.test.mjs`, the smoke's "explorer folders" step. The unit test of
+  `connection_moves.rs` runs on Linux CI only.
 - Open folders (ADR-075, SDB-500): `AppState::folders` (`src-tauri/src/open_folders.rs`) is
   the ordered list of open folders, at most `MAX_FOLDERS` (ten), each with its own `Config`
   (that folder alone with the personal layer) and its canonical root; the same root is never
@@ -231,3 +247,13 @@
   (`export_notebook_html`) sends result ids and a shown chart's SVG, never rows. A
   command that acts on an editor tab excludes notebooks (`editorTab` in `commands.ts` and the
   other kind checks); `fileTab` is the editor's or a notebook's.
+- The SQL editor's find and replace (SDB-716) is `EditorFind.tsx`: CodeMirror keeps the query, the
+  highlights and the commands (`@codemirror/search`), and React draws the panel through a portal
+  into one element (`EditorFindPanel.dom`) that is drawn before the panel first opens, because
+  CodeMirror reads its `[main-field]` at once and makes its panels again when the language
+  changes. "N of M" is counted in `editorFind.ts` (`editor-find.test.mjs`), up to 10,000.
+  Typing scrolls to the first match but never selects it: the selection is what Run sends.
+- "Go to line" and the error list (SDB-719) are still CodeMirror's own panels, styled in
+  `styles.css` (`.cm-goto-line`, `.cm-panel-lint`): only their colors, sizes and place are ours.
+  The box floats at the top right, under the find panel when both are open (`--find-space`).
+  In the smoke, press `Control+Shift+M` with a capital M: with `m`, CodeMirror reads Ctrl+M.

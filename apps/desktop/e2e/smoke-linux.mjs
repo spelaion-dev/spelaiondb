@@ -222,6 +222,20 @@ async function run() {
   await wd.click(await wd.element((p) => document.querySelector(`${p} .cm-content`), [P]));
   await wd.press("Control+Shift+Enter");
 }
+/** The editor suggests the function `name` on the open tab's engine after `sql`, whose end is the
+ *  start of that name (SDB-754). Leaves `sql` in the tab. */
+async function suggestsFunction(sql, name) {
+  await replaceQuery(sql);
+  let labels = [];
+  for (let i = 0; i < 25 && !labels.includes(name); i++) {
+    await wd.press("Control+Space");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    labels = await wd.evaluate(() => [...document.querySelectorAll(".cm-tooltip-autocomplete li .cm-completionLabel")].map((label) => label.textContent.toLowerCase()));
+    if (!labels.includes(name)) await wd.press("Escape");
+  }
+  assert.ok(labels.includes(name), `${sql}: ${name} is suggested, among ${JSON.stringify(labels.slice(0, 20))}`);
+  await wd.press("Escape");
+}
 /** Fills a text field as typed text and leaves the focus there. */
 async function fill(field, text) {
   await wd.click(field);
@@ -390,6 +404,39 @@ try {
     await rowCount("1 of 3 rows");
   });
 
+  await step("Ctrl+V and the cell menu's Paste write into the grid's cells, not into the SQL editor", async () => {
+    const sql = "select id, name from customer order by id limit 3;";
+    await newQuery("Shop (SQLite)", sql);
+    await run();
+    await rowCount("3 rows");
+    await button("Add row", P);
+    // The editor holds the page's selection when the grid gets the focus: WebKitGTK sends the
+    // paste event there (SDB-207).
+    await wd.click(await wd.element((p) => document.querySelector(`${p} .cm-content`), [P]));
+    const nameOfRow = async (row, options) => {
+      const box = await wd.evaluate((p) => {
+        const r = document.querySelector(`${p} .grid-canvas`).getBoundingClientRect();
+        return { x: r.x, y: r.y };
+      }, P);
+      await wd.pointerAt(box.x + 52 + 110 + 20, box.y + 34 + 12 + row * 24, options);
+    };
+    const editorText = () => wd.evaluate((p) => document.querySelector(`${p} .cm-content`).textContent, P);
+    clipboard.set("Begoña\nÍñigo\n");
+    await nameOfRow(0);
+    await wd.press("Control+v");
+    await visibleText(P, "Updated: 2");
+    assert.equal(await editorText(), sql);
+    clipboard.set("Núria");
+    await nameOfRow(2, { button: 2 });
+    await wd.click(await wd.element(
+      (p) => [...document.querySelectorAll(`${p} [role="menuitem"]`)].find((item) => item.textContent.startsWith("Paste")),
+      [P], { what: "the cell menu's Paste" }));
+    await visibleText(P, "Updated: 3");
+    assert.equal(await editorText(), sql);
+    await wd.click(await button("Discard", `${P} .result-editing`));
+    await visibleText(P, "No pending changes");
+  });
+
   await step("copy two non-adjacent result rows", async () => {
     await newQuery("Shop (SQLite)", "select id, name from customer order by id limit 3;");
     await run();
@@ -461,6 +508,7 @@ try {
     await rowCount("3 rows");
     assert.equal(await wd.evaluate((p) => document.querySelectorAll(`${p} button[aria-label="Refresh"]`).length, P), 0, "a multi-statement run has no Refresh");
     await shot("04-duckdb");
+    await suggestsFunction("select * from sales where list_agg", "list_aggregate");
   });
 
   await step("import: the dialog takes the system clipboard's text (Ctrl+Alt+V, then Paste from clipboard) into a new table; Ctrl+V pastes into the editor", async () => {
@@ -566,6 +614,7 @@ try {
 
     await rowCount("1 row");
     await shot("10d-oracle-tunnel");
+    await suggestsFunction("select 1 from dual where sysd", "sysdate");
   });
 
   await step("libSQL (a plugin only) behind the same two bastions", async () => {
@@ -620,7 +669,15 @@ try {
     assert.ok(formatted.includes("12345678901234567890") && formatted.includes("\n"), formatted);
     await wd.click(await button("Save changes", `${P} .result-editing`));
     await visibleText(P, "No pending changes");
-    await replaceQuery("select name from customer where id = 1;"); await run(); await rowCount("1 row");
+    // The result before this one has one row too, so its count says nothing: wait for the new one.
+    const before = await wd.evaluate((p) => document.querySelector(`${p} .result-view`).dataset.result, P);
+    await replaceQuery("select name from customer where id = 1;"); await run();
+    await wd.waitFor(
+      (p, before) => { const view = document.querySelector(`${p} .result-view`); return view && view.dataset.result !== before && view.querySelector(".grid-canvas"); },
+      [P, before],
+      { what: "the new query's grid" },
+    );
+    await rowCount("1 row");
     const target = await wd.evaluate((p) => { const r = document.querySelector(`${p} .grid-canvas`).getBoundingClientRect(); return { x: r.x, y: r.y }; }, P);
     clipboard.set("not copied");
     await wd.pointerAt(target.x + 65, target.y + 46); await wd.press("Control+c");

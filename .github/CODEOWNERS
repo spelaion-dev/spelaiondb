@@ -56,6 +56,10 @@
 
 # Secrets, repository trust and SSH host keys (ADR-009, ADR-022, ADR-007).
 /crates/spelaion-config/src/secrets.rs          @petilolz @frglez
+# The smoke builds' keychain in a file and the gates that keep it out of a release (SDB-538).
+/crates/spelaion-config/src/test_keychain.rs    @petilolz @frglez
+/apps/desktop/src-tauri/src/e2e_keychain.rs     @petilolz @frglez
+/apps/desktop/scripts/e2e-feature.test.mjs      @petilolz @frglez
 # Google credentials: the key the core signs tokens with, where a credential may be sent, and
 # what a Google engine's connection file may say (ADR-095).
 /crates/spelaion-core/src/google.rs             @petilolz @frglez
@@ -66,6 +70,10 @@
 /crates/spelaion-config/src/trust.rs            @petilolz @frglez
 /crates/spelaion-config/src/resolve.rs          @petilolz @frglez
 /crates/spelaion-config/src/folders.rs          @petilolz @frglez
+# The program a network profile runs before connecting: what a file may say and what starts it
+# (ADR-076).
+/crates/spelaion-config/src/before.rs           @petilolz @frglez
+/crates/spelaion-core/src/before.rs             @petilolz @frglez
 /crates/spelaion-ssh/src/hostkeys.rs            @petilolz @frglez
 /crates/spelaion-ssh/src/auth.rs                @petilolz @frglez
 

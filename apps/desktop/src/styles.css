@@ -42,7 +42,8 @@
   /* The roles of docs/ui-guidelines.md. Older names above stay until their uses move. */
   --faint: #9aa1ab;
   --line-strong: #c4c9d1;
-  --hover: rgba(31, 35, 40, 0.05);
+  --line-field: #828996;
+  --hover: rgba(31, 35, 40, 0.045);
   --success: #1a7f37;
   --success-soft: #dcf5e3;
   --success-fg: #14612a;
@@ -236,7 +237,8 @@
   --tone-amber: #c27c0e;
   --faint: #5f6670;
   --line-strong: #434a54;
-  --hover: rgba(228, 230, 234, 0.06);
+  --line-field: #6b7380;
+  --hover: rgba(228, 230, 234, 0.05);
   --success: #3fb950;
   --success-soft: #1d3326;
   --success-fg: #6bd47b;
@@ -327,13 +329,26 @@ body,
 }
 button,
 select,
-input {
+input,
+textarea {
   font: inherit;
   color: inherit;
 }
 code,
 .mono {
   font-family: var(--font-code);
+}
+/* The app's second weight (look.md): the browser's own bold is 700. */
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+th,
+b,
+strong {
+  font-weight: 600;
 }
 .muted {
   color: var(--muted);
@@ -354,6 +369,10 @@ code,
 }
 .error {
   color: var(--danger);
+}
+/* A path is read whole: it goes on to the next line where it has no space to break at. */
+.shown-path {
+  overflow-wrap: anywhere;
 }
 [hidden] {
   display: none !important;
@@ -405,15 +424,21 @@ button.link {
   text-decoration: underline;
 }
 button.small {
+  min-height: var(--control-sm);
   padding: 0 var(--space-sm);
 }
+/* A field's border says where to type: 3:1 on the panels and pages (SDB-739). An input with no
+   type is a text one (SDB-740); `:where` and the bare `textarea` leave the look of a field that
+   has a class of its own (the grid's cell editor, a bar's clause) to that class. */
 select,
+textarea,
+input:where(:not([type])),
 input[type="text"],
 input[type="password"],
 input[type="number"],
 input[type="search"] {
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
   padding: var(--space-xs) var(--space-md);
 }
@@ -616,7 +641,7 @@ select {
   box-sizing: border-box;
   padding: 0 var(--space-sm) 0 var(--space-md);
   background: var(--panel);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
 }
 .explorer-filter-field:focus-within {
@@ -751,6 +776,7 @@ select {
   align-items: center;
   gap: var(--space-2xs);
   min-height: var(--row-h);
+  margin: 0;
   padding: var(--space-xs) var(--space-xs) 0 var(--space-md);
   font-size: var(--text-md);
   letter-spacing: 0;
@@ -761,45 +787,70 @@ select {
 .folder-group-close { flex: none; width: var(--control-sm); height: var(--control-sm); padding: 0; display: grid; place-items: center; }
 .folder-group > .connection-folder-children { padding-left: 0; }
 .folder-group > .connection-folder-children > .banner { margin-left: var(--space-md); }
-/* Dragging a connection to another folder: each part of a folder title, the "No folder" zone
-   and the rows of a folder are drop targets; the one under the pointer is marked. */
-.group-segment {
-  border-radius: var(--radius-sm);
-  padding: 0 var(--space-2xs);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.folder-group-name { min-width: 0; padding: 0 var(--space-2xs); border-radius: var(--radius-sm); }
+/* Dragging a connection or a folder to another folder (explorerDrag.ts). The row is dimmed and a
+   copy of it, lifted off the tree, follows the pointer; the block of the folder it would drop
+   into is marked whole, with everything in it, and another scope's blocks go quiet. */
 .tree.drag-active {
   cursor: grabbing;
   user-select: none;
 }
-.tree.drag-active .group-segment,
-.tree.drag-active .connection-folder-row,
-.tree.drag-active .drop-zone {
-  outline: 1px dashed var(--line-strong);
-  outline-offset: -1px;
-}
-.drop-zone {
-  margin: var(--space-xs) var(--space-md);
+.tree.drag-nowhere { cursor: no-drop; }
+/* The folder or root block that is marked; its color comes and goes, its box never changes. */
+.connection-folder,
+.connection-root {
   border-radius: var(--radius-md);
+  transition: background-color var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
 }
-.group-segment.drop-target,
-.connection-folder-row.drop-target,
-.drop-zone.drop-target {
+.drop-into {
   background: var(--accent-soft);
-  color: var(--fg);
   outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
-/* The rows of the folder it would land in: one soft block, not a box per row. */
-.connection-row.drop-target {
-  border-radius: initial;
-  background: var(--accent-soft);
+.drag-active .no-drop { opacity: 0.45; }
+/* No row lights up under the pointer while dragging: the mark says where it goes. */
+.drag-active .row:hover { background: none; }
+.drop-zone {
+  position: sticky;
+  bottom: 0;
+  margin: var(--space-xs) var(--space-md) 0;
+  padding: var(--space-xs) var(--space-md);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  outline: 1px dashed var(--line-strong);
+  outline-offset: -1px;
 }
-.connection-row.dragged {
-  opacity: 0.6;
+.drop-zone.drop-target {
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--panel);
+  color: var(--fg);
+  outline: 1px solid var(--accent);
+}
+.connection-row.dragged,
+.connection-folder-row.dragged { opacity: 0.4; }
+/* Its copy is on its way here: the row shows when it lands. */
+.connection-row.landing,
+.connection-folder-row.landing { opacity: 0; }
+.explorer-ghost {
+  position: fixed;
+  z-index: var(--z-drag);
+  pointer-events: none;
+}
+.explorer-ghost > .row {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: hidden;
+  background: var(--panel);
+  outline: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-popover);
+  /* Off the pointer, so the name of the folder under it stays in sight. */
+  transform: translate(14px, 18px);
+  transition: transform var(--duration-overlay) var(--ease-out), box-shadow var(--duration-overlay) var(--ease-out);
+  animation: explorer-lift var(--duration-fast) var(--ease-out);
+}
+.explorer-ghost.landing > .row { transform: none; box-shadow: none; }
+@keyframes explorer-lift { from { transform: none; box-shadow: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .explorer-ghost > .row { transition: none; animation: none; }
 }
 .node .children {
   padding-left: var(--space-xl);
@@ -820,12 +871,18 @@ select {
 .row:hover {
   background: var(--hover);
 }
+/* Drawn inside the row: the panel cuts what is past its edges (SDB-733). */
+.row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .row .label {
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.row[role="button"] {
+.row[role="button"],
+.row.opens:not(.connection-row, .database-row) {
   cursor: pointer;
 }
 /* A connection's logo, with a green dot on its corner only while it is connected (ADR-106): the
@@ -955,7 +1012,7 @@ select {
   min-height: 30px;
   padding: 2px 4px;
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
 }
 .tag-input:focus-within {
@@ -987,8 +1044,20 @@ select {
 .row.selected {
   background: var(--accent-soft);
 }
-/* On the soft fill, --muted text would fall under 4.5:1: a selected row's details are --fg. */
-.row.selected .muted {
+/* On the soft fill, --muted text would fall under 4.5:1: the details of a selected row or item
+   are --fg (SDB-738). A new list whose selected item holds muted text joins this rule. */
+.row.selected .muted,
+.palette-item[aria-selected="true"] .muted,
+.palette-item[aria-selected="true"] .menu-shortcut,
+.open-object-results li[aria-selected="true"] .muted,
+.table-filter-suggestions li.active .muted,
+.row-field.active .muted,
+.value-picker-row.selected .muted,
+.schema-compare-objects button.selected .muted,
+.plan-table tr.selected .muted,
+.lock-node.active .lock-node-who,
+.lock-node.active .lock-node-sql,
+.engine-card:not(:disabled):hover .engine-card-soon {
   color: var(--fg);
 }
 .folder-row .label {
@@ -1424,7 +1493,7 @@ select {
   font: inherit;
   color: var(--fg);
   background: var(--panel);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
 }
 .tab-menu {
@@ -1861,9 +1930,12 @@ select {
   min-width: 0;
   overflow: hidden;
 }
-/* Room for the type's dot, whatever the name's length. */
+/* Room for the type's dot, or Production's icon, whatever the name's length. */
 .connection-marks:has(.type-badge) {
   min-width: 8px;
+}
+.connection-marks:has(.badge-prod) {
+  min-width: 14px;
 }
 .connection-marks > * {
   flex: none;
@@ -1871,7 +1943,11 @@ select {
 }
 /* The type's badge as everywhere (ADR-029, ADR-099): soft in its tone, Production's solid. When
    its name does not fit it collapses to a dot of its tone (connectionMarks.ts keeps the badge
-   and drops its name), which always stays. */
+   and drops its name), which always stays. Production collapses to an icon, so that its color is
+   not what tells it apart (SDB-735). */
+.type-badge-mark {
+  display: none;
+}
 .connection-marks .type-badge {
   display: inline-flex;
   align-items: center;
@@ -1881,11 +1957,23 @@ select {
   width: 8px;
   height: 8px;
   padding: 0;
+  /* Seen only in forced colors, which draw no background. */
+  border: 1px solid transparent;
   border-radius: var(--radius-round);
   background: var(--badge-dot);
 }
 .connection-marks .type-badge.badge-prod:has(> .type-badge-text.mark-out) {
-  background: var(--tone);
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: initial;
+  background: none;
+  color: var(--badge-dot);
+}
+.connection-marks .type-badge:has(> .type-badge-text.mark-out) .type-badge-mark {
+  display: block;
+  width: 14px;
+  height: 14px;
 }
 .connection-marks .tone-neutral { --badge-dot: var(--tone-neutral-fg); }
 .connection-marks .tone-green { --badge-dot: var(--tone-green-fg); }
@@ -1897,6 +1985,11 @@ select {
 .connection-marks .mark-out {
   position: absolute;
   visibility: hidden;
+}
+/* The type's name stays for screen readers: it is what tells environments apart. */
+.connection-marks .type-badge-text.mark-out {
+  visibility: visible;
+  clip-path: inset(50%);
 }
 .tone-neutral { --tone: var(--tone-neutral); --tone-foreground: var(--tone-neutral-text); }
 .tone-green { --tone: var(--tone-green); --tone-foreground: var(--tone-text); }
@@ -1930,13 +2023,23 @@ select {
   align-items: center;
   gap: var(--space-2xs);
   padding: var(--space-sm) var(--space-xs);
-  /* A scrollbar never shifts the buttons: its room is kept, and it never scrolls sideways. */
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-gutter: stable both-edges;
-  scrollbar-width: thin;
+  /* It never scrolls: what does not fit is in its "More" menu (SDB-744). */
+  position: relative;
+  overflow: hidden;
   background: var(--panel);
   border-right: 1px solid var(--line);
+}
+.editor-action-slot {
+  flex: none;
+}
+/* In "More": out of the layout and out of sight, but still measured for when there is room. */
+.editor-action-slot.out {
+  position: absolute;
+  visibility: hidden;
+}
+/* A panel or a menu opened from "More" is drawn even so. */
+.editor-action-slot.out .run-options-panel {
+  visibility: visible;
 }
 .editor-actions .editor-action {
   display: grid;
@@ -1950,9 +2053,9 @@ select {
   border: 1px solid transparent;
   border-radius: var(--radius-md);
 }
-.editor-actions .editor-action:hover:not(:disabled) {
+.editor-actions .editor-action:hover:not(:disabled, .editor-action-on) {
   color: var(--fg);
-  background: var(--accent-soft);
+  background: var(--hover);
 }
 .editor-actions .editor-action:focus-visible {
   outline: 2px solid var(--accent);
@@ -1965,15 +2068,255 @@ select {
   color: var(--danger);
 }
 .editor-actions-divider {
-  flex: 0 0 1px;
+  display: block;
   width: 22px;
-  margin: var(--space-2xs) 0;
+  height: 5px;
+  /* The line is the middle pixel: the space around it counts in what fits. */
+  border-block: 2px solid transparent;
   background: var(--line);
+  background-clip: padding-box;
 }
 .sql-editor {
   flex: 1;
   min-width: 0;
   height: 100%;
+}
+/* The SQL editor's find and replace (SDB-716), floating at its top right over CodeMirror's own
+   panel strip, which takes no room. The text starts under it (`--find-space`, `EditorFind`). */
+.sql-editor .cm-editor .cm-panels-top {
+  z-index: var(--z-sticky);
+  border: none;
+  background: none;
+  color: var(--fg);
+}
+.sql-editor .cm-editor .cm-content {
+  padding-top: calc(var(--space-xs) + var(--find-space, 0px));
+}
+.sql-editor .cm-editor .editor-find {
+  position: absolute;
+  top: var(--space-xs);
+  right: 20px;
+  max-width: calc(100% - 28px);
+  padding: var(--space-xs);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  user-select: none;
+}
+/* CodeMirror gives its own panel's controls a margin. */
+.sql-editor .cm-editor .editor-find :is(input, button) {
+  margin: 0;
+}
+.editor-find-rows {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+  padding-inline-start: calc(var(--control-sm) + var(--space-2xs));
+}
+.sql-editor .cm-editor .editor-find .editor-find-expand {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  display: grid;
+  place-items: center;
+  width: var(--control-sm);
+  padding: 0;
+}
+.editor-find-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+.editor-find-field {
+  flex: 0 1 260px;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  height: 26px;
+  padding-inline-end: 1px;
+  background: var(--panel);
+  border: 1px solid var(--line-field);
+  border-radius: var(--radius-md);
+}
+.editor-find-field:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.editor-find-field.invalid {
+  border-color: var(--danger);
+}
+.editor-find-field input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 var(--space-sm);
+  background: none;
+  border: none;
+  outline: none;
+}
+.editor-find-option,
+.editor-find-button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  padding: 0;
+}
+.editor-find-option {
+  height: 22px;
+}
+.editor-find-option.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.editor-find-status {
+  flex: 0 1 112px;
+  min-width: 0;
+  padding-inline: var(--space-xs);
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* CodeMirror's own "Go to line" box and error list, in the app's look (SDB-719). Their elements
+   are CodeMirror's: only their style is set here. The box floats where the find panel does, under
+   it when both are open; the list stays docked under the text. */
+.sql-editor .cm-editor .cm-panels-bottom {
+  position: static;
+  border: none;
+  background: none;
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+}
+.sql-editor .cm-editor .cm-goto-line {
+  position: absolute;
+  z-index: var(--z-sticky);
+  top: calc(var(--find-space, 0px) + var(--space-xs));
+  right: 20px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  max-width: calc(100% - 28px);
+  padding: var(--space-xs);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  user-select: none;
+}
+.sql-editor .cm-editor .cm-goto-line :is(form, label) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+  font-size: inherit;
+}
+.sql-editor .cm-editor .cm-goto-line label {
+  padding-inline-start: var(--space-xs);
+  white-space: nowrap;
+}
+.sql-editor .cm-editor .cm-goto-line .cm-textfield {
+  width: 88px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 var(--space-sm);
+  background: var(--panel);
+  border: 1px solid var(--line-field);
+  border-radius: var(--radius-md);
+  font-size: inherit;
+}
+.sql-editor .cm-editor .cm-goto-line .cm-textfield:focus-visible {
+  outline-offset: -1px;
+}
+.sql-editor .cm-editor .cm-goto-line .cm-button {
+  height: 26px;
+  padding: 0 var(--space-md);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  font-size: inherit;
+}
+.sql-editor .cm-editor .cm-goto-line .cm-button:hover {
+  border-color: var(--accent);
+}
+.sql-editor .cm-editor :is(.cm-dialog-close, .cm-panel-lint [name="close"]) {
+  position: relative;
+  inset: auto;
+  flex: none;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: transparent;
+}
+/* The app's close cross, instead of CodeMirror's "×" character. */
+.sql-editor .cm-editor :is(.cm-dialog-close, .cm-panel-lint [name="close"])::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 10px;
+  height: 10px;
+  margin: auto;
+  color: var(--fg);
+  background:
+    linear-gradient(45deg, transparent calc(50% - 0.8px), currentColor calc(50% - 0.8px) calc(50% + 0.8px), transparent calc(50% + 0.8px)),
+    linear-gradient(-45deg, transparent calc(50% - 0.8px), currentColor calc(50% - 0.8px) calc(50% + 0.8px), transparent calc(50% + 0.8px));
+}
+.sql-editor .cm-editor :is(.cm-dialog-close, .cm-panel-lint [name="close"]):hover {
+  border-color: var(--line);
+}
+.sql-editor .cm-editor .cm-panel-lint {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  padding: var(--space-xs);
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.sql-editor .cm-editor .cm-panel-lint ul {
+  flex: 1;
+  min-width: 0;
+  max-height: 120px;
+  border-radius: var(--radius-md);
+}
+.sql-editor .cm-editor .cm-panel-lint ul:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.sql-editor .cm-editor .cm-panel-lint .cm-diagnostic {
+  margin: 0;
+  padding: var(--space-xs) var(--space-md);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.sql-editor .cm-editor .cm-panel-lint .cm-diagnostic:hover {
+  background: var(--hover);
+}
+.sql-editor .cm-editor .cm-panel-lint ul .cm-diagnostic[aria-selected] {
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+/* What the chosen error of the list marks in the text. */
+.sql-editor .cm-editor .cm-lintRange-active,
+.sql-editor .cm-editor .cm-lintRange-active * {
+  background-color: var(--grid-found-current);
+  color: var(--fg);
+}
+.sql-editor .cm-editor .cm-diagnostic-error {
+  border-left: 3px solid var(--danger);
+}
+.sql-editor .cm-editor .cm-diagnostic-info {
+  border-left: 3px solid var(--line-strong);
 }
 /* The hover of a name in the SQL (a table's columns, a column's type): CodeMirror's tooltip. */
 .sql-hover {
@@ -2151,7 +2494,7 @@ select {
   border-radius: initial;
 }
 .script-outline-entry:hover:not(:disabled) {
-  background: var(--accent-soft);
+  background: var(--hover);
 }
 .script-outline-entry:focus-visible {
   outline: 2px solid var(--accent);
@@ -2293,14 +2636,20 @@ select {
   min-width: 0;
   margin-inline-start: auto;
 }
-/* In the results' header the toolbar gives way before the tabs: its filter narrows and the
-   filter's scope note is cut, down to the room its controls need. */
+/* The buttons keep their size, or one is drawn over the next (SDB-736): the filter narrows and
+   its scope note is cut. */
+.result-tools > :not(.result-filter-control) { flex-shrink: 0; }
+/* In the results' header the toolbar gives way before the tabs, down to the room its controls
+   need; where not even that is left, its last buttons go under the first. */
 .result-tabs > .result-tools {
   flex-shrink: 1000;
-  min-width: min(264px, 55%);
+  flex-wrap: wrap;
+  row-gap: var(--space-xs);
+  min-width: min(264px, 100% - 172px);
 }
-.result-tabs > .result-tools > :not(.result-filter-control) { flex-shrink: 0; }
-.result-tabs .result-filter { min-width: 72px; }
+.result-tools > .result-filter-control { flex: 1 1 72px; }
+.result-tools .result-filter { min-width: 72px; }
+.result-tools .result-filter-scope { flex-shrink: 1000; }
 /* Only the result tabs look like tabs (SDB-523): the toolbar beside them is in the same bar, and
    its buttons are ghost icon buttons and toggles, never tabs. */
 .result-tab-list button {
@@ -2794,6 +3143,7 @@ select {
   display: grid;
   gap: var(--space-xs);
 }
+.privileges-database { display: flex; align-items: center; gap: var(--space-md); }
 .privileges-granted .structure-scroll {
   max-height: 30vh;
 }
@@ -2958,8 +3308,24 @@ select {
   color: var(--warn-fg);
   font-size: var(--text-xs);
 }
-.bookmarks {
+.bookmarks,
+.recent-connections {
   margin-bottom: 6px;
+}
+.recent-connections .label {
+  flex-shrink: 0;
+  max-width: 60%;
+}
+.recent-detail {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-when {
+  flex-shrink: 0;
+  margin-left: auto;
 }
 .row.revealed {
   outline: 2px solid var(--accent);
@@ -2995,12 +3361,18 @@ select {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: none;
   width: 190px;
-  padding: 16px var(--space-sm);
+  /* 12px: at the dialog's full height the 17 sections fit without scrolling. */
+  padding: var(--space-lg) var(--space-sm);
+  /* Scrolls apart from the section's page; the padding keeps a focused button's ring whole. */
+  overflow-y: auto;
+  scroll-padding-block: var(--space-md);
   border-right: 1px solid var(--line);
   background: var(--bg);
 }
 .settings-nav button {
+  flex: none;
   text-align: left;
   border: none;
   background: none;
@@ -3023,15 +3395,15 @@ select {
   overflow: auto;
 }
 .settings-page h2 {
-  margin: 0 0 16px;
+  margin: 0 0 var(--space-xl);
   font-size: var(--text-xl);
-  font-weight: 600;
+  line-height: var(--leading-xl);
 }
 .modal .settings-page p {
   margin: 0 0 10px;
   line-height: 1.5;
 }
-.settings-page h3 { margin: 18px 0 8px; }
+.settings-page h3 { margin: var(--space-xl) 0 var(--space-md); font-size: var(--text-lg); line-height: var(--leading-lg); }
 .settings-page .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .settings-page .form-row { margin-top: 10px; }
 .settings-choice {
@@ -3293,9 +3665,12 @@ select {
   flex-direction: column;
   gap: 10px;
 }
-.modal h2 {
-  margin: 0 0 4px;
+/* A dialog's title. `:where` keeps it the weakest rule, so a page inside a dialog (Settings)
+   sizes its own titles wherever its rule is written. */
+:where(.modal) h2 {
+  margin: 0 0 var(--space-xs);
   font-size: var(--text-lg);
+  line-height: var(--leading-lg);
 }
 .modal p {
   margin: 0;
@@ -3304,6 +3679,11 @@ select {
 .modal input[type="password"],
 .modal input[type="text"] {
   width: 100%;
+}
+/* Weaker than a dialog's own rule for a field that is not a whole line (a delimiter's box). */
+:where(.modal) input:where(:not([type])) {
+  width: 100%;
+  min-width: 0;
 }
 .modal-field { display: flex; flex-direction: column; gap: 4px; }
 .modal-field > span, .modal-field > label { color: var(--muted); font-size: var(--text-sm); }
@@ -3532,8 +3912,9 @@ select {
   padding-right: 12px;
 }
 .engine-groups h3 {
-  margin: 12px 0 8px;
-  font-size: var(--text-sm);
+  margin: var(--space-lg) 0 var(--space-md);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--muted);
@@ -3640,6 +4021,9 @@ select {
   color: var(--danger);
   line-height: 1.5;
 }
+.connection-form [aria-invalid="true"] {
+  border-color: var(--danger);
+}
 .connection-form .field > .field-error .icon {
   flex: none;
   margin-top: var(--space-2xs);
@@ -3659,11 +4043,12 @@ select {
   font: inherit;
   color: inherit;
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
 }
 .connection-form textarea.session-setup,
 .connection-form textarea.masking-patterns,
+.connection-form textarea.before-args,
 .settings textarea.masking-patterns,
 .type-editor textarea.masking-patterns {
   width: 100%;
@@ -3675,7 +4060,7 @@ select {
   line-height: var(--leading-md);
   color: inherit;
   background: var(--panel);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
 }
 .connection-form input:disabled,
@@ -3798,6 +4183,19 @@ select {
 .test-log .agreed dd.code {
   font-family: var(--font-code);
 }
+/* What a network profile's program wrote (ADR-076): it scrolls by itself, so a long text does
+   not push the steps after it away. */
+.test-log .output {
+  grid-column: 2 / 4;
+  margin: 0;
+  padding: 0 0 var(--space-xs);
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-wrap;
+  color: var(--muted);
+  font-family: var(--font-code);
+  font-size: var(--text-xs);
+}
 .test-log .failure {
   grid-column: 2 / 4;
   padding: 4px 0 6px;
@@ -3870,7 +4268,7 @@ select {
   border-radius: var(--radius-sm);
 }
 .grid-menu button:hover {
-  background: var(--accent-soft);
+  background: var(--hover);
 }
 /* A shortcut sits at the right of its item. */
 .grid-menu button:has(> .menu-shortcut) {
@@ -3916,7 +4314,7 @@ select {
   overflow-wrap: anywhere;
 }
 .column-chooser-list .check:hover {
-  background: var(--accent-soft);
+  background: var(--hover);
 }
 .column-chooser-actions {
   display: flex;
@@ -4691,6 +5089,13 @@ span.pick-key {
   display: flex;
   flex-direction: column;
 }
+/* The item that opens it: its arrow at the right. */
+.grid-submenu > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xl);
+}
 .grid-submenu > .grid-child-menu {
   display: flex;
   z-index: var(--z-submenu);
@@ -4795,6 +5200,12 @@ span.pick-key {
   margin-inline-start: auto;
 }
 .object-tools > .result-tools { margin-inline-start: 0; }
+/* A result's tools give way before the object's name, down to the room the buttons and a short
+   filter need. */
+.object-tools:has(> .result-tools) {
+  flex-shrink: 100;
+  min-width: min(240px, 85%);
+}
 /* An object tab whose content is not a result grid (a table's details) is the plain panel:
    `--line` and no shadow (ADR-100, point 2). */
 .object-panel.object-panel-plain {
@@ -4857,7 +5268,7 @@ span.pick-key {
   min-width: 110px;
   height: var(--control-md);
   padding: 0 var(--space-sm);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
   background: var(--panel);
 }
@@ -4960,8 +5371,9 @@ span.pick-key {
 }
 .table-pager {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-md);
+  gap: var(--space-xs) var(--space-md);
   min-width: 0;
   white-space: nowrap;
 }
@@ -5001,8 +5413,10 @@ span.pick-key {
   border-radius: var(--radius-md);
   cursor: pointer;
 }
-.table-filter-suggestions li.active,
 .table-filter-suggestions li:hover {
+  background: var(--hover);
+}
+.table-filter-suggestions li.active {
   background: var(--accent-soft);
 }
 .table-filter-suggestions code {
@@ -5102,6 +5516,58 @@ span.pick-key {
   font-variant-numeric: tabular-nums;
 }
 
+/* ---------------------------------------------------------------- bars that give way */
+/* The pager's rows per page, Count and "Load every row…" are in its menu where the bar is too
+   narrow for them (SDB-736) and in a short window (SDB-737). */
+.result-editing,
+.object-status-line { container-type: inline-size; }
+.icon-button.paging-more {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  padding: 0;
+}
+@container (max-width: 640px) {
+  :is(.table-pager, .query-paging) > .paging-extra { display: none; }
+  .icon-button.paging-more { display: inline-flex; }
+}
+/* In a short window the bars never take the room of the grid's rows (SDB-737): each one stays on
+   one line and as low as its controls, and the row edit bar's buttons are their icons, with their
+   names in the tooltips. The smallest window at 150 % is 600×400. */
+@media (max-height: 559px) {
+  :is(.table-pager, .query-paging) > .paging-extra { display: none; }
+  .icon-button.paging-more { display: inline-flex; }
+  .table-pager,
+  .query-paging,
+  .object-status,
+  .table-bar { flex-wrap: nowrap; }
+  .page-controls { min-width: 0; }
+  .page-controls .table-range { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .object-status { gap: var(--space-md); min-height: var(--control-lg); }
+  .object-status-end { flex: 0 1000 auto; overflow: hidden; }
+  .object-bar { min-height: var(--control-lg); padding-block: var(--space-2xs); }
+  .table-bar { gap: var(--space-sm); padding-block: var(--space-xs); }
+  .table-clause { min-width: 0; }
+  .pending-rows { max-height: var(--control-md); }
+  .object-tools > .result-tools { gap: var(--space-xs); }
+  @container (max-width: 900px) {
+    .result-edit-toolbar { gap: var(--space-xs); }
+    .result-edit-toolbar button > .icon + span:not(.query-count-label) { display: none; }
+    .result-edit-toolbar button:has(> .icon):not(.icon-button) { width: var(--control-md); padding: 0; }
+    .result-edit-toolbar .result-row-actions,
+    .result-edit-toolbar .result-commit-actions { gap: var(--space-2xs); }
+    .result-edit-toolbar .result-edit-count:not(.has-pending) { display: none; }
+    /* Save changes and Discard stay in sight: the count of changes is cut before they wrap. */
+    .object-edit-row .result-edit-toolbar,
+    .object-edit-row .result-commit-actions { flex-wrap: nowrap; }
+    .object-edit-row .result-commit-actions { min-width: 0; }
+    .object-edit-row .pending-badge { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .object-edit-row .result-edit-toolbar :is(button, .result-row-actions, .result-history-actions) { flex-shrink: 0; }
+  }
+}
+
 /* The transposed view of rows (SDB-386): a result of its own, above which its rows are named. */
 .transposed-view {
   display: flex;
@@ -5188,8 +5654,10 @@ span.pick-key {
 }
 .query-paging {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+  min-width: 0;
   white-space: nowrap;
 }
 .query-paging .query-count {
@@ -5249,7 +5717,7 @@ span.pick-key {
   width: calc(100% - 20px);
   min-height: 0;
   margin: 0 10px 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
   background: var(--bg);
   color: var(--fg);
@@ -5583,18 +6051,6 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   max-height: min(70vh, 480px);
   overflow: auto;
 }
-.explorer-generate-group {
-  display: flex;
-  flex-direction: column;
-}
-.explorer-generate-items {
-  position: fixed;
-  z-index: var(--z-submenu);
-  width: max-content;
-  max-width: calc(100vw - 16px);
-  max-height: calc(100vh - 16px);
-  overflow: auto;
-}
 
 .generated-sql-dialog { width: min(800px, 90vw); }
 .generated-sql-dialog textarea {
@@ -5629,7 +6085,7 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .table-details-scroll th { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--panel); color: var(--muted); font-weight: 600; white-space: nowrap; }
 .table-details-scroll td:first-child { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-weight: 600; }
 .table-details-scroll tbody tr:last-child td { border-bottom: 0; }
-.table-details-scroll tbody tr:hover { background: var(--accent-soft); }
+.table-details-scroll tbody tr:hover { background: var(--hover); }
 .table-details-empty { flex: 1; display: grid; place-items: center; padding: 32px; color: var(--muted); }
 .modal.new-table-element { width: min(620px, 94vw); }
 .modal .new-table-element-path { display: flex; flex-wrap: wrap; gap: var(--space-sm); color: var(--muted); font-family: var(--font-code); font-size: var(--text-xs); overflow-wrap: anywhere; }
@@ -5637,7 +6093,7 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .new-table-element-fields .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .new-table-element-fields .field > span, .new-table-element-fields legend { color: var(--muted); font-size: var(--text-sm); }
 .new-table-element-fields input[type="text"], .new-table-element-fields select, .new-table-element-fields textarea { width: 100%; min-width: 0; min-height: 32px; }
-.new-table-element-fields textarea { min-height: 82px; resize: vertical; padding: var(--space-sm) var(--space-md); font-size: var(--text-sm); color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.new-table-element-fields textarea { min-height: 82px; resize: vertical; padding: var(--space-sm) var(--space-md); font-size: var(--text-sm); color: var(--fg); background: var(--panel); border: 1px solid var(--line-field); border-radius: var(--radius-md); }
 .new-table-element-fields input:focus-visible, .new-table-element-fields select:focus-visible, .new-table-element-fields textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .new-table-element-wide { grid-column: 1 / -1; }
 .new-table-element-fields fieldset { min-width: 0; margin: 0; padding: var(--space-md) var(--space-lg) var(--space-lg); border: 1px solid var(--line); border-radius: var(--radius-md); }
@@ -5666,11 +6122,11 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .pattern-variables {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  margin: 6px 0;
+  gap: var(--space-xs);
+  margin: var(--space-sm) 0;
 }
 .pattern-variables button {
-  font-family: var(--mono, monospace);
+  font-family: var(--font-code);
 }
 .pattern-preview {
   display: grid;
@@ -5824,7 +6280,7 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .mcp-client-row.selected .mcp-client-path { color: var(--fg); }
 .mcp-client-problem { margin: 0; }
 .mcp-notice { color: var(--success); }
-.mcp-manual .page-panel-body > p { margin: 0 0 var(--space-md); }
+.mcp-manual .page-panel-body > p { margin: 0 0 var(--space-md); overflow-wrap: anywhere; }
 .mcp-code { position: relative; margin-bottom: var(--space-lg); }
 .mcp-code:last-child { margin-bottom: 0; }
 .mcp-code pre, .mcp-diff {
@@ -6230,11 +6686,11 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   font-family: var(--font-code);
 }
 .import-preview .removed {
-  color: var(--faint);
+  color: var(--muted);
   text-decoration: line-through;
 }
 .import-preview .null {
-  color: var(--faint);
+  color: var(--muted);
 }
 .import-column-head {
   display: flex;
@@ -6309,7 +6765,7 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   width: 100%;
   height: var(--control-lg);
   padding: 0 var(--space-md);
-  border-color: var(--line-strong);
+  border-color: var(--line-field);
   border-radius: var(--radius-md);
   font-size: var(--text-md);
 }
@@ -6395,7 +6851,6 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   padding: 0 var(--space-md);
   border-radius: var(--radius-md);
 }
-.editor-menu button:hover { background: var(--hover); }
 
 /* Selection numbers (the calc panel) and a table column's statistics (SDB-12). */
 .calc-body { padding-left: var(--space-lg); padding-right: var(--space-lg); }
@@ -6825,6 +7280,8 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .er-node.focus .er-box { stroke: var(--accent); stroke-width: 2; }
 .er-node.selected .er-box { stroke: var(--accent); stroke-width: 2; }
 .er-node.dim, .er-edge.dim { opacity: 0.35; }
+/* The one the arrows move, set apart from its box so that it is told from a selected table. */
+.er-chosen { fill: none; stroke: var(--accent); stroke-width: 2; pointer-events: none; vector-effect: non-scaling-stroke; }
 .er-divider { stroke: var(--line); stroke-width: 1; }
 .er-node text { font-family: var(--font-code); font-size: var(--text-sm); }
 .er-title { fill: var(--fg); font-weight: 600; }
@@ -6850,7 +7307,6 @@ button.value-picker-row.selected { background: var(--accent-soft); }
 .er-note text { fill: var(--fg); }
 .er-group-frame rect { stroke-width: 1.5; }
 .er-group-frame text { fill: var(--fg); font-weight: 600; }
-.er-note.selected rect, .er-group-frame.selected rect { stroke: var(--accent); stroke-width: 2; }
 .er-color-gray rect { fill: var(--er-color-gray-soft); stroke: var(--er-color-gray); }
 .er-color-blue rect { fill: var(--er-color-blue-soft); stroke: var(--er-color-blue); }
 .er-color-green rect { fill: var(--er-color-green-soft); stroke: var(--er-color-green); }
@@ -7060,6 +7516,8 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   min-width: 0;
 }
 .notebook-cell:focus-within { border-color: var(--line-strong); }
+/* Several editors on one page: the one that takes what is typed has the accent (SDB-746). */
+.notebook-cell:has(.cm-focused) { border-color: var(--accent); }
 .notebook-cell-header {
   display: flex;
   align-items: center;
@@ -7191,7 +7649,7 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   max-height: 240px;
   overflow: auto;
 }
-textarea.tasks-sql { width: 100%; max-height: none; resize: vertical; background: var(--bg); color: var(--fg); }
+textarea.tasks-sql { width: 100%; border-color: var(--line-field); max-height: none; resize: vertical; background: var(--bg); color: var(--fg); }
 .tasks-actions { display: flex; flex-wrap: wrap; gap: var(--space-md); margin-bottom: var(--space-sm); }
 .tasks-live, .tasks-result { margin: var(--space-lg) 0; }
 .tasks-live p { margin: 0 0 var(--space-sm); font-variant-numeric: tabular-nums; }
@@ -7218,11 +7676,17 @@ textarea.tasks-sql { width: 100%; max-height: none; resize: vertical; background
 .modal-backdrop.approval-backdrop { z-index: var(--z-approval); }
 .modal.approval-dialog { width: min(760px, 94vw); }
 .modal.approval-ended { width: min(400px, 92vw); }
-.approval-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-xs) var(--space-lg); margin: 0 0 var(--space-lg); }
-.approval-facts dt { color: var(--muted); font-size: var(--text-sm); }
-.approval-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.approval-facts,
+.dialog-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-xs) var(--space-lg); margin: 0 0 var(--space-lg); }
+.approval-facts dt,
+.dialog-facts dt { color: var(--muted); font-size: var(--text-sm); }
+.approval-facts dd,
+.dialog-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .approval-time, .approval-estimate { font-variant-numeric: tabular-nums; }
-.approval-connection { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-md); min-width: 0; }
+.dialog-facts { margin-bottom: var(--space-md); }
+.drop-loss { margin: 0; }
+.approval-connection,
+.dialog-facts-connection { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-md); min-width: 0; }
 .approval-statement {
   margin: 0;
   padding: var(--space-md) var(--space-lg);

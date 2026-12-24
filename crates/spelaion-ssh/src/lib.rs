@@ -373,6 +373,18 @@ impl Interaction for NonInteractive {
     }
 }
 
+/// What a timed-out hop command may have waited for. On Unix it runs in a process group of its
+/// own, so the system stops it when it reads the terminal (SDB-658).
+fn terminal_hint(command: bool) -> &'static str {
+    if command && cfg!(unix) {
+        ". If its command asks for a password or a passphrase: it cannot ask on the terminal. \
+         Load the key into an SSH agent, or use an askpass program \
+         (SSH_ASKPASS with SSH_ASKPASS_REQUIRE=force)"
+    } else {
+        ""
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SshError {
     #[error("hop {} ({host}): could not connect: {message}", hop + 1)]
@@ -409,11 +421,18 @@ pub enum SshError {
     Cancelled,
 
     /// A hop did not answer, or did not finish the SSH handshake, in time.
-    #[error("hop {} ({host}): no response in {}", hop + 1, tunnel::seconds(*after))]
+    #[error(
+        "hop {} ({host}): no response in {}{}",
+        hop + 1,
+        tunnel::seconds(*after),
+        terminal_hint(*command)
+    )]
     Timeout {
         hop: usize,
         host: String,
         after: Duration,
+        /// The hop is reached through a command (`ProxyCommand`).
+        command: bool,
     },
 
     #[error("AWS SSM: {message}")]
@@ -447,4 +466,24 @@ pub enum SshError {
 
     #[error("tunnel: {0}")]
     Other(String),
+}
+
+#[cfg(test)]
+mod timeout_message_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_command_hop_on_unix_says_it_cannot_ask_on_the_terminal() {
+        let message = |command| {
+            SshError::Timeout {
+                hop: 0,
+                host: "db".into(),
+                after: Duration::from_secs(1),
+                command,
+            }
+            .to_string()
+        };
+        assert_eq!(message(false), "hop 1 (db): no response in 1 s");
+        assert_eq!(message(true).contains("SSH_ASKPASS"), cfg!(unix));
+    }
 }

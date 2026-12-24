@@ -97,6 +97,18 @@ fn errors_fail_and_say_where_and_why() {
         ".spelaion/tunnels/proxied.toml",
         "schema_version = 1\n\n[proxy]\ntype = \"http\"\nhost = \"proxy\"\nport = 3128\nuser = \"ops\"\npassword = { secret = \"cmd:echo --password=hunter2\" }\n",
     );
+    // A network profile's program (ADR-076).
+    repo.write(
+        ".spelaion/tunnels/own-script.toml",
+        &format!(
+            "schema_version = 1\n\n[before]\nprogram = '{}'\n",
+            repo.0.join("tools/vpn").display()
+        ),
+    );
+    repo.write(
+        ".spelaion/tunnels/login.toml",
+        "schema_version = 1\n\n[before]\nprogram = \"vpn\"\nargs = [\"up\", \"--password=hunter2\"]\n",
+    );
     repo.write(
         ".spelaion/certs/me.key",
         "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIA==\n-----END PRIVATE KEY-----\n",
@@ -117,6 +129,8 @@ fn errors_fail_and_say_where_and_why() {
         ("connections/keyinside.toml", "inside the repository"),
         ("connections/badref.toml", "password"),
         ("tunnels/proxied.toml", "proxy password"),
+        ("tunnels/own-script.toml", "inside the repository"),
+        ("tunnels/login.toml", "before.args seems to hold a password"),
         ("certs/me.key", "holds a private key"),
     ] {
         assert!(
@@ -140,6 +154,10 @@ fn warnings_pass_unless_strict() {
         ".spelaion/tunnels/keyed.toml",
         "schema_version = 1\n\n[[hops]]\nhost = \"b\"\nuser = \"u\"\nauth = [\"key\"]\nidentity_file = \"keys/id_ed25519\"\n",
     );
+    repo.write(
+        ".spelaion/tunnels/shell.toml",
+        "schema_version = 1\n\n[before]\nprogram = \"/bin/sh\"\nargs = [\"-c\", \"vpn up\"]\n",
+    );
     repo.write(".spelaion/known_hosts", "bastion.internal ssh-ed25519\n");
 
     let (ok, out) = repo.check(&[]);
@@ -149,6 +167,7 @@ fn warnings_pass_unless_strict() {
         "does not verify the server's certificate",
         "identity_file \"keys/id_ed25519\" is inside the repository",
         "line 1: expected",
+        "\"sh\" is a shell or an interpreter",
     ] {
         assert!(
             out.lines()

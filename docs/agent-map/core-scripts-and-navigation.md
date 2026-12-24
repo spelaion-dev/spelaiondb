@@ -79,7 +79,23 @@
   its hits are filtered by their values and its reads need none. Where any other server does
   not enforce the read-only transaction the search is refused, except where ADR-091 checked
   that its own statements cannot write (GreptimeDB: base tables only, a fixed list of
-  functions; a change to the template keeps to that list). Metadata search is the app's
+  functions; a change to the template keeps to that list):
+  `ServerFamily::searches_without_read_only_transaction`, asked by `data_search` and by
+  `open_data_search_connection`, which opens the search's session where `open_connection` refuses
+  one that only reads; every other read stays refused on it. `data_search/greptime.rs` holds that
+  server's SQL apart: right before each table it reads `information_schema.tables` and leaves
+  out, as `TableStatus::NotSearched` with the reason, anything but a `BASE TABLE` of engine
+  `mito` or `metric`; columns are searched by the type the catalog declares (the protocol calls a
+  `varbinary` a string and a boolean a number, and either would fail the whole statement), so
+  binary and JSON columns never are; and every column comes back as text, a timestamp key as
+  UTC with its `Z`, so a hit's filter finds its row in any session time zone, and a `float` as
+  the number its 32 bits hold. A number is cast to its column's own type (`number_type`), and
+  a decimal column that cannot hold it is not searched: GreptimeDB fails the whole table's
+  statement when the digits of two decimals do not fit in one. On every engine a hit's filter
+  asks for a NULL in the row's key with `IS NULL` (`row_filter`; a foreign key's
+  `table_data::key_filter` refuses one). A change there
+  needs its tests that try to get around it (`tests/mysql_family.rs`,
+  `the_statements_call_only_the_listed_functions`). Metadata search is the app's
   (`dbSearch.ts` over `catalog.ts`, which keeps each schema's columns once read).
   `schema_compare/` (ADR-070) compares two schemas of the same engine: `compare_support` says
   which sessions can (PostgreSQL, MySQL, MariaDB, SQL Server, SQLite and DuckDB proper; every

@@ -6,22 +6,38 @@
 //!   `{"runQuery": {"parent": "projects/p/databases/d/documents", "structuredQuery": {…}}}`,
 //!   the body of `:runQuery` with its parent;
 //! - `collectionGroup("orders")` queries every collection of that name, at any depth;
-//! - `doc("users/alice")` is `{"get": {"name": "projects/p/databases/d/documents/users/alice"}}`.
+//! - `doc("users/alice")` is `{"get": {"name": "projects/p/databases/d/documents/users/alice"}}`;
+//! - `doc("users/alice").set({…})`, `.update({…})` and `.delete()` are the body of `:commit`
+//!   with their one write: `{"commit": {"writes": [{"update": {…}}]}}` or `[{"delete": "…"}]`;
+//! - `collection("users").add({…})` is the new document and where it goes (`createDocument`):
+//!   `{"create": {"parent": "…/documents", "collectionId": "users", "document": {"fields": {…}}}}`.
+//!   The server gives it its id, so the request says all there is to check: an id made up here
+//!   would differ between the reading the guard checks and the one that is sent.
 //!
 //! What is read: an optional `db.` first; `collection(path)`, `collectionGroup(id)` or
 //! `doc(path)`; then, for a query, `where(field, op, value)`, `orderBy(field[, "asc"|"desc"])`,
 //! `limit(n)`, `offset(n)` and `select(field, …)` chained in any order; and an optional `get()`
-//! last. Operators are the libraries' own: `==`, `!=`, `<`, `<=`, `>`, `>=`, `array-contains`,
+//! last. A write is one call after `doc(path)` or `collection(path)`, and nothing follows it:
+//! `set(data)` replaces the document or creates it, `set(data, {"merge": true})` changes only the
+//! fields given, `update(data)` does so on a document that exists, its keys being field paths
+//! (`"address.city"`), `delete()` deletes one document (not what is below it). Operators are the libraries' own: `==`, `!=`, `<`, `<=`, `>`, `>=`, `array-contains`,
 //! `array-contains-any`, `in` and `not-in`. Values are JSON (strings also in single quotes) and
 //! `timestamp("…")` and `ref("path")`. Everything else is refused with its position.
 //!
-//! Every statement is a read: nothing in this language writes. The guard reads the request,
-//! not the text ([`request_class`]).
+//! Every write is of one document, which the statement names or `add` makes: no statement
+//! changes or deletes by a filter. The guard reads the request, not the text
+//! ([`request_class`]).
+
+use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
 use spelaion_driver_api::{
     Dialect, ObjectInfo, ObjectKind, RequestClass, RequestError, StatementSpan,
 };
+
+/// How many maps and lists Firestore takes one inside another in a field's value. It also bounds
+/// how far the reading of a value calls itself, so that no text can run out of stack.
+const MAX_DEPTH: usize = 20;
 
 /// Firestore's language.
 #[derive(Debug, Clone, Copy, Default)]
@@ -74,8 +90,8 @@ pub fn browse_statement(collection: &str) -> String {
     )
 }
 
-/// What the guard makes of a request [`to_request`] wrote: every one of them reads. Anything
-/// else is unknown, never a read.
+/// What the guard makes of a request [`to_request`] wrote: a query or a document reads, a
+/// `create` or a `commit` of writes it knows writes. Anything else is unknown, never a read.
 pub fn request_class(request: &Value) -> RequestClass {
     let Some(object) = request.as_object() else {
         return RequestClass::Unknown;
@@ -85,8 +101,34 @@ pub fn request_class(request: &Value) -> RequestClass {
     }
     match object.keys().next().map(String::as_str) {
         Some("runQuery") | Some("get") => RequestClass::Read,
+        Some("create") => RequestClass::Write,
+        Some("commit") if commit_is_known(&object["commit"]) => RequestClass::Write,
         _ => RequestClass::Unknown,
     }
+}
+
+/// Whether a `commit` holds writes and nothing else, each one of the two kinds written here: a
+/// document's fields or its deletion.
+fn commit_is_known(commit: &Value) -> bool {
+    let Some(commit) = commit.as_object().filter(|c| c.len() == 1) else {
+        return false;
+    };
+    let Some(writes) = commit.get("writes").and_then(Value::as_array) else {
+        return false;
+    };
+    let known = |write: &Value| {
+        write.as_object().is_some_and(|write| {
+            let one_kind = write.contains_key("update") != write.contains_key("delete");
+            one_kind
+                && write.keys().all(|key| {
+                    matches!(
+                        key.as_str(),
+                        "update" | "delete" | "updateMask" | "currentDocument"
+                    )
+                })
+        })
+    };
+    !writes.is_empty() && writes.iter().all(known)
 }
 
 // ------------------------------------------------------------------------------ splitting
@@ -308,9 +350,35 @@ fn document_path(path: &str, at: usize) -> Result<Vec<&str>, RequestError> {
     Ok(parts)
 }
 
-/// Firestore's field path from what was written: dotted segments, each a plain name or one in
-/// backticks; a segment that is neither is put in backticks.
+/// Firestore's field path from what was written ([`field_segments`]), each segment that is not
+/// a plain name in backticks.
 fn field_path(text: &str, at: usize) -> Result<String, RequestError> {
+    Ok(joined(&field_segments(text, at)?))
+}
+
+/// The field path of these names.
+fn joined(segments: &[String]) -> String {
+    let quoted: Vec<String> = segments.iter().map(|s| quoted_segment(s)).collect();
+    quoted.join(".")
+}
+
+/// One name as a field path writes it: plain, or in backticks when it needs them.
+fn quoted_segment(name: &str) -> String {
+    let plain = name
+        .bytes()
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if plain {
+        name.to_string()
+    } else {
+        format!("`{}`", name.replace('\\', "\\\\").replace('`', "\\`"))
+    }
+}
+
+/// The names of a field path as it was written: separated by dots, each a name as it is or one
+/// in backticks (`a.b`, with \` and \\ inside).
+fn field_segments(text: &str, at: usize) -> Result<Vec<String>, RequestError> {
     if text.is_empty() {
         return Err(error(at, "a field's name is empty"));
     }
@@ -319,18 +387,21 @@ fn field_path(text: &str, at: usize) -> Result<String, RequestError> {
     let mut i = 0;
     loop {
         if bytes.get(i) == Some(&b'`') {
-            // A quoted segment, kept as written: `a.b`, with \` and \\ inside.
-            let start = i;
             i += 1;
+            let mut name = String::new();
             loop {
                 match bytes.get(i) {
                     None => return Err(error(at, "a field's backtick is not closed")),
                     Some(b'\\') => {
-                        if !matches!(bytes.get(i + 1), Some(b'`') | Some(b'\\')) {
-                            return Err(error(
-                                at,
-                                "only \\` and \\\\ are escapes in a field's backticks",
-                            ));
+                        match bytes.get(i + 1) {
+                            Some(b'`') => name.push('`'),
+                            Some(b'\\') => name.push('\\'),
+                            _ => {
+                                return Err(error(
+                                    at,
+                                    "only \\` and \\\\ are escapes in a field's backticks",
+                                ));
+                            }
                         }
                         i += 2;
                     }
@@ -338,13 +409,17 @@ fn field_path(text: &str, at: usize) -> Result<String, RequestError> {
                         i += 1;
                         break;
                     }
-                    Some(_) => i += 1,
+                    Some(_) => {
+                        let c = text[i..].chars().next().expect("inside the text");
+                        name.push(c);
+                        i += c.len_utf8();
+                    }
                 }
             }
-            if i == start + 2 {
+            if name.is_empty() {
                 return Err(error(at, "a field's segment is empty"));
             }
-            out.push(text[start..i].to_string());
+            out.push(name);
         } else {
             let end = text[i..].find('.').map(|n| i + n).unwrap_or(text.len());
             let segment = &text[i..end];
@@ -354,18 +429,7 @@ fn field_path(text: &str, at: usize) -> Result<String, RequestError> {
             if segment.contains('`') {
                 return Err(error(at, "a backtick only opens a field's segment"));
             }
-            let plain = segment
-                .bytes()
-                .next()
-                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-                && segment
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_');
-            out.push(if plain {
-                segment.to_string()
-            } else {
-                format!("`{}`", segment.replace('\\', "\\\\").replace('`', "\\`"))
-            });
+            out.push(segment.to_string());
             i = end;
         }
         match bytes.get(i) {
@@ -379,7 +443,66 @@ fn field_path(text: &str, at: usize) -> Result<String, RequestError> {
             Some(_) => return Err(error(at, "a field's segments are separated by .")),
         }
     }
-    Ok(out.join("."))
+    Ok(out)
+}
+
+/// Refuses a name Firestore takes for no field of a document that is written: an empty one or
+/// one it reserves (`__…__`).
+fn writable_name(name: &str, at: usize) -> Result<(), RequestError> {
+    if name.is_empty() {
+        return Err(error(at, "a field's name is empty"));
+    }
+    if name.len() >= 4 && name.starts_with("__") && name.ends_with("__") {
+        return Err(error(at, format!("{name:?} is a name Firestore reserves")));
+    }
+    Ok(())
+}
+
+/// Every name in `value`, at any depth, is one that can be written.
+fn writable(value: &Literal, at: usize) -> Result<(), RequestError> {
+    match value {
+        Literal::Map(entries) => entries.iter().try_for_each(|(name, item)| {
+            writable_name(name, at)?;
+            writable(item, at)
+        }),
+        Literal::Array(items) => items.iter().try_for_each(|item| writable(item, at)),
+        Literal::Null
+        | Literal::Bool(_)
+        | Literal::Integer(_)
+        | Literal::Double(_)
+        | Literal::String(_)
+        | Literal::Timestamp(_)
+        | Literal::Reference(_) => Ok(()),
+    }
+}
+
+/// The fields a merge changes: each value of `entries` that is not a map with something in it,
+/// by its path. A field beside them, at any depth, is not among them and stays as it is.
+fn merged_paths(entries: &[(String, Literal)], above: &mut Vec<String>, out: &mut Vec<String>) {
+    for (name, item) in entries {
+        above.push(name.clone());
+        match item {
+            Literal::Map(inner) if !inner.is_empty() => merged_paths(inner, above, out),
+            _ => out.push(joined(above)),
+        }
+        above.pop();
+    }
+}
+
+/// Puts `value` at `path` in a document's `fields`, with the maps on the way to it.
+fn put_field(fields: &mut Map<String, Value>, path: &[String], value: Value) {
+    let (name, below) = path.split_first().expect("a path has a segment");
+    if below.is_empty() {
+        fields.insert(name.clone(), value);
+        return;
+    }
+    let map = fields
+        .entry(name.clone())
+        .or_insert_with(|| json!({"mapValue": {"fields": {}}}));
+    let inner = map["mapValue"]["fields"]
+        .as_object_mut()
+        .expect("only maps are above a field: no path is inside another");
+    put_field(inner, below, value);
 }
 
 /// A literal as it was written, before it becomes a Firestore value.
@@ -397,6 +520,21 @@ enum Literal {
 }
 
 impl Literal {
+    /// How many maps and lists are one inside another here: 0 for a plain value.
+    fn depth(&self) -> usize {
+        match self {
+            Literal::Array(items) => 1 + items.iter().map(Literal::depth).max().unwrap_or(0),
+            Literal::Map(entries) => 1 + entries.iter().map(|(_, v)| v.depth()).max().unwrap_or(0),
+            Literal::Null
+            | Literal::Bool(_)
+            | Literal::Integer(_)
+            | Literal::Double(_)
+            | Literal::String(_)
+            | Literal::Timestamp(_)
+            | Literal::Reference(_) => 0,
+        }
+    }
+
     /// Firestore's REST form of this value; `root` turns a `ref(…)` into a document's name.
     fn value(&self, root: &str) -> Value {
         match self {
@@ -419,6 +557,20 @@ impl Literal {
             Literal::Timestamp(t) => json!({"timestampValue": t}),
             Literal::Reference(path) => json!({"referenceValue": format!("{root}/{path}")}),
         }
+    }
+}
+
+/// The REST form of a document's fields.
+fn fields_of(data: &Literal, root: &str) -> Value {
+    data.value(root)["mapValue"]["fields"].take()
+}
+
+/// The whole name of what a collection is in: a document, or the root when `parent` is empty.
+fn parent_name(root: &str, parent: &[String]) -> String {
+    if parent.is_empty() {
+        root.to_string()
+    } else {
+        format!("{root}/{}", parent.join("/"))
     }
 }
 
@@ -537,8 +689,7 @@ impl<'a> Parser<'a> {
                 let (path, path_at) = self.string_argument()?;
                 self.expect(b')')?;
                 document_path(&path, path_at)?;
-                self.optional_get()?;
-                Ok(json!({"get": {"name": format!("{root}/{path}")}}))
+                self.document(root, &format!("{root}/{path}"))
             }
             "collection" => {
                 let (path, path_at) = self.string_argument()?;
@@ -568,21 +719,156 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `.get()` at the end, which reads as nothing more.
-    fn optional_get(&mut self) -> Result<(), RequestError> {
+    /// What follows `doc(path)`: nothing or `get()`, which read it, or one write of it. `name`
+    /// is the document's whole name.
+    fn document(&mut self, root: &str, name: &str) -> Result<Value, RequestError> {
+        let get = json!({"get": {"name": name}});
         self.skip_space();
         if self.peek() != Some(b'.') {
-            return Ok(());
+            return Ok(get);
         }
         self.pos += 1;
-        let (name, at) = self.call()?;
-        if name != "get" {
-            return Err(error(
-                at,
-                format!("{name}(…) does not follow doc(…): only get()"),
-            ));
+        let (method, at) = self.call()?;
+        let write = match method {
+            "get" => {
+                self.expect(b')')?;
+                return Ok(get);
+            }
+            "set" => self.set(root, name)?,
+            "update" => self.update(root, name)?,
+            "delete" => {
+                self.expect(b')')?;
+                json!({"delete": name})
+            }
+            _ => {
+                return Err(error(
+                    at,
+                    format!(
+                        "{method}(…) does not follow doc(…): only get(), set(…), update(…) and delete()"
+                    ),
+                ));
+            }
+        };
+        self.nothing_after(method)?;
+        Ok(json!({"commit": {"writes": [write]}}))
+    }
+
+    /// A write is the whole statement: a call after it is refused, saying so.
+    fn nothing_after(&mut self, method: &str) -> Result<(), RequestError> {
+        self.skip_space();
+        if self.peek() == Some(b'.') {
+            return Err(self.error(format!("nothing follows {method}(…)")));
         }
-        self.expect(b')')
+        Ok(())
+    }
+
+    /// A document's data, `{…}`, and where it starts.
+    fn data(&mut self, method: &str) -> Result<(Vec<(String, Literal)>, usize), RequestError> {
+        self.skip_space();
+        let at = self.pos;
+        // The document's own brackets are not a level of any field's value.
+        match self.literal_within(MAX_DEPTH + 1) {
+            Ok(Literal::Map(entries)) => Ok((entries, at)),
+            Ok(_) => Err(error(
+                at,
+                format!("{method}(…) takes a document's fields: {{ \"name\": value }}"),
+            )),
+            Err(refused) => Err(refused),
+        }
+    }
+
+    /// `set(data)` or `set(data, {"merge": true})`, after its bracket: the whole document, or
+    /// the fields given of it. Either creates it when it is not there.
+    fn set(&mut self, root: &str, name: &str) -> Result<Value, RequestError> {
+        let (entries, at) = self.data("set")?;
+        let mut merge = false;
+        if self.more_arguments()? {
+            self.skip_space();
+            let options_at = self.pos;
+            merge = match self.literal()? {
+                Literal::Map(options) => match options.as_slice() {
+                    [(key, Literal::Bool(merge))] if key == "merge" => Some(*merge),
+                    _ => None,
+                },
+                _ => None,
+            }
+            .ok_or_else(|| error(options_at, "set's only option is {\"merge\": true}"))?;
+            self.expect(b')')?;
+        }
+        let data = Literal::Map(entries);
+        writable(&data, at)?;
+        let mut write = json!({"update": {"name": name, "fields": fields_of(&data, root)}});
+        if merge && let Literal::Map(entries) = &data {
+            let mut paths = Vec::new();
+            merged_paths(entries, &mut Vec::new(), &mut paths);
+            write["updateMask"] = json!({"fieldPaths": paths});
+        }
+        Ok(write)
+    }
+
+    /// `update(data)`, after its bracket: each key is a field's path, whose whole value is
+    /// replaced, on a document that must exist.
+    fn update(&mut self, root: &str, name: &str) -> Result<Value, RequestError> {
+        let (entries, at) = self.data("update")?;
+        self.expect(b')')?;
+        if entries.is_empty() {
+            return Err(error(at, "update(…) takes at least one field"));
+        }
+        let mut changes: Vec<(Vec<String>, Literal)> = Vec::new();
+        for (key, item) in entries {
+            let path = field_segments(&key, at)?;
+            path.iter().try_for_each(|name| writable_name(name, at))?;
+            writable(&item, at)?;
+            // Each name of the path but the first is inside a map.
+            if path.len() - 1 + item.depth() > MAX_DEPTH {
+                return Err(too_deep(at));
+            }
+            changes.push((path, item));
+        }
+        // A field given twice, or inside another that is given, has no one value.
+        let mut given: HashSet<&[String]> = HashSet::new();
+        for (path, _) in &changes {
+            if !given.insert(path) {
+                return Err(error(at, format!("{} is given twice", joined(path))));
+            }
+        }
+        for (path, _) in &changes {
+            if let Some(above) = (1..path.len()).find(|n| given.contains(&path[..*n])) {
+                return Err(error(
+                    at,
+                    format!(
+                        "{} is inside {}, which is given too",
+                        joined(path),
+                        joined(&path[..above])
+                    ),
+                ));
+            }
+        }
+        let paths: Vec<String> = changes.iter().map(|(path, _)| joined(path)).collect();
+        let mut fields = Map::new();
+        for (path, item) in &changes {
+            put_field(&mut fields, path, item.value(root));
+        }
+        Ok(json!({
+            "update": {"name": name, "fields": fields},
+            "updateMask": {"fieldPaths": paths},
+            "currentDocument": {"exists": true},
+        }))
+    }
+
+    /// `add(data)`, after its bracket: a new document of the collection, whose id the server
+    /// gives.
+    fn add(&mut self, root: &str, parent: &[String], id: &str) -> Result<Value, RequestError> {
+        let (entries, at) = self.data("add")?;
+        self.expect(b')')?;
+        self.nothing_after("add")?;
+        let data = Literal::Map(entries);
+        writable(&data, at)?;
+        Ok(json!({"create": {
+            "parent": parent_name(root, parent),
+            "collectionId": id,
+            "document": {"fields": fields_of(&data, root)},
+        }}))
     }
 
     fn query(&mut self, root: &str, source: Source) -> Result<Value, RequestError> {
@@ -592,6 +878,7 @@ impl<'a> Parser<'a> {
         let mut offset: Option<i64> = None;
         let mut select: Option<Vec<Value>> = None;
         let mut ended = false;
+        let mut first = true;
         loop {
             self.skip_space();
             if self.peek() != Some(b'.') {
@@ -602,7 +889,16 @@ impl<'a> Parser<'a> {
             }
             self.pos += 1;
             let (name, at) = self.call()?;
+            let alone = std::mem::replace(&mut first, false);
             match name {
+                "add" => match &source {
+                    Source::Collection { parent, id } if alone => {
+                        return self.add(root, parent, id);
+                    }
+                    Source::Collection { .. } | Source::Group { .. } => {
+                        return Err(error(at, "add(…) follows collection(…) and nothing else"));
+                    }
+                },
                 "where" => {
                     let (field, field_at) = self.string_argument()?;
                     self.expect(b',')?;
@@ -688,21 +984,17 @@ impl<'a> Parser<'a> {
                     return Err(error(
                         at,
                         format!(
-                            "{name}(…) is not read: a query takes where, orderBy, limit, offset, select and get"
+                            "{name}(…) is not read: a query takes where, orderBy, limit, offset, select and get, and a collection takes add"
                         ),
                     ));
                 }
             }
         }
         let (parent, from) = match &source {
-            Source::Collection { parent, id } => {
-                let parent = if parent.is_empty() {
-                    root.to_string()
-                } else {
-                    format!("{root}/{}", parent.join("/"))
-                };
-                (parent, json!({"collectionId": id, "allDescendants": false}))
-            }
+            Source::Collection { parent, id } => (
+                parent_name(root, parent),
+                json!({"collectionId": id, "allDescendants": false}),
+            ),
             Source::Group { id } => (
                 root.to_string(),
                 json!({"collectionId": id, "allDescendants": true}),
@@ -916,9 +1208,15 @@ impl<'a> Parser<'a> {
 
     /// A value: JSON, a string in single quotes, `timestamp("…")` or `ref("path")`.
     fn literal(&mut self) -> Result<Literal, RequestError> {
+        self.literal_within(MAX_DEPTH)
+    }
+
+    /// A value with at most `levels` maps and lists one inside another.
+    fn literal_within(&mut self, levels: usize) -> Result<Literal, RequestError> {
         self.skip_space();
         let at = self.pos;
         match self.peek() {
+            Some(b'[' | b'{') if levels == 0 => Err(too_deep(at)),
             Some(b'"' | b'\'') => Ok(Literal::String(self.string()?)),
             Some(b'[') => {
                 self.pos += 1;
@@ -929,7 +1227,7 @@ impl<'a> Parser<'a> {
                     return Ok(Literal::Array(items));
                 }
                 loop {
-                    items.push(self.literal()?);
+                    items.push(self.literal_within(levels - 1)?);
                     self.skip_space();
                     match self.peek() {
                         Some(b',') => self.pos += 1,
@@ -955,7 +1253,7 @@ impl<'a> Parser<'a> {
                         return Err(error(key_at, format!("the key {key:?} is given twice")));
                     }
                     self.expect(b':')?;
-                    entries.push((key, self.literal()?));
+                    entries.push((key, self.literal_within(levels - 1)?));
                     self.skip_space();
                     match self.peek() {
                         Some(b',') => self.pos += 1,
@@ -978,12 +1276,7 @@ impl<'a> Parser<'a> {
                         self.expect(b'(')?;
                         let (text, text_at) = self.string_argument()?;
                         self.expect(b')')?;
-                        if !is_timestamp(&text) {
-                            return Err(error(
-                                text_at,
-                                "a timestamp is RFC 3339: 2024-05-01T12:00:00Z or with an offset",
-                            ));
-                        }
+                        check_timestamp(&text).map_err(|why| error(text_at, why))?;
                         Ok(Literal::Timestamp(text))
                     }
                     "ref" => {
@@ -1050,44 +1343,101 @@ fn unicode_escape(text: &str, i: usize) -> Option<(char, usize)> {
     char::from_u32(high).map(|c| (c, 6))
 }
 
-/// RFC 3339 as Firestore takes it: `YYYY-MM-DDTHH:MM:SS`, optional fraction, `Z` or `±HH:MM`.
-fn is_timestamp(text: &str) -> bool {
-    let b = text.as_bytes();
-    let digits = |range: std::ops::Range<usize>| {
-        b.get(range.clone())
-            .is_some_and(|part| part.iter().all(u8::is_ascii_digit))
+/// The refusal of a value with more than [`MAX_DEPTH`] levels.
+fn too_deep(at: usize) -> RequestError {
+    error(
+        at,
+        format!("a value has at most {MAX_DEPTH} maps and lists one inside another"),
+    )
+}
+
+/// RFC 3339 as Firestore takes it: `YYYY-MM-DDTHH:MM:SS`, optional fraction, `Z` or `±HH:MM`,
+/// of a day and a time that exist. A server may take February 30 as March 2 without a word
+/// (the emulator does), so a mistake would be kept as another day.
+fn check_timestamp(text: &str) -> Result<(), String> {
+    let parts = timestamp_parts(text)
+        .ok_or("a timestamp is RFC 3339: 2024-05-01T12:00:00Z or with an offset")?;
+    let [
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+        ahead_hour,
+        ahead_minute,
+    ] = parts;
+    let within = |what: &str, value: u32, from: u32, to: u32| {
+        if (from..=to).contains(&value) {
+            Ok(())
+        } else {
+            Err(format!(
+                "a timestamp's {what} is from {from:02} to {to:02}, not {value:02}"
+            ))
+        }
     };
-    if b.len() < 20
-        || !digits(0..4)
-        || b[4] != b'-'
-        || !digits(5..7)
-        || b[7] != b'-'
-        || !digits(8..10)
-        || !matches!(b[10], b'T' | b't')
-        || !digits(11..13)
-        || b[13] != b':'
-        || !digits(14..16)
-        || b[16] != b':'
-        || !digits(17..19)
-    {
-        return false;
+    if year == 0 {
+        return Err("a timestamp's year is from 0001 to 9999".to_string());
     }
-    let mut i = 19;
-    if b.get(i) == Some(&b'.') {
-        i += 1;
-        let start = i;
-        while b.get(i).is_some_and(u8::is_ascii_digit) {
-            i += 1;
+    within("month", month, 1, 12)?;
+    let leap = year.is_multiple_of(4) && !year.is_multiple_of(100) || year.is_multiple_of(400);
+    let days = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if !(1..=days).contains(&day) {
+        return Err(format!(
+            "{} does not exist: that month has {days} days",
+            &text[..10]
+        ));
+    }
+    within("hour", hour, 0, 23)?;
+    within("minute", minute, 0, 59)?;
+    // Firestore keeps no leap second: 23:59:60 would become the next day.
+    within("second", second, 0, 59)?;
+    within("offset's hours", ahead_hour, 0, 23)?;
+    within("offset's minutes", ahead_minute, 0, 59)
+}
+
+/// The numbers of an RFC 3339 timestamp (year, month, day, hour, minute, second and its offset's
+/// hours and minutes, 0 for `Z`), or nothing when it is not written as one.
+fn timestamp_parts(text: &str) -> Option<[u32; 8]> {
+    let b = text.as_bytes();
+    let number = |range: std::ops::Range<usize>| {
+        b.get(range)?.iter().try_fold(0u32, |n, c| {
+            c.is_ascii_digit().then(|| n * 10 + u32::from(c - b'0'))
+        })
+    };
+    let is = |at: usize, wanted: &[u8]| b.get(at).is_some_and(|c| wanted.contains(c));
+    if !(is(4, b"-") && is(7, b"-") && is(10, b"Tt") && is(13, b":") && is(16, b":")) {
+        return None;
+    }
+    let mut end = 19;
+    if is(end, b".") {
+        let digits = b[end + 1..].iter().take_while(|c| c.is_ascii_digit());
+        let count = digits.count();
+        if !(1..=9).contains(&count) {
+            return None;
         }
-        if i == start || i - start > 9 {
-            return false;
-        }
+        end += 1 + count;
     }
-    match &b[i..] {
-        [b'Z' | b'z'] => true,
-        [b'+' | b'-', h1, h2, b':', m1, m2] => [h1, h2, m1, m2].iter().all(|d| d.is_ascii_digit()),
-        _ => false,
-    }
+    let (ahead_hour, ahead_minute) = match b.get(end..)? {
+        [b'Z' | b'z'] => (0, 0),
+        [b'+' | b'-', _, _, b':', _, _] => (number(end + 1..end + 3)?, number(end + 4..end + 6)?),
+        _ => return None,
+    };
+    Some([
+        number(0..4)?,
+        number(5..7)?,
+        number(8..10)?,
+        number(11..13)?,
+        number(14..16)?,
+        number(17..19)?,
+        ahead_hour,
+        ahead_minute,
+    ])
 }
 
 #[cfg(test)]
@@ -1198,6 +1548,94 @@ mod tests {
     }
 
     #[test]
+    fn a_date_or_a_time_that_does_not_exist_is_refused() {
+        let read =
+            |t: &str| to_request(&format!(r#"doc("a/b").set({{"t": timestamp("{t}")}})"#), DB);
+        for good in [
+            "2024-02-29T00:00:00Z",
+            "2000-02-29T00:00:00Z",
+            "2023-02-28T23:59:59.999999999Z",
+            "2024-04-30T00:00:00Z",
+            "2024-12-31T00:00:00-23:59",
+            "0001-01-01T00:00:00Z",
+            "9999-12-31T23:59:59Z",
+        ] {
+            assert!(read(good).is_ok(), "{good}");
+        }
+        for (bad, why) in [
+            (
+                "2023-02-29T00:00:00Z",
+                "2023-02-29 does not exist: that month has 28 days",
+            ),
+            ("1900-02-29T00:00:00Z", "28 days"),
+            ("2024-02-30T00:00:00Z", "29 days"),
+            ("2024-04-31T00:00:00Z", "30 days"),
+            ("2024-01-32T00:00:00Z", "31 days"),
+            ("2024-01-00T00:00:00Z", "does not exist"),
+            ("0000-01-01T00:00:00Z", "year is from 0001"),
+            ("2024-00-01T00:00:00Z", "month is from 01 to 12, not 00"),
+            ("2024-13-01T00:00:00Z", "month is from 01 to 12, not 13"),
+            ("2024-01-01T24:00:00Z", "hour is from 00 to 23"),
+            ("2024-01-01T00:60:00Z", "minute is from 00 to 59"),
+            ("2016-12-31T23:59:60Z", "second is from 00 to 59"),
+            ("2024-01-01T00:00:00+24:00", "offset's hours"),
+            ("2024-01-01T00:00:00+01:60", "offset's minutes"),
+            ("2024-01-01T00:00:00", "RFC 3339"),
+            ("2024-01-01T00:00:00.Z", "RFC 3339"),
+            ("2024-01-01T00:00:00.1234567890Z", "RFC 3339"),
+            ("2024-01-01T00:00:0", "RFC 3339"),
+            ("2024-01-01T00:00:00Zé", "RFC 3339"),
+            ("20é4-01-01T00:00:00Z", "RFC 3339"),
+        ] {
+            let e = read(bad).expect_err(bad);
+            assert!(e.message.contains(why), "{bad}: {}", e.message);
+            assert_eq!(e.position, 31, "{bad}: at the text of the timestamp");
+        }
+    }
+
+    #[test]
+    fn a_value_nested_too_deep_is_refused_before_going_down() {
+        let lists = |n: usize| format!("{}1{}", "[".repeat(n), "]".repeat(n));
+        let maps = |n: usize| format!("{}1{}", r#"{"a":"#.repeat(n), "}".repeat(n));
+        // The most Firestore takes in a field's value: the document's own brackets do not count.
+        for value in [lists(MAX_DEPTH), maps(MAX_DEPTH)] {
+            write(&format!(r#"doc("a/b").set({{"f": {value}}})"#));
+            write(&format!(r#"doc("a/b").update({{"f": {value}}})"#));
+            request(&format!(r#"collection("c").add({{"f": {value}}})"#));
+        }
+        request(&format!(
+            r#"collection("c").where("f", "==", {})"#,
+            maps(MAX_DEPTH)
+        ));
+        for n in [MAX_DEPTH + 1, 100_000] {
+            for value in [lists(n), maps(n)] {
+                for before in [
+                    r#"doc("a/b").set({"f": "#,
+                    r#"doc("a/b").update({"f": "#,
+                    r#"collection("c").add({"f": "#,
+                    r#"collection("c").where("f", "==", "#,
+                ] {
+                    let e = refused(&format!("{before}{value}"));
+                    assert!(e.message.contains("at most 20"), "{before}: {}", e.message);
+                    let level = if value.starts_with('[') { 1 } else { 5 };
+                    assert_eq!(e.position, before.len() + MAX_DEPTH * level, "{before}");
+                }
+            }
+        }
+        // A path's names are levels too.
+        let path = |names: usize| vec!["a"; names].join(".");
+        write(&format!(r#"doc("a/b").update({{"{}": 1}})"#, path(21)));
+        write(&format!(r#"doc("a/b").update({{"{}": [1]}})"#, path(20)));
+        for (names, value) in [(22, "1"), (21, "[1]"), (100_000, "1")] {
+            let e = refused(&format!(
+                r#"doc("a/b").update({{"{}": {value}}})"#,
+                path(names)
+            ));
+            assert!(e.message.contains("at most 20"), "{names}: {}", e.message);
+        }
+    }
+
+    #[test]
     fn field_paths_are_quoted_where_they_need_it() {
         assert_eq!(field_path("address.city", 0).unwrap(), "address.city");
         assert_eq!(field_path("first name", 0).unwrap(), "`first name`");
@@ -1231,9 +1669,9 @@ mod tests {
 
     #[test]
     fn what_is_not_read_is_refused_with_its_position() {
-        let e = refused(r#"collection("users").add({"a": 1})"#);
+        let e = refused(r#"collection("users").count()"#);
         assert_eq!(e.position, 20);
-        assert!(e.message.contains("add(…) is not read"));
+        assert!(e.message.contains("count(…) is not read"));
         assert!(
             refused(r#"collection("users").where("a", "=~", 1)"#)
                 .message
@@ -1270,9 +1708,9 @@ mod tests {
                 .contains("follows")
         );
         assert!(
-            refused(r#"doc("users/alice").delete()"#)
+            refused(r#"doc("users/alice").collection("orders")"#)
                 .message
-                .contains("only get()")
+                .contains("only get(), set(…), update(…) and delete()")
         );
         assert!(
             refused("deleteDocument(\"users/a\")")
@@ -1351,18 +1789,180 @@ mod tests {
         );
     }
 
+    /// The one write of a `commit`.
+    fn write(statement: &str) -> Value {
+        let mut r = request(statement);
+        assert_eq!(request_class(&r), RequestClass::Write, "{statement}");
+        let writes = r["commit"]["writes"].as_array_mut().expect("writes");
+        assert_eq!(writes.len(), 1);
+        writes.remove(0)
+    }
+
     #[test]
-    fn every_request_reads_and_nothing_else_does() {
+    fn set_replaces_a_document_or_merges_the_fields_given() {
+        let name = format!("{ROOT}/users/alice");
+        assert_eq!(
+            write(r#"db.doc("users/alice").set({"n": 1, "address": {"city": "Madrid"}});"#),
+            json!({"update": {"name": name, "fields": {
+                "n": {"integerValue": "1"},
+                "address": {"mapValue": {"fields": {"city": {"stringValue": "Madrid"}}}},
+            }}})
+        );
+        // Only the values are in the mask: what is beside them stays. A list and an empty map
+        // are values; a name that is not plain is quoted.
+        let merged = write(
+            r#"doc("users/alice").set({"a": {"b": 1, "c d": {"e.f": [1]}, "m": {}}, "n": null}, {"merge": true})"#,
+        );
+        assert_eq!(
+            merged["updateMask"],
+            json!({"fieldPaths": ["a.b", "a.`c d`.`e.f`", "a.m", "n"]})
+        );
+        assert!(merged.get("currentDocument").is_none());
+        // Nothing to merge changes nothing: the mask is there, and empty.
+        assert_eq!(
+            write(r#"doc("users/alice").set({}, {"merge": true})"#),
+            json!({"update": {"name": name, "fields": {}}, "updateMask": {"fieldPaths": []}})
+        );
+        assert!(
+            write(r#"doc("users/alice").set({"a": 1}, {"merge": false})"#)
+                .get("updateMask")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn update_changes_fields_by_their_path_on_a_document_that_exists() {
+        assert_eq!(
+            write(
+                r#"doc("users/alice").update({"address.city": "Lugo", "address.`zip code`": "1", "tags": {"x": 1}})"#
+            ),
+            json!({
+                "update": {"name": format!("{ROOT}/users/alice"), "fields": {
+                    "address": {"mapValue": {"fields": {
+                        "city": {"stringValue": "Lugo"},
+                        "zip code": {"stringValue": "1"},
+                    }}},
+                    "tags": {"mapValue": {"fields": {"x": {"integerValue": "1"}}}},
+                }},
+                "updateMask": {"fieldPaths": ["address.city", "address.`zip code`", "tags"]},
+                "currentDocument": {"exists": true},
+            })
+        );
+        for (statement, why) in [
+            (r#"doc("u/a").update({})"#, "at least one field"),
+            (
+                r#"doc("u/a").update({"a": 1, "a.b": 2})"#,
+                "a.b is inside a",
+            ),
+            (
+                r#"doc("u/a").update({"a.b.c": 1, "a": 2})"#,
+                "a.b.c is inside a",
+            ),
+            (
+                r#"doc("u/a").update({"a": 1, "`a`": 2})"#,
+                "a is given twice",
+            ),
+            (r#"doc("u/a").update({"a..b": 1})"#, "segment is empty"),
+            (r#"doc("u/a").update({"__name__": 1})"#, "reserves"),
+        ] {
+            let e = refused(statement);
+            assert!(e.message.contains(why), "{statement}: {e}");
+        }
+    }
+
+    #[test]
+    fn delete_is_of_one_document_and_add_leaves_its_id_to_the_server() {
+        assert_eq!(
+            write(r#"doc("users/alice").delete()"#),
+            json!({"delete": format!("{ROOT}/users/alice")})
+        );
+        let added = request(r#"collection("users/alice/orders").add({"by": ref("users/bob")})"#);
+        assert_eq!(
+            added,
+            json!({"create": {
+                "parent": format!("{ROOT}/users/alice"),
+                "collectionId": "orders",
+                "document": {"fields": {"by": {"referenceValue": format!("{ROOT}/users/bob")}}},
+            }})
+        );
+        assert_eq!(request_class(&added), RequestClass::Write);
+        // The guard's reading and the one that is sent are the same.
+        let statement = r#"collection("users").add({})"#;
+        assert_eq!(request(statement), request(statement));
+        assert_eq!(request(statement)["create"]["parent"], ROOT);
+    }
+
+    #[test]
+    fn a_write_that_is_not_whole_is_refused() {
+        for (statement, why) in [
+            (r#"doc("u/a").set()"#, "expected a value"),
+            (r#"doc("u/a").set(1)"#, "takes a document's fields"),
+            (r#"doc("u/a").set([{"a": 1}])"#, "takes a document's fields"),
+            (r#"doc("u/a").set({"a": 1}, {"merge": 1})"#, "only option"),
+            (
+                r#"doc("u/a").set({"a": 1}, {"mergeFields": ["a"]})"#,
+                "only option",
+            ),
+            (
+                r#"doc("u/a").set({"a": 1}, {"merge": true}, 1)"#,
+                "expected",
+            ),
+            (
+                r#"doc("u/a").set({"a": serverTimestamp()})"#,
+                "is not a value",
+            ),
+            (r#"doc("u/a").set({"": 1})"#, "name is empty"),
+            (r#"doc("u/a").set({"m": [{"__x__": 1}]})"#, "reserves"),
+            (r#"doc("u/a").set({"a": 1}).get()"#, "nothing follows set"),
+            (r#"doc("u/a").delete().delete()"#, "nothing follows delete"),
+            (r#"doc("u/a").delete({"exists": true})"#, "expected"),
+            (r#"doc("u/a").add({"a": 1})"#, "does not follow doc"),
+            (r#"doc("u").set({"a": 1})"#, "even"),
+            (
+                r#"collection("u").add({"a": 1}).get()"#,
+                "nothing follows add",
+            ),
+            (r#"collection("u").add("a")"#, "takes a document's fields"),
+            (
+                r#"collection("u").where("a", "==", 1).add({})"#,
+                "nothing else",
+            ),
+            (r#"collectionGroup("u").add({})"#, "nothing else"),
+            // Nothing writes by a filter.
+            (r#"collection("u").delete()"#, "is not read"),
+            (
+                r#"collection("u").where("a", "==", 1).delete()"#,
+                "is not read",
+            ),
+            (r#"collection("u").update({"a": 1})"#, "is not read"),
+        ] {
+            let e = refused(statement);
+            assert!(e.message.contains(why), "{statement}: {e}");
+        }
+    }
+
+    #[test]
+    fn only_the_requests_of_this_language_are_known() {
         assert_eq!(
             request_class(&request(r#"collection("u")"#)),
             RequestClass::Read
         );
         assert_eq!(request_class(&request(r#"doc("u/a")"#)), RequestClass::Read);
-        assert_eq!(request_class(&json!({"commit": {}})), RequestClass::Unknown);
-        assert_eq!(
-            request_class(&json!({"get": {}, "commit": {}})),
-            RequestClass::Unknown
-        );
+        for unknown in [
+            json!({"commit": {}}),
+            json!({"commit": {"writes": []}}),
+            json!({"commit": {"writes": {}}}),
+            json!({"commit": {"writes": [{}]}}),
+            json!({"commit": {"writes": [{"transform": {}}]}}),
+            json!({"commit": {"writes": [{"delete": "x"}, {"verify": "x"}]}}),
+            json!({"commit": {"writes": [{"delete": "x", "update": {}}]}}),
+            json!({"commit": {"writes": [{"update": {}, "updateTransforms": []}]}}),
+            json!({"commit": {"writes": [{"delete": "x"}], "transaction": "t"}}),
+            json!({"get": {}, "commit": {}}),
+            json!({"batchWrite": {}}),
+        ] {
+            assert_eq!(request_class(&unknown), RequestClass::Unknown, "{unknown}");
+        }
         assert_eq!(request_class(&json!("get")), RequestClass::Unknown);
     }
 

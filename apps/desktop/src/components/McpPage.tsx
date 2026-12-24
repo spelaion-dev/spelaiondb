@@ -18,7 +18,7 @@ import {
 } from "../api";
 import type { McpInstallStateItem, McpServerStateItem } from "../bindings";
 import { useApp } from "../store";
-import { folderLabels } from "../folderLabels";
+import { folderLabels, shownPath } from "../folderLabels";
 import { ActivityTab } from "./ActivityTab";
 import { TypeBadge } from "./TypeBadge";
 import { PageBanner, PageHeader, PagePanel } from "./FullPage";
@@ -155,7 +155,7 @@ function ConfigurationTab({ onInstalled }: { onInstalled(): void }) {
         <PagePanel title={t("config.clients")} titleId="mcp-clients-title" className="mcp-clients">
           {clients?.cli && (
             <p className="muted mcp-cli">
-              {t(`config.cli.${clients.cli.source}`)} <code>{clients.cli.path}</code>
+              {t(`config.cli.${clients.cli.source}`)} <code>{shownPath(clients.cli.path)}</code>
             </p>
           )}
           <ul className="page-list page-list-select mcp-client-list" aria-label={t("config.clients")}>
@@ -437,7 +437,7 @@ function SecurityTab() {
             <tbody key={group.folder.kind === "repository" ? group.folder.root : ""} aria-label={name} data-folder={group.folder.kind === "repository" ? group.folder.root : ""}>
               <tr className="mcp-folder-row">
                 <th colSpan={5} scope="rowgroup">
-                  <span title={group.folder.kind === "repository" ? group.folder.path : undefined}>{name}</span>
+                  <span title={group.folder.kind === "repository" ? shownPath(group.folder.path) : undefined}>{name}</span>
                   {group.folder.kind === "repository" && !group.folder.trusted && <span className="muted"> · {t("security.access.folderUntrusted")}</span>}
                 </th>
               </tr>

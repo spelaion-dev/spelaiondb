@@ -22,7 +22,10 @@
   tablespace, engine…, how it is partitioned, and what it uses and what uses it: their defaults
   tell none (no properties, `None`), and dependencies an engine cannot tell are `None`, never an
   empty list; `Dependencies::untracked` names the kinds it does not record. A plugin of an older
-  protocol is not asked (`spelaion-plugin-host`). SQLite's are `spelaion-sqlite-schema`'s
+  protocol is not asked (`spelaion-plugin-host`). `spelaion-core`'s `tests/object_details.rs`
+  fails when a pinned build stops telling any of the three. A property name a driver or a plugin
+  sends that is new needs its label in `properties` of both `shell.json`: without one the app
+  shows the name as it came. SQLite's are `spelaion-sqlite-schema`'s
   `details.rs` (a view's tables read from the program `EXPLAIN` shows, by root page).
   Protocol 1.3 (ADR-082) adds the schema object kinds `sink`, `connection` and `secret`, the
   server object kinds `cluster` and `cluster_replica` (Materialize's), and
@@ -38,7 +41,8 @@
   and for a listed table it did not bring). Its default is `None`; the host answers `None` for
   a plugin below 1.4, and `health.rs`'s wrapper passes it on. SQLite's is
   `spelaion-sqlite-schema`'s `tables_sql` and `tables` (five queries over `pragma_*`, which
-  libSQL's plugin can use too); SQLite over SSH (`remote.rs`) keeps the default. A driver
+  libSQL's plugin uses too); SQLite over SSH (`remote.rs`) keeps the default. The PostgreSQL,
+  MySQL, SQL Server, DuckDB, Oracle and libSQL plugins have it (SDB-524). A driver
   that adds one checks it against `describe_table` table by table in its own tests
   (SQLite's in `tests/sqlite.rs`; every engine's in the core's `tests/er_diagram.rs`), and
   `spelaion-plugin-host`'s `conformance.rs` compares it with `describe_table` (up to 100 tables
@@ -51,7 +55,9 @@
   `list_columns` is every
   column of a schema in one catalog query (metadata search, ADR-043), and `execute_bound` runs
   one read with text values bound to `bound_placeholder`'s placeholders (MySQL binds them to
-  user variables with a prepared `SET`, then reads with the text protocol;
+  user variables with a prepared `SET`, then reads with the text protocol; on GreptimeDB, which
+  has none, the read itself is prepared with a `?` per placeholder the dialect's scanner finds,
+  so its columns must all be text, ADR-091;
   `Capabilities::bound_params` is false for SQLite over SSH). `insert_rows`'s `TextRows` columns
   are text, or bytes (`ColumnKind::Bytes`, read with `TextRows::cell`; `get` panics on one) for a
   driver whose `Capabilities::insert_bytes` is true, which binds them as its binary type (SDB-464,

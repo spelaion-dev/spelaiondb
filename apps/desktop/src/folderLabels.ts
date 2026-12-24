@@ -1,9 +1,15 @@
 // How the page names folders where several are open (ADR-075 point 8): by their last part, and
 // with their parent too when two have the same last part. Pure, so `node --test` covers it.
 
-/** A path's parts, without Windows' `\\?\` prefix (canonical roots carry it) or empty parts. */
+/** A path as a person writes it: without the `\\?\` Windows puts before a canonical root, and a
+ *  network one as `\\server\share`. Only to draw it: what is compared stays the core's. */
+export function shownPath(path: string): string {
+  return path.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\/, "");
+}
+
+/** A path's parts, without that prefix or empty parts. */
 function parts(path: string): string[] {
-  return path.replace(/^\\\\\?\\/, "").split(/[\\/]+/).filter((part) => part !== "");
+  return shownPath(path).split(/[\\/]+/).filter((part) => part !== "");
 }
 
 /** The name of each of `paths`, in the same order: its last part, or `name (parent)` when

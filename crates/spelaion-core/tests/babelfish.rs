@@ -24,6 +24,7 @@ fn resolved(read_only: bool) -> Option<ResolvedConnection> {
     };
     let (host, port) = address.rsplit_once(':').unwrap();
     Some(ResolvedConnection {
+        before: None,
         id: ConnectionId {
             source: Source::User,
             path: "babelfish.toml".into(),

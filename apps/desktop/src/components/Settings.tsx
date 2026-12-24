@@ -66,9 +66,15 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
 
 function Settings({ category, onCategory: setCategory }: { category: Category; onCategory(category: Category): void }) {
   const { t } = useTranslation("settings");
+  const nav = useRef<HTMLElement>(null);
+  // In a small window the menu scrolls: the open section is in sight, also when something else
+  // opened it (the connection picker's Plugins).
+  useEffect(() => {
+    nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
+  }, [category]);
   return (
     <div className="settings">
-      <nav className="settings-nav" aria-label={t("categories")}>
+      <nav ref={nav} className="settings-nav" aria-label={t("categories")}>
         {CATEGORIES.map((c) => (
           <button key={c} aria-current={c === category ? "page" : undefined} onClick={() => setCategory(c)}>
             {t(`${c}.title`)}
@@ -541,11 +547,24 @@ function LanguageSettings() {
   );
 }
 
+/** How many the core keeps (`MAX_RECENT_CONNECTIONS` in the store). */
+const MAX_RECENT_CONNECTIONS = 20;
+
 function ExplorerSettings() {
   const { t } = useTranslation("settings");
   const explorer = usePreferences((s) => s.explorer);
   const busy = usePreferences((s) => s.loading);
   const setExplorer = usePreferences((s) => s.setExplorer);
+  const [recent, setRecent] = useState(String(explorer.recentConnections));
+  useEffect(() => setRecent(String(explorer.recentConnections)), [explorer.recentConnections]);
+  const saveRecent = () => {
+    const count = Math.trunc(Number(recent));
+    if (recent.trim() !== "" && Number.isFinite(count) && count >= 1 && count <= MAX_RECENT_CONNECTIONS) {
+      if (count !== explorer.recentConnections) void setExplorer({ ...explorer, recentConnections: count });
+    } else {
+      setRecent(String(explorer.recentConnections));
+    }
+  };
   return (
     <>
       <label className="check">
@@ -602,6 +621,21 @@ function ExplorerSettings() {
         {t("explorer.serverSideFilters")}
       </label>
       <p className="muted small">{t("explorer.serverSideFiltersHint")}</p>
+      <label className="field port">
+        <span>{t("explorer.recentConnections")}</span>
+        <input
+          type="number"
+          name="recentConnections"
+          min={1}
+          max={MAX_RECENT_CONNECTIONS}
+          value={recent}
+          disabled={busy}
+          onChange={(e) => setRecent(e.target.value)}
+          onBlur={saveRecent}
+          onKeyDown={(e) => e.key === "Enter" && saveRecent()}
+        />
+      </label>
+      <p className="muted small">{t("explorer.recentConnectionsHint", { max: MAX_RECENT_CONNECTIONS })}</p>
       <SaveError setting="explorer" />
     </>
   );
@@ -671,7 +705,8 @@ function NetworkProfiles() {
                 <div className="grow">
                   <strong>{profile.name}</strong>{" "}
                   <span className="muted small">{place(profile)}</span>
-                  <div className="mono small">{route}</div>
+                  {profile.before && <div className="small">{t("network.runsFirst", { program: profile.before })}</div>}
+                  <div className="mono small">{route || t("network.directRoute")}</div>
                   <div className="muted small">
                     {profile.usedBy.length === 0 ? t("network.unused") : t("network.usedBy", { names: profile.usedBy.join(", ") })}
                   </div>
@@ -758,7 +793,7 @@ function ConnectionSettings() {
         {preview?.variables.map((name) => (
           <button
             key={name}
-            className="ghost small"
+            className="small"
             title={t(`connections.variable.${name}`)}
             onClick={() => {
               setPattern(`${pattern}{${name}}`);

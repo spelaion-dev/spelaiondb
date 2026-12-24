@@ -12,6 +12,7 @@ mod serial;
 
 mod agent_functions;
 mod beekeeper;
+mod before;
 mod cassandra;
 mod config;
 mod configuration_page;
@@ -35,6 +36,8 @@ mod import_sources;
 mod imports;
 mod jdbc_bridge;
 mod key_passphrases;
+#[cfg(target_os = "linux")]
+mod linux_keyring;
 mod localdb;
 mod masking;
 mod mcp_clients;

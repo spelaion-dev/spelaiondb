@@ -31,12 +31,15 @@ use spelaion_config::{
     ConnectionId, Resolver, Safeguards, Source, SystemBackend, TrustStore, load,
 };
 use spelaion_core::{
-    CoreEvent, CsvOptions, DEFAULT_BATCH_ROWS, Engines, ExportError, ExportFormat, JobCancel,
-    OpenConnection, OpenError, OpenOptions, ReadError, ReadLimits, ResultStore, ServerFamily,
-    StreamExport, TextEncoding, TransactionError, TunnelPool, WriteError, WriteLimits,
-    classify_read_only, export_query, open_connection,
+    CoreEvent, CsvOptions, DEFAULT_BATCH_ROWS, Engines, ExportError, ExportFormat, FilterOp,
+    JobCancel, OpenConnection, OpenError, OpenOptions, ReadError, ReadLimits, ResultStore,
+    ServerFamily, StreamExport, TextEncoding, TransactionError, TunnelPool, WriteError,
+    WriteLimits, classify_read_only, count_table_rows, export_query, open_connection,
+    value_condition,
 };
-use spelaion_driver_api::{ExecEvent, ExecOptions, TransactionState};
+use spelaion_driver_api::{
+    ExecEvent, ExecOptions, LogicalType, NameFilter, TransactionState, Value,
+};
 use spelaion_ssh::{KnownHosts, NonInteractive};
 
 fn unique(prefix: &str) -> String {
@@ -950,6 +953,156 @@ async fn greptime_read_only_transaction_does_not_stop_writes() {
         rows, 1,
         "GreptimeDB unexpectedly enforced its transaction barrier"
     );
+}
+
+/// "Contains" and "does not contain" find the right rows, with the characters `LIKE` and the
+/// strings give a meaning to in the text (SDB-730).
+#[tokio::test]
+async fn greptime_contains_filters_find_their_rows() {
+    let Some(file) = GREPTIME.file(false) else {
+        return;
+    };
+    let ws = Workspace::new();
+    let open = ws.open(&file, false).await.unwrap();
+    let table = unique("sdb_greptime_contains");
+    run(
+        &open,
+        &format!("create table public.{table} (ts timestamp time index, place string, n int)"),
+    )
+    .await
+    .unwrap();
+    support::cleaning_up(
+        async {
+            run(
+                &open,
+                &format!(
+                    "insert into public.{table} values (1000, '50%_a!', 42), \
+                         (2000, '50xya!', 142), (3000, 'C:\\logs', 1), (4000, 'C:/logs', 2), \
+                         (5000, '[x]', 3), (6000, 'it''s', 4)"
+                ),
+            )
+            .await
+            .unwrap();
+            for (value, rows) in [
+                ("%", 1),
+                ("_", 1),
+                ("0%_", 1),
+                ("!", 2),
+                ("\\", 1),
+                (r"C:\l", 1),
+                ("[x", 1),
+                ("'", 1),
+                ("a%b", 0),
+                ("xya", 1),
+            ] {
+                for (op, expected) in [
+                    (FilterOp::Contains, rows),
+                    (FilterOp::NotContains, 6 - rows),
+                ] {
+                    let filter = value_condition(
+                        open.session.dialect().as_ref(),
+                        "place",
+                        LogicalType::Text,
+                        op,
+                        &Value::Text(value.into()),
+                    )
+                    .unwrap();
+                    let found = count_table_rows(&open.session, "public", &table, &filter).await;
+                    assert_eq!(found, Ok(expected), "{filter}");
+                }
+            }
+            // A column of another type is read as text.
+            let filter = value_condition(
+                open.session.dialect().as_ref(),
+                "n",
+                LogicalType::Int,
+                FilterOp::Contains,
+                &Value::Int(42),
+            )
+            .unwrap();
+            let found = count_table_rows(&open.session, "public", &table, &filter).await;
+            assert_eq!(found, Ok(2), "{filter}");
+        },
+        |panicked| {
+            let session = &open.session;
+            let drop_table = format!("drop table if exists public.{table}");
+            async move {
+                support::run_cleanup("GreptimeDB", session, &[drop_table], panicked).await;
+            }
+        },
+    )
+    .await;
+    open.close().await;
+}
+
+/// GreptimeDB's PostgreSQL port is browsed (SDB-752): its schemas and tables are listed, with
+/// and without the explorer's name filters, and a row is its key and its time together.
+#[tokio::test]
+async fn greptime_is_browsed_with_and_without_name_filters() {
+    let Some(file) = GREPTIME.file(false) else {
+        return;
+    };
+    let ws = Workspace::new();
+    let open = ws.open(&file, false).await.unwrap();
+    let table = unique("sdb_greptime_names");
+    let other = format!("{table}_old");
+    for name in [&table, &other] {
+        run(
+            &open,
+            &format!(
+                "create table public.{name} (host string, ts timestamp time index, n int, \
+                 primary key (host))"
+            ),
+        )
+        .await
+        .unwrap();
+    }
+    support::cleaning_up(
+        async {
+            let connection = open.session.connection();
+            let schemas = connection.list_schemas().await.unwrap();
+            let system = |name: &str| schemas.iter().find(|s| s.name == name).map(|s| s.system);
+            assert_eq!(system("public"), Some(false), "{schemas:?}");
+            assert_eq!(system("information_schema"), Some(true), "{schemas:?}");
+            let only_public = NameFilter {
+                include: vec!["PUB*".into()],
+                exclude: vec!["information*".into()],
+            };
+            let schemas = connection
+                .list_schemas_matching(&only_public)
+                .await
+                .unwrap();
+            let schemas: Vec<_> = schemas.into_iter().map(|s| s.name).collect();
+            assert_eq!(schemas, ["public"]);
+
+            let objects = connection.list_objects("public").await.unwrap();
+            for name in [&table, &other] {
+                assert!(objects.iter().any(|o| o.name == *name), "{objects:?}");
+            }
+            let not_old = NameFilter {
+                include: vec![format!("{table}*")],
+                exclude: vec!["*_old".into()],
+            };
+            let objects = connection
+                .list_objects_matching("public", &not_old)
+                .await
+                .unwrap();
+            let names: Vec<_> = objects.into_iter().map(|o| o.name).collect();
+            assert_eq!(names, [table.as_str()]);
+            let info = connection.describe_table("public", &table).await.unwrap();
+            assert_eq!(info.columns.len(), 3);
+            assert_eq!(info.primary_key, ["host", "ts"]);
+        },
+        |panicked| {
+            let session = &open.session;
+            let drops = [&table, &other].map(|name| format!("drop table if exists public.{name}"));
+            async move {
+                support::run_cleanup("GreptimeDB", session, &drops, panicked).await;
+            }
+        },
+    )
+    .await;
+    open.close().await;
 }
 
 /// Materialize browses through the PostgreSQL plugin (SDB-303): no `format`, no

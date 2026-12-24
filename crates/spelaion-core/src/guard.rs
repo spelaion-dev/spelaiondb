@@ -43,9 +43,13 @@ pub enum Risk {
     /// Any statement, where the connection's type confirms every execution.
     Execution,
     /// On an engine read with the standard reading (ADR-079, point 6), text that some servers
-    /// read otherwise: a backslash right before a quote, or a dollar quote. The statement may
-    /// not be the one the core split, so every connection type asks.
+    /// read otherwise: a backslash right before a quote, a dollar quote, or a lone carriage
+    /// return in a `--` comment where the server is not known. The statement may not be the one
+    /// the core split, so every connection type asks.
     OtherReading,
+    /// Versions of the engine end the statement's comments in different places (Spark's nested
+    /// block comments), and one of them runs something riskier than the core reads (ADR-118).
+    OtherCommentEnd,
 }
 
 impl Risk {
@@ -58,7 +62,22 @@ impl Risk {
             | Risk::Drop
             | Risk::Truncate
             | Risk::UncheckedWrite => true,
-            Risk::DataChange | Risk::Execution | Risk::OtherReading => false,
+            Risk::DataChange | Risk::Execution | Risk::OtherReading | Risk::OtherCommentEnd => {
+                false
+            }
+        }
+    }
+
+    /// How much the statement can hurt, to compare two readings of it.
+    fn severity(self) -> u8 {
+        match self {
+            Risk::Execution | Risk::OtherReading | Risk::OtherCommentEnd => 1,
+            Risk::DataChange => 2,
+            Risk::DeleteAll
+            | Risk::UpdateAll
+            | Risk::Drop
+            | Risk::Truncate
+            | Risk::UncheckedWrite => 3,
         }
     }
 }
@@ -92,6 +111,27 @@ fn dollar_quote_at(bytes: &[u8], i: usize) -> bool {
     starts_well && tag.get(length) == Some(&b'$')
 }
 
+/// Where `script` holds a lone carriage return after a `--` on its line, with more text after it
+/// (ADR-079, point 6, SDB-666): a server that ends the comment there runs that text, and one that
+/// ends it at the line feed does not. In order. As with the other markers, `--` is looked for in
+/// the raw text, inside a string too. A Windows line end is not one.
+fn comment_carriage_returns(script: &str) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut start = 0;
+    for line in script.as_bytes().split(|&b| b == b'\n') {
+        let text = line.trim_ascii_end();
+        if let Some(dashes) = text.windows(2).position(|pair| pair == b"--") {
+            found.extend(
+                (dashes..text.len())
+                    .filter(|&i| text[i] == b'\r')
+                    .map(|i| start + i),
+            );
+        }
+        start += line.len() + 1;
+    }
+    found
+}
+
 /// A statement of the script that needs confirmation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RiskyStatement {
@@ -110,6 +150,16 @@ pub fn script_risks(
 ) -> Vec<RiskyStatement> {
     let mode = ModeQuoting::of(dialect);
     let spans = dialect.split_statements(script);
+    // ADR-079, point 6: a server set to read otherwise, where that cuts the script elsewhere.
+    let other = dialect
+        .other_split()
+        .map(|d| d.split_statements(script))
+        .filter(|other| *other != spans);
+    let carriage_returns = if dialect.line_comment_end_unknown() {
+        comment_carriage_returns(script)
+    } else {
+        Vec::new()
+    };
     let last = spans.len().saturating_sub(1);
     // Where the text each statement answers for starts: right after the previous one, so what
     // the splitter skipped (a statement of comments only, the `;`) is looked at too.
@@ -121,7 +171,10 @@ pub fn script_risks(
             let text = span.text(script);
             let risk = match request_risk(dialect, text, safeguards) {
                 Some(risk) => risk,
-                None => statement_risk(dialect.name(), text, mode, safeguards),
+                None => match comment_readings(dialect, text).split_first() {
+                    Some((own, others)) => versions_risk(dialect, own, others, safeguards),
+                    None => statement_risk(dialect.name(), text, mode, safeguards),
+                },
             };
             // ADR-079, point 6: on the standard reading, text a server may read otherwise asks
             // on every connection type, unless the statement asks for worse already. The last
@@ -132,10 +185,20 @@ pub fn script_risks(
                 span.end.max(from)
             };
             let around = script.get(from..to).unwrap_or(text);
+            let next = carriage_returns.partition_point(|&at| at < from);
+            let comment_may_go_on = carriage_returns.get(next).is_some_and(|&at| at < to);
             from = to;
+            // The first statement cut otherwise asks, or the last one when the other reading
+            // only has more of them.
+            let cut_otherwise = other.as_ref().is_some_and(|other| {
+                other.get(index) != Some(&span) || (index == last && other.len() > last + 1)
+            });
             let risk = match risk {
                 Some(risk) if risk.is_destructive() => Some(risk),
-                _ if dialect.standard_reading() && other_reading_marker(around) => {
+                _ if cut_otherwise
+                    || comment_may_go_on
+                    || (dialect.standard_reading() && other_reading_marker(around)) =>
+                {
                     Some(Risk::OtherReading)
                 }
                 other => other,
@@ -173,6 +236,57 @@ fn request_risk(
         RequestClass::Read | RequestClass::Write | RequestClass::Unknown => None,
     };
     Some(risk.or_else(|| safeguards.confirm_execution.then_some(Risk::Execution)))
+}
+
+/// A statement as each version of its server reads its comments, blanked: the core's own reading
+/// first, then the others that differ from it ([`Dialect::other_comments`]). Empty for an engine
+/// whose comments end in one place. With no comments left, whoever reads the text next (the SQL
+/// parser) cannot end one somewhere else.
+pub(crate) fn comment_readings(dialect: &dyn Dialect, sql: &str) -> Vec<String> {
+    let others = dialect.other_comments();
+    if others.is_empty() {
+        return Vec::new();
+    }
+    let mut readings = vec![
+        Lexical::read_by(dialect, sql)
+            .without_comments()
+            .into_owned(),
+    ];
+    for other in others {
+        let reading = Lexical::read_by(*other, sql)
+            .without_comments()
+            .into_owned();
+        if !readings.contains(&reading) {
+            readings.push(reading);
+        }
+    }
+    readings
+}
+
+/// What a statement asks whose comments end elsewhere on other versions of its server (ADR-118):
+/// its risk as the core reads it (`own`), or that question when one of the `others`
+/// ([`comment_readings`]) runs something riskier. Such a version may find several statements in
+/// the one the core sends; whether it would then refuse the text is not guessed: each counts.
+fn versions_risk(
+    dialect: &dyn Dialect,
+    own: &str,
+    others: &[String],
+    safeguards: &Safeguards,
+) -> Option<Risk> {
+    let risk_of = |sql: &str| statement_risk(dialect.name(), sql, None, safeguards);
+    let severity = |risk: Option<Risk>| risk.map_or(0, Risk::severity);
+    let risk = risk_of(own);
+    let riskier = others.iter().any(|reading| {
+        dialect
+            .split_statements(reading)
+            .iter()
+            .any(|span| severity(risk_of(span.text(reading))) > severity(risk))
+    });
+    if riskier {
+        Some(Risk::OtherCommentEnd)
+    } else {
+        risk
+    }
 }
 
 fn statement_risk(
@@ -459,7 +573,7 @@ pub(crate) fn destructive(engine: &str, sql: &str) -> Option<Risk> {
         return Some(risk);
     }
     if matches!(engine, "hive" | "spark" | "kyuubi" | "impala")
-        && let Some(risk) = hive_risk(sql)
+        && let Some(risk) = hive_risk(sql_for_parser)
     {
         return Some(risk);
     }
@@ -876,7 +990,8 @@ pub(crate) fn sql_dialect(engine: &str) -> Box<dyn SqlDialect> {
 }
 
 /// A statement as its engine's dialect reads it (ADR-065, SDB-518): which bytes are code and
-/// which are comments, from the dialect's own `code_ranges`, the reading its splitter shares.
+/// which are comments, from the dialect's own `code_ranges` and `comment_ranges`, the reading its
+/// splitter shares.
 /// The guard never decides on its own what a comment is: a `#` is one only where the dialect
 /// says so, and a block comment nests only where the dialect nests it. Its first word is the
 /// dialect's scanner's, where the dialect has one (`Dialect::first_word`, SDB-455).
@@ -897,38 +1012,17 @@ impl<'a> Lexical<'a> {
     fn of(engine: &str, sql: &'a str) -> Self {
         let dialect = spelaion_dialect::for_engine(engine)
             .unwrap_or_else(|| Arc::new(spelaion_dialect::StandardDialect::named("standard")));
+        Self::read_by(dialect.as_ref(), sql)
+    }
+
+    fn read_by(dialect: &dyn Dialect, sql: &'a str) -> Self {
         let mut code = vec![false; sql.len()];
         for range in dialect.code_ranges(sql) {
             code[range].fill(true);
         }
-        let nested = nests_comments(dialect.as_ref());
-        // What is not code is a comment, a string or a quoted name. A comment is told by how it
-        // opens and ends where it ends; from the first region that opens otherwise (a string)
-        // on, nothing more of that stretch is taken for a comment.
-        let mut comments = Vec::new();
-        let mut i = 0;
-        while i < sql.len() {
-            if code[i] {
-                i += 1;
-                continue;
-            }
-            let gap_end = (i..sql.len()).find(|&j| code[j]).unwrap_or(sql.len());
-            let mut at = i;
-            while at < gap_end {
-                let rest = &sql[at..gap_end];
-                let end =
-                    if rest.starts_with("--") || rest.starts_with('#') || rest.starts_with("//") {
-                        at + rest.find('\n').map_or(rest.len(), |n| n + 1)
-                    } else if rest.starts_with("/*") {
-                        at + block_comment_len(rest, nested)
-                    } else {
-                        break;
-                    };
-                comments.push(at..end);
-                at = end;
-            }
-            i = gap_end;
-        }
+        let comments = dialect
+            .comment_ranges(sql)
+            .unwrap_or_else(|| comments_between(dialect, sql, &code));
         Self {
             sql,
             scanned_first_word: dialect.first_word(sql),
@@ -990,11 +1084,60 @@ impl<'a> Lexical<'a> {
     }
 }
 
+/// The comments of `sql` for a dialect that does not give them ([`Dialect::comment_ranges`]),
+/// found between its `code` bytes. What is not code is a comment, a string or a quoted name. A
+/// comment is told by how it opens and ends where it ends; from the first region that opens
+/// otherwise (a string) on, nothing more of that stretch is taken for a comment.
+fn comments_between(dialect: &dyn Dialect, sql: &str, code: &[bool]) -> Vec<Range<usize>> {
+    let nested = nests_comments(dialect);
+    let continued = continues_line_comments(dialect);
+    let mut comments = Vec::new();
+    let mut i = 0;
+    while i < sql.len() {
+        if code[i] {
+            i += 1;
+            continue;
+        }
+        let gap_end = (i..sql.len()).find(|&j| code[j]).unwrap_or(sql.len());
+        let mut at = i;
+        while at < gap_end {
+            let rest = &sql[at..gap_end];
+            let end = if rest.starts_with("--") || rest.starts_with('#') || rest.starts_with("//") {
+                at + line_comment_len(rest, continued)
+            } else if rest.starts_with("/*") {
+                at + block_comment_len(rest, nested)
+            } else {
+                break;
+            };
+            comments.push(at..end);
+            at = end;
+        }
+        i = gap_end;
+    }
+    comments
+}
+
 /// Whether the dialect nests block comments, as its own `code_ranges` reads them.
 fn nests_comments(dialect: &dyn Dialect) -> bool {
     let probe = "/* /* */ x */";
     let x = probe.find('x').unwrap_or(0);
     !dialect.code_ranges(probe).iter().any(|r| r.contains(&x))
+}
+
+/// Whether the dialect continues a line comment past a backslash right before a line feed, as
+/// its own `code_ranges` reads them (Spark, SDB-666).
+fn continues_line_comments(dialect: &dyn Dialect) -> bool {
+    let probe = "-- \\\nx";
+    let x = probe.len() - 1;
+    !dialect.code_ranges(probe).iter().any(|r| r.contains(&x))
+}
+
+/// The length of the line comment `text` starts with, its line feed included.
+fn line_comment_len(text: &str, continued: bool) -> usize {
+    text.match_indices('\n')
+        .map(|(at, _)| at)
+        .find(|&at| !(continued && text[..at].ends_with('\\')))
+        .map_or(text.len(), |at| at + 1)
 }
 
 /// The length of the block comment `text` starts with, nested or not; all of `text` when it
@@ -1211,6 +1354,50 @@ mod tests {
         );
     }
 
+    /// SDB-665: H2 reads `//` comments, nested block comments and names in backquotes, so
+    /// what the standard reading takes for a string there is a statement the server runs.
+    #[test]
+    fn a_drop_behind_h2s_comments_and_backquotes_asks() {
+        for script in [
+            "// '\ndrop table t --'",
+            "// c\rdrop table t",
+            "// x\ndrop table t",
+            "/* /* */ ' */ drop table t",
+            "select 1 /* /* ' */ */ ; drop table t; --'",
+            "select 1 as `a'`; drop table t; --'",
+            "values (1); // '\n drop table t; --'",
+        ] {
+            assert_eq!(destructive("h2", script), Some(Risk::Drop), "{script:?}");
+        }
+    }
+
+    /// SDB-709: in `MODE=MSSQLServer` H2 reads `[…]` as a name, so a quote inside one starts
+    /// no string there and what follows runs.
+    #[test]
+    fn a_script_h2_may_cut_at_its_brackets_asks() {
+        let dialect = spelaion_dialect::for_engine("h2").unwrap();
+        for asks in [
+            "select 1 as [a']; drop table t; --'",
+            "select 1 as [--]; drop table t",
+            "select 1; select 2 as [/*]; drop table t; --*/",
+        ] {
+            assert!(
+                !script_risks(dialect.as_ref(), asks, &NONE).is_empty(),
+                "{asks:?}"
+            );
+        }
+        for quiet in [
+            "select array['a', 'b']; select 2",
+            "select 1 as [a b]; select 2",
+            "select '[' from t; select ']'",
+        ] {
+            assert!(
+                script_risks(dialect.as_ref(), quiet, &NONE).is_empty(),
+                "{quiet:?}"
+            );
+        }
+    }
+
     /// SDB-551: these servers end a line comment at a lone carriage return too, so the
     /// statement after one runs: `select 1 -- c\r; drop table t` is two statements there. Read
     /// to the next line feed, it was one `SELECT`, and the DROP did not ask.
@@ -1257,6 +1444,39 @@ mod tests {
             assert_eq!(
                 destructive(engine, "-- c\rdrop table t /*\nselect 1 */"),
                 Some(Risk::Drop),
+                "{engine}"
+            );
+        }
+    }
+
+    /// SDB-666: Spark reads the line after a comment that ends in a backslash as more of the
+    /// comment, so a `WHERE` there filters nothing; Hive and Impala run it.
+    #[test]
+    fn a_where_in_a_continued_spark_comment_does_not_count() {
+        let risks = |engine: &str, script: &str| -> Vec<Risk> {
+            let dialect = spelaion_dialect::for_engine(engine).unwrap();
+            script_risks(dialect.as_ref(), script, &NONE)
+                .into_iter()
+                .map(|r| r.risk)
+                .collect()
+        };
+        for (sql, risk) in [
+            ("update t set a = 1", Risk::UpdateAll),
+            ("delete from t", Risk::DeleteAll),
+        ] {
+            let script = format!("{sql} -- in c:\\\n where id = 1");
+            for engine in ["spark", "kyuubi"] {
+                assert_eq!(risks(engine, &script), [risk], "{engine}: {script:?}");
+            }
+            for engine in ["hive", "impala"] {
+                assert_eq!(risks(engine, &script), [], "{engine}: {script:?}");
+            }
+        }
+        // What replaces data is read after the comments, wherever each engine ends them.
+        for engine in ["hive", "spark", "kyuubi", "impala"] {
+            assert_eq!(
+                risks(engine, "insert -- c\roverwrite table t select 1"),
+                [Risk::Truncate],
                 "{engine}"
             );
         }
@@ -1859,6 +2079,55 @@ mod tests {
         }
     }
 
+    /// SDB-666: where a `--` comment ends is not known on a server that is not, so text after a
+    /// lone carriage return in one asks; the engines whose answer is known are not asked.
+    #[test]
+    fn a_carriage_return_in_a_comment_asks_where_the_server_is_not_known() {
+        let asks = [
+            // Every row, on a server that ends the comment at the line feed.
+            "update t set a = 1 -- c\r where id = 1",
+            "select 1 -- \r '\n; insert into t values (1); --'",
+            "-- c\rselect 1",
+            // The comment's opener in what the reading takes for a string, too.
+            "select '--\r x'",
+        ];
+        for script in asks {
+            for engine in ["flightsql", "external"] {
+                assert_eq!(
+                    standard_risks(engine, script),
+                    [(0, Risk::OtherReading)],
+                    "{engine}: {script:?}"
+                );
+            }
+            for engine in ["gizmosql", "h2", "hsqldb"] {
+                assert_eq!(standard_risks(engine, script), [], "{engine}: {script:?}");
+            }
+        }
+        for quiet in [
+            "select 1 -- c\r\n, 2\r\n",
+            "select 1 -- c\r",
+            "select 1 -- c\r\r\n, 2",
+            "select 1,\r2",
+            "select 1,\r2 -- c\n",
+            "select '\r' -- c\nfrom t",
+        ] {
+            assert_eq!(standard_risks("flightsql", quiet), [], "{quiet:?}");
+        }
+        // The statement that holds it is the one asked about.
+        assert_eq!(
+            standard_risks("flightsql", "select 1;\nselect 2 -- c\r, 3;\nselect 4"),
+            [(1, Risk::OtherReading)]
+        );
+        // At a statement's end it is white space, which the next statement answers for.
+        assert_eq!(
+            standard_risks("flightsql", "select 1 -- c\r;\nselect 2"),
+            [(1, Risk::OtherReading)]
+        );
+        // A plugin that names one of the core's dialects is read by it, which knows.
+        let postgres = spelaion_dialect::ExternalDialect::reading_as(Some("postgres")).unwrap();
+        assert!(script_risks(&postgres, asks[0], &Safeguards::default()).is_empty());
+    }
+
     #[test]
     fn a_risk_that_asks_already_keeps_its_name() {
         assert_eq!(
@@ -2010,8 +2279,8 @@ mod tests {
                 "{engine}"
             );
             // Still a question: what neither sqlparser nor the narrow reader reads (a comment
-            // included), and SHOW CREATE USER, which prints a password hash and is left for a
-            // decision.
+            // included), and SHOW CREATE USER, which prints a password hash and stays a
+            // question (ADR-053, SDB-565).
             for sql in [
                 "show create user u",
                 "show create database d /* why */",

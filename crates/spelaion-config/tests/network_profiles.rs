@@ -419,6 +419,7 @@ fn editors_list_with_a_profile_only_as_trusted() {
 
 fn k8s_draft(source: Source) -> TunnelDraft {
     TunnelDraft {
+        before: None,
         source,
         name: "Cluster".into(),
         hops: Vec::new(),
@@ -722,6 +723,7 @@ fn ssm_profiles_are_written_from_the_editor() {
     let fx = Fixture::new("ssm-draft");
     let backend = FakeBackend::default();
     let draft = TunnelDraft {
+        before: None,
         source: Source::User,
         name: "AWS route".into(),
         hops: Vec::new(),

@@ -6,7 +6,7 @@
 //
 // This module imports nothing: `scripts/commands.test.mjs` loads it with `node --test` and
 // compares it with the menus' source, the locales and the shortcut map of
-// `docs/ui-guidelines.md`.
+// `docs/ui/actions.md`.
 //
 // Menus that act on a selection made in their own region (an explorer row, the grid's cells)
 // are not app commands: the palette reaches database objects with their own actions
@@ -242,7 +242,7 @@ export function editorMenuCommands(): CommandSpec[] {
 /**
  * Keys that are not app commands: a region's own keys (the grid, the explorer, a dialog), shown
  * in its tooltips and hints (SDB-86). Each says the row of the shortcut map
- * (`docs/ui-guidelines.md`) that lists it, and `scripts/commands.test.mjs` checks it is there.
+ * (`docs/ui/actions.md`) that lists it, and `scripts/commands.test.mjs` checks it is there.
  * A gesture is written with `click` as its key ("Ctrl+click"). No translated string writes a
  * shortcut: it interpolates one of these, or a command's, through `shortcuts.ts`.
  */
@@ -281,6 +281,8 @@ export const KEYS = {
   pasteConnection: { shortcut: "Ctrl+V", where: "Explorer row" },
   openObjectByClick: { shortcut: "Ctrl+click", where: "SQL editor" },
   selectNextOccurrence: { shortcut: "Ctrl+D", where: "SQL editor" },
+  findWholeWord: { shortcut: "Alt+W", where: "SQL editor" },
+  findRegexp: { shortcut: "Alt+R", where: "SQL editor" },
   snippetNext: { shortcut: "Tab", where: "SQL editor" },
   snippetPrevious: { shortcut: "Shift+Tab", where: "SQL editor" },
 } as const satisfies Record<string, { shortcut: string; where: string }>;

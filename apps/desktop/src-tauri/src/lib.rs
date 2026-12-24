@@ -11,6 +11,10 @@ mod dashboard;
 mod diagnostics;
 mod diagram;
 mod dto;
+// The smoke builds' keychain in a file (SDB-538), only with the `e2e` feature.
+mod connection_moves;
+#[cfg(feature = "e2e")]
+mod e2e_keychain;
 mod explorer_databases;
 mod file_dialog;
 mod files;
@@ -96,6 +100,8 @@ struct AppState {
     /// What this app's own command line asked to open (SDB-397), until the page takes it.
     launch: std::sync::Mutex<launch::LaunchSlot>,
     sessions: Mutex<HashMap<String, DesktopSession>>,
+    /// The connections moved to another folder, for sessions that were opening meanwhile.
+    moves: connection_moves::MoveLog,
     history: QueryHistory,
     /// Writes the open tabs to the local store on a deadline (ADR-036).
     tabs: TabKeeper,
@@ -475,6 +481,10 @@ impl AppState {
         let folders = self.folders.read().await;
         let open = folders.folders();
         Ok(OpenFoldersItem {
+            connection_folders: connection_moves::folder_items(
+                &folders.configs(),
+                &folders.shown(),
+            ),
             folders: open
                 .iter()
                 .map(|folder| OpenFolderItem {
@@ -1356,7 +1366,7 @@ async fn list_connections(state: State<'_, AppState>) -> CmdResult<Vec<Connectio
                 sessions
                     .values()
                     .filter(|session| {
-                        session.open.resolved.id == entry.id
+                        session.open.connection_id() == entry.id
                             && session.folder.as_deref() == key.folder()
                     })
                     .find_map(|session| {
@@ -1453,6 +1463,40 @@ async fn recent_connections(state: State<'_, AppState>) -> CmdResult<Vec<RecentC
             })
         })
         .collect())
+}
+
+/// Takes a connection out of the recent ones (SDB-708): the explorer's "Remove from recent".
+/// The connection itself stays.
+#[command]
+async fn forget_recent_connection(
+    connection: ConnectionKeyItem,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CmdResult<()> {
+    let (scope, id) = {
+        let (config, id) = state.connection_config(&connection).await?;
+        (
+            spelaion_config::ConnectionKey::of(&config, &id).store_scope(),
+            id.to_string(),
+        )
+    };
+    state
+        .history
+        .forget_recent_connection(scope, id)
+        .await
+        .map_err(|e| e.to_string())?;
+    announce_recent_connections(&app);
+    Ok(())
+}
+
+/// The core changed the recent connections: every window reads them again.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type, tauri_specta::Event)]
+pub struct RecentConnectionsChanged;
+
+fn announce_recent_connections(app: &AppHandle) {
+    if let Err(e) = RecentConnectionsChanged.emit(app) {
+        eprintln!("the recent connections changed but not every window was told: {e}");
+    }
 }
 
 #[command]
@@ -1675,16 +1719,16 @@ async fn connection_scope(
     ))
 }
 
-/// Whether there is a system keychain. Without one (Linux with no Secret Service running) the
-/// forms cannot offer to save a password: it is asked when connecting.
+/// Whether there is a system keychain and it keeps what is saved. Without one (Linux with no
+/// Secret Service running) the forms cannot offer to save a password: it is asked when connecting.
 #[command]
-async fn keychain_available() -> CmdResult<bool> {
+async fn keychain_state() -> CmdResult<KeychainStateItem> {
     // Over D-Bus on Linux: kept off the async runtime.
     Ok(tokio::task::spawn_blocking(|| {
-        spelaion_config::SecretBackend::keychain_available(&SystemBackend)
+        spelaion_config::SecretBackend::keychain_state(&SystemBackend).into()
     })
     .await
-    .unwrap_or(false))
+    .unwrap_or(KeychainStateItem::Missing))
 }
 
 /// Engines shown when adding a connection, including the ones not supported yet, and after
@@ -1850,6 +1894,28 @@ fn connection_function_problems(lines: Vec<String>) -> Vec<FunctionEntryProblemI
         .into_iter()
         .map(FunctionEntryProblemItem::from)
         .collect()
+}
+
+/// The fields to fill in or to correct before the form can be saved or tested (SDB-741): the
+/// core says which and why, and the form marks each one. For `editing`, in its own folder's
+/// configuration; for a new one, in the folder it would be saved into.
+#[command]
+async fn connection_field_problems(
+    draft: ConnectionDraftItem,
+    editing: Option<ConnectionKeyItem>,
+    repository: Option<String>,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<FieldProblemItem>> {
+    let draft = ConnectionDraft::try_from(draft)?;
+    let config = match &editing {
+        Some(key) => state.connection_config(key).await?.0,
+        None => state.folder_config(repository.as_deref()).await?,
+    };
+    Ok(draft
+        .field_problems(&config, editing.is_some())
+        .into_iter()
+        .map(FieldProblemItem::from)
+        .collect())
 }
 
 /// Whether the form's name is free where the connection would be saved (ADR-116), with the
@@ -2065,72 +2131,6 @@ async fn duplicate_connection(
     })
 }
 
-/// Moves a connection to another folder (`""` for none) in its layer. The core moves its
-/// file, its keychain password and, for a repository connection, what trust pinned for it,
-/// without adding any (ADR-022); its explorer filter, bookmarks, history setting and saved
-/// tabs follow. A connection in use is not moved: the UI disconnects it first.
-#[command]
-async fn move_connection(
-    connection: ConnectionKeyItem,
-    folder: String,
-    state: State<'_, AppState>,
-) -> CmdResult<MovedItem> {
-    let (config, id) = state.connection_config(&connection).await?;
-    let in_use = state
-        .sessions
-        .lock()
-        .await
-        .values()
-        .any(|session| session.open.resolved.id == id);
-    if in_use {
-        return Err("the connection is in use: disconnect it before moving it".into());
-    }
-    // Tabs waiting to be written carry the old identifier: written first, then moved with it.
-    state.tabs.flush().await.map_err(|e| e.to_string())?;
-    let (moved, workspace) = {
-        // Serialize the restriction switch with staging and moving the connection.
-        let _serialized = state.folders.write().await;
-        let destination = spelaion_config::connection_move_target(&config, &id, &folder)
-            .map_err(|e| e.to_string())?;
-        if destination != id {
-            let scope = spelaion_core::agent_workspace(&config, id.source)
-                .ok_or("the workspace for the connection's MCP restriction cannot be read")?;
-            state
-                .history
-                .stage_mcp_connection_move(scope, id.to_string(), destination.to_string())
-                .await
-                .map_err(|e| {
-                    format!("could not carry the MCP restriction to the destination: {e}")
-                })?;
-        }
-        let moved = state.change_trust(|trust| {
-            spelaion_config::move_connection(&config, trust, &id, &folder, &SystemBackend)
-        })?;
-        let workspace = match id.source {
-            Source::User => None,
-            Source::Workspace => Some(spelaion_config::repository_scope(&config)),
-        };
-        (moved, workspace)
-    };
-    let to = moved.id.to_string();
-    let settings = if moved.id == id {
-        Ok(())
-    } else {
-        state
-            .history
-            .move_connection(workspace, id.to_string(), to.clone())
-            .await
-    };
-    state.reload().await;
-    // The file is where the user put it: settings that could not follow are said, not undone.
-    settings
-        .map_err(|e| format!("the connection moved, but its explorer settings did not: {e}"))?;
-    Ok(MovedItem {
-        id: to,
-        password_moved: moved.password_moved,
-    })
-}
-
 /// The text Ctrl+C puts on the clipboard for a connection: without secrets or programs.
 #[command]
 async fn copy_connection(
@@ -2270,6 +2270,7 @@ async fn suggest_connection_name(
 #[command]
 async fn delete_connection(
     connection: ConnectionKeyItem,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> CmdResult<()> {
     let (scope, id) = {
@@ -2287,6 +2288,7 @@ async fn delete_connection(
         .forget_last_database(scope.clone(), id.clone())
         .await;
     let _ = state.history.forget_recent_connection(scope, id).await;
+    announce_recent_connections(&app);
     state.reload().await;
     Ok(())
 }
@@ -2651,6 +2653,7 @@ async fn connect(
     let Some(folder) = state.folder.settled() else {
         return Err("the folder is changing; select a connection again".into());
     };
+    let moves = state.moves.mark();
     let (config, id) = state.connection_config(&connection).await?;
     let trust = TrustStore::load(&state.user_dir).map_err(|e| e.to_string())?;
     let (resolved, history_workspace, connection_folder, definition) = {
@@ -2734,7 +2737,8 @@ async fn connect(
                     LogLevel::Warning,
                     &format!("could not connect to {id}: {message}"),
                 );
-                return Err(message);
+                // What a network profile's program wrote is shown, never logged (ADR-076).
+                return Err(e.shown());
             }
         };
     // Remember in the keychain only if it was asked for and the connection worked.
@@ -2774,6 +2778,9 @@ async fn connect(
         return Err("the folder changed while connecting; select a connection again".into());
     }
     let engine_mark = detected_engine_mark(&open);
+    // Moved to another folder while it was opening: it lands under its identifier now.
+    let id = state.moves.follow(moves, connection_folder.as_deref(), &id);
+    open.moved_to(id.clone());
     let open = Arc::new(open);
     watch_session(&app, session.clone(), &open);
     let old = sessions.insert(
@@ -2814,6 +2821,7 @@ async fn connect(
         .history
         .use_recent_connection(history_workspace, id.to_string())
         .await;
+    announce_recent_connections(window.app_handle());
     let connected = match (was_lost, lost_tunnel) {
         (true, Some(true)) => format!("reconnected to {id} through a new tunnel"),
         (true, _) => format!("reconnected to {id}"),
@@ -2866,14 +2874,14 @@ async fn connect_from_session(
     let (resolved, password, definition) = {
         let config = state.config().await;
         let open = state.open_configs().await;
-        let id = &source_open.resolved.id;
-        let now = definition_now(&config, &open, &trust, id);
+        let id = source_open.connection_id();
+        let now = definition_now(&config, &open, &trust, &id);
         let current = opened
             .as_ref()
             .map(|opened| spelaion_core::session_source::source_session(opened, now.as_ref()));
         match current {
             Some(spelaion_core::session_source::SourceSession::Current) => {
-                (source_open.resolved.clone(), typed.clone(), now)
+                (source_open.resolved_now(), typed.clone(), now)
             }
             Some(spelaion_core::session_source::SourceSession::Changed) | None => {
                 // Edited since the source opened: the saved file, resolved as `connect` does.
@@ -2881,7 +2889,7 @@ async fn connect_from_session(
                 // login) is left to that path.
                 let Ok(fresh) = Resolver::new(&config, &trust, &SystemBackend)
                     .with_open_folders(&config_refs(&open))
-                    .resolve(id)
+                    .resolve(&id)
                 else {
                     return Ok(FromSessionOutcome::ConnectAgain);
                 };
@@ -2917,7 +2925,7 @@ async fn connect_from_session(
     };
     let open = open_connection(resolved, &state.engines(), options, state.results.clone())
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.shown())?;
     // A connection that opens its databases as sessions never moves one with `USE` (ADR-094
     // point 4): the tab opens on the connection's own database, as a PostgreSQL one does.
     if let Some(database) =
@@ -2950,8 +2958,9 @@ async fn connect_from_session(
         open.close().await;
         return Err("the source connection or folder changed while connecting".into());
     }
+    open.moved_to(source_open.connection_id());
     let open = Arc::new(open);
-    let used = open.resolved.id.to_string();
+    let used = open.connection_id().to_string();
     watch_session(&app, session.clone(), &open);
     sessions.insert(
         session,
@@ -2972,6 +2981,7 @@ async fn connect_from_session(
         .history
         .use_recent_connection(history_workspace, used)
         .await;
+    announce_recent_connections(&app);
     Ok(FromSessionOutcome::Connected { server_version })
 }
 
@@ -3045,7 +3055,7 @@ fn watch_session(app: &AppHandle, session: String, open: &Arc<OpenConnection>) {
         }
         // Into the app log by connection (SDB-537): an idle close is routine, a loss is not,
         // and a tunnel that went down is named as such.
-        let id = &watched.resolved.id;
+        let id = watched.connection_id();
         let tunnel_down = watched
             .tunnel_state()
             .and_then(|state| match &*state.borrow() {
@@ -3642,7 +3652,7 @@ pub(crate) async fn start_script(
         &sql,
         spelaion_core::HistoryScope {
             workspace,
-            connection: open.resolved.id.to_string(),
+            connection: open.connection_id().to_string(),
             database: (!open.resolved.params.database.is_empty())
                 .then(|| open.resolved.params.database.clone()),
             switchable_database: spelaion_core::statement_database::switches_database(
@@ -3975,7 +3985,7 @@ async fn variable_values(
     };
     let mut values: HashMap<String, String> = state
         .history
-        .connection_variables(workspace, open.resolved.id.to_string())
+        .connection_variables(workspace, open.connection_id().to_string())
         .await
         .map_err(|e| e.to_string())?
         .into_iter()
@@ -4550,16 +4560,18 @@ async fn open_export_session(
 )> {
     let running = jobs::start(state, kind, job);
     let cancel = running.cancel().clone();
-    let (source_open, open) = open_read_session(state, app, source).await?;
+    let (source_open, open) = open_read_session(state, app, source, kind).await?;
     Ok((source_open, open, cancel, running))
 }
 
 /// A new session opened for reads only from the `source` session's resolved connection and
-/// in-memory password, as an export's is (ADR-034), with the source session itself.
+/// in-memory password, as an export's is (ADR-034), with the source session itself. A data
+/// search's (`kind`) also opens where the search needs no read-only transaction (ADR-091).
 async fn open_read_session(
     state: &AppState,
     app: &AppHandle,
     source: &str,
+    kind: jobs::JobKind,
 ) -> CmdResult<(Arc<OpenConnection>, Arc<OpenConnection>)> {
     let (source_open, password, window) = {
         let sessions = state.sessions.lock().await;
@@ -4585,16 +4597,17 @@ async fn open_read_session(
         // Only reads are ever run there (ADR-034).
         read_only_session: true,
     };
-    match open_connection(
-        source_open.resolved.clone(),
-        &state.engines(),
-        options,
-        state.results.clone(),
-    )
-    .await
-    {
+    let resolved = source_open.resolved_now();
+    let engines = state.engines();
+    let results = state.results.clone();
+    let opened = if kind == jobs::JobKind::DataSearch {
+        spelaion_core::open_data_search_connection(resolved, &engines, options, results).await
+    } else {
+        open_connection(resolved, &engines, options, results).await
+    };
+    match opened {
         Ok(open) => Ok((source_open, Arc::new(open))),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(e.shown()),
     }
 }
 
@@ -4901,6 +4914,13 @@ async fn neighbour_statement(
         spelaion_core::neighbour_statement(dialect.as_ref(), &sql, offset as usize, forward)
             .map(TextSpan::from),
     )
+}
+
+/// The functions the SQL editor suggests on `engine`, from the core's lists (SDB-753); none for
+/// an engine without one. They never change while the app runs: the editor asks once.
+#[command]
+fn suggested_functions(engine: String) -> CmdResult<Vec<spelaion_core::SuggestedFunction>> {
+    Ok(spelaion_core::suggested_functions(engine_named(&engine)?))
 }
 
 /// Sorts a result by columns in the core, the first key being the most significant (no keys
@@ -5555,7 +5575,8 @@ fn data_search_limits() -> DataSearchLimitsItem {
 
 /// Searches a value in the chosen tables of `source`'s connection (ADR-043): the core writes
 /// one read per table with the value bound as a parameter, in a new session opened for reads
-/// only, each table inside the engine's read-only transaction. Each table's start and end go to
+/// only, each table inside the engine's read-only transaction (or, on a server that has none
+/// that holds and was checked, base tables only: ADR-091). Each table's start and end go to
 /// `on_event`, its ticket to `job`; `cancel_job` stops it.
 #[command]
 async fn data_search(
@@ -6700,7 +6721,7 @@ async fn apply_new_schema(
     };
     let scope = spelaion_core::HistoryScope {
         workspace,
-        connection: open.resolved.id.to_string(),
+        connection: open.connection_id().to_string(),
         database: (!open.resolved.params.database.is_empty())
             .then(|| open.resolved.params.database.clone()),
         switchable_database: spelaion_core::statement_database::switches_database(
@@ -7631,6 +7652,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             files::recent_files,
             files::forget_recent_file,
             recent_connections,
+            forget_recent_connection,
             files::restore_tabs_for_workspace,
             files::save_tabs,
             files::flush_tabs,
@@ -7657,7 +7679,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             plugins::plugin_processes,
             plugins::plugin_restart,
             engine_catalog,
-            keychain_available,
+            keychain_state,
             list_tunnels,
             test_connection,
             add_connection,
@@ -7667,7 +7689,10 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             delete_connection,
             change_connection_engine,
             duplicate_connection,
-            move_connection,
+            connection_moves::move_connection,
+            connection_moves::move_connection_folder,
+            connection_moves::create_connection_folder,
+            connection_moves::delete_connection_folder,
             copy_connection,
             paste_connection,
             get_connection_name_pattern,
@@ -7786,6 +7811,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             statements_from_cursor,
             statement_to_run,
             script_outline,
+            suggested_functions,
             neighbour_statement,
             create_database,
             script_risks,
@@ -7866,6 +7892,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             transpose_rows,
             draft_tls_warning,
             connection_function_problems,
+            connection_field_problems,
             connection_name_check,
             set_session_read_only,
             load_estimate,
@@ -7931,6 +7958,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             plugins::PluginInstallChanged,
             plugins::PluginsChanged,
             preferences_sync::PreferencesChanged,
+            RecentConnectionsChanged,
+            connection_moves::ConnectionsMoved,
             launch::LaunchRequested,
             approvals::ApprovalsChanged,
             update_state::UpdateChanged,
@@ -8099,6 +8128,13 @@ fn open_history(user_dir: &Path, log: &AppLog) -> QueryHistory {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // A smoke build keeps its passwords in the smoke's own file, never the user's keychain
+    // (SDB-538): chosen before anything reads a keychain, and only with the `e2e` feature.
+    #[cfg(feature = "e2e")]
+    if let Err(e) = e2e_keychain::from_env() {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
     let builder = specta_builder();
     #[cfg(debug_assertions)]
     if let Err(e) =
@@ -8229,6 +8265,7 @@ pub fn run() {
         startup_plan: std::sync::Mutex::new(startup_plan),
         launch: std::sync::Mutex::new(launch_slot),
         sessions: Mutex::new(HashMap::new()),
+        moves: connection_moves::MoveLog::default(),
         history,
         tabs,
         pending: Pending::default(),
