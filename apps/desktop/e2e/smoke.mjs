@@ -9052,7 +9052,7 @@ try {
   }
 
   // Needs (e2e/steps.mjs): in the explorer's PostgreSQL session the accounts step opened.
-  step("object details: a partitioned table's Partitions tab and node in the explorer (SDB-393)", { needs: ["accounts: a new role with its password masked, locked and dropped from the explorer"] });
+  step("object details: a partitioned table's Partitions, Properties and Dependencies tabs, told by its engine (SDB-393, SDB-775)", { needs: ["accounts: a new role with its password masked, locked and dropped from the explorer"] });
   {
     const part = own("smoke_part");
     const created = await newQuery(
@@ -9081,16 +9081,32 @@ try {
       if ((await tables.getAttribute("aria-expanded")) !== "true") await tables.click();
       await partRow.waitFor();
       await partRow.locator(".twisty").click();
-      // A partitioned table always has its Partitions: listed when the engine tells them. It is the
-      // only partitioned table open in the explorer.
+      // It is the only table open in the explorer, so its nodes are the only ones with their names.
       const partitionsFolder = pgNode.getByRole("treeitem", { name: "Partitions", exact: true });
       await partitionsFolder.dblclick();
       const partitions = page.getByRole("region", { name: `Partitions of ${part}` });
-      // The pinned plugin may not list partitions yet (its protocol is older than 1.2): it says so.
-      await partitions.getByText(`${part}_2025`).or(partitions.getByText("does not list partitions yet", { exact: false })).first().waitFor();
+      // The pinned plugin tells them: one that stops doing it fails here.
+      await partitions.locator("tbody tr", { hasText: `${part}_2025` }).waitFor();
+      await partitions.getByText("Partitioned by range on at.", { exact: true }).waitFor();
+      await partitions.getByText("1 item", { exact: true }).waitFor();
       await shot("sdb-393-partitions");
       await page.keyboard.press("Control+w");
       await partitions.waitFor({ state: "detached" });
+      await pgNode.getByRole("treeitem", { name: "Properties", exact: true }).dblclick();
+      const properties = page.getByRole("region", { name: `Properties of ${part}` });
+      await properties.locator("tbody tr", { hasText: "Owner" }).waitFor();
+      await page.keyboard.press("Control+w");
+      await properties.waitFor({ state: "detached" });
+      // Nothing uses it, and PostgreSQL does not record which functions do: the tab says that none
+      // is recorded, never that there are zero.
+      await pgNode.getByRole("treeitem", { name: "Dependencies", exact: true }).dblclick();
+      const dependencies = page.getByRole("region", { name: `Dependencies of ${part}` });
+      await dependencies.getByText(`No dependency of ${part} is recorded, but it may have some.`, { exact: true }).waitFor();
+      await dependencies.getByText("so some may be missing: function.", { exact: false }).waitFor();
+      assert.equal(await dependencies.getByText("No items to show.").or(dependencies.getByText("0 items")).count(), 0);
+      await shot("sdb-775-not-recorded");
+      await page.keyboard.press("Control+w");
+      await dependencies.waitFor({ state: "detached" });
       await partRow.locator(".twisty").click();
     } catch (error) {
       await page.keyboard.press("Escape").catch(() => {});
