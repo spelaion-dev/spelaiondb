@@ -1178,7 +1178,16 @@
     "created": "Created",
     "updated": "Updated",
     "options": "Options",
-    "persistence": "Persistence"
+    "persistence": "Persistence",
+    "row_format": "Row format",
+    "security_type": "SQL security",
+    "check_option": "Check option",
+    "filegroup": "Filegroup",
+    "partition_scheme": "Partition scheme",
+    "compression": "Compression",
+    "temporal_type": "Temporal table",
+    "memory_optimized": "Memory-optimized",
+    "file": "File"
   },
   "dependencyKinds": {
     "table": "Table",
