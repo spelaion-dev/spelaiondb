@@ -20,9 +20,15 @@
 //! last. A write is one call after `doc(path)` or `collection(path)`, and nothing follows it:
 //! `set(data)` replaces the document or creates it, `set(data, {"merge": true})` changes only the
 //! fields given, `update(data)` does so on a document that exists, its keys being field paths
-//! (`"address.city"`), `delete()` deletes one document (not what is below it). Operators are the libraries' own: `==`, `!=`, `<`, `<=`, `>`, `>=`, `array-contains`,
-//! `array-contains-any`, `in` and `not-in`. Values are JSON (strings also in single quotes) and
-//! `timestamp("…")` and `ref("path")`. Everything else is refused with its position.
+//! (`"address.city"`), `delete()` deletes one document (not what is below it). Operators are the
+//! libraries' own: `==`, `!=`, `<`, `<=`, `>`, `>=`, `array-contains`, `array-contains-any`, `in`
+//! and `not-in`. Values are JSON (strings also in single quotes) and `timestamp("…")` and
+//! `ref("path")`. Everything else is refused with its position.
+//!
+//! A field that `set` or `update` writes may also be one of the libraries' special values
+//! ([`Special`]). `serverTimestamp()`, `increment(n)`, `arrayUnion(…)` and `arrayRemove(…)` are
+//! worked out by the server, in the write's `updateTransforms`; `deleteField()` is a path in the
+//! `updateMask` with no value. `add` takes none: `createDocument` has no transforms.
 //!
 //! Every write is of one document, which the statement names or `add` makes: no statement
 //! changes or deletes by a filter. The guard reads the request, not the text
@@ -120,15 +126,33 @@ fn commit_is_known(commit: &Value) -> bool {
         write.as_object().is_some_and(|write| {
             let one_kind = write.contains_key("update") != write.contains_key("delete");
             one_kind
-                && write.keys().all(|key| {
-                    matches!(
-                        key.as_str(),
-                        "update" | "delete" | "updateMask" | "currentDocument"
-                    )
+                && write.iter().all(|(key, value)| match key.as_str() {
+                    "update" | "delete" | "updateMask" | "currentDocument" => true,
+                    "updateTransforms" => {
+                        write.contains_key("update")
+                            && value
+                                .as_array()
+                                .is_some_and(|t| !t.is_empty() && t.iter().all(transform_is_known))
+                    }
+                    _ => false,
                 })
         })
     };
     !writes.is_empty() && writes.iter().all(known)
+}
+
+/// Whether a write's transform is one of those written here ([`Special::transform`]): a field's
+/// path and one thing to do with it.
+fn transform_is_known(transform: &Value) -> bool {
+    let Some(transform) = transform.as_object().filter(|t| t.len() == 2) else {
+        return false;
+    };
+    transform.iter().all(|(key, value)| match key.as_str() {
+        "fieldPath" => value.is_string(),
+        "setToServerValue" => value == "REQUEST_TIME",
+        "increment" | "appendMissingElements" | "removeAllFromArray" => value.is_object(),
+        _ => false,
+    }) && transform.contains_key("fieldPath")
 }
 
 // ------------------------------------------------------------------------------ splitting
@@ -476,19 +500,6 @@ fn writable(value: &Literal, at: usize) -> Result<(), RequestError> {
     }
 }
 
-/// The fields a merge changes: each value of `entries` that is not a map with something in it,
-/// by its path. A field beside them, at any depth, is not among them and stays as it is.
-fn merged_paths(entries: &[(String, Literal)], above: &mut Vec<String>, out: &mut Vec<String>) {
-    for (name, item) in entries {
-        above.push(name.clone());
-        match item {
-            Literal::Map(inner) if !inner.is_empty() => merged_paths(inner, above, out),
-            _ => out.push(joined(above)),
-        }
-        above.pop();
-    }
-}
-
 /// Puts `value` at `path` in a document's `fields`, with the maps on the way to it.
 fn put_field(fields: &mut Map<String, Value>, path: &[String], value: Value) {
     let (name, below) = path.split_first().expect("a path has a segment");
@@ -560,9 +571,168 @@ impl Literal {
     }
 }
 
-/// The REST form of a document's fields.
-fn fields_of(data: &Literal, root: &str) -> Value {
-    data.value(root)["mapValue"]["fields"].take()
+/// What a field is given that is not a value: the libraries' special values.
+#[derive(Debug, Clone)]
+enum Special {
+    /// `serverTimestamp()`: when the server applies the write.
+    ServerTime,
+    /// `increment(n)`: the number there and `n`, or `n` when there is no number.
+    Increment(Literal),
+    /// `arrayUnion(…)`: those of these that the list does not have, at its end.
+    Union(Vec<Literal>),
+    /// `arrayRemove(…)`: the list without any of these.
+    Remove(Vec<Literal>),
+    /// `deleteField()`: the field is no longer there.
+    Delete,
+}
+
+impl Special {
+    /// The names they are written with.
+    const NAMES: [&'static str; 5] = [
+        "serverTimestamp",
+        "increment",
+        "arrayUnion",
+        "arrayRemove",
+        "deleteField",
+    ];
+
+    /// What the server does with the field at `path`, or `None` for one that is deleted, which
+    /// the mask says.
+    fn transform(&self, path: &[String], root: &str) -> Option<Value> {
+        let list = |items: &[Literal]| {
+            let values: Vec<Value> = items.iter().map(|item| item.value(root)).collect();
+            json!({"values": values})
+        };
+        let (kind, value) = match self {
+            Special::ServerTime => ("setToServerValue", json!("REQUEST_TIME")),
+            Special::Increment(by) => ("increment", by.value(root)),
+            Special::Union(items) => ("appendMissingElements", list(items)),
+            Special::Remove(items) => ("removeAllFromArray", list(items)),
+            Special::Delete => return None,
+        };
+        Some(json!({"fieldPath": joined(path), kind: value}))
+    }
+}
+
+/// What a write gives a field.
+#[derive(Debug, Clone)]
+enum Field {
+    /// A plain value that is not a map.
+    Value(Literal),
+    /// A map, in which there may be special values.
+    Map(Vec<(String, Field)>),
+    /// A special value and where it was written.
+    Special(Special, usize),
+}
+
+impl Field {
+    /// How many maps and lists are one inside another here, as [`Literal::depth`] counts them.
+    fn depth(&self) -> usize {
+        match self {
+            Field::Value(value) => value.depth(),
+            Field::Map(entries) => 1 + entries.iter().map(|(_, f)| f.depth()).max().unwrap_or(0),
+            Field::Special(Special::Union(items) | Special::Remove(items), _) => {
+                1 + items.iter().map(Literal::depth).max().unwrap_or(0)
+            }
+            Field::Special(Special::ServerTime | Special::Increment(_) | Special::Delete, _) => 0,
+        }
+    }
+
+    /// Every name in it, at any depth, is one that can be written.
+    fn writable(&self, at: usize) -> Result<(), RequestError> {
+        match self {
+            Field::Value(value) => writable(value, at),
+            Field::Map(entries) => entries.iter().try_for_each(|(name, item)| {
+                writable_name(name, at)?;
+                item.writable(at)
+            }),
+            Field::Special(Special::Union(items) | Special::Remove(items), _) => {
+                items.iter().try_for_each(|item| writable(item, at))
+            }
+            Field::Special(Special::ServerTime | Special::Increment(_) | Special::Delete, _) => {
+                Ok(())
+            }
+        }
+    }
+
+    /// Its REST form, without the special values in it; `None` when it is one.
+    fn value(&self, root: &str) -> Option<Value> {
+        match self {
+            Field::Value(value) => Some(value.value(root)),
+            Field::Map(entries) => Some(json!({"mapValue": {"fields": fields_of(entries, root)}})),
+            Field::Special(..) => None,
+        }
+    }
+
+    /// Where the first `deleteField()` in it was written.
+    fn deletion(&self) -> Option<usize> {
+        match self {
+            Field::Special(Special::Delete, at) => Some(*at),
+            Field::Map(entries) => entries.iter().find_map(|(_, item)| item.deletion()),
+            Field::Value(_) | Field::Special(..) => None,
+        }
+    }
+
+    /// Where the first special value in it was written.
+    fn special(&self) -> Option<usize> {
+        match self {
+            Field::Special(_, at) => Some(*at),
+            Field::Map(entries) => entries.iter().find_map(|(_, item)| item.special()),
+            Field::Value(_) => None,
+        }
+    }
+
+    /// Adds to `out` what the server is to do with this field, at `path`, and with those in it.
+    fn transforms(&self, path: &mut Vec<String>, root: &str, out: &mut Vec<Value>) {
+        match self {
+            Field::Value(_) => {}
+            Field::Map(entries) => {
+                for (name, item) in entries {
+                    path.push(name.clone());
+                    item.transforms(path, root, out);
+                    path.pop();
+                }
+            }
+            Field::Special(special, _) => out.extend(special.transform(path, root)),
+        }
+    }
+
+    /// Adds to `out` the paths a merge of this field, at `path`, changes: each value in it that
+    /// is not a map with something inside, and each field it deletes. A field beside them, at any
+    /// depth, is not among them and stays as it is; what the server works out is in the
+    /// transforms.
+    fn merged_paths(&self, path: &mut Vec<String>, out: &mut Vec<String>) {
+        match self {
+            Field::Map(entries) if !entries.is_empty() => {
+                for (name, item) in entries {
+                    path.push(name.clone());
+                    item.merged_paths(path, out);
+                    path.pop();
+                }
+            }
+            Field::Value(_) | Field::Map(_) | Field::Special(Special::Delete, _) => {
+                out.push(joined(path));
+            }
+            Field::Special(..) => {}
+        }
+    }
+}
+
+/// The REST form of a document's fields, without its special values.
+fn fields_of(entries: &[(String, Field)], root: &str) -> Value {
+    let fields: Map<String, Value> = entries
+        .iter()
+        .filter_map(|(name, item)| Some((name.clone(), item.value(root)?)))
+        .collect();
+    Value::Object(fields)
+}
+
+/// Gives a write its transforms, if it has any.
+fn transformed(mut write: Value, transforms: Vec<Value>) -> Value {
+    if !transforms.is_empty() {
+        write["updateTransforms"] = Value::Array(transforms);
+    }
+    write
 }
 
 /// The whole name of what a collection is in: a document, or the root when `parent` is empty.
@@ -763,13 +933,13 @@ impl<'a> Parser<'a> {
     }
 
     /// A document's data, `{…}`, and where it starts.
-    fn data(&mut self, method: &str) -> Result<(Vec<(String, Literal)>, usize), RequestError> {
+    fn data(&mut self, method: &str) -> Result<(Vec<(String, Field)>, usize), RequestError> {
         self.skip_space();
         let at = self.pos;
         // The document's own brackets are not a level of any field's value.
-        match self.literal_within(MAX_DEPTH + 1) {
-            Ok(Literal::Map(entries)) => Ok((entries, at)),
-            Ok(_) => Err(error(
+        match self.field_within(MAX_DEPTH + 1) {
+            Ok(Field::Map(entries)) => Ok((entries, at)),
+            Ok(Field::Value(_) | Field::Special(..)) => Err(error(
                 at,
                 format!("{method}(…) takes a document's fields: {{ \"name\": value }}"),
             )),
@@ -795,15 +965,28 @@ impl<'a> Parser<'a> {
             .ok_or_else(|| error(options_at, "set's only option is {\"merge\": true}"))?;
             self.expect(b')')?;
         }
-        let data = Literal::Map(entries);
-        writable(&data, at)?;
-        let mut write = json!({"update": {"name": name, "fields": fields_of(&data, root)}});
-        if merge && let Literal::Map(entries) = &data {
+        let data = Field::Map(entries);
+        data.writable(at)?;
+        if !merge && let Some(deletion_at) = data.deletion() {
+            return Err(error(
+                deletion_at,
+                "deleteField() needs {\"merge\": true} here: without it, set(…) leaves only the fields it is given",
+            ));
+        }
+        let Field::Map(entries) = &data else {
+            unreachable!("made above");
+        };
+        let mut write = json!({"update": {"name": name, "fields": fields_of(entries, root)}});
+        if merge {
             let mut paths = Vec::new();
-            merged_paths(entries, &mut Vec::new(), &mut paths);
+            for (name, item) in entries {
+                item.merged_paths(&mut vec![name.clone()], &mut paths);
+            }
             write["updateMask"] = json!({"fieldPaths": paths});
         }
-        Ok(write)
+        let mut transforms = Vec::new();
+        data.transforms(&mut Vec::new(), root, &mut transforms);
+        Ok(transformed(write, transforms))
     }
 
     /// `update(data)`, after its bracket: each key is a field's path, whose whole value is
@@ -814,11 +997,19 @@ impl<'a> Parser<'a> {
         if entries.is_empty() {
             return Err(error(at, "update(…) takes at least one field"));
         }
-        let mut changes: Vec<(Vec<String>, Literal)> = Vec::new();
+        let mut changes: Vec<(Vec<String>, Field)> = Vec::new();
         for (key, item) in entries {
             let path = field_segments(&key, at)?;
             path.iter().try_for_each(|name| writable_name(name, at))?;
-            writable(&item, at)?;
+            item.writable(at)?;
+            if let Field::Map(_) = &item
+                && let Some(deletion_at) = item.deletion()
+            {
+                return Err(error(
+                    deletion_at,
+                    "in update(…), deleteField() is given to a field's whole path: \"a.b\": deleteField()",
+                ));
+            }
             // Each name of the path but the first is inside a map.
             if path.len() - 1 + item.depth() > MAX_DEPTH {
                 return Err(too_deep(at));
@@ -844,16 +1035,30 @@ impl<'a> Parser<'a> {
                 ));
             }
         }
-        let paths: Vec<String> = changes.iter().map(|(path, _)| joined(path)).collect();
+        // A field the server works out is not in the mask, which would first delete it; one that is
+        // deleted is there without a value.
+        let mut paths = Vec::new();
         let mut fields = Map::new();
+        let mut transforms = Vec::new();
         for (path, item) in &changes {
-            put_field(&mut fields, path, item.value(root));
+            match item.value(root) {
+                Some(value) => {
+                    paths.push(joined(path));
+                    put_field(&mut fields, path, value);
+                }
+                None if item.deletion().is_some() => paths.push(joined(path)),
+                None => {}
+            }
+            item.transforms(&mut path.clone(), root, &mut transforms);
         }
-        Ok(json!({
-            "update": {"name": name, "fields": fields},
-            "updateMask": {"fieldPaths": paths},
-            "currentDocument": {"exists": true},
-        }))
+        Ok(transformed(
+            json!({
+                "update": {"name": name, "fields": fields},
+                "updateMask": {"fieldPaths": paths},
+                "currentDocument": {"exists": true},
+            }),
+            transforms,
+        ))
     }
 
     /// `add(data)`, after its bracket: a new document of the collection, whose id the server
@@ -862,12 +1067,18 @@ impl<'a> Parser<'a> {
         let (entries, at) = self.data("add")?;
         self.expect(b')')?;
         self.nothing_after("add")?;
-        let data = Literal::Map(entries);
-        writable(&data, at)?;
+        let data = Field::Map(entries);
+        data.writable(at)?;
+        if let Some(special_at) = data.special() {
+            return Err(error(
+                special_at,
+                "add(…) takes no special value: give the document an id, doc(\"collection/id\").set(…)",
+            ));
+        }
         Ok(json!({"create": {
             "parent": parent_name(root, parent),
             "collectionId": id,
-            "document": {"fields": fields_of(&data, root)},
+            "document": {"fields": data.value(root).expect("a map")["mapValue"]["fields"]},
         }}))
     }
 
@@ -1239,32 +1450,9 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
-            Some(b'{') => {
-                self.pos += 1;
-                let mut entries: Vec<(String, Literal)> = Vec::new();
-                self.skip_space();
-                if self.peek() == Some(b'}') {
-                    self.pos += 1;
-                    return Ok(Literal::Map(entries));
-                }
-                loop {
-                    let (key, key_at) = self.string_argument()?;
-                    if entries.iter().any(|(k, _)| *k == key) {
-                        return Err(error(key_at, format!("the key {key:?} is given twice")));
-                    }
-                    self.expect(b':')?;
-                    entries.push((key, self.literal_within(levels - 1)?));
-                    self.skip_space();
-                    match self.peek() {
-                        Some(b',') => self.pos += 1,
-                        Some(b'}') => {
-                            self.pos += 1;
-                            return Ok(Literal::Map(entries));
-                        }
-                        _ => return Err(self.error("expected `,` or `}`")),
-                    }
-                }
-            }
+            Some(b'{') => Ok(Literal::Map(
+                self.entries(|parser| parser.literal_within(levels - 1))?,
+            )),
             Some(b'-' | b'0'..=b'9') => self.number(),
             Some(_) => {
                 let word = self.word().ok_or_else(|| self.error("expected a value"))?;
@@ -1286,11 +1474,105 @@ impl<'a> Parser<'a> {
                         document_path(&path, path_at)?;
                         Ok(Literal::Reference(path))
                     }
+                    _ if Special::NAMES.contains(&word) => Err(error(
+                        at,
+                        format!(
+                            "{word}(…) is only what a field is given in set(…) or update(…), not in a list or a query"
+                        ),
+                    )),
                     _ => Err(error(at, format!("{word} is not a value"))),
                 }
             }
             None => Err(self.error("expected a value")),
         }
+    }
+
+    /// A map from its `{` to its `}`, each value read by `item`.
+    fn entries<T>(
+        &mut self,
+        mut item: impl FnMut(&mut Self) -> Result<T, RequestError>,
+    ) -> Result<Vec<(String, T)>, RequestError> {
+        self.expect(b'{')?;
+        let mut entries: Vec<(String, T)> = Vec::new();
+        self.skip_space();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Ok(entries);
+        }
+        loop {
+            let (key, key_at) = self.string_argument()?;
+            if entries.iter().any(|(k, _)| *k == key) {
+                return Err(error(key_at, format!("the key {key:?} is given twice")));
+            }
+            self.expect(b':')?;
+            entries.push((key, item(self)?));
+            self.skip_space();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b'}') => {
+                    self.pos += 1;
+                    return Ok(entries);
+                }
+                _ => return Err(self.error("expected `,` or `}`")),
+            }
+        }
+    }
+
+    /// What a write gives a field, with at most `levels` maps and lists one inside another: a
+    /// value or a special one, itself or inside maps.
+    fn field_within(&mut self, levels: usize) -> Result<Field, RequestError> {
+        self.skip_space();
+        let at = self.pos;
+        if self.peek() == Some(b'{') {
+            if levels == 0 {
+                return Err(too_deep(at));
+            }
+            return Ok(Field::Map(
+                self.entries(|parser| parser.field_within(levels - 1))?,
+            ));
+        }
+        let special = match self.word() {
+            Some("serverTimestamp") => {
+                self.expect(b'(')?;
+                self.expect(b')')?;
+                Special::ServerTime
+            }
+            Some("deleteField") => {
+                self.expect(b'(')?;
+                self.expect(b')')?;
+                Special::Delete
+            }
+            Some("increment") => {
+                self.expect(b'(')?;
+                self.skip_space();
+                let by_at = self.pos;
+                let by = match self.literal()? {
+                    by @ (Literal::Integer(_) | Literal::Double(_)) => by,
+                    _ => return Err(error(by_at, "increment(…) takes a number")),
+                };
+                self.expect(b')')?;
+                Special::Increment(by)
+            }
+            Some("arrayUnion") => Special::Union(self.elements(levels, at)?),
+            Some("arrayRemove") => Special::Remove(self.elements(levels, at)?),
+            _ => {
+                self.pos = at;
+                return Ok(Field::Value(self.literal_within(levels)?));
+            }
+        };
+        Ok(Field::Special(special, at))
+    }
+
+    /// The elements `arrayUnion(…)` or `arrayRemove(…)`, written at `at`, is given: at least one.
+    /// The list they are for is a level.
+    fn elements(&mut self, levels: usize, at: usize) -> Result<Vec<Literal>, RequestError> {
+        let within = levels.checked_sub(1).ok_or_else(|| too_deep(at))?;
+        self.expect(b'(')?;
+        let mut items = vec![self.literal_within(within)?];
+        while self.more_arguments()? {
+            items.push(self.literal_within(within)?);
+        }
+        Ok(items)
     }
 
     /// A number as JSON writes it.
@@ -1871,6 +2153,147 @@ mod tests {
     }
 
     #[test]
+    fn what_the_server_works_out_is_a_transform_and_not_in_the_mask() {
+        let name = format!("{ROOT}/users/alice");
+        assert_eq!(
+            write(
+                r#"doc("users/alice").update({"n": increment(-2), "x.`y z`": increment(0.5), "seen": serverTimestamp(), "tags": arrayUnion("a", {"b": 1}), "old": arrayRemove(ref("users/bob")), "gone.away": deleteField(), "m": {"at": serverTimestamp(), "k": 1}})"#
+            ),
+            json!({
+                "update": {"name": name, "fields": {
+                    "m": {"mapValue": {"fields": {"k": {"integerValue": "1"}}}},
+                }},
+                "updateMask": {"fieldPaths": ["gone.away", "m"]},
+                "currentDocument": {"exists": true},
+                "updateTransforms": [
+                    {"fieldPath": "n", "increment": {"integerValue": "-2"}},
+                    {"fieldPath": "x.`y z`", "increment": {"doubleValue": 0.5}},
+                    {"fieldPath": "seen", "setToServerValue": "REQUEST_TIME"},
+                    {"fieldPath": "tags", "appendMissingElements": {"values": [
+                        {"stringValue": "a"},
+                        {"mapValue": {"fields": {"b": {"integerValue": "1"}}}}]}},
+                    {"fieldPath": "old", "removeAllFromArray": {"values": [
+                        {"referenceValue": format!("{ROOT}/users/bob")}]}},
+                    {"fieldPath": "m.at", "setToServerValue": "REQUEST_TIME"},
+                ],
+            })
+        );
+        // A write of nothing else has a mask, and empty: without one it would replace the document.
+        assert_eq!(
+            write(r#"doc("users/alice").update({"n": increment(1)})"#)["updateMask"],
+            json!({"fieldPaths": []})
+        );
+        // The whole document, and the fields the server works out: no mask.
+        assert_eq!(
+            write(r#"doc("users/alice").set({"a": 1, "at": serverTimestamp()})"#),
+            json!({
+                "update": {"name": name, "fields": {"a": {"integerValue": "1"}}},
+                "updateTransforms": [{"fieldPath": "at", "setToServerValue": "REQUEST_TIME"}],
+            })
+        );
+        let merged = write(
+            r#"doc("users/alice").set({"m": {"n": increment(1), "gone": deleteField()}, "only": {"at": serverTimestamp()}}, {"merge": true})"#,
+        );
+        assert_eq!(merged["updateMask"], json!({"fieldPaths": ["m.gone"]}));
+        assert_eq!(
+            merged["updateTransforms"],
+            json!([
+                {"fieldPath": "m.n", "increment": {"integerValue": "1"}},
+                {"fieldPath": "only.at", "setToServerValue": "REQUEST_TIME"},
+            ])
+        );
+        // Deleting a field takes no transform.
+        assert!(
+            write(r#"doc("users/alice").update({"a": deleteField()})"#)
+                .get("updateTransforms")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_special_value_where_it_means_nothing_is_refused_at_its_place() {
+        for (statement, place, why) in [
+            (
+                r#"doc("u/a").set({"a": {"b": deleteField()}})"#,
+                "deleteField",
+                "needs {\"merge\": true}",
+            ),
+            (
+                r#"doc("u/a").update({"a": {"b": deleteField()}})"#,
+                "deleteField",
+                "whole path",
+            ),
+            (
+                r#"collection("u").add({"n": 1, "at": serverTimestamp()})"#,
+                "serverTimestamp",
+                "add(…) takes no special value",
+            ),
+            (
+                r#"doc("u/a").set({"a": [serverTimestamp()]})"#,
+                "serverTimestamp",
+                "not in a list",
+            ),
+            (
+                r#"doc("u/a").update({"a": arrayUnion(increment(1))})"#,
+                "increment",
+                "not in a list",
+            ),
+            (
+                r#"collection("u").where("a", "<", serverTimestamp())"#,
+                "serverTimestamp",
+                "or a query",
+            ),
+            (
+                r#"doc("u/a").update({"a": increment("1")})"#,
+                r#""1""#,
+                "takes a number",
+            ),
+            (
+                r#"doc("u/a").update({"a": increment()})"#,
+                ")})",
+                "expected a value",
+            ),
+            (
+                r#"doc("u/a").update({"a": arrayUnion()})"#,
+                ")})",
+                "expected a value",
+            ),
+            (
+                r#"doc("u/a").update({"a": serverTimestamp(1)})"#,
+                "1)",
+                "expected `)`",
+            ),
+            (
+                r#"doc("u/a").set(serverTimestamp())"#,
+                "serverTimestamp",
+                "takes a document's fields",
+            ),
+            (
+                r#"doc("u/a").update({"a": arrayUnion({"__x__": 1})})"#,
+                "{\"a\"",
+                "reserves",
+            ),
+            (
+                r#"doc("u/a").update({"a": increment(1), "a.b": 1})"#,
+                "{\"a\"",
+                "a.b is inside a",
+            ),
+        ] {
+            let e = refused(statement);
+            assert!(e.message.contains(why), "{statement}: {e}");
+            assert_eq!(e.position, statement.find(place).unwrap(), "{statement}");
+        }
+        // The list the elements are for is a level of the field's value.
+        let nested = |n: usize| {
+            let (open, close) = ("[".repeat(n), "]".repeat(n));
+            format!(r#"doc("u/a").set({{"a": arrayUnion({open}{close})}})"#)
+        };
+        assert!(to_request(&nested(MAX_DEPTH - 1), DB).is_ok());
+        assert!(refused(&nested(MAX_DEPTH)).message.contains("20"));
+        assert!(to_request(&nested(100_000), DB).is_err());
+    }
+
+    #[test]
     fn delete_is_of_one_document_and_add_leaves_its_id_to_the_server() {
         assert_eq!(
             write(r#"doc("users/alice").delete()"#),
@@ -1907,10 +2330,7 @@ mod tests {
                 r#"doc("u/a").set({"a": 1}, {"merge": true}, 1)"#,
                 "expected",
             ),
-            (
-                r#"doc("u/a").set({"a": serverTimestamp()})"#,
-                "is not a value",
-            ),
+            (r#"doc("u/a").set({"a": now()})"#, "is not a value"),
             (r#"doc("u/a").set({"": 1})"#, "name is empty"),
             (r#"doc("u/a").set({"m": [{"__x__": 1}]})"#, "reserves"),
             (r#"doc("u/a").set({"a": 1}).get()"#, "nothing follows set"),
@@ -1957,6 +2377,17 @@ mod tests {
             json!({"commit": {"writes": [{"delete": "x"}, {"verify": "x"}]}}),
             json!({"commit": {"writes": [{"delete": "x", "update": {}}]}}),
             json!({"commit": {"writes": [{"update": {}, "updateTransforms": []}]}}),
+            json!({"commit": {"writes": [{"update": {}, "updateTransforms": {}}]}}),
+            json!({"commit": {"writes": [{"update": {}, "updateTransforms": [{"fieldPath": "a"}]}]}}),
+            json!({"commit": {"writes": [{"update": {}, "updateTransforms": [
+                {"fieldPath": "a", "maximum": {"integerValue": "1"}}]}]}}),
+            json!({"commit": {"writes": [{"update": {}, "updateTransforms": [
+                {"increment": {}, "setToServerValue": "REQUEST_TIME"}]}]}}),
+            json!({"commit": {"writes": [{"update": {}, "updateTransforms": [
+                {"fieldPath": "a", "increment": {"integerValue": "1"}},
+                {"fieldPath": "b", "setToServerValue": "OTHER"}]}]}}),
+            json!({"commit": {"writes": [{"delete": "x", "updateTransforms": [
+                {"fieldPath": "a", "setToServerValue": "REQUEST_TIME"}]}]}}),
             json!({"commit": {"writes": [{"delete": "x"}], "transaction": "t"}}),
             json!({"get": {}, "commit": {}}),
             json!({"batchWrite": {}}),
