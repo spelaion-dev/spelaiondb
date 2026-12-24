@@ -238,7 +238,8 @@ impl KnownHosts {
         }
     }
 
-    /// The user's and SpelaionDB's: after the teams', the first that names the host decides.
+    /// The user's and SpelaionDB's: after the teams', the first that names the host decides. A
+    /// key any of them revokes is refused, whichever file decides.
     fn own_files(&self) -> impl Iterator<Item = &PathBuf> {
         self.user_file.iter().chain(std::iter::once(&self.app_file))
     }
@@ -422,6 +423,8 @@ fn parse_key<'a>(
     }
 }
 
+const REVOKED: &str = "the server key is revoked";
+
 /// What one file's lines for a host say of the key presented. Classical and hybrid pins are
 /// counted apart: once a hybrid key is pinned, the classical pins no longer decide.
 #[derive(Default)]
@@ -452,7 +455,7 @@ impl Pins {
                 self.matched |= matches;
             }
             Marker::Revoked if matches => {
-                return Some(HostFile::Refused(line, "the server key is revoked".into()));
+                return Some(HostFile::Refused(line, REVOKED.into()));
             }
             Marker::Revoked | Marker::Authority => {
                 self.unsupported.get_or_insert(line);
@@ -517,6 +520,72 @@ fn check_contents(content: &str, host: &str, port: u16, presented: &PublicKey) -
     pins.verdict()
 }
 
+/// Whether the key a line holds, which could not be read, is of another type than `presented`:
+/// the type the line names is also the one its key begins with, as every encoded key does.
+fn names_another_type(mut fields: std::str::SplitWhitespace<'_>, presented: &PublicKey) -> bool {
+    let (Some(kind), Some(encoded)) = (fields.next(), fields.next()) else {
+        return false;
+    };
+    let named = [&(kind.len() as u32).to_be_bytes(), kind.as_bytes()].concat();
+    kind != presented.algorithm().as_str()
+        && BASE64
+            .decode(encoded.as_bytes())
+            .is_ok_and(|key| key.starts_with(&named))
+}
+
+/// The first `@revoked` line of a file that refuses the key presented, and why: it names the
+/// host with that key, or it cannot be read and might. Only for a file that does not decide:
+/// nothing else it says counts, so no other line of it, broken or not, stops the host.
+fn revoked_in(
+    bytes: &[u8],
+    host: &str,
+    port: u16,
+    presented: &PublicKey,
+) -> Option<(usize, String)> {
+    let host = host_name(host, port);
+    let unreadable = |message: &str| Some(format!("this @revoked line cannot be read: {message}"));
+    let refuses = |line: &[u8]| {
+        let mut words = line
+            .split(u8::is_ascii_whitespace)
+            .filter(|w| !w.is_empty());
+        if words.next() != Some(b"@revoked") {
+            return None;
+        }
+        let Ok(content) = host_fields(line) else {
+            return unreadable("invalid host key entry");
+        };
+        let (_, patterns, fields) = entry(&content)?;
+        let named = host_matches(patterns, &host);
+        if named == Ok(false) {
+            return None;
+        }
+        match (parse_key(&mut fields.clone()), named) {
+            (Ok((_, _, key)), _) if key.key_data() != presented.key_data() => None,
+            (Ok(_), Ok(_)) => Some(REVOKED.to_string()),
+            (Ok(_), Err(message)) => unreadable(message),
+            (Err(_), _) if names_another_type(fields, presented) => None,
+            (Err(message), _) => unreadable(message),
+        }
+    };
+    bytes
+        .split(|b| *b == b'\n')
+        .enumerate()
+        .find_map(|(index, line)| refuses(line).map(|why| (index + 1, why)))
+}
+
+/// One of the person's own files; `None` if it does not exist.
+fn read_own(file: &Path, hop: usize, host: &str) -> Result<Option<Vec<u8>>, SshError> {
+    match std::fs::read(file) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(SshError::Hop {
+            hop,
+            host: host.to_string(),
+            message: format!("could not read {}: {e}", file.display()),
+        }),
+    }
+}
+
 /// What one file says about a hop's key.
 enum Decision {
     /// It pins the key presented, and no other for the host.
@@ -529,7 +598,7 @@ enum Decision {
 
 /// Reads one file and checks the presented key against it.
 fn decide(
-    file: &PathBuf,
+    file: &Path,
     hop: usize,
     host: &str,
     port: u16,
@@ -540,16 +609,10 @@ fn decide(
         *outcome.lock().expect("lock poisoned") = Some(error);
         Decision::Stopped
     };
-    let bytes = match std::fs::read(file) {
-        Ok(content) => content,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Decision::Unknown,
-        Err(e) => {
-            return stop(SshError::Hop {
-                hop,
-                host: host.to_string(),
-                message: format!("could not read {}: {e}", file.display()),
-            });
-        }
+    let bytes = match read_own(file, hop, host) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Decision::Unknown,
+        Err(error) => return stop(error),
     };
     let content = match host_fields(&bytes) {
         Ok(content) => content,
@@ -627,16 +690,37 @@ pub(crate) async fn verify(
             Decision::Stopped => return false,
         }
     }
-    if pinned_by_a_team {
-        return true;
-    }
     // Then the user's and SpelaionDB's: the first that names the host decides.
-    for file in known.own_files() {
+    let mut own = known.own_files();
+    let mut trusted = pinned_by_a_team;
+    while !trusted && let Some(file) = own.next() {
         match decide(file) {
-            Decision::Trusted => return true,
+            Decision::Trusted => trusted = true,
             Decision::Unknown => {}
             Decision::Stopped => return false,
         }
+    }
+    if trusted {
+        // A pin does not bring back a revoked key: the files that did not get to decide are
+        // read for that alone. One that exists and cannot be read refuses, since it may
+        // revoke the key.
+        for file in own {
+            let refused = match read_own(file, hop, host) {
+                Ok(bytes) => bytes
+                    .and_then(|bytes| revoked_in(&bytes, host, port, &key))
+                    .map(|(line, why)| SshError::Hop {
+                        hop,
+                        host: host.to_string(),
+                        message: format!("{}:{line}: {why}", file.display()),
+                    }),
+                Err(error) => Some(error),
+            };
+            if refused.is_some() {
+                *outcome.lock().expect("lock poisoned") = refused;
+                return false;
+            }
+        }
+        return true;
     }
 
     // SpelaionDB writes no hybrid line (SDB-639): a server no file names, which presents only a
@@ -1092,21 +1176,26 @@ mod tests {
     ) -> Result<(), crate::SshError> {
         let user = dir.join("user");
         std::fs::write(&user, format!("server ssh-ed25519 {ED}\n")).unwrap();
-        let known = KnownHosts {
+        presenting_ed(&KnownHosts {
             team_files: team_files
                 .into_iter()
                 .map(|path| KnownHostsFile::read(path).unwrap().unwrap())
                 .collect(),
             user_file: Some(user),
             app_file: dir.join("missing"),
-        };
+        })
+        .await
+    }
+
+    /// What `verify` says of the key `ED` for `server`; an unknown host is refused (no dialog).
+    async fn presenting_ed(known: &KnownHosts) -> Result<(), crate::SshError> {
         let ui: std::sync::Arc<dyn crate::Interaction> = std::sync::Arc::new(crate::NonInteractive);
         let key = russh::keys::PublicKeyOrCertificate::PublicKey {
             key: russh::keys::parse_public_key_base64(ED).unwrap(),
             hash_alg: None,
         };
         let outcome = std::sync::Mutex::new(None);
-        if super::verify(&known, &ui, 0, "server", 22, &key, &outcome).await {
+        if super::verify(known, &ui, 0, "server", 22, &key, &outcome).await {
             Ok(())
         } else {
             Err(outcome.into_inner().unwrap().expect("a refusal says why"))
@@ -1153,5 +1242,169 @@ mod tests {
         verdict(vec![silent.clone()], &dir).await.unwrap();
         verdict(Vec::new(), &dir).await.unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A folder of files for one test, removed at its end.
+    struct Files(std::path::PathBuf);
+
+    impl Files {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("spelaion-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        /// The teams', the user's and SpelaionDB's files with these contents; `None`: no file.
+        fn known(&self, team: Option<&str>, user: Option<&[u8]>, app: Option<&[u8]>) -> KnownHosts {
+            let write = |name: &str, content: Option<&[u8]>| {
+                let path = self.0.join(name);
+                let _ = std::fs::remove_file(&path);
+                if let Some(content) = content {
+                    std::fs::write(&path, content).unwrap();
+                }
+                path
+            };
+            KnownHosts {
+                team_files: team
+                    .map(|team| write("team", Some(team.as_bytes())))
+                    .map(|path| KnownHostsFile::read(path).unwrap().unwrap())
+                    .into_iter()
+                    .collect(),
+                user_file: Some(write("user", user)),
+                app_file: write("app", app),
+            }
+        }
+    }
+
+    impl Drop for Files {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The refusal of a line: it names the file and the line, and says `why`.
+    fn refused_at(
+        result: Result<(), crate::SshError>,
+        file: &std::path::Path,
+        line: usize,
+        why: &str,
+    ) {
+        match result {
+            Err(crate::SshError::Hop { message, .. }) => assert!(
+                message.starts_with(&format!("{}:{line}: ", file.display()))
+                    && message.contains(why),
+                "{message}"
+            ),
+            other => panic!("expected {}:{line} to refuse: {other:?}", file.display()),
+        }
+    }
+
+    /// A pin in the file that decides does not bring back a key another file revokes.
+    #[tokio::test]
+    async fn a_revoked_key_is_refused_whichever_file_revokes_it() {
+        let files = Files::new("revoked-anywhere");
+        let pin = format!("server ssh-ed25519 {ED}\n");
+        let revoked = "the server key is revoked";
+        // By name, for every host, and by a hashed name (`server`, as `ssh-keygen -H` writes it).
+        for hosts in [
+            "server",
+            "*",
+            "|1|c3BlbGFpb24tdGVzdC1zYWx0|MOod7BmCzvIwYqtu0P0VPmDSTJ8=",
+        ] {
+            let revoke = format!("# an old key\n@revoked {hosts} ssh-ed25519 {ED}\n");
+            let revoke = revoke.as_bytes();
+
+            // The team pins it; the user's file or SpelaionDB's revokes it.
+            let known = files.known(Some(&pin), Some(revoke), None);
+            let user = known.user_file.clone().unwrap();
+            refused_at(presenting_ed(&known).await, &user, 2, revoked);
+            let known = files.known(Some(&pin), Some(pin.as_bytes()), Some(revoke));
+            refused_at(presenting_ed(&known).await, &known.app_file, 2, revoked);
+
+            // The user's file pins it; SpelaionDB's revokes it.
+            let known = files.known(None, Some(pin.as_bytes()), Some(revoke));
+            refused_at(presenting_ed(&known).await, &known.app_file, 2, revoked);
+        }
+    }
+
+    /// A line that may revoke the key presented, and cannot be read, refuses it; nothing else
+    /// a file that does not decide holds stops a host another file pins.
+    #[tokio::test]
+    async fn a_file_that_does_not_decide_only_refuses_what_it_may_revoke() {
+        let files = Files::new("revoked-lines");
+        let pin = format!("server ssh-ed25519 {ED}\n");
+        let not_utf8 = |text: &str| [text.as_bytes(), b"\xff\n"].concat();
+        let future = data_encoding::BASE64.encode(b"\0\0\0\x0assh-future\0\0\0\x03key");
+
+        for harmless in [
+            format!("@revoked server ssh-ed25519 {OTHER}\n").into_bytes(),
+            format!("@revoked elsewhere ssh-ed25519 {ED}\n").into_bytes(),
+            format!("@revoked [server]:2222 ssh-ed25519 {ED}\n").into_bytes(),
+            // Another key, though its hosts cannot be read.
+            format!("@revoked |1|YQ==|YQ== ssh-ed25519 {OTHER}\n").into_bytes(),
+            // A key type this build does not read is not the key presented.
+            format!("@revoked server ssh-future {future}\n").into_bytes(),
+            // A broken line of another host, and broken lines that revoke nothing.
+            b"@revoked elsewhere ssh-ed25519 AAAA\n".to_vec(),
+            b"server ssh-ed25519 AAAA\n|1|YQ==|YQ== ssh-ed25519 AAAA\n".to_vec(),
+            not_utf8("server ssh-ed25519 "),
+            not_utf8("# @revoked server ssh-ed25519 "),
+            b"@revoked\n".to_vec(),
+            // Pinned otherwise: the file that decides wins, as before.
+            format!("server ssh-ed25519 {OTHER}\n").into_bytes(),
+        ] {
+            let said = String::from_utf8_lossy(&harmless).into_owned();
+            let known = files.known(Some(&pin), Some(&harmless), Some(&harmless));
+            assert!(presenting_ed(&known).await.is_ok(), "{said}");
+            let known = files.known(None, Some(pin.as_bytes()), Some(&harmless));
+            assert!(presenting_ed(&known).await.is_ok(), "{said}");
+        }
+
+        for broken in [
+            b"@revoked server ssh-ed25519 AAAA\n".to_vec(),
+            b"@revoked server\n".to_vec(),
+            format!("@revoked server ssh-rsa {ED}\n").into_bytes(),
+            format!("@revoked |1|YQ==|YQ== ssh-ed25519 {ED}\n").into_bytes(),
+            not_utf8("@revoked server ssh-ed25519 "),
+        ] {
+            let known = files.known(Some(&pin), Some(&broken), None);
+            let user = known.user_file.clone().unwrap();
+            refused_at(presenting_ed(&known).await, &user, 1, "cannot be read");
+        }
+    }
+
+    /// A file that exists and cannot be read may revoke the key: the host is refused, and the
+    /// message names the file. One that does not exist revokes nothing.
+    #[tokio::test]
+    async fn a_file_that_cannot_be_read_refuses_a_host_another_pins() {
+        let files = Files::new("revoked-unreadable");
+        let pin = format!("server ssh-ed25519 {ED}\n");
+        presenting_ed(&files.known(Some(&pin), None, None))
+            .await
+            .unwrap();
+        // A folder in its place: reading it fails on every system.
+        let folder = files.0.join("folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        let known = KnownHosts {
+            user_file: Some(folder.clone()),
+            ..files.known(Some(&pin), None, None)
+        };
+        match presenting_ed(&known).await {
+            Err(crate::SshError::Hop { message, .. }) => assert!(
+                message.starts_with(&format!("could not read {}: ", folder.display())),
+                "{message}"
+            ),
+            other => panic!("expected the unreadable file to refuse: {other:?}"),
+        }
+        // Another key than the pinned one is said as such, whatever else cannot be read.
+        let known = KnownHosts {
+            user_file: Some(folder),
+            ..files.known(Some(&format!("server ssh-ed25519 {OTHER}\n")), None, None)
+        };
+        assert!(matches!(
+            presenting_ed(&known).await,
+            Err(crate::SshError::HostKeyChanged { line: 1, .. })
+        ));
     }
 }
