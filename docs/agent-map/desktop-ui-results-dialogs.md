@@ -91,7 +91,10 @@
   `editBar`, no pager and `editabilityStatus(detached)`. `TableDetailsView` is
   `.object-panel.object-panel-plain` (`--line`, no shadow): `.object-bar` with `.object-section`
   and its tools in `.object-tools`, then `.object-row`s (statistics and notes, the tab's state,
-  the selection's index actions) and `.table-details-scroll` last. The smoke test reads both
+  the selection's index actions) and `.table-details-scroll` last. What an engine cannot tell
+  never reads as an empty list (SDB-775): with no partitions or dependencies told, the note says
+  it and there is no list or count; with no dependency listed and some kinds untracked, the body
+  is `tableDetails.unrecorded`, not "No items to show.", also with no count. The smoke test reads both
   panels' order, border and shadow (`sdb-611-*` screenshots) and finds a details tab's object by
   `.object-name[title="main.orders"]`.
 - `ErDiagramView`, `NotebookTab` and `ProcessMonitor` are plain object panels too (SDB-615), each
