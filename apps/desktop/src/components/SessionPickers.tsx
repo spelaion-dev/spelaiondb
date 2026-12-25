@@ -272,16 +272,16 @@ export function SessionPickersView({ tab, pickers, disabled, onConnect }: { tab:
   return (
     <>
       {usePicker && (tabStatus === "connected" ? (
-        <><select aria-label={t("database")} title={t("database")} value={database ?? ""} onChange={(e) => void pickers.changeDatabase(e.target.value)} disabled={disabled || databaseBusy || databaseError}>
+        <><span className="bar-picker"><select aria-label={t("database")} title={t("database")} value={database ?? ""} onChange={(e) => void pickers.changeDatabase(e.target.value)} disabled={disabled || databaseBusy || databaseError}>
           <option value="" disabled>{databaseBusy ? t("loadingDatabases") : databaseError ? t("databaseLoadFailed") : t("noDatabase")}</option>
           {database && !databases.includes(database) && <option value={database}>{database}</option>}
           {databases.map((name) => <option key={name} value={name}>{name}</option>)}
-        </select>{databaseError && <button className="ghost" disabled={disabled || databaseBusy} onClick={pickers.retryDatabases}>{t("retryDatabases")}</button>}</>
+        </select></span>{databaseError && <button className="ghost" disabled={disabled || databaseBusy} onClick={pickers.retryDatabases}>{t("retryDatabases")}</button>}</>
       ) : (
         <button className="ghost" disabled={tabStatus === "connecting" || workspaceChanging} onClick={onConnect}>{t("connectToChooseDatabase")}</button>
       ))}
       {tabDatabases && tabStatus === "connected" && (
-        <select
+        <span className="bar-picker"><select
           aria-label={t("database")}
           title={t("databasePostgresHint")}
           name="tab-database"
@@ -298,10 +298,10 @@ export function SessionPickersView({ tab, pickers, disabled, onConnect }: { tab:
           {tabDatabases.filter((d) => !d.ownedBy).map((d) => (
             <option key={d.name} value={d.name}>{d.own ? t("databaseOwn", { name: d.name }) : d.name}</option>
           ))}
-        </select>
+        </select></span>
       )}
       {supportsSchema && tabStatus === "connected" && (
-        <select
+        <span className="bar-picker"><select
           aria-label={t("schema")}
           title={schemaPooled ? t("schemaPooled") : t("schemaHint")}
           name="schema"
@@ -312,7 +312,7 @@ export function SessionPickersView({ tab, pickers, disabled, onConnect }: { tab:
           <option value="" disabled>{t("noSchema")}</option>
           {schema && !schemas.includes(schema) && <option value={schema}>{schema}</option>}
           {schemas.map((name) => <option key={name} value={name}>{name}</option>)}
-        </select>
+        </select></span>
       )}
     </>
   );

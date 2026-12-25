@@ -79,10 +79,10 @@ export function TransactionControls({ tab, running, onNotice }: {
       </label>
       <TransactionBadge transaction={transaction} />
       {endActionsShown && (
-        <>
+        <span className="transaction-end">
           <button className="ghost small" disabled={disabled || !inTransaction} onClick={() => void end(true)}>{t("transaction.commit")}</button>
           <button className="ghost small" disabled={disabled || !inTransaction} onClick={() => void end(false)}>{t("transaction.rollback")}</button>
-        </>
+        </span>
       )}
     </span>
   );
