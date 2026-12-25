@@ -20,6 +20,9 @@ Part of the [Desktop UI guidelines](../ui-guidelines.md).
   first thing to shorten, then the connection, database and schema pickers, and what still does
   not fit goes to a second row. A notebook's object bar wraps the same way, and Commit and
   Rollback move together.
+- Reconnect, when the connection is lost, and a notebook's tools are whole and in sight at every
+  window size too (SDB-793): what the lost state says wraps onto more lines, and the tools go to
+  another row of the object bar.
 - State a filter's scope where it matters: the current table page, loaded query rows, or the
   full result. Do not imply a local result filter searches data that has not been loaded.
   Keep filtering, copying and exporting consistent with the core's view of the result.
