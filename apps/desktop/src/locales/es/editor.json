@@ -279,6 +279,14 @@
     "connectionLost": "Se perdió la conexión: {{detail}}. No se ejecutó nada. Reconecta y vuelve a ejecutarlo: nada se repite solo.",
     "idleClosed": "La conexión se cerró tras {{minutes}} min sin uso, como pide su tipo de conexión. No se ejecutó nada. Vuelve a conectar y ejecútalo de nuevo: nada se vuelve a ejecutar solo.",
     "connectionFailed": "No se pudo conectar: {{detail}}",
+    "notReached": {
+      "nameNotFound": "{{address}} no se encuentra: revisa el nombre del servidor",
+      "refused": "{{address}} rechaza la conexión: revisa el puerto y que el servidor esté en marcha",
+      "noRoute": "{{address}} no está al alcance de esta red: revisa la dirección, tu red o tu VPN",
+      "noAnswer": "{{address}} no ha respondido a tiempo",
+      "noAnswerIn": "{{address}} no ha respondido en {{seconds}} s",
+      "withDetail": "{{why}}. El sistema dice: {{detail}}"
+    },
     "lastDatabaseFailed": "No se pudo abrir {{database}}, la última base de datos elegida en esta conexión: {{detail}}. La pestaña está en la base de datos propia de la conexión.",
     "runFailed": "No se pudo ejecutar la consulta: {{detail}}",
     "statementOk": "Sentencia {{index}}: OK ({{duration}} ms: {{execution}} ms de ejecución, {{fetch}} ms de lectura)",

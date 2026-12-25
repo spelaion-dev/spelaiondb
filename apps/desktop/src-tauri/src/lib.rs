@@ -2648,7 +2648,7 @@ async fn connect(
     editor: bool,
     window: tauri::Window,
     state: State<'_, AppState>,
-) -> CmdResult<ConnectOutcome> {
+) -> Result<ConnectOutcome, ConnectErrorItem> {
     let app = window.app_handle().clone();
     let Some(folder) = state.folder.settled() else {
         return Err("the folder is changing; select a connection again".into());
@@ -2676,7 +2676,7 @@ async fn connect(
             Err(spelaion_config::ResolveError::MissingVariables { names }) => {
                 return Ok(ConnectOutcome::MissingVariables { names });
             }
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(e.to_string().into()),
         };
         let key = spelaion_config::ConnectionKey::of(&config, &id);
         (
@@ -2691,6 +2691,7 @@ async fn connect(
         spelaion_config::Password::None | spelaion_config::Password::Value(_) => None,
     };
     let engine = resolved.engine;
+    let route = spelaion_core::RouteAddresses::of(&resolved);
     let password = password.map(Secret::new);
     let options = OpenOptions {
         tunnels: state.tunnels.clone(),
@@ -2739,7 +2740,7 @@ async fn connect(
                     &format!("could not connect to {id}: {message}"),
                 );
                 // What a network profile's program wrote is shown, never logged (ADR-076).
-                return Err(e.shown());
+                return Err(ConnectErrorItem::opening(&e, &route));
             }
         };
     // Remember in the keychain only if it was asked for and the connection worked.
@@ -2857,7 +2858,7 @@ async fn connect_from_session(
     editor: bool,
     window: tauri::Window,
     state: State<'_, AppState>,
-) -> CmdResult<FromSessionOutcome> {
+) -> Result<FromSessionOutcome, ConnectErrorItem> {
     let app = window.app_handle().clone();
     if source == session {
         return Err("the source and target sessions must differ".into());
@@ -2932,9 +2933,10 @@ async fn connect_from_session(
         password: password.clone(),
         read_only_session: false,
     };
+    let route = spelaion_core::RouteAddresses::of(&resolved);
     let open = open_connection(resolved, &state.engines(), options, state.results.clone())
         .await
-        .map_err(|e| e.shown())?;
+        .map_err(|e| ConnectErrorItem::opening(&e, &route))?;
     // A connection that opens its databases as sessions never moves one with `USE` (ADR-094
     // point 4): the tab opens on the connection's own database, as a PostgreSQL one does.
     if let Some(database) =
@@ -2942,13 +2944,13 @@ async fn connect_from_session(
         && let Err(error) = open.session.connection().select_database(&database).await
     {
         open.close().await;
-        return Err(error.to_string());
+        return Err(error.to_string().into());
     }
     let server_version = match open.session.connection().server_version().await {
         Ok(version) => version,
         Err(error) => {
             open.close().await;
-            return Err(error.to_string());
+            return Err(error.to_string().into());
         }
     };
     if editor {

@@ -5419,6 +5419,62 @@ try {
     if (folded) await shopRow.locator(".twisty").click();
   }
 
+  step("a server that is not there: the tab says why, once, to which host and port, in the app's language (SDB-790)");
+  {
+    // A name that no server has (RFC 6761), and a port of this machine that nothing listens on.
+    const port = await freePort();
+    const servers = [
+      {
+        name: "No such name", host: "nohost.invalid", port: 3306,
+        en: "Could not connect: nohost.invalid:3306 was not found: check the server's name. The system says: ",
+        es: "No se pudo conectar: nohost.invalid:3306 no se encuentra: revisa el nombre del servidor. El sistema dice: ",
+      },
+      {
+        name: "No such port", host: "127.0.0.1", port,
+        en: `Could not connect: 127.0.0.1:${port} refused the connection: check the port, and that the server is running. The system says: `,
+        es: `No se pudo conectar: 127.0.0.1:${port} rechaza la conexión: revisa el puerto y que el servidor esté en marcha. El sistema dice: `,
+      },
+    ];
+    const tabsBefore = await page.locator('.tabbar [role="tab"]').count();
+    for (const server of servers) {
+      await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+      const form = page.locator(".modal.wizard");
+      await form.locator(".engine-card", { hasText: "MySQL" }).click();
+      for (const [field, value] of [["name", server.name], ["host", server.host], ["database", "app"], ["user", "app"]]) {
+        await form.locator(`[data-field="${field}"]`).fill(value);
+      }
+      await form.getByLabel("Port", { exact: true }).fill(String(server.port));
+      await form.getByRole("tab", { name: "Options" }).click();
+      await form.getByRole("radio", { name: "Personal", exact: true }).check();
+      await form.getByRole("button", { name: "Save", exact: true }).click();
+      await form.waitFor({ state: "detached" });
+      const tab = await newQuery(server.name, "select 1;");
+      for (const [language, connect] of [["en", "Connect"], ["es", "Conectar"]]) {
+        await setLanguage(language);
+        await tab.locator(".cm-content").click();
+        await page.keyboard.press("Control+Shift+Enter");
+        await page.locator('[role="dialog"] input[type="password"]').fill("not-sent");
+        await page.getByRole("button", { name: connect, exact: true }).click();
+        const box = tab.locator(".error-box", { hasText: server[language] });
+        await box.waitFor();
+        const said = await box.innerText();
+        // The system's words are in the system's language: only their code is the same everywhere.
+        assert.equal(said.split("(os error").length - 1, 1, said);
+        assert.equal(await tab.getByText(server[language]).count(), 1, "the tab says it once");
+        await shot(`sdb-790-${server.name.toLowerCase().replaceAll(" ", "-")}-${language}`);
+      }
+      await setLanguage("en");
+      await page.keyboard.press("Control+w");
+    }
+    await page.waitForFunction((count) => document.querySelectorAll('.tabbar [role="tab"]').length === count, tabsBefore);
+    for (const { name } of servers) {
+      await (await connectionMenu(name)).getByRole("menuitem", { name: "Delete…" }).click();
+      const confirmDelete = page.getByRole("dialog", { name: "Delete connection?" });
+      await confirmDelete.getByRole("button", { name: "Delete connection", exact: true }).click();
+      await confirmDelete.waitFor({ state: "detached" });
+    }
+  }
+
   step("preferences follow every window: changed in the main window, shown in a connection's window, never written back from it (SDB-535)");
   {
     const storedGrid = () => page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_grid_preferences"));

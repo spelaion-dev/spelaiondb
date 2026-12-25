@@ -2820,6 +2820,103 @@ impl From<spelaion_core::ResultFreed> for WindowErrorItem {
     }
 }
 
+/// Why a connection did not open (SDB-790). A server that was not reached is worded by the page,
+/// in the app's language; anything else is shown as the core, the driver or the server said it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ConnectErrorItem {
+    NotReached(NotReachedItem),
+    Failed { message: String },
+}
+
+/// The server that was not reached, and why (`spelaion_core::NotReached`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NotReachedItem {
+    pub host: String,
+    /// `None` when the connection names none.
+    pub port: Option<u16>,
+    pub why: UnreachedItem,
+    /// How long it was waited for, when the connection's own limit ended it.
+    pub seconds: Option<u32>,
+    /// The system's own words, once.
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum UnreachedItem {
+    NameNotFound,
+    Refused,
+    NoRoute,
+    NoAnswer,
+}
+
+impl From<spelaion_core::Unreached> for UnreachedItem {
+    fn from(why: spelaion_core::Unreached) -> Self {
+        match why {
+            spelaion_core::Unreached::NameNotFound => Self::NameNotFound,
+            spelaion_core::Unreached::Refused => Self::Refused,
+            spelaion_core::Unreached::NoRoute => Self::NoRoute,
+            spelaion_core::Unreached::NoAnswer => Self::NoAnswer,
+        }
+    }
+}
+
+impl ConnectErrorItem {
+    /// For the person who connects (`OpenError::shown`), never for a log.
+    pub fn opening(
+        error: &spelaion_core::OpenError,
+        route: &spelaion_core::RouteAddresses,
+    ) -> Self {
+        match error.not_reached(route) {
+            Some(problem) => Self::NotReached(NotReachedItem {
+                host: problem.host,
+                port: problem.port,
+                why: problem.why.into(),
+                seconds: problem
+                    .after
+                    .map(|after| u32::try_from(after.as_secs()).unwrap_or(u32::MAX)),
+                detail: problem.detail,
+            }),
+            None => Self::Failed {
+                message: error.shown(),
+            },
+        }
+    }
+
+    /// The same for another database of an open connection, which goes by the same `route`.
+    pub fn opening_other(
+        error: &spelaion_core::OtherDatabaseError,
+        route: &spelaion_core::RouteAddresses,
+    ) -> Self {
+        match error {
+            spelaion_core::OtherDatabaseError::Open(error) => Self::opening(error, route),
+            other => Self::Failed {
+                message: other.shown(),
+            },
+        }
+    }
+}
+
+impl From<String> for ConnectErrorItem {
+    fn from(message: String) -> Self {
+        Self::Failed { message }
+    }
+}
+
+impl From<&str> for ConnectErrorItem {
+    fn from(message: &str) -> Self {
+        Self::Failed {
+            message: message.into(),
+        }
+    }
+}
+
 /// Why a result was cut short.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]

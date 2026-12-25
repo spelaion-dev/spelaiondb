@@ -67,6 +67,15 @@ test("a run of one statement says its error once, in the error's box (SDB-747)",
   assert.deepEqual(messagesUnderError({ error: null, messages: [failed], summary: one }), [failed]);
 });
 
+test("a run that could not connect says why once (SDB-790)", () => {
+  const text = "db.example:3306 was not found";
+  const translation = { key: "messages.connectionFailed", values: { detail: text } };
+  const line = { kind: "error", text, translation };
+  assert.deepEqual(messagesUnderError({ error: { message: text, offset: null, translation }, messages: [line], summary: undefined }), []);
+  const other = { kind: "error", text: "another error" };
+  assert.deepEqual(messagesUnderError({ error: { message: text, offset: null, translation }, messages: [other], summary: undefined }), [other]);
+});
+
 test("byte offsets become JS indices in one pass, in the order given", () => {
   const text = "select 'ñandú';\nselect '😀';\nselect 1;";
   const bytes = [0, 16, 9, 999, 30];

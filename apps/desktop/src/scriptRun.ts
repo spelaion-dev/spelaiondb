@@ -29,11 +29,13 @@ export function summaryMessages(summary: ScriptSummaryItem, offersRest = false):
 /** The messages drawn under a run's error (SDB-747): a run of one statement has said its failure
  *  in the error's box, so the statement's own line would only repeat it. With several, the line
  *  says which one failed; the line of a timeout, or of a file that `@include` brought, says
- *  more than the box. */
+ *  more than the box. A run that never started, as when its tab could not connect, has the
+ *  box's own text as its line (SDB-790). */
 export function messagesUnderError(run: Pick<RunState, "error" | "messages" | "summary">): Message[] {
   const { error, messages, summary } = run;
   if (!error || (summary ? showsSummary(summary) : messages.length > 1)) return messages;
-  return messages.filter(({ translation }) => {
+  return messages.filter(({ kind, text, translation }) => {
+    if (kind === "error" && text === error.message && translation?.key === error.translation?.key) return false;
     if (translation?.key === "messages.statementCancelled") return false;
     return translation?.key !== "messages.statementFailed" || translation.values?.reason !== error.message;
   });

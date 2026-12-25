@@ -1445,6 +1445,18 @@ pub(crate) fn remote_sqlite(tunnel: &Arc<Tunnel>, resolved: &ResolvedConnection)
     }
 }
 
+/// A driver's error as it is shown: one about reaching the server says the system's words once,
+/// whichever engine it is (SDB-790); what the server answered stays as it arrived.
+fn readable(error: DriverError) -> DriverError {
+    match error {
+        DriverError::Connection(text) => DriverError::Connection(crate::unreached::said_once(text)),
+        DriverError::Database { .. }
+        | DriverError::Cancelled
+        | DriverError::Decode { .. }
+        | DriverError::Other(_) => error,
+    }
+}
+
 /// Connects the driver within the connection's `connect_timeout` (ADR-032). A local file is
 /// opened, not connected to: no limit there (DuckDB waits for another process's lock itself).
 pub(crate) async fn connect_driver(
@@ -1471,11 +1483,11 @@ pub(crate) async fn connect_driver(
     };
     let params = params.as_ref();
     let connection = if resolved.engine.is_file() && params.remote.is_none() {
-        driver.connect(params).await?
+        driver.connect(params).await.map_err(readable)?
     } else {
         let after = params.connect_timeout();
         match tokio::time::timeout(after, driver.connect(params)).await {
-            Ok(connected) => connected?,
+            Ok(connected) => connected.map_err(readable)?,
             Err(_) => return Err(OpenError::Timeout { after }),
         }
     };

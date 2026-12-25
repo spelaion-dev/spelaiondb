@@ -10,8 +10,6 @@ use std::sync::OnceLock;
 
 use spelaion_core::AppLog;
 
-use crate::CmdResult;
-
 /// Where the app log is, to tell the user.
 static LOG: OnceLock<AppLog> = OnceLock::new();
 
@@ -34,13 +32,13 @@ pub(crate) fn internal_error(command: &str) -> String {
 }
 
 /// Runs an async command's body: a panic becomes its error.
-pub(crate) async fn guard<T>(
+pub(crate) async fn guard<T, E: From<String>>(
     command: &'static str,
-    body: impl Future<Output = CmdResult<T>>,
-) -> CmdResult<T> {
+    body: impl Future<Output = Result<T, E>>,
+) -> Result<T, E> {
     spelaion_core::catch_panic(body)
         .await
-        .unwrap_or_else(|_| Err(internal_error(command)))
+        .unwrap_or_else(|_| Err(internal_error(command).into()))
 }
 
 /// Runs the invoke handler for one call: a sync command that panics is answered with an error

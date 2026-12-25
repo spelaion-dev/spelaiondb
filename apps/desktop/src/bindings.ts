@@ -1369,7 +1369,7 @@ export const commands = {
 	 *  Opens a session (`session` is chosen by the UI). If a password is needed, it says so
 	 *  instead of failing, so the UI can ask for it.
 	 */
-	connect: (session: string, connection: ConnectionKeyItem_Deserialize, password: string | null, remember: boolean, editor: boolean) => typedError<ConnectOutcome_Serialize, string>(__TAURI_INVOKE("connect", { session, connection, password, remember, editor })),
+	connect: (session: string, connection: ConnectionKeyItem_Deserialize, password: string | null, remember: boolean, editor: boolean) => typedError<ConnectOutcome_Serialize, ConnectErrorItem_Serialize>(__TAURI_INVOKE("connect", { session, connection, password, remember, editor })),
 	/**
 	 *  Open an independent tab from an existing explorer session, reusing its in-memory
 	 *  credentials and exact resolved connection while the configuration still says the same
@@ -1377,7 +1377,7 @@ export const commands = {
 	 *  typed password goes with it only to the same login, or the tab is told to connect as a new
 	 *  one does. Passwords never cross back into the UI.
 	 */
-	connectFromSession: (source: string, session: string, database: string | null, editor: boolean) => typedError<FromSessionOutcome, string>(__TAURI_INVOKE("connect_from_session", { source, session, database, editor })),
+	connectFromSession: (source: string, session: string, database: string | null, editor: boolean) => typedError<FromSessionOutcome, ConnectErrorItem_Serialize>(__TAURI_INVOKE("connect_from_session", { source, session, database, editor })),
 	/**  The databases the explorer shows under the connection whose explorer session is `session`. */
 	connectionDatabases: (session: string) => typedError<ConnectionDatabasesItem_Serialize, string>(__TAURI_INVOKE("connection_databases", { session })),
 	/**
@@ -1385,7 +1385,7 @@ export const commands = {
 	 *  `session` (ADR-074 point 4): a new session, never a switch, with the connection's settings and
 	 *  the password typed for `source`. What the core refuses comes back as its reason.
 	 */
-	connectDatabase: (source: string, session: string, database: string) => typedError<null, string>(__TAURI_INVOKE("connect_database", { source, session, database })),
+	connectDatabase: (source: string, session: string, database: string) => typedError<null, ConnectErrorItem_Serialize>(__TAURI_INVOKE("connect_database", { source, session, database })),
 	/**
 	 *  Moves the editor tab `session` to `database` of its connection (ADR-074 point 4, SDB-505,
 	 *  ADR-094 point 4): a session the core opened never changes database (on SQL Server never with
@@ -1396,7 +1396,7 @@ export const commands = {
 	 *  again; results the old session read stay, and are no longer editable (ADR-061: they are of
 	 *  that session). Answers the new session's server version.
 	 */
-	changeTabDatabase: (session: string, database: string) => typedError<string, string>(__TAURI_INVOKE("change_tab_database", { session, database })),
+	changeTabDatabase: (session: string, database: string) => typedError<string, ConnectErrorItem_Serialize>(__TAURI_INVOKE("change_tab_database", { session, database })),
 	/**
 	 *  Keeps the database chosen in a tab's picker as the one the connection's new query tabs open
 	 *  on (SDB-636); `None`, its own, forgets it. Local data only, never in the connection's file.
@@ -2675,6 +2675,28 @@ export type CompareSideItem = "source" | "target";
 
 /**  A part of an object, by its name where it has one. */
 export type ComparedPartItem = { kind: "object" } | { kind: "column"; name: string } | { kind: "primaryKey" } | { kind: "constraint"; name: string } | { kind: "index"; name: string } | { kind: "foreignKey"; name: string };
+
+/**
+ *  Why a connection did not open (SDB-790). A server that was not reached is worded by the page,
+ *  in the app's language; anything else is shown as the core, the driver or the server said it.
+ */
+export type ConnectErrorItem = ConnectErrorItem_Serialize | ConnectErrorItem_Deserialize;
+
+/**
+ *  Why a connection did not open (SDB-790). A server that was not reached is worded by the page,
+ *  in the app's language; anything else is shown as the core, the driver or the server said it.
+ */
+export type ConnectErrorItem_Deserialize = {
+	kind: "notReached",
+} & NotReachedItem_Deserialize | { kind: "failed"; message: string };
+
+/**
+ *  Why a connection did not open (SDB-790). A server that was not reached is worded by the page,
+ *  in the app's language; anything else is shown as the core, the driver or the server said it.
+ */
+export type ConnectErrorItem_Serialize = {
+	kind: "notReached",
+} & NotReachedItem_Serialize | { kind: "failed"; message: string };
 
 export type ConnectOutcome = ConnectOutcome_Serialize | ConnectOutcome_Deserialize;
 
@@ -6234,6 +6256,33 @@ export type NotOursItem_Serialize = {
 	author: string,
 	/**  Why its engine does not open now, in the core's words (its file changed, or is missing). */
 	refused: string | null,
+};
+
+/**  The server that was not reached, and why (`spelaion_core::NotReached`). */
+export type NotReachedItem = NotReachedItem_Serialize | NotReachedItem_Deserialize;
+
+/**  The server that was not reached, and why (`spelaion_core::NotReached`). */
+export type NotReachedItem_Deserialize = {
+	host: string,
+	/**  `None` when the connection names none. */
+	port?: number | null,
+	why: UnreachedItem,
+	/**  How long it was waited for, when the connection's own limit ended it. */
+	seconds?: number | null,
+	/**  The system's own words, once. */
+	detail?: string | null,
+};
+
+/**  The server that was not reached, and why (`spelaion_core::NotReached`). */
+export type NotReachedItem_Serialize = {
+	host: string,
+	/**  `None` when the connection names none. */
+	port: number | null,
+	why: UnreachedItem,
+	/**  How long it was waited for, when the connection's own limit ended it. */
+	seconds: number | null,
+	/**  The system's own words, once. */
+	detail: string | null,
 };
 
 export type NotScriptedItem = {
@@ -9808,6 +9857,8 @@ export type TunnelTestOutcome_Deserialize = { kind: "tested"; report: TestReport
 export type TunnelTestOutcome_Serialize = { kind: "tested"; report: TestReportItem_Serialize } | 
 /**  The repository is not trusted: ask before resolving anything. */
 { kind: "untrusted" };
+
+export type UnreachedItem = "nameNotFound" | "refused" | "noRoute" | "noAnswer";
 
 /**  A repository connection or tunnel file that did not load. */
 export type UnreadFileItem = {
