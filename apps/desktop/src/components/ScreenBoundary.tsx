@@ -13,6 +13,8 @@ interface Props {
   hidden?: boolean;
   /** The class of the panel's box, so it fills the screen's place. */
   className?: string;
+  /** What "Reload this screen" does instead of mounting the screen again. */
+  onReload?(): void;
   children: ReactNode;
 }
 
@@ -44,7 +46,7 @@ export class ScreenBoundary extends Component<Props, State> {
         className={this.props.className}
         error={error}
         stack={stack}
-        onReload={() => this.setState((s) => ({ error: null, stack: "", attempt: s.attempt + 1 }))}
+        onReload={this.props.onReload ?? (() => this.setState((s) => ({ error: null, stack: "", attempt: s.attempt + 1 })))}
       />
     );
   }

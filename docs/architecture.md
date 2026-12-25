@@ -192,9 +192,11 @@ thread of its own, so a later launch is never held up behind a request waiting f
 The app may show more than one window, all in one process over one `AppState`: the main window,
 a connection's own window, and a tab's results in a window of their own. The desktop adapter's
 registry (`src-tauri/src/windows.rs`) says what each window shows and where its closing stands;
-each page asks it (`window_context`) before rendering. Each session records the window whose
+each page asks it (`start_page`) before rendering. Each session records the window whose
 page opened it, and a window other than the main one prefixes its session keys with its label,
-so keys never collide. Closing a window closes its own sessions after its own question; closing
+so keys never collide. A page that starts again in its window (the web view's process ended)
+numbers its tabs from the first again, so the same call first closes what the page before left
+open (SDB-791). Closing a window closes its own sessions after its own question; closing
 the main window quits, after asking each connection window. A results window reads the same
 stored results by id; the tab's page sends it what it knows of the run (never a row) and carries
 out its requests, so a result is never run or fetched twice.

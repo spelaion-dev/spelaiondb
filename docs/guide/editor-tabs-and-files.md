@@ -36,3 +36,8 @@ Open tabs come back after a restart or a crash, with their text, name and connec
 unsaved changes still unsaved. They come back **disconnected** and without their results:
 nothing runs on its own. **Settings → Editor → Reconnect the last connections at startup**
 connects them again, and still runs nothing.
+
+If the window has to load again while SpelaionDB stays open, its tabs come back the same way. A
+notice at the top says that its connections were closed, and names the ones that had a
+transaction open: the server rolls back what was not committed. A connection's own window starts
+with a new query, as when it opens.

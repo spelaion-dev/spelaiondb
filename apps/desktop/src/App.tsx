@@ -37,7 +37,7 @@ import { ErDiagramView } from "./components/ErDiagram";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { answerQuitRequest, answerWindowCloseRequest, explorerSessionClosed, newQueryOnConnection, tabLabel } from "./connect";
 import { connectionTag, keyOf, listedConnection, type ConnectionKey } from "./connectionKey";
-import { explorerConnectionOf, explorerSession, windowConnection, windowContext } from "./windowContext";
+import { endedPage, explorerConnectionOf, explorerSession, windowConnection, windowContext } from "./windowContext";
 import { DEFAULT_SHARE, MAX_SHARE, MIN_SHARE, paneOf, resized, type Pane, type SplitLayout } from "./splitView";
 import { globalCommandFor } from "./commandRegistry";
 import { activeContext, isCommandId, runCommand } from "./commands";
@@ -79,6 +79,8 @@ export default function App() {
   const preferenceError = usePreferences((s) => (s.error?.phase === "load" ? s.error : null));
   const launchNotice = useApp((s) => s.launchNotice);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // This window loaded its page again (SDB-791): said until dismissed.
+  const [reloaded, setReloaded] = useState(endedPage);
   // The side panel's widths come from the core, with the width and the hidden state it was left
   // with (SDB-451): a personal preference saved as they change.
   const sidePanel = usePreferences((s) => s.sidePanel);
@@ -303,6 +305,16 @@ export default function App() {
       <main className="main">
         {loadError && <div className="banner" role="alert">{loadError}<button onClick={() => void loadConnections()}>{t("retryConnections")}</button></div>}
         {preferenceError && <div className="banner" role="alert">{t("preferenceLoadError")} {preferenceError.detail}</div>}
+        {reloaded && (
+          <div className="banner" role="alert">
+            <span>
+              {t("reloaded.connections")}{" "}
+              {reloaded.transactions.length > 0 && <>{t("reloaded.transactions", { count: reloaded.transactions.length, connections: reloaded.transactions.join(", ") })}{" "}</>}
+              {t("reloaded.nothingRan")}
+            </span>
+            <div className="banner-actions"><button onClick={() => setReloaded(null)}>{t("shell:launch.dismiss")}</button></div>
+          </div>
+        )}
         {launchNotice && (
           <div className="banner launch-notice" role="alert">
             <span>{launchNotice}</span>

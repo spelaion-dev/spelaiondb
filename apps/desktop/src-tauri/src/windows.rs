@@ -9,6 +9,10 @@
 //! The main window is the one the app starts with and quits with. A connection window shows
 //! one connection, with its own tabs and explorer; a results window shows the results of one
 //! editor tab of another window, read from the core by result id like the tab's own grid.
+//!
+//! A window's page can load again without its window closing (SDB-791): the web view's process
+//! crashed and it opened the page once more. The new page knows nothing of the one before, so
+//! each start of a page is counted here, and `start_page` closes what the one before left open.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -56,6 +60,16 @@ enum Closing {
 struct Entry {
     kind: WindowKind,
     closing: Closing,
+    /// How many times its page has started (SDB-791).
+    pages: u64,
+}
+
+/// One page of a window: what it started (a connection still opening) compares it again before
+/// it lands, so nothing of a page that is gone reaches the one that took its place (SDB-791).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageMoment {
+    label: String,
+    pages: u64,
 }
 
 #[derive(Debug, Default)]
@@ -63,6 +77,20 @@ struct Registry {
     /// The number in the next window's label.
     next: u32,
     open: HashMap<String, Entry>,
+}
+
+impl Registry {
+    /// The results windows of the tabs of `label`, in label order.
+    fn results_of(&self, label: &str) -> Vec<String> {
+        let mut owned: Vec<String> = self
+            .open
+            .iter()
+            .filter(|(_, entry)| matches!(&entry.kind, WindowKind::Results { owner, .. } if owner == label))
+            .map(|(label, _)| label.clone())
+            .collect();
+        owned.sort();
+        owned
+    }
 }
 
 /// What to do with a close request from a window's title bar.
@@ -95,6 +123,7 @@ impl Windows {
             Entry {
                 kind: WindowKind::Main,
                 closing: Closing::Open,
+                pages: 0,
             },
         );
         Self {
@@ -121,6 +150,7 @@ impl Windows {
             Entry {
                 kind,
                 closing: Closing::Open,
+                pages: 0,
             },
         );
         label
@@ -136,6 +166,36 @@ impl Windows {
             .open
             .get(label)
             .map(|entry| entry.kind.clone())
+    }
+
+    /// The page `label` shows now.
+    pub fn page(&self, label: &str) -> PageMoment {
+        PageMoment {
+            label: label.to_owned(),
+            pages: self
+                .registry()
+                .open
+                .get(label)
+                .map_or(0, |entry| entry.pages),
+        }
+    }
+
+    /// Whether the window is still open and shows the page it showed then.
+    pub fn still(&self, page: &PageMoment) -> bool {
+        self.registry()
+            .open
+            .get(&page.label)
+            .is_some_and(|entry| entry.pages == page.pages)
+    }
+
+    /// The page of `label` starts, the first time or again. Returns the results windows its tabs
+    /// had: they show tabs of the page before, so they go with it.
+    pub fn page_started(&self, label: &str) -> Vec<String> {
+        let mut registry = self.registry();
+        if let Some(entry) = registry.open.get_mut(label) {
+            entry.pages += 1;
+        }
+        registry.results_of(label)
     }
 
     /// Connections moved to another folder: a window opened for one of them shows it still.
@@ -229,14 +289,7 @@ impl Windows {
                 Closing::Asked { quit: None } | Closing::Open => {}
             }
         }
-        let mut owned: Vec<String> = registry
-            .open
-            .iter()
-            .filter(|(_, entry)| matches!(&entry.kind, WindowKind::Results { owner, .. } if owner == label))
-            .map(|(label, _)| label.clone())
-            .collect();
-        owned.sort();
-        owned
+        registry.results_of(label)
     }
 }
 
@@ -277,10 +330,42 @@ pub struct ResultsWindowClosed {
     pub tab: String,
 }
 
+/// What a page needs before its first render.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PageStartItem {
+    pub context: WindowContextItem,
+    /// What the page before left open in this window, closed now (SDB-791); `null` when it left
+    /// nothing, as on the window's first page.
+    pub ended: Option<EndedPageItem>,
+}
+
+/// The connections of a page that is gone (SDB-791): its window loaded the page again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct EndedPageItem {
+    /// The connection's name of each tab that had a transaction open, which its server rolls
+    /// back, in order; a connection comes once for each of its tabs.
+    pub transactions: Vec<String>,
+}
+
+/// A page starts, the first time or again (SDB-791): what its window shows, once the sessions
+/// that the page before opened are closed, as closing its tabs would. The new page numbers its
+/// tabs from the first again and knows none of the old ones, so they could only stay open
+/// unseen, with their transactions. Nothing is reconnected or run again (ADR-028).
 #[command]
-pub fn window_context(window: tauri::Window, state: State<'_, AppState>) -> WindowContextItem {
+pub async fn start_page(
+    window: tauri::Window,
+    state: State<'_, AppState>,
+) -> CmdResult<PageStartItem> {
     let label = window.label().to_owned();
-    match state.windows.kind(&label) {
+    for owned in state.windows.page_started(&label) {
+        if let Some(results) = window.app_handle().get_webview_window(&owned) {
+            let _ = results.destroy();
+        }
+    }
+    let ended = crate::end_page(window.app_handle(), &label).await;
+    let context = match state.windows.kind(&label) {
         Some(WindowKind::Connection { connection }) => {
             WindowContextItem::Connection { label, connection }
         }
@@ -288,7 +373,8 @@ pub fn window_context(window: tauri::Window, state: State<'_, AppState>) -> Wind
             WindowContextItem::Results { label, owner, tab }
         }
         Some(WindowKind::Main) | None => WindowContextItem::Main,
-    }
+    };
+    Ok(PageStartItem { context, ended })
 }
 
 /// Opens `connection` in a window of its own, titled `title`: its own tabs and explorer, its
@@ -514,6 +600,42 @@ mod tests {
         assert_eq!(gone.try_recv(), Ok(true));
         assert!(windows.ask_to_close(&second).is_none());
         assert_eq!(windows.connection_windows(), vec![first]);
+    }
+
+    #[test]
+    fn a_page_that_starts_again_leaves_nothing_of_the_one_before_to_land() {
+        let windows = Windows::new();
+        assert!(windows.page_started(MAIN).is_empty());
+        let other = windows.add(connection("shop"));
+        assert!(windows.page_started(&other).is_empty());
+        let before = windows.page(MAIN);
+        let elsewhere = windows.page(&other);
+        assert!(windows.still(&before));
+
+        assert!(windows.page_started(MAIN).is_empty());
+        assert!(!windows.still(&before), "its connections still opening");
+        assert!(windows.still(&windows.page(MAIN)));
+        assert!(
+            windows.still(&elsewhere),
+            "another window's page is its own"
+        );
+
+        windows.closed(&other);
+        assert!(
+            !windows.still(&elsewhere),
+            "a window that closed shows none"
+        );
+    }
+
+    #[test]
+    fn a_page_that_starts_again_takes_its_results_windows_and_no_one_elses() {
+        let windows = Windows::new();
+        let other = windows.add(connection("shop"));
+        let mine = windows.add(results(MAIN, "tab-2"));
+        windows.add(results(&other, "connection-1/tab-1"));
+        assert_eq!(windows.page_started(MAIN), vec![mine.clone()]);
+        // A results window's own page starting again takes nothing with it.
+        assert!(windows.page_started(&mine).is_empty());
     }
 
     #[test]

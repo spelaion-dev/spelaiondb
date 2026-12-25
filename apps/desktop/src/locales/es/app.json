@@ -84,6 +84,12 @@
     "forget": "Quitar {{name}} de los archivos recientes",
     "newNotebook": "Nuevo cuaderno"
   },
+  "reloaded": {
+    "connections": "Esta ventana ha tenido que cargarse de nuevo, así que se cerraron sus conexiones.",
+    "transactions_one": "Había una transacción abierta en {{connections}}: el servidor deshace lo que no estaba confirmado.",
+    "transactions_other": "Había transacciones abiertas en {{connections}}: los servidores deshacen lo que no estaba confirmado.",
+    "nothingRan": "No se ha vuelto a ejecutar nada."
+  },
   "screenFailed": {
     "title": "Esta pantalla ha dejado de funcionar",
     "body": "El resto de SpelaionDB sigue funcionando. Vuelve a cargar esta pantalla para intentarlo de nuevo. Para contárnoslo, copia el informe y pégalo en una incidencia de GitHub.",

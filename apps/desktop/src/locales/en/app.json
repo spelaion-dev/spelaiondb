@@ -84,6 +84,12 @@
     "forget": "Remove {{name}} from recent files",
     "newNotebook": "New notebook"
   },
+  "reloaded": {
+    "connections": "This window had to load again, so its connections were closed.",
+    "transactions_one": "A transaction was open on {{connections}}: the server rolls back what was not committed.",
+    "transactions_other": "Transactions were open on {{connections}}: the servers roll back what was not committed.",
+    "nothingRan": "Nothing was run again."
+  },
   "screenFailed": {
     "title": "This screen stopped working",
     "body": "The rest of SpelaionDB still works. Reload this screen to try again. To tell us about it, copy the report and paste it into a GitHub issue.",
