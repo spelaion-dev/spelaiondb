@@ -11,9 +11,9 @@ Part of the [Desktop UI guidelines](../ui-guidelines.md).
 - **Inline feedback** reports the result of an action where it was taken (see the next section).
   There are no toasts, and no dialog only to say something worked.
 - **A banner** (`.banner`, `role="status"` or `alert`) holds a state of a whole region until it
-  is resolved or dismissed: a failed load with Retry, restored-tab notes, an update, the MCP
-  production warning. On a full page it is the page's soft banner (`PageBanner`, see "Full
-  pages").
+  is resolved or dismissed: a failed load with Retry, restored-tab notes, a window that had to
+  load again and the transactions that ended (SDB-791), an update, the MCP production warning. On
+  a full page it is the page's soft banner (`PageBanner`, see "Full pages").
 - **A screen that fails to render** (SDB-398) shows its own panel in its place, never a blank
   window (`ScreenBoundary`: the explorer, each tab, the process monitor, the MCP page, Settings,
   and the whole app as the last resort): what failed, "Reload this screen" (primary), "Copy
