@@ -15,7 +15,16 @@
   `WebviewWindowBuilder` elsewhere: WebView2 refuses a second webview with other switches) and
   registered in `src-tauri/src/windows.rs` (`Windows`: what each window shows, where its closing
   stands; its unit tests pin the transitions). The page reads its kind once in `main.tsx`
-  (`windowContext.ts`); a results window renders `ResultsWindow.tsx` instead of `App`. Each
+  (`windowContext.ts`); a results window renders `ResultsWindow.tsx` instead of `App`. A page can
+  start again in its window (SDB-791): on macOS wry reloads it when the web view's process ends,
+  on Windows the window stays without its page until F5 loads it again, and the whole app's
+  failure panel reloads it. `start_page`, the page's first call, takes the old page's sessions out before it
+  answers (`end_page` in `lib.rs`; they close behind, since a server may not answer), closes its
+  results windows and names the transactions that ends, which `App` says in a banner. Work that
+  opens a session from nothing (`connect`) compares `Windows::page` again before it lands; what
+  opens one from another session finds that one gone. F5 and Ctrl+R never reload an installed
+  app (`reloadKeys.ts`): WebView2 takes both wherever no handler does. The smoke step "the window
+  loads its page again" covers it. Each
   window reads its personal preferences once at start (`preferences.ts`, the shortcuts, the
   snippets, the display format, the update check). Every command that saves one, and the
   settings import, ends with `preferences_sync::announce` (`PreferencesChanged`: which kinds
