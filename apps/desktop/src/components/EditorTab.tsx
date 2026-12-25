@@ -1808,7 +1808,8 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
       </button>
     </span>
   ) : (
-    <span className={`status status-${tabStatus}`}>
+    // The title: a narrow row shortens this first.
+    <span className={`status status-${tabStatus}`} title={`${t(`status.${tabStatus}`)}${version ? ` · ${version}` : ""}`}>
       {t(`status.${tabStatus}`)}{version ? ` · ${version}` : ""}
     </span>
   );
@@ -1957,7 +1958,7 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
         <VariablesDialog tabId={tab.id} connection={tabConnection(tab)} connectionName={connection?.name ?? null} onClose={() => setVariablesOpen(false)} />
       )}
       {!tab.table && <div className="toolbar">
-        <select
+        <span className="bar-picker"><select
           value={ownConnection ? connectionTag(ownConnection) : ""}
           onChange={(e) => void changeConnection(e.target.value)}
           aria-label={t("connection")}
@@ -1973,7 +1974,7 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
               {c.kind ? `, ${c.kind.name}` : c.env ? `, ${c.env}` : ""})
             </option>
           ))}
-        </select>
+        </select></span>
         <SessionPickersView
           tab={tab}
           pickers={pickers}
@@ -1985,7 +1986,6 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
         {!tab.table && tabStatus === "connected" && <TransactionControls tab={tab} running={running} onNotice={setNotice} />}
         {sessionChip}
         {waitingNode}
-        <div className="spacer" />
       </div>}
       {tab.setupSkipped && tab.setupSkipped.length > 0 && (
         <div className="banner restore-notes setup-skipped" role="status" aria-label={t("setupSkipped.title")}>

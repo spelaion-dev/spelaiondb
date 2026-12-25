@@ -8395,6 +8395,172 @@ try {
     await copyDialog.waitFor({ state: "detached" });
   }
 
+  step("transaction controls: Commit and Rollback are whole and in sight at every window size, in both languages, in a query tab and in a notebook (SDB-789)");
+  {
+    const { DatabaseSync } = await import("node:sqlite");
+    const file = join(userDir, "tx-in-sight.sqlite");
+    const db = new DatabaseSync(file);
+    db.exec("CREATE TABLE items (id INTEGER PRIMARY KEY);");
+    db.close();
+    // Production, so smart commit holds the first write (ADR-031), with a name longer than its
+    // picker shows.
+    const name = "Orders and invoices of every shop in the group";
+    const text = `schema_version = 1\nname = "${name}"\nengine = "sqlite"\nenv = "prod"\ndatabase = '${file.replaceAll("\\", "/")}'\n`;
+    await page.evaluate((value) => (navigator.clipboard.readText = () => Promise.resolve(value)), text);
+    await page.locator(".connection-row").first().click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Paste connection" }).click();
+    const pasted = page.locator(".modal.wizard");
+    await pasted.getByRole("heading", { name: `Edit ${name}` }).waitFor();
+    await pasted.getByRole("button", { name: "Cancel", exact: true }).click();
+    await pasted.waitFor({ state: "detached" });
+    const bar = page.locator(".tab-panel:not([hidden])").locator(".toolbar, .object-bar").first();
+    const badge = bar.locator(".tx-badge");
+    // Not by its name: the check also runs in Spanish. Its double click is dispatched: where the
+    // bar has several rows it covers the middle of the divider, which a mouse would use lower.
+    const panelDivider = page.locator('[role="separator"][aria-controls="connections-sidebar"]');
+    // What cuts, covers or pushes out Commit or Rollback, and what else of a query tab's row is cut.
+    const outOfSight = async () => [
+      ...(await bar.evaluate((el) => ["Commit", "Rollback"].flatMap((label) => {
+        const button = [...el.querySelectorAll("button")].find((candidate) => candidate.textContent === label);
+        if (!button) return [`${label} is not in the bar`];
+        const box = button.getBoundingClientRect();
+        const panel = el.closest(".tab-panel").getBoundingClientRect();
+        const found = [];
+        if (box.left < panel.left || box.right > Math.min(panel.right, window.innerWidth) || box.top < panel.top || box.bottom > window.innerHeight) {
+          found.push(`${label} ends at ${Math.round(box.right)} px, its tab at ${Math.round(panel.right)}`);
+        } else if (!button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))) found.push(`${label} is covered`);
+        if (button.scrollWidth > button.clientWidth) found.push(`${label}'s text is cut`);
+        return found;
+      }))),
+      ...(await clashes(".toolbar, .transaction-controls")),
+    ];
+    // The transaction as the core sends it after eleven more writes, and when the connection's
+    // type is about to roll it back (ADR-081), which takes a minute without use.
+    const session = async () => (await page.locator(".tabbar .tab.active").getAttribute("id")).replace("workspace-", "");
+    const announce = async (idleRollback) => page.evaluate(([session, idleRollback]) => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", {
+      event: "transaction-changed",
+      payload: {
+        session,
+        status: {
+          kind: "followed", commit: "smartSwitched", transaction: { kind: "open", statements: 12, idleRollback },
+          smartCommit: true, inTransaction: true, autoCommitLocked: true, endActionsShown: true,
+        },
+      },
+    }), [await session(), idleRollback]);
+    // The bar at its fullest. The database and schema pickers and the waiting badge need a server
+    // (SQLite has one database, and connects at once), so what stands for them is made of the
+    // same elements and classes, and taken out again.
+    const fill = (waiting) => bar.evaluate((el, waiting) => {
+      const connection = el.querySelector("select");
+      const from = connection.closest(".object-source, .bar-picker") ?? connection;
+      let last = from;
+      for (const value of ["warehouse_reporting", "monthly_invoices"]) {
+        const own = connection.closest(".bar-picker") ?? connection;
+        const picker = own.cloneNode(true);
+        picker.dataset.standsFor = "picker";
+        const select = picker.matches("select") ? picker : picker.querySelector("select");
+        select.setAttribute("aria-label", value);
+        select.replaceChildren(new Option(value));
+        last.after(picker);
+        last = picker;
+      }
+      if (!waiting) return;
+      const badge = document.createElement("span");
+      badge.className = "small muted";
+      badge.dataset.standsFor = "waiting";
+      const stop = document.createElement("button");
+      stop.className = "ghost small";
+      stop.textContent = waiting.stop;
+      badge.append(`${waiting.text} `, stop);
+      el.querySelector(".transaction-controls").after(badge);
+    }, waiting);
+    const empty = () => bar.evaluate((el) => el.querySelectorAll("[data-stands-for]").forEach((node) => node.remove()));
+    const WAITING = {
+      en: { text: "Waiting to run: loading databases…", stop: "Don't run" },
+      es: { text: "Esperando para ejecutar: cargando bases de datos…", stop: "No ejecutar" },
+    };
+    const IDLE = { en: /^TX idle · rolls back at /, es: /^TX inactiva · se deshace a las / };
+    const problems = [];
+    // Every size: with the side panel as it comes and as wide as it goes. 600×400 is the smallest
+    // window with the interface at 150 %.
+    const everySize = async (where) => {
+      for (const width of ["dblclick", "End"]) {
+        for (const [windowWidth, windowHeight] of [[1400, 900], [1240, 800], [900, 600], [600, 400]]) {
+          await atSize(windowWidth, windowHeight, async (size) => {
+            if (width === "End") {
+              await panelDivider.focus();
+              await page.keyboard.press("End");
+            } else await panelDivider.dispatchEvent("dblclick");
+            await twoFrames();
+            const found = await outOfSight();
+            if (found.length) problems.push(`${where}, ${size}, side panel ${await panelDivider.getAttribute("aria-valuenow")} px: ${found.join("; ")}`);
+          });
+        }
+      }
+      await panelDivider.dispatchEvent("dblclick");
+    };
+    const openTransaction = async (where) => {
+      const risk = page.getByRole("dialog", { name: "Run these statements?" });
+      await risk.getByRole("button", { name: "Run anyway", exact: true }).click();
+      await risk.waitFor({ state: "detached" });
+      await badge.filter({ hasText: "TX open · 1" }).waitFor();
+      // Only the app's own bar, as a person finds it after the first write.
+      await everySize(`${where} after one write`);
+    };
+    const fullest = async (where, language, waiting) => {
+      await announce({ kind: "notDue" });
+      await badge.filter({ hasText: language === "en" ? "TX open · 12" : "TX abierta · 12" }).waitFor();
+      await fill(waiting && WAITING[language]);
+      await everySize(`${where} in ${language}, TX open · 12`);
+      await announce({ kind: "warned", atMs: new Date(2026, 0, 1, 12, 34, 56).getTime() });
+      await badge.filter({ hasText: IDLE[language] }).waitFor();
+      await everySize(`${where} in ${language}, about to be rolled back`);
+      await empty();
+    };
+
+    const txTab = await newQuery(name, "insert into items values (1);");
+    await run(txTab);
+    await openTransaction("query tab");
+    // In a window with room the bar stays one row high.
+    assert.ok((await bar.boundingBox()).height < 40, "one row when everything fits");
+    await atSize(900, 600, () => shot("sdb-789-query-tab-light"));
+    await atSize(900, 600, () => darkShot("sdb-789-query-tab-dark"));
+    await fullest("query tab", "en", true);
+    await setLanguage("es");
+    await fullest("query tab", "es", true);
+    await setLanguage("en");
+    await txTab.getByRole("button", { name: "Rollback", exact: true }).click();
+    await badge.waitFor({ state: "detached" });
+
+    await page.getByRole("button", { name: "Open a file or a recent one" }).click();
+    await page.getByRole("menu", { name: "Open a file or a recent one" }).getByRole("menuitem", { name: "New notebook" }).click();
+    const notebook = page.locator(".tab-panel:not([hidden]) .notebook-tab");
+    await notebook.locator('section.notebook-cell[data-cell="cell_1"] .cm-content').click();
+    await page.keyboard.insertText("insert into items values (2)");
+    await page.keyboard.press("Control+Enter");
+    await openTransaction("notebook");
+    await atSize(600, 400, () => shot("sdb-789-notebook-light"));
+    await atSize(600, 400, () => darkShot("sdb-789-notebook-dark"));
+    await fullest("notebook", "en", false);
+    await setLanguage("es");
+    await fullest("notebook", "es", false);
+    await setLanguage("en");
+    await notebook.getByRole("button", { name: "Rollback", exact: true }).click();
+    await badge.waitFor({ state: "detached" });
+    assert.deepEqual(problems, [], "Commit and Rollback in sight");
+    // Both tabs close and the connection goes, as they came.
+    for (let tab = 0; tab < 2; tab++) {
+      const closing = page.locator(`[id="${await page.locator(".tabbar .tab.active").getAttribute("id")}"]`);
+      await page.keyboard.press("Control+w");
+      await closing.waitFor({ state: "detached" });
+    }
+    await (await connectionMenu(name)).getByRole("menuitem", { name: "Delete…" }).click();
+    const confirmDelete = page.getByRole("dialog", { name: "Delete connection?" });
+    await confirmDelete.getByRole("button", { name: "Delete connection", exact: true }).click();
+    await confirmDelete.waitFor({ state: "detached" });
+    await page.locator(".connection-row", { hasText: name }).waitFor({ state: "detached" });
+  }
+
   step("SQL files: Ctrl+O opens one, the unsaved marker, Ctrl+S keeps its encoding and line endings, a change on disk asks, save as, closing asks, recent files");
   {
     const sqlDir = join(userDir, "sql files");
