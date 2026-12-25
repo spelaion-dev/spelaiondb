@@ -56,8 +56,10 @@
   and "Save to file…" the smoke tests click. The "cell viewer" smoke step checks the panel
   reopens on Cell and that its header neither overlaps nor clips at its narrowest width.
 - A table data tab is the object tab archetype (ADR-100, point 2): `EditorTab` draws it without
-  the connection row, as one `.object-panel` whose children are, in order, `.object-bar` (logo,
-  connection, type badge, `schema.object`, the tab's status and chips, and `.object-tools`),
+  the connection row, as one `.object-panel` whose children are, in order, `.object-bar`
+  (`.object-lead` with the logo, connection, type badge, `schema.object`, the tab's status and
+  chips, then `.object-tools`; the lead is `display: contents` except when the connection is lost,
+  where it is one row and the tools can go under it, SDB-797),
   `.table-bar` (`TableDataBar`: WHERE, ORDER BY, Apply) and the
   `.results-pane`. `Results` takes `objectLayout`: it draws no result tabs, portals its
   `.result-tools` into `.object-tools`, and ends with `.object-status` (`TablePager` at the left;
