@@ -97,7 +97,11 @@ Loading, empty, populated, disabled, success and error are all states to design.
 
 - **Wording:** "Could not *action*: *detail*" (`Could not connect: …`, `Could not save
   orders.sql`), the detail as the core gave it, never reworded or dropped. Then, when it is not
-  obvious, what to do: "Reconnect, then run it again: nothing is re-run on its own."
+  obvious, what to do: "Reconnect, then run it again: nothing is re-run on its own." The one
+  detail the page words itself is a server that was not reached (`notReachedText`, SDB-790):
+  the core gives the reason, the host and the port, and the operating system's own words, in
+  the system's language, come last and once: "db.example:3306 was not found: check the server's
+  name. The system says: …".
 - **Next to the cause:** under the field for validation; inside the dialog, above its buttons,
   for a dialog's action; in the results' Messages (with Detail, Hint and Code) and one line in
   the status line for a query; under the row (`row-note`) in the explorer; in the tab bar
