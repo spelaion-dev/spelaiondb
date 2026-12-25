@@ -11,6 +11,7 @@ import {
   type CopySpecialItem,
   type UpdateSourceItem,
   type WindowErrorItem,
+  type ConnectErrorItem_Serialize as ConnectErrorItem,
   type ColumnItem,
   type ConnectionDraftItem_Deserialize,
   type ConnectionItem_Serialize,
@@ -151,6 +152,8 @@ import {
   type TheirPluginItem_Serialize,
   type PendingPluginItem_Serialize,
 } from "./bindings";
+import i18n from "./i18n";
+import { notReachedText } from "./notReached";
 
 export { commands, events };
 // The Plugins page (ADR-055): what the core says about each plugin of ours.
@@ -256,13 +259,29 @@ export type { FileFormatItem, RecentFileItem, RestoreNoteItem, SaveFileOutcome, 
 export type OpenTabItem = OpenTabItem_Deserialize;
 export type RestoredTabsItem = RestoredTabsItem_Serialize;
 
-type Typed<T> = { status: "ok"; data: T } | { status: "error"; error: string };
+type Typed<T> = { status: "ok"; data: T } | { status: "error"; error: string | ConnectErrorItem };
 
 /** Unwraps a command result: returns the data or throws the backend error. */
 export async function call<T>(promise: Promise<Typed<T>>): Promise<T> {
   const result = await promise;
-  if (result.status === "error") throw new Error(result.error);
+  if (result.status === "error") throw new Error(failureText(result.error));
   return result.data;
+}
+
+/** A command's error as it is shown: the core's text, or why a server was not reached in the
+ *  app's language (SDB-790). */
+function failureText(error: string | ConnectErrorItem): string {
+  if (typeof error === "string") return error;
+  switch (error.kind) {
+    case "notReached":
+      return notReachedText(error, (key, values) => i18n.t(`editor:${key}`, values));
+    case "failed":
+      return error.message;
+    default: {
+      const unknown: never = error;
+      return unknown;
+    }
+  }
 }
 
 /** Rows [start, start + len) of a result, already converted to text by the core. */

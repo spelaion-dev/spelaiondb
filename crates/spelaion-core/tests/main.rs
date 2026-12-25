@@ -113,6 +113,7 @@ mod tdengine;
 mod tls_warning;
 mod transactions;
 mod tsql_batches;
+mod unreached;
 mod users;
 mod value_display;
 mod value_files;

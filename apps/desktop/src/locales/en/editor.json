@@ -279,6 +279,14 @@
     "connectionLost": "The connection was lost: {{detail}}. Nothing ran. Reconnect, then run it again: nothing is re-run on its own.",
     "idleClosed": "The connection was closed after {{minutes}} min without use, as its connection type asks. Nothing ran. Reconnect, then run it again: nothing is re-run on its own.",
     "connectionFailed": "Could not connect: {{detail}}",
+    "notReached": {
+      "nameNotFound": "{{address}} was not found: check the server's name",
+      "refused": "{{address}} refused the connection: check the port, and that the server is running",
+      "noRoute": "{{address}} cannot be reached from this network: check the address, your network or your VPN",
+      "noAnswer": "{{address}} did not answer in time",
+      "noAnswerIn": "{{address}} did not answer in {{seconds}} s",
+      "withDetail": "{{why}}. The system says: {{detail}}"
+    },
     "lastDatabaseFailed": "Could not open {{database}}, the last database chosen on this connection: {{detail}}. The tab is on the connection's own database.",
     "runFailed": "Could not run the query: {{detail}}",
     "statementOk": "Statement {{index}}: OK ({{duration}} ms: {{execution}} ms execute, {{fetch}} ms fetch)",

@@ -7,7 +7,7 @@ Changes apply at once, are kept on this computer, and apply to every folder you 
 | Category | What it holds |
 | --- | --- |
 | **Appearance** | Light, dark or the system theme; the interface size; how the result grid shows rows, NULLs and booleans; how dates, numbers and binary values are shown. |
-| **Language** | English, Spanish or the system language. Messages from databases and SSH servers are shown as they arrive. |
+| **Language** | English, Spanish or the system language. Messages from databases and SSH servers are shown as they arrive. When a server cannot be reached, SpelaionDB says why in your language, with its address, and then your system's own message. |
 | **Explorer** | Showing system objects, the order of names, [server-side filters](explorer-filters.md) and how many [recent connections](explorer.md#recent-connections) are listed. |
 | **Connections** | The pattern that names new connections, and moving your personal connections to another computer. |
 | **Connection types** | Production and your own types: their badge and the [confirmations](editor-confirmations.md) and [approvals](mcp-approving-writes.md) they ask for. |

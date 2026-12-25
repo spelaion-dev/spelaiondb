@@ -10,12 +10,12 @@ use std::sync::Arc;
 use serde::Serialize;
 use specta::Type;
 use spelaion_config::{Config, ConnectionKey, SystemBackend, TrustStore, canonical_folder};
-use spelaion_core::{ConnectionDatabases, OpenOptions};
+use spelaion_core::{ConnectionDatabases, OpenOptions, RouteAddresses};
 use spelaion_desktop_macros::command;
 use spelaion_ssh::KnownHosts;
 use tauri::{Manager, State};
 
-use crate::dto::ConnectionKeyItem;
+use crate::dto::{ConnectErrorItem, ConnectionKeyItem};
 use crate::interaction::AppInteraction;
 use crate::{AppState, CmdResult, DesktopSession, watch_session};
 
@@ -164,7 +164,7 @@ pub async fn change_tab_database(
     database: String,
     window: tauri::Window,
     state: State<'_, AppState>,
-) -> CmdResult<String> {
+) -> Result<String, ConnectErrorItem> {
     let app = window.app_handle().clone();
     let Some(folder) = state.folder.settled() else {
         return Err("the folder is changing; select a connection again".into());
@@ -209,12 +209,12 @@ pub async fn change_tab_database(
         state.results.clone(),
     )
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| ConnectErrorItem::opening_other(&e, &RouteAddresses::of(&old.resolved)))?;
     let server_version = match opened.session.connection().server_version().await {
         Ok(version) => version,
         Err(error) => {
             opened.close().await;
-            return Err(error.to_string());
+            return Err(error.to_string().into());
         }
     };
     // The editor's safeguards, with this user's smart commit waiver (ADR-101).
@@ -275,7 +275,7 @@ pub async fn connect_database(
     database: String,
     window: tauri::Window,
     state: State<'_, AppState>,
-) -> CmdResult<()> {
+) -> Result<(), ConnectErrorItem> {
     let app = window.app_handle().clone();
     if source == session {
         return Err("the source and target sessions must differ".into());
@@ -332,7 +332,7 @@ pub async fn connect_database(
         state.results.clone(),
     )
     .await
-    .map_err(|e| e.shown())?;
+    .map_err(|e| ConnectErrorItem::opening_other(&e, &RouteAddresses::of(&own.resolved)))?;
     let mut sessions = state.sessions.lock().await;
     if !state.folder.still(folder)
         || !sessions
