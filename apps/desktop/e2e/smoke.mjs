@@ -683,9 +683,10 @@ try {
     }
     return found;
   }, selector);
-  // What cuts, covers or pushes out of its tab the buttons of `bar` with these texts (SDB-789).
+  // What cuts, covers or pushes out of its tab the controls of `bar` with these texts, or these
+  // names where they show none (SDB-789).
   const notInSight = (bar, labels) => bar.evaluate((el, labels) => labels.flatMap((label) => {
-    const button = [...el.querySelectorAll("button")].find((candidate) => candidate.textContent.trim() === label);
+    const button = [...el.querySelectorAll("button, input")].find((candidate) => (candidate.textContent.trim() || candidate.getAttribute("aria-label")) === label);
     if (!button) return [`${label} is not in the bar`];
     const box = button.getBoundingClientRect();
     const panel = el.closest(".tab-panel").getBoundingClientRect();
@@ -718,6 +719,18 @@ try {
     }
     await divider.dispatchEvent("dblclick");
     return problems;
+  };
+  // The active tab's connection is lost as the core says it: a SQLite file has no server to end the
+  // session. "transactions: …" loses a real one.
+  const loseSession = async ({ idleSeconds = null, openTransaction = false } = {}) => page.evaluate((payload) => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", {
+    event: "session-lost", payload,
+  }), { session: (await page.locator(".tabbar .tab.active").getAttribute("id")).replace("workspace-", ""), reason: "Test connection lost", idleSeconds, openTransaction });
+  const RECONNECT = { en: "Reconnect", es: "Reconectar" };
+  const inBothLanguages = async (look) => {
+    await look("en");
+    await setLanguage("es");
+    await look("es");
+    await setLanguage("en");
   };
   // Scrolls a grid sideways and returns where it is once the browser has delivered the scroll
   // and drawn two frames, not after a fixed sleep (SDB-624).
@@ -8490,24 +8503,12 @@ try {
   step("a narrow tab: Reconnect after a lost connection and a notebook's tools are whole and in sight, in both languages (SDB-793)");
   {
     const problems = [];
-    // The connection is lost as the core says it, with what it says when a transaction was open:
-    // a SQLite file has no server to end the session. "transactions: …" loses a real one.
-    const lose = async (openTransaction) => page.evaluate(([session, openTransaction]) => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", {
-      event: "session-lost", payload: { session, reason: "Test connection lost", idleSeconds: null, openTransaction },
-    }), [(await page.locator(".tabbar .tab.active").getAttribute("id")).replace("workspace-", ""), openTransaction]);
     const everySize = async (where, bar, labels, bars) => problems.push(...(await atEveryTabWidth(where, async () => [...(await notInSight(bar, labels)), ...(await clashes(bars))])));
-    const RECONNECT = { en: "Reconnect", es: "Reconectar" };
-    const inBothLanguages = async (look) => {
-      await look("en");
-      await setLanguage("es");
-      await look("es");
-      await setLanguage("en");
-    };
 
     const lostTab = await newQuery("Shop (SQLite)", "select 1;");
     await run(lostTab);
     await lostTab.locator(".toolbar .status-connected").waitFor();
-    await lose(true);
+    await loseSession({ openTransaction: true });
     const row = lostTab.locator(".toolbar");
     await row.getByText("A transaction was open: the server rolled back what was not committed.").waitFor();
     await inBothLanguages(async (language) => {
@@ -8535,7 +8536,7 @@ try {
       await atSize(600, 400, () => shot(`sdb-793-notebook-${language}-light`));
       await atSize(600, 400, () => darkShot(`sdb-793-notebook-${language}-dark`));
     });
-    await lose(false);
+    await loseSession();
     await inBothLanguages((language) => everySize(`notebook without connection in ${language}`, notebookBar, [RECONNECT[language], ...TOOLS[language]], ".object-bar, .object-tools"));
     assert.deepEqual(problems, [], "Reconnect and the notebook's tools in sight");
     for (let tab = 0; tab < 2; tab++) {
@@ -8543,6 +8544,63 @@ try {
       await page.keyboard.press("Control+w");
       await closing.waitFor({ state: "detached" });
     }
+  }
+
+  step("a narrow table data tab without connection: the result's tools and Reconnect are whole and apart, and a short window shows five rows, in both languages (SDB-797)");
+  {
+    // The table from the tree; what is opened there to reach it is folded again.
+    const inTree = (name) => page.getByRole("treeitem", { name, exact: true });
+    const opened = [];
+    for (const node of [page.locator('.connection-row:has-text("Shop (SQLite)")').last(), inTree("main"), inTree("Tables")]) {
+      await node.waitFor();
+      if ((await node.getAttribute("aria-expanded")) === "true") continue;
+      await node.locator(".twisty").click();
+      opened.unshift(node);
+    }
+    await inTree("orders").locator(".label").dblclick();
+    await activeTabNamed("orders").waitFor();
+    for (const node of opened) await node.locator(".twisty").click();
+    const tab = page.locator(".tab-panel:not([hidden])");
+    const bar = tab.locator(".object-bar");
+    const grid = tab.locator(".grid-scroller");
+    await grid.waitFor();
+    await bar.locator(".status-connected").waitFor();
+    const height = async () => (await bar.boundingBox()).height;
+    const connected = await height();
+    const TOOLS = {
+      en: ["Refresh", "Filter rows", "Export…", "Show as chart", "Transpose rows"],
+      es: ["Recargar", "Filtrar filas", "Exportar…", "Ver como gráfico", "Trasponer filas"],
+    };
+    const problems = [];
+    const outOfPlace = async (language) => {
+      const [rows, short] = await grid.evaluate((el) => [(el.clientHeight - 34) / 24, window.innerHeight < 560]);
+      return [...(await notInSight(bar, [RECONNECT[language], ...TOOLS[language]])), ...(await clashes(".object-bar, .table-bar, .object-edit-row, .object-status")), ...(short && rows < 5 ? [`${rows.toFixed(1)} rows are seen`] : [])];
+    };
+    // What the state says when a session is lost, when it was closed after a time without use, and
+    // when it is lost with a transaction open: its longest.
+    for (const [state, payload, text] of [
+      ["lost", {}, "Connection lost"],
+      ["closed without use", { idleSeconds: 7200 }, "Closed after 120 min idle"],
+      ["lost in a transaction", { openTransaction: true }, "A transaction was open: the server rolled back what was not committed."],
+    ]) {
+      await loseSession(payload);
+      await bar.locator(".status-lost", { hasText: text }).waitFor();
+      if (state === "lost") assert.equal(await height(), connected, "the bar keeps its height when everything fits");
+      await inBothLanguages(async (language) => {
+        problems.push(...(await atEveryTabWidth(`${state} in ${language}`, () => outOfPlace(language))));
+        if (state !== "lost") return;
+        for (const [width, height] of [[900, 600], [600, 400]]) {
+          await atSize(width, height, () => shot(`sdb-797-table-${width}-${language}-light`));
+          await atSize(width, height, () => darkShot(`sdb-797-table-${width}-${language}-dark`));
+        }
+      });
+    }
+    assert.deepEqual(problems, [], "the tools of a table's tab without connection");
+    await bar.getByRole("button", { name: "Reconnect", exact: true }).click();
+    await bar.locator(".status-connected").waitFor();
+    const closing = page.locator(`[id="${await page.locator(".tabbar .tab.active").getAttribute("id")}"]`);
+    await page.keyboard.press("Control+w");
+    await closing.waitFor({ state: "detached" });
   }
 
   step("transaction controls: Commit and Rollback are whole and in sight at every window size, in both languages, in a query tab and in a notebook (SDB-789)");
