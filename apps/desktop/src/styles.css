@@ -5220,14 +5220,13 @@ span.pick-key {
   flex: 0 1 auto;
   min-width: 0;
 }
-.object-bar > .type-badge,
-.object-bar > .session-read-only,
+:is(.object-bar, .object-lead) > :is(.type-badge, .session-read-only),
 .object-bar > .status-lost {
   flex-shrink: 0;
   white-space: nowrap;
 }
 /* The connection's state and version: the first thing to shorten when the bar is narrow. */
-.object-bar > .status:not(.status-lost) {
+:is(.object-bar, .object-lead) > .status:not(.status-lost) {
   flex: 0 1000 auto;
   min-width: 0;
   overflow: hidden;
@@ -5248,6 +5247,43 @@ span.pick-key {
   flex-shrink: 100;
   min-width: min(240px, 85%);
 }
+/* What comes before the tools in a table data tab's bar: items of the bar itself, except when the
+   connection is lost (SDB-797). What says so and Reconnect do not give way, so there it is one
+   row, and where the bar has no room for it and the tools, these go to a second row. */
+.object-lead { display: contents; }
+.object-bar:has(> .object-lead > .status-lost) {
+  flex-wrap: wrap;
+  row-gap: var(--space-2xs);
+  padding-block: var(--space-2xs);
+}
+.object-lead:has(> .status-lost) {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-md);
+  min-width: 0;
+}
+.object-lead:has(> .status-lost) + .object-tools:has(> .result-tools) {
+  flex: 1 1 264px;
+  min-width: min(264px, 100%);
+  max-width: max-content;
+}
+/* Where even a row of its own is too narrow, the names are cut before what the state says, whose
+   tooltip has all of it. The factor is this high so that the state does not lose a fraction of a
+   pixel beside them, which is enough for the ellipsis. */
+.object-lead > .status-lost {
+  min-width: 0;
+  white-space: nowrap;
+}
+.object-lead:has(> .status-lost) > :is(.object-source, .object-name, .format-error),
+.object-lead > .status-lost > span.small { flex-shrink: 100000; }
+.object-lead:has(> .status-lost) > .object-source { min-width: 18px; } /* its logo's width */
+.object-lead > .status-lost > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.object-lead > .status-lost > button { flex-shrink: 0; }
 /* An object tab whose content is not a result grid (a table's details) is the plain panel:
    `--line` and no shadow (ADR-100, point 2). */
 .object-panel.object-panel-plain {
@@ -5594,6 +5630,13 @@ span.pick-key {
   .table-clause { min-width: 0; }
   .pending-rows { max-height: var(--control-md); }
   .object-tools > .result-tools { gap: var(--space-xs); }
+  /* The second row of a lost connection's object bar (SDB-797) takes its room from every bar:
+     their controls are `--control-sm`, so the grid still has its five rows. */
+  .object-lead:has(> .status-lost) + .object-tools > .result-tools :is(button, input),
+  .object-bar:has(> .object-lead > .status-lost) ~ .table-bar > :is(button, .table-clause),
+  .object-bar:has(> .object-lead > .status-lost) ~ .results-pane .result-edit-toolbar button { height: var(--control-sm); padding-block: 0; }
+  .object-bar:has(> .object-lead > .status-lost) ~ .table-bar { padding-block: var(--space-2xs); }
+  .object-bar:has(> .object-lead > .status-lost) ~ .results-pane :is(.result-edit-toolbar, .object-status) { min-height: 0; }
   @container (max-width: 900px) {
     .result-edit-toolbar { gap: var(--space-xs); }
     .result-edit-toolbar button > .icon + span:not(.query-count-label) { display: none; }

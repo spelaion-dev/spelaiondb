@@ -1801,7 +1801,7 @@ export function EditorTab({ tab }: { tab: Tab }) {
   const statusNode = lost ? (
     <span className="status status-lost" role="alert" title={lost.transactionOpen ? `${lost.reason}
 ${t("transaction.lostWithTransaction")}` : lost.reason}>
-      {lost.idleSeconds !== null ? t("status.idleClosed", { minutes: idleMinutes(lost.idleSeconds) }) : t("status.lost")}
+      <span className="status-text">{lost.idleSeconds !== null ? t("status.idleClosed", { minutes: idleMinutes(lost.idleSeconds) }) : t("status.lost")}</span>
       {lost.transactionOpen && <span className="small">{t("transaction.lostWithTransaction")}</span>}
       <button className="ghost small" disabled={workspaceChanging} onClick={() => void reconnect()}>
         {t("reconnect")}
@@ -2038,10 +2038,12 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
           // status line, as rows divided by a line.
           <div className="object-panel">
             <div className="object-bar">
-              <ObjectSource connection={ownConnection} schema={tab.table.schema} name={tab.table.name} />
-              {statusNode}
-              {sessionChip}
-              {waitingNode}
+              <div className="object-lead">
+                <ObjectSource connection={ownConnection} schema={tab.table.schema} name={tab.table.name} />
+                {statusNode}
+                {sessionChip}
+                {waitingNode}
+              </div>
               <div className="object-tools" role="toolbar" aria-label={t("table.object.tools")} ref={setToolsSlot} />
             </div>
             <TableDataBar
