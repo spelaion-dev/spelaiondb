@@ -65,7 +65,15 @@
   through an SSH tunnel with hops (a proxy, SSM or Kubernetes alone is refused), asked in
   `open::connect_driver`, the one gate every connection goes through, before the driver is
   called; like `classify.rs`, any change there needs tests that try to get around it
-  (`tests/cleartext.rs`). `shown.rs` narrows every list of databases a session gives to the
+  (`tests/cleartext.rs`). A server that was not reached (SDB-790) is read there too, for every
+  engine: `unreached.rs` finds the system's error in the driver's text by its code, never by
+  its words, which are in the system's language, and leaves each cause once. That text, in
+  English, goes to logs, agents, the command line and the connection test;
+  `OpenError::not_reached` gives the app the reason, the host and the port of the server that
+  was dialled (the database, or the SSH server or proxy before it) and the system's words
+  apart. A plugin needs nothing for it but `DriverError::Connection` with the system error's
+  text as Rust writes it. Tests: `tests/unreached.rs`, which asks every engine whose plugin is
+  here. `shown.rs` narrows every list of databases a session gives to the
   connection's `databases` and its own database (and MySQL's and MariaDB's schemas, which are
   its databases), in `health.rs`'s `Tracked`: what is shown, never a permission
   (`tests/shown_databases.rs`). Behind a pooler in transaction mode the session is marked

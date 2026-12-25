@@ -116,8 +116,9 @@
   their arguments quoted by Rust's standard library.
   What it wrote is only for the person who connects: `BeforeError`'s `Display` and `Debug` never
   have it, so nothing that logs, stores or sends an error to an agent can; the app's commands use
-  `OpenError::shown` for what they answer. A new place that opens a route and shows its error to
-  the user does the same. Tests: `tests/before.rs` in both crates (the core's with the stand-in
+  `OpenError::shown` for what they answer (`ConnectErrorItem::opening`, which calls it, for the
+  commands that open a tab's or the explorer's session). A new place that opens a route and shows
+  its error to the user does the same. Tests: `tests/before.rs` in both crates (the core's with the stand-in
   `tests/support/fake_before.rs`), and `spelaion-mcp`'s
   `an_agent_never_gets_what_a_profiles_program_wrote`.
   Kubernetes (ADR-015) is a connection's `[kubernetes]` section, or a tunnel file's (a
