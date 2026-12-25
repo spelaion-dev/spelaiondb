@@ -5,10 +5,10 @@ shows, not autocompletion.
 
 ## Set a filter
 
-- Right-click a connection and choose **Configure schema filter…**.
+- Right-click a connection and choose **Configure filters…**: its schemas, its objects and its
+  columns, each with a filter of its own, in one window.
 - Right-click a folder of objects such as **Tables**, or a table's **Columns**, and choose
-  **Configure filter…**.
-- Open the connection's "⋯" menu and choose **Configure filters…** to reach all three.
+  **Configure filter…** to set only that one.
 
 Include and exclude patterns are separated by commas:
 

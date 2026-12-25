@@ -35,7 +35,7 @@ only when a DBA has set it up, and never write: see
 
 ## Set up an agent
 
-The **MCP server** page (the chip icon above Settings) sets up Claude Desktop, Claude Code,
+The **MCP server** page (the plug icon above Settings) sets up Claude Desktop, Claude Code,
 Codex, Cursor, Windsurf and Antigravity with one click. It shows the change to the client's file
 first, keeps a backup and touches only its own entry.
 

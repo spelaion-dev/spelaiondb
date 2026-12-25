@@ -1,6 +1,7 @@
 # Settings
 
-The gear button at the bottom of the sidebar (or **Ctrl+,**) opens **Settings** in its own tab.
+The gear button at the bottom of the activity bar (or **Ctrl+,**) opens **Settings**, a dialog
+over your tabs.
 Changes apply at once, are kept on this computer, and apply to every folder you open.
 
 | Category | What it holds |
