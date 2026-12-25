@@ -15,6 +15,11 @@ Part of the [Desktop UI guidelines](../ui-guidelines.md).
   transaction is rolled back soon (ADR-081), the TX badge says when ("TX idle · rolls back at
   …", soft danger) with Commit and Rollback beside it; the rollback itself is said once in a
   dismissible banner of the tab, with how many statements were undone.
+- Commit and Rollback are whole and in sight at every window size, whatever else the row holds
+  (SDB-789). A query tab's connection row gives way around them: the connection's version is the
+  first thing to shorten, then the connection, database and schema pickers, and what still does
+  not fit goes to a second row. A notebook's object bar wraps the same way, and Commit and
+  Rollback move together.
 - State a filter's scope where it matters: the current table page, loaded query rows, or the
   full result. Do not imply a local result filter searches data that has not been loaded.
   Keep filtering, copying and exporting consistent with the core's view of the result.
