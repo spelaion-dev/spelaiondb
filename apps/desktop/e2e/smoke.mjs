@@ -8561,6 +8561,96 @@ try {
     await page.locator(".connection-row", { hasText: name }).waitFor({ state: "detached" });
   }
 
+  step("the window loads its page again (the web view's process ended): F5 and Ctrl+R do not cause it, the old page's connections close, the transaction it had open is told, and new tabs connect (SDB-791)");
+  {
+    // The web view's own reload keys do nothing. Keys sent through the debugging port never reach
+    // the web view's own shortcuts, so what is checked is that the page takes them.
+    const taken = (target) => target.evaluate(() => ["F5", "r"].map((key) => {
+      const press = new KeyboardEvent("keydown", { key, ctrlKey: key === "r", bubbles: true, cancelable: true });
+      document.body.dispatchEvent(press);
+      return press.defaultPrevented;
+    }));
+    assert.deepEqual(await taken(page), [true, true], "the main window's page takes F5 and Ctrl+R");
+
+    // A connection's own window: its page is loaded again, the main window's is not.
+    const mainPanel = await newQuery("Shop (SQLite)", "select name from customer where id = 1");
+    await run(mainPanel);
+    await mainPanel.locator(ROWS, { hasText: "1 row" }).waitFor();
+    const menu = await connectionMenu("Shop (SQLite)");
+    const [own] = await Promise.all([
+      page.context().waitForEvent("page"),
+      menu.getByRole("menuitem", { name: "Open in a new window" }).click(),
+    ]);
+    own.setDefaultTimeout(30_000);
+    const ownPanel = own.locator(".tab-panel:not([hidden])");
+    const runHere = async (sql) => {
+      await ownPanel.locator(".status-connected").waitFor();
+      await ownPanel.locator(".cm-content").click();
+      await own.keyboard.press("Control+a");
+      await own.keyboard.insertText(sql);
+      await own.keyboard.press("Control+Shift+Enter");
+    };
+    const newTabHere = async () => {
+      const before = await own.locator(".tabbar .tab").count();
+      await own.locator('.connection-row:has-text("Shop (SQLite)") > .label').dblclick();
+      await own.waitForFunction((count) => document.querySelectorAll(".tabbar .tab").length === count + 1, before);
+      await ownPanel.locator(".status-connected, .status-disconnected").first().waitFor();
+    };
+    // With the connection open in the explorer, a new tab connects from the explorer's session.
+    const expandHere = async () => {
+      await own.locator('.connection-row:has-text("Shop (SQLite)") .twisty').click();
+      await own.getByRole("treeitem", { name: "main", exact: true }).waitFor();
+    };
+    await ownPanel.locator(".status-connected").waitFor();
+    await expandHere();
+    // Four tabs, the transaction in the last: the new page opens three, whose session keys the
+    // old page's tabs had, and none that would take the place of the last one.
+    await newTabHere();
+    await newTabHere();
+    await newTabHere();
+    await runHere("begin; update customer set name = 'left open' where id = 1;");
+    await own.locator(".tabbar .tab .tab-tx").waitFor();
+
+    await own.reload();
+    const told = own.getByRole("alert").filter({ hasText: "This window had to load again" });
+    await told.waitFor();
+    assert.equal(
+      (await told.locator("span").innerText()).trim(),
+      "This window had to load again, so its connections were closed. A transaction was open on Shop (SQLite): the server rolls back what was not committed. Nothing was run again.",
+    );
+    await own.screenshot({ path: join(shots, "sdb-791-window-loaded-again.png") });
+    await ownPanel.locator(".status-connected").waitFor();
+    assert.equal(await own.locator(".tabbar .tab").count(), 1, "the window starts as it opens: one new query");
+    assert.equal(await ownPanel.locator(".grid-host").count(), 0, "nothing ran");
+    await expandHere();
+    await newTabHere();
+    await newTabHere();
+    assert.equal(await own.locator(".tabbar .tab .dot-connected").count(), 3, "every new tab connected");
+    // The old transaction is gone: its change was not kept, and its lock no longer stops a write.
+    await runHere("update customer set name = name where id = 1; select name = 'left open' as kept from customer where id = 1;");
+    await ownPanel.locator(ROWS, { hasText: "1 row" }).waitFor();
+    assert.equal(await own.locator(".tabbar .tab .tab-tx").count(), 0);
+    assert.equal(
+      execFileSync(process.platform === "win32" ? "python" : "python3", ["-c", "import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute(\"select count(*) from customer where name = 'left open'\").fetchone()[0])", join(demo, "data", "shop.db")], { encoding: "utf8" }).trim(),
+      "0",
+    );
+    await told.getByRole("button", { name: "Dismiss" }).click();
+    await told.waitFor({ state: "detached" });
+
+    // The main window's page was not loaded again: its tab keeps its session.
+    assert.equal(await page.getByText("This window had to load again").count(), 0);
+    await mainPanel.locator(".status-connected").waitFor();
+    await run(mainPanel);
+    await mainPanel.locator(ROWS, { hasText: "1 row" }).waitFor();
+    await own.keyboard.press("Control+Shift+P");
+    await own.getByRole("dialog", { name: "Command palette" }).getByRole("combobox").fill("close this window");
+    await Promise.all([
+      own.waitForEvent("close"),
+      own.keyboard.press("Enter").then(() => own.getByRole("dialog", { name: /^Close the window/ }).getByRole("button", { name: /^Close and/ }).click()).catch(() => undefined),
+    ]);
+    await page.keyboard.press("Control+w");
+  }
+
   step("SQL files: Ctrl+O opens one, the unsaved marker, Ctrl+S keeps its encoding and line endings, a change on disk asks, save as, closing asks, recent files");
   {
     const sqlDir = join(userDir, "sql files");

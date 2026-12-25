@@ -2653,6 +2653,7 @@ async fn connect(
     let Some(folder) = state.folder.settled() else {
         return Err("the folder is changing; select a connection again".into());
     };
+    let page = state.windows.page(window.label());
     let moves = state.moves.mark();
     let (config, id) = state.connection_config(&connection).await?;
     let trust = TrustStore::load(&state.user_dir).map_err(|e| e.to_string())?;
@@ -2776,6 +2777,14 @@ async fn connect(
         drop(sessions);
         open.close().await;
         return Err("the folder changed while connecting; select a connection again".into());
+    }
+    // The page that asked is gone (SDB-791): the one that took its place numbers its tabs from
+    // the first again, so this connection would take the place of another tab's. The commands
+    // that connect from an open session need no such check: they look for that session again.
+    if !state.windows.still(&page) {
+        drop(sessions);
+        open.close().await;
+        return Err("the window loaded its page again while connecting".into());
     }
     let engine_mark = detected_engine_mark(&open);
     // Moved to another folder while it was opening: it lands under its identifier now.
@@ -3357,6 +3366,13 @@ fn on_window_destroyed(window: &tauri::Window) {
 /// Closes every session the window `label` opened, and only those, as `disconnect` closes one,
 /// and frees the results of its tabs (SDB-30).
 async fn close_window_sessions(state: &AppState, label: &str) {
+    let removed = take_window_sessions(state, label).await;
+    close_taken_sessions(removed).await;
+}
+
+/// Takes every session the window `label` opened, and only those, out of the open ones: from
+/// here no command finds them. Their results are freed; closing them is left to the caller.
+async fn take_window_sessions(state: &AppState, label: &str) -> Vec<DesktopSession> {
     let removed: Vec<(String, DesktopSession)> = {
         let mut sessions = state.sessions.lock().await;
         let keys: Vec<String> = sessions
@@ -3368,13 +3384,53 @@ async fn close_window_sessions(state: &AppState, label: &str) {
             .filter_map(|key| sessions.remove(&key).map(|session| (key, session)))
             .collect()
     };
-    for (key, session) in removed {
+    removed
+        .into_iter()
+        .map(|(key, session)| {
+            state.dashboards.stop(&key);
+            state.result_tabs.close_editor(&key);
+            session
+        })
+        .collect()
+}
+
+/// Closes sessions already taken out of the open ones. A run waiting for an answer after an
+/// error stops (ADR-035); one that is executing goes on to its end, as when its tab closes.
+async fn close_taken_sessions(sessions: Vec<DesktopSession>) {
+    for session in sessions {
         session.open.session.stop_paused_run();
-        state.result_tabs.close_editor(&key);
         if let Ok(open) = Arc::try_unwrap(session.open) {
             open.close().await;
         }
     }
+}
+
+/// Closes what the page before left open in the window `label`, whose page starts again
+/// (SDB-791), and says which transactions that ends. `None` when it left no session, as on the
+/// window's first page. Only the last state each session read is asked for, and the closing goes
+/// on behind: a server that does not answer never keeps the new page from its first render.
+async fn end_page(app: &AppHandle, label: &str) -> Option<windows::EndedPageItem> {
+    let state = app.state::<AppState>();
+    let sessions = take_window_sessions(&state, label).await;
+    if sessions.is_empty() {
+        return None;
+    }
+    let mut transactions: Vec<String> = sessions
+        .iter()
+        .filter(|session| session.open.session.closing_asks_from_last_state())
+        .map(|session| session.open.resolved.name.clone())
+        .collect();
+    transactions.sort();
+    state.log(
+        LogLevel::Warning,
+        &format!(
+            "the page of the window {label} loaded again: closing its sessions ({}), with a transaction open in {}",
+            sessions.len(),
+            transactions.len()
+        ),
+    );
+    tauri::async_runtime::spawn(close_taken_sessions(sessions));
+    Some(windows::EndedPageItem { transactions })
 }
 
 #[command]
@@ -7938,7 +7994,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             quit_asking,
             quit_cancelled,
             quit_app,
-            windows::window_context,
+            windows::start_page,
             windows::open_connection_window,
             windows::open_results_window,
             windows::close_results_window,
@@ -8005,7 +8061,7 @@ fn open_main_window(
 
 /// Opens another window (SDB-30, ADR-083), registered as `label`: the main window's
 /// configuration with its own label and title. It loads the same page, which asks the core
-/// what it shows (`window_context`).
+/// what it shows (`start_page`).
 pub(crate) fn open_window(
     app: &AppHandle,
     label: &str,

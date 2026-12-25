@@ -1,21 +1,30 @@
 // What this window shows (SDB-30, ADR-083), as the core's registry says it: the main window,
 // a connection's window or a tab's results window. Read once before the first render
 // (`main.tsx`) and never changed (a moved connection's window only follows its new
-// identity): a window shows the same thing until it closes.
+// identity): a window shows the same thing until it closes. The same answer says what the page
+// before left open, when the window loaded its page again (SDB-791).
 //
 // Every window is a view over the one core, so session keys must never collide between
 // windows: a window other than the main one prefixes its keys with its label
 // (`connection-2/tab-1`, `connection-2/meta:[null,"~/shop"]`). The core keeps keys opaque and records
 // which window opened each session, to close only that window's sessions with it.
 
-import type { WindowContextItem } from "./bindings";
+import type { EndedPageItem, PageStartItem, WindowContextItem } from "./bindings";
 import { connectionOfTag, connectionTag, type ConnectionKey } from "./connectionIdentity.ts";
 import { afterMoves, connectionOfSession, sessionIdentity, type ConnectionMove } from "./connectionMoveLog.ts";
 
 let current: WindowContextItem = { kind: "main" };
+let ended: EndedPageItem | null = null;
 
-export function setWindowContext(context: WindowContextItem) {
-  current = context;
+export function pageStarted(start: PageStartItem) {
+  current = start.context;
+  ended = start.ended ?? null;
+}
+
+/** What the page before this one left open in this window, closed as this one started
+ *  (SDB-791); null on the window's first page, or when it left nothing. */
+export function endedPage(): EndedPageItem | null {
+  return ended;
 }
 
 export function windowContext(): WindowContextItem {

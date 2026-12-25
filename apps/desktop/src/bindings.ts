@@ -1638,7 +1638,13 @@ export const commands = {
 	 *  committed, applied or saved; the servers roll back open transactions.
 	 */
 	quitApp: () => typedError<null, string>(__TAURI_INVOKE("quit_app")),
-	windowContext: () => __TAURI_INVOKE<WindowContextItem_Serialize>("window_context"),
+	/**
+	 *  A page starts, the first time or again (SDB-791): what its window shows, once the sessions
+	 *  that the page before opened are closed, as closing its tabs would. The new page numbers its
+	 *  tabs from the first again and knows none of the old ones, so they could only stay open
+	 *  unseen, with their transactions. Nothing is reconnected or run again (ADR-028).
+	 */
+	startPage: () => typedError<PageStartItem_Serialize, string>(__TAURI_INVOKE("start_page")),
 	/**
 	 *  Opens `connection` in a window of its own, titled `title`: its own tabs and explorer, its
 	 *  own sessions, over the same core. Nothing is connected or run until its page asks.
@@ -4067,6 +4073,15 @@ export type EmbeddedBackupItem = {
 	namePattern: string,
 	/**  DuckDB only. */
 	duckdbFormat: DuckdbFormatItem,
+};
+
+/**  The connections of a page that is gone (SDB-791): its window loaded the page again. */
+export type EndedPageItem = {
+	/**
+	 *  The connection's name of each tab that had a transaction open, which its server rolls
+	 *  back, in order; a connection comes once for each of its tabs.
+	 */
+	transactions: string[],
 };
 
 /**
@@ -6549,6 +6564,29 @@ export type OutlineItem = {
 export type PacketMacItem = 
 /**  An authenticated cipher (ChaCha20-Poly1305, AES-GCM): no MAC is used. */
 { kind: "inCipher" } | { kind: "mac"; name: string };
+
+/**  What a page needs before its first render. */
+export type PageStartItem = PageStartItem_Serialize | PageStartItem_Deserialize;
+
+/**  What a page needs before its first render. */
+export type PageStartItem_Deserialize = {
+	context: WindowContextItem_Deserialize,
+	/**
+	 *  What the page before left open in this window, closed now (SDB-791); `null` when it left
+	 *  nothing, as on the window's first page.
+	 */
+	ended?: EndedPageItem | null,
+};
+
+/**  What a page needs before its first render. */
+export type PageStartItem_Serialize = {
+	context: WindowContextItem_Serialize,
+	/**
+	 *  What the page before left open in this window, closed now (SDB-791); `null` when it left
+	 *  nothing, as on the window's first page.
+	 */
+	ended: EndedPageItem | null,
+};
 
 export type PartComparisonItem = PartComparisonItem_Serialize | PartComparisonItem_Deserialize;
 

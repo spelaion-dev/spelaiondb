@@ -1,12 +1,13 @@
 import { createRoot } from "react-dom/client";
 import App from "./App";
-import { commands } from "./api";
+import { call, commands } from "./api";
 import { ResultsWindow } from "./components/ResultsWindow";
-import { setWindowContext, windowContext } from "./windowContext";
+import { pageStarted, windowContext } from "./windowContext";
 import { ScreenBoundary } from "./components/ScreenBoundary";
 import "./i18n";
 import { followPreferences } from "./preferenceSync";
 import { usePreferences } from "./preferences";
+import { isReloadKey } from "./reloadKeys";
 import { useShortcuts } from "./shortcutPreferences";
 import { useSnippets } from "./snippetStore";
 import "./styles.css";
@@ -23,6 +24,14 @@ window.addEventListener("contextmenu", (e) => {
   e.preventDefault();
 });
 
+// WebView2 (Windows) reloads the page on F5, Ctrl+R and their variants where no handler takes
+// them, which would end this window's connections and transactions (SDB-791). A handler that
+// uses the key has run by now (Refresh in the explorer, Discard in the grid): only the web
+// view's own reload is stopped. Development builds keep it.
+window.addEventListener("keydown", (e) => {
+  if (!import.meta.env.DEV && isReloadKey(e)) e.preventDefault();
+});
+
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");
 // Theme and language are applied before the first render so the window never flashes the
@@ -30,19 +39,23 @@ if (!root) throw new Error("missing #root");
 // The user's shortcuts too (SDB-447): the first render already shows and takes their keys; a
 // failure leaves the defaults.
 // What this window shows comes from the core (SDB-30): the main window, a connection's window
-// or a tab's results; a failure to ask is the main window, as before there were others.
+// or a tab's results; a failure to ask is the main window, as before there were others. Asking
+// also closes what the page before left open, if the web view loaded it again (SDB-791), so
+// this page's tabs find their session keys free.
 // Before they are read: a preference saved in another window meanwhile is read again (SDB-535).
 followPreferences();
 void Promise.all([
   usePreferences.getState().load(),
   useShortcuts.getState().load(),
-  commands.windowContext().then(setWindowContext, () => undefined),
+  call(commands.startPage()).then(pageStarted, () => undefined),
 ])
   .finally(() => {
     const context = windowContext();
-    // A screen that fails shows its own panel (SDB-398); this one catches whatever is left.
+    // A screen that fails shows its own panel (SDB-398); this one catches whatever is left. The
+    // whole app starts again as a page does, so its sessions are closed and told (SDB-791):
+    // mounted again in the same page, its tabs would come back and leave them open unseen.
     createRoot(root).render(
-      <ScreenBoundary screen="app" className="screen-failed-app">
+      <ScreenBoundary screen="app" className="screen-failed-app" onReload={() => window.location.reload()}>
         {context.kind === "results" ? <ResultsWindow context={context} /> : <App />}
       </ScreenBoundary>,
     );

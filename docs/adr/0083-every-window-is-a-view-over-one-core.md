@@ -96,6 +96,17 @@ windows, and each session records which window opened it.**
   launch channel and the restored tabs; making any window able to outlive it would move all of
   that. Kept simple until someone needs it.
 
+## Notes
+- 2026-12-25 (SDB-791): a window's page can start again without its window closing: the web
+  view's process ended and the page was loaded once more, or F5 reached WebView2. The new page
+  counts its tabs from 1, so point 2 ("keys never collide") did not hold against the page before
+  it, whose sessions stayed open unseen, with their transactions. A page's first call
+  (`start_page`, which took the place of `window_context`) now closes the sessions and the
+  results windows of the page before, as closing the window would, and says which transactions
+  that ended. Taking those sessions up again was not chosen: a tab's results, messages and unsent
+  edits live in the page that is gone, so a session given to a restored tab would hold a
+  transaction whose statements nobody can see any more.
+
 ## What would change this
 - If a results window needs to edit rows, the edits must keep living in the core with the tab's
   session (ADR-044), and the results window would ask the tab for them as it asks for a sort.
