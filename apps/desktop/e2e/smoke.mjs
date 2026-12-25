@@ -683,6 +683,42 @@ try {
     }
     return found;
   }, selector);
+  // What cuts, covers or pushes out of its tab the buttons of `bar` with these texts (SDB-789).
+  const notInSight = (bar, labels) => bar.evaluate((el, labels) => labels.flatMap((label) => {
+    const button = [...el.querySelectorAll("button")].find((candidate) => candidate.textContent.trim() === label);
+    if (!button) return [`${label} is not in the bar`];
+    const box = button.getBoundingClientRect();
+    const panel = el.closest(".tab-panel").getBoundingClientRect();
+    const found = [];
+    if (box.left < panel.left || box.right > Math.min(panel.right, window.innerWidth) || box.top < panel.top || box.bottom > window.innerHeight) {
+      found.push(`${label} ends at ${Math.round(box.right)} px, its tab at ${Math.round(panel.right)}`);
+    } else if (!button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))) found.push(`${label} is covered`);
+    if (button.scrollWidth > button.clientWidth) found.push(`${label}'s text is cut`);
+    return found;
+  }), labels);
+  // What `look` finds at every size, with the side panel as it comes and as wide as it goes:
+  // 600×400 is the smallest window with the interface at 150 %. The divider is not found by its
+  // name, so it works in Spanish too, and its double click is dispatched: where a bar has several
+  // rows it covers the middle of the divider, which a mouse would use lower.
+  const atEveryTabWidth = async (where, look) => {
+    const divider = page.locator('[role="separator"][aria-controls="connections-sidebar"]');
+    const problems = [];
+    for (const width of ["dblclick", "End"]) {
+      for (const [windowWidth, windowHeight] of [[1400, 900], [1240, 800], [900, 600], [600, 400]]) {
+        await atSize(windowWidth, windowHeight, async (size) => {
+          if (width === "End") {
+            await divider.focus();
+            await page.keyboard.press("End");
+          } else await divider.dispatchEvent("dblclick");
+          await twoFrames();
+          const found = await look();
+          if (found.length) problems.push(`${where}, ${size}, side panel ${await divider.getAttribute("aria-valuenow")} px: ${found.join("; ")}`);
+        });
+      }
+    }
+    await divider.dispatchEvent("dblclick");
+    return problems;
+  };
   // Scrolls a grid sideways and returns where it is once the browser has delivered the scroll
   // and drawn two frames, not after a fixed sleep (SDB-624).
   async function scrollGridTo(grid, left) {
@@ -8395,6 +8431,64 @@ try {
     await copyDialog.waitFor({ state: "detached" });
   }
 
+  step("a narrow tab: Reconnect after a lost connection and a notebook's tools are whole and in sight, in both languages (SDB-793)");
+  {
+    const problems = [];
+    // The connection is lost as the core says it, with what it says when a transaction was open:
+    // a SQLite file has no server to end the session. "transactions: …" loses a real one.
+    const lose = async (openTransaction) => page.evaluate(([session, openTransaction]) => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", {
+      event: "session-lost", payload: { session, reason: "Test connection lost", idleSeconds: null, openTransaction },
+    }), [(await page.locator(".tabbar .tab.active").getAttribute("id")).replace("workspace-", ""), openTransaction]);
+    const everySize = async (where, bar, labels, bars) => problems.push(...(await atEveryTabWidth(where, async () => [...(await notInSight(bar, labels)), ...(await clashes(bars))])));
+    const RECONNECT = { en: "Reconnect", es: "Reconectar" };
+    const inBothLanguages = async (look) => {
+      await look("en");
+      await setLanguage("es");
+      await look("es");
+      await setLanguage("en");
+    };
+
+    const lostTab = await newQuery("Shop (SQLite)", "select 1;");
+    await run(lostTab);
+    await lostTab.locator(".toolbar .status-connected").waitFor();
+    await lose(true);
+    const row = lostTab.locator(".toolbar");
+    await row.getByText("A transaction was open: the server rolled back what was not committed.").waitFor();
+    await inBothLanguages(async (language) => {
+      await everySize(`query tab in ${language}`, row, [RECONNECT[language]], ".toolbar, .status-lost");
+      await atSize(900, 600, () => shot(`sdb-793-reconnect-${language}-light`));
+      await atSize(900, 600, () => darkShot(`sdb-793-reconnect-${language}-dark`));
+    });
+    await row.getByRole("button", { name: "Reconnect", exact: true }).click();
+    await row.locator(".status-connected").waitFor();
+
+    await page.getByRole("button", { name: "Open a file or a recent one" }).click();
+    await page.getByRole("menu", { name: "Open a file or a recent one" }).getByRole("menuitem", { name: "New notebook" }).click();
+    const notebook = page.locator(".tab-panel:not([hidden]) .notebook-tab");
+    await notebook.locator('section.notebook-cell[data-cell="cell_1"] .cm-content').click();
+    await page.keyboard.insertText("select 1");
+    await page.keyboard.press("Control+Enter");
+    const notebookBar = notebook.locator(".object-bar");
+    await notebookBar.locator(".status-connected").waitFor();
+    const TOOLS = {
+      en: ["Run all", "SQL", "Markdown", "Variables…", "Export as HTML…"],
+      es: ["Ejecutar todo", "SQL", "Markdown", "Variables…", "Exportar como HTML…"],
+    };
+    await inBothLanguages(async (language) => {
+      await everySize(`notebook in ${language}`, notebookBar, TOOLS[language], ".object-bar, .object-tools");
+      await atSize(600, 400, () => shot(`sdb-793-notebook-${language}-light`));
+      await atSize(600, 400, () => darkShot(`sdb-793-notebook-${language}-dark`));
+    });
+    await lose(false);
+    await inBothLanguages((language) => everySize(`notebook without connection in ${language}`, notebookBar, [RECONNECT[language], ...TOOLS[language]], ".object-bar, .object-tools"));
+    assert.deepEqual(problems, [], "Reconnect and the notebook's tools in sight");
+    for (let tab = 0; tab < 2; tab++) {
+      const closing = page.locator(`[id="${await page.locator(".tabbar .tab.active").getAttribute("id")}"]`);
+      await page.keyboard.press("Control+w");
+      await closing.waitFor({ state: "detached" });
+    }
+  }
+
   step("transaction controls: Commit and Rollback are whole and in sight at every window size, in both languages, in a query tab and in a notebook (SDB-789)");
   {
     const { DatabaseSync } = await import("node:sqlite");
@@ -8415,25 +8509,8 @@ try {
     await pasted.waitFor({ state: "detached" });
     const bar = page.locator(".tab-panel:not([hidden])").locator(".toolbar, .object-bar").first();
     const badge = bar.locator(".tx-badge");
-    // Not by its name: the check also runs in Spanish. Its double click is dispatched: where the
-    // bar has several rows it covers the middle of the divider, which a mouse would use lower.
-    const panelDivider = page.locator('[role="separator"][aria-controls="connections-sidebar"]');
-    // What cuts, covers or pushes out Commit or Rollback, and what else of a query tab's row is cut.
-    const outOfSight = async () => [
-      ...(await bar.evaluate((el) => ["Commit", "Rollback"].flatMap((label) => {
-        const button = [...el.querySelectorAll("button")].find((candidate) => candidate.textContent === label);
-        if (!button) return [`${label} is not in the bar`];
-        const box = button.getBoundingClientRect();
-        const panel = el.closest(".tab-panel").getBoundingClientRect();
-        const found = [];
-        if (box.left < panel.left || box.right > Math.min(panel.right, window.innerWidth) || box.top < panel.top || box.bottom > window.innerHeight) {
-          found.push(`${label} ends at ${Math.round(box.right)} px, its tab at ${Math.round(panel.right)}`);
-        } else if (!button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))) found.push(`${label} is covered`);
-        if (button.scrollWidth > button.clientWidth) found.push(`${label}'s text is cut`);
-        return found;
-      }))),
-      ...(await clashes(".toolbar, .transaction-controls")),
-    ];
+    // Commit and Rollback, and what else of a query tab's row is cut.
+    const outOfSight = async () => [...(await notInSight(bar, ["Commit", "Rollback"])), ...(await clashes(".toolbar, .transaction-controls"))];
     // The transaction as the core sends it after eleven more writes, and when the connection's
     // type is about to roll it back (ADR-081), which takes a minute without use.
     const session = async () => (await page.locator(".tabbar .tab.active").getAttribute("id")).replace("workspace-", "");
@@ -8481,24 +8558,7 @@ try {
     };
     const IDLE = { en: /^TX idle · rolls back at /, es: /^TX inactiva · se deshace a las / };
     const problems = [];
-    // Every size: with the side panel as it comes and as wide as it goes. 600×400 is the smallest
-    // window with the interface at 150 %.
-    const everySize = async (where) => {
-      for (const width of ["dblclick", "End"]) {
-        for (const [windowWidth, windowHeight] of [[1400, 900], [1240, 800], [900, 600], [600, 400]]) {
-          await atSize(windowWidth, windowHeight, async (size) => {
-            if (width === "End") {
-              await panelDivider.focus();
-              await page.keyboard.press("End");
-            } else await panelDivider.dispatchEvent("dblclick");
-            await twoFrames();
-            const found = await outOfSight();
-            if (found.length) problems.push(`${where}, ${size}, side panel ${await panelDivider.getAttribute("aria-valuenow")} px: ${found.join("; ")}`);
-          });
-        }
-      }
-      await panelDivider.dispatchEvent("dblclick");
-    };
+    const everySize = async (where) => problems.push(...(await atEveryTabWidth(where, outOfSight)));
     const openTransaction = async (where) => {
       const risk = page.getByRole("dialog", { name: "Run these statements?" });
       await risk.getByRole("button", { name: "Run anyway", exact: true }).click();
