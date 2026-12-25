@@ -1830,6 +1830,16 @@ select {
   flex-shrink: 0;
   white-space: nowrap;
 }
+/* A lost connection: what it says wraps, so Reconnect beside it is never cut (SDB-793). */
+.toolbar > .status-lost {
+  flex-shrink: 1;
+  min-width: 0;
+  white-space: normal;
+}
+.toolbar > .status-lost > .small {
+  flex: 1 1 0;
+  max-width: max-content;
+}
 /* A picker of a tab's connection row or object bar: the connection, its database, its schema. */
 .bar-picker {
   display: flex;
@@ -7527,7 +7537,8 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   min-height: 0;
   min-width: 0;
 }
-.notebook-actions { gap: var(--space-sm); }
+/* They go to another row rather than be cut (SDB-793). */
+.notebook-actions { flex-wrap: wrap; gap: var(--space-xs) var(--space-sm); }
 .notebook-actions button.ghost { display: inline-flex; align-items: center; gap: var(--space-xs); }
 .notebook-run-status { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .notebook-run-status:empty { display: none; }
