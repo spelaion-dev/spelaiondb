@@ -6,16 +6,16 @@ your team (see [Sharing connections with a team](team.md)).
 
 ## Connect through an SSH tunnel
 
-In the connection form's **SSH** tab, choose a tunnel, or create and edit one with
-**New tunnel…** / **Edit tunnel…**. A tunnel is the hops in order; the last one reaches the
-database. Each hop has a host, a user and one authentication method:
+In the connection form's **SSH** tab, choose a network profile, which holds the tunnel, or create
+and edit one with **New profile…** / **Edit profile…**. A tunnel is the hops in order; the last
+one reaches the database. Each hop has a host, a user and one authentication method:
 
 - the SSH agent, including Pageant;
 - a private key file;
 - a password;
 - keyboard-interactive 2FA.
 
-**Test tunnel** opens every hop. Hop passwords go to the keychain or are asked when connecting.
+**Test profile** opens every hop. Hop passwords go to the keychain or are asked when connecting.
 
 ### Keys with a passphrase
 

@@ -72,11 +72,11 @@ filter and the tags narrow this list as they narrow the tree.
 
 - **The plug** over the explorer shows only the connected connections (those opened in the
   explorer or used by a connected tab). Click it again to see all of them.
-- **The magnifying glass** over the explorer (or **Ctrl+Shift+F**) opens the quick filter: only
-  the connections, schemas and objects whose name contains the text stay, with the folders that
-  hold them opened. A connection or schema whose name matches shows everything in it. Expanded
-  connections stay, and objects of schemas never opened are not searched. **Escape** clears the
-  text, and a second **Escape** closes the box.
+- **The magnifying glass** marks the quick filter, the box over the explorer: click it, or press
+  **Ctrl+Shift+F**, and type. Only the connections, schemas and objects whose name contains the
+  text stay, with the folders that hold them opened. A connection or schema whose name matches
+  shows everything in it. Expanded connections stay, and objects of schemas never opened are not
+  searched. **Escape** clears the text; the box stays where it is.
 
 To search every connection at once, or the data itself, see
 [Searching names and data](explorer-search.md).
@@ -87,8 +87,8 @@ The explorer keeps what it has read until you refresh it:
 
 - **F5** on a schema or table (or **Refresh schema** and **Refresh** in their right-click menus)
   reads it again.
-- **Refresh all schemas** (in a schema's menu, the connection's "⋯" menu, or F5 on the
-  connection) reads everything again, autocompletion included.
+- **Refresh all schemas** (in the right-click menu of a schema or of the connection, or F5 on
+  the connection) reads everything again, autocompletion included.
 
 What is expanded stays expanded.
 

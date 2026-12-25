@@ -14,7 +14,7 @@ change it. Tables without a primary key are read-only.
 ## Apply or discard
 
 Changes stay pending, drawn in the grid (edited cells highlighted, deleted rows struck through),
-until **Apply** or **Discard**. Paging and filtering wait meanwhile.
+until **Save changes** or **Discard**. Paging and filtering wait meanwhile.
 
 - SpelaionDB writes the `UPDATE` and `DELETE` statements by primary key (read from the
   database, with the key values of the loaded rows) and the `INSERT`s, and checks each typed

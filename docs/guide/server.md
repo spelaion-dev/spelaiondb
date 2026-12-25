@@ -2,14 +2,17 @@
 
 The **Processes** button in the activity bar opens the process monitor. Pick a PostgreSQL,
 MySQL, MariaDB or SQL Server connection on the left: the monitor opens a session of its own,
-reusing the password of an open tab when there is one. Its three views, chosen at the top
-right, answer "why is it stuck?":
+reusing the password of an open tab when there is one. Its four views, chosen at the top, answer
+"why is it stuck?" and "how busy is it?":
 
 - **Processes**: every session on the server, what it runs and for how long.
 - **Locks**: who holds which lock, who waits, and who blocks whom.
+- **Dashboard**: the server's activity as charts, live.
 - **Settings**: the server's configuration, with search.
 
-Nothing here changes the server unless you cancel a query or end a connection. Auto refresh (Off, 5, 10 or 30 seconds) and Refresh apply to the view shown.
+Nothing here changes the server unless you cancel a query or end a connection. Auto refresh (Off,
+5, 10 or 30 seconds) and Refresh apply to the view shown; the Dashboard has neither, because it
+reads on its own.
 
 ## Processes
 
@@ -43,6 +46,27 @@ What each engine shows:
   database. It needs `VIEW SERVER STATE` (or `VIEW SERVER PERFORMANCE STATE`).
 
 Without the permission the view shows the server's refusal.
+
+## Dashboard
+
+Four charts show how the server has been doing since you opened the view:
+
+- **Sessions**: how many are connected, how many are active and how many are waiting. The note
+  under the chart says what counts as waiting on your engine. The monitor's own session is left
+  out.
+- **Transactions**: how many per second.
+- **Logical reads**: the pages read per second, from memory or from disk.
+- **Log writes**: the bytes written per second to the server's log (WAL, redo log or transaction
+  log), which is what every change costs.
+
+Over each chart are its latest values and their time. Point at a chart, or select it and press
+the left and right arrows, to read those of another moment; **Home** goes to the first one and
+**End** back to the latest.
+
+It takes a sample every 5 seconds while the view is shown and none while you are in another one,
+so the lines have a gap there. The samples of the last 30 minutes are kept in memory only:
+leaving the monitor or choosing another connection starts again. If the server refuses a reading,
+the view says why, with **Try again**.
 
 ## Settings
 
