@@ -23,6 +23,10 @@ Part of the [Desktop UI guidelines](../ui-guidelines.md).
 - Reconnect, when the connection is lost, and a notebook's tools are whole and in sight at every
   window size too (SDB-793): what the lost state says wraps onto more lines, and the tools go to
   another row of the object bar.
+- A table data tab whose connection is lost keeps its result's tools (Refresh, the filter,
+  Export…, chart, transpose) whole and apart from one another beside Reconnect (SDB-797): where
+  the object bar has no room for all of it, the tools go to a second row. In a narrower tab the
+  names are cut first, then what the state says, whose tooltip has all of it.
 - State a filter's scope where it matters: the current table page, loaded query rows, or the
   full result. Do not imply a local result filter searches data that has not been loaded.
   Keep filtering, copying and exporting consistent with the core's view of the result.
