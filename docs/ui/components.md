@@ -125,11 +125,13 @@ Part of the [Desktop UI guidelines](../ui-guidelines.md).
   without the explorer, on `--panel` with 24px of padding at the top and 32px at the sides
   (`.full-page`), its parts 16px apart. In order:
   - the header (`PageHeader`): the title in `--text-xl` (the page's one `h1`), one sentence in
-    `--muted` of what the page is for, and at the right the page's state when it has one, as a
-    status chip with its dot (`.status-chip-dot`: a ring of the chip's text color, filled with
-    `.status-chip-dot-filled` while the state holds). The MCP page's is the core's
-    `McpServerState` (ADR-104): "Not set up" (neutral, a ring), "Set up in 2 AI clients" or
-    "Last call …" (success, filled), with a tooltip that says the app does not run the server.
+    `--muted` of what the page is for, followed by the link to its page of the guide when it has
+    one (`DocsLink`, SDB-759: "Documentation", as the MCP page), and at the right the page's
+    state when it has one, as a status chip with its dot (`.status-chip-dot`: a ring of the
+    chip's text color, filled with `.status-chip-dot-filled` while the state holds). The MCP
+    page's is the core's `McpServerState` (ADR-104): "Not set up" (neutral, a ring), "Set up in
+    2 AI clients" or "Last call …" (success, filled), with a tooltip that says the app does not
+    run the server.
     Never write that a server runs, is active or online unless the core knows it. Tasks has
     none;
   - the page's sections, when it has several (the MCP page's Configuration, Activity and
