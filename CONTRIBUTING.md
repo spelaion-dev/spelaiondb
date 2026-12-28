@@ -251,8 +251,9 @@ failing step with its error and line, the logs (`target/full-smoke/`) and what i
   missing a `needs`. `--shard i/n` takes every n-th of them and `--changed-since <ref>` the
   steps whose lines differ from `<ref>`; `scripts\full-smoke.ps1 -EachAlone` does it with the
   services up, and takes hours for all the steps. CI does it for the steps a pull request
-  changes (in `smoke-windows.yml`, up to the cut) and weekly for all of them before the cut, in
-  four shards (`smoke-windows-alone.yml`). The run executes `e2e/smoke.selected.mjs`, a copy of `smoke.mjs` without
+  changes (in `smoke-windows.yml`, up to the cut; not on a release pull request into `main`,
+  whose steps already ran alone on the way into `dev`) and weekly for all of them before the cut,
+  in four shards (`smoke-windows-alone.yml`). The run executes `e2e/smoke.selected.mjs`, a copy of `smoke.mjs` without
   the left-out steps, with every line where it was, so stack traces keep `smoke.mjs`'s line
   numbers. `SPELAION_E2E_UNTIL` still works with a selection. For example:
   `node e2e/smoke.mjs --only "five million rows"` (runs the DuckDB step it needs first), or
