@@ -5249,9 +5249,16 @@ span.pick-key {
 }
 /* What comes before the tools in a table data tab's bar: items of the bar itself, except when the
    connection is lost (SDB-797). What says so and Reconnect do not give way, so there it is one
-   row, and where the bar has no room for it and the tools, these go to a second row. */
+   row, and where the bar has no room for it and the tools, these go to a second row. So they do
+   beside a type's badge or the Read-only session chip, which do not give way either (SDB-798). */
 .object-lead { display: contents; }
-.object-bar:has(> .object-lead > .status-lost) {
+.object-lead > .object-source { min-width: 18px; } /* its logo's width */
+/* What the tools need in a table data tab, with their gaps: "Exportar…" is longer than "Export…"
+   (SDB-798). A short window has its own, further down. */
+.object-bar:has(> .object-lead) { --object-tools-min: 249px; }
+.object-bar:has(> .object-lead):lang(es) { --object-tools-min: 260px; }
+.object-lead + .object-tools:has(> .result-tools) { min-width: min(var(--object-tools-min), 100%); }
+.object-bar:has(> .object-lead > :is(.status-lost, .type-badge, .session-read-only)) {
   flex-wrap: wrap;
   row-gap: var(--space-2xs);
   padding-block: var(--space-2xs);
@@ -5277,13 +5284,30 @@ span.pick-key {
 }
 .object-lead:has(> .status-lost) > :is(.object-source, .object-name, .format-error),
 .object-lead > .status-lost > span.small { flex-shrink: 100000; }
-.object-lead:has(> .status-lost) > .object-source { min-width: 18px; } /* its logo's width */
 .object-lead > .status-lost > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .object-lead > .status-lost > button { flex-shrink: 0; }
+/* With the connection on, the row breaks only where not even the least of each fits: they start
+   from it and grow in the order they are cut, the names first, then the tools, then the state. */
+.object-lead:has(> :is(.type-badge, .session-read-only)):not(:has(> .status-lost)) > .object-source {
+  flex: 1000000 1 18px;
+  max-width: max-content;
+}
+.object-lead:has(> :is(.type-badge, .session-read-only)):not(:has(> .status-lost)) > :is(.object-name, .format-error) {
+  flex: 1000000 1 0;
+  max-width: max-content;
+}
+.object-lead:has(> :is(.type-badge, .session-read-only)):not(:has(> .status-lost)) > .status {
+  flex: 1 1 0;
+  max-width: max-content;
+}
+.object-lead:has(> :is(.type-badge, .session-read-only)):not(:has(> .status-lost)) + .object-tools:has(> .result-tools) {
+  flex: 1000 1 var(--object-tools-min);
+  max-width: max-content;
+}
 /* An object tab whose content is not a result grid (a table's details) is the plain panel:
    `--line` and no shadow (ADR-100, point 2). */
 .object-panel.object-panel-plain {
@@ -5630,13 +5654,15 @@ span.pick-key {
   .table-clause { min-width: 0; }
   .pending-rows { max-height: var(--control-md); }
   .object-tools > .result-tools { gap: var(--space-xs); }
-  /* The second row of a lost connection's object bar (SDB-797) takes its room from every bar:
+  .object-bar:has(> .object-lead) { --object-tools-min: 240px; }
+  .object-bar:has(> .object-lead):lang(es) { --object-tools-min: 244px; }
+  /* The second row of a table data tab's object bar (SDB-797) takes its room from every bar:
      their controls are `--control-sm`, so the grid still has its five rows. */
-  .object-lead:has(> .status-lost) + .object-tools > .result-tools :is(button, input),
-  .object-bar:has(> .object-lead > .status-lost) ~ .table-bar > :is(button, .table-clause),
-  .object-bar:has(> .object-lead > .status-lost) ~ .results-pane .result-edit-toolbar button { height: var(--control-sm); padding-block: 0; }
-  .object-bar:has(> .object-lead > .status-lost) ~ .table-bar { padding-block: var(--space-2xs); }
-  .object-bar:has(> .object-lead > .status-lost) ~ .results-pane :is(.result-edit-toolbar, .object-status) { min-height: 0; }
+  .object-bar.two-rows > .object-tools > .result-tools :is(button, input),
+  .object-bar.two-rows ~ .table-bar > :is(button, .table-clause),
+  .object-bar.two-rows ~ .results-pane .result-edit-toolbar button { height: var(--control-sm); padding-block: 0; }
+  .object-bar.two-rows ~ .table-bar { padding-block: var(--space-2xs); }
+  .object-bar.two-rows ~ .results-pane :is(.result-edit-toolbar, .object-status) { min-height: 0; }
   @container (max-width: 900px) {
     .result-edit-toolbar { gap: var(--space-xs); }
     .result-edit-toolbar button > .icon + span:not(.query-count-label) { display: none; }
@@ -5650,6 +5676,14 @@ span.pick-key {
     .object-edit-row .result-commit-actions { min-width: 0; }
     .object-edit-row .pending-badge { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .object-edit-row .result-edit-toolbar :is(button, .result-row-actions, .result-history-actions) { flex-shrink: 0; }
+  }
+}
+/* A little higher, only a very narrow tab has no room for five rows: its row edit bar takes four
+   lines (SDB-798). */
+@media (max-height: 599px) {
+  @container (max-width: 400px) {
+    .result-edit-toolbar button > .icon + span:not(.query-count-label) { display: none; }
+    .result-edit-toolbar button:has(> .icon):not(.icon-button) { width: var(--control-md); padding: 0; }
   }
 }
 

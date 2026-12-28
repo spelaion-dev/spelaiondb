@@ -701,11 +701,12 @@ try {
   // 600×400 is the smallest window with the interface at 150 %. The divider is not found by its
   // name, so it works in Spanish too, and its double click is dispatched: where a bar has several
   // rows it covers the middle of the divider, which a mouse would use lower.
-  const atEveryTabWidth = async (where, look) => {
+  const TAB_SIZES = [[1400, 900], [1240, 800], [900, 600], [600, 400]];
+  const atEveryTabWidth = async (where, look, sizes = TAB_SIZES) => {
     const divider = page.locator('[role="separator"][aria-controls="connections-sidebar"]');
     const problems = [];
     for (const width of ["dblclick", "End"]) {
-      for (const [windowWidth, windowHeight] of [[1400, 900], [1240, 800], [900, 600], [600, 400]]) {
+      for (const [windowWidth, windowHeight] of sizes) {
         await atSize(windowWidth, windowHeight, async (size) => {
           if (width === "End") {
             await divider.focus();
@@ -726,6 +727,29 @@ try {
     event: "session-lost", payload,
   }), { session: (await page.locator(".tabbar .tab.active").getAttribute("id")).replace("workspace-", ""), reason: "Test connection lost", idleSeconds, openTransaction });
   const RECONNECT = { en: "Reconnect", es: "Reconectar" };
+  // A connection of the type Production to a new SQLite file, which `sql` fills.
+  const productionConnection = async (name, fileName, sql) => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const file = join(userDir, fileName);
+    const db = new DatabaseSync(file);
+    db.exec(sql);
+    db.close();
+    const text = `schema_version = 1\nname = "${name}"\nengine = "sqlite"\nenv = "prod"\ndatabase = '${file.replaceAll("\\", "/")}'\n`;
+    await page.evaluate((value) => (navigator.clipboard.readText = () => Promise.resolve(value)), text);
+    await page.locator(".connection-row").first().click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Paste connection" }).click();
+    const pasted = page.locator(".modal.wizard");
+    await pasted.getByRole("heading", { name: `Edit ${name}` }).waitFor();
+    await pasted.getByRole("button", { name: "Cancel", exact: true }).click();
+    await pasted.waitFor({ state: "detached" });
+  };
+  const deleteConnection = async (name) => {
+    await (await connectionMenu(name)).getByRole("menuitem", { name: "Delete…" }).click();
+    const confirmDelete = page.getByRole("dialog", { name: "Delete connection?" });
+    await confirmDelete.getByRole("button", { name: "Delete connection", exact: true }).click();
+    await confirmDelete.waitFor({ state: "detached" });
+    await page.locator(".connection-row", { hasText: name }).waitFor({ state: "detached" });
+  };
   const inBothLanguages = async (look) => {
     await look("en");
     await setLanguage("es");
@@ -8546,81 +8570,93 @@ try {
     }
   }
 
-  step("a narrow table data tab without connection: the result's tools and Reconnect are whole and apart, and a short window shows five rows, in both languages (SDB-797)");
+  step("a narrow table data tab, with its connection and without it: the result's tools and Reconnect are whole and apart, and five rows are seen, in both languages (SDB-797, SDB-798)");
   {
     // The table from the tree; what is opened there to reach it is folded again.
-    const inTree = (name) => page.getByRole("treeitem", { name, exact: true });
-    const opened = [];
-    for (const node of [page.locator('.connection-row:has-text("Shop (SQLite)")').last(), inTree("main"), inTree("Tables")]) {
-      await node.waitFor();
-      if ((await node.getAttribute("aria-expanded")) === "true") continue;
-      await node.locator(".twisty").click();
-      opened.unshift(node);
-    }
-    await inTree("orders").locator(".label").dblclick();
-    await activeTabNamed("orders").waitFor();
-    for (const node of opened) await node.locator(".twisty").click();
+    const openTable = async (connection, table) => {
+      const row = page.locator(`.connection-row:has-text("${connection}")`).last();
+      // Only in this connection: until its schemas load, the tree's last "main" is another's.
+      const inTree = (name) => row.locator("xpath=..").getByRole("treeitem", { name, exact: true });
+      const opened = [];
+      for (const node of [row, inTree("main"), inTree("Tables")]) {
+        await node.waitFor();
+        if ((await node.getAttribute("aria-expanded")) === "true") continue;
+        await node.locator(".twisty").click();
+        opened.unshift(node);
+      }
+      await inTree(table).locator(".label").dblclick();
+      await activeTabNamed(table).waitFor();
+      for (const node of opened) await node.locator(".twisty").click();
+      await grid.waitFor();
+      await bar.locator(".status-connected").waitFor();
+    };
     const tab = page.locator(".tab-panel:not([hidden])");
     const bar = tab.locator(".object-bar");
     const grid = tab.locator(".grid-scroller");
-    await grid.waitFor();
-    await bar.locator(".status-connected").waitFor();
     const height = async () => (await bar.boundingBox()).height;
-    const connected = await height();
     const TOOLS = {
       en: ["Refresh", "Filter rows", "Export…", "Show as chart", "Transpose rows"],
       es: ["Recargar", "Filtrar filas", "Exportar…", "Ver como gráfico", "Trasponer filas"],
     };
-    const problems = [];
-    const outOfPlace = async (language) => {
-      const [rows, short] = await grid.evaluate((el) => [(el.clientHeight - 34) / 24, window.innerHeight < 560]);
-      return [...(await notInSight(bar, [RECONNECT[language], ...TOOLS[language]])), ...(await clashes(".object-bar, .table-bar, .object-edit-row, .object-status")), ...(short && rows < 5 ? [`${rows.toFixed(1)} rows are seen`] : [])];
+    const outOfPlace = async (language, lost) => {
+      const rows = await grid.evaluate((el) => (el.clientHeight - 34) / 24);
+      // `clashes` forgives a pixel: these two were edge to edge in English.
+      const gap = await bar.evaluate((el) => el.querySelector(".export-button").getBoundingClientRect().left - el.querySelector(".result-filter").getBoundingClientRect().right);
+      return [...(gap < 3 ? [`the filter ends ${gap.toFixed(1)} px before Export…`] : []), ...(await notInSight(bar, [...(lost ? [RECONNECT[language]] : []), ...TOOLS[language]])), ...(await clashes(".object-bar, .table-bar, .object-edit-row, .object-status")), ...(rows < 5 ? [`${rows.toFixed(1)} rows are seen`] : [])];
     };
+    // 560 px is the lowest window that is not a short one (SDB-737).
+    const everySize = async (where, language, lost) => atEveryTabWidth(`${where} in ${language}`, () => outOfPlace(language, lost), [...TAB_SIZES, [600, 560]]);
+    const pictures = async (name, language) => {
+      for (const [width, height] of [[900, 600], [600, 400]]) {
+        await atSize(width, height, () => shot(`${name}-${width}-${language}-light`));
+        await atSize(width, height, () => darkShot(`${name}-${width}-${language}-dark`));
+      }
+    };
+    const problems = [];
     // What the state says when a session is lost, when it was closed after a time without use, and
     // when it is lost with a transaction open: its longest.
-    for (const [state, payload, text] of [
+    const LOST = [
       ["lost", {}, "Connection lost"],
       ["closed without use", { idleSeconds: 7200 }, "Closed after 120 min idle"],
       ["lost in a transaction", { openTransaction: true }, "A transaction was open: the server rolled back what was not committed."],
-    ]) {
-      await loseSession(payload);
-      await bar.locator(".status-lost", { hasText: text }).waitFor();
-      if (state === "lost") assert.equal(await height(), connected, "the bar keeps its height when everything fits");
+    ];
+    // Production's badge does not give way, so there the tools go to a second row sooner.
+    const production = "Invoices of every shop";
+    await productionConnection(production, "narrow-table.sqlite", "CREATE TABLE invoices (id INTEGER PRIMARY KEY, total REAL); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 600) INSERT INTO invoices SELECT i, i * 1.5 FROM n;");
+    let connected = null;
+    for (const [connection, table, losses, picture] of [["Shop (SQLite)", "orders", LOST, "table"], [production, "invoices", LOST.slice(0, 1), "production"]]) {
+      await openTable(connection, table);
+      connected ??= await height();
+      assert.equal(await height(), connected, "the bar is one row when everything fits");
       await inBothLanguages(async (language) => {
-        problems.push(...(await atEveryTabWidth(`${state} in ${language}`, () => outOfPlace(language))));
-        if (state !== "lost") return;
-        for (const [width, height] of [[900, 600], [600, 400]]) {
-          await atSize(width, height, () => shot(`sdb-797-table-${width}-${language}-light`));
-          await atSize(width, height, () => darkShot(`sdb-797-table-${width}-${language}-dark`));
-        }
+        problems.push(...(await everySize(`${table} connected`, language, false)));
+        await pictures(`sdb-798-${picture}`, language);
       });
+      for (const [state, payload, text] of losses) {
+        await loseSession(payload);
+        await bar.locator(".status-lost", { hasText: text }).waitFor();
+        if (state === "lost") assert.equal(await height(), connected, "the bar keeps its height when everything fits");
+        await inBothLanguages(async (language) => {
+          problems.push(...(await everySize(`${table} ${state}`, language, true)));
+          if (state === "lost") await pictures(`sdb-797-${picture}`, language);
+        });
+      }
+      await bar.getByRole("button", { name: "Reconnect", exact: true }).click();
+      await bar.locator(".status-connected").waitFor();
+      const closing = page.locator(`[id="${await page.locator(".tabbar .tab.active").getAttribute("id")}"]`);
+      await page.keyboard.press("Control+w");
+      await closing.waitFor({ state: "detached" });
     }
-    assert.deepEqual(problems, [], "the tools of a table's tab without connection");
-    await bar.getByRole("button", { name: "Reconnect", exact: true }).click();
-    await bar.locator(".status-connected").waitFor();
-    const closing = page.locator(`[id="${await page.locator(".tabbar .tab.active").getAttribute("id")}"]`);
-    await page.keyboard.press("Control+w");
-    await closing.waitFor({ state: "detached" });
+    assert.deepEqual(problems, [], "the tools of a table's tab");
+    await deleteConnection(production);
   }
 
   step("transaction controls: Commit and Rollback are whole and in sight at every window size, in both languages, in a query tab and in a notebook (SDB-789)");
   {
-    const { DatabaseSync } = await import("node:sqlite");
-    const file = join(userDir, "tx-in-sight.sqlite");
-    const db = new DatabaseSync(file);
-    db.exec("CREATE TABLE items (id INTEGER PRIMARY KEY);");
-    db.close();
     // Production, so smart commit holds the first write (ADR-031), with a name longer than its
     // picker shows.
     const name = "Orders and invoices of every shop in the group";
-    const text = `schema_version = 1\nname = "${name}"\nengine = "sqlite"\nenv = "prod"\ndatabase = '${file.replaceAll("\\", "/")}'\n`;
-    await page.evaluate((value) => (navigator.clipboard.readText = () => Promise.resolve(value)), text);
-    await page.locator(".connection-row").first().click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Paste connection" }).click();
-    const pasted = page.locator(".modal.wizard");
-    await pasted.getByRole("heading", { name: `Edit ${name}` }).waitFor();
-    await pasted.getByRole("button", { name: "Cancel", exact: true }).click();
-    await pasted.waitFor({ state: "detached" });
+    await productionConnection(name, "tx-in-sight.sqlite", "CREATE TABLE items (id INTEGER PRIMARY KEY);");
     const bar = page.locator(".tab-panel:not([hidden])").locator(".toolbar, .object-bar").first();
     const badge = bar.locator(".tx-badge");
     // Commit and Rollback, and what else of a query tab's row is cut.
@@ -8728,11 +8764,7 @@ try {
       await page.keyboard.press("Control+w");
       await closing.waitFor({ state: "detached" });
     }
-    await (await connectionMenu(name)).getByRole("menuitem", { name: "Delete…" }).click();
-    const confirmDelete = page.getByRole("dialog", { name: "Delete connection?" });
-    await confirmDelete.getByRole("button", { name: "Delete connection", exact: true }).click();
-    await confirmDelete.waitFor({ state: "detached" });
-    await page.locator(".connection-row", { hasText: name }).waitFor({ state: "detached" });
+    await deleteConnection(name);
   }
 
   step("the window loads its page again (the web view's process ended): F5 and Ctrl+R do not cause it, the old page's connections close, the transaction it had open is told, and new tabs connect (SDB-791)");
