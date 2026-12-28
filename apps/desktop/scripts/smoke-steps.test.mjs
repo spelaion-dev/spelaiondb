@@ -7,7 +7,8 @@
 //   is valid JavaScript with every line where smoke.mjs has it;
 // - every step run alone reads no variable that only a left-out step sets, also one declared
 //   cheaply and reassigned by the steps (`--check-needs` is that check, run from the command line);
-// - CI's SPELAION_E2E_UNTIL still names the start of a step.
+// - CI's SPELAION_E2E_UNTIL still names the start of a step;
+// - CI runs alone the steps a pull request changed, except on a release pull request (SDB-783).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -189,4 +190,16 @@ test("CI's SPELAION_E2E_UNTIL is still the start of a step", () => {
   const workflow = readFileSync(resolve(desktop, "../../.github/workflows/smoke-windows.yml"), "utf8");
   const until = /SPELAION_E2E_UNTIL: "(.+)"/.exec(workflow)[1];
   assert.equal(steps.units.filter((unit) => unit.name.startsWith(until)).length, 1);
+});
+
+test("CI runs alone the steps a pull request to dev changed, not a release pull request's (SDB-783)", () => {
+  const workflow = readFileSync(resolve(desktop, "../../.github/workflows/smoke-windows.yml"), "utf8");
+  const condition = /- name: Run alone the steps this pull request changed\r?\n\s+if: (.+?)\r?\n/.exec(workflow)[1];
+  // Only comparisons of `github` values joined by &&, which mean the same in JavaScript.
+  assert.match(condition, /^github\.\w+ [!=]= '[^']*'( && github\.\w+ [!=]= '[^']*')*$/);
+  const runs = (github) => new Function("github", `return ${condition};`)(github);
+  assert.equal(runs({ event_name: "pull_request", base_ref: "dev" }), true);
+  assert.equal(runs({ event_name: "pull_request", base_ref: "main" }), false);
+  // `base_ref` is empty outside a pull request.
+  for (const event_name of ["push", "workflow_dispatch"]) assert.equal(runs({ event_name, base_ref: "" }), false);
 });
