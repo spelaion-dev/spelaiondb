@@ -380,6 +380,22 @@ export function EditorTab({ tab }: { tab: Tab }) {
     observer.observe(editSlot);
     return () => observer.disconnect();
   }, [editSlot]);
+  /** The object bar broke into two rows, as its tools did not fit beside the rest (SDB-797): in a
+   *  short window every bar then gives it a little height. */
+  const [toolsBelow, setToolsBelow] = useState(false);
+  useLayoutEffect(() => {
+    const bar = toolsSlot?.parentElement;
+    if (!bar) return;
+    const measure = () => {
+      const source = bar.querySelector<HTMLElement>(".object-source");
+      // Hidden, nothing has a place: it is measured when the tab is back.
+      if (source && bar.clientHeight > 0) setToolsBelow(toolsSlot.offsetTop >= source.offsetTop + source.offsetHeight);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [toolsSlot]);
   const queryPageBusy = useRef(false);
   const [queryPageSize, setQueryPageSize] = useState(DEFAULT_PAGE_SIZE);
   useEffect(() => {
@@ -2037,7 +2053,7 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
           // row edit bar (only when the core says the rows can be edited), the grid and the
           // status line, as rows divided by a line.
           <div className="object-panel">
-            <div className="object-bar">
+            <div className={toolsBelow ? "object-bar two-rows" : "object-bar"}>
               <div className="object-lead">
                 <ObjectSource connection={ownConnection} schema={tab.table.schema} name={tab.table.name} />
                 {statusNode}
