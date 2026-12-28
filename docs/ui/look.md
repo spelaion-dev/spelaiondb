@@ -142,8 +142,9 @@ Each role is defined for both themes:
   themselves do not fit, the rows per page, Count and Load every row… are in a menu beside them
   (SDB-736). In a window shorter than 560px (150 % in the smallest window) every bar stays on one
   line, the row edit bar's buttons are their icons with their names in the tooltips, and at least
-  five rows are seen (SDB-737); the object bar of a lost connection may take a second row,
-  and then every bar's controls are `--control-sm` (SDB-797). While the next
+  five rows are seen (SDB-737); a table data tab's object bar may take a second row (SDB-797,
+  SDB-798), and then every bar's controls are `--control-sm`. In a window shorter than 600px, the
+  row edit bar's buttons are their icons in a tab narrower than 400px too. While the next
   page or a refresh loads, the row edit bar's row keeps its height, so the grid does not move
   (SDB-613); whether the bar comes back is still the core's answer.
 - A result in its own window (ADR-083) is the same raised panel filling the window: its object bar
