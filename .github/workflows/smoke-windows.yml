@@ -22,6 +22,12 @@
 # only once it has been stable for a while, and then it needs ci.yml's in-job skip, since a
 # skipped run never reports.
 #
+# A pull request into `dev` also runs alone each step it changed (SDB-655). A release pull request
+# (`dev` into `main`) does not (SDB-783): it would take every step changed since the last version
+# (32 in 0.24.0, about 218 seconds each), which goes over the job's 90 minutes, and each of them
+# already ran alone in the pull request that changed it. smoke-windows-alone.yml runs all of them
+# every Monday.
+#
 # Docs pictures (SDB-691): the step "docs screenshots" of the smoke test takes the pictures the
 # docs site shows. On a `v*` tag this run uploads them (`docs-shots` artifact), and the job
 # `docs-shots-upload`, which only moves files and holds the only `contents: write`, attaches them
@@ -124,9 +130,9 @@ jobs:
       # The steps this pull request changed, run again each alone (SDB-655): a step that passes in
       # the whole run and fails alone is missing a `needs`, or state an earlier step leaves. The
       # steps from the cut on are not here (they need testing/docker). A failure is run once more
-      # before it counts, to leave out a flake.
+      # before it counts, to leave out a flake. Not on a release pull request (see the top).
       - name: Run alone the steps this pull request changed
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && github.base_ref != 'main'
         working-directory: apps/desktop
         shell: bash
         env:
