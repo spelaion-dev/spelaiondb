@@ -14,6 +14,13 @@
   network profile file, the user name, the home folder and other absolute paths, IP addresses
   and host names. The app sends nothing (the issue page opens only on a click, at a fixed
   address); any change there needs tests that try to leak a password, a host or a path.
+  The documentation links (SDB-759) open the same way: `docs_site.rs` in the desktop app has the
+  only copy of their addresses, as `DocsPageItem`, and the page sends one of its names
+  (`openDocs`, `DocsLink.tsx`). An installed version keeps its addresses, so
+  `apps/desktop/scripts/docs-pages.test.mjs` fails when a page they name leaves `docs/guide/`.
+  `browser.rs` starts the system's browser for them, the issue page and a map's attribution; a
+  build with the `e2e` feature writes the address to the file `SPELAION_E2E_BROWSER` names
+  instead, which is how the Windows smoke test's "Documentation" step reads it.
   `launch.rs` reads what the desktop app is asked to open from outside (SDB-397): a folder,
   `.sql` files (checked as a picked file is), a connection to select, a plan; nothing there
   connects or runs. `instance.rs` keeps one app per personal folder: a later launch hands its
