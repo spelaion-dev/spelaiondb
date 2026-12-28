@@ -6183,33 +6183,37 @@ try {
   const renamedOverview = page.getByRole("region", { name: "Columns of renamed_probe" });
   await renamedOverview.getByText("a", { exact: true }).waitFor();
   await renamedOverview.getByText("a", { exact: true }).locator("xpath=..").getByRole("button", { name: "Rename…" }).click();
+  // The explorer reads the table again on its own, maybe after the overview has: each new name is
+  // waited for there too, by its exact name, so no row taken below is about to go (SDB-796).
+  const probeColumn = (name) => renamedChildren.getByRole("treeitem", { name, exact: true });
   const renameFromOverview = page.getByRole("dialog", { name: "Rename column a of renamed_probe" });
   await renameFromOverview.locator('input[name="newName"]').fill("a_temp");
   await renameFromOverview.getByLabel("SQL that will run").filter({ hasText: "RENAME COLUMN a TO a_temp" }).waitFor();
   await renameFromOverview.getByRole("button", { name: "Rename", exact: true }).click();
   await renamedOverview.getByText("a_temp", { exact: true }).waitFor();
+  await probeColumn("a_temp").waitFor();
   await renamedOverview.getByRole("row").filter({ hasText: "a_temp" }).getByRole("button", { name: "Rename…" }).click();
   const restoreColumn = page.getByRole("dialog", { name: "Rename column a_temp of renamed_probe" });
   await restoreColumn.locator('input[name="newName"]').fill("a");
   await restoreColumn.getByLabel("SQL that will run").filter({ hasText: "RENAME COLUMN a_temp TO a" }).waitFor();
   await restoreColumn.getByRole("button", { name: "Rename", exact: true }).click();
   await renamedOverview.getByText("a", { exact: true }).waitFor();
+  await probeColumn("a").waitFor();
   await page.keyboard.press("Control+w");
   await renamedProbe.locator(".twisty").click();
   // F2 on a column renames it; its table reads its columns again.
   await renamedProbe.locator(".twisty").click();
-  const probeColumns = renamedProbe.locator("xpath=..");
-  await probeColumns.locator(".leaf-row", { hasText: /^a/ }).focus();
+  await probeColumn("a").focus();
   await page.keyboard.press("F2");
   const columnDialog = page.getByRole("dialog", { name: "Rename column a of renamed_probe" });
   await columnDialog.locator('input[name="newName"]').fill("amount");
   await columnDialog.getByLabel("SQL that will run").filter({ hasText: "ALTER TABLE renamed_probe RENAME COLUMN a TO amount;" }).waitFor();
   await page.keyboard.press("Enter");
   await columnDialog.waitFor({ state: "detached" });
-  const amountColumn = probeColumns.locator(".leaf-row", { hasText: "amount" });
+  const amountColumn = probeColumn("amount");
   await amountColumn.waitFor();
   // Ctrl+click chooses columns; a new index takes them in that order (opened, not run).
-  const idColumn = probeColumns.locator(".leaf-row", { hasText: /^id/ });
+  const idColumn = probeColumn("id");
   await amountColumn.click({ modifiers: ["Control"] });
   await idColumn.click({ modifiers: ["Control"] });
   assert.equal(await idColumn.getAttribute("aria-selected"), "true");
