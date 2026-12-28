@@ -1,17 +1,23 @@
 // The full page archetype (ADR-100, point 5): what the activity bar opens in place of the
 // workspace (the MCP page, Tasks). It draws only: a header with the title, one sentence of what
-// the page is for and the page's state at the right when it has one; soft banners; and `--line`
-// panels without shadow, each with a 40px header holding its title and at most one action.
+// the page is for (then the link to its page of the guide, when it has one) and the page's state
+// at the right when it has one; soft banners; and `--line` panels without shadow, each with a
+// 40px header holding its title and at most one action.
 
 import type { ReactNode } from "react";
+import type { DocsPageItem } from "../bindings";
+import { DocsLink } from "./DocsLink";
 import { Icon } from "./Icons";
 
-export function PageHeader({ titleId, title, description, state }: { titleId: string; title: string; description: string; state?: ReactNode }) {
+export function PageHeader({ titleId, title, description, docs, state }: { titleId: string; title: string; description: string; docs?: DocsPageItem; state?: ReactNode }) {
   return (
     <header className="page-header">
       <div className="page-heading">
         <h1 id={titleId}>{title}</h1>
-        <p className="page-description">{description}</p>
+        <p className="page-description">
+          {description}
+          {docs && <> <DocsLink page={docs} /></>}
+        </p>
       </div>
       {state && <div className="page-state">{state}</div>}
     </header>

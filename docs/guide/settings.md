@@ -14,7 +14,7 @@ Changes apply at once, are kept on this computer, and apply to every folder you 
 | **Masking** | Columns whose values are masked everywhere. |
 | **History** | Opens the [query history](saved-queries-and-history.md). |
 | **Network** | Your [network profiles](connections-tunnels.md) and the local ports tunnels use. |
-| **Updates** | Checking for a new version at startup. |
+| **Updates** | The version you have, a link to this documentation, checking for a new version at startup, and reporting a problem. |
 | **Plugins** | The engines you installed, and plugins you added from a file. |
 | **Scripts** | What a failed statement does in a transaction, and a notification when a long run ends. |
 | **Editor** | Font, size, tabs, line numbers, wrapping, SQL formatting, and reconnecting restored tabs at startup. |

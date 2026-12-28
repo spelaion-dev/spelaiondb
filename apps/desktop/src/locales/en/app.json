@@ -101,7 +101,12 @@
     "copyError": "Could not copy the report: {{detail}}",
     "openError": "Could not open the browser: {{detail}}"
   },
+  "docs": {
+    "hint": "Opens the guide in your browser",
+    "openError": "Could not open the documentation: {{detail}}"
+  },
   "commands": {
+    "openDocs": "Documentation",
     "copyDiagnostics": "Copy diagnostic info",
     "openIssue": "Open a GitHub issue",
     "categories": {

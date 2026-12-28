@@ -225,6 +225,9 @@ async function exportFormat(dialog) {
 // password in this file of the run's own folder instead of the system keychain, so a run never
 // writes the user's Credential Manager and an import of connections (ADR-088) can be tried.
 const testKeychain = join(userDir, "e2e-keychain.json");
+// The pages the app would open in the system's browser (SDB-759): a build with the e2e feature
+// writes their addresses to this file, one per line, and opens nothing.
+const browserLog = join(userDir, "e2e-browser.txt");
 
 function startApp(extraEnv = {}, extraArgs = []) {
   return spawn(exe, [demo, ...extraArgs], {
@@ -233,6 +236,7 @@ function startApp(extraEnv = {}, extraArgs = []) {
       ...extraEnv,
       SPELAION_USER_DIR: userDir,
       SPELAION_E2E_KEYCHAIN: testKeychain,
+      SPELAION_E2E_BROWSER: browserLog,
       // Its window is kept out of the user's way (SDB-274, CONTRIBUTING.md): it opens without
       // taking the foreground and is moved left of every monitor at once, at its usual size, so the user's real
       // mouse and keyboard cannot reach it while they use the computer. Chromium would stop
@@ -878,7 +882,7 @@ try {
   }
   // Opens a settings category in the settings dialog, runs `action` and closes the dialog:
   // the tabs behind it are left as they were.
-  const CATEGORY = { appearance: 1, language: 2, explorer: 3, connections: 4, types: 5, masking: 6, history: 7, network: 8, plugins: 10, scripts: 11, editor: 12, snippets: 13, map: 14, shortcuts: 15, transfer: 16, logs: 17 };
+  const CATEGORY = { appearance: 1, language: 2, explorer: 3, connections: 4, types: 5, masking: 6, history: 7, network: 8, updates: 9, plugins: 10, scripts: 11, editor: 12, snippets: 13, map: 14, shortcuts: 15, transfer: 16, logs: 17 };
   async function withSettings(category, action) {
     await page.locator(".activity-bar .settings-button").click();
     const dialog = page.locator(".settings-dialog");
@@ -1197,7 +1201,7 @@ try {
   // asks nothing.
   await settingsDialog.getByRole("button", { name: "Updates", exact: true }).click();
   await settingsDialog.getByRole("heading", { name: "Updates" }).waitFor();
-  await settingsDialog.getByText(/^Version \d+\.\d+\.\d+$/).waitFor();
+  await settingsDialog.getByText(/^Version \d+\.\d+\.\d+ · Documentation$/).waitFor();
   await settingsDialog.getByRole("status").filter({ hasText: "not available in this build" }).waitFor();
   assert.equal(await page.locator(".update-notice").count(), 0, "no update notice");
   // Plugins (ADR-055): the engines' plugins came inside the installer (next to the app);
@@ -1276,7 +1280,7 @@ try {
         await page.keyboard.press("Control+,");
         await settingsDialog.waitFor();
         const names = await buttons.allTextContents();
-        assert.equal(names.length, Object.keys(CATEGORY).length + 1, "every section of the menu (Updates is not in CATEGORY)");
+        assert.equal(names.length, Object.keys(CATEGORY).length, "every section of the menu");
         assert.ok(await nav.evaluate((menu) => menu.scrollHeight > menu.clientHeight), `the menu scrolls at ${size}`);
         const opened = (name) => settingsDialog.locator(".settings-page > h2").filter({ hasText: name }).waitFor();
         for (const [i, name] of names.entries()) {
@@ -1327,6 +1331,69 @@ try {
   // sees before reaching for a row (a box measured with the banner still there aims at another
   // row once it goes, SDB-279).
   await page.getByRole("button", { name: "Review and trust" }).waitFor({ state: "detached" });
+
+  step("Documentation: the palette, the version, tunnels, the MCP page and the folder menu each open their page of the guide, only on a click (SDB-759)");
+  {
+    // The app writes each page to a file instead of opening a browser (browserLog); the guide has
+    // each of them (scripts/docs-pages.test.mjs).
+    const pages = () => (existsSync(browserLog) ? readFileSync(browserLog, "utf8").split("\n").filter(Boolean) : []);
+    let seen = pages().length;
+    const opened = async (expected) => {
+      for (let i = 0; i < 50 && pages().length === seen; i++) await page.waitForTimeout(100);
+      assert.deepEqual(pages().slice(seen), [`https://spelaion.dev/db/docs/${expected}`]);
+      seen += 1;
+    };
+    const link = (scope) => scope.getByRole("button", { name: "Documentation", exact: true });
+    const commandPalette = page.getByRole("dialog", { name: "Command palette" });
+    const fromPalette = async () => {
+      await page.keyboard.press("Control+Shift+P");
+      await commandPalette.getByRole("combobox").fill("documentation");
+      await commandPalette.locator('[data-command="help.openDocs"]').click();
+      await commandPalette.waitFor({ state: "detached" });
+    };
+    await fromPalette();
+    await opened("");
+    // Each place says the page it opens; a line of text keeps its height with the link in it.
+    for (const [category, expected] of [["updates", ""], ["network", "guide/connections-tunnels/"]]) {
+      await withSettings(category, async (settings) => {
+        await link(settings).waitFor();
+        assert.equal(pages().length, seen, `${category}: nothing opens until the click`);
+        const [text, inText] = await link(settings).evaluate((button) => [button.parentElement, button].map((element) => getComputedStyle(element).fontSize));
+        assert.equal(inText, text, `${category}: the link is as large as its sentence`);
+        await shot(`sdb-759-${category}`);
+        await darkShot(`sdb-759-${category}-dark`);
+        await link(settings).click();
+        await opened(expected);
+      });
+    }
+    await page.getByRole("button", { name: "MCP server", exact: true }).click();
+    await link(page.locator(".mcp-page .page-header")).waitFor();
+    await shot("sdb-759-mcp");
+    await darkShot("sdb-759-mcp-dark");
+    await link(page.locator(".mcp-page .page-header")).click();
+    await opened("guide/mcp/");
+    await page.getByRole("button", { name: "MCP server", exact: true }).click();
+    await page.locator(".mcp-page").waitFor({ state: "detached" });
+    await page.getByTitle("Add or close folders").click();
+    const teamDocs = folderMenu().getByRole("menuitem", { name: "Documentation: sharing with a team", exact: true });
+    await teamDocs.waitFor();
+    await shot("sdb-759-folders");
+    await darkShot("sdb-759-folders-dark");
+    await teamDocs.click();
+    await folderMenu().waitFor({ state: "detached" });
+    await opened("guide/team/");
+    // No browser to open: the link says so beside it, and the palette leaves the person where the
+    // link is.
+    rmSync(browserLog);
+    mkdirSync(browserLog);
+    await fromPalette();
+    await settingsDialog.getByRole("heading", { name: "Updates" }).waitFor();
+    await link(settingsDialog).click();
+    await settingsDialog.getByRole("alert").filter({ hasText: /^\s*Could not open the documentation: .+; the page is https:\/\/spelaion\.dev\/db\/docs\/$/ }).waitFor();
+    await page.keyboard.press("Escape");
+    await settingsDialog.waitFor({ state: "detached" });
+    rmdirSync(browserLog);
+  }
 
   step("connection search: a typo in the name, or the type, finds the connection");
   await page.keyboard.press("Control+Shift+F");

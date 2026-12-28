@@ -20,6 +20,7 @@ import { PLAN_ASSISTANT_EVENT, showsPlan } from "./planAssistant";
 import { SAVE_DIAGRAM_EVENT, openDiagram } from "./diagramTabs";
 import { usePreferences } from "./preferences";
 import { copyDiagnostics, openIssuePage } from "./diagnostics";
+import { openDocs } from "./docs";
 import { EDITOR_COMMAND_EVENT, EDITS_COMMAND_EVENT, GRID_COMMAND_EVENT, SAVE_QUERY_EVENT, useApp, type EditorCommand, type GridCommand, type ResultMeta, type Tab } from "./store";
 import {
   closable,
@@ -527,6 +528,7 @@ const BINDINGS: Record<CommandId, CommandBinding> = {
   "view.settings": { run: () => useApp.getState().openSettings() },
   "view.plugins": { run: () => useApp.getState().openSettings("plugins") },
   // The palette closes as it runs: a failure is shown where Settings › Updates offers the same.
+  "help.openDocs": { run: () => openDocs("home").catch(() => useApp.getState().openSettings("updates")) },
   "help.copyDiagnostics": { run: () => copyDiagnostics().catch(() => useApp.getState().openSettings("updates")) },
   "help.openIssue": { run: () => openIssuePage().catch(() => useApp.getState().openSettings("updates")) },
 };

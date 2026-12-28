@@ -7,6 +7,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { RecentFolderItem } from "../bindings";
+import { openDocs } from "../docs";
 import { Icon } from "./Icons";
 import { RECENT_FOLDERS_EVENT, addFolder, closeFolder, folderNames, forgetRecentFolder, isOpenFolder, recentFolders } from "../folders";
 import { useApp } from "../store";
@@ -160,6 +161,18 @@ function FolderMenu({ x, y, onOpenFolder, onClose }: { x: number; y: number; onO
           </button>
         </div>
       ))}
+      <hr />
+      {/* As the palette's Documentation: a failure is shown where Settings › Updates offers the same. */}
+      <button
+        role="menuitem"
+        title={t("app:docs.hint")}
+        onClick={() => {
+          onClose();
+          openDocs("team").catch(() => useApp.getState().openSettings("updates"));
+        }}
+      >
+        <span>{t("teamDocs")}</span>
+      </button>
     </div>
   );
 }

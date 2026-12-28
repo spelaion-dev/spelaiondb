@@ -101,7 +101,12 @@
     "copyError": "No se pudo copiar el informe: {{detail}}",
     "openError": "No se pudo abrir el navegador: {{detail}}"
   },
+  "docs": {
+    "hint": "Abre la guía en el navegador",
+    "openError": "No se pudo abrir la documentación: {{detail}}"
+  },
   "commands": {
+    "openDocs": "Documentación",
     "copyDiagnostics": "Copiar información de diagnóstico",
     "openIssue": "Abrir una incidencia en GitHub",
     "categories": {

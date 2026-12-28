@@ -117,6 +117,7 @@ Reached from the command palette and the menus; Settings → Keyboard shortcuts 
 - Disconnect all others
 - Open the connection in a new window
 - Close this window
+- Documentation
 - Copy diagnostic info
 - Open a GitHub issue
 

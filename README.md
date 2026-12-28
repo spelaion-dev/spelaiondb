@@ -18,7 +18,7 @@
 
 <p align="center">
   <a href="https://github.com/spelaion-dev/spelaiondb/releases/latest"><b>Download</b></a> ·
-  <a href="docs/guide/README.md">User guide</a> ·
+  <a href="https://spelaion.dev/db/docs/">Documentation</a> ·
   <a href="docs/releases/">Release notes</a> ·
   <a href="docs/code-signing-policy.md">Code signing policy</a> ·
   <a href="https://ko-fi.com/spelaion">Support the project</a>
@@ -79,7 +79,7 @@ The app's **MCP server** page sets it up in your AI client; from a terminal, for
 claude mcp add spelaiondb -- spelaiondb mcp
 ```
 
-What agents may and may not do is in the [guide](docs/guide/mcp.md).
+What agents may and may not do is in the [guide](https://spelaion.dev/db/docs/guide/mcp/).
 
 ### No assistant inside, by design
 
@@ -102,11 +102,16 @@ The reasons, and what would reopen the decision, are in
 
 - **[Documentation site](https://spelaion.dev/db/docs/):** the guide, the reference and the
   release notes, for the latest release.
-- **[User guide](docs/guide/README.md):** [connections](docs/guide/connections.md),
-  [sharing them with a team](docs/guide/team.md), the [explorer](docs/guide/explorer.md),
-  [running SQL](docs/guide/editor.md) (with the [keyboard shortcuts](docs/reference/shortcuts.md)),
-  [results](docs/guide/results.md), [saved queries and history](docs/guide/saved-queries-and-history.md),
-  [AI agents](docs/guide/mcp.md) and [settings](docs/guide/settings.md).
+- **[User guide](https://spelaion.dev/db/docs/guide/):**
+  [connections](https://spelaion.dev/db/docs/guide/connections/),
+  [sharing them with a team](https://spelaion.dev/db/docs/guide/team/),
+  the [explorer](https://spelaion.dev/db/docs/guide/explorer/),
+  [running SQL](https://spelaion.dev/db/docs/guide/editor/) (with the
+  [keyboard shortcuts](https://spelaion.dev/db/docs/reference/shortcuts/)),
+  [results](https://spelaion.dev/db/docs/guide/results/),
+  [saved queries and history](https://spelaion.dev/db/docs/guide/saved-queries-and-history/),
+  [AI agents](https://spelaion.dev/db/docs/guide/mcp/) and
+  [settings](https://spelaion.dev/db/docs/guide/settings/).
 - **[Release notes](docs/releases/):** what each version added.
 - **[Architecture](docs/architecture.md)** and the **[decisions](docs/adr/README.md)** behind it.
 
