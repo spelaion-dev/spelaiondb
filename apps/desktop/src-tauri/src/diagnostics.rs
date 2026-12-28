@@ -13,6 +13,7 @@ use spelaion_core::diagnostics::{
 use spelaion_desktop_macros::command;
 use tauri::State;
 
+use crate::browser::open_page;
 use crate::plugins::{PluginSource, overview, sessions_by_engine};
 use crate::{AppState, CmdResult};
 
@@ -90,21 +91,5 @@ pub async fn diagnostic_info(
 /// address can be opened, and it carries nothing of the report.
 #[command]
 pub fn open_issue_page() -> CmdResult<()> {
-    let program = if cfg!(windows) {
-        "explorer.exe"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let mut child = std::process::Command::new(program)
-        .arg(NEW_ISSUE_PAGE)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| format!("could not open the browser: {e}; the page is {NEW_ISSUE_PAGE}"))?;
-    // The opener may stay with the browser it started: reap it without waiting here.
-    std::thread::spawn(move || child.wait());
-    Ok(())
+    open_page(NEW_ISSUE_PAGE)
 }

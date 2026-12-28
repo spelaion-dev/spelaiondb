@@ -48,6 +48,7 @@ export function McpPage() {
         titleId="mcp-title"
         title={t("title")}
         description={t("intro")}
+        docs="mcp"
         state={serverState && <ServerStateChip state={serverState} />}
       />
       <Segmented<McpTab>

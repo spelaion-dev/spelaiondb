@@ -464,6 +464,8 @@ export const commands = {
 	 *  address can be opened, and it carries nothing of the report.
 	 */
 	openIssuePage: () => typedError<null, string>(__TAURI_INVOKE("open_issue_page")),
+	/**  Opens a page of the documentation in the system's browser. */
+	openDocsPage: (page: DocsPageItem) => typedError<null, string>(__TAURI_INVOKE("open_docs_page", { page })),
 	/**
 	 *  Reads the published catalogue and accepts it, if the "check for updates" setting allows it
 	 *  and this SpelaionDB has the catalogue's key (else the core's error says which). For when
@@ -3914,6 +3916,9 @@ export type DisplayFormatItem = {
 	/**  `hex`, `utf8`, `latin1` or `base64`. */
 	binary: string,
 };
+
+/**  A page of the docs that the app links to. */
+export type DocsPageItem = "home" | "tunnels" | "mcp" | "team";
 
 /**  A constraint a structure form drops, by its name in the catalog. */
 export type DroppedConstraintItem = { kind: "constraint"; name: string } | { kind: "foreignKey"; name: string };

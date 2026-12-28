@@ -23,6 +23,7 @@
   "folderEmpty": "No connections in this folder.",
   "recentFolders": "Recent folders",
   "noRecentFolders": "No recent folders yet.",
+  "teamDocs": "Documentation: sharing with a team",
   "recentFolderMissing": "{{path}} is not there any more",
   "recentFolderMissingShort": "not found",
   "forgetRecentFolder": "Remove {{name}} from the list",

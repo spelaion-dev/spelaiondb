@@ -4,12 +4,14 @@
 mod app_lifecycle;
 mod approvals;
 mod backup;
+mod browser;
 mod clipboard_text;
 mod connection_import;
 mod connection_transfer;
 mod dashboard;
 mod diagnostics;
 mod diagram;
+mod docs_site;
 mod dto;
 // The smoke builds' keychain in a file (SDB-538), only with the `e2e` feature.
 mod connection_moves;
@@ -7724,6 +7726,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             plugins::plugins_overview,
             diagnostics::diagnostic_info,
             diagnostics::open_issue_page,
+            docs_site::open_docs_page,
             plugins::plugins_refresh_catalogue,
             plugins::plugins_install,
             plugins::plugins_install_file,

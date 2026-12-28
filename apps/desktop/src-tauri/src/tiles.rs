@@ -7,6 +7,7 @@ use spelaion_core::tiles::{TileCache, TileRequest, TileResponse, TileTransport};
 use spelaion_desktop_macros::command;
 use tauri::State;
 
+use crate::browser::open_page;
 use crate::dto::MapPreferencesItem;
 use crate::{AppState, CmdResult};
 
@@ -77,21 +78,5 @@ pub async fn open_tile_attribution(state: State<'_, AppState>) -> CmdResult<()> 
         return Err("this tile server's attribution has no link".into());
     }
     spelaion_core::check_attribution_link(&link).map_err(|e| e.to_string())?;
-    let program = if cfg!(windows) {
-        "explorer.exe"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let mut child = std::process::Command::new(program)
-        .arg(&link)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| format!("could not open the browser: {e}; the page is {link}"))?;
-    // The opener may stay with the browser it started: reap it without waiting here.
-    std::thread::spawn(move || child.wait());
-    Ok(())
+    open_page(&link)
 }

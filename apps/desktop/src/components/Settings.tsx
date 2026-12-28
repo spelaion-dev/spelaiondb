@@ -3,6 +3,7 @@
 // live with each connection in the sidebar, not here.
 
 import { DisplaySettings } from "./DisplaySettings";
+import { DocsLink } from "./DocsLink";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { LanguagePreference } from "../i18n";
@@ -691,7 +692,9 @@ function NetworkProfiles() {
   return (
     <section aria-label={t("network.profiles")}>
       <h3>{t("network.profiles")}</h3>
-      <p className="muted small">{t("network.profilesIntro")}</p>
+      <p className="muted small">
+        {t("network.profilesIntro")} <DocsLink page="tunnels" />
+      </p>
       {error && <p className="error small" role="alert">{error}</p>}
       {profiles && profiles.length === 0 && <p className="muted">{t("network.noProfiles")}</p>}
       {profiles && profiles.length > 0 && (
@@ -983,7 +986,11 @@ function UpdateSettings() {
   const manual = status?.kind === "available" ? manualUpdateKey(status.method) : null;
   return (
     <>
-      <p>{t("updates.version", { version })}</p>
+      <p>
+        {t("updates.version", { version })}
+        {" · "}
+        <DocsLink page="home" />
+      </p>
       {unavailable ? (
         <p className="muted small" role="status">{t("updates.unavailable")}</p>
       ) : (

@@ -23,6 +23,7 @@
   "folderEmpty": "Esta carpeta no tiene conexiones.",
   "recentFolders": "Carpetas recientes",
   "noRecentFolders": "Aún no hay carpetas recientes.",
+  "teamDocs": "Documentación: compartir con un equipo",
   "recentFolderMissing": "{{path}} ya no existe",
   "recentFolderMissingShort": "no encontrada",
   "forgetRecentFolder": "Quitar {{name}} de la lista",
