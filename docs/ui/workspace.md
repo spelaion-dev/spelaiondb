@@ -27,6 +27,10 @@ Part of the [Desktop UI guidelines](../ui-guidelines.md).
   Export…, chart, transpose) whole and apart from one another beside Reconnect (SDB-797): where
   the object bar has no room for all of it, the tools go to a second row. In a narrower tab the
   names are cut first, then what the state says, whose tooltip has all of it.
+- With the connection on they are whole and apart at every window size too (SDB-798): the state is
+  cut first, then the filter narrows, then the names are cut. The connection's type badge and the
+  Read-only session chip are never cut: where not even the least of the rest fits beside them, the
+  tools go to a second row.
 - State a filter's scope where it matters: the current table page, loaded query rows, or the
   full result. Do not imply a local result filter searches data that has not been loaded.
   Keep filtering, copying and exporting consistent with the core's view of the result.

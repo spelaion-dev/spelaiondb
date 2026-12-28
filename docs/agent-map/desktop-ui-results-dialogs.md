@@ -59,7 +59,9 @@
   the connection row, as one `.object-panel` whose children are, in order, `.object-bar`
   (`.object-lead` with the logo, connection, type badge, `schema.object`, the tab's status and
   chips, then `.object-tools`; the lead is `display: contents` except when the connection is lost,
-  where it is one row and the tools can go under it, SDB-797),
+  where it is one row; the tools can go under it, then and beside a type badge or the Read-only
+  session chip, and `EditorTab` then marks the bar `.two-rows` so that a short window's bars give
+  it height, SDB-797 and SDB-798),
   `.table-bar` (`TableDataBar`: WHERE, ORDER BY, Apply) and the
   `.results-pane`. `Results` takes `objectLayout`: it draws no result tabs, portals its
   `.result-tools` into `.object-tools`, and ends with `.object-status` (`TablePager` at the left;
