@@ -413,8 +413,12 @@ fn told(
     from: &TunnelEnd,
     answer: &str,
 ) -> Result<(), String> {
+    let host = match from {
+        TunnelEnd::Kubernetes => "svc/db",
+        TunnelEnd::Ssh { .. } | TunnelEnd::Proxy { .. } | TunnelEnd::Ssm { .. } => "db.internal",
+    };
     let expected = BeyondTunnel {
-        host: "db.internal".into(),
+        host: host.into(),
         port: Some(4000),
         from: from.clone(),
         answer: answer.into(),
@@ -477,6 +481,24 @@ async fn every_engine_says_what_a_proxy_alone_answered() {
     every_engine_is_told("beyond-proxy", &by_proxy(addr), from, "connection refused").await;
 }
 
+/// The stand-in for kubectl, whose port 4000 nothing listens on, as a profile of the connections.
+fn by_kubernetes() -> String {
+    format!(
+        "[kubernetes]\nresource = \"svc/db\"\nkubectl = {:?}\n",
+        env!("CARGO_BIN_EXE_spelaion-test-fake-kubectl")
+    )
+}
+
+/// What it says, without its own numbers and quotes.
+const NODE: &str = "error forwarding port 4000 to pod 0123abcd, uid : failed to connect to localhost:4000 inside namespace \"0123abcd\", IPv4: dial tcp4 127.0.0.1:4000: connect: connection refused";
+
+/// SDB-805. Each engine has a kubectl of its own: the first connection ends it.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_engine_says_what_kubectl_answered() {
+    let _turn = crate::serial::file_turn(module_path!());
+    every_engine_is_told("beyond-kube", &by_kubernetes(), TunnelEnd::Kubernetes, NODE).await;
+}
+
 /// A driver that sees its connection close and, as `goes_on` says, tries again until the limit,
 /// as MongoDB's does, or ends with words about the tunnel's local end, as most do.
 struct Closes {
@@ -532,6 +554,7 @@ async fn a_driver_that_only_sees_its_connection_close_is_not_the_one_that_says_w
                 },
                 "connection refused",
             ),
+            (by_kubernetes(), TunnelEnd::Kubernetes, NODE),
         ];
         for (profile, from, answer) in cases {
             let folder = Folder::new("beyond-own", "db.internal", Some(4000));

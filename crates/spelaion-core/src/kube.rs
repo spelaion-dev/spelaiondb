@@ -15,7 +15,9 @@ use spelaion_config::{
     Config, ConnectionId, ResolveError, ResolvedKubernetes, Resolver, Source, SystemBackend,
     TrustStore,
 };
-use spelaion_ssh::{ProcessTree, TunnelState};
+use spelaion_ssh::{
+    Failures, ForwardFailures, ProcessTree, SshError, TunnelState, readable_answer,
+};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{Mutex, oneshot, watch};
@@ -59,6 +61,8 @@ pub struct KubeTunnel {
 
 struct Forward {
     local: SocketAddr,
+    /// Told what kubectl says of a connection that did not reach the port.
+    failures: Failures,
     /// Stops `kubectl` and every process it started (dropping it also does).
     stop: Option<oneshot::Sender<()>>,
     /// The task that owns the process; it ends once `kubectl` and what it started have exited.
@@ -133,6 +137,15 @@ impl KubeTunnel {
         Ok(local)
     }
 
+    /// Why the connections made to `local`, a forward's local end, do not reach the resource's
+    /// port, from now on: the driver on it only sees them close. `None` if no forward listens
+    /// there.
+    pub async fn failures(&self, local: SocketAddr) -> Option<ForwardFailures> {
+        let forwards = self.forwards.lock().await;
+        let forward = forwards.values().find(|forward| forward.local == local)?;
+        Some(forward.failures.watch())
+    }
+
     /// Stops every port-forward and waits for each `kubectl` to exit; the tunnel is closed from
     /// then on, unless it was already down: then it keeps the reason.
     pub async fn close(&self) {
@@ -168,11 +181,22 @@ impl KubeTunnel {
         let stderr = child.stderr.take().expect("piped stderr");
         // kubectl's last error line, for when it exits.
         let last_error = Arc::new(std::sync::Mutex::new(String::new()));
+        let failures = Failures::new();
         let errors = {
             let last_error = last_error.clone();
+            let failures = failures.clone();
+            let resource = self.spec.resource.clone();
             tokio::spawn(async move {
                 let mut lines = BufReader::new(stderr).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
+                    if let Some(message) = unreached(&line) {
+                        failures.add(SshError::Target {
+                            host: resource.clone(),
+                            port: remote_port,
+                            message,
+                            timed_out: false,
+                        });
+                    }
                     if !line.trim().is_empty()
                         && let Ok(mut last) = last_error.lock()
                     {
@@ -262,10 +286,54 @@ impl KubeTunnel {
         });
         Ok(Forward {
             local,
+            failures,
             stop: Some(stop),
             task: Some(task),
         })
     }
+}
+
+/// How kubectl begins what it says of a connection it could not carry to the pod, before
+/// `54321 -> 5432: ` and the reason. The node's own reason comes with the first one.
+const UNREACHED: [&str; 3] = [
+    "an error occurred forwarding ",
+    "error creating error stream for port ",
+    "error creating forwarding stream for port ",
+];
+
+/// The reason in a line of kubectl's error output, if the line is about a connection that did not
+/// reach its port. Since 1.31 it is a quoted value of the line (`err="…"`), or a line of its own
+/// when the reason has more than one; before, the end of the line.
+fn unreached(line: &str) -> Option<String> {
+    let (before, said) = UNREACHED
+        .iter()
+        .find_map(|begins| line.split_once(begins))?;
+    let (_, reason) = said.split_once(": ")?;
+    let reason = if before.ends_with("err=\"") {
+        unquoted(reason)
+    } else {
+        reason.to_string()
+    };
+    let reason = readable_answer(&reason);
+    (!reason.is_empty()).then_some(reason)
+}
+
+/// The text up to the quote that ends it, with what was escaped as it was.
+fn unquoted(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => break,
+            '\\' => match chars.next() {
+                Some('n' | 't' | 'r') => out.push(' '),
+                Some(escaped) => out.push(escaped),
+                None => break,
+            },
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// `kubectl` with the tunnel's kubeconfig, context and namespace.
@@ -584,5 +652,44 @@ mod tests {
         assert!(matches!(err, KubeError::Spawn { .. }), "{err}");
         assert!(err.to_string().contains("is kubectl installed"), "{err}");
         assert!(matches!(ports(&spec).await, Err(KubeError::Spawn { .. })));
+    }
+
+    /// The forms are those a real kubectl 1.36 wrote for these answers of a node (shortened), and
+    /// the one its source had until 1.30.
+    #[test]
+    fn kubectl_says_why_a_connection_did_not_reach_the_pod() {
+        let quoted = r#"E1229 06:44:05.490587   44160 portforward.go:522] "Unhandled Error" err="an error occurred forwarding 51613 -> 5432: error forwarding port 5432 to pod 0123abcd, uid : failed to connect to localhost:5432 inside namespace \"0123abcd\", IPv4: dial tcp4 127.0.0.1:5432: connect: connection refused " logger="UnhandledError""#;
+        assert_eq!(
+            unreached(quoted).as_deref(),
+            Some(
+                r#"error forwarding port 5432 to pod 0123abcd, uid : failed to connect to localhost:5432 inside namespace "0123abcd", IPv4: dial tcp4 127.0.0.1:5432: connect: connection refused"#
+            )
+        );
+        let own_line = "\tan error occurred forwarding 62833 -> 5432: error forwarding port 5432 to pod 0123abcd, uid : exit status 1: Connection refused";
+        let before = "E0101 10:00:00.000000    1234 portforward.go:406] an error occurred forwarding 62833 -> 5432: error forwarding port 5432 to pod 0123abcd, uid : exit status 1: Connection refused";
+        for line in [own_line, before] {
+            assert_eq!(
+                unreached(line).as_deref(),
+                Some(
+                    "error forwarding port 5432 to pod 0123abcd, uid : exit status 1: Connection refused"
+                )
+            );
+        }
+        let no_stream = r#"E1229 06:44:05.490587   44160 portforward.go:430] "Unhandled Error" err="error creating error stream for port 51613 -> 5432: Timeout occurred""#;
+        assert_eq!(unreached(no_stream).as_deref(), Some("Timeout occurred"));
+    }
+
+    #[test]
+    fn what_kubectl_says_of_anything_else_is_not_a_reason() {
+        for line in [
+            "",
+            "error: lost connection to pod",
+            " >",
+            r#"E1229 06:44:08.937104   46540 portforward.go:522] "Unhandled Error" err=<"#,
+            r#"E1229 06:44:05.490587   44160 portforward.go:480] "Unhandled Error" err="error copying from local connection to remote stream: writeto tcp4 127.0.0.1:5432: reset""#,
+            "an error occurred forwarding 51613 -> 5432: ",
+        ] {
+            assert_eq!(unreached(line), None, "{line}");
+        }
     }
 }

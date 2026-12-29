@@ -29,7 +29,7 @@ use spelaion_driver_api::Secret;
 pub use hostkeys::{KnownHosts, KnownHostsFile};
 pub use process_tree::{OnDrop, ProcessTree};
 pub use ssm::{SsmTools, find_tools as find_ssm_tools, ssm_arguments};
-pub use target::ForwardFailures;
+pub use target::{Failures, ForwardFailures, readable_answer};
 pub use tunnel::{RemoteExec, RemoteSignals, Tunnel, TunnelState};
 /// A tunnel: hops in order. The last one is the one that reaches the target. With a proxy,
 /// the first hop is reached through it; with a proxy and no hops, the proxy alone reaches the
@@ -450,9 +450,9 @@ pub enum SshError {
         failure: ProxyFailure,
     },
 
-    /// The tunnel is open, but its last hop could not reach the target ([`Tunnel::probe`],
-    /// [`Tunnel::failures`]). `message` is what the hop answered.
-    #[error("the last hop could not reach {host}:{port}: {message}")]
+    /// The tunnel is open, but its end (the last hop, or what stands in for one) could not reach
+    /// the target ([`Tunnel::probe`], [`Tunnel::failures`]). `message` is what it answered.
+    #[error("the end of the tunnel could not reach {host}:{port}: {message}")]
     Target {
         host: String,
         port: u16,

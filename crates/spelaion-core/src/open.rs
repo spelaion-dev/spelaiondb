@@ -801,12 +801,12 @@ impl ActiveTunnel {
         }
     }
 
-    /// Why the end of the tunnel does not reach the database through `local`, from now on. A
-    /// Kubernetes forward keeps no reason of its own.
-    fn failures(&self, local: std::net::SocketAddr) -> Option<ForwardFailures> {
+    /// Why the end of the tunnel does not reach the database through `local`, from now on.
+    async fn failures(&self, local: std::net::SocketAddr) -> Option<ForwardFailures> {
         match self {
             ActiveTunnel::Ssh(tunnel) => tunnel.failures(local),
-            ActiveTunnel::Kube(_) | ActiveTunnel::Direct(_) => None,
+            ActiveTunnel::Kube(tunnel) => tunnel.failures(local).await,
+            ActiveTunnel::Direct(_) => None,
         }
     }
 
@@ -995,10 +995,10 @@ async fn open_for(
     )
     .await?;
 
-    let failures = tunnel
-        .as_ref()
-        .zip(params.connect_addr)
-        .and_then(|(tunnel, local)| tunnel.failures(local));
+    let failures = match (&tunnel, params.connect_addr) {
+        (Some(tunnel), Some(local)) => tunnel.failures(local).await,
+        (Some(_), None) | (None, _) => None,
+    };
     let connection = connect_through(driver.as_ref(), &resolved, &params, failures).await?;
     // ADR-079, point 5: an engine read as standard SQL gets none of the data changes the core
     // would write or bind, whatever its plugin declares (SDB-548).
@@ -1471,9 +1471,10 @@ fn readable(error: DriverError) -> DriverError {
 }
 
 /// How long a driver's error waits for what the end of the tunnel said. An SSH server's and a
-/// proxy's answer are there before the driver's connection closes; AWS SSM's plugin writes its
-/// own on its output, which may be read a moment later.
-const REASON_WAIT: Duration = Duration::from_millis(300);
+/// proxy's answer are there before the driver's connection closes; AWS SSM's plugin and kubectl
+/// write theirs on their output, which is read a moment later: up to 0.7 s was measured with the
+/// computer busy. Only an opening that already failed waits.
+const REASON_WAIT: Duration = Duration::from_secs(2);
 
 /// [`connect_through`] for who has already asked the tunnel for its target, or has no tunnel.
 pub(crate) async fn connect_driver(

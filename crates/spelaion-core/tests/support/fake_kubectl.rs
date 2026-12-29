@@ -14,8 +14,9 @@
 //! tell when it is gone.
 //!
 //! Forwarding, it listens on a free local port and says so as kubectl does. A connection to the
-//! remote port 6379 ends it as a lost pod connection ends kubectl; any other connection is
-//! closed and it keeps listening.
+//! remote port 6379 ends it as a lost pod connection ends kubectl; one to 4000, which nothing
+//! listens on in the pod, ends it too, with what a real kubectl 1.36 writes for that answer of a
+//! node; any other connection is closed and it keeps listening.
 
 use std::io::Write;
 use std::net::TcpListener;
@@ -25,6 +26,9 @@ use std::time::{Duration, Instant};
 
 /// The remote port whose first connection ends the forward.
 const ENDS_ON_CONNECTION: &str = "6379";
+
+/// The remote port that nothing listens on in the pod.
+const NOTHING_LISTENS: &str = "4000";
 
 /// The argument that makes it the child: `__child <file>`.
 const CHILD: &str = "__child";
@@ -115,6 +119,16 @@ fn main() -> ExitCode {
         }
         println!("Handling connection for {port}");
         let _ = std::io::stdout().flush();
+        if port == NOTHING_LISTENS {
+            eprintln!(
+                r#"E1229 06:44:05.490587   44160 portforward.go:522] "Unhandled Error" err="an error occurred forwarding {} -> {port}: error forwarding port {port} to pod 0123abcd, uid : failed to connect to localhost:{port} inside namespace \"0123abcd\", IPv4: dial tcp4 127.0.0.1:{port}: connect: connection refused ""#,
+                local.port()
+            );
+            // The connection is closed after that, and then kubectl ends.
+            drop(connection);
+            eprintln!("error: lost connection to pod");
+            return ExitCode::from(1);
+        }
     }
     ExitCode::SUCCESS
 }

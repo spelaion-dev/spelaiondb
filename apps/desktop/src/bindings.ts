@@ -9843,10 +9843,10 @@ export type TunnelDraftItem_Serialize = {
 export type TunnelEndItem = TunnelEndItem_Serialize | TunnelEndItem_Deserialize;
 
 /**  Who was asked to reach it (`spelaion_core::TunnelEnd`). */
-export type TunnelEndItem_Deserialize = { end: "ssh"; host: string; port?: number | null } | { end: "proxy"; host: string; port?: number | null } | { end: "ssm"; target: string };
+export type TunnelEndItem_Deserialize = { end: "ssh"; host: string; port?: number | null } | { end: "proxy"; host: string; port?: number | null } | { end: "ssm"; target: string } | { end: "kubernetes" };
 
 /**  Who was asked to reach it (`spelaion_core::TunnelEnd`). */
-export type TunnelEndItem_Serialize = { end: "ssh"; host: string; port: number | null } | { end: "proxy"; host: string; port: number | null } | { end: "ssm"; target: string };
+export type TunnelEndItem_Serialize = { end: "ssh"; host: string; port: number | null } | { end: "proxy"; host: string; port: number | null } | { end: "ssm"; target: string } | { end: "kubernetes" };
 
 /**  A tunnel (a network profile) that a new connection can use. */
 export type TunnelItem = TunnelItem_Serialize | TunnelItem_Deserialize;

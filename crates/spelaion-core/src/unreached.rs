@@ -64,7 +64,8 @@ pub struct NotReached {
 /// What a tunnel's end could not reach, for the app to word in the person's language.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BeyondTunnel {
-    /// The database's server, or the first SSH server when a proxy leads to it.
+    /// The database's server (for Kubernetes, its resource), or the first SSH server when a proxy
+    /// leads to it.
     pub host: String,
     pub port: Option<u16>,
     pub from: TunnelEnd,
@@ -88,6 +89,8 @@ pub enum TunnelEnd {
     Ssm {
         target: String,
     },
+    /// The node of the cluster the resource's pod runs on, by way of kubectl.
+    Kubernetes,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,6 +135,8 @@ pub struct RouteAddresses {
     proxy: Option<Address>,
     /// The target of an AWS SSM session.
     ssm: Option<String>,
+    /// Through `kubectl port-forward`; then there is no other way.
+    kubernetes: bool,
 }
 
 impl RouteAddresses {
@@ -165,11 +170,15 @@ impl RouteAddresses {
             ssm: tunnel
                 .and_then(|tunnel| tunnel.ssm.as_ref())
                 .map(|ssm| ssm.target.clone()),
+            kubernetes: resolved.kubernetes.is_some(),
         }
     }
 
     /// Who the tunnel's last leg starts from: the last SSH server, or what stands in for one.
     fn end(&self) -> Option<TunnelEnd> {
+        if self.kubernetes {
+            return Some(TunnelEnd::Kubernetes);
+        }
         if let Some(Address { host, port }) = self.hops.last().cloned() {
             return Some(TunnelEnd::Ssh { host, port });
         }
@@ -448,6 +457,7 @@ mod tests {
             hops: vec![Address::new("bastion.example", 22)],
             proxy: Some(Address::new("proxy.example", 1080)),
             ssm: None,
+            kubernetes: false,
         }
     }
 
@@ -552,6 +562,13 @@ mod tests {
                 TunnelEnd::Ssm {
                     target: "i-1".into(),
                 },
+            ),
+            (
+                RouteAddresses {
+                    kubernetes: true,
+                    ..through(&[], false, None)
+                },
+                TunnelEnd::Kubernetes,
             ),
         ] {
             assert_eq!(
