@@ -101,7 +101,10 @@ Loading, empty, populated, disabled, success and error are all states to design.
   detail the page words itself is a server that was not reached (`notReachedText`, SDB-790):
   the core gives the reason, the host and the port, and the operating system's own words, in
   the system's language, come last and once: "db.example:3306 was not found: check the server's
-  name. The system says: …".
+  name. The system says: …". The same for a server that the end of a tunnel could not reach
+  (`beyondTunnelText`, SDB-800): both are named, and what the SSH server, the proxy or AWS SSM
+  answered comes last, as it arrived: "The SSH server bastion.example:22 could not connect to
+  db.internal:5432: check that host and port, as that server sees them. It answered: …".
 - **Next to the cause:** under the field for validation; inside the dialog, above its buttons,
   for a dialog's action; in the results' Messages (with Detail, Hint and Code) and one line in
   the status line for a query; under the row (`row-note`) in the explorer; in the tab bar

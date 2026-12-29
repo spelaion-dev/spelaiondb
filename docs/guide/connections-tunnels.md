@@ -127,6 +127,19 @@ region = "eu-west-1"
 profile = "${user.aws_profile}"
 ```
 
+## When the tunnel opens but the database is not reached
+
+The last SSH server, the proxy or AWS SSM is the one that connects to the database. When it
+cannot, SpelaionDB says so as soon as it happens, with who tried, the database's host and port,
+and what it answered, word for word. Some of what an SSH server answers:
+
+| Answer | What to check |
+|---|---|
+| `Connection refused` | The database's port, and that it is running |
+| `Name or service not known` | The database's host: it is looked up from the SSH server, not from your computer |
+| `Connection timed out` | A firewall between the SSH server and the database |
+| `administratively prohibited` | The SSH server does not allow forwarding to that address: ask who manages it |
+
 ## Run a program before connecting
 
 A network profile can run one program first, such as the one that brings your VPN up or signs
