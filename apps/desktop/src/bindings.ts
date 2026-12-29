@@ -439,9 +439,15 @@ export const commands = {
 	 *  come back with their SQL, not executed (AGENTS.md). Refused for an install the app cannot
 	 *  replace (see `update_method`), whatever the web view asks. The download's progress goes to
 	 *  the page (`UpdateChanged`); when it fails, the update stays to be installed again (SDB-377).
-	 *  Nothing is installed while another copy of the app runs (SDB-806).
+	 *  Nothing is installed while another copy of the app runs (SDB-806), nor until the main window
+	 *  asked what would be lost (SDB-809); it returns when the person chose to go on working.
 	 */
 	updateInstall: () => typedError<null, string>(__TAURI_INVOKE("update_install")),
+	/**
+	 *  The main window's answer to [`InstallRequested`]: `install` when nothing would be lost, or the
+	 *  person accepted losing it.
+	 */
+	updateAnswer: (install: boolean) => typedError<null, string>(__TAURI_INVOKE("update_answer", { install })),
 	/**  What the page shows about updates now (SDB-377). */
 	updateStatus: () => typedError<UpdateStatus_Serialize, string>(__TAURI_INVOKE("update_status")),
 	/**
@@ -1686,6 +1692,7 @@ export const events = {
 	approvalsChanged: makeEvent<ApprovalsChanged_Serialize, ApprovalsChanged_Deserialize>("approvals-changed"),
 	connectionsMoved: makeEvent<ConnectionsMoved_Serialize, ConnectionsMoved_Deserialize>("connections-moved"),
 	idleTransactionRolledBack: makeEvent<IdleTransactionRolledBack, IdleTransactionRolledBack>("idle-transaction-rolled-back"),
+	installRequested: makeEvent<InstallRequested, InstallRequested>("install-requested"),
 	interactionClosed: makeEvent<InteractionClosed, InteractionClosed>("interaction-closed"),
 	interactionRequest: makeEvent<InteractionRequest, InteractionRequest>("interaction-request"),
 	launchRequested: makeEvent<LaunchRequested_Serialize, LaunchRequested_Deserialize>("launch-requested"),
@@ -5267,6 +5274,12 @@ export type Inline = { kind: "text"; text: string } | { kind: "strong"; content:
 { kind: "link"; content: Inline[]; url: string } | 
 /**  Shown as its alternative text and address; never fetched. */
 { kind: "image"; alt: string; url: string } | { kind: "lineBreak" };
+
+/**
+ *  An update is ready to be installed, which ends the app (SDB-809): the main window's page asks
+ *  whatever quitting would, over every window, and answers with `update_answer`.
+ */
+export type InstallRequested = Record<string, never>;
 
 /**  Where installing an update stands. */
 export type InstallStatus = InstallStatus_Serialize | InstallStatus_Deserialize;

@@ -154,14 +154,14 @@ export async function confirmOpenTransactions(sessions: string[], action: "close
 }
 
 /**
- * Asks before quitting or opening another folder (SDB-140), over every tab, as `closeTabs`
+ * Asks before quitting, installing an update or opening another folder (SDB-140, SDB-809), over every tab, as `closeTabs`
  * asks before closing tabs: row edits not applied (or being applied), queries running and
  * open transactions (`open`, tab ids) are all lost, and so are diagram arrangements not saved
  * (SDB-521). True when there is nothing to ask or the user accepted; nothing is applied,
  * committed or saved either way. Unsaved `.sql` text is not asked about: tabs come back with it
  * (ADR-036).
  */
-export async function confirmLeaving(action: "quit" | "folder" | "close", open: string[], unkept: string[] = [], among?: string[]): Promise<boolean> {
+export async function confirmLeaving(action: "quit" | "install" | "folder" | "close", open: string[], unkept: string[] = [], among?: string[]): Promise<boolean> {
   // `among`: only these tabs lose their sessions (a folder closing, ADR-075); else every tab.
   const tabs = useApp.getState().tabs.filter((t) => among === undefined || among.includes(t.id));
   const unsaved = tabs.filter(hasUnsavedEdits).map((t) => t.id);
@@ -207,7 +207,17 @@ export async function answerWindowCloseRequest() {
   }
 }
 
-let answeringQuit = false;
+/** Whether the app may end, to quit or to install an update (SDB-809): the same questions. */
+async function mayEnd(action: "quit" | "install"): Promise<boolean> {
+  // Each connection window first, one at a time, asking its own questions (SDB-30); one that
+  // stays open stops it.
+  if (!(await call(commands.closeOtherWindows()).catch(() => false))) return false;
+  const open = await call(commands.quitOpenTransactions()).catch(() => [] as string[]);
+  return confirmLeaving(action, open);
+}
+
+/** One question at a time about ending the app, to quit or to install an update. */
+let answeringEnd = false;
 
 /**
  * The window was asked to close while sessions are open (`QuitRequested`): the core waits for
@@ -217,23 +227,30 @@ let answeringQuit = false;
  */
 export async function answerQuitRequest() {
   await call(commands.quitAsking()).catch(() => undefined);
-  if (answeringQuit) return;
-  answeringQuit = true;
+  if (answeringEnd) return;
+  answeringEnd = true;
   try {
-    // Each connection window first, one at a time, asking its own questions (SDB-30); one that
-    // stays open stops quitting.
-    if (!(await call(commands.closeOtherWindows()).catch(() => false))) {
-      await call(commands.quitCancelled());
-      return;
-    }
-    const open = await call(commands.quitOpenTransactions()).catch(() => [] as string[]);
-    if (await confirmLeaving("quit", open)) await call(commands.quitApp());
+    if (await mayEnd("quit")) await call(commands.quitApp());
     else await call(commands.quitCancelled());
   } catch {
     await call(commands.quitCancelled()).catch(() => undefined);
   } finally {
-    answeringQuit = false;
+    answeringEnd = false;
   }
+}
+
+/**
+ * An update is downloaded and installing it ends the app (`InstallRequested`, SDB-809): it asks
+ * what quitting asks. While that question is open already, nothing is installed.
+ */
+export async function answerInstallRequest() {
+  let install = false;
+  if (!answeringEnd) {
+    answeringEnd = true;
+    install = await mayEnd("install").catch(() => false);
+    answeringEnd = false;
+  }
+  await call(commands.updateAnswer(install)).catch(() => undefined);
 }
 
 /** Returns the server version (and an editor tab's transaction), or null if the user

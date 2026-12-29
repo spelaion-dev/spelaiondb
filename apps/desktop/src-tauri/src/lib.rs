@@ -7735,6 +7735,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             notify_run_finished,
             update::update_check,
             update::update_install,
+            update::update_answer,
             update::update_status,
             update::update_open_releases_page,
             plugins::plugins_overview,
@@ -8038,6 +8039,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             launch::LaunchRequested,
             approvals::ApprovalsChanged,
             update_state::UpdateChanged,
+            update::InstallRequested,
             windows::WindowCloseRequested,
             windows::ResultsWindowClosed
         ])
@@ -8362,6 +8364,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .manage(update::PendingUpdate::default())
+        .manage(update::InstallQuestion::default())
         .invoke_handler(move |invoke| {
             panics::catch_sync(invoke, |invoke| match invoke.message.command() {
                 "fetch_window" => raw_handler(invoke),

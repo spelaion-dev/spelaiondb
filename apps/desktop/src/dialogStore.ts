@@ -85,7 +85,7 @@ export interface OpenTransactionsRequest {
   unkept: string[];
   /** Diagram tabs whose arrangement was not saved (SDB-521): diagram tabs are not restored. */
   diagrams: string[];
-  action: "close" | "disconnect" | "quit" | "folder";
+  action: "close" | "disconnect" | "quit" | "install" | "folder";
   resolve(proceed: boolean): void;
 }
 

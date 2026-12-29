@@ -42,13 +42,24 @@ enum Install {
 pub enum NotInstalled {
     /// Another copy of the app runs. Nothing was installed.
     OtherCopyOpen,
+    /// The person was asked what quitting asks, and chose to go on working (SDB-809).
+    Declined,
     Failed(String),
+}
+
+/// How an install that did not fail ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    Installed,
+    /// The person chose to go on working: the update stays, to be installed later.
+    Declined,
 }
 
 impl std::fmt::Display for NotInstalled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::OtherCopyOpen => f.write_str("another SpelaionDB is open: nothing was installed"),
+            Self::Declined => f.write_str("nothing was installed: you chose to go on working"),
             Self::Failed(reason) => f.write_str(reason),
         }
     }
@@ -248,13 +259,14 @@ impl<U: Clone> UpdateState<U> {
         Some(self.status())
     }
 
-    /// The download or the install failed: the update stays, to be installed again.
+    /// The update was not installed: it stays, to be installed again.
     pub fn failed(&self, why: NotInstalled) -> UpdateStatus {
         let mut phase = self.phase();
         if let Phase::Available { install, .. } = &mut *phase {
             *install = match why {
                 NotInstalled::Failed(reason) => Install::Failed { reason },
                 NotInstalled::OtherCopyOpen => Install::OtherCopyOpen,
+                NotInstalled::Declined => Install::Ready,
             };
         }
         status_of(&phase)
@@ -308,7 +320,7 @@ pub async fn install<'a, U, C, D, F>(
     state: &'a UpdateState<U>,
     download: D,
     changed: &'a C,
-) -> Result<(), String>
+) -> Result<Ended, String>
 where
     U: Clone + Send + Sync + 'a,
     C: Fn(UpdateStatus) + Send + Sync,
@@ -323,7 +335,11 @@ where
         }
     });
     match download(update, progress).await {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(Ended::Installed),
+        Err(NotInstalled::Declined) => {
+            changed(state.failed(NotInstalled::Declined));
+            Ok(Ended::Declined)
+        }
         Err(why) => {
             let said = why.to_string();
             changed(state.failed(why));
@@ -540,6 +556,18 @@ mod tests {
         assert!(error.contains("another SpelaionDB is open"), "{error}");
         let json = serde_json::to_value(state.status()).unwrap();
         assert_eq!(json["install"]["kind"], "otherCopyOpen");
+        assert_eq!(state.start_download(), Ok(7));
+    }
+
+    /// SDB-809: going on working is no failure, and the update is offered as before.
+    #[tokio::test]
+    async fn an_update_the_person_declined_is_ready_to_be_installed() {
+        let state = UpdateState::<u8>::default();
+        let ready = state.checked(Some((7, found())), UpdateMethod::InApp);
+        let declined = |_, _: Progress<'_>| async { Err(NotInstalled::Declined) };
+        let ended = install(&state, declined, &|_| {}).await;
+        assert_eq!(ended, Ok(Ended::Declined));
+        assert_eq!(state.status(), ready);
         assert_eq!(state.start_download(), Ok(7));
     }
 

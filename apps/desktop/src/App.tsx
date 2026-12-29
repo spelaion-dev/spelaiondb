@@ -35,7 +35,7 @@ import { OpenObjectDialog } from "./components/OpenObjectDialog";
 import { TableDetailsView } from "./components/TableDetailsDialog";
 import { ErDiagramView } from "./components/ErDiagram";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { answerQuitRequest, answerWindowCloseRequest, explorerSessionClosed, newQueryOnConnection, tabLabel } from "./connect";
+import { answerInstallRequest, answerQuitRequest, answerWindowCloseRequest, explorerSessionClosed, newQueryOnConnection, tabLabel } from "./connect";
 import { connectionTag, keyOf, listedConnection, type ConnectionKey } from "./connectionKey";
 import { endedPage, explorerConnectionOf, explorerSession, windowConnection, windowContext } from "./windowContext";
 import { DEFAULT_SHARE, MAX_SHARE, MIN_SHARE, paneOf, resized, type Pane, type SplitLayout } from "./splitView";
@@ -215,6 +215,10 @@ export default function App() {
     const unlistenQuit = context.kind === "main"
       ? events.quitRequested(here).listen(() => void answerQuitRequest())
       : events.windowCloseRequested(here).listen(() => void answerWindowCloseRequest());
+    // An update is ready to be installed, which ends the app: the main window asks (SDB-809).
+    const unlistenInstall = context.kind === "main"
+      ? events.installRequested(here).listen(() => void answerInstallRequest())
+      : null;
     // A second launch (or Finder) asked this window to open something (SDB-397).
     const unlistenLaunch = events.launchRequested(here).listen((e) => void openLaunchRequest(e.payload.request));
     // A tab's results window closed (SDB-30): the tab shows its results again.
@@ -245,6 +249,7 @@ export default function App() {
       void unlistenRun.then((f) => f());
       void unlistenMoves.then((f) => f());
       void unlistenQuit.then((f) => f());
+      void unlistenInstall?.then((f) => f());
       void unlistenLaunch.then((f) => f());
       void unlistenResults.then((f) => f());
       window.removeEventListener("keydown", onKey);

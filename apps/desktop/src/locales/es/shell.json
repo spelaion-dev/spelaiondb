@@ -717,6 +717,7 @@
       "close": "¿Cerrar con una transacción abierta?",
       "disconnect": "¿Desconectar con una transacción abierta?",
       "quit": "¿Salir con una transacción abierta?",
+      "install": "¿Instalar la actualización con una transacción abierta?",
       "folder": "¿Cerrar la carpeta con una transacción abierta?"
     },
     "explanation_one": "Esta pestaña tiene una transacción abierta. Su sesión terminará y el servidor deshará lo que no se haya confirmado:",
@@ -727,12 +728,14 @@
       "close": "Cerrar y deshacer",
       "disconnect": "Desconectar y deshacer",
       "quit": "Salir y deshacer",
+      "install": "Instalar y deshacer",
       "folder": "Cerrar carpeta y deshacer"
     },
     "titleRunning": {
       "close": "¿Cerrar con una consulta en ejecución?",
       "disconnect": "¿Desconectar con una consulta en ejecución?",
       "quit": "¿Salir con una consulta en ejecución?",
+      "install": "¿Instalar la actualización con una consulta en ejecución?",
       "folder": "¿Cerrar la carpeta con una consulta en ejecución?"
     },
     "running_one": "La consulta de esta pestaña sigue en ejecución. Se cancelará:",
@@ -741,12 +744,14 @@
       "close": "Cerrar y cancelar",
       "disconnect": "Desconectar y cancelar",
       "quit": "Salir y cancelar",
+      "install": "Instalar y cancelar",
       "folder": "Cerrar carpeta y cancelar"
     },
     "titleUnsaved": {
       "close": "¿Cerrar con cambios de filas sin aplicar?",
       "disconnect": "¿Desconectar con cambios de filas sin aplicar?",
       "quit": "¿Salir con cambios de filas sin aplicar?",
+      "install": "¿Instalar la actualización con cambios de filas sin aplicar?",
       "folder": "¿Cerrar la carpeta con cambios de filas sin aplicar?"
     },
     "unsaved_one": "Esta pestaña tiene cambios de filas sin aplicar. Se perderán:",
@@ -756,12 +761,14 @@
       "close": "Cerrar y descartar",
       "disconnect": "Desconectar y descartar",
       "quit": "Salir y descartar",
+      "install": "Instalar y descartar",
       "folder": "Cerrar carpeta y descartar"
     },
     "titleUnkept": {
       "close": "¿Cerrar la ventana con SQL sin guardar?",
       "disconnect": "¿Desconectar con SQL sin guardar?",
       "quit": "¿Salir con SQL sin guardar?",
+      "install": "¿Instalar la actualización con SQL sin guardar?",
       "folder": "¿Cerrar la carpeta con SQL sin guardar?"
     },
     "unkept_one": "El SQL de esta pestaña solo se guarda en esta ventana. Se perderá:",
@@ -771,12 +778,14 @@
       "close": "Cerrar y descartar",
       "disconnect": "Desconectar y descartar",
       "quit": "Salir y descartar",
+      "install": "Instalar y descartar",
       "folder": "Cerrar carpeta y descartar"
     },
     "titleDiagram": {
       "close": "¿Cerrar la ventana con un diagrama sin guardar?",
       "disconnect": "¿Desconectar con un diagrama sin guardar?",
       "quit": "¿Salir con un diagrama sin guardar?",
+      "install": "¿Instalar la actualización con un diagrama sin guardar?",
       "folder": "¿Cerrar la carpeta con un diagrama sin guardar?"
     },
     "diagram_one": "Este diagrama tiene cambios sin guardar. Se perderán:",
@@ -786,6 +795,7 @@
       "close": "Cerrar y descartar",
       "disconnect": "Desconectar y descartar",
       "quit": "Salir y descartar",
+      "install": "Instalar y descartar",
       "folder": "Cerrar carpeta y descartar"
     }
   },
