@@ -183,13 +183,19 @@ fn turns_text(c: char) -> bool {
     matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
+/// `text` without the characters that turn the text around them, so that it cannot read as something
+/// else.
+pub fn without_turning_marks(text: &str) -> String {
+    text.chars().filter(|c| !turns_text(*c)).collect()
+}
+
 /// A server's text on one line, without control characters (it is also written on terminals) or
 /// the ones that turn text around (it would read as something else), and
 /// not longer than what is worth reading. It is cut between words, never inside one, and then ends
 /// with [`CUT`]: whoever shows it replaces the secrets it knows, and has to know where the
 /// beginning of one may be (SDB-807).
 pub fn readable_answer(words: &str) -> String {
-    let words: String = words.chars().filter(|c| !turns_text(*c)).collect();
+    let words = without_turning_marks(words);
     let mut line = String::new();
     let mut length = 0;
     for word in words.split(|c: char| c.is_whitespace() || c.is_control()) {

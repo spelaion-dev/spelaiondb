@@ -414,7 +414,7 @@ async fn http_connect(
             ProxyFailure::Target,
             format!(
                 "it refused to connect to {host}:{port}: {}",
-                status_line.trim()
+                crate::target::readable_answer(status_line)
             ),
         )),
     }
@@ -449,6 +449,29 @@ fn base64(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// SDB-817: what a proxy says as it refuses is shown like any other server's answer.
+    #[tokio::test]
+    async fn a_refusal_has_no_character_that_turns_the_text_around() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let proxy = tokio::spawn(async move {
+            let (mut client, _) = listener.accept().await.unwrap();
+            let _ = client.read(&mut [0; 1024]).await;
+            let answer = "HTTP/1.1 403 no\u{202e}txt.exe\u{202c}\u{7} way\r\n\r\n";
+            client.write_all(answer.as_bytes()).await.unwrap();
+        });
+        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        let (_, said) = super::http_connect(&mut stream, "db.internal", 5432, None, None)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            said,
+            "it refused to connect to db.internal:5432: HTTP/1.1 403 notxt.exe way"
+        );
+        proxy.await.unwrap();
+    }
+
     #[test]
     fn socks4_sends_an_ipv4_target_as_an_address() {
         let request = super::socks4_request("10.1.2.3", 5432, Some("ops")).unwrap();

@@ -22,7 +22,7 @@ use spelaion_config::{
 use spelaion_driver_api::{DriverError, Secret};
 use spelaion_ssh::{
     CUT, Direction, HopAlgorithms, HostInfo, Interaction, KnownHosts, PacketMac, ProxyFailure,
-    SecretRequest, SshError, SsmFailure, Tunnel, TunnelEvent, TunnelStage,
+    SecretRequest, SshError, SsmFailure, Tunnel, TunnelEvent, TunnelStage, without_turning_marks,
 };
 
 use crate::before::{BeforeOutput, BeforeRuns, run_before};
@@ -1480,6 +1480,9 @@ impl Interaction for Recording {
                 | SecretRequest::ProxyPassword { user, .. } => {
                     self.redactor.add_login(user, secret);
                 }
+                // The option of a menu, which the server lets be seen as it is typed: hiding it would
+                // hide every lone `1` of what is shown (ADR-120).
+                SecretRequest::Challenge { echo: true, .. } if secret.chars().count() == 1 => {}
                 SecretRequest::KeyPassphrase { .. } | SecretRequest::Challenge { .. } => {
                     self.redactor.add(secret);
                 }
@@ -1528,6 +1531,8 @@ impl Interaction for Recording {
 #[derive(Default)]
 pub struct Redactor {
     secrets: Mutex<Vec<String>>,
+    /// What base64 makes of each login wherever it starts in a longer text (`login_in_base64`).
+    logins: Mutex<Vec<String>>,
 }
 
 /// Only how many secrets it knows: it lives as long as a session (SDB-810).
@@ -1576,8 +1581,8 @@ impl Redactor {
     }
 
     /// The password of `user`, and the two as HTTP's basic authentication sends them: a server or
-    /// a proxy may repeat them without the word `Basic` before (SDB-810). Encoded together with
-    /// something before them they are another text, which is not recognised.
+    /// a proxy may repeat them without the word `Basic` before (SDB-810), or encoded inside
+    /// something longer (SDB-817).
     pub(crate) fn add_login(&self, user: &str, password: &str) {
         if password.is_empty() || password == REDACTED {
             return;
@@ -1588,6 +1593,16 @@ impl Redactor {
             self.add(sent.trim_end_matches('='));
             self.add(&sent);
         }
+        self.add_encoded(login_in_base64(&login));
+    }
+
+    fn add_encoded(&self, logins: Vec<String>) {
+        let mut known = self.logins.lock().expect("lock poisoned");
+        for login in logins {
+            if !known.contains(&login) {
+                known.push(login);
+            }
+        }
     }
 
     /// Learns every secret `other` knows.
@@ -1596,6 +1611,8 @@ impl Redactor {
         for secret in known {
             self.add(&secret);
         }
+        let logins = other.logins.lock().expect("lock poisoned").clone();
+        self.add_encoded(logins);
     }
 
     /// Stops treating `text` as a secret (a password that is also the connection's user name,
@@ -1620,9 +1637,13 @@ impl Redactor {
 
     pub fn redact(&self, text: &str) -> String {
         let mut out = text.to_string();
+        // Before anything inside them is replaced.
+        for login in self.logins.lock().expect("lock poisoned").iter() {
+            out = replace_encoded(&out, login);
+        }
         for secret in self.secrets.lock().expect("lock poisoned").iter() {
             out = replace_secret(&out, secret);
-            out = replace_spaced_secret(&out, secret);
+            out = replace_answered_secret(&out, secret);
         }
         let out = redact_url_credentials(&out);
         let out = redact_auth_headers(&out);
@@ -1743,14 +1764,59 @@ fn replace_secret(text: &str, secret: &str) -> String {
     out
 }
 
-/// A secret of several words in a server's answer (`spelaion_ssh::readable_answer`), which has one
-/// space between words and may be cut after any of the secret's: its beginning goes too (SDB-807).
-fn replace_spaced_secret(text: &str, secret: &str) -> String {
-    let words: Vec<&str> = secret.split_whitespace().collect();
-    if words.len() < 2 {
+/// The shortest piece of an encoded login that is looked for: a shorter one may be part of a word.
+const SHORTEST_ENCODED: usize = 8;
+
+/// The characters of base64, in its two alphabets, that are the same whatever is encoded together
+/// with `login` before and after it. There are three, by where it starts: base64 writes three bytes
+/// at a time.
+fn login_in_base64(login: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for before in 0..3 {
+        let mut bytes = vec![0; before];
+        bytes.extend_from_slice(login.as_bytes());
+        // Six bits each: the first and the last may have bits of what is around it.
+        let own = (before * 8).div_ceil(6)..bytes.len() * 8 / 6;
+        if own.len() < SHORTEST_ENCODED {
+            continue;
+        }
+        for sent in [STANDARD.encode(&bytes), URL_SAFE.encode(&bytes)] {
+            found.push(sent[own.clone()].to_string());
+        }
+    }
+    found
+}
+
+/// Every text in base64 that holds `login`, whole: the characters beside it have some of its bits.
+fn replace_encoded(text: &str, login: &str) -> String {
+    let encoded = |c: char| c.is_ascii_alphanumeric() || "+/-_".contains(c);
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(login) {
+        out.push_str(rest[..at].trim_end_matches(encoded));
+        out.push_str(REDACTED);
+        rest = rest[at..]
+            .trim_start_matches(encoded)
+            .trim_start_matches('=');
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A secret as a server's answer has it (`spelaion_ssh::readable_answer`): without the marks that
+/// turn text around (SDB-817), with one space between words, and maybe cut after any of its words:
+/// its beginning goes too (SDB-807).
+fn replace_answered_secret(text: &str, secret: &str) -> String {
+    let secret_said = without_turning_marks(secret);
+    let words: Vec<&str> = secret_said
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let said = words.join(" ");
+    if said.is_empty() || (words.len() == 1 && said == secret) {
         return text.to_string();
     }
-    let out = replace_secret(text, &words.join(" "));
+    let out = replace_secret(text, &said);
     let Some(kept) = out.strip_suffix(CUT) else {
         return out;
     };
@@ -1815,14 +1881,39 @@ fn redact_auth_headers(text: &str) -> String {
     out
 }
 
-/// Whether `text` begins with the name of a field and not with a word: `host: x`, `host=x`.
+/// Whether `text` begins with the name of a field, of one word or two, and not with a sentence:
+/// `host: x`, `host = x`, `server address: x`.
 fn names_a_field(text: &str) -> bool {
     let mut words = text.split_whitespace();
-    words.next().is_some_and(|word| word.contains([':', '=']))
+    words.by_ref().take(2).any(|word| word.contains([':', '=']))
         || words
             .next()
             .is_some_and(|word| word.starts_with([':', '=']))
 }
+
+/// How an error goes on after `credentials: `, whatever comes next: `error code: 401`,
+/// `access denied: user bob`. As a secret, none of them would be one (ADR-120).
+const SAID_OF_CREDENTIALS: &[&str] = &[
+    "access",
+    "account",
+    "authentication",
+    "authorization",
+    "denied",
+    "error",
+    "exec",
+    "expired",
+    "failed",
+    "invalid",
+    "login",
+    "no",
+    "not",
+    "permission",
+    "rejected",
+    "unable",
+    "unauthorized",
+    "unknown",
+    "user",
+];
 
 /// `password=…`, `PGPASSWORD: …`, `"token": "…"` → the value becomes `***`.
 fn redact_key_values(text: &str) -> String {
@@ -1875,15 +1966,17 @@ fn redact_key_values(text: &str) -> String {
             let whether = lower[..start].ends_with("(using password: ")
                 && matches!(&text[start..i], "YES" | "NO");
             // "invalid credentials: user not found" says what is wrong with them.
+            let said = lower[start..i].trim_end_matches(':');
             let sentence = *key == "credentials"
                 && lower[..start].ends_with(" credentials: ")
                 && lower[..key_end - key.len()]
                     .trim_end()
                     .ends_with(|c: char| c.is_ascii_alphabetic())
-                && bytes[start..i].iter().all(u8::is_ascii_lowercase)
-                && bytes.get(i) == Some(&b' ')
-                && bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase)
-                && !names_a_field(&text[i..]);
+                && (SAID_OF_CREDENTIALS.contains(&said)
+                    || (bytes[start..i].iter().all(u8::is_ascii_lowercase)
+                        && bytes.get(i) == Some(&b' ')
+                        && bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase)
+                        && !names_a_field(&text[i..])));
             if i > start && !whether && !sentence && &text[start..i] != REDACTED {
                 values.push((start, i));
             }
@@ -2117,6 +2210,64 @@ mod tests {
         }
     }
 
+    /// SDB-817: the answer has no marks nor control characters, and the secret may.
+    #[test]
+    fn a_secret_with_characters_that_an_answer_has_not_is_replaced() {
+        for secret in ["hun\u{200e}ter22", "\u{202a}hunter22\u{202c}", "hunter22\t"] {
+            let said = spelaion_ssh::readable_answer(&format!("no: {secret}, bye"));
+            let shown = redact(&[secret], &said);
+            assert!(!shown.contains("hunter22"), "{secret:?}: {shown}");
+            // Where nothing was taken out it is still found.
+            assert!(!redact(&[secret], &format!("no: {secret}")).contains("ter22"));
+        }
+        let said = spelaion_ssh::readable_answer("no: hunter\u{1}22, bye");
+        assert_eq!(redact(&["hunter\u{1}22"], &said), "no: ***, bye");
+    }
+
+    /// Answers every question with one character.
+    struct PicksOne;
+
+    #[async_trait]
+    impl Interaction for PicksOne {
+        async fn confirm_unknown_host(&self, _host: &HostInfo) -> bool {
+            false
+        }
+
+        async fn ask_secret(&self, _request: &SecretRequest) -> Option<Secret> {
+            Some(Secret::new("1".to_string()))
+        }
+    }
+
+    /// ADR-120: only what the server lets be seen as it is typed, never a password.
+    #[tokio::test]
+    async fn the_option_of_a_servers_menu_is_no_secret() {
+        let challenge = |echo| SecretRequest::Challenge {
+            hop: 0,
+            host: "bastion".into(),
+            instructions: String::new(),
+            prompt: "Option (1-3): ".into(),
+            echo,
+        };
+        let password = SecretRequest::Password {
+            hop: 0,
+            user: "bob".into(),
+            host: "bastion".into(),
+        };
+        for (request, shown) in [
+            (challenge(true), "hop 1 failed"),
+            (challenge(false), "hop *** failed"),
+            (password, "hop *** failed"),
+        ] {
+            let redactor = Arc::new(Redactor::new());
+            let recording = Recording {
+                inner: Arc::new(PicksOne),
+                redactor: redactor.clone(),
+            };
+            recording.ask_secret(&request).await.unwrap();
+            assert_eq!(redactor.redact("hop 1 failed"), shown, "{request:?}");
+        }
+    }
+
     /// `user:password` as HTTP sends it, and not only after `Basic`.
     #[test]
     fn a_known_login_is_replaced_in_base64_too() {
@@ -2138,6 +2289,30 @@ mod tests {
                 "403 bad ***, bye"
             );
         }
+        // With something before it, after it or both, wherever it starts (SDB-817).
+        for (before, after) in [
+            ("", "\n"),
+            ("x", ""),
+            ("xy", ";z"),
+            ("xyz", "\n"),
+            ("id 7 ", ""),
+        ] {
+            for login in ["reader:from-the-file", "reader:typed>>??1"] {
+                let longer = format!("{before}{login}{after}");
+                for sent in [STANDARD.encode(&longer), URL_SAFE.encode(&longer)] {
+                    assert_eq!(
+                        redactor.redact(&format!("403 got={sent}, bye")),
+                        "403 got=***, bye",
+                        "{longer:?}"
+                    );
+                }
+            }
+        }
+        // And by whoever learns from this one.
+        let other = Redactor::new();
+        other.learn(&redactor);
+        let longer = STANDARD.encode("x reader:from-the-file");
+        assert_eq!(other.redact(&longer), REDACTED);
         // Another one is not guessed.
         let other = "403 bad cmVhZGVyOnNvbWV0aGluZw==, bye";
         assert_eq!(redactor.redact(other), other);
@@ -2149,6 +2324,11 @@ mod tests {
         for text in [
             "invalid credentials: user not found",
             "Bad Credentials: account locked",
+            // How an error goes on, whatever follows (SDB-817).
+            "invalid credentials: error code: 401",
+            "Invalid credentials: Access denied: user bob",
+            "getting credentials: exec: executable aws not found",
+            "invalid credentials: expired",
         ] {
             assert_eq!(redact(&[], text), text);
         }
@@ -2167,6 +2347,14 @@ mod tests {
             (
                 "proxy credentials: hunter host : db.internal",
                 "proxy credentials: *** host : db.internal",
+            ),
+            (
+                "proxy credentials: hunter server address: 10.0.0.1",
+                "proxy credentials: *** server address: 10.0.0.1",
+            ),
+            (
+                "proxy credentials: hunter server address : 10.0.0.1",
+                "proxy credentials: *** server address : 10.0.0.1",
             ),
             (
                 "bad credentials: Hunter2 for bob",

@@ -85,4 +85,5 @@ message and guess. DBeaver and Tabularis both show a step-by-step log for this.
   the known-secret replacement. One exception so far (SDB-810): after `credentials: `, a
   lowercase word followed by another one that names no field (`host:`, `host=`) stays, as in
   `invalid credentials: user not found`. Its cost: a secret that is not known and is written
-  like that, in a sentence or not, is shown.
+  like that, in a sentence or not, is shown. ADR-120 says which words and which answers to a
+  server are not secrets.
