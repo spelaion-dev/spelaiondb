@@ -153,7 +153,8 @@ Each role is defined for both themes:
   several results or messages beside one (a notice, an echo, an error or a script's summary; not
   the "Statement 1: 3 rows" line every statement adds, which the rows already say), the
   result's tools, and Re-attach results at the right
-  end. Its row edit row is never drawn: its grid is read-only, and its status line says so
+  end; these two may take a second row together (SDB-801). Its row edit row is never drawn: its
+  grid is read-only, and its status line says so
   before the rows and the time, with the short "Read-only" label whose tooltip and accessible
   description are the whole sentence ("Read-only here: edit the rows in the tab"). A paged query's pages stay
   under its grid.
