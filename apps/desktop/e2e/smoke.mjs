@@ -13275,7 +13275,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for Firebird (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  const firebirdSchema = page.getByRole("treeitem", { name: "default", exact: true });
+  const firebirdSchema = schemaRow("Firebird (Docker)", "default");
   if ((await firebirdSchema.getAttribute("aria-expanded")) !== "true") await firebirdSchema.click();
   const firebirdTables = firebirdSchema.locator("xpath=..").getByRole("treeitem", { name: "Tables", exact: true });
   if ((await firebirdTables.getAttribute("aria-expanded")) !== "true") await firebirdTables.click();
@@ -13492,7 +13492,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.getByRole("dialog").getByText("Password for SurrealDB (Docker)").waitFor();
   await page.getByLabel("Password", { exact: true }).fill("spelaion");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  const surrealdbSchema = page.getByRole("treeitem", { name: "main", exact: true });
+  const surrealdbSchema = schemaRow("SurrealDB (Docker)", "main");
   if ((await surrealdbSchema.getAttribute("aria-expanded")) !== "true") await surrealdbSchema.click();
   const surrealdbTables = surrealdbSchema.locator("xpath=..").getByRole("treeitem", { name: "Collections", exact: true });
   if ((await surrealdbTables.getAttribute("aria-expanded")) !== "true") await surrealdbTables.click();
