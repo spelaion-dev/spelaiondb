@@ -35,6 +35,7 @@ import { OpenObjectDialog } from "./components/OpenObjectDialog";
 import { TableDetailsView } from "./components/TableDetailsDialog";
 import { ErDiagramView } from "./components/ErDiagram";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { answerAskedBefore } from "./endQuestions";
 import { answerInstallRequest, answerQuitRequest, answerWindowCloseRequest, explorerSessionClosed, newQueryOnConnection, tabLabel } from "./connect";
 import { connectionTag, keyOf, listedConnection, type ConnectionKey } from "./connectionKey";
 import { endedPage, explorerConnectionOf, explorerSession, windowConnection, windowContext } from "./windowContext";
@@ -219,11 +220,12 @@ export default function App() {
     const unlistenInstall = context.kind === "main"
       ? events.installRequested(here).listen(() => void answerInstallRequest())
       : null;
-    // It may have asked before this page listened (SDB-816).
-    void unlistenInstall
-      ?.then(() => call(commands.updateWaits()))
-      .then((waits) => { if (waits) void answerInstallRequest(); })
-      .catch(() => undefined);
+    // Whatever was asked before this page listened is asked now (SDB-816, SDB-820).
+    void answerAskedBefore([unlistenQuit, unlistenInstall], {
+      listens: () => call(commands.windowListens()),
+      quit: answerQuitRequest,
+      install: answerInstallRequest,
+    });
     // A second launch (or Finder) asked this window to open something (SDB-397).
     const unlistenLaunch = events.launchRequested(here).listen((e) => void openLaunchRequest(e.payload.request));
     // A tab's results window closed (SDB-30): the tab shows its results again.

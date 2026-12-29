@@ -84,9 +84,9 @@ async function flushTabs(): Promise<void> {
   await keepTabs().catch(() => undefined);
 }
 
-/** The kept tabs with something written in them. */
-export function tabsWithText(): Tab[] {
-  return useApp.getState().tabs.filter((tab) => kept(tab) && tab.sql.trim() !== "");
+/** The editor tabs whose text is nowhere else: with no file, or with changes not saved to it. */
+export function tabsOnlyHere(): Tab[] {
+  return useApp.getState().tabs.filter((tab) => kept(tab) && (tab.file ? isModified(tab) : tab.sql.trim() !== ""));
 }
 
 /** Stops sending: the folders are about to change, and the tabs on screen with them. */
@@ -105,7 +105,8 @@ export async function restoreTabs(): Promise<void> {
   let kept: RestoredTabsItem;
   try {
     kept = await call(commands.restoreTabsForWorkspace(null));
-  } catch {
+  } catch (e) {
+    sender.stop(e);
     return;
   }
   useApp.getState().restoreTabs(kept.tabs, kept.active);

@@ -62,6 +62,9 @@ struct Entry {
     closing: Closing,
     /// How many times its page has started (SDB-791).
     pages: u64,
+    /// The page shown listens to what the core asks it (SDB-820): before, a question would reach
+    /// nobody, and there is no text of the person's in it to ask about.
+    listens: bool,
 }
 
 /// One page of a window: what it started (a connection still opening) compares it again before
@@ -124,6 +127,7 @@ impl Windows {
                 kind: WindowKind::Main,
                 closing: Closing::Open,
                 pages: 0,
+                listens: false,
             },
         );
         Self {
@@ -151,6 +155,7 @@ impl Windows {
                 kind,
                 closing: Closing::Open,
                 pages: 0,
+                listens: false,
             },
         );
         label
@@ -194,8 +199,24 @@ impl Windows {
         let mut registry = self.registry();
         if let Some(entry) = registry.open.get_mut(label) {
             entry.pages += 1;
+            entry.listens = false;
         }
         registry.results_of(label)
+    }
+
+    /// The page of `label` listens from here on.
+    pub fn page_listens(&self, label: &str) {
+        if let Some(entry) = self.registry().open.get_mut(label) {
+            entry.listens = true;
+        }
+    }
+
+    /// Whether the page `label` shows can be asked something.
+    pub fn listens(&self, label: &str) -> bool {
+        self.registry()
+            .open
+            .get(label)
+            .is_some_and(|entry| entry.listens)
     }
 
     /// Connections moved to another folder: a window opened for one of them shows it still.
@@ -237,7 +258,8 @@ impl Windows {
     /// window holds nothing of its own and closes. A connection window's page asks first (its
     /// tabs' SQL is kept nowhere else, its sessions may hold transactions or edits) and closes
     /// at once when nothing would be lost; a second request while its page has not answered (it
-    /// is frozen) closes it, as a second request quits the main window.
+    /// is frozen) closes it, as a second request quits the main window. So does the first one when
+    /// the page does not listen yet.
     pub fn close_requested(&self, label: &str) -> CloseDecision {
         let mut registry = self.registry();
         let Some(entry) = registry.open.get_mut(label) else {
@@ -246,6 +268,9 @@ impl Windows {
         match (&entry.kind, &entry.closing) {
             (WindowKind::Main, _) | (WindowKind::Results { .. }, _) => CloseDecision::Close,
             (WindowKind::Connection { .. }, Closing::Asked { .. }) => CloseDecision::Close,
+            (WindowKind::Connection { .. }, Closing::Open) if !entry.listens => {
+                CloseDecision::Close
+            }
             (WindowKind::Connection { .. }, Closing::Open) => {
                 entry.closing = Closing::Asked { quit: None };
                 CloseDecision::AskThePage
@@ -392,6 +417,44 @@ pub async fn start_page(
     Ok(PageStartItem { context, ended })
 }
 
+/// What the core asked the main window before its page listened, when nobody heard it: the page
+/// asks the person now (SDB-816, SDB-820).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct AskedBeforeItem {
+    pub quit: bool,
+    pub install: bool,
+}
+
+/// The page of `label` listens: what it was asked before.
+fn page_listens(
+    windows: &Windows,
+    quit: &crate::app_lifecycle::Quit,
+    question: &crate::update::InstallQuestion,
+    label: &str,
+) -> AskedBeforeItem {
+    windows.page_listens(label);
+    AskedBeforeItem {
+        quit: label == MAIN && quit.phase() == crate::app_lifecycle::QuitPhase::Sent,
+        install: question.waits_for(label),
+    }
+}
+
+/// The calling page listens to `QuitRequested`, `InstallRequested` or `WindowCloseRequested` from
+/// here on; until it says so its window is closed without asking it.
+#[command]
+pub async fn window_listens(
+    window: tauri::Window,
+    state: State<'_, AppState>,
+    question: State<'_, crate::update::InstallQuestion>,
+) -> CmdResult<AskedBeforeItem> {
+    Ok(page_listens(
+        &state.windows,
+        &state.quit,
+        &question,
+        window.label(),
+    ))
+}
+
 /// Opens `connection` in a window of its own, titled `title`: its own tabs and explorer, its
 /// own sessions, over the same core. Nothing is connected or run until its page asks.
 #[command]
@@ -491,7 +554,8 @@ pub async fn window_stays_open(window: tauri::Window, state: State<'_, AppState>
 /// Before the main window quits, or installs an update (`install`), every connection window is asked to close, one at a time,
 /// each asking its own questions (its page closes at once when nothing would be lost).
 /// `false`: one stayed open, and quitting stops. A window whose page never answers is closed
-/// by a second click on its own close button, which answers `true` here.
+/// by a second click on its own close button, which answers `true` here; one whose page does not
+/// listen yet has nothing to ask, and closes now (SDB-820).
 #[command]
 pub async fn close_other_windows(
     install: bool,
@@ -503,6 +567,10 @@ pub async fn close_other_windows(
             state.windows.closed(&label);
             continue;
         };
+        if !state.windows.listens(&label) {
+            window.destroy().map_err(|e| e.to_string())?;
+            continue;
+        }
         let Some(answer) = state.windows.ask_to_close(&label) else {
             continue;
         };
@@ -595,6 +663,7 @@ mod tests {
     fn a_connection_window_asks_its_page_and_a_second_request_closes_it() {
         let windows = Windows::new();
         let label = windows.add(connection("shop"));
+        windows.page_listens(&label);
         assert_eq!(windows.close_requested(&label), CloseDecision::AskThePage);
         assert_eq!(windows.close_requested(&label), CloseDecision::Close);
         // Cancelled: the next request asks again.
@@ -604,6 +673,45 @@ mod tests {
         let shown = windows.add(results(&label, "tab-1"));
         assert_eq!(windows.close_requested(&shown), CloseDecision::Close);
         assert_eq!(windows.close_requested("nowhere"), CloseDecision::Close);
+    }
+
+    /// A question to a page that does not listen reaches nobody: the app waited for its answer
+    /// without end (SDB-820).
+    #[test]
+    fn a_page_is_asked_only_once_it_listens() {
+        let windows = Windows::new();
+        let label = windows.add(connection("shop"));
+        for _ in 0..2 {
+            windows.page_started(&label);
+            assert!(
+                !windows.listens(&label),
+                "it starts, the first time or again"
+            );
+            assert_eq!(windows.close_requested(&label), CloseDecision::Close);
+            windows.page_listens(&label);
+            assert!(windows.listens(&label));
+        }
+        assert_eq!(windows.close_requested(&label), CloseDecision::AskThePage);
+        assert!(!windows.listens("nowhere"));
+    }
+
+    /// The close button was used before the main page listened: it asks as soon as it does.
+    #[test]
+    fn the_main_page_learns_that_it_was_asked_to_quit_before_it_listened() {
+        use crate::app_lifecycle::Quit;
+        let (windows, question) = (Windows::new(), crate::update::InstallQuestion::default());
+        let quit = Quit::default();
+        let asked = |label: &str| page_listens(&windows, &quit, &question, label);
+        let nothing = AskedBeforeItem {
+            quit: false,
+            install: false,
+        };
+        assert_eq!(asked(MAIN), nothing);
+        quit.close_requested(false);
+        assert!(asked(MAIN).quit);
+        assert_eq!(asked("connection-1"), nothing, "only the main window quits");
+        quit.asking();
+        assert_eq!(asked(MAIN), nothing, "it got it");
     }
 
     #[test]

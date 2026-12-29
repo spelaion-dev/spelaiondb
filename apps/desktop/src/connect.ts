@@ -10,9 +10,9 @@ import { runningOutsideTransactions } from "./closeQuestion";
 import { endQuestions, type Ending } from "./endQuestions";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import i18n from "./i18n";
-import { confirmUnsavedFiles, isModified } from "./sqlFiles";
+import { confirmUnsavedFiles } from "./sqlFiles";
 import { type RunState, type Tab, useApp, useDialogs } from "./store";
-import { keepTabs, tabsWithText } from "./tabPersistence";
+import { keepTabs, tabsOnlyHere } from "./tabPersistence";
 import { CONNECTING, DISCONNECTED, connectFailed, connectedWith, explorerSessionOpen, hasPendingEdits, hasUnsavedEdits, isConnecting, isRunning, savingEdits, type OpenedSession } from "./tabState";
 
 /**
@@ -180,10 +180,7 @@ export async function confirmLeaving(action: "quit" | "install" | "folder" | "cl
  *  file, or a file with changes not saved. The main window's tabs come back after a restart
  *  (ADR-036); a connection window's are kept nowhere. */
 function unkeptTabs(): string[] {
-  return useApp.getState().tabs
-    .filter((tab) => !tab.table && !tab.tableDetails && !tab.plan && !tab.diagram)
-    .filter((tab) => (tab.file ? isModified(tab) : tab.sql.trim() !== ""))
-    .map((tab) => tab.id);
+  return tabsOnlyHere().map((tab) => tab.id);
 }
 
 let answeringClose = false;
@@ -222,7 +219,7 @@ async function mayEnd(action: Ending): Promise<boolean> {
 /** The open tabs were not kept (SDB-816): whether the app may end without the SQL that would be
  *  lost. `reason` is null when they took too long. */
 function mayLoseTabs(action: Ending, reason: string | null): Promise<boolean> {
-  const lost = tabsWithText();
+  const lost = tabsOnlyHere();
   if (lost.length === 0) return Promise.resolve(true);
   const names = lost.map(tabLabel).join(", ");
   return useDialogs.getState().askChoice({

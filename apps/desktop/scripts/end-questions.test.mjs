@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
-import { endQuestions } from "../src/endQuestions.ts";
+import { answerAskedBefore, endQuestions } from "../src/endQuestions.ts";
 
 /** The questions over a pretend page and core: `said` is what they did, in order, and
  *  `answers[ending](yes)` is the person's answer. `broken` steps fail. */
@@ -166,4 +166,36 @@ test("a request to quit while a question is open only says that the page is aliv
   answers.quit(false);
   await again;
   assert.deepEqual(said.slice(2), ["install false", "asking", "ask quit", "stay"], "and the next one asks");
+});
+
+test("what was asked before the page listened is asked once it does (SDB-816, SDB-820)", async () => {
+  for (const [asked, expected] of [
+    [{ quit: true, install: false }, ["quit"]],
+    [{ quit: false, install: true }, ["install"]],
+    [{ quit: true, install: true }, ["quit", "install"]],
+    [{ quit: false, install: false }, []],
+  ]) {
+    const said = [];
+    let listening;
+    const done = answerAskedBefore([new Promise((resolve) => { listening = resolve; }), null], {
+      listens: async () => { said.push("listens"); return asked; },
+      quit: async () => { said.push("quit"); },
+      install: async () => { said.push("install"); },
+    });
+    await settled();
+    assert.deepEqual(said, [], "the core is told only once the page listens");
+    listening();
+    await done;
+    assert.deepEqual(said, ["listens", ...expected]);
+  }
+});
+
+test("a page that cannot listen does not say that it does", async () => {
+  const said = [];
+  await answerAskedBefore([Promise.reject(new Error("no events"))], {
+    listens: async () => { said.push("listens"); return { quit: true, install: true }; },
+    quit: async () => { said.push("quit"); },
+    install: async () => { said.push("install"); },
+  });
+  assert.deepEqual(said, []);
 });
