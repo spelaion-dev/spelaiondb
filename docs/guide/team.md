@@ -58,7 +58,8 @@ recent folder, the command palette, or `spelaion-desktop <folder>` from a termin
 - Each folder is trusted and checked on its own: a connection of one folder never uses another
   folder's tunnels, host keys or connection types.
 - Close a folder from its group's ×. It asks first if its tabs would lose an open transaction, a
-  running query or row changes; its tabs come back when you open it again.
+  running query or row changes, or if its tabs cannot be saved; its tabs come back when you open it
+  again.
 - The open folders open again at the next start.
 
 To verify the team's server keys, see [Shared SSH host keys](team-ssh-host-keys.md); to check the

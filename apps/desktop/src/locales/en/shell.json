@@ -715,16 +715,38 @@
   "tabsNotKept": {
     "title": {
       "quit": "Quit without saving the open tabs?",
-      "install": "Install the update without saving the open tabs?"
+      "install": "Install the update without saving the open tabs?",
+      "folder": "Close the folder without saving its open tabs?"
     },
     "failed": "The open tabs could not be saved: {{detail}}",
     "late": "The open tabs are taking too long to save.",
     "lost": "The latest changes to their SQL may not come back when SpelaionDB starts again: {{names}}",
+    "lostWhole": "The SQL of these tabs will not come back: {{names}}",
+    "unseen": "Tabs that were open before the window loaded again could not be saved either.",
     "hint": "To keep them, cancel and save each one to a file.",
     "proceed": {
       "quit": "Quit anyway",
-      "install": "Install anyway"
+      "install": "Install anyway",
+      "folder": "Close folder anyway"
     }
+  },
+  "notebooksNotKept": {
+    "title": {
+      "quit": "Quit without the latest notebook changes?",
+      "install": "Install the update without the latest notebook changes?",
+      "folder": "Close the folder without the latest notebook changes?"
+    },
+    "lost": "The latest changes to these notebooks cannot be saved, and will be lost:",
+    "problem": "{{name}}: {{detail}}",
+    "hint": "To keep them, cancel and correct the cell that each notebook points at."
+  },
+  "tabsNotRead": {
+    "title": "Open without the tabs of last time?",
+    "failed": "The open tabs of last time could not be read: {{detail}}",
+    "explanation": "If you go on without them, they stay where they are and SpelaionDB tries again the next time it starts. Until then, new tabs are not saved. If you discard them, they are lost, and new tabs are saved again.",
+    "later": "Go on without them",
+    "discard": "Discard them",
+    "retry": "Try again"
   },
   "openTransactions": {
     "title": {

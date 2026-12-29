@@ -425,6 +425,11 @@ export const commands = {
 	saveTabs: (tabs: OpenTabItem_Deserialize[], active: number | null) => typedError<null, string>(__TAURI_INVOKE("save_tabs", { tabs, active })),
 	/**  Writes the tabs waiting now (before switching folders). */
 	flushTabs: () => typedError<null, string>(__TAURI_INVOKE("flush_tabs")),
+	/**
+	 *  Which of `paths` are not on the disk, all of them when it does not answer: before the app ends
+	 *  without its tabs, the text of those is nowhere else (SDB-824).
+	 */
+	filesMissing: (paths: string[]) => typedError<string[], string>(__TAURI_INVOKE("files_missing", { paths })),
 	getReconnectOnStart: () => typedError<boolean, string>(__TAURI_INVOKE("get_reconnect_on_start")),
 	setReconnectOnStart: (enabled: boolean) => typedError<null, string>(__TAURI_INVOKE("set_reconnect_on_start", { enabled })),
 	/**
@@ -1656,9 +1661,15 @@ export const commands = {
 	startPage: () => typedError<PageStartItem_Serialize, string>(__TAURI_INVOKE("start_page")),
 	/**
 	 *  The calling page listens to `QuitRequested`, `InstallRequested` or `WindowCloseRequested` from
-	 *  here on; until it says so its window is closed without asking it.
+	 *  here on; until it says so its window is closed without asking it. With `listens` false it does
+	 *  not any more, as when the whole app shows that it failed (SDB-824).
 	 */
-	windowListens: () => typedError<AskedBeforeItem, string>(__TAURI_INVOKE("window_listens")),
+	windowListens: (listens: boolean) => typedError<AskedBeforeItem_Serialize, string>(__TAURI_INVOKE("window_listens", { listens })),
+	/**
+	 *  The calling page is about to ask before its window closes or the app ends: a window closed from
+	 *  the taskbar while it was minimized would ask where nobody sees it (SDB-824).
+	 */
+	showClosingQuestion: () => typedError<null, string>(__TAURI_INVOKE("show_closing_question")),
 	/**
 	 *  Opens `connection` in a window of its own, titled `title`: its own tabs and explorer, its
 	 *  own sessions, over the same core. Nothing is connected or run until its page asks.
@@ -1853,12 +1864,35 @@ export type ApprovalsChanged_Serialize = {
 };
 
 /**
- *  What the core asked the main window before its page listened, when nobody heard it: the page
- *  asks the person now (SDB-816, SDB-820).
+ *  What the core asked a window before its page listened, when nobody heard it, or the page
+ *  before did and is gone: the page asks the person now (SDB-816, SDB-820).
  */
-export type AskedBeforeItem = {
+export type AskedBeforeItem = AskedBeforeItem_Serialize | AskedBeforeItem_Deserialize;
+
+/**
+ *  What the core asked a window before its page listened, when nobody heard it, or the page
+ *  before did and is gone: the page asks the person now (SDB-816, SDB-820).
+ */
+export type AskedBeforeItem_Deserialize = {
+	/**  The main window: to quit. */
 	quit: boolean,
+	/**  The main window: to install an update. */
 	install: boolean,
+	/**  A connection's window: to close (SDB-824). */
+	close?: WindowCloseRequested | null,
+};
+
+/**
+ *  What the core asked a window before its page listened, when nobody heard it, or the page
+ *  before did and is gone: the page asks the person now (SDB-816, SDB-820).
+ */
+export type AskedBeforeItem_Serialize = {
+	/**  The main window: to quit. */
+	quit: boolean,
+	/**  The main window: to install an update. */
+	install: boolean,
+	/**  A connection's window: to close (SDB-824). */
+	close: WindowCloseRequested | null,
 };
 
 /**  What the plan view shows before anything is copied: the bounded text and what it left out. */

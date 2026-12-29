@@ -222,9 +222,10 @@ export default function App() {
       : null;
     // Whatever was asked before this page listened is asked now (SDB-816, SDB-820).
     void answerAskedBefore([unlistenQuit, unlistenInstall], {
-      listens: () => call(commands.windowListens()),
+      listens: () => call(commands.windowListens(true)),
       quit: answerQuitRequest,
       install: answerInstallRequest,
+      close: (install) => answerWindowCloseRequest(install ? "install" : "close"),
     });
     // A second launch (or Finder) asked this window to open something (SDB-397).
     const unlistenLaunch = events.launchRequested(here).listen((e) => void openLaunchRequest(e.payload.request));
@@ -248,6 +249,8 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => {
+      // The whole app failed (`ScreenBoundary`): nobody answers from here on (SDB-824).
+      void call(commands.windowListens(false)).catch(() => undefined);
       void unlisten.then((f) => f());
       void unlistenClosed.then((f) => f());
       void unlistenLost.then((f) => f());

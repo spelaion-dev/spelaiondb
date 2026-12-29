@@ -7,12 +7,12 @@ import { explorerConnectionOf, explorerSession } from "./windowContext";
 import { moveMark, movedSince } from "./connectionMoveLog";
 import { databaseOf, listedConnection, tabConnection, tabOnConnection, type ConnectionKey } from "./connectionKey";
 import { runningOutsideTransactions } from "./closeQuestion";
-import { endQuestions, type Ending } from "./endQuestions";
+import { endQuestions, keptInTime, type Ending } from "./endQuestions";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import i18n from "./i18n";
 import { confirmUnsavedFiles } from "./sqlFiles";
 import { type RunState, type Tab, useApp, useDialogs } from "./store";
-import { keepTabs, tabsOnlyHere } from "./tabPersistence";
+import { keepTabs, losesUnseenTabs, notebookBehind, tabsAreKept, tabsToLose, writeNotebooks } from "./tabPersistence";
 import { CONNECTING, DISCONNECTED, connectFailed, connectedWith, explorerSessionOpen, hasPendingEdits, hasUnsavedEdits, isConnecting, isRunning, savingEdits, type OpenedSession } from "./tabState";
 
 /**
@@ -173,14 +173,21 @@ export async function confirmLeaving(action: "quit" | "install" | "folder" | "cl
   // tab asks (ADR-083).
   const diagrams = tabs.filter((t) => t.diagramModified === true).map((t) => t.id);
   if (open.length === 0 && running.length === 0 && unsaved.length === 0 && unkept.length === 0 && diagrams.length === 0) return true;
+  if (action !== "folder") await showWindow();
   return useDialogs.getState().askOpenTransactions(open.map(tabName), action, running.map(tabName), unsaved.map(tabName), unkept.map(tabName), diagrams.map(tabName));
+}
+
+/** Before a question that a close request asks: the window may be minimized (SDB-824). */
+async function showWindow(): Promise<void> {
+  await call(commands.showClosingQuestion()).catch(() => undefined);
 }
 
 /** A connection window's editor tabs whose SQL would be lost with the window (SDB-30): no
  *  file, or a file with changes not saved. The main window's tabs come back after a restart
  *  (ADR-036); a connection window's are kept nowhere. */
-function unkeptTabs(): string[] {
-  return tabsOnlyHere().map((tab) => tab.id);
+async function unkeptTabs(): Promise<string[]> {
+  await writeNotebooks();
+  return (await tabsToLose()).map((tab) => tab.id);
 }
 
 let answeringClose = false;
@@ -198,7 +205,7 @@ export async function answerWindowCloseRequest(action: "close" | "install") {
   try {
     const mine = new Set(useApp.getState().tabs.map((tab) => tab.id));
     const open = (await call(commands.quitOpenTransactions()).catch(() => [] as string[])).filter((id) => mine.has(id));
-    if (await confirmLeaving(action, open, unkeptTabs())) await call(commands.closeWindow());
+    if (await confirmLeaving(action, open, await unkeptTabs())) await call(commands.closeWindow());
     else await call(commands.windowStaysOpen());
   } catch {
     await call(commands.windowStaysOpen()).catch(() => undefined);
@@ -213,27 +220,64 @@ async function mayEnd(action: Ending): Promise<boolean> {
   // stays open stops it.
   if (!(await call(commands.closeOtherWindows(action === "install")).catch(() => false))) return false;
   const open = await call(commands.quitOpenTransactions()).catch(() => [] as string[]);
-  return confirmLeaving(action, open);
+  return (await confirmLeaving(action, open)) && (await mayLoseNotebooks(action));
 }
 
-/** The open tabs were not kept (SDB-816): whether the app may end without the SQL that would be
- *  lost. `reason` is null when they took too long. */
-function mayLoseTabs(action: Ending, reason: string | null): Promise<boolean> {
-  const lost = tabsOnlyHere();
-  if (lost.length === 0) return Promise.resolve(true);
+/** Notebooks whose last changes cannot be written as text are not kept either, whatever the disk
+ *  does (SDB-824): whether the app may end, or a folder close, without them. `among`: only these
+ *  tabs. */
+async function mayLoseNotebooks(action: Ending | "folder", among?: string[]): Promise<boolean> {
+  await writeNotebooks();
+  const behind = useApp.getState().tabs.filter((tab) => notebookBehind(tab) && (among === undefined || among.includes(tab.id)));
+  if (behind.length === 0) return true;
+  if (action !== "folder") await showWindow();
+  const choice = await useDialogs.getState().askChoice({
+    title: i18n.t(`shell:notebooksNotKept.title.${action}`),
+    message: [
+      i18n.t("shell:notebooksNotKept.lost"),
+      ...behind.map((tab) => i18n.t("shell:notebooksNotKept.problem", { name: tabLabel(tab), detail: tab.notebook?.problem })),
+      i18n.t("shell:notebooksNotKept.hint"),
+    ].join("\n\n"),
+    choices: [
+      { id: "cancel", label: i18n.t("shell:openTransactions.cancel") },
+      { id: "end", label: i18n.t(`shell:tabsNotKept.proceed.${action}`), danger: true },
+    ],
+  });
+  return choice === "end";
+}
+
+/** The open tabs were not kept (SDB-816): whether the app may end, or a folder close, without the
+ *  SQL that would be lost. `reason` is null when they took too long; `among`: only these tabs. */
+async function mayLoseTabs(action: Ending | "folder", reason: string | null, among?: string[]): Promise<boolean> {
+  const lost = (await tabsToLose()).filter((tab) => among === undefined || among.includes(tab.id));
+  // Tabs of the page before, which this one cannot name (SDB-824).
+  const unseen = action !== "folder" && losesUnseenTabs();
+  if (lost.length === 0 && !unseen) return true;
+  if (action !== "folder") await showWindow();
   const names = lost.map(tabLabel).join(", ");
+  const whole = tabsAreKept() ? "lost" : "lostWhole";
   return useDialogs.getState().askChoice({
     title: i18n.t(`shell:tabsNotKept.title.${action}`),
     message: [
       reason === null ? i18n.t("shell:tabsNotKept.late") : i18n.t("shell:tabsNotKept.failed", { detail: reason }),
-      i18n.t("shell:tabsNotKept.lost", { names }),
-      i18n.t("shell:tabsNotKept.hint"),
+      ...(lost.length > 0 ? [i18n.t(`shell:tabsNotKept.${whole}`, { names })] : []),
+      ...(unseen ? [i18n.t("shell:tabsNotKept.unseen")] : []),
+      ...(lost.length > 0 ? [i18n.t("shell:tabsNotKept.hint")] : []),
     ].join("\n\n"),
     choices: [
       { id: "cancel", label: i18n.t("shell:openTransactions.cancel") },
       { id: "end", label: i18n.t(`shell:tabsNotKept.proceed.${action}`), danger: true },
     ],
   }).then((choice) => choice === "end");
+}
+
+/** Before the folder of the tabs `ids` closes and takes them away: whether it may, when they
+ *  cannot be kept to come back with it (SDB-824). */
+export async function mayCloseFolderTabs(ids: string[]): Promise<boolean> {
+  if (!useApp.getState().tabs.some((tab) => ids.includes(tab.id))) return true;
+  if (!(await mayLoseNotebooks("folder", ids))) return false;
+  const failed = await keptInTime(keepTabs);
+  return failed === null || mayLoseTabs("folder", failed.reason, ids);
 }
 
 /** What is asked before the app ends, one question at a time (`endQuestions.ts`). */

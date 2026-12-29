@@ -715,16 +715,38 @@
   "tabsNotKept": {
     "title": {
       "quit": "¿Salir sin guardar las pestañas abiertas?",
-      "install": "¿Instalar la actualización sin guardar las pestañas abiertas?"
+      "install": "¿Instalar la actualización sin guardar las pestañas abiertas?",
+      "folder": "¿Cerrar la carpeta sin guardar sus pestañas abiertas?"
     },
     "failed": "No se han podido guardar las pestañas abiertas: {{detail}}",
     "late": "Las pestañas abiertas están tardando demasiado en guardarse.",
     "lost": "Puede que los últimos cambios de su SQL no vuelvan cuando SpelaionDB arranque de nuevo: {{names}}",
+    "lostWhole": "El SQL de estas pestañas no volverá: {{names}}",
+    "unseen": "Tampoco se han podido guardar pestañas que estaban abiertas antes de que la ventana se cargara de nuevo.",
     "hint": "Para conservarlos, cancela y guarda cada una en un archivo.",
     "proceed": {
       "quit": "Salir de todos modos",
-      "install": "Instalar de todos modos"
+      "install": "Instalar de todos modos",
+      "folder": "Cerrar la carpeta de todos modos"
     }
+  },
+  "notebooksNotKept": {
+    "title": {
+      "quit": "¿Salir sin los últimos cambios de los cuadernos?",
+      "install": "¿Instalar la actualización sin los últimos cambios de los cuadernos?",
+      "folder": "¿Cerrar la carpeta sin los últimos cambios de los cuadernos?"
+    },
+    "lost": "Los últimos cambios de estos cuadernos no se pueden guardar y se perderán:",
+    "problem": "{{name}}: {{detail}}",
+    "hint": "Para conservarlos, cancela y corrige la celda que señala cada cuaderno."
+  },
+  "tabsNotRead": {
+    "title": "¿Abrir sin las pestañas de la última vez?",
+    "failed": "No se han podido leer las pestañas abiertas de la última vez: {{detail}}",
+    "explanation": "Si sigues sin ellas, se quedan donde están y SpelaionDB lo intenta de nuevo la próxima vez que arranque. Hasta entonces, las pestañas nuevas no se guardan. Si las descartas, se pierden, y las pestañas nuevas vuelven a guardarse.",
+    "later": "Seguir sin ellas",
+    "discard": "Descartarlas",
+    "retry": "Reintentar"
   },
   "openTransactions": {
     "title": {
