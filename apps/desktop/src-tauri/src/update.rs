@@ -7,18 +7,25 @@
 //! `--no-bundle`, unpacked from a tarball, a distribution's own package) is not something the
 //! updater knows how to replace: those are told that a new version exists and where it is,
 //! and `update_install` refuses them (SDB-198).
+//!
+//! An update is installed only in the one copy of this program that runs (SDB-806): the
+//! installer of Windows closes the others without asking.
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use spelaion_desktop_macros::command;
 use tauri::utils::config::BundleType;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager as _, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tauri_specta::Event as _;
 
+use spelaion_core::AppLog;
+use spelaion_core::running::{Alone, Running};
+
 use crate::CmdResult;
+use crate::app_lifecycle::Quit;
 pub use crate::update_state::UpdateStatus;
-use crate::update_state::{Found, UpdateChanged, UpdateState};
+use crate::update_state::{Found, NotInstalled, UpdateChanged, UpdateState};
 
 /// Where the app looks for `latest.json`: the latest public release (ADR-021). Releases are
 /// published as "latest" (not as pre-releases), which this address follows.
@@ -37,6 +44,95 @@ const SWITCH_OFF: &str = "SPELAION_NO_UPDATES";
 /// The update's state (SDB-377): what the last check found, kept for `update_install` until
 /// it is installed, also after a download that failed.
 pub type PendingUpdate = UpdateState<Update>;
+
+/// Why a window does not close now.
+pub const INSTALLING: &str =
+    "an update is being installed: SpelaionDB starts again by itself when it ends";
+
+/// This copy of the app, for the others of the same program to see. `None` when it could not be
+/// said: then nothing tells whether there are others, and that is no reason to have no update.
+pub struct ThisCopy(Option<Running>);
+
+impl ThisCopy {
+    pub fn new(app: &AppHandle, log: &AppLog) -> Self {
+        let running = program(app)
+            .map_err(|e| e.to_string())
+            .and_then(|program| {
+                // The system's user's, the same whatever `SPELAION_USER_DIR` says.
+                let shared = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+                Running::new(&shared, &program).map_err(|e| e.to_string())
+            })
+            .inspect_err(|e| {
+                crate::startup::note(
+                    log,
+                    spelaion_core::LogLevel::Warning,
+                    &format!("an update cannot tell whether another SpelaionDB is open: {e}"),
+                );
+            });
+        Self(running.ok())
+    }
+
+    /// Refuses while another copy runs. No other counts until what this gives goes.
+    fn alone(&self) -> Result<Option<Alone<'_>>, NotInstalled> {
+        match &self.0 {
+            Some(running) => match running.alone() {
+                None => Err(NotInstalled::OtherCopyOpen),
+                alone => Ok(alone),
+            },
+            None => Ok(None),
+        }
+    }
+}
+
+/// The file an update replaces. An AppImage runs from a folder of its own each time: it is the
+/// image that counts.
+fn program(app: &AppHandle) -> std::io::Result<std::path::PathBuf> {
+    #[cfg(target_os = "linux")]
+    if running_as_appimage(app)
+        && let Some(image) = app.env().appimage
+    {
+        return Ok(image.into());
+    }
+    let _ = app;
+    std::env::current_exe()
+}
+
+/// A window that may have been hidden.
+trait Hidden: Send {
+    fn show_again(&self);
+}
+
+impl Hidden for tauri::WebviewWindow {
+    fn show_again(&self) {
+        let _ = self.show();
+    }
+}
+
+/// Installs what was downloaded, unless another copy runs. Meanwhile no window closes: ending
+/// halfway could leave half a program, since an AppImage is written over the one there is. When
+/// it fails, `windows` are shown again: on Windows the plugin hides them before it starts the
+/// installer, which may not start.
+async fn install_alone<W: Hidden>(
+    this: &ThisCopy,
+    quit: &Quit,
+    windows: Vec<W>,
+    install: impl FnOnce() -> Result<(), String> + Send + 'static,
+) -> Result<(), NotInstalled> {
+    let _alone = this.alone()?;
+    let _installing = quit
+        .installing()
+        .ok_or_else(|| NotInstalled::Failed("SpelaionDB is closing".into()))?;
+    // Off the async threads: on Linux it may wait for a password.
+    let installed = tauri::async_runtime::spawn_blocking(install)
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+    if installed.is_err() {
+        for window in &windows {
+            window.show_again();
+        }
+    }
+    installed.map_err(NotInstalled::Failed)
+}
 
 /// How this copy of the app gets a new version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -98,7 +194,6 @@ fn refusal(method: UpdateMethod) -> Option<String> {
 fn running_as_appimage(app: &AppHandle) -> bool {
     #[cfg(target_os = "linux")]
     {
-        use tauri::Manager;
         app.env().appimage.is_some_and(|path| {
             let path = std::path::Path::new(&path);
             path.is_absolute() && path.is_file()
@@ -176,8 +271,14 @@ pub async fn update_status(pending: State<'_, PendingUpdate>) -> CmdResult<Updat
 /// come back with their SQL, not executed (AGENTS.md). Refused for an install the app cannot
 /// replace (see `update_method`), whatever the web view asks. The download's progress goes to
 /// the page (`UpdateChanged`); when it fails, the update stays to be installed again (SDB-377).
+/// Nothing is installed while another copy of the app runs (SDB-806).
 #[command]
-pub async fn update_install(app: AppHandle, pending: State<'_, PendingUpdate>) -> CmdResult<()> {
+pub async fn update_install(
+    app: AppHandle,
+    pending: State<'_, PendingUpdate>,
+    this: State<'_, ThisCopy>,
+    state: State<'_, crate::AppState>,
+) -> CmdResult<()> {
     if let Some(reason) = refusal(this_install(&app)) {
         return Err(reason);
     }
@@ -186,11 +287,25 @@ pub async fn update_install(app: AppHandle, pending: State<'_, PendingUpdate>) -
     };
     crate::update_state::install(
         &pending,
-        |update, progress| async move {
-            update
-                .download_and_install(progress, || {})
+        |update, progress| async {
+            // Asked again to install it, since one may open meanwhile: this is only to say it
+            // before the download.
+            drop(this.alone()?);
+            let installer = update
+                .download(progress, || {})
                 .await
-                .map_err(|e| e.to_string())
+                .map_err(|e| NotInstalled::Failed(e.to_string()))?;
+            let windows = app
+                .webview_windows()
+                .into_values()
+                .filter(|window| window.is_visible().unwrap_or(true))
+                .collect();
+            // On Windows this ends the app, and its installer starts the new version. The
+            // signature is checked once more.
+            install_alone(&this, &state.quit, windows, move || {
+                update.install(&installer).map_err(|e| e.to_string())
+            })
+            .await
         },
         &changed,
     )
@@ -228,6 +343,84 @@ fn open_in_browser(url: &str) -> CmdResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use crate::app_lifecycle::CloseDecision;
+
+    struct Window(Arc<AtomicBool>);
+
+    impl Hidden for Window {
+        fn show_again(&self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// A copy of this very program, seen by the others in `folder`.
+    fn copy(folder: &std::path::Path) -> ThisCopy {
+        ThisCopy(Some(
+            Running::new(folder, &std::env::current_exe().unwrap()).unwrap(),
+        ))
+    }
+
+    /// Installs with `outcome`; whether it ran, what closing the app got meanwhile, whether the
+    /// window was shown again, and how it ended.
+    async fn try_to_install(
+        this: &ThisCopy,
+        quit: &Arc<Quit>,
+        outcome: Result<(), String>,
+    ) -> (Option<CloseDecision>, bool, Result<(), NotInstalled>) {
+        let shown = Arc::new(AtomicBool::new(false));
+        let meanwhile = Arc::new(std::sync::Mutex::new(None));
+        let (asked, heard) = (quit.clone(), meanwhile.clone());
+        let ended = install_alone(this, quit, vec![Window(shown.clone())], move || {
+            *heard.lock().unwrap() = Some(asked.close_requested(true));
+            outcome
+        })
+        .await;
+        let meanwhile = *meanwhile.lock().unwrap();
+        (meanwhile, shown.load(Ordering::SeqCst), ended)
+    }
+
+    #[tokio::test]
+    async fn an_update_installs_nothing_while_another_copy_is_open() {
+        let folder = std::env::temp_dir().join(format!("spelaion-copies-{}", std::process::id()));
+        let quit = Arc::new(Quit::default());
+        let (one, other) = (copy(&folder), copy(&folder));
+        let (ran, _, ended) = try_to_install(&one, &quit, Ok(())).await;
+        assert_eq!(ran, None, "the installer never starts");
+        assert_eq!(ended, Err(NotInstalled::OtherCopyOpen));
+        drop(other);
+        let (ran, _, ended) = try_to_install(&one, &quit, Ok(())).await;
+        assert_eq!(ran, Some(CloseDecision::Stay), "no window closes meanwhile");
+        assert_eq!(ended, Ok(()));
+        drop(one);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[tokio::test]
+    async fn an_installer_that_does_not_start_leaves_the_windows_in_sight() {
+        let quit = Arc::new(Quit::default());
+        let failed = Err("the installer did not start".to_string());
+        let (_, shown, ended) = try_to_install(&ThisCopy(None), &quit, failed).await;
+        assert!(shown);
+        assert!(matches!(ended, Err(NotInstalled::Failed(why)) if why.contains("did not start")));
+        assert_eq!(
+            quit.close_requested(true),
+            CloseDecision::Close,
+            "and the app closes as before"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_installer_that_panics_leaves_the_windows_in_sight() {
+        let quit = Quit::default();
+        let shown = Arc::new(AtomicBool::new(false));
+        let windows = vec![Window(shown.clone())];
+        let ended = install_alone(&ThisCopy(None), &quit, windows, || panic!("on purpose")).await;
+        assert!(ended.is_err() && shown.load(Ordering::SeqCst));
+    }
 
     const ALL: [Option<BundleType>; 8] = [
         None,

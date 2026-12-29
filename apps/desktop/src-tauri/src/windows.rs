@@ -459,6 +459,9 @@ pub async fn close_window(window: tauri::Window, state: State<'_, AppState>) -> 
     if window.label() == MAIN {
         return Err("the main window quits instead".into());
     }
+    if state.quit.phase() == crate::app_lifecycle::QuitPhase::Installing {
+        return Err(crate::update::INSTALLING.into());
+    }
     crate::close_window_sessions(&state, window.label()).await;
     window.destroy().map_err(|e| e.to_string())
 }

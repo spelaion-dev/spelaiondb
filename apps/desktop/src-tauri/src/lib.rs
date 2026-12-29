@@ -3257,7 +3257,9 @@ async fn sessions_to_confirm(
 /// committed, applied or saved; the servers roll back open transactions.
 #[command]
 async fn quit_app(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
-    state.quit.quit();
+    if !state.quit.quit() {
+        return Err(update::INSTALLING.into());
+    }
     app.exit(0);
     Ok(())
 }
@@ -3306,8 +3308,16 @@ fn open_transactions(sessions: &HashMap<String, DesktopSession>) -> Vec<String> 
 /// UI never said it got it (it is frozen), the next close request quits.
 fn on_close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) {
     let state = window.state::<AppState>();
-    if state.quit.phase() == app_lifecycle::QuitPhase::Quitting {
-        return;
+    match state.quit.phase() {
+        app_lifecycle::QuitPhase::Quitting => return,
+        // No window closes in the middle of an update, whatever is open in it (SDB-806).
+        app_lifecycle::QuitPhase::Installing => {
+            api.prevent_close();
+            return;
+        }
+        app_lifecycle::QuitPhase::Idle
+        | app_lifecycle::QuitPhase::Sent
+        | app_lifecycle::QuitPhase::Asking => {}
     }
     // Another window (SDB-30): its own page asks, about its own tabs only; quitting is the main
     // window's alone.
@@ -3333,6 +3343,10 @@ fn on_close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) {
     let nothing_to_ask = no_sessions && state.windows.connection_windows().is_empty();
     match state.quit.close_requested(nothing_to_ask) {
         app_lifecycle::CloseDecision::Close => return,
+        app_lifecycle::CloseDecision::Stay => {
+            api.prevent_close();
+            return;
+        }
         app_lifecycle::CloseDecision::AskTheUi => {}
     }
     api.prevent_close();
@@ -8367,6 +8381,8 @@ pub fn run() {
             // Later launches of this personal folder's app hand their arguments to this one.
             // Agents' writes that wait for the person arrive on the same port (ADR-071).
             approvals::forward(&approvals, app.handle().clone());
+            // Before the window: from here on, an update of another copy would close this one.
+            app.manage(update::ThisCopy::new(app.handle(), &setup_log));
             if let Some(server) = instance {
                 launch::serve(server, approvals.clone(), app.handle().clone());
             }

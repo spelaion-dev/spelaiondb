@@ -109,6 +109,12 @@
 /apps/desktop/src-tauri/src/update.rs           @petilolz @frglez
 /apps/desktop/src-tauri/src/update_state.rs     @petilolz @frglez
 /apps/desktop/src-tauri/tauri.release.conf.json @petilolz @frglez
+# That an update closes no other copy of the app, nor ends this one halfway (SDB-806).
+/crates/spelaion-core/src/running.rs            @petilolz @frglez
+/apps/desktop/src-tauri/src/app_lifecycle.rs    @petilolz @frglez
+# What the update manifest must pass before a release is published.
+/scripts/check-updater-manifest.mjs             @petilolz @frglez
+/scripts/check-updater-manifest.test.mjs        @petilolz @frglez
 # What the Windows installer closes before it replaces files (SDB-648).
 /apps/desktop/src-tauri/windows/installer-hooks.nsh @petilolz @frglez
 

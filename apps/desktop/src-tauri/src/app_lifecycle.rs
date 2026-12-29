@@ -15,6 +15,8 @@ pub enum QuitPhase {
     Asking,
     /// The app is quitting: the user confirmed, or there was nothing to ask.
     Quitting,
+    /// An update is being written over the program: ending now could leave half of it (SDB-806).
+    Installing,
 }
 
 impl QuitPhase {
@@ -24,6 +26,7 @@ impl QuitPhase {
             Self::Sent => 1,
             Self::Asking => 2,
             Self::Quitting => 3,
+            Self::Installing => 4,
         }
     }
 
@@ -32,6 +35,7 @@ impl QuitPhase {
             1 => Self::Sent,
             2 => Self::Asking,
             3 => Self::Quitting,
+            4 => Self::Installing,
             // Only `code` writes it.
             _ => Self::Idle,
         }
@@ -45,6 +49,8 @@ pub enum CloseDecision {
     Close,
     /// Keep it open and send `QuitRequested`: the UI decides.
     AskTheUi,
+    /// Keep it open, whoever asks: an update is being installed.
+    Stay,
 }
 
 /// The app's quitting, one [`QuitPhase`] changed only by the methods here.
@@ -62,19 +68,27 @@ impl Quit {
         QuitPhase::from_code(self.0.load(Ordering::SeqCst))
     }
 
-    /// The user confirmed, or the UI found nothing to ask.
-    pub fn quit(&self) {
-        self.0.store(QuitPhase::Quitting.code(), Ordering::SeqCst);
+    /// The user confirmed, or the UI found nothing to ask. Whether the app may quit: not while
+    /// an update is being installed.
+    pub fn quit(&self) -> bool {
+        self.go_to(QuitPhase::Quitting)
+    }
+
+    /// Nothing quits until what this gives goes. `None` when the app is quitting already, or
+    /// something else holds it.
+    pub fn installing(&self) -> Option<Installing<'_>> {
+        // Made only when it holds: going, it lets the app quit.
+        self.go_to(QuitPhase::Installing).then(|| Installing(self))
     }
 
     /// The UI got `QuitRequested` and is deciding: a later close request asks it again.
     pub fn asking(&self) {
-        self.unless_quitting(QuitPhase::Asking);
+        self.go_to(QuitPhase::Asking);
     }
 
     /// The user went back from the quit question: the next close request asks again.
     pub fn cancelled(&self) {
-        self.unless_quitting(QuitPhase::Idle);
+        self.go_to(QuitPhase::Idle);
     }
 
     /// The window was asked to close. With no sessions nothing can be lost; a second request
@@ -84,6 +98,7 @@ impl Quit {
         loop {
             let (next, decision) = match current {
                 QuitPhase::Quitting => return CloseDecision::Close,
+                QuitPhase::Installing => return CloseDecision::Stay,
                 QuitPhase::Idle | QuitPhase::Sent | QuitPhase::Asking if no_sessions => {
                     (QuitPhase::Quitting, CloseDecision::Close)
                 }
@@ -102,11 +117,13 @@ impl Quit {
         }
     }
 
-    fn unless_quitting(&self, next: QuitPhase) {
+    /// Whether it did: neither quitting nor installing is left by asking for something else.
+    fn go_to(&self, next: QuitPhase) -> bool {
         let mut current = self.phase();
         loop {
             match current {
-                QuitPhase::Quitting => return,
+                QuitPhase::Quitting => return next == QuitPhase::Quitting,
+                QuitPhase::Installing => return false,
                 QuitPhase::Idle | QuitPhase::Sent | QuitPhase::Asking => {}
             }
             match self.0.compare_exchange(
@@ -115,10 +132,20 @@ impl Quit {
                 Ordering::SeqCst,
                 Ordering::SeqCst,
             ) {
-                Ok(_) => return,
+                Ok(_) => return true,
                 Err(seen) => current = QuitPhase::from_code(seen),
             }
         }
+    }
+}
+
+/// An update is being installed. When this goes, the app may quit again, also when the install
+/// panicked.
+pub struct Installing<'a>(&'a Quit);
+
+impl Drop for Installing<'_> {
+    fn drop(&mut self) {
+        self.0.0.store(QuitPhase::Idle.code(), Ordering::SeqCst);
     }
 }
 
@@ -234,6 +261,26 @@ mod tests {
         assert_eq!(quit.phase(), QuitPhase::Idle);
         assert_eq!(quit.close_requested(false), CloseDecision::AskTheUi);
         quit.quit();
+        assert_eq!(quit.phase(), QuitPhase::Quitting);
+    }
+
+    #[test]
+    fn nothing_closes_the_app_while_an_update_is_installed() {
+        let quit = Quit::default();
+        let installing = quit.installing().unwrap();
+        // Not with nothing to lose, not at the second request, not once the user confirmed.
+        for nothing_to_ask in [true, false, false] {
+            assert_eq!(quit.close_requested(nothing_to_ask), CloseDecision::Stay);
+        }
+        quit.asking();
+        quit.cancelled();
+        assert!(!quit.quit());
+        assert_eq!(quit.phase(), QuitPhase::Installing);
+        assert!(quit.installing().is_none(), "one at a time");
+        drop(installing);
+        assert_eq!(quit.close_requested(false), CloseDecision::AskTheUi);
+        assert!(quit.quit());
+        assert!(quit.installing().is_none(), "it is quitting");
         assert_eq!(quit.phase(), QuitPhase::Quitting);
     }
 

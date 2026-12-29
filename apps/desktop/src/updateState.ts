@@ -37,6 +37,7 @@ export function downloadText(install: InstallStatus, language: string): { key: "
   switch (install.kind) {
     case "ready":
     case "failed":
+    case "otherCopyOpen":
       return null;
     case "downloading": {
       const total = install.total ?? null;
@@ -56,10 +57,11 @@ export type UpdateRequest =
   | { kind: "checking" }
   | { kind: "failed"; action: "check" | "install" | "openReleasesPage" | "setCheckAtStartup"; message: string };
 
-/** What went wrong, for the place that shows it: the core's reason when an install failed,
- * else the page's own request that failed. */
-export function updateProblem(state: { status: UpdateStatus; request: UpdateRequest }): { action: "check" | "install" | "openReleasesPage" | "setCheckAtStartup"; message: string } | null {
+/** What went wrong, for the place that shows it: the core's reason when an install failed (or
+ * that another copy of the app is open, SDB-806), else the page's own request that failed. */
+export function updateProblem(state: { status: UpdateStatus; request: UpdateRequest }): { action: "check" | "install" | "otherCopyOpen" | "openReleasesPage" | "setCheckAtStartup"; message: string } | null {
   const install = installOf(state.status);
+  if (install?.kind === "otherCopyOpen") return { action: "otherCopyOpen", message: "" };
   if (install?.kind === "failed") return { action: "install", message: install.reason };
   switch (state.request.kind) {
     case "idle":
