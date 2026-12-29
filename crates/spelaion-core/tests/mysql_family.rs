@@ -1484,14 +1484,17 @@ async fn greptime_data_search_is_cancelled() {
             };
             let cancel = JobCancel::new();
             let outcomes = std::sync::Mutex::new(Vec::new());
+            // Cancelled once the first table is read, however long that takes (SDB-822).
+            let one_read = tokio::sync::Notify::new();
             let progress = |event| {
                 if let DataSearchEvent::Finished(outcome) = event {
                     outcomes.lock().unwrap().push(outcome.status);
+                    one_read.notify_one();
                 }
             };
             let searched = data_search(&searching.session, &request, &cancel, &progress);
             let stopping = async {
-                tokio::time::sleep(Duration::from_millis(400)).await;
+                one_read.notified().await;
                 cancel.cancel().await
             };
             let (summary, _) = tokio::time::timeout(Duration::from_secs(20), async {
