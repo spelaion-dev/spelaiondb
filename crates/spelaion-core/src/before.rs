@@ -157,9 +157,11 @@ impl BeforeRuns {
         for tree in &running {
             tree.kill();
         }
-        for tree in &running {
-            tree.wait_gone(ProcessTree::STOP_WAIT).await;
-        }
+        // At once: each one that cannot be ended would add its own wait (SDB-825).
+        let gone = running
+            .iter()
+            .map(|tree| tree.wait_gone(ProcessTree::STOP_WAIT));
+        futures_util::future::join_all(gone).await;
     }
 }
 

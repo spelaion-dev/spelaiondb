@@ -1802,14 +1802,30 @@ fn replace_encoded(text: &str, login: &str, secrets: &[String]) -> String {
     if !text.contains(login) {
         return text.to_string();
     }
-    let known: Vec<Range<usize>> = secrets
+    let mut known: Vec<Range<usize>> = secrets
         .iter()
         .flat_map(|secret| places_of(text, secret))
         .collect();
+    known.sort_unstable_by_key(|place| place.start);
+    let longest = secrets.iter().map(String::len).max().unwrap_or(0);
+    // The known secrets that `edge` cuts: only those that start near it are looked at, since a
+    // long answer may hold thousands (SDB-825).
+    let cut_at = |edge: usize| {
+        let near = known.partition_point(|place| place.start + longest <= edge);
+        known[near..]
+            .iter()
+            .take_while(move |place| place.start < edge)
+            .filter(move |place| place.end > edge)
+    };
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
     while let Some(at) = text[last..].find(login).map(|at| last + at) {
         let mut start = last + text[last..at].trim_end_matches(encoded).len();
+        // An address keeps its `//`: what follows the login in it is hidden as an address's
+        // credentials are, and it is no address without them (SDB-825).
+        if text[..start].ends_with(':') && text[start..at].starts_with("//") {
+            start += 2;
+        }
         let own = at + login.len();
         let mut end = text.len() - text[own..].trim_start_matches(encoded).len();
         let beside = text[own..end].to_ascii_lowercase();
@@ -1824,13 +1840,11 @@ fn replace_encoded(text: &str, login: &str, secrets: &[String]) -> String {
             None => end = text.len() - text[end..].trim_start_matches('=').len(),
         }
         let (run_start, run_end) = (start, end);
-        for place in &known {
-            if place.start < run_start && place.end > run_start {
-                start = start.min(place.start).max(last);
-            }
-            if place.start < run_end && place.end > run_end {
-                end = end.max(place.end);
-            }
+        for place in cut_at(run_start) {
+            start = start.min(place.start).max(last);
+        }
+        for place in cut_at(run_end) {
+            end = end.max(place.end);
         }
         out.push_str(&text[last..start]);
         out.push_str(REDACTED);
@@ -2398,6 +2412,13 @@ mod tests {
             (format!("{sent}/my!pass/{sent}="), "******"),
             // What is no secret stays, when it is no base64.
             (format!("at {sent}==, host=db"), "at ***, host=db"),
+            // An address stays one, and what follows the login in it is hidden (SDB-825).
+            (
+                format!("at https://{sent}:key@host/x"),
+                "at https://***@host/x",
+            ),
+            (format!("at https://{sent}==@host"), "at https://***@host"),
+            (format!("at https://{sent}/x"), "at https://***"),
         ] {
             assert_eq!(redactor.redact(&text), shown, "{text}");
         }
@@ -2436,6 +2457,13 @@ mod tests {
             let text = piece.repeat(1_000_000 / piece.len());
             assert!(redact(&[], &text) == shown, "{piece}");
         }
+        // Many logins in base64, beside as many secrets that are known (SDB-825).
+        let redactor = Redactor::new();
+        redactor.add_login("reader", "from-the-file");
+        redactor.add("my!pass");
+        let piece = "my!pass/cmVhZGVyOmZyb20tdGhlLWZpbGU= ";
+        let count = 1_000_000 / piece.len();
+        assert!(redactor.redact(&piece.repeat(count)) == "*** ".repeat(count));
         assert!(
             started.elapsed() < Duration::from_secs(20),
             "{:?}",

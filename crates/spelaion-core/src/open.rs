@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use spelaion_config::{
     ConnectionId, Engine, Password, ProxyType, ResolvedBefore, ResolvedConnection, ResolvedHop,
     ResolvedProxy, ResolvedSsm, ResolvedTunnel, SshAuth, TunnelPasswords,
@@ -595,9 +596,6 @@ impl TunnelPool {
             .drain()
             .filter_map(|(_, t)| t.tunnel.upgrade())
             .collect();
-        for tunnel in ssh {
-            tunnel.close().await;
-        }
         let kube: Vec<Arc<KubeTunnel>> = self
             .kube
             .lock()
@@ -605,9 +603,12 @@ impl TunnelPool {
             .drain()
             .filter_map(|(_, t)| t.upgrade())
             .collect();
-        for tunnel in kube {
-            tunnel.close().await;
-        }
+        // All at once: a program that cannot be ended is waited for some seconds, and the app
+        // closes after this (SDB-825).
+        tokio::join!(
+            join_all(ssh.iter().map(|tunnel| tunnel.close())),
+            join_all(kube.iter().map(|tunnel| tunnel.close())),
+        );
     }
 
     /// The turn to open the route `key`, kept until it is dropped.
