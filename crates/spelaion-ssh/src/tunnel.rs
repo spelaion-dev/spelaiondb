@@ -19,7 +19,7 @@ use crate::auth::authenticate;
 use crate::hostkeys::{self, KnownHosts};
 use crate::process_tree::{Console, ProcessTree};
 use crate::ssm::SsmSession;
-use crate::target::{Failures, ForwardFailures, Openings};
+use crate::target::{Failures, ForwardFailures, Openings, readable_answer};
 use crate::{
     Direction, HopAlgorithms, HopSpec, HostInfo, Interaction, LocalPort, PacketMac, ProxySpec,
     SecretRequest, SshError, SsmSpec, Target, TunnelEvent, TunnelSpec, TunnelStage,
@@ -413,7 +413,15 @@ impl client::Handler for HopHandler {
     ) -> Result<(), Self::Error> {
         let detail = match &reason {
             DisconnectReason::ReceivedDisconnect(info) => {
-                format!("the server closed the session ({info:?})")
+                // Its words as it wrote them: `{:?}` escapes a quote, and a secret with one would
+                // no longer be recognised by who hides it (SDB-810).
+                let words = readable_answer(&info.message);
+                let reason = &info.reason_code;
+                if words.is_empty() {
+                    format!("the server closed the session ({reason:?})")
+                } else {
+                    format!("the server closed the session ({reason:?}): {words}")
+                }
             }
             DisconnectReason::Error(e) => e.to_string(),
         };
