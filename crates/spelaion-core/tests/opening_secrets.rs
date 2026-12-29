@@ -418,6 +418,34 @@ async fn what_an_ssh_server_says_as_it_leaves_has_no_secret() {
     }
 }
 
+/// A password with characters that a quoted text would write in another way is still recognised
+/// in the server's goodbye.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_password_with_quotes_is_hidden_in_what_an_ssh_server_says_as_it_leaves() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let port = telling_bastion().await;
+    let folder = Folder::new("goodbye", &behind_ssh(LEAVES), &ssh_profile(port, "prompt"));
+    let ask = Arc::new(Notify::new());
+    let engines = Engines::builtin().with_driver(Arc::new(OpensThenAsks(ask.clone())));
+    let tunnels = Arc::new(TunnelPool::new());
+    let password = "hop\"secret\\99";
+    let open = match folder.open(&engines, &tunnels, password, None).await {
+        Ok(open) => open,
+        Err(error) => panic!("{error}"),
+    };
+    ask.notify_one();
+    let mut health = open.session.health();
+    let lost = health.wait_for(|health| *health != spelaion_core::SessionHealth::Alive);
+    tokio::time::timeout(Duration::from_secs(30), lost)
+        .await
+        .expect("the session never knew")
+        .unwrap();
+    for text in [open.liveness().lost().unwrap(), open.tunnel_down().unwrap()] {
+        assert!(text.contains("node.example leaves ***"), "{text}");
+        assert!(!text.contains("secret"), "{text}");
+    }
+}
+
 /// The database whose name makes [`TellingBastion`] end the session.
 const LEAVES: &str = "leaves.internal";
 
