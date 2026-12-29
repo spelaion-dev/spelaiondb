@@ -7,6 +7,10 @@
 //! [`said_once`], and the app words [`OpenError::not_reached`] in the person's language. What a
 //! server answers is never read here: it is a [`DriverError::Database`], and stays as it
 //! arrives.
+//!
+//! Through a tunnel the one that did not reach the database is the tunnel's end, and only it
+//! knows why: [`OpenError::beyond_tunnel`] gives the app what it answered, as it arrived, and
+//! who it is (SDB-800).
 
 use std::io::ErrorKind;
 use std::time::Duration;
@@ -57,6 +61,35 @@ pub struct NotReached {
     pub detail: Option<String>,
 }
 
+/// What a tunnel's end could not reach, for the app to word in the person's language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BeyondTunnel {
+    /// The database's server, or the first SSH server when a proxy leads to it.
+    pub host: String,
+    pub port: Option<u16>,
+    pub from: TunnelEnd,
+    /// What `from` answered, as it arrived.
+    pub answer: String,
+}
+
+/// Who was asked to reach a server that this machine does not reach by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TunnelEnd {
+    /// The last SSH server.
+    Ssh {
+        host: String,
+        port: Option<u16>,
+    },
+    Proxy {
+        host: String,
+        port: Option<u16>,
+    },
+    /// The machine an AWS SSM session leads to.
+    Ssm {
+        target: String,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Address {
     host: String,
@@ -97,6 +130,8 @@ pub struct RouteAddresses {
     direct: bool,
     hops: Vec<Address>,
     proxy: Option<Address>,
+    /// The target of an AWS SSM session.
+    ssm: Option<String>,
 }
 
 impl RouteAddresses {
@@ -127,7 +162,26 @@ impl RouteAddresses {
             proxy: tunnel
                 .and_then(|tunnel| tunnel.proxy.as_ref())
                 .map(|proxy| Address::new(&proxy.host, proxy.port)),
+            ssm: tunnel
+                .and_then(|tunnel| tunnel.ssm.as_ref())
+                .map(|ssm| ssm.target.clone()),
         }
+    }
+
+    /// Who the tunnel's last leg starts from: the last SSH server, or what stands in for one.
+    fn end(&self) -> Option<TunnelEnd> {
+        if let Some(Address { host, port }) = self.hops.last().cloned() {
+            return Some(TunnelEnd::Ssh { host, port });
+        }
+        if let Some(target) = self.ssm.clone() {
+            return Some(TunnelEnd::Ssm { target });
+        }
+        self.proxy_end()
+    }
+
+    fn proxy_end(&self) -> Option<TunnelEnd> {
+        let Address { host, port } = self.proxy.clone()?;
+        Some(TunnelEnd::Proxy { host, port })
     }
 }
 
@@ -158,6 +212,28 @@ impl OpenError {
             | OpenError::Cleartext(_)
             | OpenError::RefusedServer(_) => None,
         }
+    }
+
+    /// The server a tunnel's end could not reach and what that end answered, if that is why the
+    /// connection did not open.
+    pub fn beyond_tunnel(&self, route: &RouteAddresses) -> Option<BeyondTunnel> {
+        let OpenError::Tunnel(error) = self else {
+            return None;
+        };
+        let answer = error.target_answer()?.to_string();
+        let (Address { host, port }, from) = if let SshError::Target { host, port, .. } = error {
+            (Address::new(host, *port), route.end()?)
+        } else {
+            // A proxy leads to the first SSH server, or to the database if there is none.
+            let next = route.hops.first().unwrap_or(&route.database);
+            (next.clone(), route.proxy_end()?)
+        };
+        Some(BeyondTunnel {
+            host,
+            port,
+            from,
+            answer,
+        })
     }
 }
 
@@ -371,6 +447,7 @@ mod tests {
             direct,
             hops: vec![Address::new("bastion.example", 22)],
             proxy: Some(Address::new("proxy.example", 1080)),
+            ssm: None,
         }
     }
 
@@ -447,5 +524,64 @@ mod tests {
         ] {
             assert_eq!(error.not_reached(&route(true)), None, "{error}");
         }
+    }
+
+    #[test]
+    fn what_the_end_of_a_tunnel_could_not_reach_names_both_and_keeps_its_answer() {
+        let unreached = OpenError::Tunnel(SshError::Target {
+            host: "db.example".into(),
+            port: 3306,
+            message: "connect failed: Connection refused".into(),
+            timed_out: false,
+        });
+        let through = |hops: &[&str], proxy: bool, ssm: Option<&str>| RouteAddresses {
+            hops: hops.iter().map(|host| Address::new(host, 22)).collect(),
+            proxy: proxy.then(|| Address::new("proxy.example", 1080)),
+            ssm: ssm.map(Into::into),
+            ..route(false)
+        };
+        let ssh = |host: &str| TunnelEnd::Ssh {
+            host: host.into(),
+            port: Some(22),
+        };
+        for (route, from) in [
+            (through(&["one", "two"], true, None), ssh("two")),
+            (through(&["one"], false, Some("i-1")), ssh("one")),
+            (
+                through(&[], false, Some("i-1")),
+                TunnelEnd::Ssm {
+                    target: "i-1".into(),
+                },
+            ),
+        ] {
+            assert_eq!(
+                unreached.beyond_tunnel(&route),
+                Some(BeyondTunnel {
+                    host: "db.example".into(),
+                    port: Some(3306),
+                    from,
+                    answer: "connect failed: Connection refused".into(),
+                })
+            );
+        }
+
+        let refused = OpenError::Tunnel(SshError::Proxy {
+            proxy: "proxy.example:1080".into(),
+            message: "it could not reach db.example:3306: connection refused".into(),
+            failure: ProxyFailure::Target,
+        });
+        for (hops, host, port) in [
+            (&[][..], "db.example", 3306),
+            (&["one", "two"][..], "one", 22),
+        ] {
+            let said = refused.beyond_tunnel(&through(hops, true, None)).unwrap();
+            assert_eq!((said.host.as_str(), said.port), (host, Some(port)));
+            assert_eq!(said.answer, "connection refused");
+            assert!(matches!(said.from, TunnelEnd::Proxy { .. }));
+        }
+        let timeout = OpenError::Timeout {
+            after: Duration::from_secs(1),
+        };
+        assert_eq!(timeout.beyond_tunnel(&route(false)), None);
     }
 }

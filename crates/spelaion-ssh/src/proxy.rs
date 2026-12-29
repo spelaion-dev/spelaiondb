@@ -75,6 +75,12 @@ pub(crate) async fn connect(
     })?
 }
 
+/// What the proxy answered in the message of a [`ProxyFailure::Target`], which names the address
+/// first: `it could not reach db:5432: connection refused`.
+pub(crate) fn answer(message: &str) -> &str {
+    message.split_once(": ").map_or(message, |(_, said)| said)
+}
+
 /// SOCKS4 has no password, only a user id: a password given for such a proxy is refused
 /// rather than silently not sent.
 pub(crate) fn refuse_socks4_password(proxy: &ProxySpec) -> Result<(), SshError> {

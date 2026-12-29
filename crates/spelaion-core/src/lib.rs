@@ -398,7 +398,7 @@ pub use transaction::{
     TransactionPhase, TransactionState, TransactionStatus, statement_savepoints,
 };
 pub use transpose::{MAX_TRANSPOSED_ROWS, TransposeError, Transposed, transpose};
-pub use unreached::{NotReached, RouteAddresses, Unreached};
+pub use unreached::{BeyondTunnel, NotReached, RouteAddresses, TunnelEnd, Unreached};
 pub use value_pick::{
     ChoicePicker, ChoiceSource, KEY_LABEL_CHARS, KEY_LABEL_COLUMNS, KEY_PAGE_ROWS, KeyPicker,
     MAX_OFFSET_MINUTES, PickError, PickedTime, ReferencedPageSql, ReferencedRows, TemporalKind,

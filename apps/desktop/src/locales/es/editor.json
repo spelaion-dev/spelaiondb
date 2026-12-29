@@ -287,6 +287,11 @@
       "noAnswerIn": "{{address}} no ha respondido en {{seconds}} s",
       "withDetail": "{{why}}. El sistema dice: {{detail}}"
     },
+    "beyondTunnel": {
+      "ssh": "El servidor SSH {{from}} no ha podido conectar con {{address}}: revisa ese servidor y ese puerto, tal como se ven desde allí. Ha respondido: {{answer}}",
+      "proxy": "El proxy {{from}} no ha podido conectar con {{address}}: revisa ese servidor y ese puerto, tal como se ven desde allí. Ha respondido: {{answer}}",
+      "ssm": "AWS SSM ({{from}}) no ha podido conectar con {{address}}: revisa ese servidor y ese puerto, tal como se ven desde allí. Ha respondido: {{answer}}"
+    },
     "lastDatabaseFailed": "No se pudo abrir {{database}}, la última base de datos elegida en esta conexión: {{detail}}. La pestaña está en la base de datos propia de la conexión.",
     "runFailed": "No se pudo ejecutar la consulta: {{detail}}",
     "statementOk": "Sentencia {{index}}: OK ({{duration}} ms: {{execution}} ms de ejecución, {{fetch}} ms de lectura)",

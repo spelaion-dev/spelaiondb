@@ -153,7 +153,7 @@ import {
   type PendingPluginItem_Serialize,
 } from "./bindings";
 import i18n from "./i18n";
-import { notReachedText } from "./notReached";
+import { beyondTunnelText, notReachedText } from "./notReached";
 
 export { commands, events };
 // The Plugins page (ADR-055): what the core says about each plugin of ours.
@@ -275,6 +275,8 @@ function failureText(error: string | ConnectErrorItem): string {
   switch (error.kind) {
     case "notReached":
       return notReachedText(error, (key, values) => i18n.t(`editor:${key}`, values));
+    case "beyondTunnel":
+      return beyondTunnelText(error, (key, values) => i18n.t(`editor:${key}`, values));
     case "failed":
       return error.message;
     default: {

@@ -268,6 +268,39 @@ async fn ssm_reaches_another_host_through_the_node() {
     assert!(stopped, "the plugin outlived a dropped tunnel");
 }
 
+/// The plugin says so on its output, and the session goes on (SDB-800).
+#[tokio::test]
+async fn a_port_the_node_does_not_reach_is_told_as_the_plugin_says_it() {
+    let fake = FakeAws::new("closed-port");
+    let closed = StdListener::bind("127.0.0.1:0").unwrap().local_addr();
+    let tunnel = Tunnel::connect(
+        &ssm_only(&fake, "i-0123456789abcdef0"),
+        &known(),
+        std::sync::Arc::new(NonInteractive),
+    )
+    .await
+    .unwrap();
+    let target = Target {
+        host: "localhost".into(),
+        port: closed.unwrap().port(),
+    };
+    let local = tunnel.forward(target).await.unwrap();
+    let mut failures = tunnel.failures(local).unwrap();
+    let _connection = StdStream::connect(local).unwrap();
+    let error = tokio::time::timeout(Duration::from_secs(20), failures.next())
+        .await
+        .expect("the plugin's words");
+    assert_eq!(
+        error.target_answer(),
+        Some("Connection to destination port failed, check SSM Agent logs.")
+    );
+    assert!(
+        matches!(*tunnel.state().borrow(), TunnelState::Up),
+        "the session goes on"
+    );
+    tunnel.close().await;
+}
+
 /// Another program may take the port between its choice and the plugin's bind: the session then
 /// starts on another one.
 #[tokio::test]

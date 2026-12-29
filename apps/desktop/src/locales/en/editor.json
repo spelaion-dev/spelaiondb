@@ -287,6 +287,11 @@
       "noAnswerIn": "{{address}} did not answer in {{seconds}} s",
       "withDetail": "{{why}}. The system says: {{detail}}"
     },
+    "beyondTunnel": {
+      "ssh": "The SSH server {{from}} could not connect to {{address}}: check that host and port, as that server sees them. It answered: {{answer}}",
+      "proxy": "The proxy {{from}} could not connect to {{address}}: check that host and port, as the proxy sees them. It answered: {{answer}}",
+      "ssm": "AWS SSM ({{from}}) could not connect to {{address}}: check that host and port, as that instance sees them. It answered: {{answer}}"
+    },
     "lastDatabaseFailed": "Could not open {{database}}, the last database chosen on this connection: {{detail}}. The tab is on the connection's own database.",
     "runFailed": "Could not run the query: {{detail}}",
     "statementOk": "Statement {{index}}: OK ({{duration}} ms: {{execution}} ms execute, {{fetch}} ms fetch)",

@@ -5580,6 +5580,78 @@ try {
     }
   }
 
+  step("a database that the end of a tunnel does not reach: the tab says who tried, once, and what it answered, in the app's language (SDB-800)");
+  {
+    // A SOCKS5 proxy of the test's own. It reaches the database when the tunnel opens and is
+    // refused when the driver connects, which then only sees its connection close.
+    let asked = 0;
+    const proxy = createServer((socket) => {
+      socket.on("error", () => {});
+      socket.once("data", () => {
+        socket.write(Buffer.from([5, 0]));
+        socket.once("data", () => {
+          const reached = asked++ === 0;
+          socket.write(Buffer.from([5, reached ? 0 : 5, 0, 1, 0, 0, 0, 0, 0, 0]));
+          if (!reached) socket.end();
+        });
+      });
+    });
+    proxy.listen(0, "127.0.0.1");
+    await once(proxy, "listening");
+    const { port } = proxy.address();
+    const said = {
+      en: `Could not connect: The proxy 127.0.0.1:${port} could not connect to db.internal:3306: check that host and port, as the proxy sees them. It answered: `,
+      es: `No se pudo conectar: El proxy 127.0.0.1:${port} no ha podido conectar con db.internal:3306: revisa ese servidor y ese puerto, tal como se ven desde allí. Ha respondido: `,
+    };
+    const name = "Behind a proxy";
+    await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+    const form = page.locator(".modal.wizard").first();
+    await form.locator(".engine-card", { hasText: "MySQL" }).click();
+    for (const [field, value] of [["name", name], ["host", "db.internal"], ["database", "app"], ["user", "app"]]) {
+      await form.locator(`[data-field="${field}"]`).fill(value);
+    }
+    await form.getByLabel("Port", { exact: true }).fill("3306");
+    await form.getByRole("tab", { name: "Options" }).click();
+    await form.getByRole("radio", { name: "Personal", exact: true }).check();
+    await form.getByRole("tab", { name: "SSH" }).click();
+    await form.getByRole("button", { name: "New profile…" }).click();
+    const profile = page.getByRole("dialog", { name: "New network profile" });
+    await profile.getByLabel("Profile name").fill("Proxy that is refused");
+    await profile.getByRole("radio", { name: "Personal", exact: true }).check();
+    await profile.getByRole("checkbox", { name: "Go through a SOCKS or HTTP proxy" }).check();
+    await profile.getByLabel("Proxy host").fill("127.0.0.1");
+    await profile.getByLabel("Port", { exact: true }).last().fill(String(port));
+    await profile.getByRole("button", { name: "Remove Hop 1" }).click();
+    await profile.getByRole("button", { name: "Save", exact: true }).click();
+    await profile.waitFor({ state: "detached" });
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await form.waitFor({ state: "detached" });
+    const tab = await newQuery(name, "select 1;");
+    for (const [language, connect] of [["en", "Connect"], ["es", "Conectar"]]) {
+      await setLanguage(language);
+      asked = 0;
+      await tab.locator(".cm-content").click();
+      await page.keyboard.press("Control+Shift+Enter");
+      await page.locator('[role="dialog"] input[type="password"]').fill("not-sent");
+      await page.getByRole("button", { name: connect, exact: true }).click();
+      const box = tab.locator(".error-box");
+      await box.waitFor();
+      await shot(`sdb-800-behind-a-proxy-${language}`);
+      const text = await box.innerText();
+      assert.ok(text.includes(said[language]), text);
+      assert.equal(text.split(/refused/i).length - 1, 1, text);
+    }
+    await darkShot("sdb-800-behind-a-proxy-es-dark");
+    await setLanguage("en");
+    await page.keyboard.press("Control+w");
+    await (await connectionMenu(name)).getByRole("menuitem", { name: "Delete…" }).click();
+    const confirmDelete = page.getByRole("dialog", { name: "Delete connection?" });
+    await confirmDelete.getByRole("button", { name: "Delete connection", exact: true }).click();
+    await confirmDelete.waitFor({ state: "detached" });
+    rmSync(join(userDir, "tunnels", "proxy-that-is-refused.toml"));
+    proxy.close();
+  }
+
   step("preferences follow every window: changed in the main window, shown in a connection's window, never written back from it (SDB-535)");
   {
     const storedGrid = () => page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_grid_preferences"));
