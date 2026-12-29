@@ -7,6 +7,8 @@
 
 import { call, commands, type OpenTabItem, type RestoredTabsItem } from "./api";
 import { connectionFailedRun, openTabSession } from "./connect";
+import { keptInTime } from "./endQuestions";
+import { folderNames } from "./folderNames";
 import i18n from "./i18n";
 import { syncNotebookText } from "./notebook";
 import { isModified } from "./sqlFiles";
@@ -81,9 +83,9 @@ export async function keepTabs(): Promise<void> {
   await sender.write();
 }
 
-/** The same before folders change, which goes on either way. */
+/** The same before folders change, which goes on either way, also when the disk does not answer. */
 async function flushTabs(): Promise<void> {
-  await keepTabs().catch(() => undefined);
+  await keptInTime(keepTabs);
 }
 
 /** A notebook whose cells cannot be written as text (`problem`): its tab, its file and what is
@@ -132,7 +134,7 @@ export function detachTabs() {
  *  starts keeping them. A tab on a personal connection, or none, comes back whatever folder is
  *  open (ADR-075). With "reconnect at startup", connects them one at a time afterwards (never
  *  runs). When they cannot be read, the person says what to do (SDB-824): nothing is written over
- *  them before. */
+ *  them before. Text written on screen while they were read stays, beside them (SDB-827). */
 export async function restoreTabs(): Promise<void> {
   let kept: RestoredTabsItem | null = null;
   while (kept === null) {
@@ -140,9 +142,10 @@ export async function restoreTabs(): Promise<void> {
       kept = await call(commands.restoreTabsForWorkspace(null));
     } catch (e) {
       sender.stop(e);
-      const answer = await askUnreadTabs(e instanceof Error ? e.message : String(e));
+      const answer = await askUnreadTabs(e instanceof Error ? e.message : String(e), null);
       if (answer === "retry") continue;
       if (answer === "discard") {
+        await call(commands.discardKeptTabs(null)).catch(() => undefined);
         sender.replace();
         restored = true;
         schedule();
@@ -150,17 +153,28 @@ export async function restoreTabs(): Promise<void> {
       return;
     }
   }
-  useApp.getState().restoreTabs(kept.tabs, kept.active);
+  const written = tabsOnlyHere().length > 0;
+  if (written) useApp.getState().addRestoredTabs(kept.tabs);
+  else useApp.getState().restoreTabs(kept.tabs, kept.active);
   restored = true;
   sender.has(snapshot(useApp.getState().tabs, useApp.getState().activeTab));
+  if (written) {
+    // The core has the kept ones only.
+    sender.forget();
+    schedule();
+  }
   if (kept.reconnect) void reconnectRestored();
 }
 
-/** The kept tabs could not be read: "retry", "discard", or anything else to go on without. */
-function askUnreadTabs(detail: string): Promise<string | null> {
+/** The kept tabs, or those of `folder` (its name), could not be read: "retry", "discard", or
+ *  anything else to go on without. */
+function askUnreadTabs(detail: string, folder: string | null): Promise<string | null> {
+  const texts = folder === null
+    ? { title: i18n.t("shell:tabsNotRead.title"), failed: i18n.t("shell:tabsNotRead.failed", { detail }), explanation: i18n.t("shell:tabsNotRead.explanation") }
+    : { title: i18n.t("shell:tabsNotRead.folderTitle"), failed: i18n.t("shell:tabsNotRead.folderFailed", { folder, detail }), explanation: i18n.t("shell:tabsNotRead.folderExplanation") };
   return useDialogs.getState().askChoice({
-    title: i18n.t("shell:tabsNotRead.title"),
-    message: [i18n.t("shell:tabsNotRead.failed", { detail }), i18n.t("shell:tabsNotRead.explanation")].join("\n\n"),
+    title: texts.title,
+    message: [texts.failed, texts.explanation].join("\n\n"),
     choices: [
       { id: "later", label: i18n.t("shell:tabsNotRead.later") },
       { id: "discard", label: i18n.t("shell:tabsNotRead.discard"), danger: true },
@@ -170,10 +184,29 @@ function askUnreadTabs(detail: string): Promise<string | null> {
 }
 
 /** Puts back the kept tabs of the folder `root` (as listed), just opened beside the others,
- *  among the tabs on screen (ADR-075). They come back disconnected; nothing connects. */
+ *  among the tabs on screen (ADR-075). They come back disconnected; nothing connects. When they
+ *  cannot be read, the person says what to do: the core writes nothing over them until they are
+ *  read or given up (SDB-827). */
 export async function restoreFolderTabs(root: string): Promise<void> {
-  const kept = await call(commands.restoreTabsForWorkspace(root));
-  useApp.getState().addRestoredTabs(kept.tabs);
+  for (;;) {
+    try {
+      await whileFoldersChange(async () => {
+        const kept = await call(commands.restoreTabsForWorkspace(root));
+        useApp.getState().addRestoredTabs(kept.tabs);
+      });
+      return;
+    } catch (e) {
+      const name = folderNames(useApp.getState().openFolders).get(root) ?? root;
+      const answer = await askUnreadTabs(e instanceof Error ? e.message : String(e), name);
+      if (answer === "retry") continue;
+      if (answer === "discard") {
+        await call(commands.discardKeptTabs(root));
+        sender.forget();
+        schedule();
+      }
+      return;
+    }
+  }
 }
 
 /** Runs `change` (a folder opened or closed beside the others) with the tabs written first and

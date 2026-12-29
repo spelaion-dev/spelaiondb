@@ -218,6 +218,7 @@ pub(crate) async fn restore_tabs_for_workspace(
     })
     .await
     .map_err(|e| e.to_string())?;
+    state.unread_tabs.settled(folder.as_deref());
     Ok(RestoredTabsItem {
         tabs: tabs
             .into_iter()
@@ -242,7 +243,8 @@ pub(crate) async fn restore_tabs_for_workspace(
 
 /// The window's tabs as they are now, in the tab bar's order (ADR-075): the core keeps each
 /// under its connection's folder, or under the window's key, and writes them within a second
-/// (ADR-036). Closed folders keep the tabs they had.
+/// (ADR-036). Closed folders keep the tabs they had, and so does an open one whose kept tabs the
+/// page does not have: it fails when there are new tabs of it, which are not kept (SDB-827).
 #[command]
 pub(crate) async fn save_tabs(
     tabs: Vec<OpenTabItem>,
@@ -261,9 +263,26 @@ pub(crate) async fn save_tabs(
             (scope, tab.into())
         })
         .collect();
-    state
-        .tabs
-        .update_window(window_sets(&open, tabs, active.map(|i| i as usize)));
+    let mut sets = window_sets(&open, tabs, active.map(|i| i as usize));
+    let not_kept = state.unread_tabs.take_out(&mut sets);
+    state.tabs.update_window(sets);
+    if not_kept.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "the tabs kept of {} could not be read, so its new ones are not saved over them",
+        not_kept.join(", ")
+    ))
+}
+
+/// The person gave up the kept tabs of `folder` (of every open folder with `None`) that could not
+/// be read: the window's replace them from now on (SDB-827).
+#[command]
+pub(crate) async fn discard_kept_tabs(
+    folder: Option<String>,
+    state: State<'_, AppState>,
+) -> CmdResult<()> {
+    state.unread_tabs.settled(folder.as_deref());
     Ok(())
 }
 
@@ -276,23 +295,39 @@ pub(crate) async fn flush_tabs(state: State<'_, AppState>) -> CmdResult<()> {
 /// How long a disk may take to say whether some files are there.
 const LOOK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Which of `paths` are not on the disk, all of them when it does not answer: before the app ends
-/// without its tabs, the text of those is nowhere else (SDB-824).
+/// Which of `paths` are not on the disk, and those whose disk does not answer in time: before the
+/// app ends without its tabs, the text of those is nowhere else (SDB-824). Each is looked at on its
+/// own, so a network drive that does not answer says nothing of the others (SDB-827).
 #[command]
 pub(crate) async fn files_missing(paths: Vec<String>) -> CmdResult<Vec<String>> {
-    let asked = paths.clone();
-    let looked = tokio::task::spawn_blocking(move || missing(paths));
-    Ok(match tokio::time::timeout(LOOK_WAIT, looked).await {
-        Ok(Ok(missing)) => missing,
-        Ok(Err(_)) | Err(_) => asked,
-    })
+    Ok(missing(
+        paths,
+        |path| std::path::Path::new(path).is_file(),
+        LOOK_WAIT,
+    )
+    .await)
 }
 
-fn missing(paths: Vec<String>) -> Vec<String> {
-    paths
+async fn missing(
+    paths: Vec<String>,
+    is_there: fn(&str) -> bool,
+    wait: std::time::Duration,
+) -> Vec<String> {
+    let until = tokio::time::Instant::now() + wait;
+    let looks: Vec<_> = paths
         .into_iter()
-        .filter(|path| !std::path::Path::new(path).is_file())
-        .collect()
+        .map(|path| {
+            let looked = path.clone();
+            (path, tokio::task::spawn_blocking(move || is_there(&looked)))
+        })
+        .collect();
+    let mut missing = Vec::new();
+    for (path, look) in looks {
+        if !matches!(tokio::time::timeout_at(until, look).await, Ok(Ok(true))) {
+            missing.push(path);
+        }
+    }
+    missing
 }
 
 #[command]
@@ -326,14 +361,31 @@ pub(crate) async fn set_reconnect_on_start(
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_file_deleted_from_the_disk_is_missing() {
+    #[tokio::test]
+    async fn a_file_deleted_from_the_disk_is_missing() {
         let kept = file!().replace('\\', "/");
         let kept = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("src")
             .join(kept.rsplit('/').next().unwrap());
         let kept = kept.to_string_lossy().into_owned();
         let gone = format!("{kept}.gone");
-        assert_eq!(missing(vec![kept, gone.clone()]), vec![gone]);
+        let there = |path: &str| std::path::Path::new(path).is_file();
+        assert_eq!(
+            missing(vec![kept, gone.clone()], there, LOOK_WAIT).await,
+            vec![gone]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_disk_that_does_not_answer_says_nothing_of_the_other_files() {
+        let there = |path: &str| {
+            if path == "slow" {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            true
+        };
+        let wait = std::time::Duration::from_millis(200);
+        let paths = vec!["slow".to_owned(), "here".to_owned()];
+        assert_eq!(missing(paths, there, wait).await, vec!["slow"]);
     }
 }

@@ -44,7 +44,7 @@ changes cannot be saved, and says which cell to correct.
 
 If the tabs of the last time cannot be read when SpelaionDB starts, it tells you why. **Try again**
 reads them once more. **Go on without them** leaves them as they are for the next start, and new
-tabs are not saved until then. **Discard them** deletes them, and new tabs are saved again.
+tabs are not saved until then. **Discard them** deletes them, and new tabs are saved in their place.
 
 If another SpelaionDB is open, with another personal folder, nothing is installed until you close
 it: the update would close it, and what it had not saved would be lost.

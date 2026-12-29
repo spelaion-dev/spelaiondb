@@ -59,7 +59,8 @@ recent folder, the command palette, or `spelaion-desktop <folder>` from a termin
   folder's tunnels, host keys or connection types.
 - Close a folder from its group's ×. It asks first if its tabs would lose an open transaction, a
   running query or row changes, or if its tabs cannot be saved; its tabs come back when you open it
-  again.
+  again. If they cannot be read then, SpelaionDB tells you why: **Go on without them** leaves them as
+  they are until you open the folder once more, and its new tabs are not saved until then.
 - The open folders open again at the next start.
 
 To verify the team's server keys, see [Shared SSH host keys](team-ssh-host-keys.md); to check the

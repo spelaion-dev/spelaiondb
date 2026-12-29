@@ -751,6 +751,7 @@
     "failed": "The open tabs could not be saved: {{detail}}",
     "late": "The open tabs are taking too long to save.",
     "lost": "The latest changes to their SQL may not come back when SpelaionDB starts again: {{names}}",
+    "lostFolder": "The latest changes to their SQL may not come back when you open the folder again: {{names}}",
     "lostWhole": "The SQL of these tabs will not come back: {{names}}",
     "unseen": "Tabs that were open before the window loaded again could not be saved either.",
     "hint": "To keep them, cancel and save each one to a file.",
@@ -773,7 +774,10 @@
   "tabsNotRead": {
     "title": "Open without the tabs of last time?",
     "failed": "The open tabs of last time could not be read: {{detail}}",
-    "explanation": "If you go on without them, they stay where they are and SpelaionDB tries again the next time it starts. Until then, new tabs are not saved. If you discard them, they are lost, and new tabs are saved again.",
+    "explanation": "If you go on without them, they stay where they are and SpelaionDB tries again the next time it starts. Until then, new tabs are not saved. If you discard them, they are lost, and new tabs are saved in their place as soon as that is possible.",
+    "folderTitle": "Open the folder without its tabs?",
+    "folderFailed": "The tabs that {{folder}} had open could not be read: {{detail}}",
+    "folderExplanation": "If you go on without them, they stay where they are: open the folder again to try once more. Until then, its new tabs are not saved. If you discard them, they are lost, and its new tabs are saved in their place as soon as that is possible.",
     "later": "Go on without them",
     "discard": "Discard them",
     "retry": "Try again"

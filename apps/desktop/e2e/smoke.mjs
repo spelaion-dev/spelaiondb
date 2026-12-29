@@ -1558,6 +1558,56 @@ try {
     assert.equal(await page.locator(".connection-row", { hasText: "Shop (SQLite)" }).count(), 1);
     assert.equal(await page.locator(".tabbar .tab").count(), tabsBefore);
     await shot("sdb-502-one-folder-again");
+    // A folder never loses its kept tabs to an error (SDB-827). `failing`: the command that fails.
+    await page.evaluate(() => {
+      const real = window.fetch;
+      window.__spelaionRealFetch = real;
+      window.fetch = (url, ...rest) => (window.__spelaionFailing && String(url).endsWith(`/${window.__spelaionFailing}`)
+        ? Promise.resolve(new Response(JSON.stringify("the store is damaged"), { headers: { "Tauri-Response": "error", "content-type": "application/json" } }))
+        : real(url, ...rest));
+    });
+    const failing = (command) => page.evaluate((name) => { window.__spelaionFailing = name; }, command);
+    const folderText = page.locator(".tab-panel:not([hidden]) .cm-content");
+    const secondRow = secondGroup.locator(".connection-row", { hasText: "Shop (SQLite)" });
+    await addFolderFromMenu(second);
+    await secondRow.locator(".label").dblclick();
+    await page.waitForFunction((count) => document.querySelectorAll(".tabbar .tab").length === count, tabsBefore + 1);
+    await folderText.click();
+    await page.keyboard.insertText("select 'kept with its folder';");
+    // Its database does not exist: the tab stays disconnected.
+    await page.locator(".tab-panel:not([hidden])").getByText("Could not connect", { exact: false }).waitFor();
+    // Closing it fails: the folder stays open with its tab.
+    await failing("close_folder");
+    await secondGroup.getByRole("button", { name: "Close second-repo" }).click();
+    await page.getByText("the store is damaged", { exact: false }).first().waitFor();
+    assert.equal(await page.locator(".tabbar .tab").count(), tabsBefore + 1, "the tab stays with its folder");
+    assert.match(await folderText.innerText(), /kept with its folder/);
+    await failing(null);
+    await secondGroup.getByRole("button", { name: "Close second-repo" }).click();
+    await page.waitForFunction((count) => document.querySelectorAll(".tabbar .tab").length === count, tabsBefore);
+    // Opened again when its tabs cannot be read: they are not written over, and come back later.
+    await failing("restore_tabs_for_workspace");
+    await addFolderFromMenu(second);
+    const folderUnread = page.getByRole("dialog", { name: "Open the folder without its tabs?" });
+    await folderUnread.waitFor();
+    assert.match(await folderUnread.locator(".choice-message").innerText(), /second-repo.*the store is damaged/);
+    await shot("sdb-827-folder-tabs-not-read");
+    await folderUnread.getByRole("button", { name: "Go on without them" }).click();
+    await folderUnread.waitFor({ state: "detached" });
+    // The page sends its tabs a moment after the last change (`SEND_DELAY_MS`).
+    await page.waitForTimeout(1_000);
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("flush_tabs"));
+    assert.equal(await page.locator(".tabbar .tab").count(), tabsBefore);
+    await failing(null);
+    await addFolderFromMenu(second);
+    await page.waitForFunction((count) => document.querySelectorAll(".tabbar .tab").length === count, tabsBefore + 1);
+    await page.locator(".tabbar .tab").last().click();
+    assert.match(await folderText.innerText(), /kept with its folder/);
+    await page.keyboard.press("Control+w");
+    await page.waitForFunction((count) => document.querySelectorAll(".tabbar .tab").length === count, tabsBefore);
+    await secondGroup.getByRole("button", { name: "Close second-repo" }).click();
+    await page.waitForFunction(() => document.querySelectorAll(".folder-group").length === 0);
+    await page.evaluate(() => { window.fetch = window.__spelaionRealFetch; delete window.__spelaionRealFetch; delete window.__spelaionFailing; });
   }
 
   step("move a repository connection between folders: drag and drop, Move to folder…, still trusted");
@@ -15418,6 +15468,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     const elsewhere = join(userDir, "tabs-elsewhere");
     mkdirSync(elsewhere, { recursive: true });
     await addFolderFromMenu(elsewhere);
+    // With no configuration of its own it has no tabs to read, and nothing is said (SDB-827).
+    assert.equal(await page.getByRole("dialog").count(), 0);
+    assert.equal(await page.getByText("is not open", { exact: false }).count(), 0);
     await page.getByRole("group", { name: "Connections of tabs-elsewhere" }).waitFor();
     assert.equal(await page.locator(".tabbar .tab").count(), 4, "adding a folder closes no tab");
     await closeFolderFromMenu("demo");

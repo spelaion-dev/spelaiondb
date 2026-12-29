@@ -425,14 +425,21 @@ export const commands = {
 	/**
 	 *  The window's tabs as they are now, in the tab bar's order (ADR-075): the core keeps each
 	 *  under its connection's folder, or under the window's key, and writes them within a second
-	 *  (ADR-036). Closed folders keep the tabs they had.
+	 *  (ADR-036). Closed folders keep the tabs they had, and so does an open one whose kept tabs the
+	 *  page does not have: it fails when there are new tabs of it, which are not kept (SDB-827).
 	 */
 	saveTabs: (tabs: OpenTabItem_Deserialize[], active: number | null) => typedError<null, string>(__TAURI_INVOKE("save_tabs", { tabs, active })),
+	/**
+	 *  The person gave up the kept tabs of `folder` (of every open folder with `None`) that could not
+	 *  be read: the window's replace them from now on (SDB-827).
+	 */
+	discardKeptTabs: (folder: string | null) => typedError<null, string>(__TAURI_INVOKE("discard_kept_tabs", { folder })),
 	/**  Writes the tabs waiting now (before switching folders). */
 	flushTabs: () => typedError<null, string>(__TAURI_INVOKE("flush_tabs")),
 	/**
-	 *  Which of `paths` are not on the disk, all of them when it does not answer: before the app ends
-	 *  without its tabs, the text of those is nowhere else (SDB-824).
+	 *  Which of `paths` are not on the disk, and those whose disk does not answer in time: before the
+	 *  app ends without its tabs, the text of those is nowhere else (SDB-824). Each is looked at on its
+	 *  own, so a network drive that does not answer says nothing of the others (SDB-827).
 	 */
 	filesMissing: (paths: string[]) => typedError<string[], string>(__TAURI_INVOKE("files_missing", { paths })),
 	getReconnectOnStart: () => typedError<boolean, string>(__TAURI_INVOKE("get_reconnect_on_start")),
@@ -1736,8 +1743,11 @@ export const events = {
 export type AddedFolderItem = {
 	/**  Its canonical root, as `OpenFolderItem::root` names it. */
 	root: string,
-	/**  It was not open before: its kept tabs come back (`restore_tabs_for_workspace`). */
-	added: boolean,
+	/**
+	 *  The window does not have its kept tabs, because it was not open before or because they
+	 *  could not be read then: they come back now (`restore_tabs_for_workspace`).
+	 */
+	tabsUnread: boolean,
 	folders: OpenFolderItem[],
 };
 
