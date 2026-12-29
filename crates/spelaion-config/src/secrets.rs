@@ -597,8 +597,8 @@ enum Stream {
 }
 
 /// Runs and returns stdout; on failure, the exit code and stderr (never stdout, which could
-/// contain the secret). Once `limit` passes, the program and every process it started are
-/// killed and it fails with [`CommandError::TimedOut`], whatever it printed. Only what ran out
+/// contain the secret). Once `limit` passes, the program and every process it started (only the
+/// program, when Windows refuses a job) are killed and it fails with [`CommandError::TimedOut`], whatever it printed. Only what ran out
 /// of time is killed: a command that finishes leaves what it started as it always did
 /// ([`OnDrop::Leave`]). Also returns the program's process tree, for tests to see that nothing
 /// of it is left.
@@ -614,8 +614,8 @@ fn capture(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let deadline = Instant::now() + limit;
-    // The program heads a tree of its own: its process group on Unix, a job object on Windows
-    // (`taskkill /T` by its id when Windows refuses one). No console window flashes up when the
+    // The program heads a tree of its own: its process group on Unix, a job object on Windows.
+    // No console window flashes up when the
     // desktop app, which has none, runs it.
     let started = ProcessTree::spawn_sync(&mut command, Console::Hidden, OnDrop::Leave);
     let (mut child, tree) = match started {
@@ -647,7 +647,9 @@ fn capture(
     let mut stderr = None;
     let mut status = None;
     loop {
-        if status.is_none() {
+        // Not before both outputs were read: seeing that it ended reaps it, and on Unix its id,
+        // its group's, could be another program's by the time what it left is stopped (SDB-814).
+        if status.is_none() && stdout.is_some() && stderr.is_some() {
             match child.try_wait() {
                 Ok(exited) => status = exited,
                 Err(e) => {
@@ -853,6 +855,37 @@ mod tests {
             message.starts_with("could not run spelaion-no-such-program"),
             "{message}"
         );
+    }
+
+    /// On Unix what is left is stopped by the program's id, its group's. While its output is
+    /// waited for, a program that ended is not reaped, so nobody else can be given that id
+    /// (SDB-814).
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_ended_keeps_its_id_until_it_is_given_up() {
+        let dir = std::env::temp_dir().join(format!("spelaion-secret-id-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("id");
+        let command = format!("sleep 60 & echo $$ >'{}'; echo fake-s3cret", file.display());
+        let run = std::thread::spawn(move || shell_within(&command, LIMIT));
+        let id = loop {
+            let written = std::fs::read_to_string(&file).unwrap_or_default();
+            if written.ends_with('\n') {
+                break written.trim().to_string();
+            }
+            std::thread::sleep(POLL);
+        };
+        // It has ended by now, and its limit is not over.
+        std::thread::sleep(LIMIT / 4);
+        let kept = Command::new("sh")
+            .args(["-c", &format!("kill -0 {id}")])
+            .status()
+            .unwrap();
+        let (result, tree, took) = run.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_stopped(&result, &tree, took);
+        assert!(kept.success(), "its id was free to be another program's");
     }
 
     /// The shell waits for a program it started: both are stopped.

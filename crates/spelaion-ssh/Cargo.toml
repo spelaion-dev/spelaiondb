@@ -39,6 +39,8 @@ tokio = { workspace = true, features = ["net", "process", "io-util", "time", "sy
 # safe APIs: the workspace forbids `unsafe`.
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }
+# Only to know that a program ended without reaping it (SDB-814).
+tokio = { workspace = true, features = ["signal"] }
 
 [target.'cfg(windows)'.dependencies]
 # Only to let a program run once it is in its job, which `std` cannot do without `unsafe`

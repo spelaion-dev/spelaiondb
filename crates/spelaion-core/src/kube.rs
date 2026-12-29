@@ -225,7 +225,7 @@ impl KubeTunnel {
                 local = forwarding => local,
                 // kubectl exited: what it started may still hold its output open, so the end of
                 // that output is no sign of it.
-                _ = child.wait() => None,
+                _ = tree.ended(&mut child) => None,
             }
         })
         .await;
@@ -233,8 +233,8 @@ impl KubeTunnel {
             Ok(Some(local)) => local,
             Ok(None) => {
                 // kubectl exited before forwarding: its own message says why. What it started
-                // is stopped too.
-                let _ = child.wait().await;
+                // is stopped too, before kubectl is reaped (SDB-814).
+                tree.ended(&mut child).await;
                 tree.stop(&mut child).await;
                 let _ = errors.await;
                 let message = last_error.lock().map(|m| m.clone()).unwrap_or_default();
@@ -263,7 +263,7 @@ impl KubeTunnel {
                 _ = async {
                     tokio::select! {
                         _ = async { drain.await; std::future::pending::<()>().await } => {}
-                        _ = child.wait() => {}
+                        _ = tree.ended(&mut child) => {}
                     }
                 } => {
                     // What kubectl left running.
