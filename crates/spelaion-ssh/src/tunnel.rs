@@ -1239,15 +1239,13 @@ the server refused to run a command (it may allow only port forwarding)
         if let Some(process) = child {
             process.stop().await;
         }
-        let ssm: Vec<SsmForward> = self
+        let mut ssm: Vec<SsmForward> = self
             .ssm_sessions
             .lock()
             .expect("lock poisoned")
             .drain(..)
             .collect();
-        for mut open in ssm {
-            open.session.close().await;
-        }
+        futures_util::future::join_all(ssm.iter_mut().map(|open| open.session.close())).await;
     }
 
     fn abort_forwards(&self) {

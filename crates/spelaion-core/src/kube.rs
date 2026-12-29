@@ -155,9 +155,7 @@ impl KubeTunnel {
 
     async fn stop_forwards(&self) {
         let forwards: Vec<Forward> = self.forwards.lock().await.drain().map(|(_, f)| f).collect();
-        for forward in forwards {
-            forward.stop().await;
-        }
+        futures_util::future::join_all(forwards.into_iter().map(Forward::stop)).await;
     }
 
     async fn start(self: &Arc<Self>, remote_port: u16) -> Result<Forward, KubeError> {
