@@ -41,7 +41,7 @@ import { endedPage, explorerConnectionOf, explorerSession, windowConnection, win
 import { DEFAULT_SHARE, MAX_SHARE, MIN_SHARE, paneOf, resized, type Pane, type SplitLayout } from "./splitView";
 import { globalCommandFor } from "./commandRegistry";
 import { activeContext, isCommandId, runCommand } from "./commands";
-import { commands, events } from "./api";
+import { call, commands, events } from "./api";
 import { usePreferences } from "./preferences";
 import { isInstalling, manualUpdateKey, useUpdate } from "./update";
 import { UpdateInstallButton, UpdateProblem } from "./components/UpdateInstall";
@@ -214,11 +214,16 @@ export default function App() {
     // Only the main window quits; a connection window closes itself (SDB-30).
     const unlistenQuit = context.kind === "main"
       ? events.quitRequested(here).listen(() => void answerQuitRequest())
-      : events.windowCloseRequested(here).listen(() => void answerWindowCloseRequest());
+      : events.windowCloseRequested(here).listen((e) => void answerWindowCloseRequest(e.payload.install ? "install" : "close"));
     // An update is ready to be installed, which ends the app: the main window asks (SDB-809).
     const unlistenInstall = context.kind === "main"
       ? events.installRequested(here).listen(() => void answerInstallRequest())
       : null;
+    // It may have asked before this page listened (SDB-816).
+    void unlistenInstall
+      ?.then(() => call(commands.updateWaits()))
+      .then((waits) => { if (waits) void answerInstallRequest(); })
+      .catch(() => undefined);
     // A second launch (or Finder) asked this window to open something (SDB-397).
     const unlistenLaunch = events.launchRequested(here).listen((e) => void openLaunchRequest(e.payload.request));
     // A tab's results window closed (SDB-30): the tab shows its results again.

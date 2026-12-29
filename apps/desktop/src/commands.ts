@@ -346,7 +346,7 @@ const BINDINGS: Record<CommandId, CommandBinding> = {
   "window.close": {
     // A connection's window, as its close button: it asks about its own tabs first.
     enabled: () => windowContext().kind === "connection",
-    run: () => answerWindowCloseRequest(),
+    run: () => answerWindowCloseRequest("close"),
   },
   "file.open": { run: () => openFileDialog() },
   "file.openPlan": { run: () => openSavedPlan() },

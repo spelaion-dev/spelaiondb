@@ -3314,7 +3314,8 @@ fn on_close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) {
             windows::CloseDecision::AskThePage => {}
         }
         api.prevent_close();
-        let _ = windows::WindowCloseRequested {}.emit_to(window.app_handle(), label);
+        let _ =
+            windows::WindowCloseRequested { install: false }.emit_to(window.app_handle(), label);
         return;
     }
     // A command holding the sessions means there are some: the UI decides. A lost session
@@ -7722,6 +7723,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             update::update_check,
             update::update_install,
             update::update_answer,
+            update::update_waits,
             update::update_status,
             update::update_open_releases_page,
             plugins::plugins_overview,

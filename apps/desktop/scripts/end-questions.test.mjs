@@ -7,7 +7,7 @@ import { endQuestions } from "../src/endQuestions.ts";
 
 /** The questions over a pretend page and core: `said` is what they did, in order, and
  *  `answers[ending](yes)` is the person's answer. `broken` steps fail. */
-function rig(broken = []) {
+function rig(broken = [], keepLimitMs = 5_000) {
   const said = [];
   const answers = {};
   const step = (name) => async (value) => {
@@ -22,12 +22,16 @@ function rig(broken = []) {
         answers[ending] = (yes) => (yes === "fails" ? reject(new Error("page")) : resolve(yes));
       });
     },
-    keepTabs: step("keep"),
+    keepTabs: broken.includes("stuck") ? () => (said.push("keep"), new Promise(() => {})) : step("keep"),
+    mayLoseTabs: (ending, reason) => {
+      said.push(`lose ${ending} ${reason}`);
+      return new Promise((resolve) => { answers.lose = resolve; });
+    },
     quitAsking: step("asking"),
     quitApp: step("quit"),
     quitCancelled: step("stay"),
     updateAnswer: step("install"),
-  });
+  }, keepLimitMs);
   return { questions, said, answers };
 }
 
@@ -54,13 +58,53 @@ test("quitting keeps the tabs first too", async () => {
   assert.deepEqual(said, ["asking", "ask quit", "keep", "quit"]);
 });
 
-test("tabs that cannot be written do not keep the app from ending", async () => {
-  const { questions, said, answers } = rig(["keep"]);
-  const done = questions.install();
+test("tabs that cannot be written are lost only if the person says so (SDB-816)", async () => {
+  for (const [ending, yes, end] of [
+    ["install", true, "install true"], ["install", false, "install false"], ["quit", true, "quit"], ["quit", false, "stay"],
+  ]) {
+    const { questions, said, answers } = rig(["keep"]);
+    const done = questions[ending]();
+    await settled();
+    answers[ending](true);
+    await settled();
+    const before = [...(ending === "quit" ? ["asking"] : []), `ask ${ending}`, "keep", `lose ${ending} keep`];
+    assert.deepEqual(said, before, "nothing ends while the person decides");
+    answers.lose(yes);
+    await done;
+    assert.deepEqual(said, [...before, end]);
+  }
+});
+
+test("tabs that take too long do not hold the end of the app (SDB-816)", async () => {
+  const { questions, said, answers } = rig(["stuck"], 20);
+  const done = questions.quit();
+  await settled();
+  answers.quit(true);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.deepEqual(said, ["asking", "ask quit", "keep", "lose quit null"]);
+  answers.lose(true);
+  await done;
+  assert.equal(said.at(-1), "quit");
+});
+
+test("an update heard of twice is asked about once (SDB-816)", async () => {
+  const { questions, said, answers } = rig();
+  const quitting = questions.quit();
+  await settled();
+  const twice = [questions.install(), questions.install()];
+  answers.quit(false);
+  await quitting;
+  await settled();
+  twice.push(questions.install());
+  answers.install(false);
+  await Promise.all(twice);
+  await settled();
+  assert.deepEqual(said, ["asking", "ask quit", "stay", "ask install", "install false"]);
+  const again = questions.install();
   await settled();
   answers.install(true);
-  await done;
-  assert.deepEqual(said, ["ask install", "keep", "install true"]);
+  await again;
+  assert.deepEqual(said.slice(5), ["ask install", "keep", "install true"], "and the next update asks");
 });
 
 test("a no, and a question that fails, install nothing", async () => {
@@ -88,6 +132,25 @@ test("an update that is ready while quitting is asked about waits, and asks if t
   answers.install(true);
   await installing;
   assert.deepEqual(said.slice(4), ["keep", "install true"]);
+});
+
+test("an update that asks while the last answer is on its way is asked about (SDB-816)", async () => {
+  const said = [];
+  const got = [];
+  const questions = endQuestions({
+    mayEnd: async (ending) => { said.push(`ask ${ending}`); return false; },
+    // The core takes its time to say that it got the answer.
+    updateAnswer: (yes) => (said.push(`install ${yes}`), new Promise((resolve) => got.push(resolve))),
+  });
+  const first = questions.install();
+  await settled();
+  const next = questions.install();
+  got[0]();
+  await first;
+  await settled();
+  assert.deepEqual(said, ["ask install", "install false", "ask install", "install false"]);
+  got[1]();
+  await next;
 });
 
 test("a request to quit while a question is open only says that the page is alive", async () => {

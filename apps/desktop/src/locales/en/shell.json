@@ -712,6 +712,20 @@
   "tagFilter": "Filter connections by tag",
   "tagFilterHint": "Show only connections tagged {{tag}}",
   "tagsTooltip": "Tags: {{tags}}",
+  "tabsNotKept": {
+    "title": {
+      "quit": "Quit without saving the open tabs?",
+      "install": "Install the update without saving the open tabs?"
+    },
+    "failed": "The open tabs could not be saved: {{detail}}",
+    "late": "The open tabs are taking too long to save.",
+    "lost": "The latest changes to their SQL may not come back when SpelaionDB starts again: {{names}}",
+    "hint": "To keep them, cancel and save each one to a file.",
+    "proceed": {
+      "quit": "Quit anyway",
+      "install": "Install anyway"
+    }
+  },
   "openTransactions": {
     "title": {
       "close": "Close with an open transaction?",

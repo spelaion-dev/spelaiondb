@@ -712,6 +712,20 @@
   "tagFilter": "Filtrar las conexiones por etiqueta",
   "tagFilterHint": "Mostrar solo las conexiones con la etiqueta {{tag}}",
   "tagsTooltip": "Etiquetas: {{tags}}",
+  "tabsNotKept": {
+    "title": {
+      "quit": "¿Salir sin guardar las pestañas abiertas?",
+      "install": "¿Instalar la actualización sin guardar las pestañas abiertas?"
+    },
+    "failed": "No se han podido guardar las pestañas abiertas: {{detail}}",
+    "late": "Las pestañas abiertas están tardando demasiado en guardarse.",
+    "lost": "Puede que los últimos cambios de su SQL no vuelvan cuando SpelaionDB arranque de nuevo: {{names}}",
+    "hint": "Para conservarlos, cancela y guarda cada una en un archivo.",
+    "proceed": {
+      "quit": "Salir de todos modos",
+      "install": "Instalar de todos modos"
+    }
+  },
   "openTransactions": {
     "title": {
       "close": "¿Cerrar con una transacción abierta?",

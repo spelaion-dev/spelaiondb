@@ -9,6 +9,7 @@ import { call, commands, type OpenTabItem, type RestoredTabsItem } from "./api";
 import { connectionFailedRun, openTabSession } from "./connect";
 import { isModified } from "./sqlFiles";
 import { useApp, type Tab } from "./store";
+import { tabSender } from "./tabSender";
 import { stillOnConnection, tabConnectionOf } from "./connectionKey";
 import { CONNECTING, DISCONNECTED, connectFailed, connectedWith, hasSession } from "./tabState";
 
@@ -18,10 +19,11 @@ const SEND_DELAY_MS = 250;
 /** The tabs on screen were restored: nothing is sent before, so an empty start (or a folder
  *  switch in progress) can never overwrite the kept tabs. */
 let restored = false;
-let lastSent = "";
 let timer: ReturnType<typeof setTimeout> | null = null;
-/** The last tabs sent, settled once the core has them. */
-let sending: Promise<unknown> = Promise.resolve();
+const sender = tabSender<ReturnType<typeof snapshot>>({
+  save: (now) => call(commands.saveTabs(now.tabs, now.active)),
+  write: () => call(commands.flushTabs()),
+});
 
 /** Only editor tabs are kept: table data and metadata tabs are views opened again from the
  *  explorer. Never results, transaction or session state. */
@@ -62,14 +64,7 @@ function sendNow() {
   }
   if (!restored) return;
   const { tabs, activeTab } = useApp.getState();
-  const current = snapshot(tabs, activeTab);
-  const text = JSON.stringify(current);
-  if (text === lastSent) return;
-  lastSent = text;
-  sending = call(commands.saveTabs(current.tabs, current.active)).catch(() => {
-    // Sent again with the next change.
-    lastSent = "";
-  });
+  sender.send(snapshot(tabs, activeTab));
 }
 
 function schedule() {
@@ -77,12 +72,21 @@ function schedule() {
   timer = setTimeout(sendNow, SEND_DELAY_MS);
 }
 
-/** Sends what is waiting and has the core write it (before folders change, or the app ends). */
-export async function flushTabs(): Promise<void> {
+/** Sends what is waiting and has the core write it, before the app ends: fails when it could not
+ *  (SDB-816). */
+export async function keepTabs(): Promise<void> {
   sendNow();
-  // Written before the core has them, they would wait for its next write (SDB-813).
-  await sending;
-  await call(commands.flushTabs()).catch(() => undefined);
+  await sender.write();
+}
+
+/** The same before folders change, which goes on either way. */
+async function flushTabs(): Promise<void> {
+  await keepTabs().catch(() => undefined);
+}
+
+/** The kept tabs with something written in them. */
+export function tabsWithText(): Tab[] {
+  return useApp.getState().tabs.filter((tab) => kept(tab) && tab.sql.trim() !== "");
 }
 
 /** Stops sending: the folders are about to change, and the tabs on screen with them. */
@@ -90,7 +94,7 @@ export function detachTabs() {
   if (timer) clearTimeout(timer);
   timer = null;
   restored = false;
-  lastSent = "";
+  sender.forget();
 }
 
 /** Puts back the window's kept tabs and every open folder's, replacing the ones on screen, and
@@ -106,7 +110,7 @@ export async function restoreTabs(): Promise<void> {
   }
   useApp.getState().restoreTabs(kept.tabs, kept.active);
   restored = true;
-  lastSent = JSON.stringify(snapshot(useApp.getState().tabs, useApp.getState().activeTab));
+  sender.has(snapshot(useApp.getState().tabs, useApp.getState().activeTab));
   if (kept.reconnect) void reconnectRestored();
 }
 
