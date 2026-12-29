@@ -131,7 +131,8 @@ profile = "${user.aws_profile}"
 
 The last SSH server, the proxy, AWS SSM or the Kubernetes node is the one that connects to the
 database. When it cannot, SpelaionDB says so as soon as it happens, with who tried, the
-database's host and port, and what it answered, word for word. Some of what an SSH server answers:
+database's host and port, and what it answered, word for word. **Test connection** says the same.
+Some of what an SSH server answers:
 
 | Answer | What to check |
 |---|---|
