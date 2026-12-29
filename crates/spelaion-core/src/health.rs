@@ -126,17 +126,12 @@ impl Health {
         let _ = self.secrets.set(secrets);
     }
 
-    /// `text`, which its server said, without the secrets the session was opened with.
-    pub(crate) fn hidden(&self, text: String) -> String {
-        match self.secrets.get() {
-            Some(secrets) => secrets.redact(&text),
-            None => text,
-        }
-    }
-
     /// The first reason wins: later errors are consequences of it.
     pub(crate) fn lose(&self, reason: impl Into<String>) {
-        let reason = self.hidden(reason.into());
+        let mut reason = reason.into();
+        if let Some(secrets) = self.secrets.get() {
+            reason = secrets.redact(&reason);
+        }
         self.state.send_if_modified(|health| match health {
             SessionHealth::Alive => {
                 *health = SessionHealth::Lost { reason };
@@ -253,6 +248,18 @@ impl Tracked {
     fn observe<T>(&self, result: Result<T>) -> Result<T> {
         observe(&*self.inner, &self.health, &result);
         result
+    }
+
+    /// [`Tracked::observe`] for whatever is not a statement of the user's (the catalog, the
+    /// current database): what the server answered goes to the explorer, a tab's picker, an agent
+    /// or a log, so the secrets the session was opened with are hidden here, once for all of them
+    /// (SDB-810). A statement's own error stays as it is.
+    fn read<T>(&self, result: Result<T>) -> Result<T> {
+        self.observe(result)
+            .map_err(|error| match self.health.secrets.get() {
+                Some(secrets) => crate::open_secrets::driver(error, secrets),
+                None => error,
+            })
     }
 
     /// Sends keep-alives every `interval` of idleness until the session is dropped or lost.
@@ -523,7 +530,7 @@ impl Connection for Tracked {
 
     async fn server_version(&self) -> Result<String> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.server_version().await)
+        self.read(self.inner.server_version().await)
     }
 
     async fn keep_alive(&self) -> Result<KeepAlive> {
@@ -533,7 +540,7 @@ impl Connection for Tracked {
 
     async fn transaction_state(&self) -> Result<TransactionState> {
         let _held = self.activity.peek().await;
-        self.observe(self.inner.transaction_state().await)
+        self.read(self.inner.transaction_state().await)
     }
 
     fn is_closed(&self) -> bool {
@@ -542,7 +549,7 @@ impl Connection for Tracked {
 
     async fn current_database(&self) -> Result<Option<String>> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.current_database().await)
+        self.read(self.inner.current_database().await)
     }
     async fn database_context(&self) -> Result<Option<String>> {
         // A local actor snapshot is not server activity and must not extend an idle session.
@@ -551,59 +558,59 @@ impl Connection for Tracked {
 
     async fn select_database(&self, database: &str) -> Result<()> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.select_database(database).await)
+        self.read(self.inner.select_database(database).await)
     }
 
     async fn list_databases(&self) -> Result<Vec<String>> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.list_databases().await)
+        self.read(self.inner.list_databases().await)
             .map(|all| self.shown_databases(all))
     }
 
     async fn list_schemas(&self) -> Result<Vec<SchemaInfo>> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.list_schemas().await)
+        self.read(self.inner.list_schemas().await)
             .map(|all| self.shown_schemas(all))
     }
 
     async fn list_objects(&self, schema: &str) -> Result<Vec<ObjectInfo>> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.list_objects(schema).await)
+        self.read(self.inner.list_objects(schema).await)
     }
 
     async fn describe_table(&self, schema: &str, name: &str) -> Result<TableInfo> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.describe_table(schema, name).await)
+        self.read(self.inner.describe_table(schema, name).await)
     }
 
     async fn list_referencing_keys(&self, schema: &str, name: &str) -> Result<Vec<ReferencingKey>> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.list_referencing_keys(schema, name).await)
+        self.read(self.inner.list_referencing_keys(schema, name).await)
     }
 
     async fn list_schema_objects(&self, schema: &str) -> Result<Vec<SchemaObject>> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.list_schema_objects(schema).await)
+        self.read(self.inner.list_schema_objects(schema).await)
     }
 
     async fn object_properties(&self, schema: &str, name: &str) -> Result<Vec<ObjectProperty>> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.object_properties(schema, name).await)
+        self.read(self.inner.object_properties(schema, name).await)
     }
 
     async fn table_partitions(&self, schema: &str, name: &str) -> Result<Option<Partitioning>> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.table_partitions(schema, name).await)
+        self.read(self.inner.table_partitions(schema, name).await)
     }
 
     async fn object_dependencies(&self, schema: &str, name: &str) -> Result<Option<Dependencies>> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.object_dependencies(schema, name).await)
+        self.read(self.inner.object_dependencies(schema, name).await)
     }
 
     async fn list_server_objects(&self) -> Result<Vec<ServerObject>> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.list_server_objects().await)
+        self.read(self.inner.list_server_objects().await)
     }
 
     async fn list_schemas_matching(&self, filter: &NameFilter) -> Result<Vec<SchemaInfo>> {
@@ -613,7 +620,7 @@ impl Connection for Tracked {
             return Ok(schemas);
         }
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.list_schemas_matching(filter).await)
+        self.read(self.inner.list_schemas_matching(filter).await)
             .map(|all| self.shown_schemas(all))
     }
 
@@ -628,7 +635,7 @@ impl Connection for Tracked {
             return Ok(objects);
         }
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.list_objects_matching(schema, filter).await)
+        self.read(self.inner.list_objects_matching(schema, filter).await)
     }
 
     async fn list_schema_objects_matching(
@@ -642,7 +649,7 @@ impl Connection for Tracked {
             return Ok(objects);
         }
         let _busy = self.activity.begin().await;
-        self.observe(
+        self.read(
             self.inner
                 .list_schema_objects_matching(schema, filter)
                 .await,
@@ -651,32 +658,32 @@ impl Connection for Tracked {
 
     async fn object_definition(&self, object: &SchemaObject) -> Result<String> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.object_definition(object).await)
+        self.read(self.inner.object_definition(object).await)
     }
 
     async fn server_object_definition(&self, object: &ServerObject) -> Result<String> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.server_object_definition(object).await)
+        self.read(self.inner.server_object_definition(object).await)
     }
 
     async fn relation_definition(&self, schema: &str, name: &str) -> Result<String> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.relation_definition(schema, name).await)
+        self.read(self.inner.relation_definition(schema, name).await)
     }
 
     async fn procedure_call(&self, object: &SchemaObject) -> Result<String> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.procedure_call(object).await)
+        self.read(self.inner.procedure_call(object).await)
     }
 
     async fn list_columns(&self, schema: &str) -> Result<Vec<SchemaColumn>> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.list_columns(schema).await)
+        self.read(self.inner.list_columns(schema).await)
     }
 
     async fn describe_tables(&self, schema: &str) -> Result<Option<Vec<TableInfo>>> {
         let _busy = self.activity.begin().await;
-        self.observe(self.inner.describe_tables(schema).await)
+        self.read(self.inner.describe_tables(schema).await)
     }
 
     async fn insert_rows(&self, target: &InsertTarget, rows: TextRows) -> Result<u64> {

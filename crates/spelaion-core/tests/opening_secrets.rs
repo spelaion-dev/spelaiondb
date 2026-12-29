@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use russh::keys::PrivateKey;
@@ -21,7 +22,7 @@ use spelaion_core::{
 };
 use spelaion_driver_api::{
     CancelHandle, Capabilities, ConnectParams, Connection, Driver, DriverError, EventStream,
-    ExecOptions, ObjectInfo, SchemaInfo, Secret, TableInfo,
+    ExecOptions, NameFilter, ObjectInfo, SchemaInfo, Secret, TableInfo,
 };
 use spelaion_driver_sqlite::SqliteDriver;
 use spelaion_ssh::{HostInfo, Interaction, KnownHosts, SecretRequest};
@@ -452,11 +453,13 @@ async fn a_password_with_quotes_is_hidden_in_what_an_ssh_server_says_as_it_leave
     }
 }
 
-/// A server that lets everyone in and repeats what it was sent when asked for its databases.
-struct TellsAtTheList;
+/// A server that lets everyone in and then repeats what it was sent when asked for anything of
+/// its catalog.
+#[derive(Default)]
+struct TellsOnceOpen(Arc<AtomicBool>);
 
 #[async_trait::async_trait]
-impl Driver for TellsAtTheList {
+impl Driver for TellsOnceOpen {
     fn engine(&self) -> &str {
         Engine::Postgres.as_str()
     }
@@ -467,11 +470,26 @@ impl Driver for TellsAtTheList {
             ..params.clone()
         };
         let inner = SqliteDriver::default().connect(&memory).await?;
-        Ok(Box::new(Telling(inner)))
+        Ok(Box::new(Telling(inner, self.0.clone())))
     }
 }
 
-struct Telling(Box<dyn Connection>);
+struct Telling(Box<dyn Connection>, Arc<AtomicBool>);
+
+impl Telling {
+    fn tells(&self) -> Result<(), DriverError> {
+        match self.1.load(Ordering::SeqCst) {
+            true => Err(DriverError::Database {
+                code: Some("42501".into()),
+                message: NOISE.into(),
+                detail: Some(NOISE.into()),
+                hint: Some(NOISE.into()),
+                position: None,
+            }),
+            false => Ok(()),
+        }
+    }
+}
 
 #[async_trait::async_trait]
 impl Connection for Telling {
@@ -492,29 +510,39 @@ impl Connection for Telling {
         Ok("PostgreSQL 17.2".into())
     }
     async fn list_databases(&self) -> Result<Vec<String>, DriverError> {
-        Err(DriverError::Other(NOISE.into()))
+        self.tells().map(|()| Vec::new())
+    }
+    async fn current_database(&self) -> Result<Option<String>, DriverError> {
+        self.tells().map(|()| None)
+    }
+    async fn select_database(&self, _database: &str) -> Result<(), DriverError> {
+        self.tells()
     }
     async fn list_schemas(&self) -> Result<Vec<SchemaInfo>, DriverError> {
+        self.tells()?;
         self.0.list_schemas().await
     }
     async fn list_objects(&self, schema: &str) -> Result<Vec<ObjectInfo>, DriverError> {
+        self.tells()?;
         self.0.list_objects(schema).await
     }
     async fn describe_table(&self, schema: &str, name: &str) -> Result<TableInfo, DriverError> {
+        self.tells()?;
         self.0.describe_table(schema, name).await
     }
 }
 
-/// The explorer writes under the connection why its other databases are not there.
+/// Whoever asks: the explorer, a tab's database picker, an agent, a dump that leaves views out.
 #[tokio::test(flavor = "multi_thread")]
-async fn why_the_databases_could_not_be_listed_has_no_secret() {
+async fn what_a_server_answers_about_its_catalog_has_no_secret() {
     let _turn = crate::serial::file_turn(module_path!());
     let folder = Folder::new(
-        "listing",
+        "catalog",
         "engine = \"postgres\"\nhost = \"127.0.0.1\"\ndatabase = \"app\"\ndatabases = [\"other\"]\nuser = \"app\"\npassword = { secret = \"prompt\" }\n",
         "",
     );
-    let engines = Engines::builtin().with_driver(Arc::new(TellsAtTheList));
+    let tells = Arc::new(AtomicBool::new(false));
+    let engines = Engines::builtin().with_driver(Arc::new(TellsOnceOpen(tells.clone())));
     let tunnels = Arc::new(TunnelPool::new());
     let open = match folder
         .open(&engines, &tunnels, "", Some("db-secret-5678"))
@@ -523,12 +551,35 @@ async fn why_the_databases_could_not_be_listed_has_no_secret() {
         Ok(open) => open,
         Err(error) => panic!("{error}"),
     };
+    tells.store(true, Ordering::SeqCst);
+    let server = open.session.connection();
+    let filter = NameFilter::default();
+    let errors = [
+        server.list_databases().await.unwrap_err(),
+        server.current_database().await.unwrap_err(),
+        server.select_database("other").await.unwrap_err(),
+        server.list_schemas().await.unwrap_err(),
+        server.list_schemas_matching(&filter).await.unwrap_err(),
+        server.list_objects("app").await.unwrap_err(),
+        server
+            .list_objects_matching("app", &filter)
+            .await
+            .unwrap_err(),
+        server.describe_table("app", "t").await.unwrap_err(),
+        server.list_columns("app").await.unwrap_err(),
+    ];
+    let mut told: Vec<String> = errors.iter().map(|e| format!("{e} {e:?}")).collect();
+    // The code stays, for what is decided from it.
+    assert!(told.iter().all(|e| e.contains("42501")), "{told:?}");
     let ConnectionDatabases::OwnOnly { reason, .. } = connection_databases(&open).await else {
         panic!("they were listed");
     };
-    assert!(reason.contains("node.example"), "{reason}");
-    for secret in SECRETS {
-        assert!(!reason.contains(secret), "{secret}: {reason}");
+    told.push(reason);
+    for text in told {
+        assert!(text.contains("node.example"), "{text}");
+        for secret in SECRETS {
+            assert!(!text.contains(secret), "{secret}: {text}");
+        }
     }
 }
 
