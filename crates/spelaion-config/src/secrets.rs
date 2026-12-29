@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use spelaion_driver_api::Secret;
-use spelaion_ssh::{OnDrop, ProcessTree};
+use spelaion_ssh::{Console, OnDrop, ProcessTree};
 
 /// How long a secret's command may run (`cmd:`, which the cloud token presets are, and `op read`
 /// for `op://`) before it and every process it started are stopped. The connection's
@@ -613,17 +613,12 @@ fn capture(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // No console window flashes up when the desktop app, which has none, runs it.
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
     let deadline = Instant::now() + limit;
     // The program heads a tree of its own: its process group on Unix, a job object on Windows
-    // (`taskkill /T` by its id when Windows refuses one).
-    let (mut child, tree) = match ProcessTree::spawn_sync(&mut command, OnDrop::Leave) {
+    // (`taskkill /T` by its id when Windows refuses one). No console window flashes up when the
+    // desktop app, which has none, runs it.
+    let started = ProcessTree::spawn_sync(&mut command, Console::Hidden, OnDrop::Leave);
+    let (mut child, tree) = match started {
         Ok(started) => started,
         Err(e) => return (Err(could_not_run(e)), None),
     };

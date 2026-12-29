@@ -16,7 +16,7 @@ use spelaion_config::{
     TrustStore,
 };
 use spelaion_ssh::{
-    Failures, ForwardFailures, ProcessTree, SshError, TunnelState, readable_answer,
+    Console, Failures, ForwardFailures, ProcessTree, SshError, TunnelState, readable_answer,
 };
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
@@ -172,6 +172,7 @@ impl KubeTunnel {
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped()),
+            Console::Hidden,
         )
         .map_err(|e| KubeError::Spawn {
             kubectl: self.spec.kubectl.clone(),

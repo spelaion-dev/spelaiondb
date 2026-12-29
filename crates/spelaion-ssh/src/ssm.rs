@@ -21,7 +21,7 @@ use tokio::process::Command;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::process_tree::{ProcessTree, STOP_WAIT};
+use crate::process_tree::{Console, ProcessTree, STOP_WAIT};
 use crate::{SshError, SsmFailure, SsmSpec};
 
 /// How long a session may take to be ready at least: the CLI first asks AWS for it.
@@ -333,18 +333,13 @@ impl SsmSession {
                 }
             }
         }
-        #[cfg(windows)]
-        {
-            // A GUI app must not flash a console window for the CLI.
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
         // The plugin is the CLI's child: one tree, so both are stopped together.
         let (mut child, tree) = ProcessTree::spawn(
             command
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped()),
+            Console::Hidden,
         )
         .map_err(|e| {
             fail(
