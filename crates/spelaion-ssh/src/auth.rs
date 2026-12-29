@@ -9,6 +9,7 @@ use russh::keys::agent::client::{AgentClient, AgentStream};
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKey};
 use spelaion_driver_api::Secret;
 
+use crate::target::without_turning_marks;
 use crate::tunnel::HopHandler;
 use crate::{AuthMethod, HopSpec, Interaction, SecretRequest, SshError};
 
@@ -392,8 +393,8 @@ async fn with_challenge(
                     let request = SecretRequest::Challenge {
                         hop,
                         host: spec.host.clone(),
-                        instructions: instructions.clone(),
-                        prompt: prompt.prompt,
+                        instructions: without_turning_marks(&instructions),
+                        prompt: without_turning_marks(&prompt.prompt),
                         echo: prompt.echo,
                     };
                     answers.push(
