@@ -12,3 +12,9 @@ export function runningOutsideTransactions(running: string[], openTransactions: 
   const open = new Set(openTransactions);
   return running.filter((id) => !open.has(id));
 }
+
+/** The work that ending the app would cut (ADR-121), as the question lists it: each kind once, with
+ *  how many of it run, in the order in which the first of each started. */
+export function workLines<K>(running: readonly K[]): { kind: K; count: number }[] {
+  return [...new Set(running)].map((kind) => ({ kind, count: running.filter((other) => other === kind).length }));
+}

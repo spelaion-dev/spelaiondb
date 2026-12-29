@@ -712,6 +712,36 @@
   "tagFilter": "Filtrar las conexiones por etiqueta",
   "tagFilterHint": "Mostrar solo las conexiones con la etiqueta {{tag}}",
   "tagsTooltip": "Etiquetas: {{tags}}",
+  "workCut": {
+    "title": {
+      "quit": "¿Salir con trabajo en marcha?",
+      "install": "¿Instalar la actualización con trabajo en marcha?"
+    },
+    "running_one": "Esto sigue en marcha y se cortará:",
+    "running_other": "Todo esto sigue en marcha y se cortará:",
+    "kinds": {
+      "export_one": "Una exportación",
+      "export_other": "{{count}} exportaciones",
+      "import_one": "Una importación",
+      "import_other": "{{count}} importaciones",
+      "copy_one": "Una copia de una tabla",
+      "copy_other": "{{count}} copias de tablas",
+      "backup_one": "Una copia de seguridad",
+      "backup_other": "{{count}} copias de seguridad",
+      "restore_one": "Una restauración",
+      "restore_other": "{{count}} restauraciones",
+      "fileRun_one": "Un archivo SQL",
+      "fileRun_other": "{{count}} archivos SQL",
+      "task_one": "Una tarea guardada",
+      "task_other": "{{count}} tareas guardadas"
+    },
+    "lost": "Lo que no haya terminado se pierde, y un archivo o una tabla puede quedar a medias.",
+    "hint": "Para dejar que termine, cancela y espera.",
+    "proceed": {
+      "quit": "Salir y pararlo",
+      "install": "Instalar y pararlo"
+    }
+  },
   "tabsNotKept": {
     "title": {
       "quit": "¿Salir sin guardar las pestañas abiertas?",

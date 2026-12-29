@@ -6,7 +6,7 @@ import { call, commands, type ConnectionTestResult, type ConnectResult } from ".
 import { explorerConnectionOf, explorerSession } from "./windowContext";
 import { moveMark, movedSince } from "./connectionMoveLog";
 import { databaseOf, listedConnection, tabConnection, tabOnConnection, type ConnectionKey } from "./connectionKey";
-import { runningOutsideTransactions } from "./closeQuestion";
+import { runningOutsideTransactions, workLines } from "./closeQuestion";
 import { endQuestions, keptInTime, type Ending } from "./endQuestions";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import i18n from "./i18n";
@@ -214,8 +214,32 @@ export async function answerWindowCloseRequest(action: "close" | "install") {
   }
 }
 
+/** Whether the app may end with an import, an export, a backup… running, which would be cut
+ *  (ADR-121). The core says which run. */
+async function mayCutWork(action: Ending): Promise<boolean> {
+  const running = await call(commands.workCutByEnding()).catch(() => []);
+  if (running.length === 0) return true;
+  await showWindow();
+  const choice = await useDialogs.getState().askChoice({
+    title: i18n.t(`shell:workCut.title.${action}`),
+    message: [
+      i18n.t("shell:workCut.running", { count: running.length }),
+      workLines(running).map(({ kind, count }) => i18n.t(`shell:workCut.kinds.${kind}`, { count })).join("\n"),
+      i18n.t("shell:workCut.lost"),
+      i18n.t("shell:workCut.hint"),
+    ].join("\n\n"),
+    choices: [
+      { id: "cancel", label: i18n.t("shell:openTransactions.cancel") },
+      { id: "end", label: i18n.t(`shell:workCut.proceed.${action}`), danger: true },
+    ],
+  });
+  return choice === "end";
+}
+
 /** Whether the app may end, to quit or to install an update (SDB-809): the same questions. */
 async function mayEnd(action: Ending): Promise<boolean> {
+  // Before any window closes, which could already cut it (ADR-121).
+  if (!(await mayCutWork(action))) return false;
   // Each connection window first, one at a time, asking its own questions (SDB-30); one that
   // stays open stops it.
   if (!(await call(commands.closeOtherWindows(action === "install")).catch(() => false))) return false;

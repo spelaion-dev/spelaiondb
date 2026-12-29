@@ -183,6 +183,11 @@ export const commands = {
 	 *  has ended is not an error; an id of another kind is refused and stops nothing.
 	 */
 	cancelJob: (id: number, kind: JobKind) => typedError<null, string>(__TAURI_INVOKE("cancel_job", { id, kind })),
+	/**
+	 *  The work running now that ending the app would cut (ADR-121), one kind for each job, whatever
+	 *  tab or window started it. Nothing is waited for.
+	 */
+	workCutByEnding: () => typedError<JobKind[], string>(__TAURI_INVOKE("work_cut_by_ending")),
 	backupPreferences: () => typedError<BackupPreferencesItem, string>(__TAURI_INVOKE("backup_preferences")),
 	setBackupPreferences: (preferences: BackupPreferencesItem) => typedError<null, string>(__TAURI_INVOKE("set_backup_preferences", { preferences })),
 	/**  The client tools of the connection's engine, from `folder` (empty: found automatically). */
