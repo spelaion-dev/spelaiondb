@@ -84,10 +84,16 @@ doc("users/alice").update({
 ```
 
 - `serverTimestamp()` is the server's time when it applies the write.
-- `increment(n)` adds `n` to the number there. Use a negative number to subtract.
+- `increment(n)` adds `n` to the number there. Use a negative number to subtract. If the field does
+  not exist, it writes `n`.
 - `arrayUnion(…)` adds to a list the elements it does not have, and `arrayRemove(…)` takes them
-  out.
+  out. Write the elements one by one, not as a list. If the field does not exist, `arrayRemove`
+  leaves an empty list.
 - `deleteField()` removes the field. In `set` it needs `{"merge": true}`.
+
+**To change one field inside another with `update`, write its path with dots:**
+`update({"stats.visits": increment(1)})`. With `update({"stats": {"visits": increment(1)}})` you
+replace all of `stats`: its other fields are lost and `visits` is left at `1`.
 
 **A field of another type is replaced, with no error:** `increment(5)` on a text leaves `5`, and
 `arrayUnion` or `arrayRemove` on something that is not a list leaves a list without what was there.
