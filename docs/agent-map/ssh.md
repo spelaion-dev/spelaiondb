@@ -77,13 +77,17 @@
   so `unfit_for_command` checks the host that replaces `%h`), the AWS CLI with its Session
   Manager plugin, and `kubectl port-forward` with any credential plugin it starts. All three start through
   `process_tree.rs`'s `ProcessTree::spawn` (a process group on Unix; on Windows a job object that
-  ends its processes when closed, with `taskkill /T` when Windows refuses a job; no `unsafe`;
-  never by the ids of the processes in the job, which may be another program's by then, SDB-807)
-  and never get a copy of their own. On Windows the program starts suspended and `process-wrap`'s
+  ends its processes when closed; no `unsafe`; never by an id that may be another program's by
+  then, SDB-807 and SDB-814) and never get a copy of their own. On Unix the group's id is the
+  program's, free again once the program is reaped, so a tree is stopped only before that: wait
+  for a program with `ProcessTree::ended` (which does not reap it) and then `stop`, never with
+  the child's own `wait` or `try_wait`; `ProcessTree::wait` is for one whose leftovers stay, and
+  a struct that holds both drops the tree before the child. On Windows the program starts suspended and `process-wrap`'s
   `resume_process` lets it run once it is in its jobs, so no child is born outside them; that
   needs the creation flags, so whether it has a console is `ProcessTree`'s `Console`, never flags
-  set on the command. With no job, its id is used once at most, never once the program is gone,
-  and a handle keeps Windows from giving it to another (SDB-810). A job's count reaches zero
+  set on the command. With no job, only the program itself is stopped, by an id that a handle
+  keeps Windows from giving to another; what it started goes on, since it could be found only by
+  ids (SDB-814). A job's count reaches zero
   while its last processes are still ending, with their ports open, so a stop notes what is in
   the job before closing it and waits for each one (`Process`, through `winsafe`): never take the
   count alone as "nothing listens there any more". So on Unix a hop command that reads the

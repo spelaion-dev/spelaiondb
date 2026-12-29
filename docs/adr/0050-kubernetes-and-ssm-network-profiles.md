@@ -118,8 +118,9 @@ the personal directory, pinned by trust. Both cases fit there.
   connection goes to the session's local end (the host key still checked against the hop's
   name), or, with no hops, each forward or probe gets a session to its target. The plugin is
   stopped with the CLI by stopping the process tree (its job object on Windows, closed since
-  SDB-807, with `taskkill /T` only where Windows refuses a job; a `SIGKILL` to the process group
-  on Unix), and closing a session waits, at most five seconds, until every
+  SDB-807, and only the CLI itself where Windows refuses a job, since SDB-814; a `SIGKILL` to
+  the process group on Unix, before the CLI is reaped), and closing a session waits, at most
+  five seconds, until every
   process of the tree has exited, not only the CLI: a killed plugin that has not ended yet still
   holds its local port (SDB-251, found by CI on Linux). On Unix that is the CLI's process group
   being gone (`rustix`); on Windows the CLI is put in a job object before it runs (SDB-810), so the
