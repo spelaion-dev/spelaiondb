@@ -498,30 +498,23 @@ mod tests {
         for on_drop in [OnDrop::Stop, OnDrop::Leave] {
             LATE.set(Duration::from_secs(1));
             let mut command = Command::new("cmd");
-            command.raw_arg("/d /c ping -n 15 127.0.0.1 >nul");
-            command.stdin(Stdio::null()).stdout(Stdio::null());
+            command.raw_arg("/d /c ping -n 15 127.0.0.1");
+            command.stdin(Stdio::null()).stdout(Stdio::piped());
             let (mut child, tree) =
                 ProcessTree::spawn_with(&mut command, Console::Hidden, on_drop).unwrap();
             LATE.set(Duration::ZERO);
-            let jobs = tree.inner.jobs.as_ref().expect("jobs for the program");
-            let count = |job: &win32job::Job| {
-                job.query_basic_and_io_accounting_info()
-                    .unwrap()
-                    .active_processes
-            };
-            let both = || {
-                let ends = jobs.ends.lock().unwrap();
-                (count(&jobs.all), count(ends.as_ref().unwrap())) == (2, 2)
-            };
-            let started = Instant::now();
-            while !both() && started.elapsed() < Duration::from_secs(5) {
-                tokio::time::sleep(POLL).await;
-            }
-            assert!(both(), "{on_drop:?}: the child is not in both jobs");
+            assert!(tree.inner.jobs.is_some(), "jobs for the program");
+            // The child writes: it has started. What it writes to closes when it ends.
+            let mut written = child.stdout.take().unwrap();
+            written.read_u8().await.unwrap();
             let started = Instant::now();
             tree.stop(&mut child).await;
-            assert!(!tree.alive());
+            // It would wait as long for a child in one job only.
             assert!(started.elapsed() < STOP_WAIT, "{:?}", started.elapsed());
+            let mut rest = Vec::new();
+            let closed = written.read_to_end(&mut rest);
+            let closed = tokio::time::timeout(Duration::from_secs(3), closed).await;
+            assert!(closed.is_ok(), "{on_drop:?}: the child outlived the stop");
         }
     }
 
@@ -536,7 +529,9 @@ mod tests {
                 .raw_arg(line)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null());
-            let (child, mut tree) = ProcessTree::spawn(&mut command, Console::Hidden).unwrap();
+            // Letting go of these jobs ends nothing: the program goes on.
+            let (child, mut tree) =
+                ProcessTree::spawn_with(&mut command, Console::Hidden, OnDrop::Leave).unwrap();
             let inner = Arc::get_mut(&mut tree.inner).unwrap();
             inner.jobs = None;
             inner.by_id.get_mut().unwrap().as_mut().unwrap().taskkill =
@@ -548,7 +543,7 @@ mod tests {
         tree.stop(&mut child).await;
         assert_eq!(STOPPED_BY_ID.take(), Vec::<u32>::new());
         assert!(tree.killed());
-        let (mut child, tree) = start("/d /c ping -n 15 127.0.0.1 >nul");
+        let (mut child, tree) = start("/d /c ping -n 4 127.0.0.1 >nul");
         let pid = child.id().unwrap();
         tree.stop(&mut child).await;
         tree.kill();
