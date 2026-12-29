@@ -169,11 +169,15 @@
   through the same `mayEnd` as quitting. `endQuestions.ts` asks one question at a time, so an
   update waits while quitting is asked about, and has the tabs written before a yes: on Windows the
   installer ends the app without `RunEvent::Exit`, so `update_check` also writes them in the
-  plugin's `on_before_exit` (`keep_then`). Tabs with text that cannot be written, or not in 5
+  plugin's `on_before_exit`; that write and the one of `RunEvent::Exit` wait at most 5 seconds
+  (`keep_before_end`). Tabs with text that cannot be written, or not in 5
   seconds, are one more question, never a silent loss nor a wait without end (`mayLoseTabs`,
-  SDB-816). A main page that loads again answers no (`windows::page_starts`), or the update would
-  stay downloading (SDB-813), and one that starts to listen asks `update_waits`, since the question
-  may have been sent before. A connection window is told that it is for an update
+  SDB-816), also with no connection open and when the kept tabs could not be read at the start, since
+  none is written over them (`tabSender.stop`, SDB-820). It names only the tabs whose text is nowhere
+  else (`tabsOnlyHere`). A main page that loads again answers no (`windows::page_starts`), or the update would
+  stay downloading (SDB-813), and every page says once it listens (`window_listens`, `answerAskedBefore`): the main one
+  gets the question that was sent before, and a connection window that does not listen yet is closed
+  without asking, since it has no text of the person's (`Windows::listens`, SDB-820). A connection window is told that it is for an update
   (`WindowCloseRequested::install`), and its question says so. With nothing at risk nothing is
   asked: the click on "Install and restart" was the yes. So work started while macOS asks for the
   administrator's password is not asked about: it is a moment, with the system's own dialog in
