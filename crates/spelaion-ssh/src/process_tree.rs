@@ -11,6 +11,9 @@
 //! On Windows a program starts suspended and runs once it is in its job (SDB-810): one that ran
 //! before could start a child that no stop would ever reach.
 //!
+//! A job counts no process that is ending, though it may hold its ports a moment more. So a stop
+//! notes the processes of a job before it closes it, and waits until each one has ended.
+//!
 //! A job is stopped by closing it, never by the ids of the processes in it (SDB-807). Only the
 //! program's id is kept for us while we hold it; the others', such as that of the console Windows
 //! starts for each program, may be another program's by the time `taskkill` gets to them. Nor does
@@ -115,6 +118,9 @@ struct ById {
 struct Jobs {
     /// Says whether any process of the tree is left, also once the other one is closed.
     all: win32job::Job,
+    /// What was in the jobs when they were closed: `all` leaves out a process as soon as it
+    /// begins to end.
+    ending: Mutex<Vec<Process>>,
     /// Nested in `all`. With [`OnDrop::Stop`] it kills whatever is still in it when it is closed:
     /// when the tree is dropped, and when the app ends however it ends; with [`OnDrop::Leave`]
     /// only once [`Inner::kill`] asked it to. `None` once killed: nothing can start in it then.
@@ -135,8 +141,69 @@ impl Jobs {
         ends.assign_process(program)?;
         Ok(Jobs {
             all,
+            ending: Mutex::new(Vec::new()),
             ends: Mutex::new(Some(ends)),
         })
+    }
+
+    /// Notes what is in the jobs, to wait for it once they are closed.
+    fn note_processes(&self) {
+        let mut ending = self.ending.lock().expect("lock poisoned");
+        // Again for what one of them started meanwhile, but not for ever.
+        for _ in 0..3 {
+            // Too many for one list, for example: the job's count is all there is then.
+            let ids = self.all.query_process_id_list().unwrap_or_default();
+            let new: Vec<Process> = ids
+                .into_iter()
+                .filter_map(|id| u32::try_from(id).ok())
+                .filter(|id| !ending.iter().any(|process| process.id == *id))
+                .filter_map(Process::running)
+                .collect();
+            if new.is_empty() {
+                return;
+            }
+            ending.extend(new);
+        }
+    }
+
+    /// Whether any process is in the jobs, or was as they were closed and has not ended yet.
+    fn alive(&self) -> bool {
+        let mut ending = self.ending.lock().expect("lock poisoned");
+        ending.retain(Process::is_running);
+        !ending.is_empty()
+            || self
+                .all
+                .query_basic_and_io_accounting_info()
+                .is_ok_and(|info| info.active_processes > 0)
+    }
+}
+
+/// A process of a tree, only ever waited for. Its start tells it from another program that is
+/// given its id later.
+#[cfg(windows)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Process {
+    id: u32,
+    started: winsafe::FILETIME,
+}
+
+#[cfg(windows)]
+impl Process {
+    /// The one with this id now; `None` when it has ended, or is not ours to open.
+    fn running(id: u32) -> Option<Process> {
+        use winsafe::{HPROCESS, co};
+        let access = co::PROCESS::SYNCHRONIZE | co::PROCESS::QUERY_LIMITED_INFORMATION;
+        let process = HPROCESS::OpenProcess(access, false, id).ok()?;
+        // Windows says it has ended once it holds nothing: its ports are closed.
+        if process.WaitForSingleObject(Some(0)) == Ok(co::WAIT::OBJECT_0) {
+            return None;
+        }
+        let (started, ..) = process.GetProcessTimes().ok()?;
+        Some(Process { id, started })
+    }
+
+    fn is_running(&self) -> bool {
+        Process::running(self.id) == Some(*self)
     }
 }
 
@@ -340,6 +407,7 @@ impl Inner {
         #[cfg(windows)]
         match &self.jobs {
             Some(jobs) => {
+                jobs.note_processes();
                 let ends = jobs.ends.lock().expect("lock poisoned").take();
                 // Closing it, at the end of this block, ends whatever is still in it, also with
                 // `OnDrop::Leave` and also a process whose parent is gone. Were Windows to refuse
@@ -364,11 +432,7 @@ impl Inner {
         }
         #[cfg(windows)]
         {
-            self.jobs.as_ref().is_some_and(|jobs| {
-                jobs.all
-                    .query_basic_and_io_accounting_info()
-                    .is_ok_and(|info| info.active_processes > 0)
-            })
+            self.jobs.as_ref().is_some_and(Jobs::alive)
         }
     }
 }
@@ -415,6 +479,8 @@ mod tests {
     use std::process::Stdio;
 
     use super::*;
+    #[cfg(windows)]
+    use tokio::io::AsyncReadExt as _;
 
     thread_local! {
         /// How long the thread that starts a program takes to get to its jobs.
@@ -487,6 +553,42 @@ mod tests {
         tree.stop(&mut child).await;
         tree.kill();
         assert_eq!(STOPPED_BY_ID.take(), [pid]);
+    }
+
+    /// A job counts no process that is ending, which still has its ports for a moment (SDB-810):
+    /// a stop waits until each one has ended. The program is gone here, so nothing else takes
+    /// the time that hides it.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_stop_waits_until_the_last_process_has_ended_and_not_only_left_its_job() {
+        use winsafe::{HPROCESS, co};
+        for _ in 0..10 {
+            let mut command = Command::new("cmd");
+            command.raw_arg("/d /c start /b ping -n 15 127.0.0.1");
+            command.stdin(Stdio::null()).stdout(Stdio::piped());
+            let (mut child, tree) = ProcessTree::spawn(&mut command, Console::Hidden).unwrap();
+            let mut written = child.stdout.take().unwrap();
+            written.read_u8().await.unwrap();
+            child.wait().await.unwrap();
+            let left = tree
+                .inner
+                .jobs
+                .as_ref()
+                .unwrap()
+                .all
+                .query_process_id_list();
+            let left = left.unwrap();
+            assert!(!left.is_empty(), "the child goes on without its parent");
+            tree.stop(&mut child).await;
+            for id in left {
+                // One that cannot be opened is gone.
+                let ended = HPROCESS::OpenProcess(co::PROCESS::SYNCHRONIZE, false, id as u32)
+                    .map_or(true, |process| {
+                        process.WaitForSingleObject(Some(0)) == Ok(co::WAIT::OBJECT_0)
+                    });
+                assert!(ended, "a process was still ending");
+            }
+        }
     }
 
     /// A program that starts a child of its own and waits for it, as the AWS CLI does the
