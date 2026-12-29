@@ -289,8 +289,8 @@ pub use open::{
     test_tunnel,
 };
 pub use open_tabs::{
-    RestoreNote, RestoredTab, TAB_SAVE_DELAY, TabKeeper, restore_tabs, restore_window_tabs,
-    tab_scope, window_sets,
+    RestoreNote, RestoredTab, TAB_SAVE_DELAY, TabKeeper, UnreadTabs, restore_tabs,
+    restore_window_tabs, tab_scope, window_sets,
 };
 pub use other_database::{
     Configuration, ConnectionDatabases, OPENS_DATABASES_AS_SESSIONS, OtherDatabaseError,

@@ -57,21 +57,24 @@ export function useConnectionName(): (connection: ConnectionItem) => string {
 
 /** Opens `path` beside the open folders; nothing closes and nothing is asked. Its root, as
  *  listed, or null when it could not open (the reason is shown above the explorer,
- *  `folderError`). A folder open already is shown as it is. */
+ *  `folderError`). A folder open already is shown as it is, and its kept tabs are read if they
+ *  could not be before. */
 export async function addFolder(path: string): Promise<string | null> {
   const app = useApp.getState();
   if (folderSwitchBlocked(app)) return null;
   app.setWorkspaceChanging(true);
   app.setFolderError(null);
   try {
-    return await whileFoldersChange(async () => {
-      const added = await call(commands.addFolder(path));
+    const added = await whileFoldersChange(async () => {
+      const opened = await call(commands.addFolder(path));
       // The open folders and their connections come together (`refreshConnections`).
       await refreshConnections();
-      // Its kept tabs come back among the ones on screen (ADR-075 point 7).
-      if (added.added) await restoreFolderTabs(added.root);
-      return added.root;
+      return opened;
     });
+    // Its kept tabs come back among the ones on screen (ADR-075 point 7). Until they do, the core
+    // writes nothing over them (SDB-827).
+    if (added.tabsUnread) await restoreFolderTabs(added.root);
+    return added.root;
   } catch (e) {
     app.setFolderError(errorText(e));
     await refreshConnections().catch(() => undefined);
@@ -115,13 +118,14 @@ export async function closeFolder(root: string): Promise<boolean> {
         [...closing.map((t) => t.id), ...connections.map(explorerSession)].map((session) => call(commands.disconnect(session)).catch(() => undefined)),
       );
       await Promise.all(closing.map((t) => call(commands.releaseResults(t.id)).catch(() => undefined)));
+      // Before its tabs leave the screen: if it cannot close, it stays open with them (SDB-827).
+      await call(commands.closeFolder(root));
       // Written under the folder already (`whileFoldersChange`): they come back with it.
       useApp.getState().closeTabs(closing.map((t) => t.id), false);
       for (const key of connections) {
         useApp.getState().setExplorerConnected(key, false);
         useApp.getState().setConnectionOpen(key, false);
       }
-      await call(commands.closeFolder(root));
       // The open folders and their connections come together (`refreshConnections`).
       await refreshConnections();
     });

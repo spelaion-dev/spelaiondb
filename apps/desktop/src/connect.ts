@@ -279,7 +279,7 @@ async function mayLoseTabs(action: Ending | "folder", reason: string | null, amo
   if (lost.length === 0 && !unseen) return true;
   if (action !== "folder") await showWindow();
   const names = lost.map(tabLabel).join(", ");
-  const whole = tabsAreKept() ? "lost" : "lostWhole";
+  const whole = !tabsAreKept() ? "lostWhole" : action === "folder" ? "lostFolder" : "lost";
   return useDialogs.getState().askChoice({
     title: i18n.t(`shell:tabsNotKept.title.${action}`),
     message: [

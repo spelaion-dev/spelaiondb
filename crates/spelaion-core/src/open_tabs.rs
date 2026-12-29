@@ -13,7 +13,7 @@
 //! [`restore_window_tabs`] puts the open folders' and the window's tabs back in that order,
 //! each connection looked up in its own folder only.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -186,6 +186,53 @@ pub fn window_sets(
         set.tabs.push(tab);
     }
     sets.into_iter().collect()
+}
+
+/// The folders opened whose kept tabs the window does not have yet: they could not be read, or
+/// opening the folder failed before (SDB-827). Until they are read, or the person gives them up,
+/// nothing is written over them.
+#[derive(Debug, Default)]
+pub struct UnreadTabs(std::sync::Mutex<BTreeSet<String>>);
+
+impl UnreadTabs {
+    /// `folder` was just opened: the window does not have its tabs.
+    pub fn opened(&self, folder: &str) {
+        self.folders().insert(folder.to_owned());
+    }
+
+    /// The window has the tabs of `folder` (of every folder with `None`), they were given up, or
+    /// the folder closed.
+    pub fn settled(&self, folder: Option<&str>) {
+        match folder {
+            Some(folder) => {
+                self.folders().remove(folder);
+            }
+            None => self.folders().clear(),
+        }
+    }
+
+    pub fn contains(&self, folder: &str) -> bool {
+        self.folders().contains(folder)
+    }
+
+    /// Takes the sets of those folders out of `sets`, which are the ones to write, and returns
+    /// which of them had tabs: those are not kept.
+    pub fn take_out(&self, sets: &mut Vec<(String, SavedTabs)>) -> Vec<String> {
+        let unread = self.folders();
+        let mut not_kept = Vec::new();
+        sets.retain(|(folder, set)| {
+            let held = unread.contains(folder);
+            if held && !set.tabs.is_empty() {
+                not_kept.push(folder.clone());
+            }
+            !held
+        });
+        not_kept
+    }
+
+    fn folders(&self) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
+        self.0.lock().expect("lock poisoned")
+    }
 }
 
 /// The tabs kept for each workspace the window opens (`sets`: the open folders', in the order
@@ -750,6 +797,38 @@ mod tests {
             .save_window_tabs(&window_sets(&both, Vec::new(), None))
             .unwrap();
         assert!(store.open_tabs("/a").unwrap().tabs.is_empty());
+    }
+
+    #[test]
+    fn a_folder_whose_tabs_were_not_read_is_not_written_over() {
+        let dir = temp("unread-folder");
+        let mut store = Store::open(&dir.join("state.db")).unwrap();
+        let both = ["/a".to_string(), "/b".to_string(), String::new()];
+        let kept_before = window(&[("a1", Some("orders"), Some("/a"))]);
+        store
+            .save_window_tabs(&window_sets(&both, kept_before, None))
+            .unwrap();
+        let unread = UnreadTabs::default();
+        unread.opened("/a");
+
+        // The window has none of its tabs, and then a new one: neither is written over them, and
+        // the new one is said not to be kept. The other folder's are written.
+        let mut sets = window_sets(&both, window(&[("b1", Some("orders"), Some("/b"))]), None);
+        assert!(unread.take_out(&mut sets).is_empty());
+        store.save_window_tabs(&sets).unwrap();
+        let new = window(&[("a2", Some("orders"), Some("/a"))]);
+        let mut sets = window_sets(&both, new.clone(), None);
+        assert_eq!(unread.take_out(&mut sets), ["/a"]);
+        assert_eq!(store.open_tabs("/a").unwrap().tabs[0].text, "a1");
+        assert_eq!(store.open_tabs("/b").unwrap().tabs[0].text, "b1");
+
+        // Once they are read, or given up, the window's are the ones kept.
+        unread.settled(Some("/a"));
+        assert!(!unread.contains("/a"));
+        let mut sets = window_sets(&both, new, None);
+        assert!(unread.take_out(&mut sets).is_empty());
+        store.save_window_tabs(&sets).unwrap();
+        assert_eq!(store.open_tabs("/a").unwrap().tabs[0].text, "a2");
     }
 
     #[test]

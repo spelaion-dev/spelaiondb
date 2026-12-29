@@ -751,6 +751,7 @@
     "failed": "No se han podido guardar las pestañas abiertas: {{detail}}",
     "late": "Las pestañas abiertas están tardando demasiado en guardarse.",
     "lost": "Puede que los últimos cambios de su SQL no vuelvan cuando SpelaionDB arranque de nuevo: {{names}}",
+    "lostFolder": "Puede que los últimos cambios de su SQL no vuelvan cuando abras la carpeta de nuevo: {{names}}",
     "lostWhole": "El SQL de estas pestañas no volverá: {{names}}",
     "unseen": "Tampoco se han podido guardar pestañas que estaban abiertas antes de que la ventana se cargara de nuevo.",
     "hint": "Para conservarlos, cancela y guarda cada una en un archivo.",
@@ -773,7 +774,10 @@
   "tabsNotRead": {
     "title": "¿Abrir sin las pestañas de la última vez?",
     "failed": "No se han podido leer las pestañas abiertas de la última vez: {{detail}}",
-    "explanation": "Si sigues sin ellas, se quedan donde están y SpelaionDB lo intenta de nuevo la próxima vez que arranque. Hasta entonces, las pestañas nuevas no se guardan. Si las descartas, se pierden, y las pestañas nuevas vuelven a guardarse.",
+    "explanation": "Si sigues sin ellas, se quedan donde están y SpelaionDB lo intenta de nuevo la próxima vez que arranque. Hasta entonces, las pestañas nuevas no se guardan. Si las descartas, se pierden, y las pestañas nuevas se guardan en su lugar en cuanto sea posible.",
+    "folderTitle": "¿Abrir la carpeta sin sus pestañas?",
+    "folderFailed": "No se han podido leer las pestañas que {{folder}} tenía abiertas: {{detail}}",
+    "folderExplanation": "Si sigues sin ellas, se quedan donde están: abre la carpeta de nuevo para volver a intentarlo. Hasta entonces, sus pestañas nuevas no se guardan. Si las descartas, se pierden, y sus pestañas nuevas se guardan en su lugar en cuanto sea posible.",
     "later": "Seguir sin ellas",
     "discard": "Descartarlas",
     "retry": "Reintentar"
