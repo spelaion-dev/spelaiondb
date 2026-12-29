@@ -790,6 +790,63 @@ async fn one_local_override_restricts_a_running_server_and_fails_closed() {
     assert_eq!(rows(&p.db), 3);
 }
 
+/// A proxy that puts the credentials it was given in its refusal (SDB-810): the agent is told
+/// that the proxy refused, without them, and neither they are in the audit log.
+#[tokio::test]
+async fn an_agent_never_gets_the_secrets_a_proxy_repeats() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                match stream.read_u8().await {
+                    Ok(byte) => request.push(byte),
+                    Err(_) => break,
+                }
+            }
+            let request = String::from_utf8_lossy(&request).to_string();
+            let sent = request
+                .lines()
+                .find_map(|line| line.strip_prefix("Proxy-Authorization: "))
+                .unwrap_or_default();
+            let answer =
+                format!("HTTP/1.1 403 node.example: not proxy-secret-1234, {sent}\r\n\r\n");
+            let _ = stream.write_all(answer.as_bytes()).await;
+        }
+    });
+    let user = temp("proxy-secret-user");
+    for folder in ["connections", "tunnels"] {
+        std::fs::create_dir_all(user.join(folder)).unwrap();
+    }
+    std::fs::write(
+        user.join("tunnels/way.toml"),
+        format!(
+            "schema_version = 1\n[proxy]\ntype = \"http\"\nhost = \"127.0.0.1\"\nport = {port}\n\
+             user = \"proxyuser\"\npassword = {{ secret = \"cmd:echo proxy-secret-1234\" }}\n\
+             [[hops]]\nhost = \"bastion.example\"\nuser = \"someone\"\nauth = [\"agent\"]\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        user.join("connections/notes.toml"),
+        writable_connection(Path::new("/srv/notes.db"), "tunnel = \"way\""),
+    )
+    .unwrap();
+    let server = server(None, &user, false);
+    let result = query(&server, "~/notes", "select 1").await;
+    let told = format!("{}{:?}", body(&result), result.structured_content);
+    let audited = format!("{:?}", app_store(&user).recent(5).unwrap());
+    assert!(told.contains("node.example"), "{told}");
+    for text in [&told, &audited] {
+        assert!(!text.contains("proxy-secret-1234"), "{text}");
+        // `proxyuser:proxy-secret-1234`, as the header carries it.
+        assert!(!text.contains("cHJveHl1c2Vy"), "{text}");
+    }
+    assert_eq!(code(&result).0, "connection_unavailable");
+}
+
 /// A network profile's program that fails before the route opens (ADR-076): the agent is told
 /// which program and its exit code, never what it wrote, and neither is the audit log.
 #[tokio::test]

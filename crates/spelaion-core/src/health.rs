@@ -9,7 +9,7 @@
 //! session stays so until the user reconnects.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -23,6 +23,8 @@ use spelaion_driver_api::{
 use spelaion_ssh::TunnelState;
 use tokio::sync::{OwnedRwLockReadGuard, RwLock, watch};
 use tokio::time::Instant;
+
+use crate::conn_test::Redactor;
 
 /// How long a keep-alive may wait for its answer before the session counts as lost: packets
 /// dropped by a firewall get no answer at all.
@@ -100,21 +102,37 @@ impl Drop for Busy {
 
 /// The session's view of its health; shared with the keep-alive loop and the tunnel watcher.
 #[derive(Clone)]
-pub(crate) struct Health(Arc<watch::Sender<SessionHealth>>);
+pub(crate) struct Health {
+    state: Arc<watch::Sender<SessionHealth>>,
+    /// The secrets of the connection it was opened from: why it was lost is often what a server
+    /// or a tunnel's end said, which may repeat them (SDB-810). Set once, as it opens.
+    secrets: Arc<OnceLock<Arc<Redactor>>>,
+}
 
 impl Health {
     fn new() -> Self {
-        Self(Arc::new(watch::Sender::new(SessionHealth::Alive)))
+        Self {
+            state: Arc::new(watch::Sender::new(SessionHealth::Alive)),
+            secrets: Arc::default(),
+        }
     }
 
     pub(crate) fn subscribe(&self) -> watch::Receiver<SessionHealth> {
-        self.0.subscribe()
+        self.state.subscribe()
+    }
+
+    /// No reason given from now on holds one of these.
+    pub(crate) fn hide(&self, secrets: Arc<Redactor>) {
+        let _ = self.secrets.set(secrets);
     }
 
     /// The first reason wins: later errors are consequences of it.
     pub(crate) fn lose(&self, reason: impl Into<String>) {
-        let reason = reason.into();
-        self.0.send_if_modified(|health| match health {
+        let mut reason = reason.into();
+        if let Some(secrets) = self.secrets.get() {
+            reason = secrets.redact(&reason);
+        }
+        self.state.send_if_modified(|health| match health {
             SessionHealth::Alive => {
                 *health = SessionHealth::Lost { reason };
                 true
@@ -125,7 +143,7 @@ impl Health {
 
     /// The session was closed for being idle (unless it was already lost).
     fn close_idle(&self, after: Duration) {
-        self.0.send_if_modified(|health| match health {
+        self.state.send_if_modified(|health| match health {
             SessionHealth::Alive => {
                 *health = SessionHealth::IdleClosed { after };
                 true
@@ -136,7 +154,7 @@ impl Health {
 
     /// Lost or closed: nothing more is sent on it.
     fn is_lost(&self) -> bool {
-        match *self.0.borrow() {
+        match *self.state.borrow() {
             SessionHealth::Alive => false,
             SessionHealth::Lost { .. } | SessionHealth::IdleClosed { .. } => true,
         }
@@ -145,7 +163,8 @@ impl Health {
     /// Marks the session lost when its tunnel goes down or is closed. The watch ends with the
     /// tunnel, and does nothing once the session is gone.
     pub(crate) fn watch_tunnel(&self, mut tunnel: watch::Receiver<TunnelState>) {
-        let health = Arc::downgrade(&self.0);
+        let state = Arc::downgrade(&self.state);
+        let secrets = self.secrets.clone();
         tokio::spawn(async move {
             let reason = match tunnel
                 .wait_for(|s| match s {
@@ -161,8 +180,8 @@ impl Health {
                 },
                 Err(_) => return,
             };
-            if let Some(health) = health.upgrade() {
-                Health(health).lose(reason);
+            if let Some(state) = state.upgrade() {
+                Health { state, secrets }.lose(reason);
             }
         });
     }

@@ -250,7 +250,7 @@ pub async fn open_other_database(
         .connection()
         .list_databases()
         .await
-        .map_err(|e| OtherDatabaseError::Unlisted(e.to_string()))?;
+        .map_err(|e| OtherDatabaseError::Unlisted(own.hide_secrets(&e.to_string())))?;
     let Some(listed) = listed
         .iter()
         .find(|n| n.as_str() == database)

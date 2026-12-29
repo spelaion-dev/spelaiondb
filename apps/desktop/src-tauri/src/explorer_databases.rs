@@ -213,8 +213,9 @@ pub async fn change_tab_database(
     let server_version = match opened.session.connection().server_version().await {
         Ok(version) => version,
         Err(error) => {
+            let message = opened.hide_secrets(&error.to_string());
             opened.close().await;
-            return Err(error.to_string().into());
+            return Err(message.into());
         }
     };
     // The editor's safeguards, with this user's smart commit waiver (ADR-101).

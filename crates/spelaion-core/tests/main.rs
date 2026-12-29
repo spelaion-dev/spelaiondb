@@ -70,6 +70,7 @@ mod notebooks;
 mod object_actions;
 mod object_details;
 mod open;
+mod opening_secrets;
 mod oracle;
 mod oracle_reads;
 mod panics;
