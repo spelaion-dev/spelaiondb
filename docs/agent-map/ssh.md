@@ -95,6 +95,10 @@
   (`SshError::Timeout::command`). A secret's command (spelaion-config's
   `secrets.rs`, synchronous code) uses the same tree through `ProcessTree::spawn_sync` and
   `stop_sync`, with `OnDrop::Leave`: its tree is killed only at the time limit, never on drop.
+  Nothing waits for ever for a program that the system does not let us end, such as one under
+  `sudo` (SDB-818): `stop` and `stop_sync` have `STOP_WAIT` and say whether nothing is left, which
+  a message must follow (`spelaion_config::stop_said`); after a program closes its output use
+  `stop_closed`, and read its error output to the end with `ProcessTree::output_read`.
   A close (and a hop or kubectl that fails while opening) waits until every process of the tree has exited (`ProcessTree::stop`); a drop,
   such as a cancelled opening, stops it without waiting. A lost hop stops its command's tree at
   once (a watcher in `Tunnel::new`), leaving the state and its reason as they are, and nothing
