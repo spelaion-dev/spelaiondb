@@ -15,10 +15,13 @@ use russh::keys::PrivateKey;
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::server::{self, Auth, ChannelOpenHandle, Msg, Session};
 use russh::{Channel, ChannelOpenFailure};
-use spelaion_config::{ConnectionId, Engine, Resolver, Source, SystemBackend, TrustStore, load};
+use spelaion_config::{
+    ConnectionId, Engine, ResolvedConnection, Resolver, Source, SystemBackend, TrustStore, load,
+};
 use spelaion_core::{
-    BeyondTunnel, Engines, NotReached, OpenError, OpenOptions, ResultStore, RouteAddresses,
-    TunnelEnd, TunnelPool, Unreached, open_connection,
+    BeyondTunnel, Engines, FailureKind, NotReached, OpenError, OpenOptions, ResultStore,
+    RouteAddresses, StepKind, TestOptions, TestReport, TestScope, TunnelEnd, TunnelPool, Unreached,
+    open_connection, test_connection,
 };
 use spelaion_driver_api::{ConnectParams, Connection, Driver, DriverError, Secret};
 use spelaion_ssh::{HostInfo, Interaction, KnownHosts, SecretRequest};
@@ -127,27 +130,13 @@ impl Folder {
         engine: Engine,
         engines: &Engines,
     ) -> (OpenError, RouteAddresses) {
-        let config = load(Some(&self.0.join("repo")), &self.0.join("user"));
-        assert!(config.problems.is_empty(), "{:?}", config.problems);
-        let mut trust = TrustStore::load(&self.0.join("user")).unwrap();
-        trust.trust(&config).unwrap();
-        let id = ConnectionId {
-            source: Source::Workspace,
-            path: id.into(),
-        };
-        let resolved = Resolver::new(&config, &trust, &SystemBackend)
-            .resolve(&id)
-            .expect("resolving");
+        let resolved = self.resolve(id);
         let route = RouteAddresses::of(&resolved);
         let options = OpenOptions {
             tunnels: Arc::new(TunnelPool::new()),
-            known_hosts: KnownHosts {
-                team_files: Vec::new(),
-                user_file: None,
-                app_file: self.0.join("user/known_hosts"),
-            },
+            known_hosts: self.known_hosts(),
             interaction: Arc::new(Trusting),
-            password: (engine == Engine::Oracle).then(|| Secret::new("not-to-be-sent")),
+            password: password(engine),
             read_only_session: false,
         };
         let results = Arc::new(ResultStore::new());
@@ -156,6 +145,46 @@ impl Folder {
             Err(error) => (error, route),
         }
     }
+
+    /// The connection test of `engine`'s connection with `engines`.
+    async fn test(&self, engine: Engine, engines: &Engines) -> TestReport {
+        let options = TestOptions {
+            scope: TestScope::Full,
+            known_hosts: self.known_hosts(),
+            interaction: Arc::new(Trusting),
+            password: password(engine),
+            name: String::new(),
+        };
+        let resolved = Ok(self.resolve(engine.as_str()));
+        test_connection(resolved, engines, options, &|_| {}, std::future::pending()).await
+    }
+
+    fn known_hosts(&self) -> KnownHosts {
+        KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: self.0.join("user/known_hosts"),
+        }
+    }
+
+    fn resolve(&self, id: &str) -> ResolvedConnection {
+        let config = load(Some(&self.0.join("repo")), &self.0.join("user"));
+        assert!(config.problems.is_empty(), "{:?}", config.problems);
+        let mut trust = TrustStore::load(&self.0.join("user")).unwrap();
+        trust.trust(&config).unwrap();
+        let id = ConnectionId {
+            source: Source::Workspace,
+            path: id.into(),
+        };
+        Resolver::new(&config, &trust, &SystemBackend)
+            .resolve(&id)
+            .expect("resolving")
+    }
+}
+
+/// Oracle's connection asks for it: it looks at the credentials before it dials.
+fn password(engine: Engine) -> Option<Secret> {
+    (engine == Engine::Oracle).then(|| Secret::new("not-to-be-sent"))
 }
 
 impl Drop for Folder {
@@ -499,11 +528,68 @@ async fn every_engine_says_what_kubectl_answered() {
     every_engine_is_told("beyond-kube", &by_kubernetes(), TunnelEnd::Kubernetes, NODE).await;
 }
 
+/// What the connection test says of an engine's database that kubectl did not reach: at the step
+/// that logs in, at once, with the resource, the port and what kubectl wrote.
+fn test_told(engine: Engine, took: Duration, report: &TestReport) -> Result<(), String> {
+    let right = report.failed().is_some_and(|(_, step)| {
+        let failure = step.failure.as_ref().expect("a failed step says why");
+        matches!(step.kind, StepKind::Database { .. })
+            && failure.kind == FailureKind::HostUnreachable
+            && failure.message.contains("svc/db:4000")
+            && failure.message.matches(NODE).count() == 1
+    });
+    if right && took < AT_ONCE {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} in {took:?}:\n{}",
+            engine.as_str(),
+            report.diagnostics
+        ))
+    }
+}
+
+/// SDB-807.
+#[tokio::test(flavor = "multi_thread")]
+async fn testing_every_engine_says_what_kubectl_answered() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let folder = Folder::new("test-kube", "db.internal", Some(4000));
+    folder.all_through(&by_kubernetes(), LIMIT);
+    let engines = network_engines().into_iter().filter(|e| here(*e));
+    let asked = join_all(engines.map(|engine| {
+        let folder = &folder;
+        async move {
+            let started = Instant::now();
+            let report = folder.test(engine, &Engines::builtin()).await;
+            test_told(engine, started.elapsed(), &report)
+        }
+    }))
+    .await;
+    let wrong: Vec<String> = asked.into_iter().filter_map(Result::err).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The same with drivers of the test's own, so that it is tested where no plugin is.
+#[tokio::test(flavor = "multi_thread")]
+async fn testing_says_what_kubectl_answered_whatever_the_driver_does() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let folder = Folder::new("test-kube-own", "db.internal", Some(4000));
+    folder.all_through(&by_kubernetes(), LIMIT);
+    for (engine, goes_on) in [(Engine::Mongodb, true), (Engine::Postgres, false)] {
+        let engines = Engines::builtin().with_driver(Arc::new(Closes { engine, goes_on }));
+        let started = Instant::now();
+        let report = folder.test(engine, &engines).await;
+        if let Err(wrong) = test_told(engine, started.elapsed(), &report) {
+            panic!("{wrong}");
+        }
+    }
+}
+
 /// A driver that sees its connection close and, as `goes_on` says, tries again until the limit,
 /// as MongoDB's does, or ends with words about the tunnel's local end, as most do.
-struct Closes {
-    engine: Engine,
-    goes_on: bool,
+pub(crate) struct Closes {
+    pub(crate) engine: Engine,
+    pub(crate) goes_on: bool,
 }
 
 #[async_trait::async_trait]

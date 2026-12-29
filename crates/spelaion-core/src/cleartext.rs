@@ -11,7 +11,7 @@
 //! Anything else is refused before the driver is called: a SOCKS or HTTP proxy alone, AWS SSM
 //! alone or Kubernetes' port-forward (each carries the bytes as they are as far as this core
 //! can tell), and an engine other than MySQL and MariaDB. Every connection reaches its driver
-//! through `open::connect_driver`, which asks here first, so no path skips it.
+//! through `open::connect_through`, which asks here first, so no path skips it.
 
 use spelaion_config::{Engine, ResolvedConnection, engine_options};
 use spelaion_driver_api::{ConnectParams, TlsMode};

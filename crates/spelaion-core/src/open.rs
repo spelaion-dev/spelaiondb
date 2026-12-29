@@ -980,7 +980,7 @@ async fn open_for(
         });
     }
     let mut params = resolved.connect_params(options.password);
-    // Said before a tunnel or a port-forward is started for nothing; `connect_driver` asks
+    // Said before a tunnel or a port-forward is started for nothing; `connect_through` asks
     // again, the one gate every connection goes through (SDB-396).
     if let Some(reason) = crate::cleartext::refusal(&resolved, &params) {
         return Err(OpenError::Cleartext(reason));
@@ -1476,22 +1476,13 @@ fn readable(error: DriverError) -> DriverError {
 /// computer busy. Only an opening that already failed waits.
 const REASON_WAIT: Duration = Duration::from_secs(2);
 
-/// [`connect_through`] for who has already asked the tunnel for its target, or has no tunnel.
-pub(crate) async fn connect_driver(
-    driver: &dyn Driver,
-    resolved: &ResolvedConnection,
-    params: &ConnectParams,
-) -> Result<Box<dyn Connection>, OpenError> {
-    connect_through(driver, resolved, params, None).await
-}
-
 /// Connects the driver within the connection's `connect_timeout` (ADR-032). A local file is
 /// opened, not connected to: no limit there (DuckDB waits for another process's lock itself).
 ///
 /// `failures` is of the tunnel's forward the driver connects to. The driver only sees its local
 /// end close, and some go on trying until the limit, so the first one ends the opening with what
 /// the end of the tunnel answered (SDB-800).
-async fn connect_through(
+pub(crate) async fn connect_through(
     driver: &dyn Driver,
     resolved: &ResolvedConnection,
     params: &ConnectParams,

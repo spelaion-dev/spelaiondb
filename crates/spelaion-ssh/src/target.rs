@@ -18,6 +18,8 @@ const WORDS_WAIT: Duration = Duration::from_millis(500);
 /// The longest text of a server that is shown. A Kubernetes node's says the reason at its end,
 /// after the names of the pod and of its network, some 500 characters in.
 const LONGEST_ANSWER: usize = 1000;
+/// How an answer that was cut ends.
+pub const CUT: &str = " …";
 
 /// Where a forward leaves why its last connection did not reach the target. Public for the
 /// forwards that are not this crate's: Kubernetes' (`spelaion-core`).
@@ -177,14 +179,27 @@ fn meaning(reason: &ChannelOpenFailure) -> String {
 }
 
 /// A server's text on one line, without control characters (it is also written on terminals) and
-/// not longer than what is worth reading.
+/// not longer than what is worth reading. It is cut between words, never inside one, and then ends
+/// with [`CUT`]: whoever shows it replaces the secrets it knows, and has to know where the
+/// beginning of one may be (SDB-807).
 pub fn readable_answer(words: &str) -> String {
-    let line: String = words
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .take(LONGEST_ANSWER)
-        .collect();
-    line.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut line = String::new();
+    let mut length = 0;
+    for word in words.split(|c: char| c.is_whitespace() || c.is_control()) {
+        if word.is_empty() {
+            continue;
+        }
+        length += word.chars().count() + usize::from(!line.is_empty());
+        if length > LONGEST_ANSWER {
+            line.push_str(CUT);
+            break;
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    line
 }
 
 #[cfg(test)]
@@ -198,6 +213,21 @@ mod tests {
             host: host.into(),
             port: 5432,
         })
+    }
+
+    #[test]
+    fn a_long_answer_is_cut_between_words() {
+        let secret = "only-for-this-test";
+        for before in LONGEST_ANSWER - 30..LONGEST_ANSWER + 5 {
+            let answer = format!("no {} {secret} more", "x".repeat(before - 4));
+            let shown = readable_answer(&answer);
+            let kept = shown.strip_suffix(CUT).unwrap_or(&shown);
+            assert!(kept.chars().count() <= LONGEST_ANSWER);
+            assert!(answer.starts_with(kept));
+            assert_eq!(kept.len() < answer.len(), shown.ends_with(CUT));
+            assert!(shown.contains(secret) || !shown.contains("only"), "{shown}");
+        }
+        assert_eq!(readable_answer(&"x".repeat(LONGEST_ANSWER + 1)), CUT);
     }
 
     #[tokio::test]
