@@ -166,7 +166,11 @@
   again when the installer does not start. Before that it waits for `InstallQuestion` (SDB-809):
   `InstallRequested` goes to the main window whichever window installs, since only its page can
   ask over every window, and `connect.ts`'s `answerInstallRequest` answers with `update_answer`
-  through the same `mayEnd` as quitting. A copy that finds the lock taken keeps trying for it
+  through the same `mayEnd` as quitting. `endQuestions.ts` asks one question at a time, so an
+  update waits while quitting is asked about, and has the tabs written before a yes: on Windows the
+  installer ends the app without `RunEvent::Exit`, so `update_check` also writes them in the
+  plugin's `on_before_exit`. A main page that loads again answers no (`start_page`,
+  `InstallQuestion::page_started`), or the update would stay downloading (SDB-813). A copy that finds the lock taken keeps trying for it
   (`running.rs`'s `Count`). These tests run in CI's Linux job only.
   Update artifacts are signed only in the release workflow
   (`tauri.release.conf.json`, secret `TAURI_SIGNING_PRIVATE_KEY`); never commit a private key.
