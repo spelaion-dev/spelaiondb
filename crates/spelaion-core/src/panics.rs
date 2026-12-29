@@ -108,6 +108,9 @@ mod tests {
         assert!(!Panicked.to_string().contains("hunter2"));
     }
 
+    /// The entry goes to the app log and to standard error, which an MCP client may keep: it has
+    /// nothing that the app log or the connection test would hide. One test for all of it, since
+    /// the hook is the process's.
     #[test]
     fn the_log_entry_keeps_the_place_and_hides_secrets() {
         let entry = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
@@ -119,26 +122,11 @@ mod tests {
                 *seen.lock().unwrap() = panic_entry(info);
             }
         }));
-        let result = std::thread::Builder::new()
-            .name("panics-worker".into())
-            .spawn(|| panic!("could not connect to postgres://ann:hunter2@db/shop\nsecond line"))
-            .unwrap()
-            .join();
-        std::panic::set_hook(previous);
-        assert!(result.is_err());
-        let entry = entry.lock().unwrap().clone();
-        assert!(entry.contains("panics.rs:"), "{entry}");
-        assert!(entry.contains("thread panics-worker"), "{entry}");
-        assert!(entry.contains("could not connect"), "{entry}");
-        assert!(!entry.contains("hunter2"), "{entry}");
-        assert!(!entry.contains('\n'), "{entry}");
-    }
-
-    /// The entry goes to standard error too, which an MCP client may keep: it has nothing that the
-    /// app log would hide.
-    #[test]
-    fn a_message_is_hidden_as_the_app_log_and_the_connection_test_hide_one() {
-        for (message, shown) in [
+        let messages = [
+            (
+                "could not connect to postgres://ann:hunter2@db/shop\nsecond line",
+                "could not connect to postgres://***@db/shop second line",
+            ),
             ("refused token=abc123 at once", "refused token=*** at once"),
             (
                 "sent Authorization: Bearer abc123def",
@@ -146,8 +134,21 @@ mod tests {
             ),
             ("PGPASSWORD=abc123 psql", "PGPASSWORD=*** psql"),
             ("api_key: abc123", "api_key: ***"),
-        ] {
-            assert_eq!(hidden(message), shown);
+        ];
+        let entries = messages.map(|(message, _)| {
+            let result = std::thread::Builder::new()
+                .name("panics-worker".into())
+                .spawn(move || panic!("{message}"))
+                .unwrap()
+                .join();
+            assert!(result.is_err());
+            entry.lock().unwrap().clone()
+        });
+        std::panic::set_hook(previous);
+        for (entry, (_, shown)) in entries.iter().zip(messages) {
+            assert!(entry.contains("panics.rs:"), "{entry}");
+            let end = format!("thread panics-worker: {shown}");
+            assert!(entry.ends_with(&end), "{entry}");
         }
     }
 
