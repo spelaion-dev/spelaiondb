@@ -51,6 +51,15 @@ public, or a public repository that only holds releases.
   the core). `update_check` still finds the version through the signed `latest.json`, and
   `update_install` refuses those installs whatever the web view asks. Windows and macOS are
   unchanged.
+- **Only in the one copy that runs (2026-12-29, SDB-806):** on Windows the installer closes
+  whatever runs the program it replaces, and a passive one asks nothing. One app per personal
+  folder (`instance.rs`) does not rule out another copy: a second personal folder
+  (`SPELAION_USER_DIR`) is one. So nothing is downloaded or installed while another copy of the
+  same installed program runs, on any system, and the app says so. Each copy holds a shared lock
+  on a file of the system's user, named after the program (`running.rs`); the system frees it
+  however the copy ends. While an update is being written no window closes, and an installer that
+  does not start leaves the windows in sight. The `spelaiondb` CLI is still closed (SDB-648):
+  the AI client starts it again.
 
 ## Alternatives
 - **A token in the app to read the private releases:** a published secret. Refused.

@@ -72,11 +72,13 @@ Schema compare (ADR-070) is `SchemaCompareDialog.tsx`, opened from a schema's ex
   never waited for; the session closing drops it with a word (ADR-028). Internal runs (a
   result's rerun, pages, refreshes) keep calling `run`. `scripts/run-wait.test.mjs` tests it.
   SDB-377: the update's state is `src-tauri/src/update_state.rs` (unknown, switched off, up to
-  date, available with its install ready, downloading or failed, or not installed by the app),
+  date, available with its install ready, downloading, failed or refused because another copy is
+  open, or not installed by the app),
   so a failed download is installed again without a new check and its progress reaches the page
   (`UpdateChanged`); `update.rs` keeps the check, the signature and `SPELAION_NO_UPDATES`.
-  `app_lifecycle.rs` holds quitting (`Quit`: idle, sent, asking, quitting; the window's event
-  loop only touches atomics, never waits) and the folder switch (`Folder`, whose `FolderSwitch`
+  `app_lifecycle.rs` holds quitting (`Quit`: idle, sent, asking, quitting, installing an
+  update, when no window closes; the window's event loop only touches atomics, never waits) and
+  the folder switch (`Folder`, whose `FolderSwitch`
   guard settles it when dropped, so a failed or panicking switch never leaves the app unable to
   change folder). After a plugin change only new connections use the new engines; a session
   already open keeps its plugin process until it is closed (ADR-055), on purpose.
