@@ -26,6 +26,8 @@ mod jobs;
 mod launch;
 mod library;
 mod log_viewer;
+#[cfg(target_os = "macos")]
+mod mac_menu;
 mod mcp;
 mod notebook;
 mod open_folders;
@@ -8353,7 +8355,12 @@ pub fn run() {
 
     let typed = builder.invoke_handler();
     let setup_log = log.clone();
-    let built = tauri::Builder::default()
+    let app_builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let app_builder = app_builder
+        .menu(mac_menu::menu)
+        .on_menu_event(|app, event| mac_menu::on_event(app, &event));
+    let built = app_builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
