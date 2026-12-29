@@ -610,6 +610,21 @@ mod tests {
         }
     }
 
+    /// Whether [`parent_with_child`]'s child is in the job that says who is left. It is looked for
+    /// by its program and never counted: the console's process (`conhost`) is in the job too.
+    #[cfg(windows)]
+    fn ping_is_in_the_job(tree: &ProcessTree) -> bool {
+        use winsafe::{HPROCESS, co};
+        let job = &tree.inner.jobs.as_ref().expect("a job for the program").all;
+        let ids = job.query_process_id_list().unwrap();
+        ids.into_iter().any(|id| {
+            let access = co::PROCESS::QUERY_LIMITED_INFORMATION;
+            HPROCESS::OpenProcess(access, false, id as u32)
+                .and_then(|process| process.QueryFullProcessImageName(co::PROCESS_NAME::WIN32))
+                .is_ok_and(|path| path.to_ascii_lowercase().ends_with("\\ping.exe"))
+        })
+    }
+
     /// The synchronous entry point (a secret's command) puts the program in a tree too, and a
     /// stop on the calling thread leaves none of it.
     #[test]
@@ -686,34 +701,19 @@ mod tests {
         assert!(tree.alive());
         #[cfg(windows)]
         {
+            // Until the grandchild has attached to the console it inherits, killing its parent
+            // takes that console away and the grandchild dies while starting (SDB-264). Wait for
+            // its first line, written once it has started.
+            let waited = Instant::now();
+            while !std::fs::metadata(&ready).is_ok_and(|m| m.len() > 0) {
+                assert!(
+                    waited.elapsed() < Duration::from_secs(20),
+                    "the grandchild has started"
+                );
+                tokio::time::sleep(POLL).await;
+            }
             // `ping` started by `cmd` is in the job without being put there.
-            let job = &tree.inner.jobs.as_ref().expect("a job for the program").all;
-            let mut both = false;
-            for _ in 0..500 {
-                if job
-                    .query_basic_and_io_accounting_info()
-                    .unwrap()
-                    .active_processes
-                    == 2
-                {
-                    both = true;
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            assert!(both, "the grandchild is in the job");
-            // In the job is not started yet: until the grandchild has attached to the console
-            // it inherits, killing its parent takes that console away and the grandchild dies
-            // while starting (SDB-264). Wait for its first line, written once it has started.
-            let mut started = false;
-            for _ in 0..500 {
-                if std::fs::metadata(&ready).is_ok_and(|m| m.len() > 0) {
-                    started = true;
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            assert!(started, "the grandchild has started");
+            assert!(ping_is_in_the_job(&tree), "the grandchild is in the job");
         }
         #[cfg(unix)]
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -721,6 +721,8 @@ mod tests {
         // tree's.
         child.kill().await.unwrap();
         assert!(tree.alive(), "the orphaned grandchild is still in the tree");
+        #[cfg(windows)]
+        assert!(ping_is_in_the_job(&tree), "and it is not only the console");
         tree.kill();
         tree.wait_gone(Duration::from_secs(10)).await;
         assert!(!tree.alive(), "a process of the tree outlived the wait");
