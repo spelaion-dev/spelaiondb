@@ -16539,6 +16539,17 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await quitEdits.waitFor({ state: "detached" });
     assert.equal(app.exitCode, null, "Cancel keeps the app open");
     await shown.getByText("Updated: 1", { exact: false }).waitFor();
+    // Installing an update ends the app too: once it is downloaded the core asks the page, which
+    // asks the same (SDB-809). Only the core's request is simulated: nothing is installed.
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "install-requested", payload: {} }));
+    const installEdits = page.getByRole("dialog", { name: "Install the update with unsaved row changes?" });
+    await installEdits.waitFor();
+    assert.deepEqual(await installEdits.locator(".unsaved-edits-list li").allInnerTexts(), [editTab]);
+    await installEdits.getByRole("button", { name: "Install and discard" }).waitFor();
+    await shotBoth("11c2-install-unsaved-edits");
+    await installEdits.getByRole("button", { name: "Cancel", exact: true }).click();
+    await installEdits.waitFor({ state: "detached" });
+    await shown.getByText("Updated: 1", { exact: false }).waitFor();
     // Closing the folder asks the same before changing anything; Cancel keeps it (ADR-075:
     // adding a folder closes nothing, so it asks nothing).
     await closeFolderFromMenu("demo");

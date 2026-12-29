@@ -717,6 +717,7 @@
       "close": "Close with an open transaction?",
       "disconnect": "Disconnect with an open transaction?",
       "quit": "Quit with an open transaction?",
+      "install": "Install the update with an open transaction?",
       "folder": "Close the folder with an open transaction?"
     },
     "explanation_one": "This tab has a transaction open. Its session will end, and the server rolls back what was not committed:",
@@ -727,12 +728,14 @@
       "close": "Close and roll back",
       "disconnect": "Disconnect and roll back",
       "quit": "Quit and roll back",
+      "install": "Install and roll back",
       "folder": "Close folder and roll back"
     },
     "titleRunning": {
       "close": "Close while a query runs?",
       "disconnect": "Disconnect while a query runs?",
       "quit": "Quit while a query runs?",
+      "install": "Install the update while a query runs?",
       "folder": "Close the folder while a query runs?"
     },
     "running_one": "This tab's query is still running. It will be cancelled:",
@@ -741,12 +744,14 @@
       "close": "Close and cancel",
       "disconnect": "Disconnect and cancel",
       "quit": "Quit and cancel",
+      "install": "Install and cancel",
       "folder": "Close folder and cancel"
     },
     "titleUnsaved": {
       "close": "Close with unsaved row changes?",
       "disconnect": "Disconnect with unsaved row changes?",
       "quit": "Quit with unsaved row changes?",
+      "install": "Install the update with unsaved row changes?",
       "folder": "Close the folder with unsaved row changes?"
     },
     "unsaved_one": "This tab has row changes that were not applied. They will be lost:",
@@ -756,12 +761,14 @@
       "close": "Close and discard",
       "disconnect": "Disconnect and discard",
       "quit": "Quit and discard",
+      "install": "Install and discard",
       "folder": "Close folder and discard"
     },
     "titleUnkept": {
       "close": "Close the window with SQL that is not saved?",
       "disconnect": "Disconnect with SQL that is not saved?",
       "quit": "Quit with SQL that is not saved?",
+      "install": "Install the update with SQL that is not saved?",
       "folder": "Close the folder with SQL that is not saved?"
     },
     "unkept_one": "This tab's SQL is kept only in this window. It will be lost:",
@@ -771,12 +778,14 @@
       "close": "Close and discard",
       "disconnect": "Disconnect and discard",
       "quit": "Quit and discard",
+      "install": "Install and discard",
       "folder": "Close folder and discard"
     },
     "titleDiagram": {
       "close": "Close the window with a diagram that is not saved?",
       "disconnect": "Disconnect with a diagram that is not saved?",
       "quit": "Quit with a diagram that is not saved?",
+      "install": "Install the update with a diagram that is not saved?",
       "folder": "Close the folder with a diagram that is not saved?"
     },
     "diagram_one": "This diagram has changes that were not saved. They will be lost:",
@@ -786,6 +795,7 @@
       "close": "Close and discard",
       "disconnect": "Disconnect and discard",
       "quit": "Quit and discard",
+      "install": "Install and discard",
       "folder": "Close folder and discard"
     }
   },

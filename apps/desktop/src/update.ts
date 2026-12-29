@@ -73,8 +73,10 @@ export const useUpdate = create<UpdateStore>((set, get) => ({
     if (isInstalling(get().status)) return;
     set({ request: { kind: "idle" } });
     try {
-      // On success the app restarts and this never returns.
+      // On success the app restarts and this never returns. It does when the person, asked what
+      // quitting asks, went on working (SDB-809): the update stays offered.
       await call(commands.updateInstall());
+      set({ status: await call(commands.updateStatus()) });
     } catch (e) {
       // A failed download is the core's state (it says why, and Install tries again); a
       // refusal is the answer to this click.

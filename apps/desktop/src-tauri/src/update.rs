@@ -9,7 +9,10 @@
 //! and `update_install` refuses them (SDB-198).
 //!
 //! An update is installed only in the one copy of this program that runs (SDB-806): the
-//! installer of Windows closes the others without asking.
+//! installer of Windows closes the others without asking. Installing ends the app, so once the
+//! update is downloaded the main window asks what it asks before quitting (SDB-809).
+
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -18,6 +21,7 @@ use tauri::utils::config::BundleType;
 use tauri::{AppHandle, Manager as _, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tauri_specta::Event as _;
+use tokio::sync::oneshot;
 
 use spelaion_core::AppLog;
 use spelaion_core::running::{Alone, Running};
@@ -25,7 +29,7 @@ use spelaion_core::running::{Alone, Running};
 use crate::CmdResult;
 use crate::app_lifecycle::Quit;
 pub use crate::update_state::UpdateStatus;
-use crate::update_state::{Found, NotInstalled, UpdateChanged, UpdateState};
+use crate::update_state::{Ended, Found, NotInstalled, UpdateChanged, UpdateState};
 
 /// Where the app looks for `latest.json`: the latest public release (ADR-021). Releases are
 /// published as "latest" (not as pre-releases), which this address follows.
@@ -97,6 +101,52 @@ fn program(app: &AppHandle) -> std::io::Result<std::path::PathBuf> {
     std::env::current_exe()
 }
 
+/// An update is ready to be installed, which ends the app (SDB-809): the main window's page asks
+/// whatever quitting would, over every window, and answers with `update_answer`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+pub struct InstallRequested {}
+
+/// The question an update waits for before it is installed.
+#[derive(Default)]
+pub struct InstallQuestion(Mutex<Option<oneshot::Sender<bool>>>);
+
+impl InstallQuestion {
+    /// Asks through `send`. Whether the update may be installed: not when it could not be asked.
+    async fn ask(&self, send: impl FnOnce() -> Result<(), String>) -> Result<(), NotInstalled> {
+        let (answer, answered) = oneshot::channel();
+        *self.pending() = Some(answer);
+        send().map_err(NotInstalled::Failed)?;
+        match answered.await {
+            Ok(true) => Ok(()),
+            Ok(false) | Err(_) => Err(NotInstalled::Declined),
+        }
+    }
+
+    /// The person's answer; nothing when nothing waits for one.
+    fn answer(&self, install: bool) {
+        if let Some(question) = self.pending().take() {
+            let _ = question.send(install);
+        }
+    }
+
+    fn pending(&self) -> std::sync::MutexGuard<'_, Option<oneshot::Sender<bool>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Brings the main window forward, which may not be the one the update is installed from, and
+/// asks its page.
+fn ask_main_window(app: &AppHandle) -> Result<(), String> {
+    let main = app
+        .get_webview_window(crate::windows::MAIN)
+        .ok_or("the main window is closed")?;
+    let _ = main.unminimize();
+    let _ = main.set_focus();
+    InstallRequested {}
+        .emit_to(app, crate::windows::MAIN)
+        .map_err(|e| e.to_string())
+}
+
 /// A window that may have been hidden.
 trait Hidden: Send {
     fn show_again(&self);
@@ -108,20 +158,27 @@ impl Hidden for tauri::WebviewWindow {
     }
 }
 
-/// Installs what was downloaded, unless another copy runs. Meanwhile no window closes: ending
-/// halfway could leave half a program, since an AppImage is written over the one there is. When
-/// it fails, `windows` are shown again: on Windows the plugin hides them before it starts the
-/// installer, which may not start.
+/// Installs what was downloaded, unless another copy runs or the person, once `asked`, goes on
+/// working. Meanwhile no window closes: ending halfway could leave half a program, since an
+/// AppImage is written over the one there is. When it fails, `windows` are shown again: on
+/// Windows the plugin hides them before it starts the installer, which may not start.
 async fn install_alone<W: Hidden>(
     this: &ThisCopy,
     quit: &Quit,
-    windows: Vec<W>,
+    asked: impl Future<Output = Result<(), NotInstalled>>,
+    windows: impl FnOnce() -> Vec<W>,
     install: impl FnOnce() -> Result<(), String> + Send + 'static,
 ) -> Result<(), NotInstalled> {
+    // Nobody is asked about an update that cannot be installed.
+    drop(this.alone()?);
+    asked.await?;
+    // Another copy may have opened while the person answered.
     let _alone = this.alone()?;
     let _installing = quit
         .installing()
         .ok_or_else(|| NotInstalled::Failed("SpelaionDB is closing".into()))?;
+    // Those left: answering may have closed some.
+    let windows = windows();
     // Off the async threads: on Linux it may wait for a password.
     let installed = tauri::async_runtime::spawn_blocking(install)
         .await
@@ -271,12 +328,14 @@ pub async fn update_status(pending: State<'_, PendingUpdate>) -> CmdResult<Updat
 /// come back with their SQL, not executed (AGENTS.md). Refused for an install the app cannot
 /// replace (see `update_method`), whatever the web view asks. The download's progress goes to
 /// the page (`UpdateChanged`); when it fails, the update stays to be installed again (SDB-377).
-/// Nothing is installed while another copy of the app runs (SDB-806).
+/// Nothing is installed while another copy of the app runs (SDB-806), nor until the main window
+/// asked what would be lost (SDB-809); it returns when the person chose to go on working.
 #[command]
 pub async fn update_install(
     app: AppHandle,
     pending: State<'_, PendingUpdate>,
     this: State<'_, ThisCopy>,
+    question: State<'_, InstallQuestion>,
     state: State<'_, crate::AppState>,
 ) -> CmdResult<()> {
     if let Some(reason) = refusal(this_install(&app)) {
@@ -285,7 +344,7 @@ pub async fn update_install(
     let changed = |status| {
         let _ = UpdateChanged { status }.emit(&app);
     };
-    crate::update_state::install(
+    let ended = crate::update_state::install(
         &pending,
         |update, progress| async {
             // Asked again to install it, since one may open meanwhile: this is only to say it
@@ -295,14 +354,16 @@ pub async fn update_install(
                 .download(progress, || {})
                 .await
                 .map_err(|e| NotInstalled::Failed(e.to_string()))?;
-            let windows = app
-                .webview_windows()
-                .into_values()
-                .filter(|window| window.is_visible().unwrap_or(true))
-                .collect();
+            let windows = || {
+                app.webview_windows()
+                    .into_values()
+                    .filter(|window| window.is_visible().unwrap_or(true))
+                    .collect()
+            };
+            let asked = question.ask(|| ask_main_window(&app));
             // On Windows this ends the app, and its installer starts the new version. The
             // signature is checked once more.
-            install_alone(&this, &state.quit, windows, move || {
+            install_alone(&this, &state.quit, asked, windows, move || {
                 update.install(&installer).map_err(|e| e.to_string())
             })
             .await
@@ -310,7 +371,25 @@ pub async fn update_install(
         &changed,
     )
     .await?;
-    app.restart()
+    match ended {
+        Ended::Installed => app.restart(),
+        Ended::Declined => Ok(()),
+    }
+}
+
+/// The main window's answer to [`InstallRequested`]: `install` when nothing would be lost, or the
+/// person accepted losing it.
+#[command]
+pub async fn update_answer(
+    install: bool,
+    window: tauri::Window,
+    question: State<'_, InstallQuestion>,
+) -> CmdResult<()> {
+    if window.label() != crate::windows::MAIN {
+        return Err("only the main window answers for the whole app".into());
+    }
+    question.answer(install);
+    Ok(())
 }
 
 /// Opens the latest release's page in the system's browser, for an install that is updated by
@@ -374,10 +453,16 @@ mod tests {
         let shown = Arc::new(AtomicBool::new(false));
         let meanwhile = Arc::new(std::sync::Mutex::new(None));
         let (asked, heard) = (quit.clone(), meanwhile.clone());
-        let ended = install_alone(this, quit, vec![Window(shown.clone())], move || {
-            *heard.lock().unwrap() = Some(asked.close_requested(true));
-            outcome
-        })
+        let ended = install_alone(
+            this,
+            quit,
+            async { Ok(()) },
+            || vec![Window(shown.clone())],
+            move || {
+                *heard.lock().unwrap() = Some(asked.close_requested(true));
+                outcome
+            },
+        )
         .await;
         let meanwhile = *meanwhile.lock().unwrap();
         (meanwhile, shown.load(Ordering::SeqCst), ended)
@@ -396,6 +481,67 @@ mod tests {
         assert_eq!(ran, Some(CloseDecision::Stay), "no window closes meanwhile");
         assert_eq!(ended, Ok(()));
         drop(one);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// Installs once the person answers `answers`, which gets the question; whether the
+    /// installer ran, and how it ended.
+    async fn asked_first(
+        this: &ThisCopy,
+        quit: &Quit,
+        answers: impl FnOnce(&InstallQuestion),
+    ) -> (bool, Result<(), NotInstalled>) {
+        let question = InstallQuestion::default();
+        let ran = Arc::new(AtomicBool::new(false));
+        let runs = ran.clone();
+        let asked = question.ask(|| {
+            answers(&question);
+            Ok(())
+        });
+        let none = Vec::<Window>::new;
+        let ended = install_alone(this, quit, asked, none, move || {
+            runs.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+        (ran.load(Ordering::SeqCst), ended)
+    }
+
+    /// SDB-809: it closed the app whatever was open in it.
+    #[tokio::test]
+    async fn an_update_is_installed_only_once_the_person_agreed() {
+        let quit = Quit::default();
+        let this = ThisCopy(None);
+        let (ran, ended) = asked_first(&this, &quit, |question| question.answer(false)).await;
+        assert!(!ran, "the installer never starts");
+        assert_eq!(ended, Err(NotInstalled::Declined));
+        assert_eq!(
+            quit.close_requested(false),
+            CloseDecision::AskTheUi,
+            "and the app closes as before"
+        );
+        quit.cancelled();
+        let (ran, ended) = asked_first(&this, &quit, |question| question.answer(true)).await;
+        assert!(ran);
+        assert_eq!(ended, Ok(()));
+        // A page that is asked nothing answers nothing.
+        InstallQuestion::default().answer(true);
+    }
+
+    #[tokio::test]
+    async fn a_copy_opened_while_the_person_answered_is_not_closed() {
+        let folder = std::env::temp_dir().join(format!("spelaion-asked-{}", std::process::id()));
+        let quit = Quit::default();
+        let this = copy(&folder);
+        let mut other = None;
+        let (ran, ended) = asked_first(&this, &quit, |question| {
+            other = Some(copy(&folder));
+            question.answer(true);
+        })
+        .await;
+        assert!(!ran);
+        assert_eq!(ended, Err(NotInstalled::OtherCopyOpen));
+        drop((this, other));
         let _ = std::fs::remove_dir_all(folder);
     }
 
@@ -418,7 +564,14 @@ mod tests {
         let quit = Quit::default();
         let shown = Arc::new(AtomicBool::new(false));
         let windows = vec![Window(shown.clone())];
-        let ended = install_alone(&ThisCopy(None), &quit, windows, || panic!("on purpose")).await;
+        let ended = install_alone(
+            &ThisCopy(None),
+            &quit,
+            async { Ok(()) },
+            || windows,
+            || panic!("on purpose"),
+        )
+        .await;
         assert!(ended.is_err() && shown.load(Ordering::SeqCst));
     }
 
