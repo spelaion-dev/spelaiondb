@@ -509,33 +509,34 @@ try {
   // 500 ms) first: a step that has just switched the theme would otherwise catch the 120 ms
   // colour transitions half way, with grey text on a grey surface. Endless ones (spinners) are
   // not waited for.
-  const settled = () => page.evaluate((cap) => Promise.race([
+  // `target` is another window's page: a results window, or a connection's own.
+  const settled = (target = page) => target.evaluate((cap) => Promise.race([
     Promise.all(document.getAnimations()
       .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime))
       .map((animation) => animation.finished.catch(() => {}))),
     new Promise((done) => setTimeout(done, cap)),
   ]), 500);
-  const shot = async (name) => {
-    await settled();
-    await page.screenshot({ path: join(shots, `${name}.png`) });
+  const shot = async (name, target = page) => {
+    await settled(target);
+    await target.screenshot({ path: join(shots, `${name}.png`) });
   };
   // The other theme for a screenshot, where Settings cannot open (over a dialog or a question):
   // what preferences.ts applyTheme does (the attribute, then the event the result grid, a
   // canvas, repaints on), then two frames so the shot has the new colors. Returns the function
   // that puts the theme back.
-  const lookOf = async (theme) => {
-    const before = await page.evaluate(async (value) => {
+  const lookOf = async (theme, target = page) => {
+    const before = await target.evaluate(async (value) => {
       const previous = document.documentElement.dataset.theme;
       document.documentElement.dataset.theme = value;
       window.dispatchEvent(new Event("spelaion-themechange"));
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
       return previous;
     }, theme);
-    return () => lookOf(before);
+    return () => lookOf(before, target);
   };
-  const darkShot = async (name) => {
-    const back = await lookOf("dark");
-    await shot(name);
+  const darkShot = async (name, target = page) => {
+    const back = await lookOf("dark", target);
+    await shot(name, target);
     await back();
   };
   // An engine mark drew its file: the mask, painted, or the multicolored file as the background
@@ -651,25 +652,25 @@ try {
   // Two frames drawn: what a key, a click or an answer already in the page changes is on screen
   // by then (its handler ran when the event was dispatched, and React drew the state it set).
   // A check that something did not happen waits for this instead of a fixed sleep (SDB-654).
-  const twoFrames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const twoFrames = (target = page) => target.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   // The page as a window of `width`×`height` draws it, then back to the real window. A bigger
   // interface size is a smaller page: the smallest window (900×600) at 150 % is 600×400.
-  const atSize = async (width, height, check) => {
-    const cdp = await page.context().newCDPSession(page);
+  const atSize = async (width, height, check, target = page) => {
+    const cdp = await target.context().newCDPSession(target);
     await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 0, mobile: false });
     try {
-      await twoFrames();
-      await settled();
+      await twoFrames(target);
+      await settled(target);
       await check(`${width}×${height}`);
     } finally {
       await cdp.send("Emulation.clearDeviceMetricsOverride");
       await cdp.detach();
-      await twoFrames();
+      await twoFrames(target);
     }
   };
-  // The controls of the bars found by `selector` in the active tab that their bar cuts, or that
-  // are drawn one over another (SDB-736).
-  const clashes = (selector) => page.locator(".tab-panel:not([hidden])").evaluate((tab, selector) => {
+  // The controls of the bars found by `selector` in the active tab, or in `root`, that their bar
+  // cuts, or that are drawn one over another (SDB-736).
+  const clashes = (selector, root = page.locator(".tab-panel:not([hidden])")) => root.evaluate((tab, selector) => {
     const found = [];
     const name = (element) => element.getAttribute("aria-label") || element.textContent.trim();
     for (const bar of tab.querySelectorAll(selector)) {
@@ -693,7 +694,7 @@ try {
     const button = [...el.querySelectorAll("button, input")].find((candidate) => (candidate.textContent.trim() || candidate.getAttribute("aria-label")) === label);
     if (!button) return [`${label} is not in the bar`];
     const box = button.getBoundingClientRect();
-    const panel = el.closest(".tab-panel").getBoundingClientRect();
+    const panel = el.closest(".tab-panel, .results-window").getBoundingClientRect();
     const found = [];
     if (box.left < panel.left || box.right > Math.min(panel.right, window.innerWidth) || box.top < panel.top || box.bottom > window.innerHeight) {
       found.push(`${label} ends at ${Math.round(box.right)} px, its tab at ${Math.round(panel.right)}`);
@@ -5711,7 +5712,7 @@ try {
           lineStrong,
           logo: !!el.querySelector(".object-bar .engine-icon"),
           tools: !!el.querySelector(".object-bar .object-tools .result-tools .export-button"),
-          reattach: [...el.querySelectorAll(".object-bar > button")].map((b) => b.textContent),
+          reattach: [...el.querySelectorAll(".object-bar .object-end > button")].map((b) => b.textContent),
           editShown: !!edit && edit.getClientRects().length > 0,
           resultTabs: el.querySelectorAll(".result-tabs, .result-tab-list").length,
         };
@@ -8719,6 +8720,79 @@ try {
       await closing.waitFor({ state: "detached" });
     }
     assert.deepEqual(problems, [], "the tools of a table's tab");
+    await deleteConnection(production);
+  }
+
+  step("a narrow results window: the result's tools and Re-attach results are whole and apart, on one line each, in both languages (SDB-801)");
+  {
+    const LABELS = {
+      en: ["Refresh", "Filter rows", "Export…", "Show as chart", "Transpose rows", "Re-attach results"],
+      es: ["Recargar", "Filtrar filas", "Exportar…", "Ver como gráfico", "Trasponer filas", "Volver a acoplar los resultados"],
+    };
+    const production = "Invoices of every shop";
+    await productionConnection(production, "narrow-window.sqlite", "CREATE TABLE invoices (id INTEGER PRIMARY KEY, total REAL); INSERT INTO invoices (total) VALUES (1.5), (3), (4.5);");
+    const problems = [];
+    const ROWS_QUERY = "with recursive n(i) as (select 1 union all select i + 1 from n where i < 60) select i as id, i * 1.5 as total from n";
+    // Without a type, with one, whose badge does not give way, and with the picker of a run of
+    // several results as well.
+    for (const [connection, sql, name] of [["Shop (SQLite)", ROWS_QUERY, "no type"], [production, ROWS_QUERY, "production"], [production, `${ROWS_QUERY}; ${ROWS_QUERY};`, "several results"]]) {
+      const panel = await newQuery(connection, sql);
+      await run(panel);
+      await panel.locator(ROWS, { hasText: "60 rows" }).waitFor();
+      const [results] = await Promise.all([
+        page.context().waitForEvent("page"),
+        panel.getByRole("button", { name: "Show results in a new window" }).click(),
+      ]);
+      const view = results.locator(".results-window");
+      const bar = view.locator(".object-bar");
+      const grid = view.locator(".grid-scroller");
+      await grid.waitFor();
+      await inBothLanguages(async (language) => {
+        await results.waitForFunction((expected) => document.documentElement.lang === expected, language);
+        const reattach = bar.getByRole("button", { name: LABELS[language].at(-1), exact: true });
+        // The results of a script have no Refresh.
+        const labels = LABELS[language].slice(name === "several results" ? 1 : 0);
+        // The smallest window (900×600) at 100, 112, 125 and 150 %, and one that is not short.
+        for (const [width, height] of [[1400, 900], [900, 600], [800, 533], [720, 480], [600, 400], [600, 560]]) {
+          await atSize(width, height, async (size) => {
+            const found = [...(await notInSight(bar, labels)), ...(await clashes(".object-bar, .object-status", view))];
+            // `clashes` forgives a pixel, and a text on several lines cuts nothing.
+            const gap = await bar.evaluate((el) => el.querySelector(".export-button").getBoundingClientRect().left - el.querySelector(".result-filter").getBoundingClientRect().right);
+            if (gap < 3) found.push(`the filter ends ${gap.toFixed(1)} px before Export…`);
+            const apart = await bar.evaluate((el) => {
+              const refresh = el.querySelector(".result-refresh");
+              return refresh ? el.querySelector(".result-filter").getBoundingClientRect().left - refresh.getBoundingClientRect().right : 0;
+            });
+            if (apart > 12) found.push(`the filter starts ${Math.round(apart)} px after Refresh`);
+            const lines = await reattach.evaluate((el) => {
+              const range = document.createRange();
+              range.selectNodeContents(el);
+              return new Set([...range.getClientRects()].map((line) => Math.round(line.top))).size;
+            });
+            if (lines > 1) found.push(`${LABELS[language].at(-1)} takes ${lines} lines`);
+            if (name === "several results") {
+              const picker = await bar.locator(".result-tab-list").evaluate((el) => el.getBoundingClientRect().width);
+              const seen = await bar.locator(".object-result-tabs").evaluate((el) => el.getBoundingClientRect().width);
+              if (seen < 70 || seen < picker - 1) found.push(`${Math.round(seen)} px of the result picker are seen`);
+            }
+            const rows = await grid.evaluate((el) => (el.clientHeight - 34) / 24);
+            if (rows < 5) found.push(`${rows.toFixed(1)} rows are seen`);
+            if (found.length) problems.push(`${name} in ${language}, ${size}: ${found.join("; ")}`);
+          }, results);
+        }
+        for (const [width, height] of [[900, 600], [720, 480], [600, 400]]) {
+          const picture = `sdb-801-${name.replaceAll(" ", "-")}-${width}-${language}`;
+          await atSize(width, height, () => shot(`${picture}-light`, results), results);
+          await atSize(width, height, () => darkShot(`${picture}-dark`, results), results);
+        }
+      });
+      await Promise.all([results.waitForEvent("close"), bar.getByRole("button", { name: "Re-attach results" }).click()]);
+      await panel.locator(".results-detached").waitFor({ state: "detached" });
+      const closing = page.locator(`[id="${await page.locator(".tabbar .tab.active").getAttribute("id")}"]`);
+      await page.keyboard.press("Control+w");
+      await closing.waitFor({ state: "detached" });
+    }
+    assert.deepEqual(problems, [], "the tools of a results window");
     await deleteConnection(production);
   }
 

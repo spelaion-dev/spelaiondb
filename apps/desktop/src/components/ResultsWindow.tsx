@@ -76,10 +76,14 @@ export function ResultsWindow({ context }: { context: ResultsContext }) {
     <div className="results-window object-panels">
       <div className="object-panel">
         <div className="object-bar">
-          <ObjectSource connection={mirror?.connection ?? null} name={t("detach.heading", { name: mirror?.name ?? "" })} />
-          <div className="object-result-tabs" ref={setTabsSlot} />
-          <div className="object-tools" role="toolbar" aria-label={t("detach.tools")} ref={setToolsSlot} />
-          <button title={t("detach.reattachHint")} onClick={reattach}>{t("detach.reattach")}</button>
+          <div className="object-lead">
+            <ObjectSource connection={mirror?.connection ?? null} name={t("detach.heading", { name: mirror?.name ?? "" })} />
+            <div className="object-result-tabs" ref={setTabsSlot} />
+          </div>
+          <div className="object-end">
+            <div className="object-tools" role="toolbar" aria-label={t("detach.tools")} ref={setToolsSlot} />
+            <button title={t("detach.reattachHint")} onClick={reattach}>{t("detach.reattach")}</button>
+          </div>
         </div>
         <ScreenBoundary screen="results window" className="results-pane">
           <div className="results-pane">
