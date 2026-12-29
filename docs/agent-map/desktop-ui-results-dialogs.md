@@ -86,7 +86,9 @@
 - The other object tabs reuse those classes (SDB-611). `ObjectSource` (`ObjectBar.tsx`) draws
   the left of every `.object-bar` (logo, connection, type badge, `.object-name` with
   `title="schema.object"`); table data, `TableDetailsView` and `ResultsWindow` all use it.
-  `ResultsWindow` is a raised `.object-panel` whose children are `.object-bar`
+  `ResultsWindow` is a raised `.object-panel` whose children are `.object-bar` (`.object-lead`
+  with the source and the result picker, then `.object-end` with `.object-tools` and Re-attach
+  results, which goes to a second row as one, SDB-801)
   and `.results-pane` (whose `.object-edit-row` stays empty: `editingState` is `detached`, ADR-083);
   it passes `objectLayout` with `tabs` (`.object-result-tabs`, where `Results` portals
   `ResultTabList` only when the run holds several results, or one result beside messages that

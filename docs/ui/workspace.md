@@ -31,6 +31,9 @@ Part of the [Desktop UI guidelines](../ui-guidelines.md).
   cut first, then the filter narrows, then the names are cut. The connection's type badge and the
   Read-only session chip are never cut: where not even the least of the rest fits beside them, the
   tools go to a second row.
+- In a results window the tools and Re-attach results are whole and apart too, each button's name
+  on one line (SDB-801): where the least of the names and of the result picker does not fit beside
+  them, both go together to a second row.
 - State a filter's scope where it matters: the current table page, loaded query rows, or the
   full result. Do not imply a local result filter searches data that has not been loaded.
   Keep filtering, copying and exporting consistent with the core's view of the result.
