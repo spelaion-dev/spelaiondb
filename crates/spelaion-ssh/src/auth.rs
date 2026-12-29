@@ -9,7 +9,7 @@ use russh::keys::agent::client::{AgentClient, AgentStream};
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKey};
 use spelaion_driver_api::Secret;
 
-use crate::target::without_turning_marks;
+use crate::target::readable_question;
 use crate::tunnel::HopHandler;
 use crate::{AuthMethod, HopSpec, Interaction, SecretRequest, SshError};
 
@@ -390,13 +390,7 @@ async fn with_challenge(
             } => {
                 let mut answers = Vec::with_capacity(prompts.len());
                 for prompt in prompts {
-                    let request = SecretRequest::Challenge {
-                        hop,
-                        host: spec.host.clone(),
-                        instructions: without_turning_marks(&instructions),
-                        prompt: without_turning_marks(&prompt.prompt),
-                        echo: prompt.echo,
-                    };
+                    let request = challenge(hop, spec, &instructions, &prompt.prompt, prompt.echo);
                     answers.push(
                         ui.ask_secret(&request)
                             .await
@@ -413,6 +407,23 @@ async fn with_challenge(
         }
     }
     Ok(false)
+}
+
+/// One of a server's own questions, whose words are the server's.
+fn challenge(
+    hop: usize,
+    spec: &HopSpec,
+    instructions: &str,
+    prompt: &str,
+    echo: bool,
+) -> SecretRequest {
+    SecretRequest::Challenge {
+        hop,
+        host: spec.host.clone(),
+        instructions: readable_question(instructions),
+        prompt: readable_question(prompt),
+        echo,
+    }
 }
 
 #[cfg(test)]
@@ -505,6 +516,31 @@ mod tests {
             password: None,
             command: None,
         }
+    }
+
+    /// A server's question may not read as another one, nor act on a terminal.
+    #[test]
+    fn a_servers_question_has_only_text_and_its_lines() {
+        let asked = challenge(
+            1,
+            &spec(),
+            "Choose:\r\n\t1. push\u{7}\n\u{1b}[2J2. code",
+            "\u{202e}edoC\u{202c} for\u{9b}K bob\0: ",
+            true,
+        );
+        let SecretRequest::Challenge {
+            hop,
+            host,
+            instructions,
+            prompt,
+            echo,
+        } = asked
+        else {
+            panic!("it is a challenge");
+        };
+        assert_eq!((hop, host.as_str(), echo), (1, "bastion", true));
+        assert_eq!(instructions, "Choose:\n\t1. push\n[2J2. code");
+        assert_eq!(prompt, "edoC forK bob: ");
     }
 
     async fn load(name: &str, ui: &Arc<Answers>) -> Result<PrivateKey, SshError> {

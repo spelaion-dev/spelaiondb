@@ -9,6 +9,7 @@
 //! form, the ones answered in a dialog) and anything shaped like a credential become `***`.
 
 use std::future::Future;
+use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -1637,14 +1638,16 @@ impl Redactor {
 
     pub fn redact(&self, text: &str) -> String {
         let mut out = text.to_string();
+        let secrets = self.secrets.lock().expect("lock poisoned");
         // Before anything inside them is replaced.
         for login in self.logins.lock().expect("lock poisoned").iter() {
-            out = replace_encoded(&out, login);
+            out = replace_encoded(&out, login, &secrets);
         }
-        for secret in self.secrets.lock().expect("lock poisoned").iter() {
+        for secret in secrets.iter() {
             out = replace_secret(&out, secret);
             out = replace_answered_secret(&out, secret);
         }
+        drop(secrets);
         let out = redact_url_credentials(&out);
         let out = redact_auth_headers(&out);
         redact_key_values(&out)
@@ -1740,27 +1743,30 @@ impl Redactor {
     }
 }
 
-/// Every occurrence of `secret`. A very short one only as a whole word, so the rest of the
-/// text stays readable.
+/// Where `secret` is in `text`. A very short one only as a whole word, so the rest of the text
+/// stays readable.
+fn places_of<'a>(text: &'a str, secret: &'a str) -> impl Iterator<Item = Range<usize>> + 'a {
+    let short = secret.chars().count() < 4;
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    text.match_indices(secret)
+        .map(|(at, found)| at..at + found.len())
+        .filter(move |place| {
+            !short
+                || !(word(text[..place.start].chars().next_back())
+                    || word(text[place.end..].chars().next()))
+        })
+}
+
+/// Every occurrence of `secret`, as [`places_of`] finds it.
 fn replace_secret(text: &str, secret: &str) -> String {
-    if secret.chars().count() >= 4 {
-        return text.replace(secret, REDACTED);
-    }
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find(secret) {
-        let before = rest[..at].chars().next_back();
-        let after = rest[at + secret.len()..].chars().next();
-        let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-        out.push_str(&rest[..at]);
-        if word(before) || word(after) {
-            out.push_str(secret);
-        } else {
-            out.push_str(REDACTED);
-        }
-        rest = &rest[at + secret.len()..];
+    let mut last = 0;
+    for place in places_of(text, secret) {
+        out.push_str(&text[last..place.start]);
+        out.push_str(REDACTED);
+        last = place.end;
     }
-    out.push_str(rest);
+    out.push_str(&text[last..]);
     out
 }
 
@@ -1788,18 +1794,49 @@ fn login_in_base64(login: &str) -> Vec<String> {
 }
 
 /// Every text in base64 that holds `login`, whole: the characters beside it have some of its bits.
-fn replace_encoded(text: &str, login: &str) -> String {
+/// Some of those may be no base64 (`/` and `_` are in paths and names), so what they were the
+/// beginning or the end of is not left in halves, which nothing would find later (SDB-819): one of
+/// `secrets` goes whole, and the name of a secret stays, for the rules that hide its value.
+fn replace_encoded(text: &str, login: &str, secrets: &[String]) -> String {
     let encoded = |c: char| c.is_ascii_alphanumeric() || "+/-_".contains(c);
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find(login) {
-        out.push_str(rest[..at].trim_end_matches(encoded));
-        out.push_str(REDACTED);
-        rest = rest[at..]
-            .trim_start_matches(encoded)
-            .trim_start_matches('=');
+    if !text.contains(login) {
+        return text.to_string();
     }
-    out.push_str(rest);
+    let known: Vec<Range<usize>> = secrets
+        .iter()
+        .flat_map(|secret| places_of(text, secret))
+        .collect();
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    while let Some(at) = text[last..].find(login).map(|at| last + at) {
+        let mut start = last + text[last..at].trim_end_matches(encoded).len();
+        let own = at + login.len();
+        let mut end = text.len() - text[own..].trim_start_matches(encoded).len();
+        let beside = text[own..end].to_ascii_lowercase();
+        let name = SECRET_KEYS
+            .iter()
+            .chain(AUTH_SCHEMES)
+            .filter(|name| beside.ends_with(*name))
+            .map(|name| name.len())
+            .max();
+        match name {
+            Some(length) => end -= length,
+            None => end = text.len() - text[end..].trim_start_matches('=').len(),
+        }
+        let (run_start, run_end) = (start, end);
+        for place in &known {
+            if place.start < run_start && place.end > run_start {
+                start = start.min(place.start).max(last);
+            }
+            if place.start < run_end && place.end > run_end {
+                end = end.max(place.end);
+            }
+        }
+        out.push_str(&text[last..start]);
+        out.push_str(REDACTED);
+        last = end;
+    }
+    out.push_str(&text[last..]);
     out
 }
 
@@ -1854,13 +1891,19 @@ fn redact_url_credentials(text: &str) -> String {
     out
 }
 
+/// The words before the credentials of an `Authorization` header.
+const AUTH_SCHEMES: &[&str] = &["basic", "bearer"];
+
 /// `Basic …` and `Bearer …` credentials, as in an `Authorization` header.
 fn redact_auth_headers(text: &str) -> String {
     let mut out = text.to_string();
-    for scheme in ["basic ", "bearer "] {
+    for scheme in AUTH_SCHEMES {
+        let scheme = format!("{scheme} ");
         let mut result = String::with_capacity(out.len());
         let mut rest = out.as_str();
-        while let Some(at) = rest.to_ascii_lowercase().find(scheme) {
+        // Once for the whole text: a server's answer may be very long (SDB-819).
+        let lower = out.to_ascii_lowercase();
+        while let Some(at) = lower[out.len() - rest.len()..].find(&scheme) {
             let start = at + scheme.len();
             result.push_str(&rest[..start]);
             let tail = &rest[start..];
@@ -1907,8 +1950,10 @@ const SAID_OF_CREDENTIALS: &[&str] = &[
     "login",
     "no",
     "not",
+    "operation",
     "permission",
     "rejected",
+    "token",
     "unable",
     "unauthorized",
     "unknown",
@@ -1923,6 +1968,8 @@ fn redact_key_values(text: &str) -> String {
     let mut values: Vec<(usize, usize)> = Vec::new();
     for key in SECRET_KEYS {
         let mut from = 0;
+        // Where the last value hidden for this name ends.
+        let mut hidden = 0;
         while let Some(found) = lower[from..].find(key) {
             let key_end = from + found + key.len();
             from = key_end;
@@ -1952,6 +1999,12 @@ fn redact_key_values(text: &str) -> String {
                 i += 1;
             }
             let start = i;
+            // It is inside that value, and goes with it. Reading it again took a time that grew
+            // with the square of the text (SDB-819). One that starts after it is another secret,
+            // also when its name ends that value: `token: access_token: abc`.
+            if start < hidden {
+                continue;
+            }
             while let Some(b) = bytes.get(i) {
                 let stop = match quote {
                     Some(q) => *b == q,
@@ -1979,6 +2032,7 @@ fn redact_key_values(text: &str) -> String {
                         && !names_a_field(&text[i..])));
             if i > start && !whether && !sentence && &text[start..i] != REDACTED {
                 values.push((start, i));
+                hidden = i;
             }
         }
     }
@@ -1987,6 +2041,8 @@ fn redact_key_values(text: &str) -> String {
     let mut last = 0;
     for (start, end) in values {
         if start < last {
+            // Two names' values that overlap are hidden to the end of the longer one.
+            last = last.max(end);
             continue;
         }
         out.push_str(&text[last..start]);
@@ -2318,6 +2374,75 @@ mod tests {
         assert_eq!(redactor.redact(other), other);
     }
 
+    /// What is beside a login in base64 may be no part of it: nothing of it that is a secret is
+    /// left in halves (SDB-819).
+    #[test]
+    fn what_is_beside_an_encoded_login_is_hidden_too() {
+        let redactor = Redactor::new();
+        redactor.add_login("reader", "from-the-file");
+        redactor.add("my!pass");
+        redactor.add("a!b");
+        let sent = "cmVhZGVyOmZyb20tdGhlLWZpbGU";
+        for (text, shown) in [
+            // The value of a name that the app does not know.
+            (format!("at {sent}/token=abc, bye"), "at ***token=***, bye"),
+            (format!("at {sent}/api_key: abc"), "at ***api_key: ***"),
+            (
+                format!("at {sent}/Bearer abcdefghij, bye"),
+                "at ***Bearer ***, bye",
+            ),
+            // A secret that it knows, before and after.
+            (format!("at my!pass/{sent}, bye"), "at ***, bye"),
+            (format!("at {sent}/my!pass, bye"), "at ***, bye"),
+            (format!("at a!b/{sent}, bye"), "at ***, bye"),
+            (format!("{sent}/my!pass/{sent}="), "******"),
+            // What is no secret stays, when it is no base64.
+            (format!("at {sent}==, host=db"), "at ***, host=db"),
+        ] {
+            assert_eq!(redactor.redact(&text), shown, "{text}");
+        }
+    }
+
+    /// A value that ends with the name of another secret hides only itself: that one's value is
+    /// hidden too, as Python writes an Azure token (SDB-819).
+    #[test]
+    fn a_name_at_the_end_of_a_hidden_value_still_hides_its_own() {
+        for (text, shown) in [
+            (
+                "invalid token: access_token: eyJabc",
+                "invalid token: *** ***",
+            ),
+            (
+                "token=AccessToken(token='eyJabc', expires_on=1)",
+                "token=***'***', expires_on=1)",
+            ),
+            (
+                "invalid password: password = hunter2",
+                "invalid password: *** = ***",
+            ),
+        ] {
+            assert_eq!(redact(&[], text), shown);
+        }
+    }
+
+    /// An engine's error may be as long as a statement. Each of these took minutes (SDB-819).
+    #[test]
+    fn a_very_long_answer_is_read_at_once() {
+        let started = Instant::now();
+        for (piece, shown) in [
+            ("pass:", "pass:***".to_string()),
+            ("basic x ", "basic x ".repeat(125_000)),
+        ] {
+            let text = piece.repeat(1_000_000 / piece.len());
+            assert!(redact(&[], &text) == shown, "{piece}");
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
     /// What a server says about the credentials in a sentence is not their value.
     #[test]
     fn a_sentence_about_the_credentials_stays() {
@@ -2329,6 +2454,8 @@ mod tests {
             "Invalid credentials: Access denied: user bob",
             "getting credentials: exec: executable aws not found",
             "invalid credentials: expired",
+            "get credentials: operation error STS: AssumeRole",
+            "bad credentials: token has expired: yesterday",
         ] {
             assert_eq!(redact(&[], text), text);
         }

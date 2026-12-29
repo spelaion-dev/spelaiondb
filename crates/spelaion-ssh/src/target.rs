@@ -189,6 +189,14 @@ pub fn without_turning_marks(text: &str) -> String {
     text.chars().filter(|c| !turns_text(*c)).collect()
 }
 
+/// A server's question as it is shown: its lines stay, and nothing that acts on whatever shows it,
+/// such as a terminal, or that turns the text around (SDB-819).
+pub(crate) fn readable_question(text: &str) -> String {
+    text.chars()
+        .filter(|c| matches!(c, '\n' | '\t') || !(c.is_control() || turns_text(*c)))
+        .collect()
+}
+
 /// A server's text on one line, without control characters (it is also written on terminals) or
 /// the ones that turn text around (it would read as something else), and
 /// not longer than what is worth reading. It is cut between words, never inside one, and then ends
