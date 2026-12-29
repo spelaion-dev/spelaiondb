@@ -154,6 +154,7 @@
   folder's kept tabs back (`restore_tabs_for_workspace(folder)`, each at its kept
   `position`), closing takes its tabs out without letting Ctrl+Shift+T reopen them. Closing
   asks only about that folder's tabs (`confirmLeaving`'s `among`). `confirmLeaving` (quitting,
+  installing an update,
   a folder closing, a connection window closing) also lists diagram tabs whose `diagramModified`
   is set, in their own words: diagram tabs are not restored, so their arrangement would be lost
   (SDB-521); closing the tab itself asks through `closeTabs`. The store's `openFolders`

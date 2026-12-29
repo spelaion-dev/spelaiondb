@@ -60,6 +60,12 @@ public, or a public repository that only holds releases.
   however the copy ends. While an update is being written no window closes, and an installer that
   does not start leaves the windows in sight. The `spelaiondb` CLI is still closed (SDB-648):
   the AI client starts it again.
+- **Asked as quitting is (2026-12-29, SDB-809):** installing ends the app, so once the update is
+  downloaded, and before anything closes, the main window asks what it asks before quitting:
+  open transactions, running queries, row changes not applied and diagrams not saved, over every
+  window. Going on working installs nothing and is not an error: the update stays offered. A copy
+  that opened while another was installing counts as soon as that one ends its try, so the next
+  try sees it.
 
 ## Alternatives
 - **A token in the app to read the private releases:** a published secret. Refused.
