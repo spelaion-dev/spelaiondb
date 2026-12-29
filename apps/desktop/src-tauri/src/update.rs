@@ -13,6 +13,7 @@
 //! update is downloaded the main window asks what it asks before quitting (SDB-809).
 
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -147,6 +148,12 @@ impl InstallQuestion {
         }
     }
 
+    /// Whether the page of `window` has a question to answer: sent before it listened, nobody
+    /// would (SDB-816).
+    fn waits_for(&self, window: &str) -> bool {
+        window == crate::windows::MAIN && self.pending().is_some()
+    }
+
     fn pending(&self) -> std::sync::MutexGuard<'_, Option<oneshot::Sender<bool>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -163,6 +170,15 @@ fn ask_main_window(app: &AppHandle) -> Result<(), String> {
     InstallRequested {}
         .emit_to(app, crate::windows::MAIN)
         .map_err(|e| e.to_string())
+}
+
+/// The longest the end of the app waits for the tabs to be written: the page did it already.
+const KEEP_WAIT: Duration = Duration::from_secs(5);
+
+/// Waits for `kept` (the tabs, written) and then lets the app end with `leave`, kept or not.
+fn keep_then<T>(kept: impl Future<Output = T>, leave: impl FnOnce()) {
+    let _ = tauri::async_runtime::block_on(async { tokio::time::timeout(KEEP_WAIT, kept).await });
+    leave();
 }
 
 /// A window that may have been hidden.
@@ -313,8 +329,7 @@ pub async fn update_check(
             // second is written now (SDB-813). The rest is what the plugin does by itself.
             .on_before_exit(move || {
                 let tabs = ending.state::<crate::AppState>().tabs.clone();
-                let _ = tauri::async_runtime::block_on(tabs.flush());
-                ending.cleanup_before_exit();
+                keep_then(tabs.flush(), || ending.cleanup_before_exit());
             })
             .endpoints(vec![endpoint])
             .map_err(|e| e.to_string())?
@@ -412,6 +427,16 @@ pub async fn update_answer(
     question: State<'_, InstallQuestion>,
 ) -> CmdResult<()> {
     question.answer_from(window.label(), install)
+}
+
+/// Whether an update waits for the calling page's answer: it asks once it listens to
+/// [`InstallRequested`], which may have come before (SDB-816).
+#[command]
+pub async fn update_waits(
+    window: tauri::Window,
+    question: State<'_, InstallQuestion>,
+) -> CmdResult<bool> {
+    Ok(question.waits_for(window.label()))
 }
 
 /// Opens the latest release's page in the system's browser, for an install that is updated by
@@ -556,13 +581,51 @@ mod tests {
         let quit = Quit::default();
         let this = ThisCopy(None);
         let reloaded = asked_first(&this, &quit, |question| {
+            let windows = crate::windows::Windows::new();
             // Another window's page is not the one that asks.
-            question.page_started("w1");
+            crate::windows::page_starts(&windows, question, "w1");
             assert!(question.pending().is_some());
-            question.page_started(crate::windows::MAIN);
+            crate::windows::page_starts(&windows, question, crate::windows::MAIN);
+        });
+        // With nobody to answer it would wait for ever.
+        let reloaded = tokio::time::timeout(Duration::from_secs(10), reloaded)
+            .await
+            .expect("the page that started again answers");
+        assert_eq!(reloaded, (false, Err(NotInstalled::Declined)));
+    }
+
+    /// SDB-816: the question was sent before the page listened, and nobody answered it.
+    #[tokio::test]
+    async fn a_page_that_listens_late_learns_that_it_is_asked() {
+        let quit = Quit::default();
+        let this = ThisCopy(None);
+        assert!(!InstallQuestion::default().waits_for(crate::windows::MAIN));
+        let late = asked_first(&this, &quit, |question| {
+            assert!(!question.waits_for("w1"), "only the main window answers");
+            assert!(question.waits_for(crate::windows::MAIN));
+            question.answer(true);
+            assert!(!question.waits_for(crate::windows::MAIN), "answered once");
         })
         .await;
-        assert_eq!(reloaded, (false, Err(NotInstalled::Declined)));
+        assert_eq!(late, (true, Ok(())));
+    }
+
+    /// SDB-816: on Windows the installer ends the app with no other chance to write the tabs.
+    #[test]
+    fn the_tabs_are_written_before_the_installer_ends_the_app() {
+        let written = AtomicBool::new(false);
+        let mut left = false;
+        keep_then(
+            async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                written.store(true, Ordering::SeqCst);
+            },
+            || {
+                assert!(written.load(Ordering::SeqCst), "written first");
+                left = true;
+            },
+        );
+        assert!(left);
     }
 
     #[tokio::test]

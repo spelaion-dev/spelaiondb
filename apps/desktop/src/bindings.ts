@@ -448,6 +448,11 @@ export const commands = {
 	 *  person accepted losing it.
 	 */
 	updateAnswer: (install: boolean) => typedError<null, string>(__TAURI_INVOKE("update_answer", { install })),
+	/**
+	 *  Whether an update waits for the calling page's answer: it asks once it listens to
+	 *  [`InstallRequested`], which may have come before (SDB-816).
+	 */
+	updateWaits: () => typedError<boolean, string>(__TAURI_INVOKE("update_waits")),
 	/**  What the page shows about updates now (SDB-377). */
 	updateStatus: () => typedError<UpdateStatus_Serialize, string>(__TAURI_INVOKE("update_status")),
 	/**
@@ -1679,12 +1684,12 @@ export const commands = {
 	/**  The calling window's page went back from its closing question. */
 	windowStaysOpen: () => typedError<null, string>(__TAURI_INVOKE("window_stays_open")),
 	/**
-	 *  Before the main window quits, every connection window is asked to close, one at a time,
+	 *  Before the main window quits, or installs an update (`install`), every connection window is asked to close, one at a time,
 	 *  each asking its own questions (its page closes at once when nothing would be lost).
 	 *  `false`: one stayed open, and quitting stops. A window whose page never answers is closed
 	 *  by a second click on its own close button, which answers `true` here.
 	 */
-	closeOtherWindows: () => typedError<boolean, string>(__TAURI_INVOKE("close_other_windows")),
+	closeOtherWindows: (install: boolean) => typedError<boolean, string>(__TAURI_INVOKE("close_other_windows", { install })),
 };
 
 /** Events */
@@ -10096,7 +10101,10 @@ export type WaiversItem = {
  *  bar, or quitting): its page looks for what closing would lose, asks, and calls
  *  `close_window` or `window_stays_open`. Sent only to that window.
  */
-export type WindowCloseRequested = Record<string, never>;
+export type WindowCloseRequested = {
+	/**  It is to install an update, and the question says so (SDB-816). */
+	install: boolean,
+};
 
 /**  What the page of a window shows, as the registry says it (ADR-060: read, never guessed). */
 export type WindowContextItem = WindowContextItem_Serialize | WindowContextItem_Deserialize;

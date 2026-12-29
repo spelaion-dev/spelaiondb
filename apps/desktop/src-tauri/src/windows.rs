@@ -320,7 +320,10 @@ pub enum WindowContextItem {
 /// bar, or quitting): its page looks for what closing would lose, asks, and calls
 /// `close_window` or `window_stays_open`. Sent only to that window.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
-pub struct WindowCloseRequested {}
+pub struct WindowCloseRequested {
+    /// It is to install an update, and the question says so (SDB-816).
+    pub install: bool,
+}
 
 /// The results window of the editor tab `tab` closed: the tab shows its results again. Sent
 /// only to the window that owns the tab.
@@ -349,6 +352,17 @@ pub struct EndedPageItem {
     pub transactions: Vec<String>,
 }
 
+/// The page of `label` starts: an update that waited for the one before stops waiting (SDB-813).
+/// Returns the results windows that go with it ([`Windows::page_started`]).
+pub fn page_starts(
+    windows: &Windows,
+    question: &crate::update::InstallQuestion,
+    label: &str,
+) -> Vec<String> {
+    question.page_started(label);
+    windows.page_started(label)
+}
+
 /// A page starts, the first time or again (SDB-791): what its window shows, once the sessions
 /// that the page before opened are closed, as closing its tabs would. The new page numbers its
 /// tabs from the first again and knows none of the old ones, so they could only stay open
@@ -360,8 +374,7 @@ pub async fn start_page(
     question: State<'_, crate::update::InstallQuestion>,
 ) -> CmdResult<PageStartItem> {
     let label = window.label().to_owned();
-    question.page_started(&label);
-    for owned in state.windows.page_started(&label) {
+    for owned in page_starts(&state.windows, &question, &label) {
         if let Some(results) = window.app_handle().get_webview_window(&owned) {
             let _ = results.destroy();
         }
@@ -475,12 +488,13 @@ pub async fn window_stays_open(window: tauri::Window, state: State<'_, AppState>
     Ok(())
 }
 
-/// Before the main window quits, every connection window is asked to close, one at a time,
+/// Before the main window quits, or installs an update (`install`), every connection window is asked to close, one at a time,
 /// each asking its own questions (its page closes at once when nothing would be lost).
 /// `false`: one stayed open, and quitting stops. A window whose page never answers is closed
 /// by a second click on its own close button, which answers `true` here.
 #[command]
 pub async fn close_other_windows(
+    install: bool,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> CmdResult<bool> {
@@ -494,7 +508,7 @@ pub async fn close_other_windows(
         };
         let _ = window.unminimize();
         let _ = window.set_focus();
-        let asked = WindowCloseRequested {}.emit_to(&app, label.as_str());
+        let asked = WindowCloseRequested { install }.emit_to(&app, label.as_str());
         if asked.is_err() {
             state.windows.stay_open(&label);
             return Ok(false);

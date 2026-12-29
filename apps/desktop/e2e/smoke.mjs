@@ -5831,6 +5831,12 @@ try {
     await connectionPage.screenshot({ path: join(shots, "sdb-30-connection-window.png") });
     // Closing it asks about its own tab only (its SQL is kept nowhere else), then closes its
     // session and none of the main window's.
+    // Asked to close for an update, its question says so, and Cancel keeps it (SDB-816).
+    await connectionPage.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "window-close-requested", payload: { install: true } }));
+    const forUpdate = connectionPage.getByRole("dialog", { name: "Install the update with SQL that is not saved?" });
+    await forUpdate.getByRole("button", { name: "Install and discard" }).waitFor();
+    await forUpdate.getByRole("button", { name: "Cancel", exact: true }).click();
+    await forUpdate.waitFor({ state: "detached" });
     await connectionPage.keyboard.press("Control+Shift+P");
     const palette = connectionPage.getByRole("dialog", { name: "Command palette" });
     await palette.getByRole("combobox").fill("close this window");
@@ -16549,6 +16555,29 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await shotBoth("11c2-install-unsaved-edits");
     await installEdits.getByRole("button", { name: "Cancel", exact: true }).click();
     await installEdits.waitFor({ state: "detached" });
+    // Tabs that cannot be written, as with a full disk, are one more question (SDB-816).
+    // Tauri's `invoke` cannot be replaced; the request it makes can.
+    await page.evaluate(() => {
+      const real = window.fetch;
+      window.__realFetch = real;
+      window.fetch = (url, ...rest) => (String(url).endsWith("/flush_tabs")
+        ? Promise.resolve(new Response(JSON.stringify("the disk is full"), { headers: { "Tauri-Response": "error", "content-type": "application/json" } }))
+        : real(url, ...rest));
+      return window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "install-requested", payload: {} });
+    });
+    await installEdits.getByRole("button", { name: "Install and discard" }).click();
+    const notKept = page.getByRole("dialog", { name: "Install the update without saving the open tabs?" });
+    await notKept.waitFor();
+    const lost = await notKept.locator(".choice-message").innerText();
+    assert.ok(lost.includes("the disk is full") && lost.includes(editTab), lost);
+    await notKept.getByRole("button", { name: "Install anyway" }).waitFor();
+    await shotBoth("11c3-install-tabs-not-kept");
+    await notKept.getByRole("button", { name: "Cancel", exact: true }).click();
+    await notKept.waitFor({ state: "detached" });
+    await page.evaluate(() => {
+      window.fetch = window.__realFetch;
+      delete window.__realFetch;
+    });
     // One that is ready while quitting is asked about waits for that answer (SDB-813).
     requestClose(app.pid);
     await quitEdits.waitFor();

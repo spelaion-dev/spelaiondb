@@ -12,7 +12,7 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import i18n from "./i18n";
 import { confirmUnsavedFiles, isModified } from "./sqlFiles";
 import { type RunState, type Tab, useApp, useDialogs } from "./store";
-import { flushTabs } from "./tabPersistence";
+import { keepTabs, tabsWithText } from "./tabPersistence";
 import { CONNECTING, DISCONNECTED, connectFailed, connectedWith, explorerSessionOpen, hasPendingEdits, hasUnsavedEdits, isConnecting, isRunning, savingEdits, type OpenedSession } from "./tabState";
 
 /**
@@ -192,15 +192,16 @@ let answeringClose = false;
  * This connection window was asked to close (its title bar, or the main window quitting,
  * SDB-30): it closes at once when nothing would be lost, else asks about its own tabs only:
  * their open transactions, running queries, row edits and SQL kept nowhere else. Closing goes
- * through the core, which closes this window's sessions and none of another window's.
+ * through the core, which closes this window's sessions and none of another window's. `action`
+ * says whether it is for an update that is about to be installed (SDB-816).
  */
-export async function answerWindowCloseRequest() {
+export async function answerWindowCloseRequest(action: "close" | "install") {
   if (answeringClose) return;
   answeringClose = true;
   try {
     const mine = new Set(useApp.getState().tabs.map((tab) => tab.id));
     const open = (await call(commands.quitOpenTransactions()).catch(() => [] as string[])).filter((id) => mine.has(id));
-    if (await confirmLeaving("close", open, unkeptTabs())) await call(commands.closeWindow());
+    if (await confirmLeaving(action, open, unkeptTabs())) await call(commands.closeWindow());
     else await call(commands.windowStaysOpen());
   } catch {
     await call(commands.windowStaysOpen()).catch(() => undefined);
@@ -213,15 +214,36 @@ export async function answerWindowCloseRequest() {
 async function mayEnd(action: Ending): Promise<boolean> {
   // Each connection window first, one at a time, asking its own questions (SDB-30); one that
   // stays open stops it.
-  if (!(await call(commands.closeOtherWindows()).catch(() => false))) return false;
+  if (!(await call(commands.closeOtherWindows(action === "install")).catch(() => false))) return false;
   const open = await call(commands.quitOpenTransactions()).catch(() => [] as string[]);
   return confirmLeaving(action, open);
+}
+
+/** The open tabs were not kept (SDB-816): whether the app may end without the SQL that would be
+ *  lost. `reason` is null when they took too long. */
+function mayLoseTabs(action: Ending, reason: string | null): Promise<boolean> {
+  const lost = tabsWithText();
+  if (lost.length === 0) return Promise.resolve(true);
+  const names = lost.map(tabLabel).join(", ");
+  return useDialogs.getState().askChoice({
+    title: i18n.t(`shell:tabsNotKept.title.${action}`),
+    message: [
+      reason === null ? i18n.t("shell:tabsNotKept.late") : i18n.t("shell:tabsNotKept.failed", { detail: reason }),
+      i18n.t("shell:tabsNotKept.lost", { names }),
+      i18n.t("shell:tabsNotKept.hint"),
+    ].join("\n\n"),
+    choices: [
+      { id: "cancel", label: i18n.t("shell:openTransactions.cancel") },
+      { id: "end", label: i18n.t(`shell:tabsNotKept.proceed.${action}`), danger: true },
+    ],
+  }).then((choice) => choice === "end");
 }
 
 /** What is asked before the app ends, one question at a time (`endQuestions.ts`). */
 const ending = endQuestions({
   mayEnd,
-  keepTabs: () => flushTabs(),
+  keepTabs,
+  mayLoseTabs,
   quitAsking: () => call(commands.quitAsking()),
   quitApp: () => call(commands.quitApp()),
   quitCancelled: () => call(commands.quitCancelled()),

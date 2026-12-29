@@ -8,8 +8,11 @@ export type Ending = "quit" | "install";
 export interface EndingSteps {
   /** Asks what ending the app would lose, over every window: true when it may end. */
   mayEnd(ending: Ending): Promise<boolean>;
-  /** Has the core write the open tabs as they are now. */
+  /** Has the core write the open tabs as they are now; fails when it could not. */
   keepTabs(): Promise<unknown>;
+  /** The tabs were not kept: whether the app may end without them. `reason` is null when they
+   *  took longer than the limit. */
+  mayLoseTabs(ending: Ending, reason: string | null): Promise<boolean>;
   /** Tells the core that the page got its request to quit. */
   quitAsking(): Promise<unknown>;
   quitApp(): Promise<unknown>;
@@ -17,9 +20,23 @@ export interface EndingSteps {
   updateAnswer(install: boolean): Promise<unknown>;
 }
 
-export function endQuestions(steps: EndingSteps) {
+/** How long the end of the app waits for its tabs before it asks: writing them can wait for
+ *  something else, such as a connection being moved (SDB-816). */
+const KEEP_LIMIT_MS = 5_000;
+
+/** Settles as `work` does, or fails with `null` after `ms`. */
+function within(work: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((done, fail) => {
+    const timer = setTimeout(() => fail(null), ms);
+    work.then(() => done(), fail).finally(() => clearTimeout(timer));
+  });
+}
+
+export function endQuestions(steps: EndingSteps, keepLimitMs = KEEP_LIMIT_MS) {
   /** The question that is open, settled once it is answered. */
   let open: Promise<void> | null = null;
+  /** The update's question, waiting for its turn or open, until it has an answer. */
+  let installing: Promise<void> | null = null;
 
   function ask(question: () => Promise<void>): Promise<void> {
     const asked = question().finally(() => {
@@ -31,9 +48,13 @@ export function endQuestions(steps: EndingSteps) {
 
   async function agreed(ending: Ending): Promise<boolean> {
     if (!(await steps.mayEnd(ending))) return false;
-    // Tabs that could not be written never keep the app from ending.
-    await steps.keepTabs().catch(() => undefined);
-    return true;
+    try {
+      await within(steps.keepTabs(), keepLimitMs);
+      return true;
+    } catch (e) {
+      // Tabs that could not be written never keep the app from ending: the person decides.
+      return steps.mayLoseTabs(ending, e === null ? null : e instanceof Error ? e.message : String(e));
+    }
   }
 
   /** A second request while a question is open only tells the core that the page is alive. */
@@ -50,11 +71,18 @@ export function endQuestions(steps: EndingSteps) {
     });
   }
 
+  /** Asks about the update once, however many times the page hears of it (SDB-816). */
+  function install(): Promise<void> {
+    return (installing ??= askToInstall());
+  }
+
   /** Waits for its turn: when the person goes back from quitting, it asks about the update. */
-  async function install(): Promise<void> {
+  async function askToInstall(): Promise<void> {
     while (open) await open;
     await ask(async () => {
       const yes = await agreed("install").catch(() => false);
+      // Answered: what is heard from here on is another question.
+      installing = null;
       await steps.updateAnswer(yes).catch(() => undefined);
     });
   }

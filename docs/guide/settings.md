@@ -33,5 +33,8 @@ Installing closes the app and starts it again. If a transaction is open, a query
 row changes or a diagram were not saved, SpelaionDB asks first, as it does when you quit.
 **Cancel** installs nothing, and you can install the update later.
 
+If the open tabs cannot be saved, for example because the disk is full, SpelaionDB also asks before
+it quits or installs an update. Choose **Cancel** and save each tab to a file to keep its SQL.
+
 If another SpelaionDB is open, with another personal folder, nothing is installed until you close
 it: the update would close it, and what it had not saved would be lost.
