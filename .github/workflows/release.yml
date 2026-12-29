@@ -188,6 +188,17 @@ jobs:
           # packages as the build step above, so the CLI's features match and nothing but the
           # app's crate is built again.
           args: --config src-tauri/tauri.release.conf.json ${{ matrix.args }} -- --locked -p spelaion-desktop -p spelaion-cli
+      # What the draft now holds for Windows: the pinned plugins, and programs that need no Visual
+      # C++ Redistributable (SDB-803). The rehearsal checks it too, but a tag can come without
+      # one. `publish` needs this job: if this fails, the draft is not published.
+      - name: Check the Windows installers and the CLI archive
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          scripts/check-release-plugins.sh --installer "${{ matrix.target }}" \
+            target/release/bundle/nsis/*-setup.exe target/release/bundle/msi/*.msi
+          scripts/check-release-plugins.sh "${{ matrix.target }}" \
+            "spelaiondb-${GITHUB_REF_NAME}-${{ matrix.target }}.zip"
 
   publish:
     name: Publish
