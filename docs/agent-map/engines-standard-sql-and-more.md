@@ -174,9 +174,10 @@
     and **never in the `updateMask`**, which stays even when it is empty; `deleteField` is a path in
     the mask without a value. `add` refuses them: `createDocument` has no transforms, and an id made
     up in the core would differ between two readings of one statement. The reading refuses a date or
-    a time that does not exist (the emulator stores February 30 as March 2) and more than
-    `MAX_DEPTH` (20) levels in a value or an `update` path: whatever calls itself on a value must
-    stay under that bound. The plugin sends a write once, and a cancel after it left, or any error but a 4xx, says that it may
+    a time that does not exist (the emulator stores February 30 as March 2), a whole number outside
+    64 bits (it would be sent rounded), a list given to `arrayUnion` or `arrayRemove` (the emulator
+    keeps a list inside another, Firestore does not) and more than `MAX_DEPTH` (20) levels in a
+    value or an `update` path: whatever calls itself on a value must stay under that bound. The plugin sends a write once, and a cancel after it left, or any error but a 4xx, says that it may
     have been applied. **No
     read-only mode and no agents** (ADR-056, point 6). Its tests: `tests/firestore.rs`, a binary of its own run in CI's search and
     document phase (the default phase has no room for the emulator's JVM), with
