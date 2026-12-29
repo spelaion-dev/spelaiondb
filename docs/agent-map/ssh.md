@@ -156,4 +156,9 @@
   forward does. Its forms were taken from a real kubectl 1.36 against a stand-in for the cluster,
   and from its source. The connection test shows it at the step that logs in (SDB-807).
   A long answer is cut between words and marked (`readable_answer`, `CUT`), so that the
-  `Redactor` knows where the beginning of a secret may be.
+  `Redactor` knows where the beginning of a secret may be. It has no character that turns text
+  around, and neither has what a proxy says as it refuses, nor an SSH server's questions
+  (`without_turning_marks`): any new text of a server's goes through one of the two. The `Redactor`
+  looks for each secret also as such an answer would have it, and for a login in base64 wherever it
+  starts inside a longer text (SDB-817); ADR-120 says what is no secret. An engine's own errors keep
+  those characters, since its rows and names may have them too.
