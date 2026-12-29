@@ -152,7 +152,10 @@
   Close. Both run inside `tabPersistence.ts`'s `whileFoldersChange`, which writes the tabs
   first and sends none until the tabs on screen match the open folders again: adding puts the
   folder's kept tabs back (`restore_tabs_for_workspace(folder)`, each at its kept
-  `position`), closing takes its tabs out without letting Ctrl+Shift+T reopen them. Closing
+  `position`), closing takes its tabs out without letting Ctrl+Shift+T reopen them, once the core
+  closed it. The core's `UnreadTabs` (SDB-827) holds each folder that `add_folder` opened until
+  `restore_tabs_for_workspace` gave its tabs or `discard_kept_tabs` gave them up: `save_tabs` writes
+  nothing of it, and fails when there are new tabs of it. Closing
   asks only about that folder's tabs (`confirmLeaving`'s `among`). `confirmLeaving` (quitting,
   installing an update,
   a folder closing, a connection window closing) also lists diagram tabs whose `diagramModified`
