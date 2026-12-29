@@ -812,7 +812,12 @@ mod tests {
     fn a_command_that_finishes_behaves_as_before() {
         let (result, tree, _) = shell_within("echo fake-s3cret", Duration::from_secs(20));
         assert_eq!(result, Ok("fake-s3cret".to_string()));
-        assert!(!tree.alive());
+        // Nothing of it stays. Windows ends the console it gave the program a moment after it.
+        let ended = Instant::now();
+        while tree.alive() {
+            assert!(ended.elapsed() < Duration::from_secs(5), "a process stayed");
+            std::thread::sleep(POLL);
+        }
         // Only the last line ending goes, as before.
         #[cfg(windows)]
         let two_lines = "echo one& echo two";
