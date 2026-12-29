@@ -28,3 +28,6 @@ Changes apply at once, are kept on this computer, and apply to every folder you 
 
 The app checks for a new version when it starts and shows a notice; nothing is downloaded until
 you choose **Install and restart**. **Release notes…** shows what changed first.
+
+If another SpelaionDB is open, with another personal folder, nothing is installed until you close
+it: the update would close it, and what it had not saved would be lost.

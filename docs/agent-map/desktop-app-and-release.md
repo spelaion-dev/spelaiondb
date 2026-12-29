@@ -160,7 +160,11 @@
   WebDriver for WKWebView). `e2e/processes.mjs` closes windows and lists processes for both.
   Automatic updates (ADR-021): `src-tauri/src/update.rs` (Tauri's updater plugin, reading
   `latest.json` from the latest GitHub release, so releases are never pre-releases;
-  `SPELAION_NO_UPDATES` switches them off, as the smoke test does). Update artifacts are signed only in the release workflow
+  `SPELAION_NO_UPDATES` switches them off, as the smoke test does). It installs only when no other
+  copy of the same program runs (SDB-806): `spelaion-core::running` counts them by the program's
+  path, not by personal folder, and `update::install_alone` holds quitting and shows the windows
+  again when the installer does not start. These tests run in CI's Linux job only.
+  Update artifacts are signed only in the release workflow
   (`tauri.release.conf.json`, secret `TAURI_SIGNING_PRIVATE_KEY`); never commit a private key.
   Installers: `npx tauri build` (NSIS + MSI on Windows). The NSIS installer's hooks
   (`src-tauri/windows/installer-hooks.nsh`, SDB-648) close what runs the shipped `spelaiondb.exe`
