@@ -20,6 +20,8 @@ const SEND_DELAY_MS = 250;
 let restored = false;
 let lastSent = "";
 let timer: ReturnType<typeof setTimeout> | null = null;
+/** The last tabs sent, settled once the core has them. */
+let sending: Promise<unknown> = Promise.resolve();
 
 /** Only editor tabs are kept: table data and metadata tabs are views opened again from the
  *  explorer. Never results, transaction or session state. */
@@ -64,7 +66,7 @@ function sendNow() {
   const text = JSON.stringify(current);
   if (text === lastSent) return;
   lastSent = text;
-  void call(commands.saveTabs(current.tabs, current.active)).catch(() => {
+  sending = call(commands.saveTabs(current.tabs, current.active)).catch(() => {
     // Sent again with the next change.
     lastSent = "";
   });
@@ -75,9 +77,11 @@ function schedule() {
   timer = setTimeout(sendNow, SEND_DELAY_MS);
 }
 
-/** Sends what is waiting and has the core write it (before folders change). */
+/** Sends what is waiting and has the core write it (before folders change, or the app ends). */
 export async function flushTabs(): Promise<void> {
   sendNow();
+  // Written before the core has them, they would wait for its next write (SDB-813).
+  await sending;
   await call(commands.flushTabs()).catch(() => undefined);
 }
 

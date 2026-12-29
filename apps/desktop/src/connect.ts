@@ -7,10 +7,12 @@ import { explorerConnectionOf, explorerSession } from "./windowContext";
 import { moveMark, movedSince } from "./connectionMoveLog";
 import { databaseOf, listedConnection, tabConnection, tabOnConnection, type ConnectionKey } from "./connectionKey";
 import { runningOutsideTransactions } from "./closeQuestion";
+import { endQuestions, type Ending } from "./endQuestions";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import i18n from "./i18n";
 import { confirmUnsavedFiles, isModified } from "./sqlFiles";
 import { type RunState, type Tab, useApp, useDialogs } from "./store";
+import { flushTabs } from "./tabPersistence";
 import { CONNECTING, DISCONNECTED, connectFailed, connectedWith, explorerSessionOpen, hasPendingEdits, hasUnsavedEdits, isConnecting, isRunning, savingEdits, type OpenedSession } from "./tabState";
 
 /**
@@ -208,7 +210,7 @@ export async function answerWindowCloseRequest() {
 }
 
 /** Whether the app may end, to quit or to install an update (SDB-809): the same questions. */
-async function mayEnd(action: "quit" | "install"): Promise<boolean> {
+async function mayEnd(action: Ending): Promise<boolean> {
   // Each connection window first, one at a time, asking its own questions (SDB-30); one that
   // stays open stops it.
   if (!(await call(commands.closeOtherWindows()).catch(() => false))) return false;
@@ -216,8 +218,15 @@ async function mayEnd(action: "quit" | "install"): Promise<boolean> {
   return confirmLeaving(action, open);
 }
 
-/** One question at a time about ending the app, to quit or to install an update. */
-let answeringEnd = false;
+/** What is asked before the app ends, one question at a time (`endQuestions.ts`). */
+const ending = endQuestions({
+  mayEnd,
+  keepTabs: () => flushTabs(),
+  quitAsking: () => call(commands.quitAsking()),
+  quitApp: () => call(commands.quitApp()),
+  quitCancelled: () => call(commands.quitCancelled()),
+  updateAnswer: (install) => call(commands.updateAnswer(install)),
+});
 
 /**
  * The window was asked to close while sessions are open (`QuitRequested`): the core waits for
@@ -225,33 +234,13 @@ let answeringEnd = false;
  * from what each session last read, so a server that does not answer cannot hold the question.
  * A second request while the question is open only tells the core the UI is alive.
  */
-export async function answerQuitRequest() {
-  await call(commands.quitAsking()).catch(() => undefined);
-  if (answeringEnd) return;
-  answeringEnd = true;
-  try {
-    if (await mayEnd("quit")) await call(commands.quitApp());
-    else await call(commands.quitCancelled());
-  } catch {
-    await call(commands.quitCancelled()).catch(() => undefined);
-  } finally {
-    answeringEnd = false;
-  }
-}
+export const answerQuitRequest = ending.quit;
 
 /**
  * An update is downloaded and installing it ends the app (`InstallRequested`, SDB-809): it asks
- * what quitting asks. While that question is open already, nothing is installed.
+ * what quitting asks, after the question of quitting when that one is open.
  */
-export async function answerInstallRequest() {
-  let install = false;
-  if (!answeringEnd) {
-    answeringEnd = true;
-    install = await mayEnd("install").catch(() => false);
-    answeringEnd = false;
-  }
-  await call(commands.updateAnswer(install)).catch(() => undefined);
-}
+export const answerInstallRequest = ending.install;
 
 /** Returns the server version (and an editor tab's transaction), or null if the user
  *  cancelled. Throws if it fails. */

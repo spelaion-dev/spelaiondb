@@ -16549,6 +16549,14 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await shotBoth("11c2-install-unsaved-edits");
     await installEdits.getByRole("button", { name: "Cancel", exact: true }).click();
     await installEdits.waitFor({ state: "detached" });
+    // One that is ready while quitting is asked about waits for that answer (SDB-813).
+    requestClose(app.pid);
+    await quitEdits.waitFor();
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "install-requested", payload: {} }));
+    await quitEdits.getByRole("button", { name: "Cancel", exact: true }).click();
+    await installEdits.waitFor();
+    await installEdits.getByRole("button", { name: "Cancel", exact: true }).click();
+    await installEdits.waitFor({ state: "detached" });
     await shown.getByText("Updated: 1", { exact: false }).waitFor();
     // Closing the folder asks the same before changing anything; Cancel keeps it (ADR-075:
     // adding a folder closes nothing, so it asks nothing).

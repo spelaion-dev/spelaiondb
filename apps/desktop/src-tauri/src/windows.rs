@@ -357,8 +357,10 @@ pub struct EndedPageItem {
 pub async fn start_page(
     window: tauri::Window,
     state: State<'_, AppState>,
+    question: State<'_, crate::update::InstallQuestion>,
 ) -> CmdResult<PageStartItem> {
     let label = window.label().to_owned();
+    question.page_started(&label);
     for owned in state.windows.page_started(&label) {
         if let Some(results) = window.app_handle().get_webview_window(&owned) {
             let _ = results.destroy();

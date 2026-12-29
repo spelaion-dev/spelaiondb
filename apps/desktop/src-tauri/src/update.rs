@@ -129,6 +129,24 @@ impl InstallQuestion {
         }
     }
 
+    /// The answer of the page of `window`: only the main one's counts, which asks over every
+    /// window.
+    fn answer_from(&self, window: &str, install: bool) -> Result<(), String> {
+        if window != crate::windows::MAIN {
+            return Err("only the main window answers for the whole app".into());
+        }
+        self.answer(install);
+        Ok(())
+    }
+
+    /// The page of `window` starts, the first time or again: one that was asking went with its
+    /// question, which nobody would answer (SDB-813). Nothing is installed.
+    pub fn page_started(&self, window: &str) {
+        if window == crate::windows::MAIN {
+            self.answer(false);
+        }
+    }
+
     fn pending(&self) -> std::sync::MutexGuard<'_, Option<oneshot::Sender<bool>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -289,7 +307,15 @@ pub async fn update_check(
     crate::plugins::refresh_in_background(app.clone());
     let checked = async {
         let endpoint = ENDPOINT.parse().map_err(|e| format!("{ENDPOINT}: {e}"))?;
+        let ending = app.clone();
         app.updater_builder()
+            // Windows ends the app here, without `RunEvent::Exit`: what the tabs keep in a
+            // second is written now (SDB-813). The rest is what the plugin does by itself.
+            .on_before_exit(move || {
+                let tabs = ending.state::<crate::AppState>().tabs.clone();
+                let _ = tauri::async_runtime::block_on(tabs.flush());
+                ending.cleanup_before_exit();
+            })
             .endpoints(vec![endpoint])
             .map_err(|e| e.to_string())?
             .build()
@@ -385,11 +411,7 @@ pub async fn update_answer(
     window: tauri::Window,
     question: State<'_, InstallQuestion>,
 ) -> CmdResult<()> {
-    if window.label() != crate::windows::MAIN {
-        return Err("only the main window answers for the whole app".into());
-    }
-    question.answer(install);
-    Ok(())
+    question.answer_from(window.label(), install)
 }
 
 /// Opens the latest release's page in the system's browser, for an install that is updated by
@@ -526,6 +548,35 @@ mod tests {
         assert_eq!(ended, Ok(()));
         // A page that is asked nothing answers nothing.
         InstallQuestion::default().answer(true);
+    }
+
+    /// SDB-813: the update stayed downloading until the app was started again.
+    #[tokio::test]
+    async fn a_page_that_loads_again_while_it_asks_installs_nothing() {
+        let quit = Quit::default();
+        let this = ThisCopy(None);
+        let reloaded = asked_first(&this, &quit, |question| {
+            // Another window's page is not the one that asks.
+            question.page_started("w1");
+            assert!(question.pending().is_some());
+            question.page_started(crate::windows::MAIN);
+        })
+        .await;
+        assert_eq!(reloaded, (false, Err(NotInstalled::Declined)));
+    }
+
+    #[tokio::test]
+    async fn only_the_main_window_answers() {
+        let quit = Quit::default();
+        let this = ThisCopy(None);
+        let (ran, ended) = asked_first(&this, &quit, |question| {
+            assert!(question.answer_from("w1", true).is_err());
+            assert!(question.pending().is_some(), "it still waits");
+            question.answer_from(crate::windows::MAIN, false).unwrap();
+        })
+        .await;
+        assert!(!ran);
+        assert_eq!(ended, Err(NotInstalled::Declined));
     }
 
     #[tokio::test]
