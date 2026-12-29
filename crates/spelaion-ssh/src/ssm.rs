@@ -49,8 +49,9 @@ fn port_was_taken(error: &SshError) -> bool {
 /// A session that accepts connections, not watched yet.
 struct Started {
     local_port: u16,
-    child: tokio::process::Child,
+    /// Dropped before `child`, which reaps the CLI: after that its plugin is not stopped.
     tree: ProcessTree,
+    child: tokio::process::Child,
     lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
     errors: JoinHandle<()>,
     last_error: Arc<Mutex<String>>,
@@ -381,8 +382,8 @@ impl SsmSession {
         match ready {
             Ok(true) => {}
             Ok(false) => {
-                let _ = child.wait().await;
-                // A plugin the CLI left behind.
+                tree.ended(&mut child).await;
+                // A plugin the CLI left behind, before the CLI is reaped (SDB-814).
                 tree.stop(&mut child).await;
                 let _ = errors.await;
                 let mut message = said(&last_error);
@@ -448,7 +449,9 @@ impl SsmSession {
                 _ = stopped => {
                     stopping.stop(&mut child).await;
                 }
-                _ = async { drain.await; let _ = child.wait().await; } => {
+                _ = async { drain.await; stopping.ended(&mut child).await; } => {
+                    // A plugin the CLI left behind: nothing can stop it once the CLI is reaped.
+                    stopping.stop(&mut child).await;
                     let _ = errors.await;
                     let message = said(&last_error);
                     on_exit(if message.is_empty() {
@@ -476,7 +479,7 @@ impl SsmSession {
         if let Some(task) = self.task.take() {
             let _ = task.await;
         }
-        // What the CLI left behind if it had already exited: nothing stopped it above.
+        // The task stopped them, unless it was ended first (the app's runtime closing).
         self.tree.kill();
         self.tree.wait_gone(STOP_WAIT).await;
     }

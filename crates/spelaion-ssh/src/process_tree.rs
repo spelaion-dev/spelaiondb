@@ -5,8 +5,16 @@
 //! ports and sessions open.
 //!
 //! On Unix the program leads its own process group; on Windows it is put in a job object that
-//! ends every process still in it when it is closed, with `taskkill /T` as the fallback when
-//! Windows refuses a job. Both through safe APIs: nothing here needs `unsafe`.
+//! ends every process still in it when it is closed. Both through safe APIs: nothing here needs
+//! `unsafe`.
+//!
+//! **Nothing is stopped by an id that may be another program's by then** (SDB-814). On Unix a
+//! group is stopped by its id, the program's, which the system may give away once the program is
+//! reaped and its group is empty: it is stopped only while the program is not reaped, and whoever
+//! may still stop the tree waits with [`ProcessTree::ended`], which does not reap it, or with
+//! [`ProcessTree::wait`] when nothing is to be stopped after it. When Windows refuses a job, only
+//! the program itself is stopped, and what it started is left running: the only ways to that are
+//! its id and its parent's, and neither is safe.
 //!
 //! On Windows a program starts suspended and runs once it is in its job (SDB-810): one that ran
 //! before could start a child that no stop would ever reach.
@@ -16,8 +24,7 @@
 //!
 //! A job is stopped by closing it, never by the ids of the processes in it (SDB-807). Only the
 //! program's id is kept for us while we hold it; the others', such as that of the console Windows
-//! starts for each program, may be another program's by the time `taskkill` gets to them. Nor does
-//! closing a job block the thread, as waiting for `taskkill` does.
+//! starts for each program, may be another program's by the time they are used.
 //!
 //! Tunnels start their programs with [`ProcessTree::spawn`] (tokio); a secret's command, run from
 //! synchronous code, with [`ProcessTree::spawn_sync`] and [`ProcessTree::stop_sync`].
@@ -25,14 +32,9 @@
 use std::io;
 #[cfg(windows)]
 use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, OwnedHandle};
-#[cfg(windows)]
-use std::path::PathBuf;
-#[cfg(windows)]
-use std::process::Stdio;
-use std::sync::Arc;
-#[cfg(windows)]
-use std::sync::Mutex;
+use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::process::{Child, Command};
@@ -91,27 +93,41 @@ struct Inner {
     /// Whether dropping stops what is left. On Windows the job's own kill-on-close limit says it.
     #[cfg(unix)]
     on_drop: OnDrop,
-    /// How to stop the program when Windows refused a job.
+    /// The program itself, stopped alone when Windows refused a job.
     #[cfg(windows)]
-    by_id: Mutex<Option<ById>>,
+    program: Program,
+    /// Held while the program is reaped and while its group is stopped, so that neither happens
+    /// in the middle of the other.
+    #[cfg(unix)]
+    reaping: Mutex<()>,
     /// The program leads its own process group (`process_group(0)`): every process it starts is
     /// in it unless it leaves on purpose, and the group exists while any of them does.
     #[cfg(unix)]
     group: Option<rustix::process::Pid>,
     /// The jobs the program is put in before it runs, so whatever it starts is in them too.
-    /// `None` if Windows refused them (a parent job that forbids it); `taskkill /T` still stops
-    /// the tree then, and a stop waits only for the program.
+    /// `None` if Windows refused them (a parent job that forbids it): only the program is stopped
+    /// and waited for then.
     #[cfg(windows)]
     jobs: Option<Jobs>,
 }
 
-/// A program that is in no job, stopped by its id: once at most, and not after it is gone.
+/// The program, by its id.
 #[cfg(windows)]
-struct ById {
+struct Program {
     pid: u32,
     /// While this is open Windows gives the id to no other program, even once this one ended.
     _held: OwnedHandle,
-    taskkill: fn(u32),
+}
+
+#[cfg(windows)]
+impl Program {
+    /// Stops it and nothing it started. One that ended is left as it is.
+    fn stop(&self) {
+        use winsafe::{HPROCESS, co};
+        if let Ok(program) = HPROCESS::OpenProcess(co::PROCESS::TERMINATE, false, self.pid) {
+            let _ = program.TerminateProcess(1);
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -220,8 +236,8 @@ impl ProcessTree {
 
     /// Starts `command` at the head of a tree of its own (on Unix, the leader of a new process
     /// group; on Windows, in a new job), stopped when dropped ([`OnDrop::Stop`]). The child is
-    /// also killed when it is dropped. On Windows `console` replaces the command's own creation
-    /// flags.
+    /// also killed when it is dropped, and on Unix reaped: drop the tree before it, or what the
+    /// program started is left. On Windows `console` replaces the command's own creation flags.
     pub fn spawn(command: &mut Command, console: Console) -> io::Result<(Child, ProcessTree)> {
         ProcessTree::spawn_with(command, console, OnDrop::Stop)
     }
@@ -294,6 +310,7 @@ impl ProcessTree {
             inner: Arc::new(Inner {
                 killed: AtomicBool::new(false),
                 on_drop,
+                reaping: Mutex::new(()),
                 group: pid.and_then(group_of),
             }),
         }
@@ -303,22 +320,22 @@ impl ProcessTree {
     #[cfg(windows)]
     fn run(pid: u32, program: BorrowedHandle<'_>, on_drop: OnDrop) -> io::Result<ProcessTree> {
         let jobs = Jobs::of(program, on_drop).ok();
-        let by_id = ById {
+        let held = Program {
             pid,
             _held: program.try_clone_to_owned()?,
-            taskkill,
         };
         process_wrap::tokio::resume_process(program)?;
         Ok(ProcessTree {
             inner: Arc::new(Inner {
                 killed: AtomicBool::new(false),
-                by_id: Mutex::new(Some(by_id)),
+                program: held,
                 jobs,
             }),
         })
     }
 
-    /// Stops what is left of the program and everything it started, without waiting.
+    /// Stops what is left of the program and everything it started, without waiting. On Unix only
+    /// while the program is not reaped: after that its id may be another program's.
     pub fn kill(&self) {
         self.inner.kill();
     }
@@ -343,35 +360,84 @@ impl ProcessTree {
         }
     }
 
-    /// Stops the tree and waits until it is gone: the program, `child`, which is ours to reap,
-    /// and then every other process it started (at most [`STOP_WAIT`] for those), which nobody
-    /// waits for otherwise.
-    pub async fn stop(&self, child: &mut Child) {
-        if !matches!(child.try_wait(), Ok(None)) {
-            self.inner.program_ended();
+    /// Waits until the program, `child`, has ended. On Unix it is not reaped, so its id is still
+    /// its own and what it left can be stopped.
+    pub async fn ended(&self, child: &mut Child) {
+        #[cfg(windows)]
+        let _ = child.wait().await;
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{SignalKind, signal};
+            let _ = child;
+            // Asked for before looking, so an end in between is not missed.
+            let mut ends = signal(SignalKind::child()).ok();
+            while self.inner.running() {
+                match &mut ends {
+                    Some(ends) => drop(ends.recv().await),
+                    None => tokio::time::sleep(POLL).await,
+                }
+            }
         }
+    }
+
+    /// Waits for the program, `child`, and gives how it ended. What it left is not stopped by
+    /// anything after this on Unix: whoever may stop it waits with [`ProcessTree::ended`].
+    pub async fn wait(&self, child: &mut Child) -> io::Result<ExitStatus> {
+        self.ended(child).await;
+        #[cfg(unix)]
+        {
+            let _reaping = self.inner.reaping.lock().expect("lock poisoned");
+            if let Some(status) = child.try_wait()? {
+                return Ok(status);
+            }
+        }
+        child.wait().await
+    }
+
+    /// Stops the tree and waits until it is gone: the program, `child`, which is ours to reap,
+    /// and then every other process it started, which nobody waits for otherwise. At most
+    /// [`STOP_WAIT`] for all of them: one that runs as another user (`sudo`) is not ours to end, and
+    /// it is left. On Unix `child` must not be reaped yet, or what it left is not stopped.
+    pub async fn stop(&self, child: &mut Child) {
+        let deadline = tokio::time::Instant::now() + STOP_WAIT;
         self.kill();
-        let _ = child.kill().await;
-        // What it started while it was being killed.
+        #[cfg(test)]
+        let refused = tests::REFUSED.get();
+        #[cfg(not(test))]
+        let refused = false;
+        if !refused {
+            let _ = child.start_kill();
+        }
+        let _ = tokio::time::timeout_at(deadline, self.ended(child)).await;
+        // What it started while it was being killed, before the program is reaped.
         self.kill();
-        self.wait_gone(STOP_WAIT).await;
+        let _ = tokio::time::timeout_at(deadline, self.wait(child)).await;
+        self.wait_gone(deadline.saturating_duration_since(tokio::time::Instant::now()))
+            .await;
     }
 
     /// [`ProcessTree::stop`] for a program started with [`ProcessTree::spawn_sync`], waiting on
     /// the calling thread: the program is reaped (at most [`STOP_WAIT`] for the program and the
     /// rest together). Never touches the program's outputs.
     pub fn stop_sync(&self, child: &mut std::process::Child) {
-        if !matches!(child.try_wait(), Ok(None)) {
-            self.inner.program_ended();
-        }
         self.kill();
         let _ = child.kill();
         let deadline = Instant::now() + STOP_WAIT;
+        #[cfg(unix)]
+        while self.inner.running() && Instant::now() < deadline {
+            std::thread::sleep(POLL);
+        }
+        #[cfg(windows)]
         while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
             std::thread::sleep(POLL);
         }
-        // What it started while it was being killed.
+        // What it started while it was being killed, before the program is reaped.
         self.kill();
+        #[cfg(unix)]
+        {
+            let _reaping = self.inner.reaping.lock().expect("lock poisoned");
+            let _ = child.try_wait();
+        }
         while self.alive() && Instant::now() < deadline {
             std::thread::sleep(POLL);
         }
@@ -379,30 +445,39 @@ impl ProcessTree {
 }
 
 impl Inner {
-    /// The program was seen to end: its id says nothing any more, not even of what it started.
-    fn program_ended(&self) {
-        #[cfg(windows)]
-        drop(self.by_id.lock().expect("lock poisoned").take());
+    /// Looks at the program without reaping it: whether it has ended. An error once it was reaped,
+    /// when its id is no longer ours.
+    #[cfg(unix)]
+    fn has_ended(&self) -> io::Result<bool> {
+        use rustix::process::{WaitId, WaitIdOptions, waitid};
+        let program = self.group.ok_or(io::ErrorKind::NotFound)?;
+        let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        // macOS has also answered for a program that is only suspended.
+        Ok(waitid(WaitId::Pid(program), look)?.is_some_and(|how| !how.stopped() && !how.trapped()))
     }
 
-    #[cfg(windows)]
-    fn kill_by_id(&self) {
-        let program = self.by_id.lock().expect("lock poisoned").take();
-        if let Some(program) = program {
-            (program.taskkill)(program.pid);
-        }
+    #[cfg(unix)]
+    fn running(&self) -> bool {
+        matches!(self.has_ended(), Ok(false))
     }
 
     /// Only processes still in the tree: never by an id that may be another program's by now.
     fn kill(&self) {
         // Before anything ends, so it is known by whoever then sees the program's exit.
         self.killed.store(true, Ordering::SeqCst);
+        #[cfg(test)]
+        if tests::REFUSED.get() {
+            return;
+        }
         #[cfg(unix)]
-        if let Some(group) = self.group
-            && self.alive()
         {
-            // A group with a process in it keeps its id: it cannot be someone else's.
-            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+            let _reaping = self.reaping.lock().expect("lock poisoned");
+            if let Some(group) = self.group
+                && self.has_ended().is_ok()
+            {
+                // The program is not reaped, so its id, its group's, cannot be someone else's.
+                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+            }
         }
         #[cfg(windows)]
         match &self.jobs {
@@ -415,11 +490,10 @@ impl Inner {
                 if let Some(job) = ends
                     && job.set_extended_limit_info(&kill_on_close()).is_err()
                 {
-                    self.kill_by_id();
+                    self.program.stop();
                 }
             }
-            // No job: the program's tree, by its id.
-            None => self.kill_by_id(),
+            None => self.program.stop(),
         }
     }
 
@@ -440,8 +514,7 @@ impl Inner {
 impl Drop for Inner {
     fn drop(&mut self) {
         // On Windows closing the job (dropped with `self`) ends what is in it if its limit says
-        // so; with no job, the program's own `kill_on_drop` is all there is, since its id may
-        // already be reused.
+        // so; with no job, the program's own `kill_on_drop` is all there is.
         #[cfg(unix)]
         match self.on_drop {
             OnDrop::Stop => self.kill(),
@@ -458,36 +531,45 @@ fn group_of(pid: u32) -> Option<rustix::process::Pid> {
         .and_then(rustix::process::Pid::from_raw)
 }
 
-/// `taskkill /F /T` on this process and everything it started.
-#[cfg(windows)]
-fn taskkill(pid: u32) {
-    use std::os::windows::process::CommandExt;
-    let system = std::env::var_os("SystemRoot")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-    let _ = std::process::Command::new(system.join("System32").join("taskkill.exe"))
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .status();
-}
-
 #[cfg(test)]
 mod tests {
     use std::process::Stdio;
 
     use super::*;
-    #[cfg(windows)]
     use tokio::io::AsyncReadExt as _;
 
     thread_local! {
         /// How long the thread that starts a program takes to get to its jobs.
         pub(super) static LATE: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
-        /// The ids that would have been stopped by [`taskkill`].
+        /// Whether the system refuses to end a program, as one that runs as another user.
+        pub(super) static REFUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// `sudo` in a network profile's program: the connection waited for it for ever (SDB-814).
+    #[tokio::test]
+    async fn a_program_that_cannot_be_ended_is_not_waited_for_without_end() {
         #[cfg(windows)]
-        static STOPPED_BY_ID: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+        let mut command = {
+            let mut command = Command::new("ping");
+            command.args(["-n", "60", "127.0.0.1"]);
+            command
+        };
+        #[cfg(unix)]
+        let mut command = {
+            let mut command = Command::new("sleep");
+            command.arg("60");
+            command
+        };
+        command.stdin(Stdio::null()).stdout(Stdio::null());
+        let (mut child, tree) = ProcessTree::spawn(&mut command, Console::Hidden).unwrap();
+        REFUSED.set(true);
+        let stopped = tokio::time::timeout(STOP_WAIT * 2, tree.stop(&mut child)).await;
+        REFUSED.set(false);
+        assert!(stopped.is_ok(), "it was waited for longer than the limit");
+        assert!(tree.alive(), "nothing ended it");
+        // One that is ours is ended.
+        tree.stop(&mut child).await;
+        assert!(!tree.alive(), "a process of the tree outlived the stop");
     }
 
     /// A program is not let run until it is in its jobs, however long that takes: a child it
@@ -518,36 +600,33 @@ mod tests {
         }
     }
 
-    /// Windows refused the jobs: the program is stopped by its id once, while it is ours, and
-    /// never once it is gone, when the id may be another program's (SDB-810).
+    /// Windows refused the jobs: only the program is stopped. What it started could be found only
+    /// by ids that may be another program's by then, so it goes on (SDB-814).
     #[cfg(windows)]
     #[tokio::test]
-    async fn with_no_job_an_id_is_never_used_once_its_program_is_gone() {
-        let start = |line: &str| {
-            let mut command = Command::new("cmd");
-            command
-                .raw_arg(line)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null());
-            // Letting go of these jobs ends nothing: the program goes on.
-            let (child, mut tree) =
-                ProcessTree::spawn_with(&mut command, Console::Hidden, OnDrop::Leave).unwrap();
-            let inner = Arc::get_mut(&mut tree.inner).unwrap();
-            inner.jobs = None;
-            inner.by_id.get_mut().unwrap().as_mut().unwrap().taskkill =
-                |pid| STOPPED_BY_ID.with_borrow_mut(|ids| ids.push(pid));
-            (child, tree)
-        };
-        let (mut child, tree) = start("/d /c exit 0");
-        child.wait().await.unwrap();
-        tree.stop(&mut child).await;
-        assert_eq!(STOPPED_BY_ID.take(), Vec::<u32>::new());
-        assert!(tree.killed());
-        let (mut child, tree) = start("/d /c ping -n 4 127.0.0.1 >nul");
-        let pid = child.id().unwrap();
-        tree.stop(&mut child).await;
+    async fn with_no_job_only_the_program_is_stopped() {
+        let mut command = Command::new("cmd");
+        command
+            .raw_arg("/d /c ping -n 4 127.0.0.1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped());
+        // Letting go of these jobs ends nothing: the program goes on.
+        let (mut child, mut tree) =
+            ProcessTree::spawn_with(&mut command, Console::Hidden, OnDrop::Leave).unwrap();
+        Arc::get_mut(&mut tree.inner).unwrap().jobs = None;
+        let mut output = child.stdout.take().unwrap();
+        // The program's child writes: it has started.
+        output.read_u8().await.unwrap();
+        // Another holder of the tree, which has no `child` to stop it by.
         tree.kill();
-        assert_eq!(STOPPED_BY_ID.take(), [pid]);
+        let status = tokio::time::timeout(Duration::from_secs(20), child.wait()).await;
+        assert_eq!(status.expect("it was stopped").unwrap().code(), Some(1));
+        tree.stop(&mut child).await;
+        let mut rest = Vec::new();
+        output.read_to_end(&mut rest).await.unwrap();
+        let rest = String::from_utf8_lossy(&rest);
+        // Its last lines, some seconds later: nothing but the numbers is the same everywhere.
+        assert!(rest.contains("(0%"), "it was looked for by an id: {rest}");
     }
 
     /// A job counts no process that is ending, which still has its ports for a moment (SDB-810):
@@ -623,6 +702,77 @@ mod tests {
                 .and_then(|process| process.QueryFullProcessImageName(co::PROCESS_NAME::WIN32))
                 .is_ok_and(|path| path.to_ascii_lowercase().ends_with("\\ping.exe"))
         })
+    }
+
+    /// A program that leaves another running, which writes a line at once and one more after two
+    /// seconds: the second says that it was let live, without asking for it by its id.
+    #[cfg(unix)]
+    fn leaves_another() -> std::process::Command {
+        let mut command = std::process::Command::new("sh");
+        command
+            .args(["-c", "(echo started; sleep 2; echo late) &"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        command
+    }
+
+    /// A program that ended on its own is waited for without giving its id away, so what it left
+    /// is stopped; also by a drop, when the tree goes before the program (SDB-814).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn what_an_ended_program_left_is_stopped_before_it_is_reaped() {
+        for dropped in [false, true] {
+            let mut command = Command::from(leaves_another());
+            let (mut child, tree) = ProcessTree::spawn(&mut command, Console::Hidden).unwrap();
+            let mut output = child.stdout.take().unwrap();
+            let mut first = [0; 8];
+            output.read_exact(&mut first).await.unwrap();
+            assert_eq!(&first, b"started\n");
+            tree.ended(&mut child).await;
+            assert!(
+                tree.inner.has_ended().unwrap(),
+                "it ended and is not reaped"
+            );
+            if dropped {
+                drop(tree);
+            } else {
+                tree.stop(&mut child).await;
+                assert!(tree.inner.has_ended().is_err(), "the stop reaps it");
+                assert!(!tree.alive(), "a process of the tree outlived the stop");
+            }
+            let mut rest = String::new();
+            output.read_to_string(&mut rest).await.unwrap();
+            assert_eq!(rest, "", "what it left went on");
+        }
+    }
+
+    /// Once the program is reaped its id, its group's, may be another program's: whoever has it
+    /// is let live, whatever asks for the stop (SDB-814). Here it is what the program left.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn nothing_is_stopped_by_the_id_of_a_program_already_reaped() {
+        use std::io::Read as _;
+        let mut written = String::new();
+        let (mut child, tree) =
+            ProcessTree::spawn_sync(&mut leaves_another(), Console::Hidden, OnDrop::Stop).unwrap();
+        child.wait().unwrap();
+        tree.kill();
+        tree.stop_sync(&mut child);
+        drop(tree);
+        let mut output = child.stdout.take().unwrap();
+        output.read_to_string(&mut written).unwrap();
+        assert_eq!(written, "started\nlate\n", "it was stopped by the id");
+
+        written.clear();
+        let mut command = Command::from(leaves_another());
+        let (mut child, tree) = ProcessTree::spawn(&mut command, Console::Hidden).unwrap();
+        let mut output = child.stdout.take().unwrap();
+        child.wait().await.unwrap();
+        tree.stop(&mut child).await;
+        drop(tree);
+        output.read_to_string(&mut written).await.unwrap();
+        assert_eq!(written, "started\nlate\n", "it was stopped by the id");
     }
 
     /// The synchronous entry point (a secret's command) puts the program in a tree too, and a
@@ -719,13 +869,14 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(200)).await;
         // The parent alone ends (a program that exited on its own): its child is still the
         // tree's.
-        child.kill().await.unwrap();
+        child.start_kill().unwrap();
+        tree.ended(&mut child).await;
         assert!(tree.alive(), "the orphaned grandchild is still in the tree");
         #[cfg(windows)]
         assert!(ping_is_in_the_job(&tree), "and it is not only the console");
-        tree.kill();
-        tree.wait_gone(Duration::from_secs(10)).await;
-        assert!(!tree.alive(), "a process of the tree outlived the wait");
+        // On Unix the parent is in its group until it is reaped, which this does.
+        tree.stop(&mut child).await;
+        assert!(!tree.alive(), "a process of the tree outlived the stop");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

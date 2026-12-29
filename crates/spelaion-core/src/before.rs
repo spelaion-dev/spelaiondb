@@ -237,7 +237,7 @@ pub(crate) async fn run_before(
         err.ok().map(|err| Tail::read(File::from(err)))
     });
 
-    let ended = tokio::time::timeout(before.timeout, child.wait()).await;
+    let ended = tokio::time::timeout(before.timeout, waiting.tree.wait(&mut child)).await;
     let ended = match ended {
         Ok(Ok(status)) => {
             waiting.exited = true;

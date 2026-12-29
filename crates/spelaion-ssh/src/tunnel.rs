@@ -1563,8 +1563,9 @@ impl CommandStderr {
 /// A hop's command: the shell it runs in and every process it starts (`ssh -W`,
 /// `cloudflared`, `aws ssm`…), stopped together.
 struct HopProcess {
-    child: Child,
+    /// Dropped before `child`, which reaps the shell: after that what it started is not stopped.
     tree: ProcessTree,
+    child: Child,
 }
 
 impl HopProcess {
