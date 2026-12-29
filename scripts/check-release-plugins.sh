@@ -12,6 +12,9 @@
 #   them at its first start. It carries no plugin program.
 # - **A CLI archive** carries each pinned plugin's program exactly once, next to `spelaiondb`,
 #   with the pinned program SHA-256.
+# - **On Windows**, neither the app nor `spelaiondb` needs a DLL of the Visual C++
+#   Redistributable, which a new Windows does not have (SDB-803). The plugins' programs are the
+#   pinned ones, which `crates/spelaion-plugin-fetch/tests/windows_runtime.rs` checks.
 #
 # Each argument is a folder (an unpacked `.app`, say) or a `.deb`, `.AppImage`, `.tar.gz`,
 # `.zip`, `.msi` or NSIS `-setup.exe`, unpacked into a temporary folder first. `.msi` needs
@@ -90,6 +93,20 @@ for input in "$@"; do
     continue
   fi
   home=$(dirname "$cli")
+  if [ -n "$ext" ]; then
+    # A program names the DLLs it loads in plain text.
+    for program in "$cli" "$home/spelaion-desktop$ext"; do
+      [ -f "$program" ] || continue
+      if LC_ALL=C grep -qaiE '(vcruntime|msvcp|concrt)[0-9]' "$program"; then
+        fail "$input: $(basename "$program") needs the Visual C++ Redistributable"
+      else
+        echo "ok   $input: $(basename "$program") needs no Visual C++ Redistributable"
+      fi
+    done
+    if [ "$installer" = 1 ] && [ ! -f "$home/spelaion-desktop$ext" ]; then
+      fail "$input: no spelaion-desktop$ext next to spelaiondb$ext"
+    fi
+  fi
   while read -r name pinned archive archive_sha; do
     if [ "$installer" = 1 ]; then
       programs=$(find "$dir" -type f -name "$name$ext")

@@ -20,6 +20,10 @@ anyhow.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
 
+[build-dependencies]
+# The crate Tauri links the app's Visual C++ runtime with (`build.rs`).
+static_vcruntime = "3"
+
 [lints]
 workspace = true
 
