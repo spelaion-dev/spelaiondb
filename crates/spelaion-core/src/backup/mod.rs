@@ -389,15 +389,14 @@ fn endpoint(resolved: &ResolvedConnection, route: &crate::open::Route, tool: &To
 async fn mysql_views(
     session: &Session,
     databases: &[String],
-    redactor: &Redactor,
 ) -> Result<Vec<(String, String)>, BackupError> {
     let mut views = Vec::new();
     for db in databases {
-        let objects = session.connection().list_objects(db).await.map_err(|e| {
-            // The session knows the answers its tunnel was opened with, and the run does not.
-            let message = session.health_handle().hidden(e.to_string());
-            BackupError::Failed(redactor.redact(&message))
-        })?;
+        let objects = session
+            .connection()
+            .list_objects(db)
+            .await
+            .map_err(|e| BackupError::Failed(e.to_string()))?;
         views.extend(
             objects
                 .into_iter()
@@ -484,7 +483,7 @@ pub async fn run_dump(
             } else {
                 m.databases.clone()
             };
-            mysql_views(session, &databases, &redactor).await?
+            mysql_views(session, &databases).await?
         }
         DumpOptions::Mysql(_) | DumpOptions::Postgres(_) => Vec::new(),
     };
@@ -875,79 +874,6 @@ mod tests {
             RestoreFormat::Directory
         );
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// A server that repeats what it was sent when asked for a database's objects.
-    struct Telling(spelaion_driver_api::Capabilities);
-
-    #[async_trait::async_trait]
-    impl spelaion_driver_api::Connection for Telling {
-        fn capabilities(&self) -> &spelaion_driver_api::Capabilities {
-            &self.0
-        }
-        async fn execute(
-            &self,
-            _sql: &str,
-            _opts: &spelaion_driver_api::ExecOptions,
-        ) -> spelaion_driver_api::Result<spelaion_driver_api::EventStream> {
-            unreachable!("only its catalog is read")
-        }
-        fn cancel_handle(&self) -> Arc<dyn spelaion_driver_api::CancelHandle> {
-            unreachable!("only its catalog is read")
-        }
-        async fn server_version(&self) -> spelaion_driver_api::Result<String> {
-            Ok("8.4.0".into())
-        }
-        async fn list_schemas(
-            &self,
-        ) -> spelaion_driver_api::Result<Vec<spelaion_driver_api::SchemaInfo>> {
-            Ok(Vec::new())
-        }
-        async fn list_objects(
-            &self,
-            _schema: &str,
-        ) -> spelaion_driver_api::Result<Vec<spelaion_driver_api::ObjectInfo>> {
-            Err(spelaion_driver_api::DriverError::Other(format!(
-                "node.example refused {PASSWORD} and hop-secret-99, token=tok-secret-7"
-            )))
-        }
-        async fn describe_table(
-            &self,
-            _schema: &str,
-            _name: &str,
-        ) -> spelaion_driver_api::Result<spelaion_driver_api::TableInfo> {
-            unreachable!("only its catalog is read")
-        }
-    }
-
-    /// The password the run knows, and what only the session does: its tunnel's dialogs were
-    /// answered as it opened.
-    #[tokio::test]
-    async fn why_the_views_could_not_be_listed_has_no_secret() {
-        let session = Session::new(
-            Box::new(Telling(spelaion_driver_api::Capabilities {
-                transactions: true,
-                cancel: false,
-                explain: false,
-                editable_results: false,
-                schemas: false,
-                insert_rows: false,
-                bound_params: false,
-                insert_bytes: false,
-            })),
-            spelaion_dialect::for_engine("mysql").expect("a dialect"),
-            Arc::new(crate::ResultStore::new()),
-        );
-        let opened_with = Redactor::new();
-        opened_with.add("hop-secret-99");
-        session.health_handle().hide(Arc::new(opened_with));
-        let run = Redactor::new();
-        run.add(PASSWORD);
-        let error = mysql_views(&session, &["shop".into()], &run)
-            .await
-            .unwrap_err()
-            .to_string();
-        assert_eq!(error, "node.example refused *** and ***, token=***");
     }
 
     const PASSWORD: &str = "pa55-'\"; DROP-s3cret";

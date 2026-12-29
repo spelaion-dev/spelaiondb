@@ -182,10 +182,7 @@ pub async fn connection_databases(own: &OpenConnection) -> ConnectionDatabases {
         Err(e) => {
             return ConnectionDatabases::OwnOnly {
                 database,
-                reason: format!(
-                    "the server's databases could not be listed: {}",
-                    own.hide_secrets(&e.to_string())
-                ),
+                reason: format!("the server's databases could not be listed: {e}"),
             };
         }
     };

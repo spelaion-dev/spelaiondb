@@ -133,7 +133,8 @@ fn ssh(error: SshError, redactor: &Redactor) -> SshError {
     }
 }
 
-fn driver(error: DriverError, redactor: &Redactor) -> DriverError {
+/// The same for what a driver answers, also once the connection is open.
+pub(crate) fn driver(error: DriverError, redactor: &Redactor) -> DriverError {
     let text = |text: String| redactor.redact(&text);
     match error {
         DriverError::Connection(message) => DriverError::Connection(text(message)),
