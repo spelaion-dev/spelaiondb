@@ -82,6 +82,7 @@ mod results;
 mod run_state;
 #[cfg(test)]
 mod run_state_tests;
+pub mod running;
 mod save_name;
 mod schema_compare;
 mod script;

@@ -439,6 +439,7 @@ export const commands = {
 	 *  come back with their SQL, not executed (AGENTS.md). Refused for an install the app cannot
 	 *  replace (see `update_method`), whatever the web view asks. The download's progress goes to
 	 *  the page (`UpdateChanged`); when it fails, the update stays to be installed again (SDB-377).
+	 *  Nothing is installed while another copy of the app runs (SDB-806).
 	 */
 	updateInstall: () => typedError<null, string>(__TAURI_INVOKE("update_install")),
 	/**  What the page shows about updates now (SDB-377). */
@@ -5277,7 +5278,12 @@ export type InstallStatus_Deserialize =
 /**  Downloading: bytes received, of the total when the server said it. */
 { kind: "downloading"; received: number | null; total?: number | null } | 
 /**  The download or the install failed, and why; installing again retries it. */
-{ kind: "failed"; reason: string };
+{ kind: "failed"; reason: string } | 
+/**
+ *  Another copy of the app is open and installing would close it without asking. Nothing was
+ *  installed; installing again looks once more.
+ */
+{ kind: "otherCopyOpen" };
 
 /**  Where installing an update stands. */
 export type InstallStatus_Serialize = 
@@ -5286,7 +5292,12 @@ export type InstallStatus_Serialize =
 /**  Downloading: bytes received, of the total when the server said it. */
 { kind: "downloading"; received: number | null; total: number | null } | 
 /**  The download or the install failed, and why; installing again retries it. */
-{ kind: "failed"; reason: string };
+{ kind: "failed"; reason: string } | 
+/**
+ *  Another copy of the app is open and installing would close it without asking. Nothing was
+ *  installed; installing again looks once more.
+ */
+{ kind: "otherCopyOpen" };
 
 /**
  *  A dialog nobody waits for any more (the connection test that asked was stopped, or

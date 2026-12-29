@@ -79,7 +79,8 @@ export const useUpdate = create<UpdateStore>((set, get) => ({
       // A failed download is the core's state (it says why, and Install tries again); a
       // refusal is the answer to this click.
       const status = await call(commands.updateStatus()).catch(() => get().status);
-      set(installOf(status)?.kind === "failed"
+      const ended = installOf(status)?.kind;
+      set(ended === "failed" || ended === "otherCopyOpen"
         ? { status }
         : { status, request: { kind: "failed", action: "install", message: errorText(e) } });
     }

@@ -32,6 +32,26 @@ enum Install {
     Failed {
         reason: String,
     },
+    /// Another copy of the app runs, which installing would close (SDB-806): it can be tried
+    /// again.
+    OtherCopyOpen,
+}
+
+/// Why an update was not installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotInstalled {
+    /// Another copy of the app runs. Nothing was installed.
+    OtherCopyOpen,
+    Failed(String),
+}
+
+impl std::fmt::Display for NotInstalled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OtherCopyOpen => f.write_str("another SpelaionDB is open: nothing was installed"),
+            Self::Failed(reason) => f.write_str(reason),
+        }
+    }
 }
 
 /// The update's state. `U` is what installs it (the updater plugin's `Update`; a test's own).
@@ -90,6 +110,9 @@ pub enum InstallStatus {
     Downloading { received: f64, total: Option<f64> },
     /// The download or the install failed, and why; installing again retries it.
     Failed { reason: String },
+    /// Another copy of the app is open and installing would close it without asking. Nothing was
+    /// installed; installing again looks once more.
+    OtherCopyOpen,
 }
 
 /// The update's state changed outside a command's answer: a download started, moved, or
@@ -226,10 +249,13 @@ impl<U: Clone> UpdateState<U> {
     }
 
     /// The download or the install failed: the update stays, to be installed again.
-    pub fn failed(&self, reason: String) -> UpdateStatus {
+    pub fn failed(&self, why: NotInstalled) -> UpdateStatus {
         let mut phase = self.phase();
         if let Phase::Available { install, .. } = &mut *phase {
-            *install = Install::Failed { reason };
+            *install = match why {
+                NotInstalled::Failed(reason) => Install::Failed { reason },
+                NotInstalled::OtherCopyOpen => Install::OtherCopyOpen,
+            };
         }
         status_of(&phase)
     }
@@ -265,6 +291,7 @@ fn status_of<U>(phase: &Phase<U>) -> UpdateStatus {
                 Install::Failed { reason } => InstallStatus::Failed {
                     reason: reason.clone(),
                 },
+                Install::OtherCopyOpen => InstallStatus::OtherCopyOpen,
             },
         ),
         Phase::NotInApp { found, method } => available(found, *method, InstallStatus::Ready),
@@ -286,7 +313,7 @@ where
     U: Clone + Send + Sync + 'a,
     C: Fn(UpdateStatus) + Send + Sync,
     D: FnOnce(U, Progress<'a>) -> F,
-    F: std::future::Future<Output = Result<(), String>>,
+    F: std::future::Future<Output = Result<(), NotInstalled>>,
 {
     let update = state.start_download()?;
     changed(state.status());
@@ -297,9 +324,10 @@ where
     });
     match download(update, progress).await {
         Ok(()) => Ok(()),
-        Err(reason) => {
-            changed(state.failed(reason.clone()));
-            Err(reason)
+        Err(why) => {
+            let said = why.to_string();
+            changed(state.failed(why));
+            Err(said)
         }
     }
 }
@@ -351,7 +379,11 @@ mod tests {
     }
 
     /// Downloads `address` over plain HTTP in chunks, as the updater plugin reports them.
-    async fn download(address: String, mut progress: Progress<'_>) -> Result<(), String> {
+    async fn download(address: String, progress: Progress<'_>) -> Result<(), NotInstalled> {
+        fetch(address, progress).await.map_err(NotInstalled::Failed)
+    }
+
+    async fn fetch(address: String, mut progress: Progress<'_>) -> Result<(), String> {
         let mut socket = TcpStream::connect(&address)
             .await
             .map_err(|e| e.to_string())?;
@@ -489,13 +521,26 @@ mod tests {
             } => assert_eq!((received, total), (20.0, Some(100.0))),
             other => panic!("{other:?}"),
         }
-        state.failed("the signature does not match".into());
+        state.failed(NotInstalled::Failed("the signature does not match".into()));
         assert!(!state.downloading());
         assert_eq!(
             state.start_download(),
             Ok(7),
             "installed again after a failure"
         );
+    }
+
+    /// SDB-806: the page is told which it is, and Install looks again.
+    #[tokio::test]
+    async fn an_update_not_installed_for_another_copy_can_be_installed_again() {
+        let state = UpdateState::<u8>::default();
+        state.checked(Some((7, found())), UpdateMethod::InApp);
+        let refused = |_, _: Progress<'_>| async { Err(NotInstalled::OtherCopyOpen) };
+        let error = install(&state, refused, &|_| {}).await.unwrap_err();
+        assert!(error.contains("another SpelaionDB is open"), "{error}");
+        let json = serde_json::to_value(state.status()).unwrap();
+        assert_eq!(json["install"]["kind"], "otherCopyOpen");
+        assert_eq!(state.start_download(), Ok(7));
     }
 
     #[test]

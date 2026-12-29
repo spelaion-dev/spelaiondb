@@ -232,6 +232,7 @@
     "failed": {
       "check": "Could not check for updates: {{detail}}",
       "install": "Could not install the update: {{detail}}. Install again to retry.",
+      "otherCopyOpen": "Another SpelaionDB is open and updating would close it: nothing was installed. Close it, then install again.",
       "openReleasesPage": "Could not open the releases page: {{detail}}",
       "setCheckAtStartup": "Could not save the update setting: {{detail}}"
     },

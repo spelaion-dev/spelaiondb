@@ -232,6 +232,7 @@
     "failed": {
       "check": "No se pudo buscar actualizaciones: {{detail}}",
       "install": "No se pudo instalar la actualización: {{detail}}. Vuelve a instalarla para reintentarlo.",
+      "otherCopyOpen": "Hay otro SpelaionDB abierto y actualizar lo cerraría: no se ha instalado nada. Ciérralo y vuelve a instalar.",
       "openReleasesPage": "No se pudo abrir la página de releases: {{detail}}",
       "setCheckAtStartup": "No se pudo guardar el ajuste de actualizaciones: {{detail}}"
     },
