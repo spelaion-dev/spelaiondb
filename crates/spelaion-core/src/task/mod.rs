@@ -171,10 +171,7 @@ pub fn check_folder(folder: &str) -> Result<String, TaskError> {
 /// those as plain text, and every query or path that names them would be refused.
 pub fn secrets_of(resolved: &ResolvedConnection, typed: Option<&Secret>) -> Redactor {
     let redactor = Redactor::new();
-    learn_connection_secrets(&redactor, resolved);
-    if let Some(password) = typed {
-        redactor.add(password.expose());
-    }
+    learn_connection_secrets(&redactor, resolved, typed);
     redactor.forget(&resolved.params.user);
     redactor.forget(&resolved.params.database);
     redactor

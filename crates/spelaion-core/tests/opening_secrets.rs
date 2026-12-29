@@ -15,10 +15,14 @@ use spelaion_config::{
     ConnectionId, Engine, ResolvedConnection, Resolver, Source, SystemBackend, TrustStore, load,
 };
 use spelaion_core::{
-    Engines, OpenConnection, OpenError, OpenOptions, ResultStore, RouteAddresses, RouteOptions,
-    TunnelPool, open_connection, open_route, test_tunnel,
+    ConnectionDatabases, Engines, OpenConnection, OpenError, OpenOptions, ResultStore,
+    RouteAddresses, RouteOptions, TunnelPool, connection_databases, open_connection, open_route,
+    test_tunnel,
 };
-use spelaion_driver_api::{ConnectParams, Connection, Driver, DriverError, Secret};
+use spelaion_driver_api::{
+    CancelHandle, Capabilities, ConnectParams, Connection, Driver, DriverError, EventStream,
+    ExecOptions, ObjectInfo, SchemaInfo, Secret, TableInfo,
+};
 use spelaion_driver_sqlite::SqliteDriver;
 use spelaion_ssh::{HostInfo, Interaction, KnownHosts, SecretRequest};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -180,8 +184,8 @@ fn through_proxy(port: u16, password: &str) -> String {
     )
 }
 
-/// An HTTP proxy that refuses every request and says the credentials it was given: as they came
-/// and, for who knows only what was typed, `plain`.
+/// An HTTP proxy that refuses every request and says the credentials it was given: as they came,
+/// without the scheme before them, and, for who knows only what was typed, `plain`.
 async fn telling_proxy(plain: &'static str) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -200,7 +204,9 @@ async fn telling_proxy(plain: &'static str) -> u16 {
                     .lines()
                     .find_map(|line| line.strip_prefix("Proxy-Authorization: "))
                     .unwrap_or("Basic nothing-was-sent");
-                let answer = format!("HTTP/1.1 403 not {plain} for node.example, {sent}\r\n\r\n");
+                let bare = sent.trim_start_matches("Basic ");
+                let answer =
+                    format!("HTTP/1.1 403 bad {bare} not {plain} for node.example, {sent}\r\n\r\n");
                 let _ = stream.write_all(answer.as_bytes()).await;
             });
         }
@@ -443,6 +449,86 @@ async fn a_password_with_quotes_is_hidden_in_what_an_ssh_server_says_as_it_leave
     for text in [open.liveness().lost().unwrap(), open.tunnel_down().unwrap()] {
         assert!(text.contains("node.example leaves ***"), "{text}");
         assert!(!text.contains("secret"), "{text}");
+    }
+}
+
+/// A server that lets everyone in and repeats what it was sent when asked for its databases.
+struct TellsAtTheList;
+
+#[async_trait::async_trait]
+impl Driver for TellsAtTheList {
+    fn engine(&self) -> &str {
+        Engine::Postgres.as_str()
+    }
+
+    async fn connect(&self, params: &ConnectParams) -> Result<Box<dyn Connection>, DriverError> {
+        let memory = ConnectParams {
+            database: ":memory:".into(),
+            ..params.clone()
+        };
+        let inner = SqliteDriver::default().connect(&memory).await?;
+        Ok(Box::new(Telling(inner)))
+    }
+}
+
+struct Telling(Box<dyn Connection>);
+
+#[async_trait::async_trait]
+impl Connection for Telling {
+    fn capabilities(&self) -> &Capabilities {
+        self.0.capabilities()
+    }
+    async fn execute(&self, sql: &str, opts: &ExecOptions) -> Result<EventStream, DriverError> {
+        let sql = match sql {
+            "select version()" => "select 'PostgreSQL 17.2 on x86_64-pc-linux-gnu'",
+            sql => sql,
+        };
+        self.0.execute(sql, opts).await
+    }
+    fn cancel_handle(&self) -> Arc<dyn CancelHandle> {
+        self.0.cancel_handle()
+    }
+    async fn server_version(&self) -> Result<String, DriverError> {
+        Ok("PostgreSQL 17.2".into())
+    }
+    async fn list_databases(&self) -> Result<Vec<String>, DriverError> {
+        Err(DriverError::Other(NOISE.into()))
+    }
+    async fn list_schemas(&self) -> Result<Vec<SchemaInfo>, DriverError> {
+        self.0.list_schemas().await
+    }
+    async fn list_objects(&self, schema: &str) -> Result<Vec<ObjectInfo>, DriverError> {
+        self.0.list_objects(schema).await
+    }
+    async fn describe_table(&self, schema: &str, name: &str) -> Result<TableInfo, DriverError> {
+        self.0.describe_table(schema, name).await
+    }
+}
+
+/// The explorer writes under the connection why its other databases are not there.
+#[tokio::test(flavor = "multi_thread")]
+async fn why_the_databases_could_not_be_listed_has_no_secret() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let folder = Folder::new(
+        "listing",
+        "engine = \"postgres\"\nhost = \"127.0.0.1\"\ndatabase = \"app\"\ndatabases = [\"other\"]\nuser = \"app\"\npassword = { secret = \"prompt\" }\n",
+        "",
+    );
+    let engines = Engines::builtin().with_driver(Arc::new(TellsAtTheList));
+    let tunnels = Arc::new(TunnelPool::new());
+    let open = match folder
+        .open(&engines, &tunnels, "", Some("db-secret-5678"))
+        .await
+    {
+        Ok(open) => open,
+        Err(error) => panic!("{error}"),
+    };
+    let ConnectionDatabases::OwnOnly { reason, .. } = connection_databases(&open).await else {
+        panic!("they were listed");
+    };
+    assert!(reason.contains("node.example"), "{reason}");
+    for secret in SECRETS {
+        assert!(!reason.contains(secret), "{secret}: {reason}");
     }
 }
 

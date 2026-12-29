@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE};
 use spelaion_config::{
     Engine, Password, ProxyType, ResolveError, ResolvedBefore, ResolvedConnection, ResolvedTunnel,
     TunnelPasswords,
@@ -431,7 +433,7 @@ pub async fn test_connection(
             return run.report(options.scope, &options.name, None, None, false);
         }
     };
-    learn_connection_secrets(&redactor, &resolved);
+    learn_connection_secrets(&redactor, &resolved, options.password.as_ref());
     let plan = Plan::of_connection(&resolved, options.scope);
     let run = Run::new(plan.steps.clone(), redactor.clone(), observer);
     let slots = Slots::default();
@@ -489,6 +491,7 @@ pub async fn test_network_profile(
         }
     };
     learn_tunnel_secrets(&redactor, &tunnel);
+    learn_typed_tunnel_passwords(&redactor, &tunnel, &passwords);
     let mut steps = vec![StepKind::Resolve];
     let before = push_before(&mut steps, tunnel.before.as_ref());
     let layout = TunnelLayout::push(&mut steps, &tunnel);
@@ -1402,13 +1405,19 @@ fn format_elapsed(elapsed: Duration) -> String {
     }
 }
 
-/// Learns every secret the configuration resolved for a connection.
-pub(crate) fn learn_connection_secrets(redactor: &Redactor, resolved: &ResolvedConnection) {
+/// Learns every secret the configuration resolved for a connection, and the password `typed`
+/// for it.
+pub(crate) fn learn_connection_secrets(
+    redactor: &Redactor,
+    resolved: &ResolvedConnection,
+    typed: Option<&Secret>,
+) {
+    let user = &resolved.params.user;
     if let Password::Value(secret) = &resolved.password {
-        redactor.add(secret.expose());
+        redactor.add_login(user, secret.expose());
     }
-    if let Some(password) = &resolved.params.password {
-        redactor.add(password.expose());
+    for password in resolved.params.password.iter().chain(typed) {
+        redactor.add_login(user, password.expose());
     }
     if let Some(tunnel) = &resolved.tunnel {
         learn_tunnel_secrets(redactor, tunnel);
@@ -1416,12 +1425,38 @@ pub(crate) fn learn_connection_secrets(redactor: &Redactor, resolved: &ResolvedC
 }
 
 pub(crate) fn learn_tunnel_secrets(redactor: &Redactor, tunnel: &ResolvedTunnel) {
-    let proxy = tunnel.proxy.as_ref().map(|p| &p.password);
-    for password in tunnel.hops.iter().map(|h| &h.password).chain(proxy) {
+    let hops = tunnel.hops.iter().map(|h| (h.user.as_str(), &h.password));
+    let proxy = tunnel.proxy.iter().map(|p| (proxy_user(p), &p.password));
+    for (user, password) in hops.chain(proxy) {
         if let Password::Value(secret) = password {
-            redactor.add(secret.expose());
+            redactor.add_login(user, secret.expose());
         }
     }
+}
+
+/// The passwords typed in a network profile's form.
+pub(crate) fn learn_typed_tunnel_passwords(
+    redactor: &Redactor,
+    tunnel: &ResolvedTunnel,
+    typed: &TunnelPasswords,
+) {
+    for (index, password) in typed.hops.iter().enumerate() {
+        let Some(password) = password else { continue };
+        match tunnel.hops.get(index) {
+            Some(hop) => redactor.add_login(&hop.user, password.expose()),
+            None => redactor.add(password.expose()),
+        }
+    }
+    if let Some(password) = &typed.proxy {
+        match &tunnel.proxy {
+            Some(proxy) => redactor.add_login(proxy_user(proxy), password.expose()),
+            None => redactor.add(password.expose()),
+        }
+    }
+}
+
+fn proxy_user(proxy: &spelaion_config::ResolvedProxy) -> &str {
+    proxy.user.as_deref().unwrap_or_default()
 }
 
 /// Passes dialogs through, remembering every answer as a secret to redact.
@@ -1439,7 +1474,16 @@ impl Interaction for Recording {
     async fn ask_secret(&self, request: &SecretRequest) -> Option<Secret> {
         let answer = self.inner.ask_secret(request).await;
         if let Some(secret) = &answer {
-            self.redactor.add(secret.expose());
+            let secret = secret.expose();
+            match request {
+                SecretRequest::Password { user, .. }
+                | SecretRequest::ProxyPassword { user, .. } => {
+                    self.redactor.add_login(user, secret);
+                }
+                SecretRequest::KeyPassphrase { .. } | SecretRequest::Challenge { .. } => {
+                    self.redactor.add(secret);
+                }
+            }
         }
         answer
     }
@@ -1481,9 +1525,17 @@ impl Interaction for Recording {
 
 /// Replaces secrets in text: the values it was told about, and anything shaped like a
 /// credential (`password=…`, a URL's `user:password@`, an `Authorization` header).
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Redactor {
     secrets: Mutex<Vec<String>>,
+}
+
+/// Only how many secrets it knows: it lives as long as a session (SDB-810).
+impl std::fmt::Debug for Redactor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let known = self.secrets.lock().map_or(0, |secrets| secrets.len());
+        write!(f, "Redactor({known} secrets)")
+    }
 }
 
 /// What a secret becomes.
@@ -1520,6 +1572,20 @@ impl Redactor {
             secrets.push(secret.to_string());
             // Longest first, so a secret inside another is not replaced halfway.
             secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        }
+    }
+
+    /// The password of `user`, and the two as HTTP's basic authentication sends them: a server or
+    /// a proxy may repeat them without the word `Basic` before (SDB-810).
+    pub(crate) fn add_login(&self, user: &str, password: &str) {
+        if password.is_empty() || password == REDACTED {
+            return;
+        }
+        self.add(password);
+        let login = format!("{user}:{password}");
+        for sent in [STANDARD.encode(&login), URL_SAFE.encode(&login)] {
+            self.add(sent.trim_end_matches('='));
+            self.add(&sent);
         }
     }
 
@@ -1798,7 +1864,16 @@ fn redact_key_values(text: &str) -> String {
             // MySQL's "(using password: YES)" says whether one was sent, not which.
             let whether = lower[..start].ends_with("(using password: ")
                 && matches!(&text[start..i], "YES" | "NO");
-            if i > start && !whether && &text[start..i] != REDACTED {
+            // "invalid credentials: user not found" says what is wrong with them.
+            let sentence = *key == "credentials"
+                && lower[..start].ends_with(" credentials: ")
+                && lower[..key_end - key.len()]
+                    .trim_end()
+                    .ends_with(|c: char| c.is_ascii_alphabetic())
+                && bytes[start..i].iter().all(u8::is_ascii_lowercase)
+                && bytes.get(i) == Some(&b' ')
+                && bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase);
+            if i > start && !whether && !sentence && &text[start..i] != REDACTED {
                 values.push((start, i));
             }
         }
@@ -2029,6 +2104,80 @@ mod tests {
         ] {
             assert_eq!(redact(&[secret], text), shown);
         }
+    }
+
+    /// `user:password` as HTTP sends it, wherever it is repeated and not only after `Basic`.
+    #[test]
+    fn a_known_login_is_replaced_in_base64_too() {
+        let mut resolved = sqlserver("db.internal");
+        resolved.params.user = "reader".into();
+        resolved.password = Password::Value(Secret::new("from-the-file"));
+        let typed = Secret::new("typed>>??1");
+        let redactor = crate::open_secrets::of_opening(&resolved, Some(&typed));
+        for sent in [
+            // reader:from-the-file, with and without its padding.
+            "cmVhZGVyOmZyb20tdGhlLWZpbGU=",
+            "cmVhZGVyOmZyb20tdGhlLWZpbGU",
+            // reader:typed>>??1, in both alphabets.
+            "cmVhZGVyOnR5cGVkPj4/PzE=",
+            "cmVhZGVyOnR5cGVkPj4_PzE",
+        ] {
+            assert_eq!(
+                redactor.redact(&format!("403 bad {sent}, bye")),
+                "403 bad ***, bye"
+            );
+        }
+        // Another one is not guessed.
+        let other = "403 bad cmVhZGVyOnNvbWV0aGluZw==, bye";
+        assert_eq!(redactor.redact(other), other);
+    }
+
+    /// What a server says about the credentials in a sentence is not their value.
+    #[test]
+    fn a_sentence_about_the_credentials_stays() {
+        for text in [
+            "invalid credentials: user not found",
+            "Bad Credentials: account locked",
+        ] {
+            assert_eq!(redact(&[], text), text);
+        }
+        for (text, shown) in [
+            ("credentials: user not found", "credentials: *** not found"),
+            ("invalid credentials: hunter", "invalid credentials: ***"),
+            (
+                "bad credentials: Hunter2 for bob",
+                "bad credentials: *** for bob",
+            ),
+            (
+                "bad credentials=user for bob",
+                "bad credentials=*** for bob",
+            ),
+            (
+                "bad credentials: 'user' for bob",
+                "bad credentials: '***' for bob",
+            ),
+            (
+                "bad password: user not found",
+                "bad password: *** not found",
+            ),
+        ] {
+            assert_eq!(redact(&[], text), shown);
+        }
+        // One it knows goes, sentence or not.
+        assert_eq!(
+            redact(&["hunter"], "bad credentials: hunter for bob"),
+            "bad credentials: *** for bob"
+        );
+    }
+
+    /// Whoever prints it, now that it lives as long as a session, learns how many it knows.
+    #[test]
+    fn a_redactors_debug_has_no_secret() {
+        let redactor = Redactor::new();
+        redactor.add("hunter22");
+        let debug = format!("{redactor:?}");
+        assert!(!debug.contains("hunter22"), "{debug}");
+        assert!(debug.contains("Redactor"), "{debug}");
     }
 
     #[test]
