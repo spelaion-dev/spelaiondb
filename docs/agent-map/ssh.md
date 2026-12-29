@@ -142,4 +142,6 @@
   of kubectl's error output, which it writes just before it closes the connection and ends:
   `kube::unreached` reads its three forms and `KubeTunnel::failures` gives it, as a tunnel's
   forward does. Its forms were taken from a real kubectl 1.36 against a stand-in for the cluster,
-  and from its source; the connection test does not show the reason yet.
+  and from its source. The connection test shows it at the step that logs in (SDB-807).
+  A long answer is cut between words and marked (`readable_answer`, `CUT`), so that the
+  `Redactor` knows where the beginning of a secret may be.
