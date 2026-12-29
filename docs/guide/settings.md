@@ -37,6 +37,9 @@ It also asks, when you quit or install an update, if an export, an import, a cop
 backup, a restore, an SQL file or a saved task is still running. Going on stops it, and a file or a
 table may be left half done. **Cancel** lets it finish.
 
+On macOS, ⌘Q and **Quit SpelaionDB** in the menu ask the same as closing the window. **Quit** in the
+Dock and turning the computer off do not ask: close SpelaionDB first if you have work to keep.
+
 If the open tabs cannot be saved, for example because the disk is full, SpelaionDB also asks before
 it quits, installs an update or closes a folder, and names the tabs whose SQL is not in a file.
 Choose **Cancel** and save each one to a file to keep it. It also asks when a notebook's latest
