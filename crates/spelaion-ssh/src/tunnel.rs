@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 
 use crate::auth::authenticate;
 use crate::hostkeys::{self, KnownHosts};
-use crate::process_tree::ProcessTree;
+use crate::process_tree::{Console, ProcessTree};
 use crate::ssm::SsmSession;
 use crate::target::{Failures, ForwardFailures, Openings};
 use crate::{
@@ -1628,6 +1628,7 @@ fn spawn_command(
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped()),
+        Console::Shared,
     )
     .map_err(|e| SshError::Connect {
         hop,

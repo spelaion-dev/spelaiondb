@@ -41,6 +41,9 @@ tokio = { workspace = true, features = ["net", "process", "io-util", "time", "sy
 rustix = { version = "1", features = ["process"] }
 
 [target.'cfg(windows)'.dependencies]
+# Only to let a program run once it is in its job, which `std` cannot do without `unsafe`
+# (SDB-810).
+process-wrap = { version = "11.1", default-features = false, features = ["creation-flags", "tokio1"] }
 win32job = "2"
 
 # A stand-in for the AWS CLI and its Session Manager plugin, for the SSM tests only (ADR-050).

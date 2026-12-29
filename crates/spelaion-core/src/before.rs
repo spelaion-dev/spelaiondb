@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use spelaion_config::{BeforeProgram, INSIDE_REPOSITORY, ResolvedBefore, is_inside};
-use spelaion_ssh::{OnDrop, ProcessTree};
+use spelaion_ssh::{Console, OnDrop, ProcessTree};
 use tokio::process::Command;
 
 use crate::Redactor;
@@ -46,7 +46,7 @@ pub enum BeforeError {
         message: String,
     },
 
-    /// It exited with something other than 0; no code when a signal ended it.
+    /// It exited with something other than 0; no code when it was stopped from outside.
     #[error("{program:?}, which the network profile {profile:?} runs before connecting, failed{}", exit(*code))]
     Exited {
         profile: String,
@@ -67,7 +67,7 @@ pub enum BeforeError {
 fn exit(code: Option<i32>) -> String {
     match code {
         Some(code) => format!(" with exit code {code}"),
-        None => " (it was ended by a signal)".into(),
+        None => " (it was stopped before it finished)".into(),
     }
 }
 
@@ -214,8 +214,8 @@ pub(crate) async fn run_before(
     if let Some(home) = spelaion_config::home_dir() {
         command.current_dir(home);
     }
-    crate::backup::process::no_window(&mut command);
-    let (mut child, tree) = ProcessTree::spawn_with(&mut command, OnDrop::Leave).map_err(start)?;
+    let (mut child, tree) =
+        ProcessTree::spawn_with(&mut command, Console::Hidden, OnDrop::Leave).map_err(start)?;
     let mut waiting = Waiting {
         id: runs.add(&tree),
         tree,
