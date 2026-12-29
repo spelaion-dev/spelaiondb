@@ -150,7 +150,7 @@ impl InstallQuestion {
 
     /// Whether the page of `window` has a question to answer: sent before it listened, nobody
     /// would (SDB-816).
-    fn waits_for(&self, window: &str) -> bool {
+    pub fn waits_for(&self, window: &str) -> bool {
         window == crate::windows::MAIN && self.pending().is_some()
     }
 
@@ -175,10 +175,14 @@ fn ask_main_window(app: &AppHandle) -> Result<(), String> {
 /// The longest the end of the app waits for the tabs to be written: the page did it already.
 const KEEP_WAIT: Duration = Duration::from_secs(5);
 
-/// Waits for `kept` (the tabs, written) and then lets the app end with `leave`, kept or not.
-fn keep_then<T>(kept: impl Future<Output = T>, leave: impl FnOnce()) {
-    let _ = tauri::async_runtime::block_on(async { tokio::time::timeout(KEEP_WAIT, kept).await });
-    leave();
+/// Waits for `kept` (the tabs, written) before the app ends, at most [`KEEP_WAIT`]: a disk that
+/// does not answer never keeps the app from ending (SDB-820).
+pub fn keep_before_end<T>(kept: impl Future<Output = T>) {
+    keep_within(KEEP_WAIT, kept);
+}
+
+fn keep_within<T>(limit: Duration, kept: impl Future<Output = T>) {
+    let _ = tauri::async_runtime::block_on(async { tokio::time::timeout(limit, kept).await });
 }
 
 /// A window that may have been hidden.
@@ -329,7 +333,8 @@ pub async fn update_check(
             // second is written now (SDB-813). The rest is what the plugin does by itself.
             .on_before_exit(move || {
                 let tabs = ending.state::<crate::AppState>().tabs.clone();
-                keep_then(tabs.flush(), || ending.cleanup_before_exit());
+                keep_before_end(tabs.flush());
+                ending.cleanup_before_exit();
             })
             .endpoints(vec![endpoint])
             .map_err(|e| e.to_string())?
@@ -427,16 +432,6 @@ pub async fn update_answer(
     question: State<'_, InstallQuestion>,
 ) -> CmdResult<()> {
     question.answer_from(window.label(), install)
-}
-
-/// Whether an update waits for the calling page's answer: it asks once it listens to
-/// [`InstallRequested`], which may have come before (SDB-816).
-#[command]
-pub async fn update_waits(
-    window: tauri::Window,
-    question: State<'_, InstallQuestion>,
-) -> CmdResult<bool> {
-    Ok(question.waits_for(window.label()))
 }
 
 /// Opens the latest release's page in the system's browser, for an install that is updated by
@@ -614,18 +609,21 @@ mod tests {
     #[test]
     fn the_tabs_are_written_before_the_installer_ends_the_app() {
         let written = AtomicBool::new(false);
-        let mut left = false;
-        keep_then(
-            async {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-                written.store(true, Ordering::SeqCst);
-            },
-            || {
-                assert!(written.load(Ordering::SeqCst), "written first");
-                left = true;
-            },
-        );
-        assert!(left);
+        keep_before_end(async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            written.store(true, Ordering::SeqCst);
+        });
+        assert!(written.load(Ordering::SeqCst), "written first");
+    }
+
+    /// A disk that does not answer: the app hung after "Quit anyway" (SDB-820).
+    #[test]
+    fn tabs_that_are_never_written_do_not_keep_the_app_from_ending() {
+        let started = std::time::Instant::now();
+        keep_within(Duration::from_millis(50), std::future::pending::<()>());
+        let waited = started.elapsed();
+        assert!(waited >= Duration::from_millis(50), "{waited:?}");
+        assert!(waited < KEEP_WAIT, "{waited:?}");
     }
 
     #[tokio::test]

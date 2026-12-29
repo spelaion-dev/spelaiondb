@@ -3285,10 +3285,12 @@ fn open_transactions(sessions: &HashMap<String, DesktopSession>) -> Vec<String> 
     open
 }
 
-/// The window was asked to close (ADR-031). Without sessions nothing can be lost: it closes.
-/// Otherwise the UI decides, as it does before closing tabs: it looks for row edits not applied,
-/// queries running and open transactions, asks if there are any, and calls `quit_app` (at once
-/// when there is nothing to ask) or `quit_cancelled`. Nothing is committed or rolled back here.
+/// The window was asked to close (ADR-031). The UI decides, as it does before closing tabs: it
+/// looks for row edits not applied, queries running and open transactions, asks if there are any,
+/// and calls `quit_app` (at once when there is nothing to ask) or `quit_cancelled`. Nothing is
+/// committed or rolled back here. Also without sessions, since the open tabs may be impossible to
+/// save, which only the UI asks about (SDB-820). While its page does not listen yet and there are
+/// no sessions, nothing can be lost: it closes.
 ///
 /// The event loop never waits, not even for the sessions' lock. If a request was sent and the
 /// UI never said it got it (it is frozen), the next close request quits.
@@ -3327,7 +3329,9 @@ fn on_close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) {
         .map(|sessions| sessions.is_empty())
         .unwrap_or(false);
     // A connection window may hold work its page knows about (SDB-30): quitting asks it first.
-    let nothing_to_ask = no_sessions && state.windows.connection_windows().is_empty();
+    let nothing_to_ask = no_sessions
+        && !state.windows.listens(windows::MAIN)
+        && state.windows.connection_windows().is_empty();
     match state.quit.close_requested(nothing_to_ask) {
         app_lifecycle::CloseDecision::Close => return,
         app_lifecycle::CloseDecision::Stay => {
@@ -7723,7 +7727,6 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             update::update_check,
             update::update_install,
             update::update_answer,
-            update::update_waits,
             update::update_status,
             update::update_open_releases_page,
             plugins::plugins_overview,
@@ -8003,6 +8006,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             quit_cancelled,
             quit_app,
             windows::start_page,
+            windows::window_listens,
             windows::open_connection_window,
             windows::open_results_window,
             windows::close_results_window,
@@ -8415,7 +8419,7 @@ pub fn run() {
             // The open tabs the core already has are written now, not in a second
             // (ADR-036).
             let tabs = state.tabs.clone();
-            let _ = tauri::async_runtime::block_on(tabs.flush());
+            update::keep_before_end(tabs.flush());
             let tunnels = state.tunnels.clone();
             tauri::async_runtime::block_on(tunnels.close_all());
         }

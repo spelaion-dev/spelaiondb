@@ -52,3 +52,15 @@ test("tabs that did not change are not sent again", async () => {
   await sender.write();
   assert.deepEqual(said, ["send a", "write"]);
 });
+
+test("tabs that are not sent, since the kept ones could not be read, are not said to be written (SDB-820)", async () => {
+  const { sender, said } = rig();
+  sender.stop(new Error("the store is damaged"));
+  // The folders change, and nothing more is known of the kept tabs.
+  sender.forget();
+  await assert.rejects(sender.write(), /the store is damaged/);
+  assert.deepEqual(said, []);
+  sender.has("a");
+  await sender.write();
+  assert.deepEqual(said, ["write"], "they were read after all");
+});

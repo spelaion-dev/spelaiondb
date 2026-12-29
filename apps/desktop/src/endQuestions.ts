@@ -32,6 +32,26 @@ function within(work: Promise<unknown>, ms: number): Promise<void> {
   });
 }
 
+/** What the core may have asked while nobody listened. */
+export interface AskedBeforeSteps {
+  /** Tells the core that the page listens, and gets what it asked before. */
+  listens(): Promise<{ quit: boolean; install: boolean }>;
+  quit(): Promise<void>;
+  install(): Promise<void>;
+}
+
+/** Once every one of `listening` is, asks what the core asked before (SDB-816, SDB-820). */
+export async function answerAskedBefore(listening: (Promise<unknown> | null)[], steps: AskedBeforeSteps): Promise<void> {
+  try {
+    await Promise.all(listening);
+    const asked = await steps.listens();
+    if (asked.quit) void steps.quit();
+    if (asked.install) void steps.install();
+  } catch {
+    // The core closes a window that does not listen without asking it.
+  }
+}
+
 export function endQuestions(steps: EndingSteps, keepLimitMs = KEEP_LIMIT_MS) {
   /** The question that is open, settled once it is answered. */
   let open: Promise<void> | null = null;

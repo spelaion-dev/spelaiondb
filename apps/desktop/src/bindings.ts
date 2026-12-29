@@ -448,11 +448,6 @@ export const commands = {
 	 *  person accepted losing it.
 	 */
 	updateAnswer: (install: boolean) => typedError<null, string>(__TAURI_INVOKE("update_answer", { install })),
-	/**
-	 *  Whether an update waits for the calling page's answer: it asks once it listens to
-	 *  [`InstallRequested`], which may have come before (SDB-816).
-	 */
-	updateWaits: () => typedError<boolean, string>(__TAURI_INVOKE("update_waits")),
 	/**  What the page shows about updates now (SDB-377). */
 	updateStatus: () => typedError<UpdateStatus_Serialize, string>(__TAURI_INVOKE("update_status")),
 	/**
@@ -1660,6 +1655,11 @@ export const commands = {
 	 */
 	startPage: () => typedError<PageStartItem_Serialize, string>(__TAURI_INVOKE("start_page")),
 	/**
+	 *  The calling page listens to `QuitRequested`, `InstallRequested` or `WindowCloseRequested` from
+	 *  here on; until it says so its window is closed without asking it.
+	 */
+	windowListens: () => typedError<AskedBeforeItem, string>(__TAURI_INVOKE("window_listens")),
+	/**
 	 *  Opens `connection` in a window of its own, titled `title`: its own tabs and explorer, its
 	 *  own sessions, over the same core. Nothing is connected or run until its page asks.
 	 */
@@ -1687,7 +1687,8 @@ export const commands = {
 	 *  Before the main window quits, or installs an update (`install`), every connection window is asked to close, one at a time,
 	 *  each asking its own questions (its page closes at once when nothing would be lost).
 	 *  `false`: one stayed open, and quitting stops. A window whose page never answers is closed
-	 *  by a second click on its own close button, which answers `true` here.
+	 *  by a second click on its own close button, which answers `true` here; one whose page does not
+	 *  listen yet has nothing to ask, and closes now (SDB-820).
 	 */
 	closeOtherWindows: (install: boolean) => typedError<boolean, string>(__TAURI_INVOKE("close_other_windows", { install })),
 };
@@ -1849,6 +1850,15 @@ export type ApprovalsChanged_Deserialize = {
 /**  A request arrived or stopped waiting; sent to the main window only. */
 export type ApprovalsChanged_Serialize = {
 	change: ApprovalChangeItem_Serialize,
+};
+
+/**
+ *  What the core asked the main window before its page listened, when nobody heard it: the page
+ *  asks the person now (SDB-816, SDB-820).
+ */
+export type AskedBeforeItem = {
+	quit: boolean,
+	install: boolean,
 };
 
 /**  What the plan view shows before anything is copied: the bounded text and what it left out. */

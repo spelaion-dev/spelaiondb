@@ -402,6 +402,23 @@ async function stopApp() {
   await exited;
 }
 
+/** Has the core fail to write the open tabs, as with a full disk, or no more. Tauri's `invoke`
+ *  cannot be replaced; the request it makes can. */
+async function setDiskFull(page, full) {
+  await page.evaluate((fails) => {
+    if (!fails) {
+      window.fetch = window.__realFetch;
+      delete window.__realFetch;
+      return;
+    }
+    const real = window.fetch;
+    window.__realFetch = real;
+    window.fetch = (url, ...rest) => (String(url).endsWith("/flush_tabs")
+      ? Promise.resolve(new Response(JSON.stringify("the disk is full"), { headers: { "Tauri-Response": "error", "content-type": "application/json" } }))
+      : real(url, ...rest));
+  }, full);
+}
+
 /** Closes the app like its window's close button (WM_CLOSE), so its exit code runs. */
 async function closeApp() {
   const exited = once(app, "exit");
@@ -15506,6 +15523,32 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.equal(await savedLanguage(), "es");
   await setLanguage("en");
   await setTheme("system", systemTheme);
+  {
+    // With no connection open too, tabs that cannot be saved are asked about before quitting
+    // (SDB-820): those whose text is nowhere else, so not a file without changes.
+    const savedFile = join(userDir, "sql files", "saved-in-its-file.sql");
+    writeFileSync(savedFile, "select 'saved in its file';\n");
+    await page.evaluate((path) => { window.__spelaionOpenPath = path; }, savedFile);
+    await page.keyboard.press("Control+o");
+    await page.locator(".tabbar .tab.active .tab-label", { hasText: "saved-in-its-file.sql" }).waitFor();
+    await page.evaluate(() => { delete window.__spelaionOpenPath; });
+    assert.equal(await page.locator(".dot-connected").count(), 0, "nothing is connected");
+    await setDiskFull(page, true);
+    requestClose(app.pid);
+    const notKept = page.getByRole("dialog", { name: "Quit without saving the open tabs?" });
+    await notKept.waitFor();
+    const said = await notKept.locator(".choice-message").innerText();
+    assert.ok(said.includes("the disk is full") && said.includes("restart.sql"), said);
+    assert.ok(!said.includes("saved-in-its-file.sql"), said);
+    await notKept.getByRole("button", { name: "Quit anyway" }).waitFor();
+    await notKept.getByRole("button", { name: "Cancel", exact: true }).click();
+    await notKept.waitFor({ state: "detached" });
+    assert.equal(app.exitCode, null, "Cancel keeps the app open");
+    await setDiskFull(page, false);
+    await page.locator(".tabbar .tab", { hasText: "saved-in-its-file.sql" }).click();
+    await page.keyboard.press("Control+w");
+    await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 3);
+  }
   await page.locator(".connection-row", { hasText: "Shop (SQLite)" }).waitFor();
   await page.locator(".connection-row", { hasText: "Docker PG (edited)" }).waitFor();
   assert.equal(await page.locator(".connection-row", { hasText: "Shop copy" }).count(), 0);
@@ -16556,15 +16599,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await installEdits.getByRole("button", { name: "Cancel", exact: true }).click();
     await installEdits.waitFor({ state: "detached" });
     // Tabs that cannot be written, as with a full disk, are one more question (SDB-816).
-    // Tauri's `invoke` cannot be replaced; the request it makes can.
-    await page.evaluate(() => {
-      const real = window.fetch;
-      window.__realFetch = real;
-      window.fetch = (url, ...rest) => (String(url).endsWith("/flush_tabs")
-        ? Promise.resolve(new Response(JSON.stringify("the disk is full"), { headers: { "Tauri-Response": "error", "content-type": "application/json" } }))
-        : real(url, ...rest));
-      return window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "install-requested", payload: {} });
-    });
+    await setDiskFull(page, true);
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "install-requested", payload: {} }));
     await installEdits.getByRole("button", { name: "Install and discard" }).click();
     const notKept = page.getByRole("dialog", { name: "Install the update without saving the open tabs?" });
     await notKept.waitFor();
@@ -16574,10 +16610,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await shotBoth("11c3-install-tabs-not-kept");
     await notKept.getByRole("button", { name: "Cancel", exact: true }).click();
     await notKept.waitFor({ state: "detached" });
-    await page.evaluate(() => {
-      window.fetch = window.__realFetch;
-      delete window.__realFetch;
-    });
+    await setDiskFull(page, false);
     // One that is ready while quitting is asked about waits for that answer (SDB-813).
     requestClose(app.pid);
     await quitEdits.waitFor();
