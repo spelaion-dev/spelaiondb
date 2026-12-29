@@ -142,16 +142,18 @@ pub enum ResolveError {
     SecretProvider { provider: SecretProviderKind },
 
     /// A secret's command did not finish within its time limit
-    /// ([`crate::SECRET_COMMAND_LIMIT`]) and was stopped, with every process it started. Like
+    /// ([`crate::SECRET_COMMAND_LIMIT`]); `stopped` as in [`crate::CommandError::TimedOut`]. Like
     /// [`ResolveError::SecretProvider`], it keeps nothing of the reference or what the command
     /// printed.
     #[error(
-        "the configured {provider} secret provider did not finish within {} seconds and was stopped",
-        limit.as_secs()
+        "the configured {provider} secret provider did not finish within {} seconds{}",
+        limit.as_secs(),
+        crate::stop_said(*stopped)
     )]
     SecretProviderTimedOut {
         provider: SecretProviderKind,
         limit: std::time::Duration,
+        stopped: bool,
     },
 }
 

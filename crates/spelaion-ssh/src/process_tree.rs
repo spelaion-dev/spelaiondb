@@ -38,12 +38,20 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::process::{Child, Command};
+use tokio::task::JoinHandle;
 
 /// How long [`ProcessTree::stop`] waits for the processes to be gone once they are killed.
 pub const STOP_WAIT: Duration = Duration::from_secs(5);
 
+/// How long the output of a program that was stopped is waited for: all it wrote is there already.
+const OUTPUT_WAIT: Duration = Duration::from_secs(1);
+
 /// How often [`ProcessTree::wait_gone`] and [`ProcessTree::stop_sync`] look again.
 const POLL: Duration = Duration::from_millis(10);
+
+/// How often a program that could not be ended is looked at, to reap it once it ends.
+#[cfg(unix)]
+const REAP_POLL: Duration = Duration::from_secs(1);
 
 /// What dropping the last clone of a [`ProcessTree`] does with the processes still in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -398,14 +406,13 @@ impl ProcessTree {
     /// and then every other process it started, which nobody waits for otherwise. At most
     /// [`STOP_WAIT`] for all of them: one that runs as another user (`sudo`) is not ours to end, and
     /// it is left. On Unix `child` must not be reaped yet, or what it left is not stopped.
-    pub async fn stop(&self, child: &mut Child) {
+    ///
+    /// Whether nothing of it is left: `false` too when Windows refused a job, which leaves no way
+    /// to know what the program started.
+    pub async fn stop(&self, child: &mut Child) -> bool {
         let deadline = tokio::time::Instant::now() + STOP_WAIT;
         self.kill();
-        #[cfg(test)]
-        let refused = tests::REFUSED.get();
-        #[cfg(not(test))]
-        let refused = false;
-        if !refused {
+        if !refused() {
             let _ = child.start_kill();
         }
         let _ = tokio::time::timeout_at(deadline, self.ended(child)).await;
@@ -414,14 +421,36 @@ impl ProcessTree {
         let _ = tokio::time::timeout_at(deadline, self.wait(child)).await;
         self.wait_gone(deadline.saturating_duration_since(tokio::time::Instant::now()))
             .await;
+        self.inner.known_gone()
+    }
+
+    /// Stops a tree whose program closed its output, which is how most of them end: it is let
+    /// end on its own first, so that it says why, but one that goes on is not waited for beyond
+    /// [`STOP_WAIT`] (SDB-818).
+    pub async fn stop_closed(&self, child: &mut Child) {
+        let _ = tokio::time::timeout(STOP_WAIT, self.ended(child)).await;
+        // What the program left behind, before it is reaped (SDB-814).
+        self.stop(child).await;
+    }
+
+    /// Waits until `reader`, the task that reads an output of a stopped program, has read it all.
+    /// Not for ever: what could not be stopped may hold that output open (SDB-818).
+    pub async fn output_read(reader: JoinHandle<()>) {
+        let reading = reader.abort_handle();
+        if tokio::time::timeout(OUTPUT_WAIT, reader).await.is_err() {
+            reading.abort();
+        }
     }
 
     /// [`ProcessTree::stop`] for a program started with [`ProcessTree::spawn_sync`], waiting on
     /// the calling thread: the program is reaped (at most [`STOP_WAIT`] for the program and the
-    /// rest together). Never touches the program's outputs.
-    pub fn stop_sync(&self, child: &mut std::process::Child) {
+    /// rest together). Never touches the program's outputs. One that could not be ended is reaped
+    /// once it ends: `std` leaves that to us.
+    pub fn stop_sync(&self, mut child: std::process::Child) -> bool {
         self.kill();
-        let _ = child.kill();
+        if !refused() {
+            let _ = child.kill();
+        }
         let deadline = Instant::now() + STOP_WAIT;
         #[cfg(unix)]
         while self.inner.running() && Instant::now() < deadline {
@@ -434,14 +463,37 @@ impl ProcessTree {
         // What it started while it was being killed, before the program is reaped.
         self.kill();
         #[cfg(unix)]
-        {
-            let _reaping = self.inner.reaping.lock().expect("lock poisoned");
-            let _ = child.try_wait();
+        if !self.reap(&mut child) {
+            let tree = self.clone();
+            // Without a thread for it, it stays unreaped until the app closes.
+            let _ = std::thread::Builder::new()
+                .name("reap-program".into())
+                .spawn(move || {
+                    while !tree.reap(&mut child) {
+                        std::thread::sleep(REAP_POLL);
+                    }
+                });
         }
         while self.alive() && Instant::now() < deadline {
             std::thread::sleep(POLL);
         }
+        self.inner.known_gone()
     }
+
+    /// Reaps the program if it has ended. `false` while it runs.
+    #[cfg(unix)]
+    fn reap(&self, child: &mut std::process::Child) -> bool {
+        let _reaping = self.inner.reaping.lock().expect("lock poisoned");
+        !matches!(child.try_wait(), Ok(None))
+    }
+}
+
+/// Whether a test asks for a system that refuses to end a program.
+fn refused() -> bool {
+    #[cfg(test)]
+    return tests::REFUSED.get();
+    #[cfg(not(test))]
+    false
 }
 
 impl Inner {
@@ -465,8 +517,7 @@ impl Inner {
     fn kill(&self) {
         // Before anything ends, so it is known by whoever then sees the program's exit.
         self.killed.store(true, Ordering::SeqCst);
-        #[cfg(test)]
-        if tests::REFUSED.get() {
+        if refused() {
             return;
         }
         #[cfg(unix)]
@@ -502,12 +553,21 @@ impl Inner {
         {
             // A process has ended (its sockets closed) before it leaves its group.
             self.group
-                .is_some_and(|group| rustix::process::test_kill_process_group(group).is_ok())
+                .is_some_and(|group| is_left(rustix::process::test_kill_process_group(group)))
         }
         #[cfg(windows)]
         {
             self.jobs.as_ref().is_some_and(Jobs::alive)
         }
+    }
+
+    /// Whether no process of the tree is left, and that can be told.
+    fn known_gone(&self) -> bool {
+        #[cfg(windows)]
+        if self.jobs.is_none() {
+            return false;
+        }
+        !self.alive()
     }
 }
 
@@ -521,6 +581,13 @@ impl Drop for Inner {
             OnDrop::Leave => {}
         }
     }
+}
+
+/// What asking a group for a signal says of it. One that may not be sent any (`sudo` runs as
+/// another user) is there all the same (SDB-818).
+#[cfg(unix)]
+fn is_left(asked: rustix::io::Result<()>) -> bool {
+    asked != Err(rustix::io::Errno::SRCH)
 }
 
 /// The process group the program leads (`process_group(0)`): its id is the group's.
@@ -565,11 +632,82 @@ mod tests {
         REFUSED.set(true);
         let stopped = tokio::time::timeout(STOP_WAIT * 2, tree.stop(&mut child)).await;
         REFUSED.set(false);
-        assert!(stopped.is_ok(), "it was waited for longer than the limit");
+        let stopped = stopped.expect("it was waited for longer than the limit");
+        assert!(!stopped, "a stop that ended nothing says so");
         assert!(tree.alive(), "nothing ended it");
         // One that is ours is ended.
-        tree.stop(&mut child).await;
+        assert!(tree.stop(&mut child).await);
         assert!(!tree.alive(), "a process of the tree outlived the stop");
+    }
+
+    /// A program that closes its output and goes on, and something that keeps an output open: both
+    /// were waited for without end (SDB-818).
+    #[tokio::test]
+    async fn a_closed_output_is_no_wait_without_end() {
+        let dir = std::env::temp_dir().join(format!("spelaion-closed-{}", std::process::id()));
+        let mut command = parent_with_child(&dir);
+        command.stdin(Stdio::null()).stdout(Stdio::null());
+        let (mut child, tree) = ProcessTree::spawn(&mut command, Console::Hidden).unwrap();
+        let stopped = tokio::time::timeout(STOP_WAIT * 2, tree.stop_closed(&mut child)).await;
+        assert!(stopped.is_ok(), "a program that goes on was waited for");
+        assert!(!tree.alive(), "it was stopped");
+        let _ = std::fs::remove_file(&dir);
+
+        let reader = tokio::spawn(std::future::pending());
+        let reading = reader.abort_handle();
+        let read = ProcessTree::output_read(reader);
+        let read = tokio::time::timeout(OUTPUT_WAIT * 5, read).await;
+        assert!(read.is_ok(), "an output that never closes was waited for");
+        tokio::task::yield_now().await;
+        assert!(reading.is_finished(), "nobody reads it any more");
+    }
+
+    /// "Not permitted" was taken for "gone", so a `sudo` that went on was said to be stopped.
+    #[cfg(unix)]
+    #[test]
+    fn a_group_that_may_not_be_signalled_is_still_there() {
+        use rustix::io::Errno;
+        assert!(is_left(Ok(())));
+        assert!(is_left(Err(Errno::PERM)));
+        assert!(!is_left(Err(Errno::SRCH)));
+    }
+
+    /// A synchronous stop that cannot end the program says so, and the program is reaped when it
+    /// ends, not when the app does (SDB-818).
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_outlives_a_synchronous_stop_is_reaped_when_it_ends() {
+        let mut command = std::process::Command::new("sleep");
+        command.arg("60").stdin(Stdio::null()).stdout(Stdio::null());
+        let (child, tree) =
+            ProcessTree::spawn_sync(&mut command, Console::Hidden, OnDrop::Leave).unwrap();
+        REFUSED.set(true);
+        let stopped = tree.stop_sync(child);
+        REFUSED.set(false);
+        assert!(!stopped && tree.alive(), "nothing ended it");
+        tree.kill();
+        let killed = Instant::now();
+        while tree.inner.has_ended().is_ok() {
+            assert!(killed.elapsed() < REAP_POLL * 10, "it was never reaped");
+            std::thread::sleep(POLL);
+        }
+    }
+
+    /// A program that is only suspended has not ended, whatever the system answers about it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_suspended_program_has_not_ended() {
+        use rustix::process::{Signal, kill_process_group};
+        let mut command = Command::new("sleep");
+        command.arg("60").stdin(Stdio::null()).stdout(Stdio::null());
+        let (mut child, tree) = ProcessTree::spawn(&mut command, Console::Hidden).unwrap();
+        kill_process_group(tree.inner.group.unwrap(), Signal::STOP).unwrap();
+        let ended = tokio::time::timeout(Duration::from_millis(500), tree.ended(&mut child));
+        assert!(ended.await.is_err(), "a suspended program counted as ended");
+        assert!(
+            tree.stop(&mut child).await,
+            "a suspended program is stopped"
+        );
     }
 
     /// A program is not let run until it is in its jobs, however long that takes: a child it
@@ -621,7 +759,11 @@ mod tests {
         tree.kill();
         let status = tokio::time::timeout(Duration::from_secs(20), child.wait()).await;
         assert_eq!(status.expect("it was stopped").unwrap().code(), Some(1));
-        tree.stop(&mut child).await;
+        let stopped = tree.stop(&mut child).await;
+        assert!(
+            !stopped,
+            "what it started may be left, and nothing can tell"
+        );
         let mut rest = Vec::new();
         output.read_to_end(&mut rest).await.unwrap();
         let rest = String::from_utf8_lossy(&rest);
@@ -757,10 +899,10 @@ mod tests {
         let (mut child, tree) =
             ProcessTree::spawn_sync(&mut leaves_another(), Console::Hidden, OnDrop::Stop).unwrap();
         child.wait().unwrap();
-        tree.kill();
-        tree.stop_sync(&mut child);
-        drop(tree);
         let mut output = child.stdout.take().unwrap();
+        tree.kill();
+        tree.stop_sync(child);
+        drop(tree);
         output.read_to_string(&mut written).unwrap();
         assert_eq!(written, "started\nlate\n", "it was stopped by the id");
 
@@ -796,18 +938,15 @@ mod tests {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let (mut child, tree) =
+        let (child, tree) =
             ProcessTree::spawn_sync(&mut command, Console::Hidden, OnDrop::Leave).unwrap();
         #[cfg(windows)]
         assert!(tree.inner.jobs.is_some(), "the program is in a job");
         assert!(tree.alive());
         let started = Instant::now();
-        tree.stop_sync(&mut child);
-        assert!(!tree.alive(), "a process of the tree outlived the stop");
-        assert!(
-            matches!(child.try_wait(), Ok(Some(_))),
-            "the program was reaped"
-        );
+        assert!(tree.stop_sync(child), "a process outlived the stop");
+        #[cfg(unix)]
+        assert!(tree.inner.has_ended().is_err(), "the program was reaped");
         assert!(started.elapsed() < STOP_WAIT, "{:?}", started.elapsed());
     }
 

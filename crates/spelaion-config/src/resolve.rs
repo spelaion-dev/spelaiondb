@@ -1259,9 +1259,10 @@ impl<'a> Resolver<'a> {
 pub(crate) fn provider_failed(provider: SecretProviderKind, error: &CommandError) -> ResolveError {
     match error {
         CommandError::Failed(_) => ResolveError::SecretProvider { provider },
-        CommandError::TimedOut { limit } => ResolveError::SecretProviderTimedOut {
+        CommandError::TimedOut { limit, stopped } => ResolveError::SecretProviderTimedOut {
             provider,
             limit: *limit,
+            stopped: *stopped,
         },
     }
 }

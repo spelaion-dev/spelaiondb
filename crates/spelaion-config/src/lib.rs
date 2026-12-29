@@ -147,7 +147,7 @@ pub use secrets::{
     CommandError, KEYCHAIN_NOT_KEPT, KEYCHAIN_SERVICE, KEYCHAIN_UNAVAILABLE, KeychainState,
     SECRET_COMMAND_LIMIT, SecretBackend, SecretRef, SystemBackend, SystemBackendWithLimit,
     forget_key_passphrase, key_passphrase_remembered, remember_key_passphrase,
-    remembered_key_passphrase,
+    remembered_key_passphrase, stop_said,
 };
 pub use settings_files::{
     PERSONAL_FILE_MAX, PersonalFiles, PersonalFilesBefore, PersonalFilesPlan, apply_personal_files,

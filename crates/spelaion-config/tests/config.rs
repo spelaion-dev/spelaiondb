@@ -478,6 +478,7 @@ fn secrets_resolve_from_each_source() {
     let hanging_helper = FakeBackend {
         run_error: Some(spelaion_config::CommandError::TimedOut {
             limit: spelaion_config::SECRET_COMMAND_LIMIT,
+            stopped: true,
         }),
         ..FakeBackend::default()
     };
@@ -493,6 +494,7 @@ fn secrets_resolve_from_each_source() {
         ResolveError::SecretProviderTimedOut {
             provider: spelaion_config::SecretProviderKind::Command,
             limit,
+            stopped: true,
         } if *limit == spelaion_config::SECRET_COMMAND_LIMIT
     ));
     assert_eq!(
