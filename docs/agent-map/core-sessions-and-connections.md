@@ -19,6 +19,16 @@
   `known_hosts` snapshots used to verify it, including their entries and paths (ADR-075),
   its name, settings, proxy, SSM and hops. A new field of `ResolvedTunnel` that changes what
   the chain is or how it is verified goes into that key.
+  Why a connection did not open is what a server, a proxy or kubectl said, which may repeat the
+  secrets it was sent (SDB-810). `open_for`, `open_route` and `test_tunnel` end in
+  `open_secrets::hidden`, which redacts every text from outside and keeps the variant, the codes
+  and the configuration's names; a new error variant has to say there which of the two it is. Its
+  `Redactor` knows the configuration's secrets, the typed password and the dialogs' answers, and
+  those of the opening that made a shared tunnel (`PooledTunnel`). `OpenConnection` keeps it: a
+  lost session's reason (`Health::lose`, `Liveness`, `tunnel_down`) goes through it, and so must
+  any other answer shown right after opening (`hide_secrets`). `tunnel_state` has the raw reason:
+  never show or log it. What a server answers to a statement is shown as it is, except for the
+  secrets a plugin was given, which its host takes out.
   A stored result's end is one type, `ResultEnd` (SDB-367, ADR-060): `Loading`, `Whole`, or
   `Partial(PartialReason)` (cancelled, failed, timed out, connection lost). Only `session.rs`
   sets it, where a statement's stream stops (and `end_on_panic` for a run that panics), and it
