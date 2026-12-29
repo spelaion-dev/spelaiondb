@@ -45,6 +45,8 @@ rustix = { version = "1", features = ["process"] }
 # (SDB-810).
 process-wrap = { version = "11.1", default-features = false, features = ["creation-flags", "tokio1"] }
 win32job = "2"
+# Only to wait until a process of a job has ended, which the job does not say (SDB-810).
+winsafe = { version = "0.0.29", features = ["kernel"] }
 
 # A stand-in for the AWS CLI and its Session Manager plugin, for the SSM tests only (ADR-050).
 # Never shipped: releases build `spelaion-cli` and the desktop app, not this crate's binaries.
