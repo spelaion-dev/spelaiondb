@@ -2868,6 +2868,7 @@ pub enum TunnelEndItem {
     Ssh { host: String, port: Option<u16> },
     Proxy { host: String, port: Option<u16> },
     Ssm { target: String },
+    Kubernetes,
 }
 
 impl From<spelaion_core::TunnelEnd> for TunnelEndItem {
@@ -2876,6 +2877,7 @@ impl From<spelaion_core::TunnelEnd> for TunnelEndItem {
             spelaion_core::TunnelEnd::Ssh { host, port } => Self::Ssh { host, port },
             spelaion_core::TunnelEnd::Proxy { host, port } => Self::Proxy { host, port },
             spelaion_core::TunnelEnd::Ssm { target } => Self::Ssm { target },
+            spelaion_core::TunnelEnd::Kubernetes => Self::Kubernetes,
         }
     }
 }

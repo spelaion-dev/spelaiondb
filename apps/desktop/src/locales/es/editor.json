@@ -290,7 +290,8 @@
     "beyondTunnel": {
       "ssh": "El servidor SSH {{from}} no ha podido conectar con {{address}}: revisa ese servidor y ese puerto, tal como se ven desde allí. Ha respondido: {{answer}}",
       "proxy": "El proxy {{from}} no ha podido conectar con {{address}}: revisa ese servidor y ese puerto, tal como se ven desde allí. Ha respondido: {{answer}}",
-      "ssm": "AWS SSM ({{from}}) no ha podido conectar con {{address}}: revisa ese servidor y ese puerto, tal como se ven desde allí. Ha respondido: {{answer}}"
+      "ssm": "AWS SSM ({{from}}) no ha podido conectar con {{address}}: revisa ese servidor y ese puerto, tal como se ven desde allí. Ha respondido: {{answer}}",
+      "kubernetes": "Kubernetes no ha podido conectar con {{address}}: revisa el puerto y que la base de datos esté en marcha en ese pod. Ha respondido: {{answer}}"
     },
     "lastDatabaseFailed": "No se pudo abrir {{database}}, la última base de datos elegida en esta conexión: {{detail}}. La pestaña está en la base de datos propia de la conexión.",
     "runFailed": "No se pudo ejecutar la consulta: {{detail}}",

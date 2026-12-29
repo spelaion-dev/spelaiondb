@@ -49,6 +49,8 @@ export function beyondTunnelText({ from, answer, ...server }: BeyondTunnelItem, 
       return say(`messages.beyondTunnel.${from.end}`, { address, from: addressOf(from), answer });
     case "ssm":
       return say("messages.beyondTunnel.ssm", { address, from: from.target, answer });
+    case "kubernetes":
+      return say("messages.beyondTunnel.kubernetes", { address, answer });
     default: {
       const unknown: never = from;
       return unknown;

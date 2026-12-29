@@ -66,3 +66,15 @@ test("the end of a tunnel is named with the server it could not reach and its ow
     }
   }
 });
+
+test("behind Kubernetes the resource is named with its port, and the node's answer", () => {
+  const problem = { host: "svc/orders", port: 5432, from: { end: "kubernetes" }, answer: "connection refused" };
+  assert.equal(
+    said("en", problem, beyondTunnelText),
+    "Kubernetes could not connect to svc/orders:5432: check the port, and that the database is running in that pod. It answered: connection refused",
+  );
+  assert.equal(
+    said("es", problem, beyondTunnelText),
+    "Kubernetes no ha podido conectar con svc/orders:5432: revisa el puerto y que la base de datos esté en marcha en ese pod. Ha respondido: connection refused",
+  );
+});

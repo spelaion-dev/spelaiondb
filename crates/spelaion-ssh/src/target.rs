@@ -15,23 +15,32 @@ use crate::{SshError, Target};
 /// How long a server's own words are waited for once its refusal arrived. russh hands them to the
 /// session's handler right after it ends the opening, so they are there at once or never.
 const WORDS_WAIT: Duration = Duration::from_millis(500);
-/// The longest text of a server that is shown.
-const LONGEST_ANSWER: usize = 300;
+/// The longest text of a server that is shown. A Kubernetes node's says the reason at its end,
+/// after the names of the pod and of its network, some 500 characters in.
+const LONGEST_ANSWER: usize = 1000;
 
-/// Where a forward leaves why its last connection did not reach the target.
+/// Where a forward leaves why its last connection did not reach the target. Public for the
+/// forwards that are not this crate's: Kubernetes' (`spelaion-core`).
 #[derive(Clone)]
-pub(crate) struct Failures(Arc<watch::Sender<Option<SshError>>>);
+pub struct Failures(Arc<watch::Sender<Option<SshError>>>);
+
+impl Default for Failures {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl Failures {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self(Arc::new(watch::Sender::new(None)))
     }
 
-    pub(crate) fn add(&self, error: SshError) {
+    pub fn add(&self, error: SshError) {
         self.0.send_replace(Some(error));
     }
 
-    pub(crate) fn watch(&self) -> ForwardFailures {
+    /// What is added from now on.
+    pub fn watch(&self) -> ForwardFailures {
         ForwardFailures {
             heard: self.0.subscribe(),
             _failures: self.clone(),
@@ -116,7 +125,7 @@ impl Openings {
         let mut targets = openings.1.iter().map(|opening| &opening.target);
         let first = targets.next();
         let said = if targets.all(|target| Some(target) == first) {
-            Said::Words(readable(words))
+            Said::Words(readable_answer(words))
         } else {
             Said::Unclear
         };
@@ -169,7 +178,7 @@ fn meaning(reason: &ChannelOpenFailure) -> String {
 
 /// A server's text on one line, without control characters (it is also written on terminals) and
 /// not longer than what is worth reading.
-fn readable(words: &str) -> String {
+pub fn readable_answer(words: &str) -> String {
     let line: String = words
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
