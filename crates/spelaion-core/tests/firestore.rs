@@ -561,6 +561,21 @@ async fn special_values_are_worked_out_by_the_server() {
     assert_eq!(json(&value(&bob, "u")), serde_json::json!(["q"]));
     assert_eq!(json(&value(&bob, "r")), serde_json::json!([]));
 
+    // On a field that is not there, and in a map given whole: as the guide says too.
+    changed(
+        &open,
+        r#"doc("users/eve").set({"stats": {"visits": 8, "since": 2020}})
+        doc("users/eve").update({"n": increment(4), "r": arrayRemove("q"), "stats": {"visits": increment(1)}})"#,
+    )
+    .await;
+    let eve = row(&open, "users/eve").await;
+    assert_eq!(value(&eve, "n"), "4");
+    assert_eq!(json(&value(&eve, "r")), serde_json::json!([]));
+    assert_eq!(
+        json(&value(&eve, "stats")),
+        serde_json::json!({"visits": 1})
+    );
+
     // An update still creates nothing.
     let ran = run(&open, "doc(\"users/nobody\").update({\"n\": increment(1)})").await;
     assert_eq!(ran.errors.len(), 1, "{ran:?}");
@@ -598,6 +613,12 @@ fn queries_read_and_writes_ask_where_the_type_confirms_changes() {
         // What cannot be read asks too: it is never taken for a read.
         "collection(\"users\").delete()",
     ] {
+        // So that a special value which stopped being read would not pass for one that asks.
+        assert_eq!(
+            dialect.to_request(write, "").is_some_and(|r| r.is_ok()),
+            write != "collection(\"users\").delete()",
+            "{write}"
+        );
         let script = format!("collection(\"users\")\n{write}");
         let risks = script_risks(dialect.as_ref(), &script, &production);
         let found: Vec<_> = risks.iter().map(|r| (r.index, r.risk)).collect();

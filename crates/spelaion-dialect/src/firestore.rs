@@ -1553,8 +1553,8 @@ impl<'a> Parser<'a> {
                 self.expect(b')')?;
                 Special::Increment(by)
             }
-            Some("arrayUnion") => Special::Union(self.elements(levels, at)?),
-            Some("arrayRemove") => Special::Remove(self.elements(levels, at)?),
+            Some(name @ "arrayUnion") => Special::Union(self.elements(name, levels, at)?),
+            Some(name @ "arrayRemove") => Special::Remove(self.elements(name, levels, at)?),
             _ => {
                 self.pos = at;
                 return Ok(Field::Value(self.literal_within(levels)?));
@@ -1563,16 +1563,33 @@ impl<'a> Parser<'a> {
         Ok(Field::Special(special, at))
     }
 
-    /// The elements `arrayUnion(…)` or `arrayRemove(…)`, written at `at`, is given: at least one.
-    /// The list they are for is a level.
-    fn elements(&mut self, levels: usize, at: usize) -> Result<Vec<Literal>, RequestError> {
+    /// The elements `name` (`arrayUnion` or `arrayRemove`), written at `at`, is given: at least
+    /// one. The list they are for is a level.
+    fn elements(
+        &mut self,
+        name: &str,
+        levels: usize,
+        at: usize,
+    ) -> Result<Vec<Literal>, RequestError> {
         let within = levels.checked_sub(1).ok_or_else(|| too_deep(at))?;
         self.expect(b'(')?;
-        let mut items = vec![self.literal_within(within)?];
+        let mut items = vec![self.element(name, within)?];
         while self.more_arguments()? {
-            items.push(self.literal_within(within)?);
+            items.push(self.element(name, within)?);
         }
         Ok(items)
+    }
+
+    /// One element for `name`. Not a list: Firestore keeps none directly inside another, and the
+    /// emulator, which does, would hide that the elements were meant one by one.
+    fn element(&mut self, name: &str, levels: usize) -> Result<Literal, RequestError> {
+        self.skip_space();
+        if self.peek() == Some(b'[') {
+            return Err(self.error(format!(
+                r#"{name}(…) takes the elements one by one, not a list of them: {name}("a", "b")"#
+            )));
+        }
+        self.literal_within(levels)
     }
 
     /// A number as JSON writes it.
@@ -1592,8 +1609,16 @@ impl<'a> Parser<'a> {
         self.pos = end;
         if let Some(i) = number.as_i64() {
             Ok(Literal::Integer(i))
-        } else if number.is_u64() {
-            Err(error(start, "an integer is at most 9223372036854775807"))
+        } else if !lexeme.contains(['.', 'e', 'E']) && lexeme.parse::<i64>().is_err() {
+            // As a decimal it would be rounded without a word.
+            Err(error(
+                start,
+                format!(
+                    "a whole number is from {} to {}: write {lexeme}.0 for a decimal, which may be rounded",
+                    i64::MIN,
+                    i64::MAX
+                ),
+            ))
         } else {
             number
                 .as_f64()
@@ -2285,12 +2310,75 @@ mod tests {
         }
         // The list the elements are for is a level of the field's value.
         let nested = |n: usize| {
-            let (open, close) = ("[".repeat(n), "]".repeat(n));
-            format!(r#"doc("u/a").set({{"a": arrayUnion({open}{close})}})"#)
+            let (open, close) = (r#"{"b":"#.repeat(n), "}".repeat(n));
+            format!(r#"doc("u/a").set({{"a": arrayUnion({open}1{close})}})"#)
         };
         assert!(to_request(&nested(MAX_DEPTH - 1), DB).is_ok());
         assert!(refused(&nested(MAX_DEPTH)).message.contains("20"));
         assert!(to_request(&nested(100_000), DB).is_err());
+    }
+
+    #[test]
+    fn a_list_given_to_a_list_change_is_refused_with_what_to_write() {
+        for name in ["arrayUnion", "arrayRemove"] {
+            for (given, place) in [(r#"["a", "b"]"#, "["), ("[]", "["), (r#""a", ["b"]"#, "[")] {
+                let statement = format!(r#"doc("u/a").update({{"a": {name}({given})}})"#);
+                let e = refused(&statement);
+                assert!(
+                    e.message.contains(&format!(r#"{name}("a", "b")"#)),
+                    "{statement}: {e}"
+                );
+                assert_eq!(e.position, statement.find(place).unwrap(), "{statement}");
+            }
+            // A list inside an element that is a map is one Firestore takes.
+            write(&format!(
+                r#"doc("u/a").update({{"a": {name}({{"b": [1]}})}})"#
+            ));
+        }
+    }
+
+    #[test]
+    fn a_whole_number_firestore_cannot_keep_is_refused_and_not_rounded() {
+        let sent = |number: &str| {
+            let plain = request(&format!(r#"collection("u").where("a", "==", {number})"#));
+            let by = write(&format!(
+                r#"doc("u/a").update({{"a": increment({number})}})"#
+            ));
+            let value =
+                plain["runQuery"]["structuredQuery"]["where"]["fieldFilter"]["value"].clone();
+            assert!(by.to_string().contains(&value.to_string()), "{by}");
+            value
+        };
+        for whole in ["9223372036854775807", "-9223372036854775808", "0"] {
+            assert_eq!(sent(whole), json!({"integerValue": whole}));
+        }
+        // With a point or an exponent it is a decimal, as it says itself.
+        assert_eq!(
+            sent("99999999999999999999.0"),
+            json!({"doubleValue": 99999999999999999999.0})
+        );
+        assert_eq!(sent("1e20"), json!({"doubleValue": 1e20}));
+        assert_eq!(sent("-0"), json!({"doubleValue": -0.0}));
+        for number in [
+            "9223372036854775808",
+            "18446744073709551616",
+            "99999999999999999999",
+            "-9223372036854775809",
+        ] {
+            for statement in [
+                format!(r#"doc("u/a").update({{"a": increment({number})}})"#),
+                format!(r#"doc("u/a").set({{"a": [{number}]}})"#),
+                format!(r#"collection("u").add({{"a": {number}}})"#),
+                format!(r#"collection("u").where("a", ">", {number})"#),
+            ] {
+                let e = refused(&statement);
+                assert!(
+                    e.message.contains(&format!("{number}.0")),
+                    "{statement}: {e}"
+                );
+                assert_eq!(e.position, statement.find(number).unwrap(), "{statement}");
+            }
+        }
     }
 
     #[test]
