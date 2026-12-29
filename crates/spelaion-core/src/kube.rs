@@ -234,9 +234,8 @@ impl KubeTunnel {
             Ok(None) => {
                 // kubectl exited before forwarding: its own message says why. What it started
                 // is stopped too, before kubectl is reaped (SDB-814).
-                tree.ended(&mut child).await;
-                tree.stop(&mut child).await;
-                let _ = errors.await;
+                tree.stop_closed(&mut child).await;
+                ProcessTree::output_read(errors).await;
                 let message = last_error.lock().map(|m| m.clone()).unwrap_or_default();
                 return Err(KubeError::Kubectl(if message.is_empty() {
                     "port-forward ended without forwarding".into()
@@ -268,7 +267,7 @@ impl KubeTunnel {
                 } => {
                     // What kubectl left running.
                     tree.stop(&mut child).await;
-                    let _ = errors.await;
+                    ProcessTree::output_read(errors).await;
                     let message = last_error.lock().map(|m| m.clone()).unwrap_or_default();
                     if let Some(tunnel) = tunnel.upgrade() {
                         let reason = if message.is_empty() {

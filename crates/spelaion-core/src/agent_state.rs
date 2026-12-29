@@ -509,6 +509,7 @@ mod tests {
         let timed_out = AgentFailure::from_resolve(&ResolveError::SecretProviderTimedOut {
             provider: spelaion_config::SecretProviderKind::Command,
             limit: spelaion_config::SECRET_COMMAND_LIMIT,
+            stopped: true,
         });
         assert_eq!(timed_out.code(), FailureCode::ConnectionUnavailable);
         assert!(!timed_out.retry());

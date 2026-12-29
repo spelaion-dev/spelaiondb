@@ -55,11 +55,13 @@ pub enum BeforeError {
         output: BeforeOutput,
     },
 
-    #[error("{program:?}, which the network profile {profile:?} runs before connecting, did not finish in {} s and was stopped", after.as_secs())]
+    #[error("{program:?}, which the network profile {profile:?} runs before connecting, did not finish in {} s{}", after.as_secs(), spelaion_config::stop_said(*stopped))]
     TimedOut {
         profile: String,
         program: String,
         after: Duration,
+        /// With every process it started; not one that runs as another user (`sudo`).
+        stopped: bool,
         output: BeforeOutput,
     },
 }
@@ -241,12 +243,12 @@ pub(crate) async fn run_before(
     let ended = match ended {
         Ok(Ok(status)) => {
             waiting.exited = true;
-            Some(status)
+            Ok(status)
         }
         Ok(Err(e)) => return Err(start(e)),
         Err(_) => {
-            waiting.tree.stop(&mut child).await;
-            None
+            let stopped = waiting.tree.stop(&mut child).await;
+            Err(stopped)
         }
     };
     let grace = tokio::time::Instant::now() + OUTPUT_GRACE;
@@ -256,17 +258,18 @@ pub(crate) async fn run_before(
     };
     match ended {
         // One stopped by the app's exit did not do its work, whatever its code says.
-        Some(status) if status.success() && !waiting.tree.killed() => Ok(output),
-        Some(status) => Err(BeforeError::Exited {
+        Ok(status) if status.success() && !waiting.tree.killed() => Ok(output),
+        Ok(status) => Err(BeforeError::Exited {
             profile: profile(),
             program: program(),
             code: status.code().filter(|_| !waiting.tree.killed()),
             output,
         }),
-        None => Err(BeforeError::TimedOut {
+        Err(stopped) => Err(BeforeError::TimedOut {
             profile: profile(),
             program: program(),
             after: before.timeout,
+            stopped,
             output,
         }),
     }

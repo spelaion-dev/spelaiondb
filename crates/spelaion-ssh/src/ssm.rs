@@ -382,10 +382,8 @@ impl SsmSession {
         match ready {
             Ok(true) => {}
             Ok(false) => {
-                tree.ended(&mut child).await;
-                // A plugin the CLI left behind, before the CLI is reaped (SDB-814).
-                tree.stop(&mut child).await;
-                let _ = errors.await;
+                tree.stop_closed(&mut child).await;
+                ProcessTree::output_read(errors).await;
                 let mut message = said(&last_error);
                 if message.is_empty() {
                     message = port_line.unwrap_or_default();
@@ -449,10 +447,12 @@ impl SsmSession {
                 _ = stopped => {
                     stopping.stop(&mut child).await;
                 }
+                // With no limit: a CLI that closed its output may still carry the session, and
+                // closing it ends this wait.
                 _ = async { drain.await; stopping.ended(&mut child).await; } => {
                     // A plugin the CLI left behind: nothing can stop it once the CLI is reaped.
                     stopping.stop(&mut child).await;
-                    let _ = errors.await;
+                    ProcessTree::output_read(errors).await;
                     let message = said(&last_error);
                     on_exit(if message.is_empty() {
                         "the SSM session ended".to_string()

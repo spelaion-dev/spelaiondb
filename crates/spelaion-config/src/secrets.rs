@@ -27,20 +27,31 @@ pub enum CommandError {
     /// It could not start, it failed (its exit code and standard error) or it printed something
     /// that is not text.
     Failed(String),
-    /// It did not finish within `limit`: it was stopped, with every process it started.
-    TimedOut { limit: Duration },
+    /// It did not finish within `limit`. `stopped`: it was, with every process it started; not
+    /// one that runs as another user (`sudo`), or when that cannot be told.
+    TimedOut { limit: Duration, stopped: bool },
 }
 
 impl fmt::Display for CommandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             CommandError::Failed(message) => f.write_str(message),
-            CommandError::TimedOut { limit } => write!(
+            CommandError::TimedOut { limit, stopped } => write!(
                 f,
-                "did not finish within {} seconds and was stopped",
-                limit.as_secs()
+                "did not finish within {} seconds{}",
+                limit.as_secs(),
+                stop_said(*stopped)
             ),
         }
+    }
+}
+
+/// The end of the message of a program that took more than its time.
+pub fn stop_said(stopped: bool) -> &'static str {
+    if stopped {
+        " and was stopped"
+    } else {
+        ", and it or something it started may still be running"
     }
 }
 
@@ -640,7 +651,7 @@ fn capture(
     ];
     drop(sender);
     if let Some(Err(e)) = readers.into_iter().flatten().find(Result::is_err) {
-        tree.stop_sync(&mut child);
+        tree.stop_sync(child);
         return (Err(could_not_run(e)), Some(tree));
     }
     let mut stdout = None;
@@ -653,7 +664,7 @@ fn capture(
             match child.try_wait() {
                 Ok(exited) => status = exited,
                 Err(e) => {
-                    tree.stop_sync(&mut child);
+                    tree.stop_sync(child);
                     return (Err(could_not_run(e)), Some(tree));
                 }
             }
@@ -667,8 +678,8 @@ fn capture(
         }
         let now = Instant::now();
         if now >= deadline {
-            tree.stop_sync(&mut child);
-            return (Err(CommandError::TimedOut { limit }), Some(tree));
+            let stopped = tree.stop_sync(child);
+            return (Err(CommandError::TimedOut { limit, stopped }), Some(tree));
         }
         match outputs.recv_timeout(POLL.min(deadline - now)) {
             Ok((Stream::Out, read)) => stdout = Some(read),
@@ -791,7 +802,11 @@ mod tests {
     /// What a test command that ran out of time must have left: an error that says so, in about
     /// the limit, and no process at all.
     fn assert_stopped(result: &Result<String, CommandError>, tree: &ProcessTree, took: Duration) {
-        assert_eq!(result, &Err(CommandError::TimedOut { limit: LIMIT }));
+        let stopped = CommandError::TimedOut {
+            limit: LIMIT,
+            stopped: true,
+        };
+        assert_eq!(result, &Err(stopped));
         assert!(took >= LIMIT, "it ran its time: {took:?}");
         assert!(
             took < LIMIT + ProcessTree::STOP_WAIT,
@@ -896,6 +911,15 @@ mod tests {
         assert_eq!(
             result.unwrap_err().to_string(),
             "did not finish within 2 seconds and was stopped"
+        );
+        // One that runs as another user is not ours to stop, and is not said to be (SDB-818).
+        let left = CommandError::TimedOut {
+            limit: LIMIT,
+            stopped: false,
+        };
+        assert_eq!(
+            left.to_string(),
+            "did not finish within 2 seconds, and it or something it started may still be running"
         );
     }
 
