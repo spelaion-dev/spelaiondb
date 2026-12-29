@@ -14,7 +14,7 @@ import type { ConnectionItem } from "./api";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { connectionName, folderNames } from "./folderNames";
-import { confirmLeaving } from "./connect";
+import { confirmLeaving, mayCloseFolderTabs } from "./connect";
 import { useApp, type Tab } from "./store";
 import { isConnecting, isRunning, savingEdits } from "./tabState";
 import { restoreFolderTabs, whileFoldersChange } from "./tabPersistence";
@@ -99,6 +99,7 @@ export async function closeFolder(root: string): Promise<boolean> {
     // The sessions are gone: nothing is left to roll back.
   }
   if (!(await confirmLeaving("folder", open, [], ids))) return false;
+  if (!(await mayCloseFolderTabs(ids))) return false;
   // Saving started while the question was open, or a tab began connecting: nothing changes.
   const now = useApp.getState();
   if (now.tabs.some((t) => inFolder(t) && (savingEdits(t) || isConnecting(t))) || folderSwitchBlocked(now)) return false;

@@ -15,6 +15,8 @@ export function tabSender<T>(steps: TabSenderSteps<T>) {
   let sending: Promise<{ failed: unknown } | null> = Promise.resolve(null);
   /** Why no tabs are sent, until the core has some again. */
   let stopped: { failed: unknown } | null = null;
+  /** The core may hold tabs of the page before, which it could not write (SDB-824). */
+  let behind = false;
 
   /** Sends the tabs if they changed since the last time. */
   function send(tabs: T): void {
@@ -35,7 +37,12 @@ export function tabSender<T>(steps: TabSenderSteps<T>) {
     send,
     /** Writes the tabs sent; fails when the last ones could not be sent or written. */
     async write(): Promise<void> {
-      if (stopped) throw stopped.failed;
+      if (stopped) {
+        // What the page before sent is written if it can be: this one does not have it.
+        await steps.write();
+        behind = false;
+        throw stopped.failed;
+      }
       // Written before the core has them, they would wait for its next write (SDB-813).
       const sent = await sending;
       await steps.write();
@@ -44,11 +51,23 @@ export function tabSender<T>(steps: TabSenderSteps<T>) {
     /** The core has these already. */
     has(tabs: T): void {
       stopped = null;
+      behind = false;
       last = JSON.stringify(tabs);
     },
     /** The kept tabs could not be read, so none is sent over them: writing fails (SDB-820). */
     stop(failed: unknown): void {
       stopped = { failed };
+      behind = true;
+    },
+    /** The person gave up the kept tabs that could not be read: the next ones replace them. */
+    replace(): void {
+      stopped = null;
+      behind = false;
+      last = "";
+    },
+    /** Whether ending now may lose tabs of the page before, which this one never had. */
+    losesUnseen(): boolean {
+      return behind;
     },
     /** The next tabs are sent whatever they are. */
     forget(): void {

@@ -34,8 +34,13 @@ row changes or a diagram were not saved, SpelaionDB asks first, as it does when 
 **Cancel** installs nothing, and you can install the update later.
 
 If the open tabs cannot be saved, for example because the disk is full, SpelaionDB also asks before
-it quits or installs an update, and names the tabs whose SQL is not in a file. Choose **Cancel** and
-save each one to a file to keep it.
+it quits, installs an update or closes a folder, and names the tabs whose SQL is not in a file.
+Choose **Cancel** and save each one to a file to keep it. It also asks when a notebook's latest
+changes cannot be saved, and says which cell to correct.
+
+If the tabs of the last time cannot be read when SpelaionDB starts, it tells you why. **Try again**
+reads them once more. **Go on without them** leaves them as they are for the next start, and new
+tabs are not saved until then. **Discard them** deletes them, and new tabs are saved again.
 
 If another SpelaionDB is open, with another personal folder, nothing is installed until you close
 it: the update would close it, and what it had not saved would be lost.

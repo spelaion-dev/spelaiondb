@@ -24,6 +24,17 @@ export interface EndingSteps {
  *  something else, such as a connection being moved (SDB-816). */
 const KEEP_LIMIT_MS = 5_000;
 
+/** Has the tabs written, within the limit: null once they are, or why they are not (`reason` is
+ *  null when it took longer). */
+export async function keptInTime(keepTabs: () => Promise<unknown>, limitMs = KEEP_LIMIT_MS): Promise<{ reason: string | null } | null> {
+  try {
+    await within(keepTabs(), limitMs);
+    return null;
+  } catch (e) {
+    return { reason: e === null ? null : e instanceof Error ? e.message : String(e) };
+  }
+}
+
 /** Settles as `work` does, or fails with `null` after `ms`. */
 function within(work: Promise<unknown>, ms: number): Promise<void> {
   return new Promise((done, fail) => {
@@ -35,9 +46,11 @@ function within(work: Promise<unknown>, ms: number): Promise<void> {
 /** What the core may have asked while nobody listened. */
 export interface AskedBeforeSteps {
   /** Tells the core that the page listens, and gets what it asked before. */
-  listens(): Promise<{ quit: boolean; install: boolean }>;
+  listens(): Promise<{ quit: boolean; install: boolean; close: { install: boolean } | null }>;
   quit(): Promise<void>;
   install(): Promise<void>;
+  /** A connection's window: `install` is what the main window ends for. */
+  close(install: boolean): Promise<void>;
 }
 
 /** Once every one of `listening` is, asks what the core asked before (SDB-816, SDB-820). */
@@ -47,6 +60,7 @@ export async function answerAskedBefore(listening: (Promise<unknown> | null)[], 
     const asked = await steps.listens();
     if (asked.quit) void steps.quit();
     if (asked.install) void steps.install();
+    if (asked.close) void steps.close(asked.close.install);
   } catch {
     // The core closes a window that does not listen without asking it.
   }
@@ -68,20 +82,20 @@ export function endQuestions(steps: EndingSteps, keepLimitMs = KEEP_LIMIT_MS) {
 
   async function agreed(ending: Ending): Promise<boolean> {
     if (!(await steps.mayEnd(ending))) return false;
-    try {
-      await within(steps.keepTabs(), keepLimitMs);
-      return true;
-    } catch (e) {
-      // Tabs that could not be written never keep the app from ending: the person decides.
-      return steps.mayLoseTabs(ending, e === null ? null : e instanceof Error ? e.message : String(e));
-    }
+    const failed = await keptInTime(() => steps.keepTabs(), keepLimitMs);
+    // Tabs that could not be written never keep the app from ending: the person decides.
+    return failed === null || steps.mayLoseTabs(ending, failed.reason);
   }
 
   /** A second request while a question is open only tells the core that the page is alive. */
   async function quit(): Promise<void> {
-    await steps.quitAsking().catch(() => undefined);
-    if (open) return;
+    if (open) {
+      await steps.quitAsking().catch(() => undefined);
+      return;
+    }
+    // Its turn is taken first: an update heard of at the same time waits for it (SDB-824).
     await ask(async () => {
+      await steps.quitAsking().catch(() => undefined);
       try {
         if (await agreed("quit")) await steps.quitApp();
         else await steps.quitCancelled();

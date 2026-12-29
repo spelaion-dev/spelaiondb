@@ -273,6 +273,28 @@ pub(crate) async fn flush_tabs(state: State<'_, AppState>) -> CmdResult<()> {
     state.tabs.flush().await.map_err(|e| e.to_string())
 }
 
+/// How long a disk may take to say whether some files are there.
+const LOOK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Which of `paths` are not on the disk, all of them when it does not answer: before the app ends
+/// without its tabs, the text of those is nowhere else (SDB-824).
+#[command]
+pub(crate) async fn files_missing(paths: Vec<String>) -> CmdResult<Vec<String>> {
+    let asked = paths.clone();
+    let looked = tokio::task::spawn_blocking(move || missing(paths));
+    Ok(match tokio::time::timeout(LOOK_WAIT, looked).await {
+        Ok(Ok(missing)) => missing,
+        Ok(Err(_)) | Err(_) => asked,
+    })
+}
+
+fn missing(paths: Vec<String>) -> Vec<String> {
+    paths
+        .into_iter()
+        .filter(|path| !std::path::Path::new(path).is_file())
+        .collect()
+}
+
 #[command]
 pub(crate) async fn get_reconnect_on_start(state: State<'_, AppState>) -> CmdResult<bool> {
     state
@@ -298,4 +320,20 @@ pub(crate) async fn set_reconnect_on_start(
         &[crate::preferences_sync::PreferenceKind::ReconnectOnStart],
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_deleted_from_the_disk_is_missing() {
+        let kept = file!().replace('\\', "/");
+        let kept = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src")
+            .join(kept.rsplit('/').next().unwrap());
+        let kept = kept.to_string_lossy().into_owned();
+        let gone = format!("{kept}.gone");
+        assert_eq!(missing(vec![kept, gone.clone()]), vec![gone]);
+    }
 }

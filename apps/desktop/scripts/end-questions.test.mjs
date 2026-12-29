@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
-import { answerAskedBefore, endQuestions } from "../src/endQuestions.ts";
+import { answerAskedBefore, endQuestions, keptInTime } from "../src/endQuestions.ts";
 
 /** The questions over a pretend page and core: `said` is what they did, in order, and
  *  `answers[ending](yes)` is the person's answer. `broken` steps fail. */
@@ -173,7 +173,8 @@ test("what was asked before the page listened is asked once it does (SDB-816, SD
     [{ quit: true, install: false }, ["quit"]],
     [{ quit: false, install: true }, ["install"]],
     [{ quit: true, install: true }, ["quit", "install"]],
-    [{ quit: false, install: false }, []],
+    [{ quit: false, install: false, close: null }, []],
+    [{ quit: false, install: false, close: { install: true } }, ["close true"]],
   ]) {
     const said = [];
     let listening;
@@ -181,6 +182,7 @@ test("what was asked before the page listened is asked once it does (SDB-816, SD
       listens: async () => { said.push("listens"); return asked; },
       quit: async () => { said.push("quit"); },
       install: async () => { said.push("install"); },
+      close: async (install) => { said.push(`close ${install}`); },
     });
     await settled();
     assert.deepEqual(said, [], "the core is told only once the page listens");
@@ -188,6 +190,30 @@ test("what was asked before the page listened is asked once it does (SDB-816, SD
     await done;
     assert.deepEqual(said, ["listens", ...expected]);
   }
+});
+
+test("a close and an update that waited for the page are both asked, the close first (SDB-824)", async () => {
+  const { questions, said, answers } = rig();
+  await answerAskedBefore([], {
+    listens: async () => ({ quit: true, install: true, close: null }),
+    quit: questions.quit,
+    install: questions.install,
+    close: async () => undefined,
+  });
+  await settled();
+  assert.deepEqual(said, ["asking", "ask quit"]);
+  answers.quit(false);
+  await settled();
+  assert.deepEqual(said, ["asking", "ask quit", "stay", "ask install"]);
+  answers.install(false);
+  await settled();
+  assert.equal(said.at(-1), "install false");
+});
+
+test("tabs are kept in time, or it is said why not (SDB-824)", async () => {
+  assert.equal(await keptInTime(async () => undefined), null);
+  assert.deepEqual(await keptInTime(async () => { throw new Error("full disk"); }), { reason: "full disk" });
+  assert.deepEqual(await keptInTime(() => new Promise(() => {}), 5), { reason: null });
 });
 
 test("a page that cannot listen does not say that it does", async () => {

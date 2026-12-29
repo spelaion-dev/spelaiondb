@@ -15544,10 +15544,56 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await notKept.getByRole("button", { name: "Cancel", exact: true }).click();
     await notKept.waitFor({ state: "detached" });
     assert.equal(app.exitCode, null, "Cancel keeps the app open");
+    // Deleted from the disk meanwhile, its text is nowhere else (SDB-824).
+    rmSync(savedFile);
+    requestClose(app.pid);
+    await notKept.waitFor();
+    assert.match(await notKept.locator(".choice-message").innerText(), /saved-in-its-file\.sql/);
+    await notKept.getByRole("button", { name: "Cancel", exact: true }).click();
+    await notKept.waitFor({ state: "detached" });
     await setDiskFull(page, false);
     await page.locator(".tabbar .tab", { hasText: "saved-in-its-file.sql" }).click();
     await page.keyboard.press("Control+w");
     await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 3);
+  }
+  {
+    // Kept tabs that cannot be read are told at the start (SDB-824): going on without them keeps
+    // them, and reading them again brings them back.
+    // The page sends its tabs a moment after the last change (`SEND_DELAY_MS`).
+    await page.waitForTimeout(1_000);
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("flush_tabs"));
+    await page.addInitScript(() => {
+      const real = window.fetch;
+      window.fetch = (url, ...rest) => (sessionStorage.getItem("unread-tabs") && String(url).endsWith("/restore_tabs_for_workspace")
+        ? Promise.resolve(new Response(JSON.stringify("the store is damaged"), { headers: { "Tauri-Response": "error", "content-type": "application/json" } }))
+        : real(url, ...rest));
+    });
+    await page.evaluate(() => sessionStorage.setItem("unread-tabs", "1"));
+    await page.reload();
+    const unread = page.getByRole("dialog", { name: "Open without the tabs of last time?" });
+    await unread.waitFor();
+    assert.match(await unread.locator(".choice-message").innerText(), /the store is damaged/);
+    await shot("10b2-tabs-not-read-light");
+    await darkShot("10b2-tabs-not-read-dark");
+    await unread.getByRole("button", { name: "Go on without them" }).click();
+    await unread.waitFor({ state: "detached" });
+    assert.equal(await page.locator(".tabbar .tab").count(), 0);
+    await page.keyboard.press("Control+t");
+    await page.locator(".tab-panel:not([hidden]) .cm-content").click();
+    await page.keyboard.insertText("select 'kept nowhere';");
+    requestClose(app.pid);
+    const whole = page.getByRole("dialog", { name: "Quit without saving the open tabs?" });
+    await whole.waitFor();
+    assert.match(await whole.locator(".choice-message").innerText(), /The SQL of these tabs will not come back/);
+    await whole.getByRole("button", { name: "Cancel", exact: true }).click();
+    await whole.waitFor({ state: "detached" });
+    await page.reload();
+    await unread.waitFor();
+    await page.evaluate(() => sessionStorage.removeItem("unread-tabs"));
+    await unread.getByRole("button", { name: "Try again" }).click();
+    await unread.waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 3);
+    assert.equal(await page.locator(".tabbar .tab.active .tab-label").innerText(), "restart.sql");
   }
   await page.locator(".connection-row", { hasText: "Shop (SQLite)" }).waitFor();
   await page.locator(".connection-row", { hasText: "Docker PG (edited)" }).waitFor();
@@ -16620,6 +16666,34 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await installEdits.getByRole("button", { name: "Cancel", exact: true }).click();
     await installEdits.waitFor({ state: "detached" });
     await shown.getByText("Updated: 1", { exact: false }).waitFor();
+    // A connection's window that loads again with its question open does not leave the main one
+    // waiting for the answer (SDB-824): it has no text left to lose, so it closes and the main
+    // one goes on to its own question.
+    const [asked] = await Promise.all([
+      page.context().waitForEvent("page"),
+      (await connectionMenu("Shop (SQLite)")).getByRole("menuitem", { name: "Open in a new window" }).click(),
+    ]);
+    await asked.locator(".tab-panel:not([hidden]) .status-connected").waitFor();
+    await asked.locator(".tab-panel:not([hidden]) .cm-content").click();
+    await asked.keyboard.insertText("select 'only in this window'");
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "install-requested", payload: {} }));
+    await asked.getByRole("dialog", { name: "Install the update with SQL that is not saved?" }).waitFor();
+    await Promise.all([asked.waitForEvent("close"), asked.reload().catch(() => undefined)]);
+    await installEdits.getByRole("button", { name: "Cancel", exact: true }).click();
+    await installEdits.waitFor({ state: "detached" });
+    // A folder whose tabs cannot be kept to come back with it asks before it closes (SDB-824).
+    await setDiskFull(page, true);
+    await closeFolderFromMenu("demo");
+    await page.getByRole("dialog", { name: "Close the folder with unsaved row changes?" }).getByRole("button", { name: "Close folder and discard" }).click();
+    const folderTabs = page.getByRole("dialog", { name: "Close the folder without saving its open tabs?" });
+    await folderTabs.waitFor();
+    assert.ok((await folderTabs.locator(".choice-message").innerText()).includes(editTab));
+    await folderTabs.getByRole("button", { name: "Close folder anyway" }).waitFor();
+    await shotBoth("11d0-close-folder-tabs-not-kept");
+    await folderTabs.getByRole("button", { name: "Cancel", exact: true }).click();
+    await folderTabs.waitFor({ state: "detached" });
+    await setDiskFull(page, false);
+    await shown.getByText("Updated: 1", { exact: false }).waitFor();
     // Closing the folder asks the same before changing anything; Cancel keeps it (ADR-075:
     // adding a folder closes nothing, so it asks nothing).
     await closeFolderFromMenu("demo");
@@ -16661,6 +16735,27 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.locator(".tabbar .tab.active", { hasText: editTab }).waitFor();
     await shown.getByText("Updated: 1", { exact: false }).waitFor();
     await shown.getByRole("button", { name: "Discard" }).click();
+    await shown.getByText("No pending changes", { exact: true }).waitFor();
+    // A notebook whose text cannot be written loses its last changes also with a good disk
+    // (SDB-824). Asked at once, before the text is written again on its own.
+    await page.getByRole("button", { name: "Open a file or a recent one" }).click();
+    await page.getByRole("menu", { name: "Open a file or a recent one" }).getByRole("menuitem", { name: "New notebook" }).click();
+    await shown.getByRole("button", { name: "Add a Markdown cell at the end" }).click();
+    await shown.getByLabel("Markdown text").fill("A line that reads as a cell:\n\n```sql cell=other\nselect 1;\n```");
+    requestClose(app.pid);
+    const notebookLost = page.getByRole("dialog", { name: "Quit without the latest notebook changes?" });
+    await notebookLost.waitFor();
+    await shotBoth("11e2-quit-notebook-not-kept");
+    await notebookLost.getByRole("button", { name: "Quit anyway" }).waitFor();
+    await notebookLost.getByRole("button", { name: "Cancel", exact: true }).click();
+    await notebookLost.waitFor({ state: "detached" });
+    assert.equal(app.exitCode, null, "Cancel keeps the app open");
+    await shown.locator(".error", { hasText: "Could not write the notebook" }).first().waitFor();
+    const notebookTab = await activeTab.elementHandle();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+w");
+    await page.waitForFunction((tab) => !tab.isConnected, notebookTab);
+    await page.locator(".tabbar .tab", { hasText: editTab }).click();
     await shown.getByText("No pending changes", { exact: true }).waitFor();
     await shown.getByRole("grid").press("Control+w");
     await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 0);

@@ -53,7 +53,11 @@ enum Closing {
     Open,
     /// Its page was asked to close (it asks its own questions first). `quit` is the main
     /// window's quit waiting for the answer; none when the user closed the window itself.
-    Asked { quit: Option<oneshot::Sender<bool>> },
+    /// `install`: that quit is to install an update.
+    Asked {
+        quit: Option<oneshot::Sender<bool>>,
+        install: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -211,6 +215,21 @@ impl Windows {
         }
     }
 
+    /// The page of `label` does not listen any more, though it is shown.
+    fn page_deaf(&self, label: &str) {
+        if let Some(entry) = self.registry().open.get_mut(label) {
+            entry.listens = false;
+        }
+    }
+
+    /// What the window `label` was asked and has not answered, for a page that starts after it.
+    fn asked_to_close(&self, label: &str) -> Option<WindowCloseRequested> {
+        match self.registry().open.get(label)?.closing {
+            Closing::Asked { install, .. } => Some(WindowCloseRequested { install }),
+            Closing::Open => None,
+        }
+    }
+
     /// Whether the page `label` shows can be asked something.
     pub fn listens(&self, label: &str) -> bool {
         self.registry()
@@ -272,7 +291,10 @@ impl Windows {
                 CloseDecision::Close
             }
             (WindowKind::Connection { .. }, Closing::Open) => {
-                entry.closing = Closing::Asked { quit: None };
+                entry.closing = Closing::Asked {
+                    quit: None,
+                    install: false,
+                };
                 CloseDecision::AskThePage
             }
         }
@@ -280,11 +302,14 @@ impl Windows {
 
     /// Quitting asks this window's page to close: the answer arrives when the window is gone
     /// (`true`) or its page stays open (`false`). `None`: the window is not open.
-    pub fn ask_to_close(&self, label: &str) -> Option<oneshot::Receiver<bool>> {
+    pub fn ask_to_close(&self, label: &str, install: bool) -> Option<oneshot::Receiver<bool>> {
         let mut registry = self.registry();
         let entry = registry.open.get_mut(label)?;
         let (tx, rx) = oneshot::channel();
-        entry.closing = Closing::Asked { quit: Some(tx) };
+        entry.closing = Closing::Asked {
+            quit: Some(tx),
+            install,
+        };
         Some(rx)
     }
 
@@ -294,10 +319,12 @@ impl Windows {
         if let Some(entry) = registry.open.get_mut(label) {
             let closing = std::mem::replace(&mut entry.closing, Closing::Open);
             match closing {
-                Closing::Asked { quit: Some(quit) } => {
+                Closing::Asked {
+                    quit: Some(quit), ..
+                } => {
                     let _ = quit.send(false);
                 }
-                Closing::Asked { quit: None } | Closing::Open => {}
+                Closing::Asked { quit: None, .. } | Closing::Open => {}
             }
         }
     }
@@ -308,10 +335,12 @@ impl Windows {
         let mut registry = self.registry();
         if let Some(entry) = registry.open.remove(label) {
             match entry.closing {
-                Closing::Asked { quit: Some(quit) } => {
+                Closing::Asked {
+                    quit: Some(quit), ..
+                } => {
                     let _ = quit.send(true);
                 }
-                Closing::Asked { quit: None } | Closing::Open => {}
+                Closing::Asked { quit: None, .. } | Closing::Open => {}
             }
         }
         registry.results_of(label)
@@ -344,7 +373,7 @@ pub enum WindowContextItem {
 /// A window other than the main one was asked to close while its sessions are open (its title
 /// bar, or quitting): its page looks for what closing would lose, asks, and calls
 /// `close_window` or `window_stays_open`. Sent only to that window.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, tauri_specta::Event)]
 pub struct WindowCloseRequested {
     /// It is to install an update, and the question says so (SDB-816).
     pub install: bool,
@@ -417,12 +446,16 @@ pub async fn start_page(
     Ok(PageStartItem { context, ended })
 }
 
-/// What the core asked the main window before its page listened, when nobody heard it: the page
-/// asks the person now (SDB-816, SDB-820).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+/// What the core asked a window before its page listened, when nobody heard it, or the page
+/// before did and is gone: the page asks the person now (SDB-816, SDB-820).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Type)]
 pub struct AskedBeforeItem {
+    /// The main window: to quit.
     pub quit: bool,
+    /// The main window: to install an update.
     pub install: bool,
+    /// A connection's window: to close (SDB-824).
+    pub close: Option<WindowCloseRequested>,
 }
 
 /// The page of `label` listens: what it was asked before.
@@ -436,23 +469,40 @@ fn page_listens(
     AskedBeforeItem {
         quit: label == MAIN && quit.phase() == crate::app_lifecycle::QuitPhase::Sent,
         install: question.waits_for(label),
+        close: windows.asked_to_close(label),
     }
 }
 
 /// The calling page listens to `QuitRequested`, `InstallRequested` or `WindowCloseRequested` from
-/// here on; until it says so its window is closed without asking it.
+/// here on; until it says so its window is closed without asking it. With `listens` false it does
+/// not any more, as when the whole app shows that it failed (SDB-824).
 #[command]
 pub async fn window_listens(
+    listens: bool,
     window: tauri::Window,
     state: State<'_, AppState>,
     question: State<'_, crate::update::InstallQuestion>,
 ) -> CmdResult<AskedBeforeItem> {
+    if !listens {
+        state.windows.page_deaf(window.label());
+        return Ok(AskedBeforeItem::default());
+    }
     Ok(page_listens(
         &state.windows,
         &state.quit,
         &question,
         window.label(),
     ))
+}
+
+/// The calling page is about to ask before its window closes or the app ends: a window closed from
+/// the taskbar while it was minimized would ask where nobody sees it (SDB-824).
+#[command]
+pub async fn show_closing_question(window: tauri::Window) -> CmdResult<()> {
+    if window.is_minimized().map_err(|e| e.to_string())? {
+        window.unminimize().map_err(|e| e.to_string())?;
+    }
+    window.set_focus().map_err(|e| e.to_string())
 }
 
 /// Opens `connection` in a window of its own, titled `title`: its own tabs and explorer, its
@@ -571,7 +621,7 @@ pub async fn close_other_windows(
             window.destroy().map_err(|e| e.to_string())?;
             continue;
         }
-        let Some(answer) = state.windows.ask_to_close(&label) else {
+        let Some(answer) = state.windows.ask_to_close(&label, install) else {
             continue;
         };
         let _ = window.unminimize();
@@ -705,6 +755,7 @@ mod tests {
         let nothing = AskedBeforeItem {
             quit: false,
             install: false,
+            close: None,
         };
         assert_eq!(asked(MAIN), nothing);
         quit.close_requested(false);
@@ -714,18 +765,55 @@ mod tests {
         assert_eq!(asked(MAIN), nothing, "it got it");
     }
 
+    /// The page that asked is gone: the new one asks again, or the app would wait for an answer
+    /// that nobody gives (SDB-824).
+    #[test]
+    fn a_page_that_loads_again_with_its_question_open_asks_it_again() {
+        let (windows, question) = (Windows::new(), crate::update::InstallQuestion::default());
+        let quit = crate::app_lifecycle::Quit::default();
+        let label = windows.add(connection("shop"));
+        let starts = || {
+            windows.page_started(&label);
+            page_listens(&windows, &quit, &question, &label).close
+        };
+        assert_eq!(starts(), None);
+        for install in [false, true] {
+            let mut answer = windows.ask_to_close(&label, install).expect("open");
+            assert_eq!(starts(), Some(WindowCloseRequested { install }));
+            assert!(answer.try_recv().is_err(), "still waiting");
+            windows.stay_open(&label);
+            assert_eq!(answer.try_recv(), Ok(false));
+            assert_eq!(starts(), None, "answered");
+        }
+        // Its own close button.
+        assert_eq!(windows.close_requested(&label), CloseDecision::AskThePage);
+        assert_eq!(starts(), Some(WindowCloseRequested { install: false }));
+    }
+
+    #[test]
+    fn a_page_that_failed_whole_is_not_asked() {
+        let windows = Windows::new();
+        let label = windows.add(connection("shop"));
+        for shown in [MAIN, &label] {
+            windows.page_listens(shown);
+            windows.page_deaf(shown);
+            assert!(!windows.listens(shown));
+        }
+        assert_eq!(windows.close_requested(&label), CloseDecision::Close);
+    }
+
     #[test]
     fn quitting_hears_whether_each_window_closed_or_stayed() {
         let windows = Windows::new();
         let first = windows.add(connection("shop"));
         let second = windows.add(connection("crm"));
-        let mut stayed = windows.ask_to_close(&first).expect("open");
-        let mut gone = windows.ask_to_close(&second).expect("open");
+        let mut stayed = windows.ask_to_close(&first, false).expect("open");
+        let mut gone = windows.ask_to_close(&second, true).expect("open");
         windows.stay_open(&first);
         assert_eq!(stayed.try_recv(), Ok(false));
         assert!(windows.closed(&second).is_empty());
         assert_eq!(gone.try_recv(), Ok(true));
-        assert!(windows.ask_to_close(&second).is_none());
+        assert!(windows.ask_to_close(&second, false).is_none());
         assert_eq!(windows.connection_windows(), vec![first]);
     }
 

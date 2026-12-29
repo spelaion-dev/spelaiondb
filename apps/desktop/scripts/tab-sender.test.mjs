@@ -59,8 +59,35 @@ test("tabs that are not sent, since the kept ones could not be read, are not sai
   // The folders change, and nothing more is known of the kept tabs.
   sender.forget();
   await assert.rejects(sender.write(), /the store is damaged/);
-  assert.deepEqual(said, []);
+  assert.deepEqual(said, ["write"], "only what the page before had sent (SDB-824)");
   sender.has("a");
   await sender.write();
-  assert.deepEqual(said, ["write"], "they were read after all");
+  assert.deepEqual(said, ["write", "write"], "they were read after all");
+});
+
+test("tabs of the page before are lost unseen until the core writes them (SDB-824)", async () => {
+  let full = true;
+  const said = [];
+  const sender = tabSender({
+    save: async (tabs) => { said.push(`send ${tabs}`); },
+    write: async () => { if (full) throw new Error("full disk"); said.push("write"); },
+  });
+  assert.equal(sender.losesUnseen(), false);
+  sender.stop(new Error("could not be read"));
+  await assert.rejects(sender.write(), /full disk/);
+  assert.equal(sender.losesUnseen(), true);
+  full = false;
+  await assert.rejects(sender.write(), /could not be read/, "the ones on screen are still not kept");
+  assert.equal(sender.losesUnseen(), false);
+});
+
+test("the kept tabs that were given up are replaced by the next ones (SDB-824)", async () => {
+  const { sender, said, take } = rig();
+  sender.stop(new Error("the store is damaged"));
+  sender.replace();
+  assert.equal(sender.losesUnseen(), false);
+  sender.send("a");
+  take();
+  await sender.write();
+  assert.deepEqual(said, ["send a", "write"]);
 });

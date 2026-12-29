@@ -7,8 +7,10 @@
 
 import { call, commands, type OpenTabItem, type RestoredTabsItem } from "./api";
 import { connectionFailedRun, openTabSession } from "./connect";
+import i18n from "./i18n";
+import { syncNotebookText } from "./notebook";
 import { isModified } from "./sqlFiles";
-import { useApp, type Tab } from "./store";
+import { useApp, useDialogs, type Tab } from "./store";
 import { tabSender } from "./tabSender";
 import { stillOnConnection, tabConnectionOf } from "./connectionKey";
 import { CONNECTING, DISCONNECTED, connectFailed, connectedWith, hasSession } from "./tabState";
@@ -84,10 +86,39 @@ async function flushTabs(): Promise<void> {
   await keepTabs().catch(() => undefined);
 }
 
-/** The editor tabs whose text is nowhere else: with no file, or with changes not saved to it. */
-export function tabsOnlyHere(): Tab[] {
-  return useApp.getState().tabs.filter((tab) => kept(tab) && (tab.file ? isModified(tab) : tab.sql.trim() !== ""));
+/** A notebook whose cells cannot be written as text (`problem`): its tab, its file and what is
+ *  kept of it have the text from before (SDB-824). */
+export function notebookBehind(tab: Tab): boolean {
+  return Boolean(tab.notebook?.cells && tab.notebook.problem);
 }
+
+/** Has the text of the notebooks written from their cells now: the last change may be waiting. */
+export async function writeNotebooks(): Promise<void> {
+  const changed = useApp.getState().tabs.filter((tab) => kept(tab) && tab.notebook?.cells && tab.notebook.revision > 0);
+  await Promise.all(changed.map((tab) => syncNotebookText(tab.id)));
+}
+
+/** The editor tabs whose text is nowhere else: with no file, or with changes not saved to it. */
+function tabsOnlyHere(): Tab[] {
+  return useApp.getState().tabs.filter((tab) => kept(tab) && ((tab.file ? isModified(tab) : tab.sql.trim() !== "") || notebookBehind(tab)));
+}
+
+/** The tabs that are lost if they are not kept: those of `tabsOnlyHere`, and those whose file is
+ *  not on the disk any more (SDB-824). */
+export async function tabsToLose(): Promise<Tab[]> {
+  const files = useApp.getState().tabs.flatMap((tab) => (kept(tab) && tab.file ? [tab.file.path] : []));
+  const missing = files.length === 0 ? [] : await call(commands.filesMissing(files)).catch(() => files);
+  const here = new Set(tabsOnlyHere().map((tab) => tab.id));
+  return useApp.getState().tabs.filter((tab) => here.has(tab.id) || (kept(tab) && tab.file && missing.includes(tab.file.path)));
+}
+
+/** Whether the tabs on screen are kept at all: not when the kept ones could not be read. */
+export function tabsAreKept(): boolean {
+  return restored;
+}
+
+/** Whether ending now may lose tabs that this page never had (`tabSender.losesUnseen`). */
+export const losesUnseenTabs = sender.losesUnseen;
 
 /** Stops sending: the folders are about to change, and the tabs on screen with them. */
 export function detachTabs() {
@@ -100,19 +131,42 @@ export function detachTabs() {
 /** Puts back the window's kept tabs and every open folder's, replacing the ones on screen, and
  *  starts keeping them. A tab on a personal connection, or none, comes back whatever folder is
  *  open (ADR-075). With "reconnect at startup", connects them one at a time afterwards (never
- *  runs). */
+ *  runs). When they cannot be read, the person says what to do (SDB-824): nothing is written over
+ *  them before. */
 export async function restoreTabs(): Promise<void> {
-  let kept: RestoredTabsItem;
-  try {
-    kept = await call(commands.restoreTabsForWorkspace(null));
-  } catch (e) {
-    sender.stop(e);
-    return;
+  let kept: RestoredTabsItem | null = null;
+  while (kept === null) {
+    try {
+      kept = await call(commands.restoreTabsForWorkspace(null));
+    } catch (e) {
+      sender.stop(e);
+      const answer = await askUnreadTabs(e instanceof Error ? e.message : String(e));
+      if (answer === "retry") continue;
+      if (answer === "discard") {
+        sender.replace();
+        restored = true;
+        schedule();
+      }
+      return;
+    }
   }
   useApp.getState().restoreTabs(kept.tabs, kept.active);
   restored = true;
   sender.has(snapshot(useApp.getState().tabs, useApp.getState().activeTab));
   if (kept.reconnect) void reconnectRestored();
+}
+
+/** The kept tabs could not be read: "retry", "discard", or anything else to go on without. */
+function askUnreadTabs(detail: string): Promise<string | null> {
+  return useDialogs.getState().askChoice({
+    title: i18n.t("shell:tabsNotRead.title"),
+    message: [i18n.t("shell:tabsNotRead.failed", { detail }), i18n.t("shell:tabsNotRead.explanation")].join("\n\n"),
+    choices: [
+      { id: "later", label: i18n.t("shell:tabsNotRead.later") },
+      { id: "discard", label: i18n.t("shell:tabsNotRead.discard"), danger: true },
+      { id: "retry", label: i18n.t("shell:tabsNotRead.retry"), primary: true },
+    ],
+  });
 }
 
 /** Puts back the kept tabs of the folder `root` (as listed), just opened beside the others,
