@@ -105,7 +105,8 @@
   is restarted. On Windows a child the command starts usually inherits its output pipe, so
   the end of that output is no sign that the command has exited: kubectl's exit is read with
   `Child::wait`. `TunnelPool::close_all` (the app's exit) closes the SSH tunnels (hop commands
-  and SSM sessions) and the Kubernetes ones. Tests: `process_tree.rs`'s own; `tests/tunnel.rs`'s
+  and SSM sessions) and the Kubernetes ones, all at once, so that programs that cannot be ended
+  hold the exit for one `STOP_WAIT` and not one each (SDB-825). Tests: `process_tree.rs`'s own; `tests/tunnel.rs`'s
   SDB-511 section runs the stand-in `tests/support/fake_hop.rs` (`spelaion-test-fake-hop`, which
   starts a child) for a failed, timed-out and cancelled opening with no server, and a close and a
   lost hop against the bastions; `spelaion-core`'s `tests/kube.rs` uses the fake kubectl's
