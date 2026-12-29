@@ -130,8 +130,14 @@ fn plugin(args: &[String]) -> ExitCode {
         let _ = std::io::stdout().flush();
         let remote = remote.clone();
         std::thread::spawn(move || {
-            if let Ok(server) = TcpStream::connect(&remote) {
-                relay(client, server);
+            match TcpStream::connect(&remote) {
+                Ok(server) => relay(client, server),
+                // What the real plugin says when the node's agent tells it so, and nothing more.
+                Err(_) => {
+                    println!();
+                    println!("Connection to destination port failed, check SSM Agent logs.");
+                    let _ = std::io::stdout().flush();
+                }
             }
         });
     }

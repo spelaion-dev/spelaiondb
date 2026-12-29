@@ -2107,6 +2107,29 @@ export type BeforeDraftItem_Serialize = {
 	timeout: number | null,
 };
 
+/**  The server a tunnel's end could not reach (`spelaion_core::BeyondTunnel`). */
+export type BeyondTunnelItem = BeyondTunnelItem_Serialize | BeyondTunnelItem_Deserialize;
+
+/**  The server a tunnel's end could not reach (`spelaion_core::BeyondTunnel`). */
+export type BeyondTunnelItem_Deserialize = {
+	host: string,
+	/**  `None` when the connection names none. */
+	port?: number | null,
+	from: TunnelEndItem_Deserialize,
+	/**  What `from` answered, as it arrived. */
+	answer: string,
+};
+
+/**  The server a tunnel's end could not reach (`spelaion_core::BeyondTunnel`). */
+export type BeyondTunnelItem_Serialize = {
+	host: string,
+	/**  `None` when the connection names none. */
+	port: number | null,
+	from: TunnelEndItem_Serialize,
+	/**  What `from` answered, as it arrived. */
+	answer: string,
+};
+
 /**  A block of a Markdown cell. */
 export type Block = Block_Serialize | Block_Deserialize;
 
@@ -2679,26 +2702,33 @@ export type CompareSideItem = "source" | "target";
 export type ComparedPartItem = { kind: "object" } | { kind: "column"; name: string } | { kind: "primaryKey" } | { kind: "constraint"; name: string } | { kind: "index"; name: string } | { kind: "foreignKey"; name: string };
 
 /**
- *  Why a connection did not open (SDB-790). A server that was not reached is worded by the page,
- *  in the app's language; anything else is shown as the core, the driver or the server said it.
+ *  Why a connection did not open (SDB-790). A server that was not reached, from here or from the
+ *  end of a tunnel (SDB-800), is worded by the page, in the app's language; anything else is shown
+ *  as the core, the driver or the server said it.
  */
 export type ConnectErrorItem = ConnectErrorItem_Serialize | ConnectErrorItem_Deserialize;
 
 /**
- *  Why a connection did not open (SDB-790). A server that was not reached is worded by the page,
- *  in the app's language; anything else is shown as the core, the driver or the server said it.
+ *  Why a connection did not open (SDB-790). A server that was not reached, from here or from the
+ *  end of a tunnel (SDB-800), is worded by the page, in the app's language; anything else is shown
+ *  as the core, the driver or the server said it.
  */
 export type ConnectErrorItem_Deserialize = {
 	kind: "notReached",
-} & NotReachedItem_Deserialize | { kind: "failed"; message: string };
+} & NotReachedItem_Deserialize | {
+	kind: "beyondTunnel",
+} & BeyondTunnelItem_Deserialize | { kind: "failed"; message: string };
 
 /**
- *  Why a connection did not open (SDB-790). A server that was not reached is worded by the page,
- *  in the app's language; anything else is shown as the core, the driver or the server said it.
+ *  Why a connection did not open (SDB-790). A server that was not reached, from here or from the
+ *  end of a tunnel (SDB-800), is worded by the page, in the app's language; anything else is shown
+ *  as the core, the driver or the server said it.
  */
 export type ConnectErrorItem_Serialize = {
 	kind: "notReached",
-} & NotReachedItem_Serialize | { kind: "failed"; message: string };
+} & NotReachedItem_Serialize | {
+	kind: "beyondTunnel",
+} & BeyondTunnelItem_Serialize | { kind: "failed"; message: string };
 
 export type ConnectOutcome = ConnectOutcome_Serialize | ConnectOutcome_Deserialize;
 
@@ -9808,6 +9838,15 @@ export type TunnelDraftItem_Serialize = {
 	/**  A program run before the route opens, with any route or alone (ADR-076). */
 	before: BeforeDraftItem_Serialize | null,
 };
+
+/**  Who was asked to reach it (`spelaion_core::TunnelEnd`). */
+export type TunnelEndItem = TunnelEndItem_Serialize | TunnelEndItem_Deserialize;
+
+/**  Who was asked to reach it (`spelaion_core::TunnelEnd`). */
+export type TunnelEndItem_Deserialize = { end: "ssh"; host: string; port?: number | null } | { end: "proxy"; host: string; port?: number | null } | { end: "ssm"; target: string };
+
+/**  Who was asked to reach it (`spelaion_core::TunnelEnd`). */
+export type TunnelEndItem_Serialize = { end: "ssh"; host: string; port: number | null } | { end: "proxy"; host: string; port: number | null } | { end: "ssm"; target: string };
 
 /**  A tunnel (a network profile) that a new connection can use. */
 export type TunnelItem = TunnelItem_Serialize | TunnelItem_Deserialize;

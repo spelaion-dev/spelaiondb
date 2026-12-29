@@ -31,6 +31,10 @@ const MIN_START_TIMEOUT: Duration = Duration::from_secs(30);
 const TO_NODE: &str = "AWS-StartPortForwardingSession";
 const TO_REMOTE_HOST: &str = "AWS-StartPortForwardingSessionToRemoteHost";
 
+/// How the plugin says that the node did not reach the port behind it. It says it on its output
+/// and closes the connection; the session goes on.
+const UNREACHED: &str = "Connection to destination port failed";
+
 /// How many ports a start tries when another program takes the one chosen.
 const PORT_ATTEMPTS: u32 = 3;
 
@@ -278,13 +282,15 @@ pub(crate) struct SsmSession {
 }
 
 impl SsmSession {
-    /// Starts a session to `host:port` and waits until it accepts connections. `on_exit` is
-    /// told the CLI's last words if it exits on its own afterwards.
+    /// Starts a session to `host:port` and waits until it accepts connections. Afterwards
+    /// `on_unreached` is told what the plugin says each time the node does not reach
+    /// `host:port`, and `on_exit` the CLI's last words if it exits on its own.
     pub(crate) async fn start(
         spec: &SsmSpec,
         host: &str,
         port: u16,
         timeout: Duration,
+        on_unreached: impl FnMut(String) + Send + 'static,
         on_exit: impl FnOnce(String) + Send + 'static,
     ) -> Result<SsmSession, SshError> {
         let tools = find_tools(spec)?;
@@ -293,7 +299,7 @@ impl SsmSession {
         let mut attempts = 1;
         loop {
             match Self::attempt(&tools, spec, host, port, timeout).await {
-                Ok(started) => return Ok(Self::watch(started, on_exit)),
+                Ok(started) => return Ok(Self::watch(started, on_unreached, on_exit)),
                 Err(error) if attempts < PORT_ATTEMPTS && port_was_taken(&error) => attempts += 1,
                 Err(error) => return Err(error),
             }
@@ -419,7 +425,11 @@ impl SsmSession {
     }
 
     /// Watches a started session until it is closed or exits on its own.
-    fn watch(started: Started, on_exit: impl FnOnce(String) + Send + 'static) -> SsmSession {
+    fn watch(
+        started: Started,
+        mut on_unreached: impl FnMut(String) + Send + 'static,
+        on_exit: impl FnOnce(String) + Send + 'static,
+    ) -> SsmSession {
         let Started {
             local_port,
             mut child,
@@ -432,7 +442,13 @@ impl SsmSession {
         let stopping = tree.clone();
         let task = tokio::spawn(async move {
             // Keep reading ("Connection accepted…") so the plugin never blocks on its output.
-            let drain = async { while let Ok(Some(_)) = lines.next_line().await {} };
+            let drain = async {
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if line.trim_start().starts_with(UNREACHED) {
+                        on_unreached(line.trim().to_string());
+                    }
+                }
+            };
             tokio::select! {
                 _ = stopped => {
                     stopping.stop(&mut child).await;

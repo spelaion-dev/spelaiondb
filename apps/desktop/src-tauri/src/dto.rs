@@ -2820,8 +2820,9 @@ impl From<spelaion_core::ResultFreed> for WindowErrorItem {
     }
 }
 
-/// Why a connection did not open (SDB-790). A server that was not reached is worded by the page,
-/// in the app's language; anything else is shown as the core, the driver or the server said it.
+/// Why a connection did not open (SDB-790). A server that was not reached, from here or from the
+/// end of a tunnel (SDB-800), is worded by the page, in the app's language; anything else is shown
+/// as the core, the driver or the server said it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(
     tag = "kind",
@@ -2830,6 +2831,7 @@ impl From<spelaion_core::ResultFreed> for WindowErrorItem {
 )]
 pub enum ConnectErrorItem {
     NotReached(NotReachedItem),
+    BeyondTunnel(BeyondTunnelItem),
     Failed { message: String },
 }
 
@@ -2845,6 +2847,37 @@ pub struct NotReachedItem {
     pub seconds: Option<u32>,
     /// The system's own words, once.
     pub detail: Option<String>,
+}
+
+/// The server a tunnel's end could not reach (`spelaion_core::BeyondTunnel`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BeyondTunnelItem {
+    pub host: String,
+    /// `None` when the connection names none.
+    pub port: Option<u16>,
+    pub from: TunnelEndItem,
+    /// What `from` answered, as it arrived.
+    pub answer: String,
+}
+
+/// Who was asked to reach it (`spelaion_core::TunnelEnd`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "end", rename_all = "camelCase")]
+pub enum TunnelEndItem {
+    Ssh { host: String, port: Option<u16> },
+    Proxy { host: String, port: Option<u16> },
+    Ssm { target: String },
+}
+
+impl From<spelaion_core::TunnelEnd> for TunnelEndItem {
+    fn from(end: spelaion_core::TunnelEnd) -> Self {
+        match end {
+            spelaion_core::TunnelEnd::Ssh { host, port } => Self::Ssh { host, port },
+            spelaion_core::TunnelEnd::Proxy { host, port } => Self::Proxy { host, port },
+            spelaion_core::TunnelEnd::Ssm { target } => Self::Ssm { target },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -2873,6 +2906,14 @@ impl ConnectErrorItem {
         error: &spelaion_core::OpenError,
         route: &spelaion_core::RouteAddresses,
     ) -> Self {
+        if let Some(problem) = error.beyond_tunnel(route) {
+            return Self::BeyondTunnel(BeyondTunnelItem {
+                host: problem.host,
+                port: problem.port,
+                from: problem.from.into(),
+                answer: problem.answer,
+            });
+        }
         match error.not_reached(route) {
             Some(problem) => Self::NotReached(NotReachedItem {
                 host: problem.host,

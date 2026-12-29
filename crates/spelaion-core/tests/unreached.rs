@@ -1,19 +1,43 @@
 //! A server that is not there, asked for through every engine that connects over the network
-//! (SDB-790): the core says why, to which host and port, and the system's own words once. No
-//! server is needed; an engine whose plugin is not here (`SPELAION_DEV_PLUGIN_<ENGINE>`) is
+//! (SDB-790): the core says why, to which host and port, and the system's own words once.
+//! Through a tunnel (SDB-800) it says which end did not reach it and what that end answered,
+//! when it happens. No server is needed: the SSH server and the proxy are the test's own, and an engine whose plugin is not here (`SPELAION_DEV_PLUGIN_<ENGINE>`) is
 //! named and skipped, which does not count as tested.
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use futures_util::future::join_all;
+use russh::keys::PrivateKey;
+use russh::keys::ssh_key::private::Ed25519Keypair;
+use russh::server::{self, Auth, ChannelOpenHandle, Msg, Session};
+use russh::{Channel, ChannelOpenFailure};
 use spelaion_config::{ConnectionId, Engine, Resolver, Source, SystemBackend, TrustStore, load};
 use spelaion_core::{
-    Engines, NotReached, OpenOptions, ResultStore, RouteAddresses, TunnelPool, Unreached,
-    open_connection,
+    BeyondTunnel, Engines, NotReached, OpenError, OpenOptions, ResultStore, RouteAddresses,
+    TunnelEnd, TunnelPool, Unreached, open_connection,
 };
-use spelaion_driver_api::Secret;
-use spelaion_ssh::{KnownHosts, NonInteractive};
+use spelaion_driver_api::{ConnectParams, Connection, Driver, DriverError, Secret};
+use spelaion_ssh::{HostInfo, Interaction, KnownHosts, SecretRequest};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+/// A new SSH server's key is accepted, and any password it asks for given.
+struct Trusting;
+
+#[async_trait::async_trait]
+impl Interaction for Trusting {
+    async fn confirm_unknown_host(&self, _host: &HostInfo) -> bool {
+        true
+    }
+
+    async fn ask_secret(&self, _request: &SecretRequest) -> Option<Secret> {
+        Some(Secret::new("only-for-this-test"))
+    }
+}
 
 /// A folder with one connection for each engine, to `host` and `port`.
 struct Folder(PathBuf);
@@ -72,8 +96,37 @@ impl Folder {
         .unwrap();
     }
 
+    /// Has every engine's connection go through `profile`, with `limit` seconds to connect.
+    fn all_through(&self, profile: &str, limit: u32) {
+        let repository = self.0.join("repo/.spelaion");
+        std::fs::create_dir_all(repository.join("tunnels")).unwrap();
+        std::fs::write(
+            repository.join("tunnels/way.toml"),
+            format!("schema_version = 1\n{profile}"),
+        )
+        .unwrap();
+        for engine in network_engines() {
+            let path = repository.join(format!("connections/{}.toml", engine.as_str()));
+            let own = format!("connect_timeout = {}\n", seconds(engine));
+            let file = std::fs::read_to_string(&path).unwrap();
+            let through = format!("connect_timeout = {limit}\ntunnel = \"way\"\n");
+            std::fs::write(path, file.replace(&own, &through)).unwrap();
+        }
+    }
+
     /// Why the connection `id`, of `engine`, did not open, as the core reads it and as it is written.
     async fn ask(&self, id: &str, engine: Engine) -> (Option<NotReached>, String) {
+        let (error, route) = self.open(id, engine, &Engines::builtin()).await;
+        (error.not_reached(&route), error.to_string())
+    }
+
+    /// Why the connection `id`, of `engine`, did not open with `engines`, and its way.
+    async fn open(
+        &self,
+        id: &str,
+        engine: Engine,
+        engines: &Engines,
+    ) -> (OpenError, RouteAddresses) {
         let config = load(Some(&self.0.join("repo")), &self.0.join("user"));
         assert!(config.problems.is_empty(), "{:?}", config.problems);
         let mut trust = TrustStore::load(&self.0.join("user")).unwrap();
@@ -93,14 +146,14 @@ impl Folder {
                 user_file: None,
                 app_file: self.0.join("user/known_hosts"),
             },
-            interaction: Arc::new(NonInteractive),
+            interaction: Arc::new(Trusting),
             password: (engine == Engine::Oracle).then(|| Secret::new("not-to-be-sent")),
             read_only_session: false,
         };
         let results = Arc::new(ResultStore::new());
-        match open_connection(resolved, &Engines::builtin(), options, results).await {
+        match open_connection(resolved, engines, options, results).await {
             Ok(_) => panic!("{engine:?} opened"),
-            Err(error) => (error.not_reached(&route), error.to_string()),
+            Err(error) => (error, route),
         }
     }
 }
@@ -244,5 +297,251 @@ async fn an_ssh_server_or_a_proxy_that_is_not_there_is_the_one_named() {
             problem.detail.is_some_and(|words| text.ends_with(&words)),
             "{id}: {text}"
         );
+    }
+}
+
+/// What the SSH server says of any host: its code for "connect failed" and words of its own.
+const REFUSED: &str = "connect failed: Connection refused";
+
+/// An SSH server that lets everyone in and reaches nothing.
+struct Bastion;
+
+impl server::Handler for Bastion {
+    type Error = russh::Error;
+
+    async fn auth_password(&mut self, _user: &str, _password: &str) -> Result<Auth, Self::Error> {
+        Ok(Auth::Accept)
+    }
+
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        _channel: Channel<Msg>,
+        _host: &str,
+        _port: u32,
+        _from: &str,
+        _from_port: u32,
+        reply: ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let refused = ChannelOpenFailure::Other {
+            code: ChannelOpenFailure::ConnectFailed.code(),
+            reason: "Connection refused".into(),
+        };
+        reply.reject(refused).await;
+        Ok(())
+    }
+}
+
+async fn bastion() -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let config = Arc::new(server::Config {
+        keys: vec![PrivateKey::from(Ed25519Keypair::from_seed(&[9; 32]))],
+        ..Default::default()
+    });
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let config = config.clone();
+            tokio::spawn(async move {
+                if let Ok(session) = server::run_stream(config, stream, Bastion).await {
+                    let _ = session.await;
+                }
+            });
+        }
+    });
+    addr
+}
+
+/// A SOCKS5 proxy that reaches the target `reached` times and is refused from then on.
+async fn proxy(reached: usize) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let asked = Arc::new(AtomicUsize::new(0));
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let asked = asked.clone();
+            tokio::spawn(async move {
+                let _ = socks5(stream, &asked, reached).await;
+            });
+        }
+    });
+    addr
+}
+
+async fn socks5(mut stream: TcpStream, asked: &AtomicUsize, reached: usize) -> std::io::Result<()> {
+    let mut greeting = [0; 2];
+    stream.read_exact(&mut greeting).await?;
+    stream.read_exact(&mut vec![0; greeting[1].into()]).await?;
+    stream.write_all(&[5, 0]).await?;
+    let mut request = [0; 5];
+    stream.read_exact(&mut request).await?;
+    // The rest of a name or of an IPv4 address, and the port.
+    let rest = if request[3] == 3 { request[4] + 2 } else { 5 };
+    stream.read_exact(&mut vec![0; rest.into()]).await?;
+    let reached = asked.fetch_add(1, Ordering::SeqCst) < reached;
+    let code = if reached { 0 } else { 5 };
+    stream.write_all(&[5, code, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
+    if reached {
+        let _ = stream.read(&mut [0; 1]).await;
+    }
+    Ok(())
+}
+
+fn by_ssh(addr: SocketAddr) -> String {
+    format!(
+        "[[hops]]\nhost = \"127.0.0.1\"\nport = {}\nuser = \"someone\"\nauth = [\"password\"]\npassword = {{ secret = \"prompt\" }}\n",
+        addr.port()
+    )
+}
+
+fn by_proxy(addr: SocketAddr) -> String {
+    format!(
+        "[proxy]\ntype = \"socks5\"\nhost = \"127.0.0.1\"\nport = {}\n",
+        addr.port()
+    )
+}
+
+/// The limit of the connections below. What the tunnel's end answers must come long before.
+const LIMIT: u32 = 90;
+const AT_ONCE: Duration = Duration::from_secs(45);
+
+fn told(
+    engine: Engine,
+    took: Duration,
+    error: &OpenError,
+    route: &RouteAddresses,
+    from: &TunnelEnd,
+    answer: &str,
+) -> Result<(), String> {
+    let expected = BeyondTunnel {
+        host: "db.internal".into(),
+        port: Some(4000),
+        from: from.clone(),
+        answer: answer.into(),
+    };
+    let problem = error.beyond_tunnel(route);
+    let text = error.to_string();
+    let right = problem.as_ref() == Some(&expected)
+        && error.not_reached(route).is_none()
+        && text.matches(answer).count() == 1
+        && took < AT_ONCE;
+    if right {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} in {took:?}: {problem:?}\n    {text}",
+            engine.as_str()
+        ))
+    }
+}
+
+/// Every engine's database, not reached from the end of a tunnel.
+async fn every_engine_is_told(name: &str, profile: &str, from: TunnelEnd, answer: &str) {
+    let folder = Folder::new(name, "db.internal", Some(4000));
+    folder.all_through(profile, LIMIT);
+    let engines = network_engines().into_iter().filter(|e| here(*e));
+    let asked = join_all(engines.map(|engine| {
+        let (folder, from) = (&folder, &from);
+        async move {
+            let started = Instant::now();
+            let (error, route) = folder
+                .open(engine.as_str(), engine, &Engines::builtin())
+                .await;
+            told(engine, started.elapsed(), &error, &route, from, answer)
+        }
+    }))
+    .await;
+    let wrong: Vec<String> = asked.into_iter().filter_map(Result::err).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_engine_says_what_the_ssh_server_answered() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let addr = bastion().await;
+    let from = TunnelEnd::Ssh {
+        host: "127.0.0.1".into(),
+        port: Some(addr.port()),
+    };
+    every_engine_is_told("beyond-ssh", &by_ssh(addr), from, REFUSED).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_engine_says_what_a_proxy_alone_answered() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let addr = proxy(0).await;
+    let from = TunnelEnd::Proxy {
+        host: "127.0.0.1".into(),
+        port: Some(addr.port()),
+    };
+    every_engine_is_told("beyond-proxy", &by_proxy(addr), from, "connection refused").await;
+}
+
+/// A driver that sees its connection close and, as `goes_on` says, tries again until the limit,
+/// as MongoDB's does, or ends with words about the tunnel's local end, as most do.
+struct Closes {
+    engine: Engine,
+    goes_on: bool,
+}
+
+#[async_trait::async_trait]
+impl Driver for Closes {
+    fn engine(&self) -> &str {
+        self.engine.as_str()
+    }
+
+    async fn connect(&self, params: &ConnectParams) -> Result<Box<dyn Connection>, DriverError> {
+        let local = params.connect_addr.expect("the tunnel's local end");
+        loop {
+            let closed = async {
+                let mut stream = TcpStream::connect(local).await?;
+                stream.read_u8().await
+            };
+            let error = closed.await.expect_err("nothing answers there");
+            if !self.goes_on {
+                return Err(DriverError::Connection(format!("handshake: {error}")));
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+}
+
+/// The same with drivers of the test's own, so that it is tested where no plugin is. The proxy
+/// reaches the database when the tunnel's local end opens, and no longer when the driver asks.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_driver_that_only_sees_its_connection_close_is_not_the_one_that_says_why() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let ssh = bastion().await;
+    let host = "127.0.0.1".to_string();
+    for (engine, goes_on) in [(Engine::Mongodb, true), (Engine::Postgres, false)] {
+        let proxy = proxy(1).await;
+        let cases = [
+            (
+                by_ssh(ssh),
+                TunnelEnd::Ssh {
+                    host: host.clone(),
+                    port: Some(ssh.port()),
+                },
+                REFUSED,
+            ),
+            (
+                by_proxy(proxy),
+                TunnelEnd::Proxy {
+                    host: host.clone(),
+                    port: Some(proxy.port()),
+                },
+                "connection refused",
+            ),
+        ];
+        for (profile, from, answer) in cases {
+            let folder = Folder::new("beyond-own", "db.internal", Some(4000));
+            folder.all_through(&profile, LIMIT);
+            let engines = Engines::builtin().with_driver(Arc::new(Closes { engine, goes_on }));
+            let started = Instant::now();
+            let (error, route) = folder.open(engine.as_str(), engine, &engines).await;
+            if let Err(wrong) = told(engine, started.elapsed(), &error, &route, &from, answer) {
+                panic!("{wrong}");
+            }
+        }
     }
 }

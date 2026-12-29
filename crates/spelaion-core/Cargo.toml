@@ -62,6 +62,8 @@ hickory-resolver = { version = "0.26.3", default-features = false, features = ["
 tokio = { workspace = true, features = ["sync", "time", "process", "io-util", "net", "macros", "fs"] }
 
 [dev-dependencies]
+# An SSH server in the tests' own process (SDB-800); its features are spelaion-ssh's.
+russh = { version = "0.66", default-features = false }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util"] }
 # The startup tests write local stores in the states a real one was found in (SDB-283); the
 # version spelaion-store uses.

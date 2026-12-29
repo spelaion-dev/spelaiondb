@@ -15,8 +15,8 @@ use spelaion_driver_api::{
 };
 use spelaion_driver_sqlite::SqliteDriver;
 use spelaion_ssh::{
-    AuthMethod, HopSpec, Interaction, KnownHosts, LocalPort, ProxyKind, ProxySpec, RemoteSignals,
-    SshError, SsmSpec, Target, Tunnel, TunnelOptions, TunnelSpec, TunnelState,
+    AuthMethod, ForwardFailures, HopSpec, Interaction, KnownHosts, LocalPort, ProxyKind, ProxySpec,
+    RemoteSignals, SshError, SsmSpec, Target, Tunnel, TunnelOptions, TunnelSpec, TunnelState,
 };
 use tokio::sync::watch;
 
@@ -801,6 +801,15 @@ impl ActiveTunnel {
         }
     }
 
+    /// Why the end of the tunnel does not reach the database through `local`, from now on. A
+    /// Kubernetes forward keeps no reason of its own.
+    fn failures(&self, local: std::net::SocketAddr) -> Option<ForwardFailures> {
+        match self {
+            ActiveTunnel::Ssh(tunnel) => tunnel.failures(local),
+            ActiveTunnel::Kube(_) | ActiveTunnel::Direct(_) => None,
+        }
+    }
+
     /// Closes the tunnel if nothing else uses it.
     async fn close_if_last(self) {
         match self {
@@ -986,7 +995,11 @@ async fn open_for(
     )
     .await?;
 
-    let connection = connect_driver(driver.as_ref(), &resolved, &params).await?;
+    let failures = tunnel
+        .as_ref()
+        .zip(params.connect_addr)
+        .and_then(|(tunnel, local)| tunnel.failures(local));
+    let connection = connect_through(driver.as_ref(), &resolved, &params, failures).await?;
     // ADR-079, point 5: an engine read as standard SQL gets none of the data changes the core
     // would write or bind, whatever its plugin declares (SDB-548).
     let standard_reading = engines.standard_reading_of(&resolved);
@@ -1457,12 +1470,31 @@ fn readable(error: DriverError) -> DriverError {
     }
 }
 
-/// Connects the driver within the connection's `connect_timeout` (ADR-032). A local file is
-/// opened, not connected to: no limit there (DuckDB waits for another process's lock itself).
+/// How long a driver's error waits for what the end of the tunnel said. An SSH server's and a
+/// proxy's answer are there before the driver's connection closes; AWS SSM's plugin writes its
+/// own on its output, which may be read a moment later.
+const REASON_WAIT: Duration = Duration::from_millis(300);
+
+/// [`connect_through`] for who has already asked the tunnel for its target, or has no tunnel.
 pub(crate) async fn connect_driver(
     driver: &dyn Driver,
     resolved: &ResolvedConnection,
     params: &ConnectParams,
+) -> Result<Box<dyn Connection>, OpenError> {
+    connect_through(driver, resolved, params, None).await
+}
+
+/// Connects the driver within the connection's `connect_timeout` (ADR-032). A local file is
+/// opened, not connected to: no limit there (DuckDB waits for another process's lock itself).
+///
+/// `failures` is of the tunnel's forward the driver connects to. The driver only sees its local
+/// end close, and some go on trying until the limit, so the first one ends the opening with what
+/// the end of the tunnel answered (SDB-800).
+async fn connect_through(
+    driver: &dyn Driver,
+    resolved: &ResolvedConnection,
+    params: &ConnectParams,
+    mut failures: Option<ForwardFailures>,
 ) -> Result<Box<dyn Connection>, OpenError> {
     // Before anything reaches the driver: the password is never let out in clear (SDB-396).
     if let Some(reason) = crate::cleartext::refusal(resolved, params) {
@@ -1486,8 +1518,31 @@ pub(crate) async fn connect_driver(
         driver.connect(params).await.map_err(readable)?
     } else {
         let after = params.connect_timeout();
-        match tokio::time::timeout(after, driver.connect(params)).await {
-            Ok(connected) => connected.map_err(readable)?,
+        let connecting = async {
+            let unreached = async {
+                match &mut failures {
+                    Some(failures) => failures.next().await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                biased;
+                connected = driver.connect(params) => Ok(connected),
+                error = unreached => Err(OpenError::Tunnel(error)),
+            }
+        };
+        match tokio::time::timeout(after, connecting).await {
+            Ok(connected) => match (connected?, &mut failures) {
+                (Ok(connection), _) => connection,
+                // The driver's own words are about the local end, which closed.
+                (Err(error @ (DriverError::Connection(_) | DriverError::Other(_))), Some(why)) => {
+                    return Err(match tokio::time::timeout(REASON_WAIT, why.next()).await {
+                        Ok(unreached) => OpenError::Tunnel(unreached),
+                        Err(_) => OpenError::Driver(readable(error)),
+                    });
+                }
+                (Err(error), _) => return Err(OpenError::Driver(readable(error))),
+            },
             Err(_) => return Err(OpenError::Timeout { after }),
         }
     };

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use russh::client::{self, DisconnectReason, Handle};
 use russh::keys::{Algorithm, PublicKeyOrCertificate};
-use russh::{ChannelMsg, ChannelWriteHalf, Sig};
+use russh::{Channel, ChannelMsg, ChannelOpenFailure, ChannelWriteHalf, Sig};
 use russh::{Preferred, cipher, kex, mac};
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
@@ -19,6 +19,7 @@ use crate::auth::authenticate;
 use crate::hostkeys::{self, KnownHosts};
 use crate::process_tree::ProcessTree;
 use crate::ssm::SsmSession;
+use crate::target::{Failures, ForwardFailures, Openings};
 use crate::{
     Direction, HopAlgorithms, HopSpec, HostInfo, Interaction, LocalPort, PacketMac, ProxySpec,
     SecretRequest, SshError, SsmSpec, Target, TunnelEvent, TunnelSpec, TunnelStage,
@@ -353,6 +354,8 @@ pub(crate) struct HopHandler {
     lifecycle: Lifecycle,
     /// The algorithms of its latest key exchange (SDB-564).
     agreed: Arc<Mutex<Option<HopAlgorithms>>>,
+    /// The channels being opened on it, told what the server says of one it does not open.
+    openings: Openings,
 }
 
 impl client::Handler for HopHandler {
@@ -388,6 +391,19 @@ impl client::Handler for HopHandler {
         _session: &mut client::Session,
     ) -> Result<(), Self::Error> {
         *self.agreed.lock().expect("lock poisoned") = Some(agreed(names));
+        Ok(())
+    }
+
+    /// Keeps the server's own words for a channel it did not open (SDB-800).
+    async fn channel_open_failure(
+        &mut self,
+        _channel: russh::ChannelId,
+        _reason: ChannelOpenFailure,
+        description: &str,
+        _language: &str,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        self.openings.refused(description);
         Ok(())
     }
 
@@ -432,12 +448,71 @@ enum Shape {
     /// A chain of SSH sessions; forwards go through the last one.
     Hops {
         earlier: Vec<Arc<Handle<HopHandler>>>,
-        last: Arc<Handle<HopHandler>>,
+        last: LastHop,
     },
     /// The proxy alone (ADR-027), its password already asked if it needed one.
     Proxy(Arc<ProxySpec>, Duration),
     /// AWS SSM alone, one session per target (ADR-050).
     Ssm(Arc<SsmSpec>, Duration),
+}
+
+/// The session forwards go through, and the channels being opened on it.
+#[derive(Clone)]
+struct LastHop {
+    session: Arc<Handle<HopHandler>>,
+    openings: Openings,
+}
+
+impl LastHop {
+    /// Opens a channel to `target`. A server that does not open it is told by its answer; a
+    /// session that ended meanwhile, by what `lifecycle` says took it down.
+    async fn reach(
+        &self,
+        target: &Target,
+        local_port: u16,
+        lifecycle: &Lifecycle,
+    ) -> Result<Channel<client::Msg>, SshError> {
+        let opening = self.openings.start(Some(target.clone()));
+        let opened = self
+            .session
+            .channel_open_direct_tcpip(
+                target.host.clone(),
+                target.port.into(),
+                "127.0.0.1",
+                local_port.into(),
+            )
+            .await;
+        let message = match opened {
+            Ok(channel) => return Ok(channel),
+            Err(russh::Error::ChannelOpenFailure(reason)) => opening.answer(&reason).await,
+            Err(e) => match lifecycle.loss() {
+                Some(loss) => return Err(loss.into_error()),
+                None => e.to_string(),
+            },
+        };
+        Err(SshError::Target {
+            host: target.host.clone(),
+            port: target.port,
+            message,
+            timed_out: false,
+        })
+    }
+}
+
+/// A session of AWS SSM and where it leads. What the plugin says when it does not get there is
+/// told to `failures`.
+struct SsmForward {
+    target: Target,
+    session: SsmSession,
+    failures: Failures,
+}
+
+/// A local port and the target it leads to.
+struct Forward {
+    target: Target,
+    addr: SocketAddr,
+    task: JoinHandle<()>,
+    failures: Failures,
 }
 
 /// An open chain of SSH sessions. Forwards to one or more targets are requested on it
@@ -447,10 +522,10 @@ pub struct Tunnel {
     shape: Shape,
     /// The AWS SSM sessions it started (to the first hop, or to each target), and where each
     /// leads. Stopped with the tunnel.
-    ssm_sessions: Mutex<Vec<(Target, SsmSession)>>,
+    ssm_sessions: Mutex<Vec<SsmForward>>,
     /// Local ports and the target each leads to. Usually one per target; a connection that
     /// asks for a fixed port may add another.
-    forwards: Mutex<Vec<(Target, SocketAddr, JoinHandle<()>)>>,
+    forwards: Mutex<Vec<Forward>>,
     forward_gate: Semaphore,
     /// Address of the first forward (the one from [`Tunnel::open`]).
     primary: std::sync::OnceLock<SocketAddr>,
@@ -560,6 +635,8 @@ impl Tunnel {
         let known = Arc::new(known_hosts.clone());
         let lifecycle = Lifecycle::new();
         let mut sessions: Vec<Arc<Handle<HopHandler>>> = Vec::new();
+        // The channels being opened on the latest hop.
+        let mut openings = Openings::default();
         // The first hop's command, once it runs. Stopped, and waited for, if the opening fails;
         // a cancelled opening drops it, which stops it too.
         let mut child: Option<HopProcess> = None;
@@ -578,11 +655,17 @@ impl Tunnel {
                 &to.host,
                 to.port,
                 spec.options.connect_timeout,
+                // The hop's own error says that it was not reached.
+                |_| {},
                 move |reason| ssm_ended(&lost, reason),
             )
             .await?;
             ssm_first = Some(session.local);
-            ssm_sessions.push((to, session));
+            ssm_sessions.push(SsmForward {
+                target: to,
+                session,
+                failures: Failures::new(),
+            });
         }
 
         for (hop, hop_spec) in spec.hops.iter().enumerate() {
@@ -593,6 +676,7 @@ impl Tunnel {
             let (config, hybrid_pin) = hop_config(hop_spec);
             let outcome = Arc::new(Mutex::new(None));
             let agreed = Arc::new(Mutex::new(None));
+            let before = std::mem::take(&mut openings);
             // The questions of this hop's handshake (the unknown-host one) wait for the person:
             // their time is not counted against the connect timeout (ADR-007).
             let asking = Asking::new();
@@ -609,6 +693,7 @@ impl Tunnel {
                 outcome: outcome.clone(),
                 lifecycle: lifecycle.clone(),
                 agreed: agreed.clone(),
+                openings: openings.clone(),
             };
             let timeout = spec.options.connect_timeout;
             let mut command_io = None;
@@ -672,16 +757,20 @@ impl Tunnel {
                             .map_err(|e| HandshakeFailed::of(&e))),
                         },
                     },
-                    (Some(previous), _) => Ok(
-                        match previous
+                    (Some(previous), _) => {
+                        let opening = before.start(Some(Target {
+                            host: hop_spec.host.clone(),
+                            port: hop_spec.port,
+                        }));
+                        let opened = previous
                             .channel_open_direct_tcpip(
                                 hop_spec.host.clone(),
                                 hop_spec.port.into(),
                                 "127.0.0.1",
                                 0,
                             )
-                            .await
-                        {
+                            .await;
+                        Ok(match opened {
                             Ok(channel) => client::connect_stream(
                                 config.clone(),
                                 channel.into_stream(),
@@ -689,11 +778,19 @@ impl Tunnel {
                             )
                             .await
                             .map_err(|e| HandshakeFailed::of(&e)),
-                            Err(e) => Err(HandshakeFailed::other(format!(
-                                "the previous hop could not open the channel: {e}"
-                            ))),
-                        },
-                    ),
+                            Err(e) => {
+                                let said = match e {
+                                    russh::Error::ChannelOpenFailure(reason) => {
+                                        opening.answer(&reason).await
+                                    }
+                                    e => e.to_string(),
+                                };
+                                Err(HandshakeFailed::other(format!(
+                                    "the previous hop could not open the channel: {said}"
+                                )))
+                            }
+                        })
+                    }
                 }
             };
             let open_hop = async {
@@ -779,7 +876,10 @@ impl Tunnel {
             lifecycle,
             Shape::Hops {
                 earlier: sessions,
-                last,
+                last: LastHop {
+                    session: last,
+                    openings,
+                },
             },
             ssm_sessions,
             child,
@@ -789,7 +889,7 @@ impl Tunnel {
     fn new(
         lifecycle: Lifecycle,
         shape: Shape,
-        ssm_sessions: Vec<(Target, SsmSession)>,
+        ssm_sessions: Vec<SsmForward>,
         child: Option<HopProcess>,
     ) -> Tunnel {
         if let Some(process) = &child {
@@ -864,34 +964,52 @@ impl Tunnel {
         )))
     }
 
-    /// The local end of this SSM-only tunnel's session to `target`, starting it the first time.
+    /// The local end of this SSM-only tunnel's session to `target`, starting it the first time,
+    /// and where it is told that the node did not reach the target.
     async fn ssm_session(
         &self,
         ssm: &SsmSpec,
         timeout: Duration,
         target: &Target,
-    ) -> Result<SocketAddr, SshError> {
-        if let Some(local) = self
+    ) -> Result<(SocketAddr, Failures), SshError> {
+        if let Some(open) = self
             .ssm_sessions
             .lock()
             .expect("lock poisoned")
             .iter()
-            .find(|(t, _)| t == target)
-            .map(|(_, s)| s.local)
+            .find(|open| open.target == *target)
         {
-            return Ok(local);
+            return Ok((open.session.local, open.failures.clone()));
         }
         let lost = self.lifecycle.clone();
-        let session = SsmSession::start(ssm, &target.host, target.port, timeout, move |reason| {
-            ssm_ended(&lost, reason)
-        })
+        let failures = Failures::new();
+        let (unreached, to) = (failures.clone(), target.clone());
+        let session = SsmSession::start(
+            ssm,
+            &target.host,
+            target.port,
+            timeout,
+            move |message| {
+                unreached.add(SshError::Target {
+                    host: to.host.clone(),
+                    port: to.port,
+                    message,
+                    timed_out: false,
+                });
+            },
+            move |reason| ssm_ended(&lost, reason),
+        )
         .await?;
         let local = session.local;
         self.ssm_sessions
             .lock()
             .expect("lock poisoned")
-            .push((target.clone(), session));
-        Ok(local)
+            .push(SsmForward {
+                target: target.clone(),
+                session,
+                failures: failures.clone(),
+            });
+        Ok((local, failures))
     }
 
     /// Runs `command` on the last hop, in an SSH session channel of its own, for programs
@@ -913,10 +1031,12 @@ impl Tunnel {
                 ));
             }
         };
-        let channel = session
-            .channel_open_session()
-            .await
-            .map_err(|e| SshError::Other(format!("the last hop could not open a session: {e}")))?;
+        let opening = session.openings.start(None);
+        let channel =
+            session.session.channel_open_session().await.map_err(|e| {
+                SshError::Other(format!("the last hop could not open a session: {e}"))
+            })?;
+        drop(opening);
         channel
             .exec(true, command)
             .await
@@ -971,7 +1091,7 @@ the server refused to run a command (it may allow only port forwarding)
         match &self.shape {
             Shape::Ssm(ssm, start) => {
                 // The session itself is the check: AWS accepted it and the node forwards.
-                let local = self.ssm_session(ssm, *start, target).await?;
+                let (local, _) = self.ssm_session(ssm, *start, target).await?;
                 match tokio::time::timeout(timeout, tokio::net::TcpStream::connect(local)).await {
                     Ok(Ok(_)) => Ok(()),
                     Ok(Err(e)) => Err(failed(e.to_string(), false)),
@@ -985,18 +1105,13 @@ the server refused to run a command (it may allow only port forwarding)
                 Ok(())
             }
             Shape::Hops { last, .. } => {
-                let open = last.channel_open_direct_tcpip(
-                    target.host.clone(),
-                    target.port.into(),
-                    "127.0.0.1",
-                    0,
-                );
+                let open = last.reach(target, 0, &self.lifecycle);
                 match tokio::time::timeout(timeout, open).await {
                     Ok(Ok(channel)) => {
                         let _ = channel.close().await;
                         Ok(())
                     }
-                    Ok(Err(e)) => Err(failed(e.to_string(), false)),
+                    Ok(Err(e)) => Err(e),
                     Err(_) => Err(failed(format!("no answer in {}", seconds(timeout)), true)),
                 }
             }
@@ -1030,12 +1145,15 @@ the server refused to run a command (it may allow only port forwarding)
         let addr = listener
             .local_addr()
             .map_err(|e| SshError::Other(e.to_string()))?;
-        let route = match &self.shape {
+        let (route, failures) = match &self.shape {
             Shape::Ssm(ssm, timeout) => {
-                Route::Local(self.ssm_session(ssm, *timeout, &target).await?)
+                let (local, failures) = self.ssm_session(ssm, *timeout, &target).await?;
+                (Route::Local(local), failures)
             }
-            Shape::Proxy(proxy, timeout) => Route::Proxy(proxy.clone(), *timeout),
-            Shape::Hops { last, .. } => Route::Ssh(last.clone()),
+            Shape::Proxy(proxy, timeout) => {
+                (Route::Proxy(proxy.clone(), *timeout), Failures::new())
+            }
+            Shape::Hops { last, .. } => (Route::Ssh(last.clone()), Failures::new()),
         };
         // A proxy-only HTTP profile cannot authenticate until CONNECT has a target. Check it
         // here, where its error can reach the caller, rather than losing it in the relay task.
@@ -1043,11 +1161,19 @@ the server refused to run a command (it may allow only port forwarding)
             let ui: Arc<dyn Interaction> = Arc::new(crate::NonInteractive);
             crate::proxy::connect(proxy, &target.host, target.port, *timeout, &ui).await?;
         }
-        let task = tokio::spawn(forward(listener, route, target.clone(), self.state()));
-        self.forwards
-            .lock()
-            .expect("lock poisoned")
-            .push((target, addr, task));
+        let task = tokio::spawn(forward(
+            listener,
+            route,
+            target.clone(),
+            self.lifecycle.clone(),
+            failures.clone(),
+        ));
+        self.forwards.lock().expect("lock poisoned").push(Forward {
+            target,
+            addr,
+            task,
+            failures,
+        });
         let _ = self.primary.set(addr);
         Ok(addr)
     }
@@ -1057,8 +1183,19 @@ the server refused to run a command (it may allow only port forwarding)
             .lock()
             .expect("lock poisoned")
             .iter()
-            .find(|(t, addr, _)| t == target && port.accepts(addr.port()))
-            .map(|(_, addr, _)| *addr)
+            .find(|forward| forward.target == *target && port.accepts(forward.addr.port()))
+            .map(|forward| forward.addr)
+    }
+
+    /// Why the connections made to `local`, a forward's local end, do not reach its target, from
+    /// now on: the driver on it only sees them close. `None` if no forward listens there.
+    pub fn failures(&self, local: SocketAddr) -> Option<ForwardFailures> {
+        self.forwards
+            .lock()
+            .expect("lock poisoned")
+            .iter()
+            .find(|forward| forward.addr == local)
+            .map(|forward| forward.failures.watch())
     }
 
     /// Local address of the first forward (the one from [`Tunnel::open`]).
@@ -1083,7 +1220,7 @@ the server refused to run a command (it may allow only port forwarding)
         self.lifecycle.close();
         self.abort_forwards();
         if let Shape::Hops { earlier, last } = &self.shape {
-            for session in std::iter::once(last).chain(earlier.iter().rev()) {
+            for session in std::iter::once(&last.session).chain(earlier.iter().rev()) {
                 let _ = session
                     .disconnect(russh::Disconnect::ByApplication, "", "es")
                     .await;
@@ -1094,20 +1231,20 @@ the server refused to run a command (it may allow only port forwarding)
         if let Some(process) = child {
             process.stop().await;
         }
-        let ssm: Vec<(Target, SsmSession)> = self
+        let ssm: Vec<SsmForward> = self
             .ssm_sessions
             .lock()
             .expect("lock poisoned")
             .drain(..)
             .collect();
-        for (_, mut session) in ssm {
-            session.close().await;
+        for mut open in ssm {
+            open.session.close().await;
         }
     }
 
     fn abort_forwards(&self) {
-        for (_, _, task) in self.forwards.lock().expect("lock poisoned").drain(..) {
-            task.abort();
+        for forward in self.forwards.lock().expect("lock poisoned").drain(..) {
+            forward.task.abort();
         }
     }
 }
@@ -1146,24 +1283,27 @@ async fn listen(port: LocalPort) -> Result<TcpListener, SshError> {
     }
 }
 
-/// Accepts local connections and carries them to the target over a new channel of the last session.
 /// How a forward reaches its target.
 #[derive(Clone)]
 enum Route {
     /// A `direct-tcpip` channel of the last SSH session.
-    Ssh(Arc<Handle<HopHandler>>),
+    Ssh(LastHop),
     /// Through the proxy alone (ADR-027).
     Proxy(Arc<ProxySpec>, Duration),
     /// To a local port that leads there: an AWS SSM session's (ADR-050).
     Local(SocketAddr),
 }
 
+/// Accepts local connections and carries each to the target by a way of its own. One that does not
+/// get there is closed, and `failures` is told why before.
 async fn forward(
     listener: TcpListener,
     route: Route,
     target: Target,
-    mut state: watch::Receiver<TunnelState>,
+    lifecycle: Lifecycle,
+    failures: Failures,
 ) {
+    let mut state = lifecycle.state.subscribe();
     let local_port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
     loop {
         let accepted = tokio::select! {
@@ -1178,38 +1318,41 @@ async fn forward(
         let Ok((mut tcp, _)) = accepted else { return };
         let route = route.clone();
         let target = target.clone();
+        let lifecycle = lifecycle.clone();
+        let failures = failures.clone();
         tokio::spawn(async move {
             match route {
-                Route::Ssh(last) => {
-                    let channel = last
-                        .channel_open_direct_tcpip(
-                            target.host,
-                            target.port.into(),
-                            "127.0.0.1",
-                            local_port.into(),
-                        )
-                        .await;
-                    if let Ok(channel) = channel {
+                Route::Ssh(last) => match last.reach(&target, local_port, &lifecycle).await {
+                    Ok(channel) => {
                         let mut stream = channel.into_stream();
                         let _ = tokio::io::copy_bidirectional(&mut tcp, &mut stream).await;
                     }
-                }
-                Route::Local(local) => {
-                    if let Ok(mut stream) = tokio::net::TcpStream::connect(local).await {
+                    Err(error) => failures.add(error),
+                },
+                Route::Local(local) => match tokio::net::TcpStream::connect(local).await {
+                    Ok(mut stream) => {
                         let _ = tokio::io::copy_bidirectional(&mut tcp, &mut stream).await;
                     }
-                }
+                    Err(e) => failures.add(SshError::Target {
+                        host: target.host,
+                        port: target.port,
+                        message: e.to_string(),
+                        timed_out: false,
+                    }),
+                },
                 Route::Proxy(proxy, timeout) => {
                     // The password was asked when the tunnel opened: nothing to ask here.
                     let ui: Arc<dyn Interaction> = Arc::new(crate::NonInteractive);
-                    if let Ok(mut stream) =
-                        crate::proxy::connect(&proxy, &target.host, target.port, timeout, &ui).await
+                    match crate::proxy::connect(&proxy, &target.host, target.port, timeout, &ui)
+                        .await
                     {
-                        let _ = tokio::io::copy_bidirectional(&mut tcp, &mut stream).await;
+                        Ok(mut stream) => {
+                            let _ = tokio::io::copy_bidirectional(&mut tcp, &mut stream).await;
+                        }
+                        Err(error) => failures.add(error),
                     }
                 }
             }
-            // If the target refuses the connection, the local one is closed and the driver sees the error.
         });
     }
 }

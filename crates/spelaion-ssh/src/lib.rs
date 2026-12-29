@@ -17,6 +17,7 @@ mod hostkeys;
 mod process_tree;
 mod proxy;
 mod ssm;
+mod target;
 mod tunnel;
 
 use std::path::{Path, PathBuf};
@@ -28,6 +29,7 @@ use spelaion_driver_api::Secret;
 pub use hostkeys::{KnownHosts, KnownHostsFile};
 pub use process_tree::{OnDrop, ProcessTree};
 pub use ssm::{SsmTools, find_tools as find_ssm_tools, ssm_arguments};
+pub use target::ForwardFailures;
 pub use tunnel::{RemoteExec, RemoteSignals, Tunnel, TunnelState};
 /// A tunnel: hops in order. The last one is the one that reaches the target. With a proxy,
 /// the first hop is reached through it; with a proxy and no hops, the proxy alone reaches the
@@ -385,7 +387,7 @@ fn terminal_hint(command: bool) -> &'static str {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum SshError {
     #[error("hop {} ({host}): could not connect: {message}", hop + 1)]
     Connect {
@@ -448,7 +450,8 @@ pub enum SshError {
         failure: ProxyFailure,
     },
 
-    /// The tunnel is open, but its last hop could not reach the target ([`Tunnel::probe`]).
+    /// The tunnel is open, but its last hop could not reach the target ([`Tunnel::probe`],
+    /// [`Tunnel::failures`]). `message` is what the hop answered.
     #[error("the last hop could not reach {host}:{port}: {message}")]
     Target {
         host: String,
@@ -466,6 +469,31 @@ pub enum SshError {
 
     #[error("tunnel: {0}")]
     Other(String),
+}
+
+impl SshError {
+    /// What the end of the tunnel, or a proxy on the way, answered about the address it could not
+    /// reach, without that address; `None` for any other failure.
+    pub fn target_answer(&self) -> Option<&str> {
+        match self {
+            SshError::Target { message, .. } => Some(message),
+            SshError::Proxy {
+                message,
+                failure: ProxyFailure::Target,
+                ..
+            } => Some(proxy::answer(message)),
+            SshError::Proxy { .. }
+            | SshError::Connect { .. }
+            | SshError::HostKeyChanged { .. }
+            | SshError::HostKeyRejected { .. }
+            | SshError::Auth { .. }
+            | SshError::Cancelled
+            | SshError::Timeout { .. }
+            | SshError::Ssm { .. }
+            | SshError::Hop { .. }
+            | SshError::Other(_) => None,
+        }
+    }
 }
 
 #[cfg(test)]

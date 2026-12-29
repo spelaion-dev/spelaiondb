@@ -3,14 +3,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { addressOf, notReachedText } from "../src/notReached.ts";
+import { addressOf, beyondTunnelText, notReachedText } from "../src/notReached.ts";
 
 const texts = (language) => JSON.parse(readFileSync(new URL(`../src/locales/${language}/editor.json`, import.meta.url), "utf8"));
 
-/** The sentence as i18next writes it in `language`. */
-function said(language, problem) {
+/** The `sentence` as i18next writes it in `language`. */
+function said(language, problem, sentence = notReachedText) {
   const editor = texts(language);
-  return notReachedText(problem, (key, values) => {
+  return sentence(problem, (key, values) => {
     const text = key.split(".").reduce((at, part) => at[part], editor);
     return text.replace(/\{\{(\w+)\}\}/g, (_, name) => {
       assert.notEqual(values[name], undefined, `${key} has no ${name}`);
@@ -46,4 +46,23 @@ test("a server is written with its port when it has one, an IPv6 address in brac
   assert.equal(addressOf({ host: "::1", port: 5432 }), "[::1]:5432");
   assert.equal(addressOf({ host: "[::1]", port: 5432 }), "[::1]:5432");
   assert.equal(addressOf({ host: "cluster0.example.net", port: null }), "cluster0.example.net");
+});
+
+test("the end of a tunnel is named with the server it could not reach and its own answer, once", () => {
+  const answer = "connect failed: Connection refused";
+  const server = { host: "db.internal", port: 5432, answer };
+  const ends = [
+    [{ end: "ssh", host: "bastion.example", port: 22 }, "SSH server bastion.example:22", "servidor SSH bastion.example:22"],
+    [{ end: "proxy", host: "::1", port: 1080 }, "proxy [::1]:1080", "proxy [::1]:1080"],
+    [{ end: "ssm", target: "i-0abc" }, "AWS SSM (i-0abc)", "AWS SSM (i-0abc)"],
+  ];
+  for (const [from, en, es] of ends) {
+    const [english, spanish] = ["en", "es"].map((language) => said(language, { ...server, from }, beyondTunnelText));
+    assert.ok(english.includes(`${en} could not connect to db.internal:5432: `), english);
+    assert.ok(spanish.includes(`${es} no ha podido conectar con db.internal:5432: `), spanish);
+    for (const sentence of [english, spanish]) {
+      assert.ok(sentence.endsWith(`: ${answer}`), sentence);
+      assert.equal(sentence.split(answer).length, 2, sentence);
+    }
+  }
 });
