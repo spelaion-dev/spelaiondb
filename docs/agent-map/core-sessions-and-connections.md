@@ -76,7 +76,7 @@
   (SDB-800), and some go on trying until the limit (MongoDB's): `open::connect_through` waits for
   the forward's own failure beside the driver (`Tunnel::failures`) and ends with it, so no plugin
   looks for the reason, and `OpenError::beyond_tunnel` gives the app the server that was not
-  reached, who tried (`TunnelEnd`) and its answer. A Kubernetes forward keeps no reason. Tests:
+  reached, who tried (`TunnelEnd`) and its answer. Kubernetes too (SDB-805, `kube.rs`). Tests:
   `tests/unreached.rs`, which asks every engine whose plugin is here, through an SSH server and a
   proxy of its own too, and two drivers of its own where no plugin is. `shown.rs` narrows every list of databases a session gives to the
   connection's `databases` and its own database (and MySQL's and MariaDB's schemas, which are

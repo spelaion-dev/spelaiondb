@@ -129,9 +129,9 @@ profile = "${user.aws_profile}"
 
 ## When the tunnel opens but the database is not reached
 
-The last SSH server, the proxy or AWS SSM is the one that connects to the database. When it
-cannot, SpelaionDB says so as soon as it happens, with who tried, the database's host and port,
-and what it answered, word for word. Some of what an SSH server answers:
+The last SSH server, the proxy, AWS SSM or the Kubernetes node is the one that connects to the
+database. When it cannot, SpelaionDB says so as soon as it happens, with who tried, the
+database's host and port, and what it answered, word for word. Some of what an SSH server answers:
 
 | Answer | What to check |
 |---|---|
@@ -139,6 +139,9 @@ and what it answered, word for word. Some of what an SSH server answers:
 | `Name or service not known` | The database's host: it is looked up from the SSH server, not from your computer |
 | `Connection timed out` | A firewall between the SSH server and the database |
 | `administratively prohibited` | The SSH server does not allow forwarding to that address: ask who manages it |
+
+Through Kubernetes the answer is long and its end is what matters. `connection refused` means that
+nothing listens on that port in the pod: check the port, and that the database has started.
 
 ## Run a program before connecting
 

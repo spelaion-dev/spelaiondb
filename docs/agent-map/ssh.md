@@ -138,4 +138,8 @@
   `SPELAION_TEST_K8S=<kubeconfig>` (see `testing/k8s`). Its state rules (opening until the
   first kubectl listens; one kubectl ending stops the others) are also tested with no cluster,
   through the stand-in `crates/spelaion-core/tests/support/fake_kubectl.rs` (the
-  `spelaion-test-fake-kubectl` binary).
+  `spelaion-test-fake-kubectl` binary). Why a connection did not reach the pod (SDB-805) is a line
+  of kubectl's error output, which it writes just before it closes the connection and ends:
+  `kube::unreached` reads its three forms and `KubeTunnel::failures` gives it, as a tunnel's
+  forward does. Its forms were taken from a real kubectl 1.36 against a stand-in for the cluster,
+  and from its source; the connection test does not show the reason yet.
