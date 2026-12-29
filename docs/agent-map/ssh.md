@@ -102,6 +102,15 @@
   other failure is retried. Its tests run the stand-in
   `tests/support/fake_aws.rs` (the `spelaion-test-fake-aws` binary); a real AWS account is only
   tested by hand.
+  Why a forward's connection did not reach its target (SDB-800, `target.rs`): the local end has
+  already accepted the driver, so the forward leaves the `SshError` in its `Failures` before it
+  closes that end, and `Tunnel::failures` gives it to whoever waits (`ForwardFailures`). russh
+  ends a refused channel with its code alone and gives the server's words to
+  `HopHandler::channel_open_failure` without saying which opening they are about: `Openings`
+  uses them only while every channel being opened on the hop goes to the same target, so one
+  target's answer is never told of another. Any new channel opened on a hop registers there.
+  SSM's plugin says it on its output (`ssm.rs`'s `UNREACHED`). Tests: `tests/target.rs`, with an
+  SSH server and a proxy of its own, and `tests/ssm.rs`.
   A program before the route (ADR-076) is a tunnel file's `[before]` table, with any route or
   alone (then the connection has no tunnel: `ResolvedConnection::before` is the only trace of the
   profile, and the pool holds an `ActiveTunnel::Direct`). `spelaion-config`'s `before.rs` has the

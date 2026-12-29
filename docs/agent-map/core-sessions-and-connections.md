@@ -72,8 +72,13 @@
   `OpenError::not_reached` gives the app the reason, the host and the port of the server that
   was dialled (the database, or the SSH server or proxy before it) and the system's words
   apart. A plugin needs nothing for it but `DriverError::Connection` with the system error's
-  text as Rust writes it. Tests: `tests/unreached.rs`, which asks every engine whose plugin is
-  here. `shown.rs` narrows every list of databases a session gives to the
+  text as Rust writes it. Through a tunnel the driver only sees its local end close
+  (SDB-800), and some go on trying until the limit (MongoDB's): `open::connect_through` waits for
+  the forward's own failure beside the driver (`Tunnel::failures`) and ends with it, so no plugin
+  looks for the reason, and `OpenError::beyond_tunnel` gives the app the server that was not
+  reached, who tried (`TunnelEnd`) and its answer. A Kubernetes forward keeps no reason. Tests:
+  `tests/unreached.rs`, which asks every engine whose plugin is here, through an SSH server and a
+  proxy of its own too, and two drivers of its own where no plugin is. `shown.rs` narrows every list of databases a session gives to the
   connection's `databases` and its own database (and MySQL's and MariaDB's schemas, which are
   its databases), in `health.rs`'s `Tracked`: what is shown, never a permission
   (`tests/shown_databases.rs`). Behind a pooler in transaction mode the session is marked
