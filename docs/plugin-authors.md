@@ -45,6 +45,10 @@ Swift…), a single-file .NET publish, GraalVM's `native-image` for Java, PyInst
 for Python, Node's single executable applications. A Rust plugin can use `spelaion-plugin-sdk`,
 which implements the protocol for you.
 
+On Windows, link the Visual C++ runtime into the program too: a new Windows does not have
+`VCRUNTIME140.dll`, and a program that needs it does not start there. In Rust that is
+`-C target-feature=+crt-static`; in C and C++, `/MT`.
+
 The platforms are SpelaionDB's own: `x86_64-pc-windows-msvc`, `aarch64-apple-darwin`,
 `x86_64-apple-darwin` and `x86_64-unknown-linux-gnu`.
 

@@ -5731,6 +5731,7 @@ dependencies = [
  "spelaion-mcp",
  "spelaion-ssh",
  "spelaion-store",
+ "static_vcruntime",
  "tokio",
 ]
 
