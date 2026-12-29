@@ -24,9 +24,13 @@
   `open_secrets::hidden`, which redacts every text from outside and keeps the variant, the codes
   and the configuration's names; a new error variant has to say there which of the two it is. Its
   `Redactor` knows the configuration's secrets, the typed password and the dialogs' answers, and
-  those of the opening that made a shared tunnel (`PooledTunnel`). `OpenConnection` keeps it: a
-  lost session's reason (`Health::lose`, `Liveness`, `tunnel_down`) goes through it, and so must
-  any other answer shown right after opening (`hide_secrets`). `tunnel_state` has the raw reason:
+  those of the opening that made a shared tunnel (`PooledTunnel`). A password is learned with its
+  user (`add_login`), so that `user:password` in base64 goes too, wherever it is repeated.
+  `OpenConnection` keeps it: a lost session's reason (`Health::lose`, `Liveness`, `tunnel_down`) goes through it,
+  and so must any other answer shown right after opening (`hide_secrets`, or `Health::hidden`
+  where there is only the `Session`), such as why the databases or a dump's views could not be
+  listed. Text from outside is never written with `{:?}` before it is redacted: a secret with a
+  quote is escaped and no longer found. `tunnel_state` has the raw reason:
   never show or log it. What a server answers to a statement is shown as it is, except for the
   secrets a plugin was given, which its host takes out.
   A stored result's end is one type, `ResultEnd` (SDB-367, ADR-060): `Loading`, `Whole`, or
