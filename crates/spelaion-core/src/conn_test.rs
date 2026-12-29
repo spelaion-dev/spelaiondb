@@ -1576,7 +1576,8 @@ impl Redactor {
     }
 
     /// The password of `user`, and the two as HTTP's basic authentication sends them: a server or
-    /// a proxy may repeat them without the word `Basic` before (SDB-810).
+    /// a proxy may repeat them without the word `Basic` before (SDB-810). Encoded together with
+    /// something before them they are another text, which is not recognised.
     pub(crate) fn add_login(&self, user: &str, password: &str) {
         if password.is_empty() || password == REDACTED {
             return;
@@ -1814,6 +1815,15 @@ fn redact_auth_headers(text: &str) -> String {
     out
 }
 
+/// Whether `text` begins with the name of a field and not with a word: `host: x`, `host=x`.
+fn names_a_field(text: &str) -> bool {
+    let mut words = text.split_whitespace();
+    words.next().is_some_and(|word| word.contains([':', '=']))
+        || words
+            .next()
+            .is_some_and(|word| word.starts_with([':', '=']))
+}
+
 /// `password=…`, `PGPASSWORD: …`, `"token": "…"` → the value becomes `***`.
 fn redact_key_values(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
@@ -1872,7 +1882,8 @@ fn redact_key_values(text: &str) -> String {
                     .ends_with(|c: char| c.is_ascii_alphabetic())
                 && bytes[start..i].iter().all(u8::is_ascii_lowercase)
                 && bytes.get(i) == Some(&b' ')
-                && bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase);
+                && bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase)
+                && !names_a_field(&text[i..]);
             if i > start && !whether && !sentence && &text[start..i] != REDACTED {
                 values.push((start, i));
             }
@@ -2106,7 +2117,7 @@ mod tests {
         }
     }
 
-    /// `user:password` as HTTP sends it, wherever it is repeated and not only after `Basic`.
+    /// `user:password` as HTTP sends it, and not only after `Basic`.
     #[test]
     fn a_known_login_is_replaced_in_base64_too() {
         let mut resolved = sqlserver("db.internal");
@@ -2144,6 +2155,19 @@ mod tests {
         for (text, shown) in [
             ("credentials: user not found", "credentials: *** not found"),
             ("invalid credentials: hunter", "invalid credentials: ***"),
+            // A list of fields is not a sentence.
+            (
+                "proxy credentials: hunter host: db.internal",
+                "proxy credentials: *** host: db.internal",
+            ),
+            (
+                "proxy credentials: hunter host=db.internal",
+                "proxy credentials: *** host=db.internal",
+            ),
+            (
+                "proxy credentials: hunter host : db.internal",
+                "proxy credentials: *** host : db.internal",
+            ),
             (
                 "bad credentials: Hunter2 for bob",
                 "bad credentials: *** for bob",
