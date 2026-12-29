@@ -2,8 +2,9 @@
 
 - **Status:** Accepted (implemented in SDB-817)
 - **Date:** 2026-12-29
-- **Builds on:** ADR-032, point 3 (every text shown goes through the `Redactor`, which replaces the
-  secrets it knows and anything shaped like a credential)
+- **Amends:** ADR-032, point 3 (every text shown goes through the `Redactor`, which replaces the
+  secrets it knows and anything shaped like a credential): no longer "every answer given to a
+  dialog", since point 1 leaves one out
 - **Decides:** SDB-817
 
 ## Context
@@ -43,6 +44,9 @@ A secret that the core knows is hidden before any of this, whatever it is.
 - An option of two characters or more (`push`, `10`) is still hidden as a whole word.
 - A secret that the core does not know, written after `credentials: ` in lowercase and followed by a
   sentence, or by a field whose name has three words or more, is still shown.
+- A login is also looked for inside a longer text in base64, where only the characters that are
+  always the same can be: a `user:password` of six characters or fewer has too few of them in some
+  positions, and there it is not found (`login_in_base64`). Sent on its own, it always is.
 
 ## What would change this
 
