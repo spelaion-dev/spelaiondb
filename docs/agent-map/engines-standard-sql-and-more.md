@@ -144,7 +144,7 @@
     name a `password` (a service account key or an access token). **With a host it is the
     emulator**, over plain HTTP: a `password`, a `user`, `[tls]` or the Google host typed by hand
     are refused (ADR-095, points 5, 6 and 8).
-  - Google credentials (ADR-095), `spelaion-core`'s `google.rs`, called from `connect_driver`:
+  - Google credentials (ADR-095), `spelaion-core`'s `google.rs`, called from `connect_through`:
     `prepare` turns the password into a token (a key's JSON is parsed and a one-hour
     self-signed JWT is signed with `ring`, `aud` = `https://firestore.googleapis.com/`; anything
     else must look like an OAuth token, a path is refused), and `renewable` checks the plugin
@@ -184,7 +184,7 @@
   - **The SQLite backend runs every statement twice**, once at `GetFlightInfo` and again at
     `DoGet`: one `INSERT INTO t VALUES (1)` leaves two rows, `UPDATE t SET a = a + 10` adds 20,
     and `CREATE TABLE` answers "already exists" while the table is there. So **the core refuses
-    it as it connects** (`gizmosql.rs`, `OpenError::RefusedServer`, in `connect_driver`, so the
+    it as it connects** (`gizmosql.rs`, `OpenError::RefusedServer`, in `connect_through`, so the
     connection test says the same), on all three Flight SQL engines, since it may be reached as
     `flightsql`. A server that says anything else is connected to as before.
   - **The DuckDB backend runs every statement of one request** (`SELECT 1; DROP TABLE t` returns
@@ -229,7 +229,7 @@
   **`jdbc.rs`, which builds every JDBC URL**: the engine's `file:` prefix and the file's absolute path without its
   extension (`.mv.db`; `.script`, `.properties`…), refusing a `;` (H2's `INIT` and every other
   setting come after one), a relative path, a shared folder or a control character before the
-  plugin sees it (`connect_driver`, `create_file_database`); a connection without a user logs
+  plugin sees it (`connect_through`, `create_file_database`); a connection without a user logs
   in as the engine's administrator (`sa`, `SA`). **Their files have users of their own**
   (SDB-544): `Engine::file_has_users` (H2, HSQLDB) and `Engine::takes_login` (every server and
   those two) decide where `user` and `password` go. The loader refuses either on SQLite and

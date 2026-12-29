@@ -63,7 +63,7 @@
   `cleartext.rs` (SDB-396) decides whether a driver may answer MySQL's `mysql_clear_password`,
   which sends the password as typed: only over TLS that checks the server's certificate or
   through an SSH tunnel with hops (a proxy, SSM or Kubernetes alone is refused), asked in
-  `open::connect_driver`, the one gate every connection goes through, before the driver is
+  `open::connect_through`, the one gate every connection goes through, before the driver is
   called; like `classify.rs`, any change there needs tests that try to get around it
   (`tests/cleartext.rs`). A server that was not reached (SDB-790) is read there too, for every
   engine: `unreached.rs` finds the system's error in the driver's text by its code, never by

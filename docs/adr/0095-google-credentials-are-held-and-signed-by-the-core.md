@@ -177,11 +177,11 @@ connection test may show it as the identity that connected.
   configuration's rules of points 5, 6 and 8 (`spelaion-config`'s `google.rs`, and the resolver,
   which fixes Google's host, port 443 and `verify-full` for a connection without a host and
   plain HTTP for the emulator); the core's `google.rs` (points 1 to 4 for keys): a key read
-  and its token signed as `connect_driver` runs, a plugin that refuses the first renewal
+  and its token signed as `connect_through` runs, a plugin that refuses the first renewal
   refused, and a task that signs a new token every 50 minutes for as long as the session lives.
   `compact_service_account_key` is what a form stores; the form comes with the plugin's pin.
 - **Point 4, as built:** a renewal that fails (a plugin's error) is tried again a minute later,
-  and the session keeps its token meanwhile; it is not written to a log, since `connect_driver`
+  and the session keeps its token meanwhile; it is not written to a log, since `connect_through`
   has none to write to.
 
 ## Implementation (2026-12-13, SDB-556)

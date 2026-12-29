@@ -77,9 +77,13 @@
   so `unfit_for_command` checks the host that replaces `%h`), the AWS CLI with its Session
   Manager plugin, and `kubectl port-forward` with any credential plugin it starts. All three start through
   `process_tree.rs`'s `ProcessTree::spawn` (a process group on Unix; on Windows a job object that
-  ends its processes when closed, with `taskkill /T` when Windows refuses a job; no `unsafe`, no
-  other dependency; never by the ids of the processes in the job, which may be another program's
-  by then, SDB-807) and never get a copy of their own. So on Unix a hop command that reads the
+  ends its processes when closed, with `taskkill /T` when Windows refuses a job; no `unsafe`;
+  never by the ids of the processes in the job, which may be another program's by then, SDB-807)
+  and never get a copy of their own. On Windows the program starts suspended and `process-wrap`'s
+  `resume_process` lets it run once it is in its jobs, so no child is born outside them; that
+  needs the creation flags, so whether it has a console is `ProcessTree`'s `Console`, never flags
+  set on the command. With no job, its id is used once at most, never once the program is gone,
+  and a handle keeps Windows from giving it to another (SDB-810). So on Unix a hop command that reads the
   terminal is stopped (SIGTTIN): we do not hand it the terminal (SDB-658), and its timeout says so
   (`SshError::Timeout::command`). A secret's command (spelaion-config's
   `secrets.rs`, synchronous code) uses the same tree through `ProcessTree::spawn_sync` and
