@@ -181,7 +181,8 @@
   run's artifacts and checked by `scripts/check-release-plugins.sh` (each pinned plugin next to
   `spelaiondb` with its pinned hash, and, on Windows, an app and a `spelaiondb.exe` that need no
   DLL of the Visual C++ Redistributable: Tauri links that runtime into the app and
-  `apps/cli/build.rs` into the CLI, SDB-803). Its jobs only read the repository, never name a secret and
+  `apps/cli/build.rs` into the CLI, SDB-803). A tag's Windows job runs the same script before
+  the release is published. The rehearsal's jobs only read the repository, never name a secret and
   build without update artifacts (`tauri.rehearsal.conf.json`); only the tagged jobs have
   `contents: write`. Pushing such a branch is a maintainer's step, never an agent's.
 - `docs/code-signing-policy.md` (ADR-063, SignPath Foundation's terms) lists what is signed,
