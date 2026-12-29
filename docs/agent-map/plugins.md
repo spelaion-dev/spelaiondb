@@ -118,6 +118,12 @@
   pinned SHA-256; then it prints the `SPELAION_DEV_PLUGIN_<ENGINE>` lines that send the tests
   through them. No secret, and no new dependency (`curl` and `tar`). Any change there needs
   tests that try to get around it (`tests/fetch.rs`).
+  On Windows a plugin's program carries the Visual C++ runtime inside (SDB-803): its repository's
+  `.cargo/config.toml` builds it with `+crt-static`, which also reaches C and C++ code (DuckDB),
+  and its `tests/windows_runtime.rs` checks the program. Here `tests/windows_runtime.rs` of
+  `spelaion-plugin-fetch` checks every pinned program in CI's Windows job: a pin that moves to a
+  build that needs the Redistributable fails. Its `BEFORE` list holds the builds released earlier;
+  moving a pin takes its line out, and nothing is added.
   Until an engine's driver moves to its own repository, its crate here also builds its plugin
   program (`src/bin/spelaion-plugin-<engine>.rs`; MySQL's serves MariaDB too), and
   `scripts/measure-plugins.sh` measures ADR-041's gate (a million-row result and a million-row
