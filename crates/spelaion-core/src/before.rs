@@ -255,11 +255,12 @@ pub(crate) async fn run_before(
         stderr: finish(stderr, grace, redactor).await,
     };
     match ended {
-        Some(status) if status.success() => Ok(output),
+        // One stopped by the app's exit did not do its work, whatever its code says.
+        Some(status) if status.success() && !waiting.tree.killed() => Ok(output),
         Some(status) => Err(BeforeError::Exited {
             profile: profile(),
             program: program(),
-            code: status.code(),
+            code: status.code().filter(|_| !waiting.tree.killed()),
             output,
         }),
         None => Err(BeforeError::TimedOut {

@@ -8,6 +8,11 @@
 //! ends every process still in it when it is closed, with `taskkill /T` as the fallback when
 //! Windows refuses a job. Both through safe APIs: nothing here needs `unsafe`.
 //!
+//! A job is stopped by closing it, never by the ids of the processes in it (SDB-807). Only the
+//! program's id is kept for us while we hold it; the others', such as that of the console Windows
+//! starts for each program, may be another program's by the time `taskkill` gets to them. Nor does
+//! closing a job block the thread, as waiting for `taskkill` does.
+//!
 //! Tunnels start their programs with [`ProcessTree::spawn`] (tokio); a secret's command, run from
 //! synchronous code, with [`ProcessTree::spawn_sync`] and [`ProcessTree::stop_sync`].
 
@@ -19,6 +24,9 @@ use std::path::PathBuf;
 #[cfg(windows)]
 use std::process::Stdio;
 use std::sync::Arc;
+#[cfg(windows)]
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::process::{Child, Command};
@@ -49,6 +57,7 @@ pub struct ProcessTree {
 }
 
 struct Inner {
+    killed: AtomicBool,
     /// Whether dropping stops what is left. On Windows the job's own kill-on-close limit says it.
     #[cfg(unix)]
     on_drop: OnDrop,
@@ -59,13 +68,46 @@ struct Inner {
     /// in it unless it leaves on purpose, and the group exists while any of them does.
     #[cfg(unix)]
     group: Option<rustix::process::Pid>,
-    /// A job the program is put in as soon as it starts, so what it starts later is in it too.
-    /// With [`OnDrop::Stop`] it kills whatever is still in it when it is closed: when the tree is
-    /// dropped, and when the app ends however it ends; with [`OnDrop::Leave`] only once
-    /// [`Inner::kill`] asked it to. `None` if Windows refused one (a parent job that forbids
-    /// it); `taskkill /T` still stops the tree then, and a stop waits only for the program.
+    /// The jobs the program is put in as soon as it starts, so what it starts later is in them
+    /// too. `None` if Windows refused them (a parent job that forbids it); `taskkill /T` still
+    /// stops the tree then, and a stop waits only for the program.
     #[cfg(windows)]
-    job: Option<win32job::Job>,
+    jobs: Option<Jobs>,
+}
+
+#[cfg(windows)]
+struct Jobs {
+    /// Says whether any process of the tree is left, also once the other one is closed.
+    all: win32job::Job,
+    /// Nested in `all`. With [`OnDrop::Stop`] it kills whatever is still in it when it is closed:
+    /// when the tree is dropped, and when the app ends however it ends; with [`OnDrop::Leave`]
+    /// only once [`Inner::kill`] asked it to. `None` once killed: nothing can start in it then.
+    ends: Mutex<Option<win32job::Job>>,
+}
+
+#[cfg(windows)]
+impl Jobs {
+    fn of(handle: RawHandle, on_drop: OnDrop) -> Result<Jobs, win32job::JobError> {
+        let all = win32job::Job::create()?;
+        let ends = match on_drop {
+            OnDrop::Stop => win32job::Job::create_with_limit_info(&kill_on_close())?,
+            OnDrop::Leave => win32job::Job::create()?,
+        };
+        // A handle is an address-sized value; the job only passes it to Windows.
+        all.assign_process(handle as isize)?;
+        ends.assign_process(handle as isize)?;
+        Ok(Jobs {
+            all,
+            ends: Mutex::new(Some(ends)),
+        })
+    }
+}
+
+#[cfg(windows)]
+fn kill_on_close() -> win32job::ExtendedLimitInfo {
+    let mut limits = win32job::ExtendedLimitInfo::new();
+    limits.limit_kill_on_job_close();
+    limits
 }
 
 impl ProcessTree {
@@ -120,26 +162,15 @@ impl ProcessTree {
     ) -> ProcessTree {
         #[cfg(unix)]
         let inner = Inner {
+            killed: AtomicBool::new(false),
             on_drop,
             group: pid.and_then(group_of),
         };
         #[cfg(windows)]
-        let inner = {
-            let job = handle.and_then(|handle| {
-                let job = match on_drop {
-                    OnDrop::Stop => {
-                        let mut limits = win32job::ExtendedLimitInfo::new();
-                        limits.limit_kill_on_job_close();
-                        win32job::Job::create_with_limit_info(&limits)
-                    }
-                    OnDrop::Leave => win32job::Job::create(),
-                }
-                .ok()?;
-                // A handle is an address-sized value; the job only passes it to Windows.
-                job.assign_process(handle as isize).ok()?;
-                Some(job)
-            });
-            Inner { pid, job }
+        let inner = Inner {
+            killed: AtomicBool::new(false),
+            pid,
+            jobs: handle.and_then(|handle| Jobs::of(handle, on_drop).ok()),
         };
         ProcessTree {
             inner: Arc::new(inner),
@@ -149,6 +180,12 @@ impl ProcessTree {
     /// Stops what is left of the program and everything it started, without waiting.
     pub fn kill(&self) {
         self.inner.kill();
+    }
+
+    /// Whether it was stopped by us. Whoever reads the program's exit code asks this too: on
+    /// Windows one ended with its job has the code 0, as one that finished well.
+    pub fn killed(&self) -> bool {
+        self.inner.killed.load(Ordering::SeqCst)
     }
 
     /// Whether any process of the tree is still there. Killed processes leave in their own
@@ -198,6 +235,8 @@ impl Inner {
     /// Only processes still in the tree: never by the program's id once it may have been reaped
     /// and reused, except with no job on Windows, as before there was one.
     fn kill(&self) {
+        // Before anything ends, so it is known by whoever then sees the program's exit.
+        self.killed.store(true, Ordering::SeqCst);
         #[cfg(unix)]
         if let Some(group) = self.group
             && self.alive()
@@ -206,26 +245,19 @@ impl Inner {
             let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
         }
         #[cfg(windows)]
-        match &self.job {
-            Some(job) => {
-                // Closing the job (when the tree is dropped) now ends whatever is still in it,
-                // also with `OnDrop::Leave`.
-                let mut limits = win32job::ExtendedLimitInfo::new();
-                limits.limit_kill_on_job_close();
-                let _ = job.set_extended_limit_info(&limits);
-                // Every process in the job, so one whose parent is gone is reached too.
-                let ids: Vec<u32> = job
-                    .query_process_id_list()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|id| u32::try_from(id).ok())
-                    .collect();
-                taskkill(&ids);
+        match &self.jobs {
+            Some(jobs) => {
+                let ends = jobs.ends.lock().expect("lock poisoned").take();
+                if let Some(job) = ends {
+                    // Closing it, at the end of this block, ends whatever is still in it, also
+                    // with `OnDrop::Leave` and also a process whose parent is gone.
+                    let _ = job.set_extended_limit_info(&kill_on_close());
+                }
             }
             // No job: the program's tree, by its id.
             None => {
                 if let Some(pid) = self.pid {
-                    taskkill(&[pid]);
+                    taskkill(pid);
                 }
             }
         }
@@ -240,8 +272,9 @@ impl Inner {
         }
         #[cfg(windows)]
         {
-            self.job.as_ref().is_some_and(|job| {
-                job.query_basic_and_io_accounting_info()
+            self.jobs.as_ref().is_some_and(|jobs| {
+                jobs.all
+                    .query_basic_and_io_accounting_info()
                     .is_ok_and(|info| info.active_processes > 0)
             })
         }
@@ -269,23 +302,16 @@ fn group_of(pid: u32) -> Option<rustix::process::Pid> {
         .and_then(rustix::process::Pid::from_raw)
 }
 
-/// `taskkill /F /T` on these processes and everything they started.
+/// `taskkill /F /T` on this process and everything it started.
 #[cfg(windows)]
-fn taskkill(ids: &[u32]) {
+fn taskkill(pid: u32) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    if ids.is_empty() {
-        return;
-    }
     let system = std::env::var_os("SystemRoot")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-    let mut command = std::process::Command::new(system.join("System32").join("taskkill.exe"));
-    for id in ids {
-        command.args(["/PID", &id.to_string()]);
-    }
-    let _ = command
-        .args(["/T", "/F"])
+    let _ = std::process::Command::new(system.join("System32").join("taskkill.exe"))
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -346,7 +372,7 @@ mod tests {
             .stderr(Stdio::null());
         let (mut child, tree) = ProcessTree::spawn_sync(&mut command, OnDrop::Leave).unwrap();
         #[cfg(windows)]
-        assert!(tree.inner.job.is_some(), "the program is in a job");
+        assert!(tree.inner.jobs.is_some(), "the program is in a job");
         assert!(tree.alive());
         let started = Instant::now();
         tree.stop_sync(&mut child);
@@ -356,6 +382,26 @@ mod tests {
             "the program was reaped"
         );
         assert!(started.elapsed() < STOP_WAIT, "{:?}", started.elapsed());
+    }
+
+    /// `taskkill` ends a process with the code 1; a job that is closed, with 0. By their ids,
+    /// `taskkill` ended other programs that had been given them since (SDB-807).
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_tree_is_stopped_through_its_job_and_not_by_the_ids_in_it() {
+        for on_drop in [OnDrop::Stop, OnDrop::Leave] {
+            let mut command = Command::new("cmd");
+            command.raw_arg("/d /c ping -n 60 127.0.0.1 >nul");
+            command.stdin(Stdio::null()).stdout(Stdio::null());
+            let (mut child, tree) = ProcessTree::spawn_with(&mut command, on_drop).unwrap();
+            assert!(!tree.killed());
+            tree.kill();
+            assert!(tree.killed(), "its code alone says that it finished well");
+            let status = tokio::time::timeout(Duration::from_secs(20), child.wait()).await;
+            assert_eq!(status.expect("it was stopped").unwrap().code(), Some(0));
+            tree.wait_gone(Duration::from_secs(10)).await;
+            assert!(!tree.alive(), "a process of the tree outlived the stop");
+        }
     }
 
     /// The tree knows the grandchild too (which is not our child): killing reaches it, and
@@ -377,7 +423,7 @@ mod tests {
         #[cfg(windows)]
         {
             // `ping` started by `cmd` is in the job without being put there.
-            let job = tree.inner.job.as_ref().expect("a job for the program");
+            let job = &tree.inner.jobs.as_ref().expect("a job for the program").all;
             let mut both = false;
             for _ in 0..500 {
                 if job
