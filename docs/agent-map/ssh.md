@@ -83,7 +83,10 @@
   `resume_process` lets it run once it is in its jobs, so no child is born outside them; that
   needs the creation flags, so whether it has a console is `ProcessTree`'s `Console`, never flags
   set on the command. With no job, its id is used once at most, never once the program is gone,
-  and a handle keeps Windows from giving it to another (SDB-810). So on Unix a hop command that reads the
+  and a handle keeps Windows from giving it to another (SDB-810). A job's count reaches zero
+  while its last processes are still ending, with their ports open, so a stop notes what is in
+  the job before closing it and waits for each one (`Process`, through `winsafe`): never take the
+  count alone as "nothing listens there any more". So on Unix a hop command that reads the
   terminal is stopped (SIGTTIN): we do not hand it the terminal (SDB-658), and its timeout says so
   (`SshError::Timeout::command`). A secret's command (spelaion-config's
   `secrets.rs`, synchronous code) uses the same tree through `ProcessTree::spawn_sync` and

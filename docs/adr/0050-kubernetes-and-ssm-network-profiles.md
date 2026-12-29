@@ -123,10 +123,12 @@ the personal directory, pinned by trust. Both cases fit there.
   process of the tree has exited, not only the CLI: a killed plugin that has not ended yet still
   holds its local port (SDB-251, found by CI on Linux). On Unix that is the CLI's process group
   being gone (`rustix`); on Windows the CLI is put in a job object before it runs (SDB-810), so the
-  plugin is in it too, and the close waits until the job has no process left; the job kills what it holds
-  when it is closed, so a dropped session or an app that ends abruptly leaves no plugin behind
-  (`win32job`, and `process-wrap` to let it run). All are safe APIs, so nothing needs `unsafe`. The connection test shows the
-  session as its own step (`FailureKind::Ssm`).
+  plugin is in it too, and the close waits until each process that was in the job has ended,
+  since the job stops counting one that still holds its port; the job kills what it holds when it
+  is closed, so a dropped session or an app that ends abruptly leaves no plugin behind
+  (`win32job`, `process-wrap` to let it run and `winsafe` to wait for its end). All are safe
+  APIs, so nothing needs `unsafe`. The connection test shows the session as its own step
+  (`FailureKind::Ssm`).
 - Tests: `spelaion-ssh/tests/ssm.rs` runs a stand-in for `aws` and the plugin
   (`tests/support/fake_aws.rs`, built as `spelaion-test-fake-aws`, never shipped) that records
   its arguments and environment and forwards the port: the exact arguments, a remote host, AWS's
