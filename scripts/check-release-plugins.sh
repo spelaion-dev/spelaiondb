@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks that release builds carry the engine plugins `plugins.toml` pins (ADR-042, ADR-057).
-# The release workflow's rehearsal runs it on every installer and CLI archive it builds; run it
-# locally on files a rehearsal uploaded:
+# The release workflow's rehearsal runs it on every installer and CLI archive it builds, and a
+# tagged release on the Windows ones before it is published; run it locally on files a rehearsal
+# uploaded:
 #
 #   scripts/check-release-plugins.sh --installer x86_64-unknown-linux-gnu SpelaionDB_0.10.0_amd64.deb
 #   scripts/check-release-plugins.sh x86_64-unknown-linux-gnu spelaiondb-x86_64-unknown-linux-gnu.tar.gz
