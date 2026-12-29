@@ -173,10 +173,15 @@
   (`keep_before_end`). Tabs with text that cannot be written, or not in 5
   seconds, are one more question, never a silent loss nor a wait without end (`mayLoseTabs`,
   SDB-816), also with no connection open and when the kept tabs could not be read at the start, since
-  none is written over them (`tabSender.stop`, SDB-820). It names only the tabs whose text is nowhere
-  else (`tabsOnlyHere`). A main page that loads again answers no (`windows::page_starts`), or the update would
+  none is written over them (`tabSender.stop`, SDB-820). The start says so (`askUnreadTabs`): read them
+  again, go on without them, or give them up (`tabSender.replace`). After a page that loads again with
+  a full disk, the core may still hold tabs this page cannot name (`losesUnseen`). It names only the tabs
+  whose text is nowhere else, a file deleted from the disk included (`tabsToLose`, `files_missing`), and
+  closing a folder asks it for the folder's tabs (`mayCloseFolderTabs`). A notebook whose text cannot be made
+  is asked about whatever the disk does (`mayLoseNotebooks`, SDB-824). A main page that loads again answers no (`windows::page_starts`), or the update would
   stay downloading (SDB-813), and every page says once it listens (`window_listens`, `answerAskedBefore`): the main one
-  gets the question that was sent before, and a connection window that does not listen yet is closed
+  gets the question that was sent before, a connection window that loaded again with its question open
+  gets it too (`AskedBeforeItem::close`), a page whose whole app failed says that it no longer listens, and a connection window that does not listen yet is closed
   without asking, since it has no text of the person's (`Windows::listens`, SDB-820). A connection window is told that it is for an update
   (`WindowCloseRequested::install`), and its question says so. With nothing at risk nothing is
   asked: the click on "Install and restart" was the yes. So work started while macOS asks for the
