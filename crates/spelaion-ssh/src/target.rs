@@ -178,11 +178,18 @@ fn meaning(reason: &ChannelOpenFailure) -> String {
     }
 }
 
-/// A server's text on one line, without control characters (it is also written on terminals) and
+/// Unicode's marks, embeddings, overrides and isolates of direction (`Bidi_Control`).
+fn turns_text(c: char) -> bool {
+    matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// A server's text on one line, without control characters (it is also written on terminals) or
+/// the ones that turn text around (it would read as something else), and
 /// not longer than what is worth reading. It is cut between words, never inside one, and then ends
 /// with [`CUT`]: whoever shows it replaces the secrets it knows, and has to know where the
 /// beginning of one may be (SDB-807).
 pub fn readable_answer(words: &str) -> String {
+    let words: String = words.chars().filter(|c| !turns_text(*c)).collect();
     let mut line = String::new();
     let mut length = 0;
     for word in words.split(|c: char| c.is_whitespace() || c.is_control()) {
@@ -213,6 +220,16 @@ mod tests {
             host: host.into(),
             port: 5432,
         })
+    }
+
+    /// Characters that turn the text around them would make an answer read as another one, and
+    /// one inside a secret would keep it from being recognised.
+    #[test]
+    fn an_answer_has_no_character_that_turns_the_text_around() {
+        let said = "bye\u{202e}txt.exe \u{2066}sec\u{200f}ret\u{2069} \u{61c}now\u{202c}";
+        assert_eq!(readable_answer(said), "byetxt.exe secret now");
+        // What is written from right to left stays.
+        assert_eq!(readable_answer("\u{5d0}\u{5d1} 1"), "\u{5d0}\u{5d1} 1");
     }
 
     #[test]
