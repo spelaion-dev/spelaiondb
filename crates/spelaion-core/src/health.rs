@@ -126,12 +126,17 @@ impl Health {
         let _ = self.secrets.set(secrets);
     }
 
+    /// `text`, which its server said, without the secrets the session was opened with.
+    pub(crate) fn hidden(&self, text: String) -> String {
+        match self.secrets.get() {
+            Some(secrets) => secrets.redact(&text),
+            None => text,
+        }
+    }
+
     /// The first reason wins: later errors are consequences of it.
     pub(crate) fn lose(&self, reason: impl Into<String>) {
-        let mut reason = reason.into();
-        if let Some(secrets) = self.secrets.get() {
-            reason = secrets.redact(&reason);
-        }
+        let reason = self.hidden(reason.into());
         self.state.send_if_modified(|health| match health {
             SessionHealth::Alive => {
                 *health = SessionHealth::Lost { reason };

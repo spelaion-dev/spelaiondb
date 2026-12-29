@@ -444,10 +444,7 @@ async fn run_document(
         Ok(resolved) => resolved,
         Err(message) => return Step::Failed(message),
     };
-    learn_connection_secrets(&log.redactor, &resolved);
-    if let Some(password) = &env.password {
-        log.redactor.add(password.expose());
-    }
+    learn_connection_secrets(&log.redactor, &resolved, env.password.as_ref());
     for note in &notes {
         log.line(note);
     }

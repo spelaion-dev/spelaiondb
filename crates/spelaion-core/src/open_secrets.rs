@@ -9,7 +9,10 @@ use spelaion_config::{ResolvedConnection, ResolvedTunnel, TunnelPasswords};
 use spelaion_driver_api::{DriverError, Secret};
 use spelaion_ssh::{Interaction, SshError};
 
-use crate::conn_test::{Recording, Redactor, learn_connection_secrets, learn_tunnel_secrets};
+use crate::conn_test::{
+    Recording, Redactor, learn_connection_secrets, learn_tunnel_secrets,
+    learn_typed_tunnel_passwords,
+};
 use crate::kube::KubeError;
 use crate::open::OpenError;
 use crate::session_setup::{SetupError, SkippedSetup};
@@ -18,10 +21,7 @@ use crate::session_setup::{SetupError, SkippedSetup};
 /// its dialogs are answered is learned by [`recording`].
 pub(crate) fn of_opening(resolved: &ResolvedConnection, typed: Option<&Secret>) -> Arc<Redactor> {
     let redactor = Redactor::new();
-    learn_connection_secrets(&redactor, resolved);
-    if let Some(password) = typed {
-        redactor.add(password.expose());
-    }
+    learn_connection_secrets(&redactor, resolved, typed);
     Arc::new(redactor)
 }
 
@@ -29,9 +29,7 @@ pub(crate) fn of_opening(resolved: &ResolvedConnection, typed: Option<&Secret>) 
 pub(crate) fn of_tunnel(tunnel: &ResolvedTunnel, typed: &TunnelPasswords) -> Arc<Redactor> {
     let redactor = Redactor::new();
     learn_tunnel_secrets(&redactor, tunnel);
-    for secret in typed.hops.iter().flatten().chain(&typed.proxy) {
-        redactor.add(secret.expose());
-    }
+    learn_typed_tunnel_passwords(&redactor, tunnel, typed);
     Arc::new(redactor)
 }
 

@@ -6065,7 +6065,7 @@ async fn list_databases(session: String, state: State<'_, AppState>) -> CmdResul
         .connection()
         .list_databases()
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| open.hide_secrets(&e.to_string()))
 }
 
 #[command]
