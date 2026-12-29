@@ -4,8 +4,8 @@
 //! that never comes, and everything else keeps working.
 //!
 //! A panic's message can hold a value or a secret (`expect` on a connection string, a cell):
-//! the log keeps its place, and its message only through [`crate::audit::redact_secrets`] and
-//! cut short. The error the user or the agent sees never holds it.
+//! the log and standard error keep its place, and its message only redacted ([`hidden`]) and cut
+//! short. The error the user or the agent sees never holds it.
 
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
@@ -67,8 +67,14 @@ fn panic_entry(info: &std::panic::PanicHookInfo<'_>) -> String {
         .unwrap_or_default();
     format!(
         "internal error (panic) at {place}, thread {thread}: {}",
-        shorten(&crate::audit::redact_secrets(&message))
+        shorten(&hidden(&message))
     )
+}
+
+/// `message` without what looks like a secret, by the rules of the app log and those of the
+/// connection test. No connection's own secrets are known here.
+fn hidden(message: &str) -> String {
+    crate::Redactor::new().redact(&crate::app_log::scrub(message))
 }
 
 /// `text` on one line, at most [`MESSAGE_MAX`] characters.
@@ -126,6 +132,23 @@ mod tests {
         assert!(entry.contains("could not connect"), "{entry}");
         assert!(!entry.contains("hunter2"), "{entry}");
         assert!(!entry.contains('\n'), "{entry}");
+    }
+
+    /// The entry goes to standard error too, which an MCP client may keep: it has nothing that the
+    /// app log would hide.
+    #[test]
+    fn a_message_is_hidden_as_the_app_log_and_the_connection_test_hide_one() {
+        for (message, shown) in [
+            ("refused token=abc123 at once", "refused token=*** at once"),
+            (
+                "sent Authorization: Bearer abc123def",
+                "sent Authorization: Bearer ***",
+            ),
+            ("PGPASSWORD=abc123 psql", "PGPASSWORD=*** psql"),
+            ("api_key: abc123", "api_key: ***"),
+        ] {
+            assert_eq!(hidden(message), shown);
+        }
     }
 
     #[test]
