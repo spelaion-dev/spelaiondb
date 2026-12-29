@@ -5253,12 +5253,13 @@ span.pick-key {
    beside a type's badge or the Read-only session chip, which do not give way either (SDB-798). */
 .object-lead { display: contents; }
 .object-lead > .object-source { min-width: 18px; } /* its logo's width */
-/* What the tools need in a table data tab, with their gaps: "Exportar…" is longer than "Export…"
-   (SDB-798). A short window has its own, further down. */
+/* What the tools need in a table data tab and in a results window, with their gaps: "Exportar…" is
+   longer than "Export…" (SDB-798). A short window has its own, further down. */
 .object-bar:has(> .object-lead) { --object-tools-min: 249px; }
 .object-bar:has(> .object-lead):lang(es) { --object-tools-min: 260px; }
 .object-lead + .object-tools:has(> .result-tools) { min-width: min(var(--object-tools-min), 100%); }
-.object-bar:has(> .object-lead > :is(.status-lost, .type-badge, .session-read-only)) {
+.object-bar:has(> .object-lead > :is(.status-lost, .type-badge, .session-read-only)),
+.object-bar:has(> .object-end) {
   flex-wrap: wrap;
   row-gap: var(--space-2xs);
   padding-block: var(--space-2xs);
@@ -5292,11 +5293,13 @@ span.pick-key {
 .object-lead > .status-lost > button { flex-shrink: 0; }
 /* With the connection on, the row breaks only where not even the least of each fits: they start
    from it and grow in the order they are cut, the names first, then the tools, then the state. */
-.object-lead:has(> :is(.type-badge, .session-read-only)):not(:has(> .status-lost)) > .object-source {
+.object-lead:has(> :is(.type-badge, .session-read-only)):not(:has(> .status-lost)) > .object-source,
+.object-lead:has(+ .object-end) > .object-source {
   flex: 1000000 1 18px;
   max-width: max-content;
 }
-.object-lead:has(> :is(.type-badge, .session-read-only)):not(:has(> .status-lost)) > :is(.object-name, .format-error) {
+.object-lead:has(> :is(.type-badge, .session-read-only)):not(:has(> .status-lost)) > :is(.object-name, .format-error),
+.object-lead:has(+ .object-end) > .object-name {
   flex: 1000000 1 0;
   max-width: max-content;
 }
@@ -5306,6 +5309,27 @@ span.pick-key {
 }
 .object-lead:has(> :is(.type-badge, .session-read-only)):not(:has(> .status-lost)) + .object-tools:has(> .result-tools) {
   flex: 1000 1 var(--object-tools-min);
+  max-width: max-content;
+}
+/* A results window's tools and Re-attach results go to the second row together (SDB-801): the
+   button does not give way, and the result picker keeps the room its tabs scroll in. */
+.object-end {
+  display: grid;
+  flex: 1000 1 auto;
+  grid-template-columns: minmax(var(--object-tools-min), max-content) max-content;
+  align-items: center;
+  gap: var(--space-md);
+  width: min-content;
+  max-width: max-content;
+  margin-inline-start: auto;
+}
+.object-end > .object-tools:has(> .result-tools) {
+  min-width: 0;
+  margin-inline-start: 0;
+}
+.object-end > button { white-space: nowrap; }
+.object-lead > .object-result-tabs {
+  flex: 1000000 1 70px;
   max-width: max-content;
 }
 /* An object tab whose content is not a result grid (a table's details) is the plain panel:
