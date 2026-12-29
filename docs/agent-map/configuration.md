@@ -78,7 +78,8 @@
   a time limit, `secrets::SECRET_COMMAND_LIMIT`, 30 seconds (SDB-510): past it, the program and
   every process it started are killed (its process group on Unix, a job object on Windows,
   through spelaion-ssh's `ProcessTree::spawn_sync` and `stop_sync`, `OnDrop::Leave`: a command
-  that finishes leaves what it started; no copy of its own, SDB-660) and
+  that finishes leaves what it started; no copy of its own, SDB-660; it is not reaped until both
+  outputs were read, so its id is still its own when it is stopped, SDB-814) and
   resolving fails with `ResolveError::SecretProviderTimedOut`, which like `SecretProvider` names
   only the kind of provider. Standard output is the secret: never in an error, also when it ran
   out of time, and the outputs are read on threads of their own so a process that holds a pipe
