@@ -82,4 +82,7 @@ message and guess. DBeaver and Tabularis both show a step-by-step log for this.
   adopt the test's tunnel instead of closing it.
 - If the MCP or the CLI get a `test` command, they should print the same report.
 - If redaction by shape removes too much from real messages, its key list should shrink, never
-  the known-secret replacement.
+  the known-secret replacement. One exception so far (SDB-810): after `credentials: `, a
+  lowercase word followed by another one that names no field (`host:`, `host=`) stays, as in
+  `invalid credentials: user not found`. Its cost: a secret that is not known and is written
+  like that, in a sentence or not, is shown.
