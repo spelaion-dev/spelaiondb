@@ -49,6 +49,29 @@ pub enum JobKind {
     Task,
 }
 
+impl JobKind {
+    /// Whether ending the app in the middle of it leaves something half done or loses its work:
+    /// that is asked about first (ADR-121). The others only read for the screen, or can be done
+    /// again.
+    fn leaves_half_done(self) -> bool {
+        match self {
+            Self::Export
+            | Self::Import
+            | Self::Copy
+            | Self::Backup
+            | Self::Restore
+            | Self::FileRun
+            | Self::Task => true,
+            Self::DataSearch
+            | Self::ColumnStats
+            | Self::ConnectionTest
+            | Self::RowLoad
+            | Self::PluginInstall
+            | Self::SchemaCompare => false,
+        }
+    }
+}
+
 /// What the page holds of a running job: its id and kind, to give back to `cancel_job`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -76,4 +99,33 @@ pub(crate) fn start(state: &AppState, kind: JobKind, job: &Channel<JobTicket>) -
 #[command]
 pub async fn cancel_job(id: u32, kind: JobKind, state: State<'_, AppState>) -> CmdResult<()> {
     state.jobs.cancel(id, kind).await.map_err(|e| e.to_string())
+}
+
+/// The work running now that ending the app would cut (ADR-121), one kind for each job, whatever
+/// tab or window started it. Nothing is waited for.
+#[command]
+pub async fn work_cut_by_ending(state: State<'_, AppState>) -> CmdResult<Vec<JobKind>> {
+    Ok(cut_by_ending(&state.jobs))
+}
+
+fn cut_by_ending(jobs: &Jobs) -> Vec<JobKind> {
+    let mut kinds = jobs.kinds();
+    kinds.retain(|kind| kind.leaves_half_done());
+    kinds
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_work_that_writes_is_asked_about_and_only_while_it_runs() {
+        let jobs = Jobs::new();
+        let _search = jobs.start(JobKind::DataSearch);
+        let restore = jobs.start(JobKind::Restore);
+        let _export = jobs.start(JobKind::Export);
+        assert_eq!(cut_by_ending(&jobs), [JobKind::Restore, JobKind::Export]);
+        drop(restore);
+        assert_eq!(cut_by_ending(&jobs), [JobKind::Export]);
+    }
 }

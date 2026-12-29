@@ -345,6 +345,18 @@ impl<K: Copy + Eq + std::fmt::Debug> JobRegistry<K> {
             .map(|(kind, _)| *kind)
     }
 
+    /// The kinds of the jobs running now, the oldest first, one for each job.
+    pub fn kinds(&self) -> Vec<K> {
+        let jobs = self.jobs.lock().expect("lock poisoned");
+        let mut running: Vec<(u32, K)> = jobs
+            .running
+            .iter()
+            .map(|(id, (kind, _))| (*id, *kind))
+            .collect();
+        running.sort_unstable_by_key(|(id, _)| *id);
+        running.into_iter().map(|(_, kind)| kind).collect()
+    }
+
     /// How many jobs run now.
     pub fn running(&self) -> usize {
         self.jobs.lock().expect("lock poisoned").running.len()
@@ -393,6 +405,17 @@ mod registry_tests {
     enum Kind {
         Export,
         Import,
+    }
+
+    #[test]
+    fn the_kinds_running_are_listed_until_they_end() {
+        let registry = JobRegistry::new();
+        let export = registry.start(Kind::Export);
+        let _import = registry.start(Kind::Import);
+        let _another = registry.start(Kind::Export);
+        assert_eq!(registry.kinds(), [Kind::Export, Kind::Import, Kind::Export]);
+        drop(export);
+        assert_eq!(registry.kinds(), [Kind::Import, Kind::Export]);
     }
 
     #[test]

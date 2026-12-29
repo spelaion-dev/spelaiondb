@@ -16707,6 +16707,40 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await shown.getByText("Updated: 1", { exact: false }).waitFor();
     await activeTab.locator(".dot-connected").waitFor();
     await page.locator('.connection-row:has-text("Shop (SQLite)")').waitFor();
+    // An export that never ends is asked about first, on its own, and Cancel leaves it running
+    // (ADR-121).
+    await newQuery("Shop (SQLite)", "with recursive forever(i) as (select 1 union all select i + 1 from forever) select i from forever;");
+    await run(shown);
+    await shown.locator(".export-button").getByRole("button", { name: "Export…" }).click();
+    const endless = page.getByRole("dialog", { name: "Export result" });
+    await endless.waitFor();
+    await chooseExportFormat(endless, "csv");
+    await endless.getByRole("radio", { name: "Every row: run the query again" }).check();
+    await page.evaluate((path) => { window.__spelaionSavePath = path; }, join(userDir, "endless.csv"));
+    await endless.getByRole("button", { name: "Export…" }).click();
+    await endless.locator(".export-progress").waitFor();
+    requestClose(app.pid);
+    const cut = page.getByRole("dialog", { name: "Quit while work is running?" });
+    await cut.waitFor();
+    assert.match(await cut.locator(".choice-message").innerText(), /will be cut short:\s+An export\s/);
+    await cut.getByRole("button", { name: "Quit and stop it" }).waitFor();
+    await shotBoth("11d2-quit-work-running");
+    await cut.getByRole("button", { name: "Cancel", exact: true }).click();
+    await cut.waitFor({ state: "detached" });
+    assert.equal(app.exitCode, null, "Cancel keeps the app open");
+    assert.ok(await endless.locator(".export-progress").isVisible(), "the export goes on");
+    await endless.getByRole("button", { name: "Cancel export" }).click();
+    await endless.locator(".export-progress").waitFor({ state: "detached" });
+    await endless.getByRole("button", { name: "Close dialog" }).click();
+    await endless.waitFor({ state: "detached" });
+    await page.evaluate(() => delete window.__spelaionSavePath);
+    // Its query may still be running: stopped, so closing the tab asks nothing.
+    const stopEndless = page.getByRole("button", { name: "Cancel query" });
+    if (await stopEndless.isVisible()) await stopEndless.click();
+    await activeTab.locator(".tab-running").waitFor({ state: "detached" });
+    const endlessTab = await activeTab.elementHandle();
+    await page.keyboard.press("Control+w");
+    await page.waitForFunction((tab) => !tab.isConnected, endlessTab);
     // A query running in another tab: one question names both tabs, and Cancel stops nothing.
     await newQuery("Shop (SQLite)", "with recursive quit_spin(i) as (select 1 union all select i + 1 from quit_spin) select count(*) from quit_spin;");
     await run(shown);

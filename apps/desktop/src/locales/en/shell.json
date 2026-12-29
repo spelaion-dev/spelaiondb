@@ -712,6 +712,36 @@
   "tagFilter": "Filter connections by tag",
   "tagFilterHint": "Show only connections tagged {{tag}}",
   "tagsTooltip": "Tags: {{tags}}",
+  "workCut": {
+    "title": {
+      "quit": "Quit while work is running?",
+      "install": "Install the update while work is running?"
+    },
+    "running_one": "This is still running, and will be cut short:",
+    "running_other": "These are still running, and will be cut short:",
+    "kinds": {
+      "export_one": "An export",
+      "export_other": "{{count}} exports",
+      "import_one": "An import",
+      "import_other": "{{count}} imports",
+      "copy_one": "A copy of a table",
+      "copy_other": "{{count}} copies of tables",
+      "backup_one": "A backup",
+      "backup_other": "{{count}} backups",
+      "restore_one": "A restore",
+      "restore_other": "{{count}} restores",
+      "fileRun_one": "An SQL file",
+      "fileRun_other": "{{count}} SQL files",
+      "task_one": "A saved task",
+      "task_other": "{{count}} saved tasks"
+    },
+    "lost": "What was not finished is lost, and a file or a table may be left half done.",
+    "hint": "To let it finish, cancel and wait.",
+    "proceed": {
+      "quit": "Quit and stop it",
+      "install": "Install and stop it"
+    }
+  },
   "tabsNotKept": {
     "title": {
       "quit": "Quit without saving the open tabs?",

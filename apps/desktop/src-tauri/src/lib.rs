@@ -7644,6 +7644,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             table_copy::copy_plan,
             table_copy::run_copy,
             jobs::cancel_job,
+            jobs::work_cut_by_ending,
             backup::backup_preferences,
             backup::set_backup_preferences,
             backup::backup_tools,
