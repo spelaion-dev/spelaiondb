@@ -169,8 +169,15 @@
   through the same `mayEnd` as quitting. `endQuestions.ts` asks one question at a time, so an
   update waits while quitting is asked about, and has the tabs written before a yes: on Windows the
   installer ends the app without `RunEvent::Exit`, so `update_check` also writes them in the
-  plugin's `on_before_exit`. A main page that loads again answers no (`start_page`,
-  `InstallQuestion::page_started`), or the update would stay downloading (SDB-813). A copy that finds the lock taken keeps trying for it
+  plugin's `on_before_exit` (`keep_then`). Tabs with text that cannot be written, or not in 5
+  seconds, are one more question, never a silent loss nor a wait without end (`mayLoseTabs`,
+  SDB-816). A main page that loads again answers no (`windows::page_starts`), or the update would
+  stay downloading (SDB-813), and one that starts to listen asks `update_waits`, since the question
+  may have been sent before. A connection window is told that it is for an update
+  (`WindowCloseRequested::install`), and its question says so. With nothing at risk nothing is
+  asked: the click on "Install and restart" was the yes. So work started while macOS asks for the
+  administrator's password is not asked about: it is a moment, with the system's own dialog in
+  front, and asking again once the program was replaced could only delay the restart. A copy that finds the lock taken keeps trying for it
   (`running.rs`'s `Count`). These tests run in CI's Linux job only.
   Update artifacts are signed only in the release workflow
   (`tauri.release.conf.json`, secret `TAURI_SIGNING_PRIVATE_KEY`); never commit a private key.
