@@ -1415,7 +1415,7 @@ pub(crate) fn learn_connection_secrets(redactor: &Redactor, resolved: &ResolvedC
     }
 }
 
-fn learn_tunnel_secrets(redactor: &Redactor, tunnel: &ResolvedTunnel) {
+pub(crate) fn learn_tunnel_secrets(redactor: &Redactor, tunnel: &ResolvedTunnel) {
     let proxy = tunnel.proxy.as_ref().map(|p| &p.password);
     for password in tunnel.hops.iter().map(|h| &h.password).chain(proxy) {
         if let Password::Value(secret) = password {
@@ -1520,6 +1520,14 @@ impl Redactor {
             secrets.push(secret.to_string());
             // Longest first, so a secret inside another is not replaced halfway.
             secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        }
+    }
+
+    /// Learns every secret `other` knows.
+    pub(crate) fn learn(&self, other: &Redactor) {
+        let known = other.secrets.lock().expect("lock poisoned").clone();
+        for secret in known {
+            self.add(&secret);
         }
     }
 
@@ -1787,7 +1795,10 @@ fn redact_key_values(text: &str) -> String {
                 }
                 i += 1;
             }
-            if i > start && &text[start..i] != REDACTED {
+            // MySQL's "(using password: YES)" says whether one was sent, not which.
+            let whether = lower[..start].ends_with("(using password: ")
+                && matches!(&text[start..i], "YES" | "NO");
+            if i > start && !whether && &text[start..i] != REDACTED {
                 values.push((start, i));
             }
         }
@@ -2058,6 +2069,25 @@ mod tests {
         // Ordinary words are left alone.
         let plain = "password authentication failed for user \"x\" (tried: key, password)";
         assert_eq!(redact(&[], plain), plain);
+    }
+
+    /// What MySQL says of a refused login: whether a password was sent, never which.
+    #[test]
+    fn whether_a_password_was_sent_is_no_secret() {
+        for text in ["YES", "NO"]
+            .map(|sent| format!("Access denied for user 'app'@'10.0.0.1' (using password: {sent})"))
+        {
+            assert_eq!(redact(&["hunter2"], &text), text);
+        }
+        assert_eq!(redact(&[], "using password: YES"), "using password: ***");
+        assert_eq!(
+            redact(&[], "(using password: YES1)"),
+            "(using password: ***)"
+        );
+        assert_eq!(
+            redact(&["YES"], "(using password: YES)"),
+            "(using password: ***)"
+        );
     }
 
     #[test]

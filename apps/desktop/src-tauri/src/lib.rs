@@ -2760,7 +2760,7 @@ async fn connect(
         .connection()
         .server_version()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| open.hide_secrets(&e.to_string()))?;
     let setup_skipped = open
         .setup
         .skipped
@@ -2811,16 +2811,7 @@ async fn connect(
     drop(sessions);
     // A tab whose session was lost connects again here (nothing reconnects on its own,
     // ADR-007): the log says so, and whether its tunnel was the one that went down (SDB-537).
-    let lost_tunnel = old.as_ref().map(|old| {
-        old.open
-            .tunnel_state()
-            .is_some_and(|state| match &*state.borrow() {
-                spelaion_ssh::TunnelState::Down { .. } => true,
-                spelaion_ssh::TunnelState::Opening
-                | spelaion_ssh::TunnelState::Up
-                | spelaion_ssh::TunnelState::Closed => false,
-            })
-    });
+    let lost_tunnel = old.as_ref().map(|old| old.open.tunnel_down().is_some());
     let was_lost = old
         .as_ref()
         .is_some_and(|old| old.open.liveness().lost().is_some());
@@ -2945,14 +2936,16 @@ async fn connect_from_session(
         database.filter(|_| !spelaion_core::opens_databases_as_sessions(&open.resolved))
         && let Err(error) = open.session.connection().select_database(&database).await
     {
+        let message = open.hide_secrets(&error.to_string());
         open.close().await;
-        return Err(error.to_string().into());
+        return Err(message.into());
     }
     let server_version = match open.session.connection().server_version().await {
         Ok(version) => version,
         Err(error) => {
+            let message = open.hide_secrets(&error.to_string());
             open.close().await;
-            return Err(error.to_string().into());
+            return Err(message.into());
         }
     };
     if editor {
@@ -3069,14 +3062,7 @@ fn watch_session(app: &AppHandle, session: String, open: &Arc<OpenConnection>) {
         // Into the app log by connection (SDB-537): an idle close is routine, a loss is not,
         // and a tunnel that went down is named as such.
         let id = watched.connection_id();
-        let tunnel_down = watched
-            .tunnel_state()
-            .and_then(|state| match &*state.borrow() {
-                spelaion_ssh::TunnelState::Down { reason } => Some(reason.clone()),
-                spelaion_ssh::TunnelState::Opening
-                | spelaion_ssh::TunnelState::Up
-                | spelaion_ssh::TunnelState::Closed => None,
-            });
+        let tunnel_down = watched.tunnel_down();
         match (idle, tunnel_down) {
             (Some(after), _) => state.log(
                 LogLevel::Info,

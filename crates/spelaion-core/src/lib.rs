@@ -60,6 +60,7 @@ pub mod notebook;
 pub(crate) mod objects;
 mod observe;
 mod open;
+mod open_secrets;
 mod open_tabs;
 mod other_database;
 mod panics;
