@@ -163,7 +163,11 @@
   `SPELAION_NO_UPDATES` switches them off, as the smoke test does). It installs only when no other
   copy of the same program runs (SDB-806): `spelaion-core::running` counts them by the program's
   path, not by personal folder, and `update::install_alone` holds quitting and shows the windows
-  again when the installer does not start. These tests run in CI's Linux job only.
+  again when the installer does not start. Before that it waits for `InstallQuestion` (SDB-809):
+  `InstallRequested` goes to the main window whichever window installs, since only its page can
+  ask over every window, and `connect.ts`'s `answerInstallRequest` answers with `update_answer`
+  through the same `mayEnd` as quitting. A copy that finds the lock taken keeps trying for it
+  (`running.rs`'s `Count`). These tests run in CI's Linux job only.
   Update artifacts are signed only in the release workflow
   (`tauri.release.conf.json`, secret `TAURI_SIGNING_PRIVATE_KEY`); never commit a private key.
   Installers: `npx tauri build` (NSIS + MSI on Windows). The NSIS installer's hooks

@@ -75,7 +75,8 @@ Schema compare (ADR-070) is `SchemaCompareDialog.tsx`, opened from a schema's ex
   date, available with its install ready, downloading, failed or refused because another copy is
   open, or not installed by the app),
   so a failed download is installed again without a new check and its progress reaches the page
-  (`UpdateChanged`); `update.rs` keeps the check, the signature and `SPELAION_NO_UPDATES`.
+  (`UpdateChanged`); one the person declined when asked (SDB-809) is ready again, with no
+  failure; `update.rs` keeps the check, the signature and `SPELAION_NO_UPDATES`.
   `app_lifecycle.rs` holds quitting (`Quit`: idle, sent, asking, quitting, installing an
   update, when no window closes; the window's event loop only touches atomics, never waits) and
   the folder switch (`Folder`, whose `FolderSwitch`

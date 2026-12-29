@@ -29,5 +29,9 @@ Changes apply at once, are kept on this computer, and apply to every folder you 
 The app checks for a new version when it starts and shows a notice; nothing is downloaded until
 you choose **Install and restart**. **Release notes…** shows what changed first.
 
+Installing closes the app and starts it again. If a transaction is open, a query is running, or
+row changes or a diagram were not saved, SpelaionDB asks first, as it does when you quit.
+**Cancel** installs nothing, and you can install the update later.
+
 If another SpelaionDB is open, with another personal folder, nothing is installed until you close
 it: the update would close it, and what it had not saved would be lost.
