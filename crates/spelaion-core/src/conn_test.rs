@@ -19,14 +19,14 @@ use spelaion_config::{
 };
 use spelaion_driver_api::{DriverError, Secret};
 use spelaion_ssh::{
-    Direction, HopAlgorithms, HostInfo, Interaction, KnownHosts, PacketMac, ProxyFailure,
+    CUT, Direction, HopAlgorithms, HostInfo, Interaction, KnownHosts, PacketMac, ProxyFailure,
     SecretRequest, SshError, SsmFailure, Tunnel, TunnelEvent, TunnelStage,
 };
 
 use crate::before::{BeforeOutput, BeforeRuns, run_before};
 use crate::kube::{KubeError, KubeTunnel};
 use crate::open::{
-    OpenError, connect_driver, finish_session_setup, remote_sqlite, target, team_known_hosts,
+    OpenError, connect_through, finish_session_setup, remote_sqlite, target, team_known_hosts,
     tunnel_spec, typed_tunnel_spec,
 };
 use crate::session_setup::{SetupError, needs_session_setup, setup_is_restricted};
@@ -785,11 +785,17 @@ async fn connection_steps(
         let known = team_known_hosts(resolved_tunnel, &options.known_hosts);
         tunnel = Some(open_tunnel(run, slots, layout, &spec, &known, interaction).await?);
     }
+    // Why the forward does not reach the database, for the step that logs in: it accepts locally
+    // whatever happens beyond, so there is no step before that could say it (SDB-807). An SSH
+    // tunnel and a proxy were already asked for the target.
+    let mut failures = None;
     if let (Some(step), Some(kubernetes)) = (plan.kubernetes, &resolved.kubernetes) {
         run.start(step);
         let kube = Arc::new(KubeTunnel::new(kubernetes.clone()));
         *slots.kube.lock().expect("lock poisoned") = Some(kube.clone());
-        params.connect_addr = Some(kube.forward(params.port).await.map_err(kube_failure)?);
+        let local = kube.forward(params.port).await.map_err(kube_failure)?;
+        failures = kube.failures(local).await;
+        params.connect_addr = Some(local);
         run.ok_running();
     }
     if let Some(step) = plan.target {
@@ -841,7 +847,7 @@ async fn connection_steps(
     let driver = engines
         .driver_for(resolved)
         .map_err(|error| open_failure(&error))?;
-    let connection = connect_driver(driver.as_ref(), resolved, &params)
+    let connection = connect_through(driver.as_ref(), resolved, &params, failures)
         .await
         .map_err(|e| open_failure(&e))?;
     let version = connection
@@ -1541,6 +1547,7 @@ impl Redactor {
         let mut out = text.to_string();
         for secret in self.secrets.lock().expect("lock poisoned").iter() {
             out = replace_secret(&out, secret);
+            out = replace_spaced_secret(&out, secret);
         }
         let out = redact_url_credentials(&out);
         let out = redact_auth_headers(&out);
@@ -1658,6 +1665,27 @@ fn replace_secret(text: &str, secret: &str) -> String {
         rest = &rest[at + secret.len()..];
     }
     out.push_str(rest);
+    out
+}
+
+/// A secret of several words in a server's answer (`spelaion_ssh::readable_answer`), which has one
+/// space between words and may be cut after any of the secret's: its beginning goes too (SDB-807).
+fn replace_spaced_secret(text: &str, secret: &str) -> String {
+    let words: Vec<&str> = secret.split_whitespace().collect();
+    if words.len() < 2 {
+        return text.to_string();
+    }
+    let out = replace_secret(text, &words.join(" "));
+    let Some(kept) = out.strip_suffix(CUT) else {
+        return out;
+    };
+    for count in (1..words.len()).rev() {
+        if let Some(before) = kept.strip_suffix(&words[..count].join(" "))
+            && !before.ends_with(char::is_alphanumeric)
+        {
+            return format!("{before}{REDACTED}{CUT}");
+        }
+    }
     out
 }
 
@@ -1975,6 +2003,21 @@ mod tests {
         );
         // The longer one first: one inside another is not left half visible.
         assert_eq!(redact(&["abcd", "abcdefgh"], "x abcdefgh y"), "x *** y");
+    }
+
+    #[test]
+    fn the_beginning_of_a_secret_where_an_answer_was_cut_is_replaced() {
+        let secret = "correct  horse battery";
+        for (text, shown) in [
+            ("no: correct horse battery, bye", "no: ***, bye"),
+            ("no: correct horse …", "no: *** …"),
+            ("no: correct …", "no: *** …"),
+            // Not cut there, or not the secret's word.
+            ("no: correct horse", "no: correct horse"),
+            ("no: incorrect …", "no: incorrect …"),
+        ] {
+            assert_eq!(redact(&[secret], text), shown);
+        }
     }
 
     #[test]

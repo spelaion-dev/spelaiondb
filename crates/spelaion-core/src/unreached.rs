@@ -3,7 +3,7 @@
 //!
 //! A driver gives its error as text, most of them from a plugin's process, and says the
 //! system's own words in the system's language, some of them once for each cause of the error.
-//! `open::connect_driver`, the one place a session's driver connects, has its error pass by
+//! `open::connect_through`, the one place a session's driver connects, has its error pass by
 //! [`said_once`], and the app words [`OpenError::not_reached`] in the person's language. What a
 //! server answers is never read here: it is a [`DriverError::Database`], and stays as it
 //! arrives.

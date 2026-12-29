@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use spelaion_config::{
-    ConnectionId, ResolveError, ResolvedConnection, Resolver, Source, SystemBackend, TrustStore,
-    load,
+    ConnectionId, Engine, ResolveError, ResolvedConnection, Resolver, Source, SystemBackend,
+    TrustStore, load,
 };
 use spelaion_core::{
     Engines, FailureKind, StepKind, StepStatus, TestOptions, TestReport, TestScope, TestStep,
@@ -802,6 +802,67 @@ async fn secrets_in_error_output_are_redacted() {
 }
 
 /// The smallest base64 decoder, for the fake proxy below.
+/// What a cluster's node answers, by way of kubectl, repeats the secrets there are: the
+/// database's password, a quoted one with spaces, a URL's, a token and a header's. None may
+/// reach the log or the diagnostics, nor may the beginning of one that falls where a long answer
+/// is cut (SDB-807).
+#[tokio::test]
+async fn secrets_in_what_kubectl_says_are_redacted() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let ws = Workspace::new("leak-kubectl");
+    ws.write(
+        ".spelaion/connections/db.toml",
+        &format!(
+            "schema_version = 1\nengine = \"postgres\"\nport = 4000\ndatabase = \"spelaion\"\nuser = \"spelaion\"\npassword = {{ secret = \"cmd:echo db-secret-5678\" }}\n[kubernetes]\nresource = \"svc/db\"\nkubectl = {}\nkubeconfig = {}\n",
+            toml_path(Path::new(env!("CARGO_BIN_EXE_spelaion-test-fake-kubectl"))),
+            toml_path(&ws.base.join("kubeconfig")),
+        ),
+    );
+    let noise = "refused by node.example: db-secret-5678 password=\"kv secret 9\" http://bob:url-secret-0@proxy.example:3128/ token=tok-secret-7 Authorization: Bearer header-secret-3";
+    let mut answers = vec![noise.to_string()];
+    // The password begins so near the end of what is kept (1,000 characters) that only its first
+    // `kept` ones fit.
+    for kept in [5, 9, 13] {
+        let begins = "refused by node.example: ";
+        let filling = "x".repeat(1000 - begins.len() - kept - 1);
+        answers.push(format!("{begins}{filling} db-secret-5678"));
+    }
+    for answer in answers {
+        std::fs::write(ws.base.join("answer"), &answer).unwrap();
+        let seen = Seen::default();
+        let engines = Engines::builtin().with_driver(Arc::new(crate::unreached::Closes {
+            engine: Engine::Postgres,
+            goes_on: false,
+        }));
+        let report = test_connection(
+            ws.resolve("db"),
+            &engines,
+            ws.options(TestScope::Full, TestUi::answering(&[])),
+            &seen.observer(),
+            std::future::pending(),
+        )
+        .await;
+        // What kubectl wrote did reach the message, so what follows tests the redaction.
+        assert_eq!(failure(&report), (2, FailureKind::HostUnreachable));
+        assert!(
+            report.diagnostics.contains("node.example"),
+            "{}",
+            report.diagnostics
+        );
+        assert_no_leak(
+            &report,
+            &seen,
+            &[
+                "db-se",
+                "secret 9",
+                "url-secret-0",
+                "tok-secret-7",
+                "header-secret-3",
+            ],
+        );
+    }
+}
+
 fn base64_decode(text: &str) -> Vec<u8> {
     let value = |c: u8| match c {
         b'A'..=b'Z' => c - b'A',

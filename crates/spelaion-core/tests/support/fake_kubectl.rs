@@ -16,7 +16,8 @@
 //! Forwarding, it listens on a free local port and says so as kubectl does. A connection to the
 //! remote port 6379 ends it as a lost pod connection ends kubectl; one to 4000, which nothing
 //! listens on in the pod, ends it too, with what a real kubectl 1.36 writes for that answer of a
-//! node; any other connection is closed and it keeps listening.
+//! node, or for the one that a file named `answer` next to the kubeconfig holds; any other
+//! connection is closed and it keeps listening.
 
 use std::io::Write;
 use std::net::TcpListener;
@@ -120,9 +121,21 @@ fn main() -> ExitCode {
         println!("Handling connection for {port}");
         let _ = std::io::stdout().flush();
         if port == NOTHING_LISTENS {
-            eprintln!(
-                r#"E1229 06:44:05.490587   44160 portforward.go:522] "Unhandled Error" err="an error occurred forwarding {} -> {port}: error forwarding port {port} to pod 0123abcd, uid : failed to connect to localhost:{port} inside namespace \"0123abcd\", IPv4: dial tcp4 127.0.0.1:{port}: connect: connection refused ""#,
+            let answer = kubeconfig
+                .as_deref()
+                .and_then(Path::parent)
+                .and_then(|dir| std::fs::read_to_string(dir.join("answer")).ok())
+                .unwrap_or_else(|| {
+                    format!(
+                        r#"error forwarding port {port} to pod 0123abcd, uid : failed to connect to localhost:{port} inside namespace "0123abcd", IPv4: dial tcp4 127.0.0.1:{port}: connect: connection refused "#
+                    )
+                });
+            let error = format!(
+                "an error occurred forwarding {} -> {port}: {answer}",
                 local.port()
+            );
+            eprintln!(
+                r#"E1229 06:44:05.490587   44160 portforward.go:522] "Unhandled Error" err={error:?}"#
             );
             // The connection is closed after that, and then kubectl ends.
             drop(connection);
