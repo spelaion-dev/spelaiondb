@@ -489,37 +489,42 @@ fn find<'a>(
         .ok_or_else(|| ConfigError::new(Path::new(name), format!("tunnel {name:?} does not exist")))
 }
 
-/// Typed passwords to store: those whose reference is `keychain` and that got a non-empty one.
+/// Stores the typed passwords whose reference is `keychain`. With none typed, a hop or a proxy
+/// that did not use the keychain in `old` (`None` for a new tunnel) starts without any: an entry
+/// left under its name was another's (SDB-847).
 fn store_passwords(
     config: &Config,
     source: Source,
     name: &str,
+    old: Option<&TunnelFile>,
     file: &TunnelFile,
     passwords: &TunnelPasswords,
     backend: &dyn SecretBackend,
-) -> Result<Vec<String>, ResolveError> {
-    let set = |account: String, secret: &Secret| {
-        crate::secrets::store(backend, &account, secret.expose())
-            .map_err(|message| ResolveError::Secret {
-                reference: format!("keychain:{account}"),
-                message,
-            })
-            .map(|()| account)
+) -> Result<(), ResolveError> {
+    let save = |account: String, typed: Option<&Secret>, had: bool| {
+        match typed {
+            Some(secret) => crate::secrets::store(backend, &account, secret.expose()),
+            None if had => Ok(()),
+            None => crate::secrets::forget_own(backend, config, &account),
+        }
+        .map_err(|message| ResolveError::Secret {
+            reference: format!("keychain:{account}"),
+            message,
+        })
     };
-    let mut stored = Vec::new();
     for (i, hop) in file.hops.iter().enumerate() {
-        if let Some(secret) = passwords.hop(i)
-            && uses_keychain(hop)
-        {
-            stored.push(set(tunnel_account(config, source, name, i), secret)?);
+        if uses_keychain(hop) {
+            let had = old.is_some_and(|old| old.hops.get(i).is_some_and(uses_keychain));
+            let account = tunnel_account(config, source, name, i);
+            save(account, passwords.hop(i), had)?;
         }
     }
-    if let Some(secret) = passwords.proxy()
-        && proxy_uses_keychain(file)
-    {
-        stored.push(set(proxy_account(config, source, name), secret)?);
+    if proxy_uses_keychain(file) {
+        let had = old.is_some_and(proxy_uses_keychain);
+        let account = proxy_account(config, source, name);
+        save(account, passwords.proxy(), had)?;
     }
-    Ok(stored)
+    Ok(())
 }
 
 /// Writes a new tunnel file and stores the typed `keychain` passwords. Never overwrites an
@@ -552,7 +557,7 @@ pub fn add_tunnel(
             ConfigError::new(&path, message)
         },
     )?;
-    if let Err(e) = store_passwords(config, draft.source, &name, &file, passwords, backend) {
+    if let Err(e) = store_passwords(config, draft.source, &name, None, &file, passwords, backend) {
         let _ = std::fs::remove_file(&path);
         for i in 0..file.hops.len() {
             let _ = backend.keychain_delete(&tunnel_account(config, draft.source, &name, i));
@@ -886,7 +891,7 @@ pub fn update_tunnel(
     let parsed = validate_tunnel(path, parsed)?;
     write_doc(path, &doc, new_file_mode(source))?;
 
-    let mut result = store_passwords(config, source, name, &new, passwords, backend).map(|_| ());
+    let mut result = store_passwords(config, source, name, Some(old), &new, passwords, backend);
     if result.is_ok() {
         for (i, old_hop) in old.hops.iter().enumerate() {
             if !uses_keychain(old_hop) {

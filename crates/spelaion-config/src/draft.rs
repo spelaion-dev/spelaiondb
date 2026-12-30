@@ -919,7 +919,8 @@ fn refuse_taken_name(
 }
 
 /// Writes the draft as a new connection file and, for `keychain`, stores `password` in the
-/// system keychain. Never overwrites an existing connection (nor its keychain entry), and
+/// system keychain. With none typed, an entry left under its name is forgotten: it was another
+/// connection's (SDB-847). Never overwrites an existing connection (nor its keychain entry), and
 /// refuses a name another connection there has (ADR-116).
 pub fn add_connection(
     config: &Config,
@@ -931,14 +932,16 @@ pub fn add_connection(
     refuse_taken_name(config, draft.source, &draft.folder, &draft.name, None)?;
     let dir = connections_dir(config, draft.source)?;
     let path = create_connection(&dir, draft.source, &entry.id.path, &entry.file)?;
-    if draft.password == PasswordChoice::Keychain
-        && draft.engine.takes_login()
-        && let Some(secret) = password.filter(|s| !s.expose().is_empty())
-    {
+    if draft.password == PasswordChoice::Keychain && draft.engine.takes_login() {
         let account = connection_account(config, &entry.id);
-        if let Err(message) = crate::secrets::store(backend, &account, secret.expose()) {
+        let saved = match password.filter(|s| !s.expose().is_empty()) {
+            Some(secret) => crate::secrets::store(backend, &account, secret.expose()),
+            None => crate::secrets::forget_own(backend, config, &account),
+        };
+        if let Err(message) = saved {
             // Without its password the new file would ask for it on first use, which is
-            // confusing right after typing it: undo the whole operation instead.
+            // confusing right after typing it, and with another's it would send that one: undo
+            // the whole operation instead.
             let _ = std::fs::remove_file(&path);
             return Err(ResolveError::Secret {
                 reference: format!("keychain:{account}"),
@@ -1145,7 +1148,8 @@ pub fn update_connection_at_revision(
 }
 
 /// Saves the edited form over an existing connection, preserving unmanaged keys and comments.
-/// A typed keychain password replaces the stored one; a failure restores the file.
+/// A typed keychain password replaces the stored one; with none typed, one that did not use the
+/// keychain starts without any (SDB-847). A failure restores the file.
 pub fn update_connection(
     config: &Config,
     id: &ConnectionId,
@@ -1434,7 +1438,9 @@ pub fn update_connection(
     let keychain = if uses_default_keychain(&new) {
         match password.filter(|s| !s.expose().is_empty()) {
             Some(secret) => crate::secrets::store(backend, &account, secret.expose()),
-            None => Ok(()),
+            None if uses_default_keychain(old) => Ok(()),
+            // What is there is not this connection's.
+            None => crate::secrets::forget_own(backend, config, &account),
         }
     } else if uses_default_keychain(old) {
         crate::secrets::forget_own(backend, config, &account)

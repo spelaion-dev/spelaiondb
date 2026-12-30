@@ -66,6 +66,8 @@
   An entry of the service before ADR-023 (`migrate.rs`) is copied when it is read and stays there,
   so a delete takes both (SDB-844): whatever `keychain_get` reads, `keychain_delete` deletes.
   The old one goes first, and if it stays so does today's, or the next read would give an older password.
+  What is saved under the name of an item with no file was another's: a connection, a hop or a proxy
+  that starts using the keychain with no password typed forgets it (SDB-847).
   `test_keychain.rs` is a keychain in a plain JSON file for the Windows smoke (SDB-538), installed
   as `keyring-core`'s default store through `secrets::choose_store`, so `SystemBackend` runs as in
   a release. `use_test_keychain` and `choose_store` exist only with the `test-keychain` feature,
