@@ -149,19 +149,10 @@ impl BeforeRuns {
             .retain(|(other, _)| *other != id);
     }
 
-    pub(crate) async fn stop_all(&self) {
-        let running: Vec<ProcessTree> = {
-            let mut running = self.running.lock().expect("lock poisoned");
-            running.drain(..).map(|(_, tree)| tree).collect()
-        };
-        for tree in &running {
-            tree.kill();
-        }
-        // At once: each one that cannot be ended would add its own wait (SDB-825).
-        let gone = running
-            .iter()
-            .map(|tree| tree.wait_gone(ProcessTree::STOP_WAIT));
-        futures_util::future::join_all(gone).await;
+    /// Those that run now, for whoever takes them to stop.
+    pub(crate) fn take(&self) -> Vec<ProcessTree> {
+        let mut running = self.running.lock().expect("lock poisoned");
+        running.drain(..).map(|(_, tree)| tree).collect()
     }
 }
 

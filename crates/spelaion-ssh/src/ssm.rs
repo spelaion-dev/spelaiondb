@@ -476,12 +476,14 @@ impl SsmSession {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
-        if let Some(task) = self.task.take() {
-            let _ = task.await;
+        if let Some(task) = self.task.take()
+            && task.await.is_err()
+        {
+            // It was ended (the app's runtime closing) before it stopped them. When it did stop
+            // them it waited too: what is left then cannot be ended (SDB-826).
+            self.tree.kill();
+            self.tree.wait_gone(STOP_WAIT).await;
         }
-        // The task stopped them, unless it was ended first (the app's runtime closing).
-        self.tree.kill();
-        self.tree.wait_gone(STOP_WAIT).await;
     }
 }
 
@@ -505,6 +507,26 @@ fn free_port() -> Result<u16, SshError> {
         .map(|a| a.port())
         .map_err(|e| SshError::Other(format!("could not open a local port: {e}")))
 }
+
+#[cfg(test)]
+impl SsmSession {
+    /// A session of `command`, which goes on until it is stopped, instead of the AWS CLI's.
+    pub(crate) fn of(mut command: Command) -> SsmSession {
+        command.stdin(Stdio::null()).stdout(Stdio::piped());
+        let (mut child, tree) = ProcessTree::spawn(&mut command, Console::Hidden).unwrap();
+        let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let started = Started {
+            local_port: 1,
+            child,
+            tree,
+            lines,
+            errors: tokio::spawn(async {}),
+            last_error: Arc::default(),
+        };
+        Self::watch(started, |_| {}, |_| {})
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

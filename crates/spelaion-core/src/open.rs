@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use futures_util::future::join_all;
+use futures_util::future::{FutureExt, join_all};
 use spelaion_config::{
     ConnectionId, Engine, Password, ProxyType, ResolvedBefore, ResolvedConnection, ResolvedHop,
     ResolvedProxy, ResolvedSsm, ResolvedTunnel, SshAuth, TunnelPasswords,
@@ -16,8 +16,9 @@ use spelaion_driver_api::{
 };
 use spelaion_driver_sqlite::SqliteDriver;
 use spelaion_ssh::{
-    AuthMethod, ForwardFailures, HopSpec, Interaction, KnownHosts, LocalPort, ProxyKind, ProxySpec,
-    RemoteSignals, SshError, SsmSpec, Target, Tunnel, TunnelOptions, TunnelSpec, TunnelState,
+    AuthMethod, ForwardFailures, HopSpec, Interaction, KnownHosts, LocalPort, ProcessTree,
+    ProxyKind, ProxySpec, RemoteSignals, SshError, SsmSpec, Target, Tunnel, TunnelOptions,
+    TunnelSpec, TunnelState,
 };
 use tokio::sync::watch;
 
@@ -554,6 +555,8 @@ pub struct TunnelPool {
     /// minutes, and the pool's own locks are not held meanwhile.
     openings: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     before: BeforeRuns,
+    /// Whether the app is ending: what was opening is given up and nothing more opens (SDB-826).
+    ended: watch::Sender<bool>,
 }
 
 impl TunnelPool {
@@ -585,10 +588,14 @@ impl TunnelPool {
     /// Closes every tunnel: stops each `kubectl port-forward`, each hop's command and each AWS
     /// SSM session, with every process they started, and waits for them to exit. Processes
     /// outlive a program that exits without dropping its pool (Tauri ends with
-    /// `process::exit`), so the app calls this when it is about to exit.
+    /// `process::exit`), so the app calls this when it is about to exit. A route that is still
+    /// opening is given up, whatever it waits for, and none opens after this.
     pub async fn close_all(&self) {
-        // First: an opening waits for its program.
-        self.before.stop_all().await;
+        // Before the openings are given up: each one forgets its program without waiting for it.
+        let programs = self.before.take();
+        // An opening holds the pool while it connects, and it may be waiting for the answer to a
+        // question whose window is gone (SDB-826).
+        self.ended.send_replace(true);
         let ssh: Vec<Arc<Tunnel>> = self
             .tunnels
             .lock()
@@ -605,10 +612,30 @@ impl TunnelPool {
             .collect();
         // All at once: a program that cannot be ended is waited for some seconds, and the app
         // closes after this (SDB-825).
-        tokio::join!(
-            join_all(ssh.iter().map(|tunnel| tunnel.close())),
-            join_all(kube.iter().map(|tunnel| tunnel.close())),
-        );
+        let programs = programs.iter().map(|program| {
+            program.kill();
+            program.wait_gone(ProcessTree::STOP_WAIT).boxed()
+        });
+        let ssh = ssh.iter().map(|tunnel| tunnel.close().boxed());
+        let kube = kube.iter().map(|tunnel| tunnel.close().boxed());
+        join_all(programs.chain(ssh).chain(kube)).await;
+    }
+
+    /// What `opening` gives, unless the app ends first: it is dropped then, which stops what it
+    /// had started.
+    async fn until_ended<T>(
+        &self,
+        opening: impl Future<Output = Result<T, OpenError>>,
+    ) -> Result<T, OpenError> {
+        let mut pool = self.ended.subscribe();
+        let ended = async {
+            let _ = pool.wait_for(|ended| *ended).await;
+        };
+        tokio::select! {
+            biased;
+            () = ended => Err(SshError::Cancelled.into()),
+            opened = opening => opened,
+        }
     }
 
     /// The turn to open the route `key`, kept until it is dropped.
@@ -1299,48 +1326,53 @@ async fn start_tunnel(
     redactor: &Arc<Redactor>,
 ) -> Result<Option<ActiveTunnel>, OpenError> {
     let before = resolved.before.as_ref();
-    let tunnel = match (&resolved.tunnel, &resolved.kubernetes) {
-        (None, None) => match before {
-            None => None,
-            Some(before) => {
-                let key = format!("{:?}|{before:?}", resolved.id.source);
-                let route = tunnels.get_or_prepare(key, before, redactor).await?;
-                Some(ActiveTunnel::Direct(route))
+    let opening = async {
+        let tunnel = match (&resolved.tunnel, &resolved.kubernetes) {
+            (None, None) => match before {
+                None => None,
+                Some(before) => {
+                    let key = format!("{:?}|{before:?}", resolved.id.source);
+                    let route = tunnels.get_or_prepare(key, before, redactor).await?;
+                    Some(ActiveTunnel::Direct(route))
+                }
+            },
+            // Kubernetes: the connection's port is the remote port of the resource (ADR-015).
+            // The configuration never has both: an SSH tunnel would be ignored here.
+            (_, Some(kubernetes)) => {
+                let key = format!("{:?}|{kubernetes:?}|{before:?}", resolved.id.source);
+                let tunnel = tunnels
+                    .get_or_prepare_kube(key, kubernetes, before, redactor)
+                    .await?;
+                params.connect_addr = Some(tunnel.forward(params.port).await?);
+                Some(ActiveTunnel::Kube(tunnel))
             }
-        },
-        // Kubernetes: the connection's port is the remote port of the resource (ADR-015).
-        // The configuration never has both: an SSH tunnel would be ignored here.
-        (_, Some(kubernetes)) => {
-            let key = format!("{:?}|{kubernetes:?}|{before:?}", resolved.id.source);
-            let tunnel = tunnels
-                .get_or_prepare_kube(key, kubernetes, before, redactor)
-                .await?;
-            params.connect_addr = Some(tunnel.forward(params.port).await?);
-            Some(ActiveTunnel::Kube(tunnel))
-        }
-        (Some(resolved_tunnel), None) => {
-            let spec = tunnel_spec(resolved_tunnel);
-            let key = tunnel_pool_key(resolved.id.source, resolved_tunnel, before);
-            let known_hosts = team_known_hosts(resolved_tunnel, known_hosts);
-            let shared = tunnels
-                .get_or_prepare_ssh(key, &spec, &known_hosts, interaction, before, redactor)
-                .await?;
-            let tunnel = &shared.tunnel;
-            if resolved.engine == Engine::Sqlite {
-                // The file is on the last hop: its sqlite3 is run there (ADR-018).
-                params.remote = Some(remote_sqlite(tunnel, resolved));
-            } else {
-                let port = match resolved.local_port {
-                    spelaion_config::LocalPort::Any => LocalPort::Any,
-                    spelaion_config::LocalPort::Fixed(port) => LocalPort::Fixed(port),
-                    spelaion_config::LocalPort::Range { min, max } => LocalPort::Range { min, max },
-                };
-                params.connect_addr = Some(tunnel.forward_on(target(params), port).await?);
+            (Some(resolved_tunnel), None) => {
+                let spec = tunnel_spec(resolved_tunnel);
+                let key = tunnel_pool_key(resolved.id.source, resolved_tunnel, before);
+                let known_hosts = team_known_hosts(resolved_tunnel, known_hosts);
+                let shared = tunnels
+                    .get_or_prepare_ssh(key, &spec, &known_hosts, interaction, before, redactor)
+                    .await?;
+                let tunnel = &shared.tunnel;
+                if resolved.engine == Engine::Sqlite {
+                    // The file is on the last hop: its sqlite3 is run there (ADR-018).
+                    params.remote = Some(remote_sqlite(tunnel, resolved));
+                } else {
+                    let port = match resolved.local_port {
+                        spelaion_config::LocalPort::Any => LocalPort::Any,
+                        spelaion_config::LocalPort::Fixed(port) => LocalPort::Fixed(port),
+                        spelaion_config::LocalPort::Range { min, max } => {
+                            LocalPort::Range { min, max }
+                        }
+                    };
+                    params.connect_addr = Some(tunnel.forward_on(target(params), port).await?);
+                }
+                Some(ActiveTunnel::Ssh(shared))
             }
-            Some(ActiveTunnel::Ssh(shared))
-        }
+        };
+        Ok(tunnel)
     };
-    Ok(tunnel)
+    tunnels.until_ended(opening).await
 }
 
 /// What [`open_route`] needs: the shared tunnels and their dialogs.
@@ -1739,9 +1771,32 @@ mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
 
+    use std::sync::Arc;
+
     use spelaion_config::{Password, ResolvedHop, ResolvedTunnel, Source, SshAuth, TunnelSettings};
 
-    use super::tunnel_pool_key;
+    use super::{TunnelPool, tunnel_pool_key};
+    use crate::kube::KubeTunnel;
+
+    /// None ends until all of them are being stopped, so one after another they never would
+    /// (SDB-825).
+    #[tokio::test]
+    async fn the_apps_exit_stops_everything_at_once() {
+        let together = Arc::new(tokio::sync::Barrier::new(4));
+        let pool = TunnelPool::new();
+        let mut open = Vec::new();
+        for name in ["one", "another"] {
+            let tunnel = Arc::new(KubeTunnel::slow_to_stop(&[5432, 6379], &together).await);
+            let pooled = Arc::downgrade(&tunnel);
+            pool.kube.lock().await.insert(name.into(), pooled);
+            open.push(tunnel);
+        }
+        let exit = tokio::time::timeout(Duration::from_secs(5), pool.close_all()).await;
+        assert!(exit.is_ok(), "one waited for another to stop");
+        for tunnel in open {
+            assert_eq!(*tunnel.state().borrow(), spelaion_ssh::TunnelState::Closed);
+        }
+    }
 
     /// The same profile, `bastion` to `bastion.internal`, from `folder` (none: personal),
     /// checked against these teams' `known_hosts`.

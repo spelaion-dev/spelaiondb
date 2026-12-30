@@ -496,6 +496,12 @@ fn refused() -> bool {
     false
 }
 
+/// Asks for a system that refuses to end a program, on this thread, or no longer.
+#[cfg(test)]
+pub(crate) fn refuse_to_end(refuse: bool) {
+    tests::REFUSED.set(refuse);
+}
+
 impl Inner {
     /// Looks at the program without reaping it: whether it has ended. An error once it was reaped,
     /// when its id is no longer ours.

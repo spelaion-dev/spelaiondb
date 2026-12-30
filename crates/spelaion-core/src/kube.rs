@@ -523,6 +523,36 @@ fn ports_of(manifest: &serde_json::Value) -> Vec<ResourcePort> {
 }
 
 #[cfg(test)]
+impl KubeTunnel {
+    /// A tunnel with a forward for each of `ports`, which take their time to stop: until as many as
+    /// `together` waits for are stopping.
+    pub(crate) async fn slow_to_stop(ports: &[u16], together: &Arc<tokio::sync::Barrier>) -> Self {
+        let tunnel = KubeTunnel::new(ResolvedKubernetes {
+            context: None,
+            namespace: None,
+            resource: "svc/db".into(),
+            kubeconfig: None,
+            kubectl: "kubectl".into(),
+        });
+        for port in ports {
+            let (stop, stopped) = oneshot::channel();
+            let together = together.clone();
+            let forward = Forward {
+                local: SocketAddr::from(([127, 0, 0, 1], *port)),
+                failures: Failures::new(),
+                stop: Some(stop),
+                task: Some(tokio::spawn(async move {
+                    let _ = stopped.await;
+                    together.wait().await;
+                })),
+            };
+            tunnel.forwards.lock().await.insert(*port, forward);
+        }
+        tunnel
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

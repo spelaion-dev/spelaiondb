@@ -1702,6 +1702,48 @@ mod tests {
         types.iter().map(ToString::to_string).collect()
     }
 
+    /// Under `sudo`, say: each one had two waits, its own and then the close's (SDB-826), and the
+    /// next one began after them (SDB-825).
+    #[tokio::test]
+    async fn sessions_that_cannot_be_ended_hold_a_close_for_one_wait() {
+        let ssm = SsmSpec {
+            target: "i-0123456789abcdef0".into(),
+            region: None,
+            profile: None,
+            aws: None,
+        };
+        let limit = Duration::from_secs(10);
+        let tunnel = Tunnel::without_hops(Shape::Ssm(Arc::new(ssm), limit));
+        for port in [5432, 6379] {
+            // One that starts another, as the AWS CLI starts its plugin: that one is left.
+            #[cfg(windows)]
+            let mut command = tokio::process::Command::new("cmd");
+            #[cfg(windows)]
+            command.args(["/d", "/c", "ping -n 20 127.0.0.1 >nul"]);
+            #[cfg(unix)]
+            let mut command = tokio::process::Command::new("sh");
+            #[cfg(unix)]
+            command.args(["-c", "sleep 20; true"]);
+            let forward = SsmForward {
+                target: Target {
+                    host: "db.internal".into(),
+                    port,
+                },
+                session: SsmSession::of(command),
+                failures: Failures::new(),
+            };
+            tunnel.ssm_sessions.lock().unwrap().push(forward);
+        }
+        let started = tokio::time::Instant::now();
+        crate::process_tree::refuse_to_end(true);
+        tunnel.close().await;
+        crate::process_tree::refuse_to_end(false);
+        let held = started.elapsed();
+        let wait = ProcessTree::STOP_WAIT;
+        assert!(held >= wait, "nothing was left to wait for: {held:?}");
+        assert!(held < wait * 3 / 2, "{held:?}");
+    }
+
     #[test]
     fn pinned_key_types_come_first_in_the_default_order() {
         // russh's defaults, without `ssh-mldsa87-p384`, which no OpenSSH release has yet.
