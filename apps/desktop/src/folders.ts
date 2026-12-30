@@ -17,7 +17,7 @@ import { connectionName, folderNames } from "./folderNames";
 import { confirmLeaving, mayCloseFolderTabs } from "./connect";
 import { useApp, type Tab } from "./store";
 import { DISCONNECTED, hasSession, isConnecting, isRunning, savingEdits } from "./tabState";
-import { restoreFolderTabs, tabsAreKept, whileFoldersChange } from "./tabPersistence";
+import { restoreFolderTabs, tabsAreKept, whileFoldersChange, writeNotebooks } from "./tabPersistence";
 import { refreshConnections } from "./components/Sidebar";
 
 /** Fired on `window` when the recent folders change. */
@@ -118,8 +118,9 @@ export async function addFolder(path: string): Promise<string | null> {
 }
 
 /** Closes the open folder `root` (as listed), after asking about what closing its sessions
- *  would lose. Its tabs are kept by the core and leave the tab bar; personal connections'
- *  sessions, tabs with none and other folders' stay. Whether it closed. */
+ *  would lose. Its tabs are kept by the core and leave the tab bar, with what is written in them
+ *  until they do (SDB-840); personal connections' sessions, tabs with none and other folders'
+ *  stay. Whether it closed. */
 export async function closeFolder(root: string): Promise<boolean> {
   const app = useApp.getState();
   if (folderSwitchBlocked(app)) return false;
@@ -134,35 +135,56 @@ export async function closeFolder(root: string): Promise<boolean> {
     // The sessions are gone: nothing is left to roll back.
   }
   if (!(await confirmLeaving("folder", open, [], ids))) return false;
-  if (!(await mayCloseFolderTabs(ids))) return false;
+  // What its tabs said when they were last kept, or given up by the person.
+  let settled = new Map<string, string>();
+  const texts = () => new Map(useApp.getState().tabs.filter(inFolder).map((t) => [t.id, `${t.notebook?.revision ?? ""}\n${t.sql}`]));
+  const writtenSince = () => [...texts()].filter(([id, text]) => settled.get(id) !== text).map(([id]) => id);
+  const mayGo = async () => {
+    await writeNotebooks();
+    const written = writtenSince();
+    settled = texts();
+    return mayCloseFolderTabs(written);
+  };
+  if (!(await mayGo())) return false;
   // Saving started while the question was open, or a tab began connecting: nothing changes.
   const now = useApp.getState();
   if (now.tabs.some((t) => inFolder(t) && (savingEdits(t) || isConnecting(t))) || folderSwitchBlocked(now)) return false;
   app.setWorkspaceChanging(true);
   app.setFolderError(null);
   try {
-    await whileFoldersChange(async () => {
-      const closing = useApp.getState().tabs.filter(inFolder);
-      const connections = now.connections.filter((c) => c.folder === root).map(keyOf);
-      // The core stops the runs the user agreed to cancel, then the sessions close.
-      await Promise.all(closing.filter(isRunning).map((t) => call(commands.cancel(t.id)).catch(() => undefined)));
-      await Promise.all(
-        [...closing.map((t) => t.id), ...connections.map(explorerSession)].map((session) => call(commands.disconnect(session)).catch(() => undefined)),
-      );
-      // Shown before it closes: if it cannot, its sessions ended all the same (SDB-830).
-      for (const tab of closing.filter(hasSession)) useApp.getState().setConnection(tab.id, DISCONNECTED);
-      for (const key of connections) {
-        useApp.getState().setExplorerConnected(key, false);
-        useApp.getState().setConnectionOpen(key, false);
+    const ending = now.tabs.filter(inFolder);
+    const connections = now.connections.filter((c) => c.folder === root).map(keyOf);
+    // The core stops the runs the user agreed to cancel, then the sessions close.
+    await Promise.all(ending.filter(isRunning).map((t) => call(commands.cancel(t.id)).catch(() => undefined)));
+    await Promise.all(
+      [...ending.map((t) => t.id), ...connections.map(explorerSession)].map((session) => call(commands.disconnect(session)).catch(() => undefined)),
+    );
+    // Shown before it closes: if it cannot, its sessions ended all the same (SDB-830).
+    for (const tab of ending.filter(hasSession)) useApp.getState().setConnection(tab.id, DISCONNECTED);
+    for (const key of connections) {
+      useApp.getState().setExplorerConnected(key, false);
+      useApp.getState().setConnectionOpen(key, false);
+    }
+    const close = async () => {
+      // Written in meanwhile: kept, or asked about, once more.
+      if (writtenSince().length > 0) return false;
+      const closing = useApp.getState().tabs.filter(inFolder).map((t) => t.id);
+      const putBack = useApp.getState().takeTabs(closing);
+      try {
+        await call(commands.closeFolder(root));
+      } catch (e) {
+        // It stays open, with its tabs (SDB-827).
+        putBack();
+        throw e;
       }
-      // Before its tabs leave the screen: if it cannot close, it stays open with them (SDB-827).
-      await call(commands.closeFolder(root));
-      await Promise.all(closing.map((t) => call(commands.releaseResults(t.id)).catch(() => undefined)));
-      // Written under the folder already (`whileFoldersChange`): they come back with it.
-      useApp.getState().closeTabs(closing.map((t) => t.id), false);
+      await Promise.all(closing.map((id) => call(commands.releaseResults(id)).catch(() => undefined)));
       // The open folders and their connections come together (`refreshConnections`).
       await refreshConnections();
-    });
+      return true;
+    };
+    do {
+      if (!(await mayGo())) return false;
+    } while (!(await whileFoldersChange(close)));
     return true;
   } catch (e) {
     app.setFolderError(errorText(e));

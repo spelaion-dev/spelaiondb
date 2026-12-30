@@ -40,8 +40,9 @@ connects them again, and still runs nothing.
 If a tab's file is on a disk that does not answer, such as a network drive that is off, all the tabs
 come back after 10 seconds, that one with the text it had, as unsaved, and it says so.
 
-You can write while the tabs are still coming back, or while a folder opens. If you quit or install an
-update then, SpelaionDB saves what you wrote first. If it cannot within 5 seconds, it asks, and names
+You can write while the tabs are still coming back, or while a folder opens or closes. If you quit or
+install an update then, SpelaionDB saves what you wrote first, and so it does with the tabs of a
+folder that is closing before they leave the screen. If it cannot within 5 seconds, it asks, and names
 the tabs that you would lose.
 
 If the window has to load again while SpelaionDB stays open, its tabs come back the same way. A

@@ -524,6 +524,9 @@ interface AppStore {
    *  (the default) lets Ctrl+Shift+T reopen them; a closed folder's tabs are kept by the core
    *  instead, and come back with the folder (ADR-075). */
   closeTabs(ids: string[], remember?: boolean): void;
+  /** Takes the tabs of a folder that is about to close out of the bar, so that nothing is written in
+   *  them any more. Returns what puts them back as they were, for when it cannot close (SDB-840). */
+  takeTabs(ids: string[]): () => void;
   /** Opens again the last closed query tab (its connection, SQL and name, not its results). */
   reopenTab(): void;
   /** Closed query tabs, the last one at the end. */
@@ -711,6 +714,25 @@ export const useApp = create<AppStore>((set) => ({
         renamingTab: s.renamingTab && closing.has(s.renamingTab) ? null : s.renamingTab,
       };
     }),
+  takeTabs: (ids) => {
+    const before = useApp.getState();
+    before.closeTabs(ids, false);
+    const taken = useApp.getState();
+    return () => set((s) => {
+      const tabs = [...s.tabs];
+      before.tabs.forEach((tab, index) => {
+        if (ids.includes(tab.id)) tabs.splice(Math.min(index, tabs.length), 0, tab);
+      });
+      const ordered = pinnedFirst(tabs);
+      const back = { tabs: ordered, tabsPutBack: s.tabsPutBack + 1 };
+      // The panes and the tab in front too, unless they changed since.
+      if (s.activeTab === taken.activeTab && s.layout === taken.layout) {
+        return { ...back, activeTab: before.activeTab, layout: before.layout, recentTabs: before.recentTabs };
+      }
+      const recentTabs = [...s.recentTabs, ...before.recentTabs.filter((id) => ids.includes(id))];
+      return { ...back, recentTabs, activeTab: nextActive(ordered, recentTabs, s.activeTab) };
+    });
+  },
   reopenTab: () => {
     const s: AppStore = useApp.getState();
     const last = s.closedTabs[s.closedTabs.length - 1];
