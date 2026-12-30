@@ -153,8 +153,10 @@
   Close. Both run inside `tabPersistence.ts`'s `whileFoldersChange`, which writes the tabs
   first and sends none until the tabs on screen match the open folders again: adding puts the
   folder's kept tabs back (`restore_tabs_for_workspace(folder)`, each at its kept
-  `position`), closing takes its tabs out without letting Ctrl+Shift+T reopen them, once the core
-  closed it. The core's `WindowTabs` (SDB-827, SDB-829) knows whose kept tabs the window has:
+  `position`), closing takes its tabs out without letting Ctrl+Shift+T reopen them. They leave the
+  screen in the same step that finds nothing written since they were last kept, right before the core
+  closes the folder, and `takeTabs` puts them back if it cannot; what is written before that, while
+  their sessions end, is kept or asked about again (SDB-840). The core's `WindowTabs` (SDB-827, SDB-829) knows whose kept tabs the window has:
   those `restore_tabs_for_workspace` gave it or `discard_kept_tabs` gave up. `save_tabs` writes
   nothing of any other folder, and answers which of them have new tabs, the only ones that quitting
   or closing such a folder then names (`NotKept`, SDB-830), so a new way of opening a

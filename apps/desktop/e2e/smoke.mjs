@@ -1695,9 +1695,12 @@ try {
     await newQuery("Held notes", "select 'kept with its folder';");
     await shownPanel.locator(".status-connected").waitFor();
     // The core cannot close it: its sessions ended before, and its tab says so.
+    const tabsShown = () => page.locator(".tabbar .tab").evaluateAll((tabs) => tabs.map((tab) => `${tab.querySelector(".tab-label").textContent}${tab.classList.contains("active") ? " (active)" : ""}`).join(", "));
+    const shownBefore = await tabsShown();
     await failing("close_folder");
     await close("tabs-held");
     await page.getByText("the store is damaged", { exact: false }).first().waitFor();
+    assert.equal(await tabsShown(), shownBefore, "its tabs are where they were");
     assert.match(await shownText.innerText(), /kept with its folder/);
     assert.equal(await shownPanel.locator(".status-connected").count(), 0, "its session ended: the tab is not shown as connected");
     await failing(null);
@@ -1791,7 +1794,7 @@ try {
     await page.evaluate(() => { window.fetch = window.__spelaionRealFetch; delete window.__spelaionRealFetch; delete window.__spelaionFailing; });
   }
 
-  step("quitting while a folder opens or closes, or while the tabs of last time are read, asks about the SQL just written and about nothing else (SDB-838)");
+  step("quitting while a folder opens or closes, or while the tabs of last time are read, asks about the SQL just written and about nothing else, and what is written in a folder's tab while it closes comes back with it (SDB-838, SDB-840)");
   {
     const late = join(userDir, "tabs-late");
     mkdirSync(join(late, ".spelaion", "connections"), { recursive: true });
@@ -1905,6 +1908,80 @@ try {
       await page.waitForFunction(() => !document.querySelector(".folder-menu-button")?.disabled);
       await tabsAre(count);
     }
+    // What is written in a folder's own tab while the folder closes comes back with it (SDB-840):
+    // while its sessions end, and while the tabs are written.
+    const connectionOf = page.locator(".tab-panel:not([hidden])").getByRole("combobox", { name: "Connection", exact: true });
+    const closeLate = () => lateGroup.getByRole("button", { name: "Close tabs-late" }).click();
+    const typeMore = async (sql) => {
+      await shownText.click();
+      await page.keyboard.press("Control+End");
+      await page.keyboard.insertText(sql);
+    };
+    const lateCloses = async () => {
+      await lateGroup.waitFor({ state: "detached" });
+      await page.waitForFunction(() => !document.querySelector(".folder-menu-button")?.disabled);
+      await tabsAre(count);
+    };
+    const lateOpens = async () => {
+      await addFolderFromMenu(late);
+      await tabsAre(count + 1);
+      await page.locator(".tabbar .tab").last().click();
+      return shownText.innerText();
+    };
+    await addFolderFromMenu(late);
+    await write("select 'sent in time';");
+    await connectionOf.selectOption({ label: await connectionOf.locator("option", { hasText: "Late notes" }).innerText() });
+    for (const command of ["disconnect", "flush_tabs"]) {
+      await page.waitForTimeout(1_000);
+      await hold(command);
+      await closeLate();
+      await held();
+      await typeMore(` -- while ${command} waits`);
+      await letGo();
+      await lateCloses();
+      assert.match(await lateOpens(), new RegExp(`-- while ${command} waits`), `what was written while ${command} waited came back`);
+    }
+    // While the core closes it, they are off the screen: nothing can be written in them.
+    await page.waitForTimeout(1_000);
+    await hold("close_folder");
+    await closeLate();
+    await held();
+    assert.equal(await page.locator(".tabbar .tab").count(), count, "its tabs left the screen before the core closed it");
+    assert.equal(await leave("quit"), null, "they are kept already: nothing is asked");
+    await letGo();
+    await lateCloses();
+    assert.match(await lateOpens(), /-- while flush_tabs waits/);
+    // When it cannot be kept, it is asked about, and the folder can stay open with it.
+    await page.waitForTimeout(1_000);
+    const own = await activeLabel();
+    await hold("disconnect");
+    await closeLate();
+    await held();
+    await typeMore(" -- with a full disk");
+    await page.evaluate(() => sessionStorage.setItem("fail-commands", "flush_tabs"));
+    await letGo();
+    const closeWithout = page.getByRole("dialog", { name: "Close the folder without saving its open tabs?" });
+    await closeWithout.waitFor();
+    const notKept = await closeWithout.locator(".choice-message").innerText();
+    assert.ok(notKept.includes(`: ${own}\n`), `it names ${own}: ${notKept}`);
+    await shot("sdb-840-close-folder-written-while-closing-light");
+    await darkShot("sdb-840-close-folder-written-while-closing-dark");
+    await closeWithout.getByRole("button", { name: "Cancel", exact: true }).click();
+    await closeWithout.waitFor({ state: "detached" });
+    await page.waitForFunction(() => !document.querySelector(".folder-menu-button")?.disabled);
+    assert.match(await shownText.innerText(), /-- with a full disk/);
+    // Asked once: what the person gives up is not asked about again.
+    await closeLate();
+    await closeWithout.getByRole("button", { name: "Close folder anyway" }).click();
+    await lateCloses();
+    assert.equal(await closeWithout.count(), 0);
+    await page.evaluate(() => sessionStorage.removeItem("fail-commands"));
+    await lateOpens();
+    await page.keyboard.press("Control+w");
+    await tabsAre(count);
+    await page.waitForTimeout(1_000);
+    await closeFolderFromMenu("tabs-late");
+    await lateCloses();
     // At the start: from the reading of the connections, which comes first, to the tabs' own.
     await page.addInitScript(holds);
     for (const command of ["list_connections", "restore_tabs_for_workspace"]) {
@@ -1927,7 +2004,6 @@ try {
     // A folder opened before the tabs of last time begin to be read brings its own once (SDB-835).
     await addFolderFromMenu(late);
     await write("select 'of the folder';");
-    const connectionOf = page.locator(".tab-panel:not([hidden])").getByRole("combobox", { name: "Connection", exact: true });
     await connectionOf.selectOption({ label: await connectionOf.locator("option", { hasText: "Late notes" }).innerText() });
     await page.waitForTimeout(1_000);
     await closeFolderFromMenu("tabs-late");
