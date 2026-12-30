@@ -60,7 +60,8 @@ recent folder, the command palette, or `spelaion-desktop <folder>` from a termin
 - Close a folder from its group's ×. It asks first if its tabs would lose an open transaction, a
   running query or row changes, or if its tabs cannot be saved; its tabs come back when you open it
   again. If they cannot be read then, SpelaionDB tells you why: **Go on without them** leaves them as
-  they are until you open the folder once more, and its new tabs are not saved until then.
+  they are until you open the folder once more, and its new tabs are not saved until then. Before
+  you quit or close that folder, SpelaionDB names the new tabs that you would lose.
 - If you open a folder on a branch without its `.spelaion`, its tabs wait: they come back when you
   are on a branch that has it and open the folder again.
 - The open folders open again at the next start.

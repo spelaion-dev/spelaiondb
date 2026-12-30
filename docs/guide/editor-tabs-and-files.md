@@ -37,6 +37,9 @@ unsaved changes still unsaved. They come back **disconnected** and without their
 nothing runs on its own. **Settings → Editor → Reconnect the last connections at startup**
 connects them again, and still runs nothing.
 
+If a tab's file is on a disk that does not answer, such as a network drive that is off, the tab comes
+back after 10 seconds with the text it had, as unsaved, and says so.
+
 If the window has to load again while SpelaionDB stays open, its tabs come back the same way. A
 notice at the top says that its connections were closed, and names the ones that had a
 transaction open: the server rolls back what was not committed. A connection's own window starts
