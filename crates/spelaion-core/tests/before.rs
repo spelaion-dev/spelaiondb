@@ -17,7 +17,7 @@ use spelaion_core::{
     StepStatus, TestOptions, TestReport, TestScope, TunnelPool, open_route, test_connection,
     test_network_profile,
 };
-use spelaion_ssh::{KnownHosts, NonInteractive};
+use spelaion_ssh::{KnownHosts, NonInteractive, SshError};
 
 /// A personal folder with a network profile that runs the stand-in, and a connection through it.
 struct Setup {
@@ -318,8 +318,32 @@ async fn a_cancelled_opening_and_the_apps_exit_stop_it_with_what_it_started() {
         setup.tunnels.close_all().await;
         child
     });
-    assert!(matches!(before_error(opened), BeforeError::Exited { .. }));
+    assert!(matches!(
+        opened,
+        Err(OpenError::Tunnel(SshError::Cancelled))
+    ));
     assert!(gone(child).await, "its child is still there after the exit");
+}
+
+/// Two tabs of the same route: the second one waits for the first one's program, and ran it again
+/// when the exit stopped it. Nothing was left to stop that one (SDB-826).
+#[tokio::test]
+async fn an_opening_that_waited_for_another_does_not_start_it_after_the_exit() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let setup = Setup::new("second");
+    setup.profile("hang", &[], 60, "");
+    let resolved = setup.resolve(5432, "");
+    let both = async { tokio::join!(setup.route(&resolved), setup.route(&resolved)) };
+    let exit = async {
+        setup.child().await;
+        setup.tunnels.close_all().await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    };
+    tokio::select! {
+        ((one, two), ()) = async { tokio::join!(both, exit) } => assert!(one.is_err() && two.is_err()),
+        () = tokio::time::sleep(Duration::from_secs(20)) => panic!("one of them went on after the exit"),
+    }
+    assert_eq!(setup.runs(), 1);
 }
 
 /// A program that brings a VPN up leaves a process running: the route opens without waiting for
