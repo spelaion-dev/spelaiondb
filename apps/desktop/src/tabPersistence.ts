@@ -183,18 +183,18 @@ function askUnreadTabs(detail: string, folder: string | null): Promise<string | 
   });
 }
 
-/** Puts back the kept tabs of the folder `root` (as listed), just opened beside the others,
+/** Puts back the kept tabs of the open folder `root` (as listed), which the window does not have,
  *  among the tabs on screen (ADR-075). They come back disconnected; nothing connects. When they
  *  cannot be read, the person says what to do: the core writes nothing over them until they are
- *  read or given up (SDB-827). */
-export async function restoreFolderTabs(root: string): Promise<void> {
+ *  read or given up (SDB-827). False when the person left them for later. */
+export async function restoreFolderTabs(root: string): Promise<boolean> {
   for (;;) {
     try {
       await whileFoldersChange(async () => {
         const kept = await call(commands.restoreTabsForWorkspace(root));
         useApp.getState().addRestoredTabs(kept.tabs);
       });
-      return;
+      return true;
     } catch (e) {
       const name = folderNames(useApp.getState().openFolders).get(root) ?? root;
       const answer = await askUnreadTabs(e instanceof Error ? e.message : String(e), name);
@@ -203,8 +203,9 @@ export async function restoreFolderTabs(root: string): Promise<void> {
         await call(commands.discardKeptTabs(root));
         sender.forget();
         schedule();
+        return true;
       }
-      return;
+      return false;
     }
   }
 }

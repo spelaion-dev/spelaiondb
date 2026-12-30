@@ -1893,9 +1893,6 @@ pub struct OpenFoldersItem {
 pub struct AddedFolderItem {
     /// Its canonical root, as `OpenFolderItem::root` names it.
     pub root: String,
-    /// The window does not have its kept tabs, because it was not open before or because they
-    /// could not be read then: they come back now (`restore_tabs_for_workspace`).
-    pub tabs_unread: bool,
     pub folders: Vec<OpenFolderItem>,
 }
 

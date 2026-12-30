@@ -169,30 +169,35 @@ fn connection_file<'a>(
 /// one comes back disconnected, in the window's order, with its text and a note when its
 /// connection or file is gone. A connection is looked up in the folder the tab was kept under
 /// (and personal ones among the personal connections), never in another folder. Nothing is run.
-/// With `folder` (an open folder's root, as listed), only that folder's tabs: it was just
-/// opened beside the others, whose tabs are on screen.
+/// With `folder` (an open folder's root, as listed), only that folder's tabs, and none if the
+/// window has them already: the others' are on screen. Without it, the page starts with no tabs.
 #[command]
 pub(crate) async fn restore_tabs_for_workspace(
     folder: Option<String>,
     state: State<'_, AppState>,
 ) -> CmdResult<RestoredTabsItem> {
+    let only = match &folder {
+        Some(root) => Some(folder_tab_scope(&state, root).await?),
+        None => {
+            state.window_tabs.started();
+            None
+        }
+    };
     // What the tabs were written under before anything else is (a reload may run).
     state.tabs.flush().await.map_err(|e| e.to_string())?;
-    let scopes = tab_scopes(&state).await;
+    let mut scopes = tab_scopes(&state).await;
     let personal: HashMap<String, ConnectionFile> = scopes
         .last()
         .map(|(_, connections)| connections.clone())
         .unwrap_or_default();
-    if let Some(folder) = &folder
-        && !scopes.iter().any(|(scope, _)| scope == folder)
-    {
-        return Err(format!("{folder} is not open"));
+    if let Some(only) = &only {
+        scopes.retain(|(scope, _)| {
+            scope == only && !scope.is_empty() && !state.window_tabs.has(scope)
+        });
     }
+    let read: Vec<String> = scopes.iter().map(|(scope, _)| scope.clone()).collect();
     let mut sets = Vec::with_capacity(scopes.len());
-    for (scope, _) in scopes
-        .iter()
-        .filter(|(scope, _)| folder.as_ref().is_none_or(|folder| folder == scope))
-    {
+    for scope in &read {
         let saved = state
             .history
             .open_tabs(scope.clone())
@@ -218,7 +223,9 @@ pub(crate) async fn restore_tabs_for_workspace(
     })
     .await
     .map_err(|e| e.to_string())?;
-    state.unread_tabs.settled(folder.as_deref());
+    for scope in &read {
+        state.window_tabs.settled(scope);
+    }
     Ok(RestoredTabsItem {
         tabs: tabs
             .into_iter()
@@ -244,7 +251,8 @@ pub(crate) async fn restore_tabs_for_workspace(
 /// The window's tabs as they are now, in the tab bar's order (ADR-075): the core keeps each
 /// under its connection's folder, or under the window's key, and writes them within a second
 /// (ADR-036). Closed folders keep the tabs they had, and so does an open one whose kept tabs the
-/// page does not have: it fails when there are new tabs of it, which are not kept (SDB-827).
+/// page does not have: it fails when there are new tabs of it, which are not kept (SDB-827,
+/// SDB-829).
 #[command]
 pub(crate) async fn save_tabs(
     tabs: Vec<OpenTabItem>,
@@ -264,13 +272,13 @@ pub(crate) async fn save_tabs(
         })
         .collect();
     let mut sets = window_sets(&open, tabs, active.map(|i| i as usize));
-    let not_kept = state.unread_tabs.take_out(&mut sets);
+    let not_kept = state.window_tabs.take_out_unread(&mut sets);
     state.tabs.update_window(sets);
     if not_kept.is_empty() {
         return Ok(());
     }
     Err(format!(
-        "the tabs kept of {} could not be read, so its new ones are not saved over them",
+        "the tabs kept of {} have not been read, so its new ones are not saved over them",
         not_kept.join(", ")
     ))
 }
@@ -282,8 +290,52 @@ pub(crate) async fn discard_kept_tabs(
     folder: Option<String>,
     state: State<'_, AppState>,
 ) -> CmdResult<()> {
-    state.unread_tabs.settled(folder.as_deref());
+    let given_up = match folder {
+        Some(root) => {
+            let scope = folder_tab_scope(&state, &root).await?;
+            if scope.is_empty() {
+                vec![]
+            } else {
+                vec![scope]
+            }
+        }
+        None => tab_scopes(&state)
+            .await
+            .into_iter()
+            .map(|(scope, _)| scope)
+            .collect(),
+    };
+    for scope in &given_up {
+        state.window_tabs.settled(scope);
+    }
     Ok(())
+}
+
+/// The open folders (their roots, as listed) with kept tabs that the window has not read, to read
+/// them with `restore_tabs_for_workspace`: just opened, or a repository only since then, as when
+/// its branch with `.spelaion` comes back (SDB-829).
+#[command]
+pub(crate) async fn folders_with_unread_tabs(state: State<'_, AppState>) -> CmdResult<Vec<String>> {
+    let folders = state.folders.read().await;
+    Ok(folders
+        .folders()
+        .iter()
+        .map(|folder| folder.root.display().to_string())
+        .filter(|root| {
+            folders
+                .tab_scope(root)
+                .is_some_and(|scope| !scope.is_empty() && !state.window_tabs.has(&scope))
+        })
+        .collect())
+}
+
+/// What the tabs of the open folder `root` (as listed) are kept under; empty while it is not a
+/// repository.
+async fn folder_tab_scope(state: &AppState, root: &str) -> CmdResult<String> {
+    let folders = state.folders.read().await;
+    folders
+        .tab_scope(root)
+        .ok_or_else(|| format!("{root} is not open"))
 }
 
 /// Writes the tabs waiting now (before switching folders).

@@ -109,8 +109,8 @@ struct AppState {
     history: QueryHistory,
     /// Writes the open tabs to the local store on a deadline (ADR-036).
     tabs: TabKeeper,
-    /// The open folders whose kept tabs the window does not have (SDB-827).
-    unread_tabs: spelaion_core::UnreadTabs,
+    /// Whose kept tabs the main window has: nothing is written over any other's (SDB-829).
+    window_tabs: spelaion_core::WindowTabs,
     pending: Pending,
     /// Where quitting stands (ADR-031, SDB-377): one phase, changed only by `Quit`'s methods.
     quit: app_lifecycle::Quit,
@@ -1098,11 +1098,6 @@ async fn add_folder(path: String, state: State<'_, AppState>) -> CmdResult<Added
         let index = folders.add(Path::new(&path)).map_err(|e| e.to_string())?;
         let root = folders.folders()[index].root.display().to_string();
         if folders.folders().len() > before {
-            // Before anything can fail: its kept tabs are not written over until the page has them.
-            // Only a repository has connections, and so tabs kept under it.
-            if folders.folders()[index].config.workspace_root.is_some() {
-                state.unread_tabs.opened(&root);
-            }
             // What a personal connection reads changed: work started before is stale.
             switch.path_changed();
             let _ = open_folders::remember(&state.user_dir, &folders.paths());
@@ -1112,7 +1107,6 @@ async fn add_folder(path: String, state: State<'_, AppState>) -> CmdResult<Added
     let _ = state.history.add_recent_folder(path).await;
     drop(switch);
     Ok(AddedFolderItem {
-        tabs_unread: state.unread_tabs.contains(&root),
         root,
         folders: state.open_folders_item().await?.folders,
     })
@@ -1128,14 +1122,14 @@ async fn close_folder(root: String, state: State<'_, AppState>) -> CmdResult<Ope
         let closed = folders.close(Path::new(&root)).map_err(|e| e.to_string())?;
         switch.path_changed();
         let _ = open_folders::remember(&state.user_dir, &folders.paths());
-        state
-            .unread_tabs
-            .settled(Some(&closed.root.display().to_string()));
         closed
     };
     state.close_folder_sessions(&closed.root).await;
     drop(switch);
-    state.open_folders_item().await
+    let open = state.open_folders_item().await?;
+    // The page lets go of its tabs once this answers; if it fails, it still has them.
+    state.window_tabs.closed(&closed.root.display().to_string());
+    Ok(open)
 }
 
 /// The open folders, in the order they were opened, each with its trust.
@@ -7734,6 +7728,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             files::restore_tabs_for_workspace,
             files::save_tabs,
             files::discard_kept_tabs,
+            files::folders_with_unread_tabs,
             files::flush_tabs,
             files::files_missing,
             files::get_reconnect_on_start,
@@ -8353,7 +8348,7 @@ pub fn run() {
         moves: connection_moves::MoveLog::default(),
         history,
         tabs,
-        unread_tabs: spelaion_core::UnreadTabs::default(),
+        window_tabs: spelaion_core::WindowTabs::default(),
         pending: Pending::default(),
         quit: app_lifecycle::Quit::default(),
         jobs: jobs::Jobs::new(),

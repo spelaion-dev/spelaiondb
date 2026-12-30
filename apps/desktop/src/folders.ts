@@ -17,7 +17,7 @@ import { connectionName, folderNames } from "./folderNames";
 import { confirmLeaving, mayCloseFolderTabs } from "./connect";
 import { useApp, type Tab } from "./store";
 import { isConnecting, isRunning, savingEdits } from "./tabState";
-import { restoreFolderTabs, whileFoldersChange } from "./tabPersistence";
+import { restoreFolderTabs, tabsAreKept, whileFoldersChange } from "./tabPersistence";
 import { refreshConnections } from "./components/Sidebar";
 
 /** Fired on `window` when the recent folders change. */
@@ -55,6 +55,37 @@ export function useConnectionName(): (connection: ConnectionItem) => string {
   }, [connections, openFolders, personal]);
 }
 
+/** The open folders whose kept tabs could not be read and the person left for later: read again
+ *  when the folder is opened again (SDB-827). */
+const leftForLater = new Set<string>();
+
+/** Reads the kept tabs of the open folders that the window does not have: of `opened` (its root),
+ *  or of every one not left for later. */
+async function readFolderTabs(opened: string | null): Promise<void> {
+  const unread = await call(commands.foldersWithUnreadTabs());
+  for (const root of unread) {
+    if (opened === null ? leftForLater.has(root) : root !== opened) continue;
+    leftForLater.add(root);
+    if (await restoreFolderTabs(root)) leftForLater.delete(root);
+  }
+}
+
+/** An open folder may become a repository, with kept tabs, at any time: its branch with
+ *  `.spelaion` comes back (SDB-829). Looked at whenever the folders were read again. */
+async function readTabsOfNewRepositories(): Promise<void> {
+  const app = useApp.getState();
+  // At the start every folder's are read together (`restoreTabs`).
+  if (!tabsAreKept() || app.workspaceChanging) return;
+  const unread = await call(commands.foldersWithUnreadTabs());
+  if (unread.every((root) => leftForLater.has(root)) || useApp.getState().workspaceChanging) return;
+  app.setWorkspaceChanging(true);
+  try {
+    await readFolderTabs(null);
+  } finally {
+    app.setWorkspaceChanging(false);
+  }
+}
+
 /** Opens `path` beside the open folders; nothing closes and nothing is asked. Its root, as
  *  listed, or null when it could not open (the reason is shown above the explorer,
  *  `folderError`). A folder open already is shown as it is, and its kept tabs are read if they
@@ -73,7 +104,8 @@ export async function addFolder(path: string): Promise<string | null> {
     });
     // Its kept tabs come back among the ones on screen (ADR-075 point 7). Until they do, the core
     // writes nothing over them (SDB-827).
-    if (added.tabsUnread) await restoreFolderTabs(added.root);
+    leftForLater.delete(added.root);
+    await readFolderTabs(added.root);
     return added.root;
   } catch (e) {
     app.setFolderError(errorText(e));
@@ -156,3 +188,11 @@ export async function forgetRecentFolder(path: string): Promise<void> {
     window.dispatchEvent(new Event(RECENT_FOLDERS_EVENT));
   }
 }
+
+// After the folders were read again, or changed. When it fails, the core still writes nothing over
+// the tabs that were not read.
+useApp.subscribe((state, previous) => {
+  if (state.openFolders !== previous.openFolders || state.workspaceChanging !== previous.workspaceChanging) {
+    void readTabsOfNewRepositories().catch(() => undefined);
+  }
+});

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use spelaion_config::{Config, canonical_folder, load};
+use spelaion_config::{Config, canonical_folder, load, repository_scope};
 
 /// The most folders one window holds open (ADR-075 point 1).
 pub const MAX_FOLDERS: usize = 10;
@@ -141,6 +141,16 @@ impl OpenFolders {
         self.folders
             .last()
             .map_or_else(|| self.personal.clone(), |f| f.config.clone())
+    }
+
+    /// What the tabs of the open folder `root` (as listed) are kept under: its repository, or
+    /// nothing while it has none. It is not always `root`: the `.spelaion` found after opening it
+    /// may be that of a folder above it. `None`: it is not open.
+    pub fn tab_scope(&self, root: &str) -> Option<String> {
+        self.folders
+            .iter()
+            .find(|f| f.root.display().to_string() == root)
+            .map(|f| repository_scope(&f.config))
     }
 
     /// Every open folder's configuration, in the order they were opened (what a personal
@@ -402,6 +412,30 @@ mod tests {
             !Arc::ptr_eq(&open.folders()[0].config, &b_before),
             "B reloaded"
         );
+    }
+
+    /// Opened on a branch without its `.spelaion`, a folder has nothing kept under it until it is
+    /// read again with it (SDB-829).
+    #[test]
+    fn a_folders_tabs_have_their_key_once_its_repository_is_there() {
+        let dirs = Dirs::new("late-repository");
+        let (a, sub) = (dirs.base.join("a"), dirs.base.join("a/sub"));
+        std::fs::create_dir_all(&sub).unwrap();
+        let mut open = OpenFolders::open(&dirs.user(), &[a.clone(), sub.clone()]);
+        let root = |path: &Path| canonical_folder(path).display().to_string();
+        assert_eq!(open.tab_scope(&root(&a)).as_deref(), Some(""));
+
+        dirs.repo("a");
+        let loaded = open
+            .to_reload()
+            .iter()
+            .map(|(path, opened)| (*opened, load(Some(path), &dirs.user())))
+            .collect();
+        open.install(loaded, load(None, &dirs.user()));
+        assert_eq!(open.tab_scope(&root(&a)), Some(root(&a)));
+        // The one inside it is still listed by its own root: its repository is the other's.
+        assert_eq!(open.tab_scope(&root(&sub)), Some(root(&a)));
+        assert_eq!(open.tab_scope(&root(&dirs.user())), None, "not open");
     }
 
     #[test]

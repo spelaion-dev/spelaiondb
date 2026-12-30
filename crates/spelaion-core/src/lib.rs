@@ -289,7 +289,7 @@ pub use open::{
     test_tunnel,
 };
 pub use open_tabs::{
-    RestoreNote, RestoredTab, TAB_SAVE_DELAY, TabKeeper, UnreadTabs, restore_tabs,
+    RestoreNote, RestoredTab, TAB_SAVE_DELAY, TabKeeper, WindowTabs, restore_tabs,
     restore_window_tabs, tab_scope, window_sets,
 };
 pub use other_database::{
