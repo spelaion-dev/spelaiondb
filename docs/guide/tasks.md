@@ -63,8 +63,9 @@ asks anything:
   host key it has not seen fails too: connect once from the app to accept it.
 - Ctrl+C cancels the run as Cancel would: an export or a dump leaves no file behind. On Linux and
   macOS, so does ending the program with `kill` or `timeout`. If the server does not answer, the
-  command ends anyway some ten seconds later, or at once if you stop it again; the history says that
-  the run was cancelled and left, since the server may go on with it.
+  command ends anyway some eight seconds later, or two seconds after you stop it again, and a few
+  seconds more if the engine's plugin does not answer either. The history then says that the run was
+  cancelled and left, since the server may go on with it.
 
 A repository connection runs only while the repository is trusted as it is. A personal
 connection is resolved with the repository folders that were open when the task was saved, so

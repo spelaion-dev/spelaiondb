@@ -28,6 +28,7 @@ use crate::guard::{Risk, script_risks};
 use crate::import::{ImportError, ImportProgress, plan_import, run_import};
 use crate::job::{JobCancel, JobEnd, Refusal};
 use crate::open::{Engines, OpenConnection, OpenError, OpenOptions, RouteOptions, TunnelPool};
+use crate::panics::INTERNAL_ERROR;
 use crate::{Redactor, ResultStore};
 
 /// Lines a run's log keeps; the rest are counted.
@@ -463,9 +464,20 @@ async fn run_document(
     cancel: &JobCancel,
     log: &RunLog<'_>,
 ) -> Step {
-    let (resolved, notes) = match resolve_connection(&env.user_dir, &document.connection) {
-        Ok(resolved) => resolved,
-        Err(message) => return Step::Failed(message),
+    // On a thread of its own, which a cancel leaves: a secret's command may take half a minute.
+    let resolving = {
+        let (user_dir, connection) = (env.user_dir.clone(), document.connection.clone());
+        tokio::task::spawn_blocking(move || resolve_connection(&user_dir, &connection))
+    };
+    let resolved = tokio::select! {
+        resolved = resolving => resolved,
+        () = cancel.cancelled() => return Step::Cancelled(String::new()),
+    };
+    let (resolved, notes) = match resolved {
+        Ok(Ok(resolved)) => resolved,
+        Ok(Err(message)) => return Step::Failed(message),
+        // It panicked: the text of a panic is never shown.
+        Err(_) => return Step::Failed(INTERNAL_ERROR.into()),
     };
     learn_connection_secrets(&log.redactor, &resolved, env.password.as_ref());
     for note in &notes {

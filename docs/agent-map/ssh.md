@@ -94,7 +94,8 @@
   terminal is stopped (SIGTTIN): we do not hand it the terminal (SDB-658), and its timeout says so
   (`SshError::Timeout::command`). A secret's command (spelaion-config's
   `secrets.rs`, synchronous code) uses the same tree through `ProcessTree::spawn_sync` and
-  `stop_sync`, with `OnDrop::Leave`: its tree is killed only at the time limit, never on drop.
+  `stop_sync`, with `OnDrop::Leave`: its tree is killed only at the time limit, never on drop, or
+  by `ProcessTree::end_waited` when the program that waits for it is about to end (SDB-830).
   Nothing waits for ever for a program that the system does not let us end, such as one under
   `sudo` (SDB-818): `stop` and `stop_sync` have `STOP_WAIT` and say whether nothing is left, which
   a message must follow (`spelaion_config::stop_said`); after a program closes its output use

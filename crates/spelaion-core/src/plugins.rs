@@ -24,6 +24,7 @@ pub mod pins;
 
 use std::collections::HashMap;
 use std::ffi::OsString;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -90,7 +91,10 @@ fn registered_as(program: &Path, sha256: Option<&str>, attribution: Option<&str>
                         }
                     })
                 })
-                .with_log(Arc::new(move |line: &str| eprintln!("[{name}] {line}")));
+                .with_log(Arc::new(move |line: &str| {
+                    // Whoever read it may be gone.
+                    let _ = writeln!(std::io::stderr(), "[{name}] {line}");
+                }));
             let plugin = match attribution {
                 Some(attribution) => plugin.with_attribution(attribution),
                 None => plugin,

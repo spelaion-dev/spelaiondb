@@ -59,6 +59,10 @@
   a restore's file to it and passes every log line through the connection test's `Redactor`.
   A tool runs in a `ProcessTree`, so a cancel also stops what it started; the app's exit calls
   `stop_running_tools`, since on Unix nothing else would (SDB-830, `tests/backup_tools.rs`).
+  `spelaiondb task run` ends the same way when it is told to (`stop_when_told` in the CLI's
+  `task.rs`, `tests/task.rs`): nothing on that path may wait for the server, a secret's command or
+  whoever reads its output, so it writes with `say`, never `eprintln!`, which panics on a closed
+  pipe. How a run ended is in the history within ten seconds, what `docker stop` gives.
   A restore is refused on a read-only connection and unless confirmed. `embedded.rs` is SQLite's
   `VACUUM INTO` and DuckDB's `EXPORT` / `IMPORT DATABASE` in a session of their own, and
   `run_file.rs` runs an `.sql` file there (ADR-036's decoding, the engine's splitter, statements

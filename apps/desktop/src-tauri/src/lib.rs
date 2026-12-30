@@ -8417,8 +8417,8 @@ pub fn run() {
         }
         // Tauri exits without dropping the state: stop the vendors' tools and the plugins that
         // run (SDB-830) and close every tunnel first, or a `pg_dump`, a plugin busy with a
-        // statement, a `kubectl port-forward` (ADR-015), a hop's command or what they started
-        // would outlive the app.
+        // statement, a `kubectl port-forward` (ADR-015), a hop's command, a secret's command or
+        // what they started would outlive the app.
         if let tauri::RunEvent::Exit = event {
             let state = app.state::<AppState>();
             // The open tabs the core already has are written now, not in a second
@@ -8426,10 +8426,11 @@ pub fn run() {
             let tabs = state.tabs.clone();
             update::keep_before_end(tabs.flush());
             let tunnels = state.tunnels.clone();
-            tauri::async_runtime::block_on(futures_util::future::join3(
+            tauri::async_runtime::block_on(futures_util::future::join4(
                 spelaion_core::backup::stop_running_tools(),
                 spelaion_core::plugins::stop_all(),
                 tunnels.close_all(),
+                spelaion_ssh::ProcessTree::end_waited(),
             ));
         }
     });
@@ -8870,7 +8871,10 @@ mod ending_tests {
     /// the plugins, because a tool's job ends it there whatever the app does.
     #[test]
     fn the_exit_stops_every_program_the_app_started() {
-        let code = include_str!("lib.rs");
+        // Without the tests, which have the same words.
+        let (code, _) = include_str!("lib.rs")
+            .split_once("mod ending_tests {")
+            .expect("these tests");
         let (_, exit) = code
             .split_once("if let tauri::RunEvent::Exit = event {")
             .expect("the app's exit");
@@ -8879,6 +8883,7 @@ mod ending_tests {
             "backup::stop_running_tools()",
             "plugins::stop_all()",
             "tunnels.close_all()",
+            "ProcessTree::end_waited()",
         ] {
             assert!(exit.contains(stops), "the exit does not call {stops}");
         }
