@@ -22,7 +22,7 @@ Changes apply at once, are kept on this computer, and apply to every folder you 
 | **Map** | The tile server behind maps of geometry values. |
 | **Keyboard shortcuts** | Changing the keys of every command. |
 | **Export and import** | Moving your settings to another computer. |
-| **Logs** | The app's log, to read or export when reporting a problem. |
+| **Logs** | The app's log, to read or export. It names your connections and servers: to report a problem in public, use **Copy diagnostic info** in **Updates**, which hides them. |
 
 ## Automatic updates
 

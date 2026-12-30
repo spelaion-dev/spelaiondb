@@ -8,12 +8,19 @@
   import whose reader panicked commits nothing more; an MCP tool call that panics answers an
   error and is audited as failed.
   `diagnostics.rs` (SDB-398) writes the report "Copy diagnostic info" and a failed screen's
-  "Copy report" copy: the version, the system, the plugins, the engines in use and the app
-  log's last lines. Every text that is not the app's own goes through its `Scrubber`: the
-  connection test's `Redactor`, the audit's redaction, every text of every connection and
-  network profile file, the user name, the home folder and other absolute paths, IP addresses
-  and host names. The app sends nothing (the issue page opens only on a click, at a fixed
-  address); any change there needs tests that try to leak a password, a host or a path.
+  "Copy report" copy: the version, the system, the plugins, the engines in use and the last
+  lines this run wrote to the app log. Every text that is not the app's own goes through its
+  `Scrubber`: the connection test's `Redactor`, the audit's redaction, every text of every
+  connection and network profile file, the user name, the home folder and other absolute paths,
+  IP addresses and host names. The app sends nothing (the issue page opens only on a click, at a
+  fixed address); any change there needs tests that try to leak a password, a host or a path.
+  What is hidden by name has to be known (SDB-850): `KnownNames` learns every configuration that
+  enters the desktop's `OpenFolders` (the personal one, a folder opened or read again) and the
+  path of every folder, also of one that could not be read, and forgets none until the app ends.
+  A new way for a configuration to come in learns it too. It is in memory only: never write it,
+  nor show it. The log file outlives the app and `spelaiondb mcp` writes to it, so
+  `AppLog::for_report` gives the lines written through this run's own `AppLog` and its clones,
+  and of any other internal error only its time and its place in the source.
   The documentation links (SDB-759) open the same way: `docs_site.rs` in the desktop app has the
   only copy of their addresses, as `DocsPageItem`, and the page sends one of its names
   (`openDocs`, `DocsLink.tsx`). An installed version keeps its addresses, so
