@@ -135,8 +135,8 @@
   personal layer alone), `open_configs()` every open folder's: a personal connection is
   resolved with `Resolver::with_open_folders` and its definition with
   `connection_definition_open` over them, a folder's connection only ever with its own.
-  `reload` loads each folder again on its own and installs it only into the same opening of
-  that folder. Each `DesktopSession` records its connection's folder; `close_folder` closes
+  `reload` loads each folder again on its own, all at the same time, and installs it only into the
+  same opening of that folder. Each `DesktopSession` records its connection's folder; `close_folder` closes
   that folder's sessions and no other (`open_folders::sessions_of`), personal ones stay.
   Commands: `add_folder` (closes nothing; returns the folder's root), `close_folder`,
   `list_folders` (each with its trust and its own problems; the personal layer's once, as `personal_problems`, split by `Config::problems_of` in
@@ -147,7 +147,20 @@
   never builds or filters it, SDB-507). A folder's `root` follows the repository that is there
   when it is read again (`OpenFolders::install`) and stays while there is none, so it is always the
   one that its connections, sessions and tabs name; two folders that turn out to be in one
-  repository become one (SDB-837). In the
+  repository become one (SDB-837). No command waits for ever for the disk of one of them
+  (SDB-836, `disk.rs`): nothing can stop a call that waits for a network drive that is gone, so one
+  thread at a time asks each disk, and a folder that is not read in `disk::WAIT` (10 seconds, enough
+  for a disk that was asleep) stays in the list, and remembered, with `OpenFolderItem::answers`
+  false. What was read of it is out: its `Config` is `Config::without_folder`, the personal layer,
+  which refuses the personal connections that would take a type, a network profile or `known_hosts`
+  from a folder (ADR-075, point 5). `config()`, `open_configs()` and `folder_config()` ask first
+  whether the disks answer (`ask_disks`), since a connection's identity and its trust look at the
+  folder's root: take the folders through them, and never look at a disk while holding
+  `AppState::folders`. `close_folder` compares the root as it was listed. Only `wait_for_folder`
+  asks a disk that does not answer: the page (`folders.ts`'s `waitForDisks`) calls it for each such
+  folder and lists everything again when it ends, and the folder's kept tabs, which `WindowTabs` left
+  as they were, come back. The folders remembered from the last run are read once the window is there
+  (`first_reading`). In the
   page (SDB-502), `folders.ts`'s `addFolder` and `closeFolder` are the only ways folders
   change: from the folder menu, a recent folder, the palette, a launch, an explorer group's
   Close. Both run inside `tabPersistence.ts`'s `whileFoldersChange`, which writes the tabs
@@ -186,7 +199,8 @@
   nowhere. The open folders are remembered in `desktop-open-folders.json` and opened again at
   start (a launch that names a folder opens that one); `desktop-last-workspace.txt` is read
   once, to migrate. The unit tests of `open_folders.rs` pin the limit, the roots, the order,
-  what is remembered and what a reload may replace. Tabs (SDB-501): the page sends the whole
+  what is remembered, what a reload may replace and a disk that does not answer (on Unix, a pipe that
+  nobody writes; in the smoke, a file whose oplock another process keeps). Tabs (SDB-501): the page sends the whole
   window with `save_tabs`, each tab with its connection's folder (`OpenTabItem::folder`), and
   the core keeps each under that folder or the window's key (`tab_scope`, `window_sets`);
   `restore_tabs_for_workspace` restores every open folder's and the window's, in the window's

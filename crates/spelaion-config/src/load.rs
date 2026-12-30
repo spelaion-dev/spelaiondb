@@ -136,11 +136,25 @@ pub struct Config {
     /// `user.toml` exists but does not load: its masking patterns are unknown, so every
     /// connection masks every column until it is fixed (ADR-051).
     pub user_unreadable: bool,
+    /// This is an open folder that could not be read, with only the personal layer
+    /// ([`Config::without_folder`]): what it would tighten is not known.
+    pub unread: Option<ConfigError>,
     /// Files with problems. A broken file does not prevent loading the rest.
     pub problems: Vec<ConfigError>,
 }
 
 impl Config {
+    /// What stands for the open folder `path` while it cannot be read, as `why` says: `personal`,
+    /// the personal layer alone. A personal connection that would take something from the folder
+    /// (its type, its network profile, the servers' pinned keys) is refused until it is read or
+    /// closed, since nothing may take a safeguard away from it (ADR-075, point 5).
+    pub fn without_folder(personal: &Config, path: &Path, why: impl Into<String>) -> Self {
+        Self {
+            unread: Some(ConfigError::new(path, why)),
+            ..personal.clone()
+        }
+    }
+
     /// Capture the team pins for a caller that uses one configuration view throughout a call.
     pub fn capture_team_known_hosts(&mut self) {
         self.captured_known_hosts = self

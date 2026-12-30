@@ -86,6 +86,33 @@ async function readTabsOfNewRepositories(): Promise<void> {
   }
 }
 
+/** When no folder is being opened or closed. */
+const foldersSettled = () => new Promise<void>((resolve) => {
+  if (!useApp.getState().workspaceChanging) return resolve();
+  const stop = useApp.subscribe((state) => {
+    if (state.workspaceChanging) return;
+    stop();
+    resolve();
+  });
+});
+
+/** The open folders whose disk does not answer and is waited for already, by root. */
+const waitedFor = new Set<string>();
+
+/** An open folder whose disk does not answer is listed without its connections, and the core keeps
+ *  its tabs: once the disk answers, everything is listed again and they come back (SDB-836). */
+function waitForDisks(): void {
+  for (const { root, answers } of useApp.getState().openFolders) {
+    if (answers || waitedFor.has(root)) continue;
+    waitedFor.add(root);
+    void call(commands.waitForFolder(root))
+      .then(foldersSettled)
+      .finally(() => waitedFor.delete(root))
+      .then(() => refreshConnections())
+      .catch(() => undefined);
+  }
+}
+
 /** Opens `path` beside the open folders; nothing closes and nothing is asked. Its root, as
  *  listed, or null when it could not open (the reason is shown above the explorer,
  *  `folderError`). A folder open already is shown as it is, and its kept tabs are read if they
@@ -219,4 +246,5 @@ useApp.subscribe((state, previous) => {
   if (state.openFolders !== previous.openFolders || state.workspaceChanging !== previous.workspaceChanging) {
     void readTabsOfNewRepositories().catch(() => undefined);
   }
+  if (state.openFolders !== previous.openFolders) waitForDisks();
 });

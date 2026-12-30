@@ -187,15 +187,7 @@ async fn config_of(
     state: &AppState,
     connection: &crate::dto::ConnectionKeyItem,
 ) -> CmdResult<Arc<Config>> {
-    match &connection.folder {
-        None => Ok(state.config().await),
-        Some(folder) => state
-            .open_configs()
-            .await
-            .into_iter()
-            .find(|config| spelaion_config::repository_scope(config) == *folder)
-            .ok_or_else(|| "the folder of this connection is not open any more".to_string()),
-    }
+    state.folder_config(connection.folder.as_deref()).await
 }
 
 /// Changes only the local write restriction of one folder's connection, in the workspace that

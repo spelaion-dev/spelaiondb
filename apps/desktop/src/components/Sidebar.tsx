@@ -1507,9 +1507,10 @@ export async function refreshConnections(moves: ConnectionMove[] = []) {
   })().catch((error: unknown) => ({ error }));
   // What moved has moved, whatever became of the list.
   applyMoves(moves);
+  const app = useApp.getState();
+  app.setConnectionsRead();
   if ("error" in read) throw read.error;
   const { list, workspace, folders } = read;
-  const app = useApp.getState();
   // A connection's own window (SDB-30) offers that connection only, in its explorer, its
   // pickers and its palette.
   const only = windowConnection();
@@ -1527,6 +1528,8 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
   const grouped = openFolders.length > 1;
   const personalProblems = useApp((s) => s.personalProblems);
   const connections = useApp((s) => s.connections);
+  // The first time, a folder's disk may take a while to answer (SDB-836).
+  const connectionsRead = useApp((s) => s.connectionsRead);
   const connectionFolders = useApp((s) => s.connectionFolders);
   const cannotSwitch = useApp((s) => folderSwitchBlocked(s));
   const [showProblems, setShowProblems] = useState(false);
@@ -1863,9 +1866,14 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
       {t("moveToNoFolder")}
     </div>
   );
+  /** The disk of a folder does not answer: nothing of it is listed until it does (SDB-836). */
+  const noAnswerBanner = (folder: OpenFolderItem) => !folder.answers && (
+    <div className="banner banner-warn" role="status">{t("folderWaiting", { path: shownPath(folder.path) })}</div>
+  );
   /** A folder's "not trusted" and configuration problems (ADR-075: each folder its own). */
   const folderBanners = (folder: OpenFolderItem) => (
     <>
+      {noAnswerBanner(folder)}
       {folder.repository && !folder.trusted && connections.some((c) => c.folder === folder.root) && (
         <div className="banner">
           {t("repositoryUntrusted")}
@@ -1931,7 +1939,7 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
         </TreeRow>
         <TreeChildren className="connection-folder-children" hidden={!expanded}>
           {folderBanners(folder)}
-          {empty && <div className="empty small">{t("folderEmpty")}</div>}
+          {empty && folder.answers && <div className="empty small">{t("folderEmpty")}</div>}
           {connectionRows(repository.items)}
           {[...repository.children.values()].map(renderFolder)}
         </TreeChildren>
@@ -1939,12 +1947,13 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     );
   };
   const single = openFolders.length === 1 ? openFolders[0] : undefined;
+  const singleName = folderName ?? (single && !single.answers ? names.get(single.root) : undefined);
   return (
     <aside id="connections-sidebar" className="sidebar" hidden={hidden}>
       <div className="sidebar-header connections-header">
         <div className="sidebar-workspace">
           <div className="workspace-name" title={grouped ? openFolders.map((folder) => shownPath(folder.path)).join("\n") : shownPath(workspace?.workspace ?? "")}>
-            {grouped ? t("foldersOpen", { count: openFolders.length }) : folderName ?? t("noFolder")}
+            {grouped ? t("foldersOpen", { count: openFolders.length }) : singleName ?? (connectionsRead ? t("noFolder") : "\u00a0")}
           </div>
           {/* Open folder… and the recent folders (SDB-397). */}
           <FolderMenuButton disabled={cannotSwitch} onOpenFolder={() => void openFolder()} />
@@ -2047,6 +2056,7 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
           {folderError}
         </div>
       )}
+      {single && noAnswerBanner(single)}
       {!grouped && workspace?.hasWorkspaceConnections && !workspace.trusted && (
         <div className="banner">
           {t("repositoryUntrusted")}
@@ -2135,7 +2145,8 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
             </button>
           </div>
         )}
-        {connections.length === 0 && (
+        {!connectionsRead && <div className="empty small">{t("readingConnections")}</div>}
+        {connections.length === 0 && connectionsRead && openFolders.every((folder) => folder.answers) && (
           <div className="empty small">
             <Trans
               t={t}

@@ -441,6 +441,8 @@ interface AppStore {
   /** The personal layer's configuration problems: listed once with several folders open, never
    *  in each folder's group (SDB-530). */
   personalProblems: string[];
+  /** The connections and folders were read since the window opened, or could not be. */
+  connectionsRead: boolean;
   connections: ConnectionItem[];
   tabs: Tab[];
   activeTab: string | null;
@@ -506,6 +508,7 @@ interface AppStore {
   setWorkspace(info: WorkspaceInfo): void;
   setOpenFolders(folders: OpenFoldersItem): void;
   setConnections(list: ConnectionItem[]): void;
+  setConnectionsRead(): void;
   /** Opens an editor tab. Without `sql` it is a new script: it starts with the user's
    *  template, if there is one. A tab opened for some text (a file, a history entry, generated
    *  SQL) or for a table passes that text, or an empty one, and never gets the template. */
@@ -638,6 +641,8 @@ export const useApp = create<AppStore>((set) => ({
   sidePanelToRestore: "connections",
   bookmarks: [],
   setWorkspace: (workspace) => set({ workspace }),
+  connectionsRead: false,
+  setConnectionsRead: () => set({ connectionsRead: true }),
   openFolders: [],
   personalProblems: [],
   setOpenFolders: ({ folders, personalProblems, connectionFolders }) => set({ openFolders: folders, personalProblems, connectionFolders }),

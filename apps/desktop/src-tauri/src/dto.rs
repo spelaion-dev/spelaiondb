@@ -1936,6 +1936,9 @@ pub struct OpenFolderItem {
     pub path: String,
     /// Its canonical root: what `close_folder` takes, and what a connection's folder is.
     pub root: String,
+    /// Its disk answers. While it does not, nothing of the folder is listed, and
+    /// `wait_for_folder` says when it does again (SDB-836).
+    pub answers: bool,
     /// It is (inside) a repository: it has a `.spelaion` folder.
     pub repository: bool,
     /// The repository is trusted (ADR-022).

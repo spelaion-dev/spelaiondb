@@ -233,6 +233,8 @@ pub struct ConnectionTypes {
     types: Vec<ConnectionType>,
     /// Layers whose file does not load.
     broken: Vec<ConfigError>,
+    /// Open folders that could not be read (`Config::without_folder`).
+    unread: Vec<ConfigError>,
     /// A team's file is not as the user trusted it (one per folder): the types its change
     /// touches wait for a review.
     review: Vec<(PathBuf, ItemChange, BTreeSet<String>)>,
@@ -255,6 +257,7 @@ impl ConnectionTypes {
         let mut layers: Vec<(Layer, &ConnectionTypesFile)> = Vec::new();
         let mut seen: Vec<&std::path::Path> = Vec::new();
         for config in folders {
+            out.unread.extend(config.unread.clone());
             let Some(root) = config.workspace_root.as_deref() else {
                 continue;
             };
@@ -308,12 +311,16 @@ impl ConnectionTypes {
     }
 
     /// The type of a connection with this label, for connecting: refused while a file it may
-    /// come from does not load, or while the team changed it without the user's review.
+    /// come from does not load, or its folder could not be read, or while the team changed it
+    /// without the user's review.
     /// `None`: no label, or a plain label that names no type.
     pub fn resolve(&self, label: Option<&str>) -> Result<Option<ConnectionType>, ResolveError> {
         let Some(label) = label.filter(|l| !l.trim().is_empty()) else {
             return Ok(None);
         };
+        if let Some(e) = self.unread.first() {
+            return Err(e.clone().into());
+        }
         if let Some(e) = self.broken.first() {
             return Err(ConfigError::new(
                 &e.file,
@@ -560,7 +567,7 @@ mod tests {
                 std::path::Path::new("connection-types.toml"),
                 "bad",
             )],
-            review: Vec::new(),
+            ..Default::default()
         };
         assert!(types.resolve(Some("staging")).is_err());
         assert!(types.resolve(Some("prod")).is_err());

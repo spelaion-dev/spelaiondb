@@ -5,6 +5,7 @@
 //! session is opened from and what is compared before reusing it are always the same folders
 //! and the same network profile.
 
+use crate::error::ConfigError;
 use crate::load::{Config, Source, TunnelEntry};
 
 /// The folders a connection from `source` reads beyond its own file, each once (the same
@@ -22,10 +23,10 @@ pub(crate) fn folders_for<'a>(
     };
     let mut folders: Vec<&'a Config> = Vec::new();
     for config in all {
-        if !folders
-            .iter()
-            .any(|other| other.workspace_root == config.workspace_root)
-        {
+        // One that could not be read is never the same as a folder with no repository.
+        if !folders.iter().any(|other| {
+            other.workspace_root == config.workspace_root && other.unread == config.unread
+        }) {
             folders.push(config);
         }
     }
@@ -42,6 +43,9 @@ pub(crate) enum Profile<'a> {
     /// A personal connection's: no personal profile has the name and several open folders do.
     /// It is refused rather than one of them picked.
     Several(Vec<&'a Config>),
+    /// A personal connection's: no personal profile has the name, and an open folder that could
+    /// not be read may.
+    Unread(ConfigError),
 }
 
 /// The network profile `name` of a connection from `source` loaded in `own`. A folder's
@@ -66,7 +70,11 @@ pub(crate) fn profile<'a>(
     {
         return Profile::Found(own, tunnel);
     }
-    let mut found: Vec<(&'a Config, &'a TunnelEntry)> = folders_for(own, open, Source::User)
+    let folders = folders_for(own, open, Source::User);
+    if let Some(unread) = folders.iter().find_map(|config| config.unread.as_ref()) {
+        return Profile::Unread(unread.clone());
+    }
+    let mut found: Vec<(&'a Config, &'a TunnelEntry)> = folders
         .into_iter()
         .filter_map(|config| {
             config
@@ -89,7 +97,8 @@ pub(crate) fn profile<'a>(
 /// The network profiles a personal connection loaded in `own` may name with `open` folders
 /// (ADR-075), each with the folder's configuration it comes from, as [`profile`] finds them:
 /// every personal one, then each repository one exactly one open folder has, once by name.
-/// A name two folders have is left out, since connecting refuses it. What the connection
+/// A name two folders have, or any while one could not be read, is left out, since connecting
+/// refuses it. What the connection
 /// form offers a personal connection, so it never offers one connecting would refuse, nor
 /// leaves out one it would use.
 pub fn personal_connection_profiles<'a>(
@@ -108,7 +117,7 @@ pub fn personal_connection_profiles<'a>(
         .into_iter()
         .filter_map(|name| match profile(own, open, Source::User, name) {
             Profile::Found(config, tunnel) => Some((config, tunnel)),
-            Profile::Missing | Profile::Several(_) => None,
+            Profile::Missing | Profile::Several(_) | Profile::Unread(_) => None,
         })
         .collect()
 }

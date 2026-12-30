@@ -103,12 +103,15 @@ pub(crate) async fn recent_files(state: State<'_, AppState>) -> CmdResult<Vec<Re
         .recent_files()
         .await
         .map_err(|e| e.to_string())?;
-    Ok(recent
+    let paths: Vec<String> = recent.into_iter().map(|r| r.path).collect();
+    let there = crate::disk::still_there(&paths, Path::is_file).await;
+    Ok(paths
         .into_iter()
-        .map(|r| RecentFileItem {
-            name: file_name(&r.path),
-            exists: Path::new(&r.path).is_file(),
-            path: r.path,
+        .zip(there)
+        .map(|(path, exists)| RecentFileItem {
+            name: file_name(&path),
+            exists,
+            path,
         })
         .collect())
 }
@@ -137,14 +140,19 @@ async fn tab_scopes(state: &AppState) -> Vec<(String, HashMap<String, Connection
             .map(|c| (c.id.to_string(), c.file.clone()))
             .collect::<HashMap<_, _>>()
     };
-    for config in state.open_configs().await {
-        let scope = spelaion_config::repository_scope(&config);
-        if !scope.is_empty() && !scopes.iter().any(|(s, _)| *s == scope) {
-            scopes.push((scope, connections_of(&config, Source::Workspace)));
+    state.first_reading().await;
+    // Without asking their disks: what is written in a tab is kept also when one does not answer.
+    let folders = state.folders.read().await;
+    for folder in folders.folders() {
+        if folder.config.workspace_root.is_some() {
+            let scope = folder.root.display().to_string();
+            scopes.push((scope, connections_of(&folder.config, Source::Workspace)));
         }
     }
-    let shown = state.config().await;
-    scopes.push((String::new(), connections_of(&shown, Source::User)));
+    scopes.push((
+        String::new(),
+        connections_of(&folders.shown(), Source::User),
+    ));
     scopes
 }
 

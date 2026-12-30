@@ -99,16 +99,18 @@ pub async fn recent_folders(state: State<'_, AppState>) -> CmdResult<Vec<RecentF
         .recent_folders()
         .await
         .map_err(|e| e.to_string())?;
+    let there = crate::disk::still_there(&folders, Path::is_dir).await;
     Ok(folders
         .into_iter()
-        .map(|path| {
+        .zip(there)
+        .map(|(path, exists)| {
             let folder = Path::new(&path);
             RecentFolderItem {
                 name: folder
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_else(|| path.clone()),
-                exists: folder.is_dir(),
+                exists,
                 path,
             }
         })

@@ -68,6 +68,12 @@ recent folder, the command palette, or `spelaion-desktop <folder>` from a termin
 - A folder that you open inside a repository is the whole repository, also when its `.spelaion`
   appears later: its connections and tabs close with it.
 - The open folders open again at the next start.
+- If the disk of an open folder does not answer, such as a network drive that is off, SpelaionDB
+  waits 10 seconds for it and goes on without that folder. The explorer says so, and the other
+  folders work. Its connections and tabs come back by themselves when the disk answers, or you can
+  close the folder.
+- Until then, your personal connections that have a type or go through a network profile do not
+  connect: that folder may ask for more care with them. Close it to use them.
 
 To verify the team's server keys, see [Shared SSH host keys](team-ssh-host-keys.md); to check the
 repository in CI, see [Checking the team repository](team-check.md).
