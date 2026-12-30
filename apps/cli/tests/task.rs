@@ -407,10 +407,7 @@ impl Told {
     /// Ends it as `kill` and `timeout` do.
     #[cfg(unix)]
     fn stop(&mut self) {
-        let told = Command::new("kill")
-            .args(["-TERM", &self.0.id().to_string()])
-            .status();
-        assert!(told.unwrap().success());
+        assert!(signalled("-TERM", &self.0.id().to_string()));
     }
 
     /// In a console of its own, without a window, which PowerShell shares and presses Ctrl+C in:
@@ -653,6 +650,77 @@ fn a_run_told_to_end_leaves_no_plugin_that_does_not_answer() {
     let gone = !signalled("-0", &plugins[0]);
     let _ = signalled("-KILL", &plugins[0]);
     assert!(gone, "the plugin is still there");
+}
+
+/// A backup whose tool takes `seconds`, and the two files it leaves: once it runs and at its end.
+#[cfg(unix)]
+fn slow_backup(fx: &Fixture, seconds: u64) -> (i64, PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let (tool, started, late) = (
+        fx.base.join("pg_dump"),
+        fx.base.join("started"),
+        fx.base.join("late"),
+    );
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in --version) echo 'pg_dump (PostgreSQL) 17.0'; exit;; esac\n\
+         echo on > '{}'\nsleep {seconds}\necho late > '{}'\n",
+        started.display(),
+        late.display()
+    );
+    std::fs::write(&tool, script).unwrap();
+    std::fs::set_permissions(&tool, PermissionsExt::from_mode(0o755)).unwrap();
+    let id = fx.save(
+        "Slow backup",
+        "~/numbers",
+        TaskRequest::Dump(TaskDumpRequest {
+            tools: TaskTools::Folder {
+                path: fx.base.clone(),
+            },
+            folder: fx.out(),
+            name_pattern: "numbers".into(),
+            extra_args: String::new(),
+            options: DumpOptions::Postgres(PgDumpOptions::default()),
+        }),
+    );
+    (id, started, late)
+}
+
+/// The terminal closes (SDB-841): the tool, in a process group of its own, ends with the run.
+#[cfg(unix)]
+#[test]
+fn a_run_whose_terminal_closes_stops_with_its_tool() {
+    let fx = Fixture::new("hangup", "127.0.0.1:1");
+    let (id, started, late) = slow_backup(&fx, 6);
+    let run = Told::run(&fx, "Slow backup", Stdio::inherit());
+    wait_until("the tool runs", || started.exists());
+    let since = Instant::now();
+    assert!(signalled("-HUP", &run.0.id().to_string()));
+    assert_eq!(run.ends_within(Duration::from_secs(5)), Some(1));
+    assert_eq!(only_run(&fx, id).state, TaskRunState::Cancelled);
+    assert_eq!(std::fs::read_dir(fx.out()).unwrap().count(), 0);
+    std::thread::sleep(Duration::from_secs(7).saturating_sub(since.elapsed()));
+    assert!(!late.exists(), "the tool went on");
+}
+
+/// Started to go on when its terminal closes.
+#[cfg(unix)]
+#[test]
+fn a_run_started_with_nohup_goes_on_when_its_terminal_closes() {
+    let fx = Fixture::new("nohup", "127.0.0.1:1");
+    let (id, started, late) = slow_backup(&fx, 3);
+    let run = Command::new("nohup")
+        .args([BIN, "task", "run", "Slow backup"])
+        .env("SPELAION_USER_DIR", fx.user())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    let run = Told(run.unwrap());
+    wait_until("the tool runs", || started.exists());
+    assert!(signalled("-HUP", &run.0.id().to_string()));
+    assert_eq!(run.ends_within(Duration::from_secs(20)), Some(0));
+    assert_eq!(only_run(&fx, id).state, TaskRunState::Succeeded);
+    assert!(late.exists());
 }
 
 /// What it says is no longer read, so it cannot go on, not even to stop: the last resort ends it,

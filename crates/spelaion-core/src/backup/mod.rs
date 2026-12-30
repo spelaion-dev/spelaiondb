@@ -451,6 +451,7 @@ pub async fn run_dump(
     let started = Instant::now();
     let preview = preview_dump(resolved, request, catalog).await?;
     let extra = split_extra_args(&request.extra_args).map_err(BackupError::Invalid)?;
+    args::refuse_password_prompt(preview.tool.name, &extra).map_err(BackupError::Invalid)?;
     let password = password_for(resolved, password)?;
     let redactor = redactor_for(resolved, password.as_ref());
     let log = |line: String| {
@@ -741,6 +742,7 @@ pub async fn run_restore(
     let started = Instant::now();
     let preview = preview_restore(resolved, request).await?;
     let extra = split_extra_args(&request.extra_args).map_err(BackupError::Invalid)?;
+    args::refuse_password_prompt(preview.tool.name, &extra).map_err(BackupError::Invalid)?;
     let password = password_for(resolved, password)?;
     let redactor = redactor_for(resolved, password.as_ref());
     let route = open_with_cancel(resolved, route_options, &redactor, cancel).await?;

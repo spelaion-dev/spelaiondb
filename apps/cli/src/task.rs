@@ -139,29 +139,75 @@ fn history(user_dir: &Path, name: &str, limit: usize, log: bool) -> Result<()> {
     Ok(())
 }
 
-/// Each time this program is told to stop: Ctrl+C and, on Unix, a scheduler ending it. A backup's
-/// tool is not in this program's process group there, so nobody else would stop it (SDB-830). Its
-/// terminal closing is left as it was: attending to it would also stop a run started with `nohup`.
+/// Each time this program is told to stop: Ctrl+C and, on Unix, a scheduler ending it or its
+/// terminal closing. A backup's tool is not in this program's process group there, so nobody else
+/// would stop it (SDB-830). Nothing can be done about `kill -9`: the tool then goes on until it
+/// writes to this program, which is gone.
 #[cfg(unix)]
 struct Told {
     interrupted: tokio::signal::unix::Signal,
     ended: tokio::signal::unix::Signal,
+    /// `None` in a run that is to outlive its terminal.
+    hung_up: Option<tokio::signal::unix::Signal>,
+}
+
+/// Whether this program was started to go on when its terminal closes, as `nohup` does: listening
+/// to that signal would undo it. Also when the system does not say.
+#[cfg(unix)]
+fn outlives_its_terminal() -> bool {
+    // The signals ignored, in hexadecimal; the first bit is SIGHUP's.
+    let ignored = if cfg!(target_os = "linux") {
+        std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|status| {
+                let line = status.lines().find_map(|l| l.strip_prefix("SigIgn:"));
+                line.map(str::to_string)
+            })
+    } else {
+        std::process::Command::new("/bin/ps")
+            .args(["-o", "ignored=", "-p", &std::process::id().to_string()])
+            .output()
+            .ok()
+            .and_then(|said| String::from_utf8(said.stdout).ok())
+    };
+    ignored
+        .and_then(|signals| u64::from_str_radix(signals.trim(), 16).ok())
+        .is_none_or(|signals| signals & 1 == 1)
 }
 
 #[cfg(unix)]
 impl Told {
     fn listen() -> std::io::Result<Self> {
         use tokio::signal::unix::{SignalKind, signal};
+        // Before anything listens, which changes the answer.
+        let hung_up = if outlives_its_terminal() {
+            None
+        } else {
+            Some(signal(SignalKind::hangup())?)
+        };
         Ok(Self {
+            hung_up,
             interrupted: signal(SignalKind::interrupt())?,
             ended: signal(SignalKind::terminate())?,
         })
     }
 
     async fn again(&mut self) {
+        let Self {
+            interrupted,
+            ended,
+            hung_up,
+        } = self;
+        let hung_up = async {
+            match hung_up {
+                Some(signal) => signal.recv().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
-            _ = self.interrupted.recv() => {}
-            _ = self.ended.recv() => {}
+            _ = interrupted.recv() => {}
+            _ = ended.recv() => {}
+            _ = hung_up => {}
         }
     }
 }
