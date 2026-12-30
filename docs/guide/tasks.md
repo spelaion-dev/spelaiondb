@@ -62,7 +62,9 @@ asks anything:
   password in the keychain, an environment variable (`env:`) or 1Password (`op://`). An SSH
   host key it has not seen fails too: connect once from the app to accept it.
 - Ctrl+C cancels the run as Cancel would: an export or a dump leaves no file behind. On Linux and
-  macOS, so does ending the program with `kill` or `timeout`. If the server does not answer, the
+  macOS, so does ending the program with `kill` or `timeout`, or closing its terminal; start it with
+  `nohup` if it must go on without the terminal. `kill -9` leaves it no time to stop: a backup's
+  tool may go on for a while, and an unfinished `.part` file stays. If the server does not answer, the
   command ends anyway some eight seconds later, or two seconds after you stop it again, and a few
   seconds more if the engine's plugin does not answer either. The history then says that the run was
   cancelled and left, since the server may go on with it.

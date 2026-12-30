@@ -10,7 +10,7 @@ use super::options::{
     ColumnStatistics, DumpContent, MysqlConsistency, MysqlDumpOptions, MysqlRestoreOptions,
     PgDumpOptions, PgFormat, PgRestoreOptions,
 };
-use super::tools::{ToolFlavor, ToolVersion};
+use super::tools::{ToolFlavor, ToolName, ToolVersion};
 
 /// Where and how a tool connects.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -470,6 +470,51 @@ fn sandbox_flag(tool: &ToolVersion) -> Option<&'static str> {
     }
 }
 
+/// The short options of `tool` that take no value, so others may follow them in one argument.
+fn short_flags(tool: ToolName) -> &'static str {
+    match tool {
+        ToolName::PgDump => "abBcCoORsvwx",
+        ToolName::PgRestore => "acCelORsvwx1",
+        ToolName::Psql => "aAbeEHlnqsStVwxXz01",
+        ToolName::Mysqldump => "aAcCdeEfFiKlnNqQRtvVxXyY",
+        ToolName::Mysql => "AbBcCEfGHiIjLmnNoqrstTUvVwWX",
+    }
+}
+
+/// Refuses the typed argument that makes `tool` ask for a password: nobody could answer it, so it
+/// would wait until it is stopped, and `psql` could take the first line of its file for one.
+pub(crate) fn refuse_password_prompt(tool: ToolName, extra: &[String]) -> Result<(), String> {
+    let long: &[&str] = match tool {
+        ToolName::PgDump | ToolName::PgRestore | ToolName::Psql => &["--password"],
+        ToolName::Mysqldump | ToolName::Mysql => {
+            &["--password", "--password1", "--password2", "--password3"]
+        }
+    };
+    let asks = |arg: &&String| {
+        if arg.starts_with("--") {
+            // They take a long option's first letters for it.
+            return arg.len() >= "--pa".len() && long.iter().any(|l| l.starts_with(arg.as_str()));
+        }
+        let Some(letters) = arg.strip_prefix('-') else {
+            return false;
+        };
+        let rest = letters.trim_start_matches(|c| short_flags(tool).contains(c));
+        match tool {
+            // Its password may follow it: then it does not ask.
+            ToolName::Mysqldump | ToolName::Mysql => rest == "p",
+            ToolName::PgDump | ToolName::PgRestore | ToolName::Psql => rest.starts_with('W'),
+        }
+    };
+    match extra.iter().take_while(|a| *a != "--").find(asks) {
+        Some(arg) => Err(format!(
+            "{arg} makes {} ask for a password, and nobody can answer it here: remove it from the \
+             extra arguments. The connection's own password is given to the tool without it",
+            tool.label()
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Splits typed extra arguments: whitespace separates them, `'…'` is literal and `"…"` takes
 /// `\"` and `\\`. Nothing is expanded: there is no shell.
 pub fn split_extra_args(text: &str) -> Result<Vec<String>, String> {
@@ -601,6 +646,34 @@ mod tests {
                 "{tool}: {args:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_argument_that_makes_a_tool_ask_for_a_password_is_refused() {
+        use ToolName::{Mysql, Mysqldump, PgDump, PgRestore, Psql};
+        let refused = |tool, text: &str| {
+            refuse_password_prompt(tool, &split_extra_args(text).unwrap()).is_err()
+        };
+        for tool in [PgDump, PgRestore, Psql] {
+            for text in ["-W", "--verbose -W", "--password", "--passw", "-xW", "-Wx"] {
+                assert!(refused(tool, text), "{tool:?} {text}");
+            }
+            for text in ["", "-w", "--no-password", "-p 5433", "-- -W", "-UW"] {
+                assert!(!refused(tool, text), "{tool:?} {text}");
+            }
+        }
+        for tool in [Mysqldump, Mysql] {
+            for text in ["-p", "-v -p", "--password", "--pass", "--password2", "-vp"] {
+                assert!(refused(tool, text), "{tool:?} {text}");
+            }
+            for text in ["", "-psecret", "--password=x", "-P 3307", "-up", "--port=1"] {
+                assert!(!refused(tool, text), "{tool:?} {text}");
+            }
+        }
+        // `-t` takes a table in pg_dump and nothing in psql.
+        assert!(!refused(PgDump, "-tW") && refused(Psql, "-tW"));
+        let said = refuse_password_prompt(PgDump, &["-W".into()]).unwrap_err();
+        assert!(said.starts_with("-W makes pg_dump ask"), "{said}");
     }
 
     #[test]

@@ -102,11 +102,19 @@ fn resolve(dir: &Path) -> ResolvedConnection {
 
 /// A backup in directory format, which the stand-in never ends.
 async fn dump(dir: PathBuf, cancel: Arc<JobCancel>) -> Result<DumpSummary, BackupError> {
+    dump_with(dir, "", cancel).await
+}
+
+async fn dump_with(
+    dir: PathBuf,
+    extra_args: &str,
+    cancel: Arc<JobCancel>,
+) -> Result<DumpSummary, BackupError> {
     let request = DumpRequest {
         tools: ToolSource::Folder(dir.join("tools")),
         folder: dir.join("out"),
         name_pattern: "shop".into(),
-        extra_args: String::new(),
+        extra_args: extra_args.into(),
         options: DumpOptions::Postgres(PgDumpOptions {
             format: PgFormat::Directory,
             ..PgDumpOptions::default()
@@ -135,6 +143,28 @@ async fn dump(dir: PathBuf, cancel: Arc<JobCancel>) -> Result<DumpSummary, Backu
 
 fn listens(worker: SocketAddr) -> bool {
     std::net::TcpStream::connect_timeout(&worker, Duration::from_millis(500)).is_ok()
+}
+
+/// SDB-841: the stand-in never ends, as a tool that waits for a password.
+#[tokio::test]
+async fn a_tool_told_to_ask_for_a_password_never_starts() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let _alone = ONE_AT_A_TIME.lock().await;
+    let setup = Setup::new("asks");
+    let asked = dump_with(
+        setup.dir.clone(),
+        "--verbose -W",
+        Arc::new(JobCancel::new()),
+    );
+    let refused = tokio::time::timeout(Duration::from_secs(30), asked)
+        .await
+        .expect("it waits for a password")
+        .unwrap_err();
+    assert!(
+        matches!(&refused, BackupError::Invalid(why) if why.contains("-W")),
+        "{refused}"
+    );
+    assert!(!setup.out().join("worker").exists() && setup.left().is_empty());
 }
 
 /// A killed process may keep its port a moment more.
