@@ -80,6 +80,7 @@
 # Redaction, repository changes and client configuration (ADR-009, ADR-022, ADR-029, ADR-030, ADR-032, ADR-033).
 /crates/spelaion-core/src/conn_test.rs                 @petilolz @frglez
 /crates/spelaion-core/src/audit.rs                     @petilolz @frglez
+/crates/spelaion-core/src/addresses.rs                 @petilolz @frglez
 /crates/spelaion-config/src/copy.rs                    @petilolz @frglez
 /crates/spelaion-config/src/relocate.rs                @petilolz @frglez
 /crates/spelaion-config/src/types.rs                   @petilolz @frglez

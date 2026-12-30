@@ -3,6 +3,7 @@
 //! `audit` table (ADR-008); clearing it is the store's `clear_audit`, which leaves a record.
 
 use std::io::Write;
+use std::ops::Range;
 use std::path::Path;
 
 use spelaion_config::atomic_file::{AtomicWriter, NewFileMode};
@@ -16,7 +17,8 @@ const MASK: &str = "'***'";
 const SECRET_WORDS: [&str; 5] = ["password", "identified by", "secret", "pwd", "token"];
 
 /// `statement` with the secrets it may carry masked: quoted literals after `PASSWORD`,
-/// `IDENTIFIED BY`, `SECRET`, `PWD` or `TOKEN`, and the password of URLs (`user:pass@host`).
+/// `IDENTIFIED BY`, `SECRET`, `PWD` or `TOKEN`, the text those names have in a JSON, and the
+/// password of URLs (`user:pass@host`).
 /// A heuristic: it catches what statements usually carry, not a determined attempt.
 pub fn redact_secrets(statement: &str) -> String {
     redact_urls(&redact_literals(statement))
@@ -34,8 +36,24 @@ fn redact_literals(text: &str) -> String {
             i += 1;
             continue;
         };
+        // As JSON and a program's own text have it: `"password": "…"`, `pwd: '…'`.
+        let name = i..word_end;
+        // The quote that closes a name in quotes starts no literal.
+        let name_end = word_end + closes_name(bytes, &name).unwrap_or(0);
+        if let Some(value) = after_name(text, name)
+            .filter(|after| text[word_end..after.value].contains(':'))
+            .and_then(|after| quoted_text(text, after.value))
+        {
+            if !value.inside.is_empty() {
+                out.push_str(&text[copied..value.inside.start]);
+                out.push_str("***");
+                copied = value.inside.end;
+            }
+            i = value.end;
+            continue;
+        }
         // SQL whitespace can separate the marker from its literal, including CRLF and LF.
-        let mut j = word_end;
+        let mut j = name_end;
         while j < bytes.len() && (is_sql_whitespace(bytes[j]) || bytes[j] == b'=') {
             j += 1;
         }
@@ -46,7 +64,7 @@ fn redact_literals(text: &str) -> String {
         }
         let escapes = prefix.is_some_and(|b| b.eq_ignore_ascii_case(&b'e'));
         let Some(&quote) = bytes.get(j).filter(|b| matches!(b, b'\'' | b'"')) else {
-            i = word_end;
+            i = name_end;
             continue;
         };
         // The literal ends at the next quote that is not doubled (nor escaped, in `E'…'`).
@@ -118,28 +136,115 @@ fn is_word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-/// `scheme://user:password@host` → `scheme://user:***@host`.
+/// A value written as text after a secret's name.
+pub(crate) struct NamedText {
+    /// What is between its quotes.
+    pub inside: Range<usize>,
+    /// Where what follows its closing quote starts, or the text's end without one.
+    pub end: usize,
+}
+
+/// What follows a secret's name.
+pub(crate) struct AfterName {
+    /// The name was in quotes, which it closes.
+    pub quoted: bool,
+    /// Where the value starts, after a `:` or `=`.
+    pub value: usize,
+}
+
+/// The run of backslashes at `at` and the quote after it: how many there are, and the quote.
+fn quote_at(bytes: &[u8], at: usize) -> Option<(usize, u8)> {
+    let slashes = bytes[at.min(bytes.len())..]
+        .iter()
+        .take_while(|b| **b == b'\\')
+        .count();
+    let quote = *bytes.get(at + slashes)?;
+    matches!(quote, b'\'' | b'"').then_some((slashes, quote))
+}
+
+/// Reads on after a name that is at `name`: the quote that closes one in quotes, and the `:` or
+/// `=` before its value. A `::` is a cast.
+pub(crate) fn after_name(text: &str, name: Range<usize>) -> Option<AfterName> {
+    let bytes = text.as_bytes();
+    let skip_spaces = |mut at: usize| {
+        while bytes.get(at).copied().is_some_and(is_sql_whitespace) {
+            at += 1;
+        }
+        at
+    };
+    let closing = closes_name(bytes, &name);
+    let at = skip_spaces(name.end + closing.unwrap_or(0));
+    let separator = *bytes.get(at)?;
+    if !matches!(separator, b':' | b'=') || (separator == b':' && bytes.get(at + 1) == Some(&b':'))
+    {
+        return None;
+    }
+    Some(AfterName {
+        quoted: closing.is_some(),
+        value: skip_spaces(at + 1),
+    })
+}
+
+/// How long the quote that closes the name at `name` is, with its backslashes, when the same one
+/// opens it.
+fn closes_name(bytes: &[u8], name: &Range<usize>) -> Option<usize> {
+    let (slashes, quote) = quote_at(bytes, name.end)?;
+    (name.start > 0 && bytes[name.start - 1] == quote).then_some(slashes + 1)
+}
+
+/// The text in quotes that starts at `at`, also inside a `Some(…)`. Its quotes may be escaped, once
+/// or more, as in a JSON inside another: a quote within it has more backslashes than they do. SQL
+/// doubles one instead.
+pub(crate) fn quoted_text(text: &str, at: usize) -> Option<NamedText> {
+    let bytes = text.as_bytes();
+    let at = if text.get(at..)?.starts_with("Some(") {
+        at + "Some(".len()
+    } else {
+        at
+    };
+    let (depth, quote) = quote_at(bytes, at)?;
+    let start = at + depth + 1;
+    let mut i = start;
+    while i < bytes.len() {
+        let slashes = bytes[i..].iter().take_while(|b| **b == b'\\').count();
+        let here = i + slashes;
+        if bytes.get(here) != Some(&quote) {
+            i = here + 1;
+            continue;
+        }
+        // Each level of escaping doubles the backslashes and adds one before the quote.
+        if slashes >= depth && ((slashes - depth) / (depth + 1)) % 2 == 1 {
+            i = here + 1;
+            continue;
+        }
+        if depth == 0 && bytes.get(here + 1) == Some(&quote) {
+            i = here + 2;
+            continue;
+        }
+        return Some(NamedText {
+            inside: start..here - slashes.min(depth),
+            end: here + 1,
+        });
+    }
+    Some(NamedText {
+        inside: start.min(bytes.len())..bytes.len(),
+        end: bytes.len(),
+    })
+}
+
+/// `scheme://user:password@host` → `scheme://user:***@host`. The user stays: who connected is what
+/// an audit is for.
 fn redact_urls(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find("://") {
-        let (head, tail) = rest.split_at(at + 3);
-        out.push_str(head);
-        let end = tail
-            .find(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '/' | ')'))
-            .unwrap_or(tail.len());
-        let authority = &tail[..end];
-        match (authority.rfind('@'), authority.find(':')) {
-            (Some(at), Some(colon)) if colon < at => {
-                out.push_str(&authority[..=colon]);
-                out.push_str("***");
-                out.push_str(&authority[at..]);
-            }
-            _ => out.push_str(authority),
+    let mut copied = 0;
+    for place in crate::addresses::credentials(text, "'\"/)") {
+        if let Some(colon) = text[place.clone()].find(':') {
+            out.push_str(&text[copied..=place.start + colon]);
+            out.push_str("***");
+            copied = place.end;
         }
-        rest = &tail[end..];
     }
-    out.push_str(rest);
+    out.push_str(&text[copied..]);
     out
 }
 
@@ -384,6 +489,46 @@ mod tests {
                 r"ALTER ROLE a PASSWORD E'it\'s secret' VALID UNTIL 'infinity'",
                 "ALTER ROLE a PASSWORD E'***' VALID UNTIL 'infinity'",
             ),
+            (
+                r#"db.createUser({user: "app", pwd: "hunter2", roles: []})"#,
+                r#"db.createUser({user: "app", pwd: "***", roles: []})"#,
+            ),
+            (
+                r#"insert into c values ('{"password" : "a\"b, c", "n": 1}')"#,
+                r#"insert into c values ('{"password" : "***", "n": 1}')"#,
+            ),
+            (
+                r#"{"body":"{\"token\":\"a\\\"b\\\\\",\"n\":1}"}"#,
+                r#"{"body":"{\"token\":\"***\",\"n\":1}"}"#,
+            ),
+            (
+                r#"{"token":"","user":"kept"}"#,
+                r#"{"token":"","user":"kept"}"#,
+            ),
+            (
+                r#"where "password" = N'x' and "token" = 'y'"#,
+                r#"where "password" = N'***' and "token" = '***'"#,
+            ),
+            (
+                r#"select "password", "token" from "users" where a = 'kept'"#,
+                r#"select "password", "token" from "users" where a = 'kept'"#,
+            ),
+            (
+                "select password::text, 'kept' from users where token = :t and a = 'kept'",
+                "select password::text, 'kept' from users where token = :t and a = 'kept'",
+            ),
+            (
+                "SELECT url('http://es1:9200,http://user:pw@es2:9200')",
+                "SELECT url('http://es1:9200,http://user:***@es2:9200')",
+            ),
+            (
+                "SELECT url('http://a:pa@es1:9200;http://b:p#b?@es2:9200/x')",
+                "SELECT url('http://a:***@es1:9200;http://b:***@es2:9200/x')",
+            ),
+            (
+                r#"{"u":"https:\/\/user:pw@host\/x"}"#,
+                r#"{"u":"https:\/\/user:***@host\/x"}"#,
+            ),
             ("password = name", "password = name"),
             ("password = n", "password = n"),
             (
@@ -392,6 +537,8 @@ mod tests {
             ),
         ] {
             assert_eq!(redact_secrets(sql), expect, "{sql}");
+            // What is masked is masked again when it is read.
+            assert_eq!(redact_secrets(expect), expect, "{sql}");
         }
     }
 
