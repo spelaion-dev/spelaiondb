@@ -144,8 +144,10 @@
   the groups, with one folder `WorkspaceInfo::problems` still has all), `trust_workspace(root)`
   for any open folder (as opened or its canonical root), `repository_programs(root)` (what that
   folder's files can start, the list `TrustDialog` shows before Trust and waits for; the page
-  never builds or filters it, SDB-507), and `open_workspace`, which closes
-  every other open folder first (the page no longer calls it; kept for raw callers). In the
+  never builds or filters it, SDB-507). A folder's `root` follows the repository that is there
+  when it is read again (`OpenFolders::install`) and stays while there is none, so it is always the
+  one that its connections, sessions and tabs name; two folders that turn out to be in one
+  repository become one (SDB-837). In the
   page (SDB-502), `folders.ts`'s `addFolder` and `closeFolder` are the only ways folders
   change: from the folder menu, a recent folder, the palette, a launch, an explorer group's
   Close. Both run inside `tabPersistence.ts`'s `whileFoldersChange`, which writes the tabs
@@ -160,7 +162,10 @@
   comes back), loses nothing. `folders_with_unread_tabs` lists them, by root; `folders.ts` asks
   each time the folders were read again (`readTabsOfNewRepositories`) and reads them, but those
   the person left for later, which wait until the folder is opened again. At the start folders change
-  only once the tabs of last time are read (`whileFoldersChange`). A disk that does not answer holds
+  only once the tabs of last time are read (`whileFoldersChange`). While none are sent, there or at
+  the start, `keepTabs` waits for the tabs with SQL written since, within the limit of
+  `keptInTime`; past it, the question names those only (`onlyNotSent`, SDB-838), and says of each
+  whether all of it is lost or its last changes (`neverKept`). A disk that does not answer holds
   neither for more than 10 seconds (SDB-830): `add_folder` reads the folder without the lock
   (`ReadFolder::read_in_time`) and fails, and a tab whose file is there comes back with its kept text,
   as unsaved (`files_now`). Closing

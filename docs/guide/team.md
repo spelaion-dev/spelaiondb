@@ -62,8 +62,11 @@ recent folder, the command palette, or `spelaion-desktop <folder>` from a termin
   again. If they cannot be read then, SpelaionDB tells you why: **Go on without them** leaves them as
   they are until you open the folder once more, and its new tabs are not saved until then. Before
   you quit or close that folder, SpelaionDB names the new tabs that you would lose.
-- If you open a folder on a branch without its `.spelaion`, its tabs wait: they come back when you
-  are on a branch that has it and open the folder again.
+- If you open a folder on a branch without its `.spelaion`, its tabs wait. Once you are on a branch
+  that has it, they come back when you open the folder again, or by themselves when SpelaionDB next
+  reads its connections, for example after you save one.
+- A folder that you open inside a repository is the whole repository, also when its `.spelaion`
+  appears later: its connections and tabs close with it.
 - The open folders open again at the next start.
 
 To verify the team's server keys, see [Shared SSH host keys](team-ssh-host-keys.md); to check the
