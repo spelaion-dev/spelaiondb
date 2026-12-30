@@ -906,6 +906,19 @@ fn system_keychain_round_trip() {
         .keychain_delete(&entry.account)
         .expect("deleting the entry");
     assert_eq!(entry.read(), None);
+
+    // One saved when the app was called SpelunkDB is read, and does not come back once deleted.
+    let old = keyring_core::Entry::new("SpelunkDB", &entry.account).unwrap();
+    old.set_password("test-old-value").expect("storing it");
+    assert_eq!(entry.read().as_deref(), Some("test-old-value"));
+    SystemBackend
+        .keychain_delete(&entry.account)
+        .expect("deleting the entry and its old copy");
+    assert_eq!(entry.read(), None);
+    assert!(matches!(
+        old.get_password(),
+        Err(keyring_core::Error::NoEntry)
+    ));
 }
 
 /// Regression: on Windows, Rust escapes quotes as `\"` and `cmd.exe` does not understand it.
