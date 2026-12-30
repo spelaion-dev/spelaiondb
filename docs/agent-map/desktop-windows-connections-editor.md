@@ -138,9 +138,8 @@
   `reload` loads each folder again on its own and installs it only into the same opening of
   that folder. Each `DesktopSession` records its connection's folder; `close_folder` closes
   that folder's sessions and no other (`open_folders::sessions_of`), personal ones stay.
-  Commands: `add_folder` (closes nothing; returns the folder's root and whether it was not
-  open before), `close_folder`, `list_folders` (each with its trust and its own problems; the
-  personal layer's once, as `personal_problems`, split by `Config::problems_of` in
+  Commands: `add_folder` (closes nothing; returns the folder's root), `close_folder`,
+  `list_folders` (each with its trust and its own problems; the personal layer's once, as `personal_problems`, split by `Config::problems_of` in
   `spelaion-config`, SDB-530: with several folders the explorer lists them in one banner above
   the groups, with one folder `WorkspaceInfo::problems` still has all), `trust_workspace(root)`
   for any open folder (as opened or its canonical root), `repository_programs(root)` (what that
@@ -153,9 +152,13 @@
   first and sends none until the tabs on screen match the open folders again: adding puts the
   folder's kept tabs back (`restore_tabs_for_workspace(folder)`, each at its kept
   `position`), closing takes its tabs out without letting Ctrl+Shift+T reopen them, once the core
-  closed it. The core's `UnreadTabs` (SDB-827) holds each folder that `add_folder` opened until
-  `restore_tabs_for_workspace` gave its tabs or `discard_kept_tabs` gave them up: `save_tabs` writes
-  nothing of it, and fails when there are new tabs of it. Closing
+  closed it. The core's `WindowTabs` (SDB-827, SDB-829) knows whose kept tabs the window has:
+  those `restore_tabs_for_workspace` gave it or `discard_kept_tabs` gave up. `save_tabs` writes
+  nothing of any other folder, and fails when there are new tabs of it, so a new way of opening a
+  folder, or a folder that becomes a repository while it is open (its branch with `.spelaion`
+  comes back), loses nothing. `folders_with_unread_tabs` lists them, by root; `folders.ts` asks
+  each time the folders were read again (`readTabsOfNewRepositories`) and reads them, but those
+  the person left for later, which wait until the folder is opened again. Closing
   asks only about that folder's tabs (`confirmLeaving`'s `among`). `confirmLeaving` (quitting,
   installing an update,
   a folder closing, a connection window closing) also lists diagram tabs whose `diagramModified`
