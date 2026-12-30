@@ -192,10 +192,16 @@
   `restore_tabs_for_workspace` restores every open folder's and the window's, in the window's
   order. So a tab on a personal connection, or none, stays across a change of folder, and the
   page never names a folder key itself. History and saved queries list every open folder's
-  (`library.rs`'s `open_scopes`). Every command that takes a connection finds it with
+  (`library.rs`'s `open_scopes`), and a query is saved under its tab's connection's folder
+  (`save_snippet`). Every command that takes a connection finds it with
   `AppState::connection_config` (SDB-502): the configuration of the open folder its identity
   names (the shown one for a personal connection), then `connection_in`; never
-  `connection_in(&state.config())`, which only knows the shown folder. Where a new or imported
+  `connection_in(&state.config())`, which only knows the shown folder. What starts from a session
+  reads its own folder (`DesktopSession::folder`) with `session_config`: the explorer's other
+  databases, and a session made from another one (`connect_from_session`, decided in
+  `from_source`), which is refused once that folder is closed (SDB-846). Another folder may have
+  a connection of the same id, so `state.config()` is only for the personal layer (waivers, port
+  range, masking, personal connections) and for what the page shows. Where a new or imported
   repository connection goes is `folder_config(repository)` (`add_connection`'s and the
   import's `repository`, the shown folder when none). The add / edit form reads the same folder
   (SDB-529, ADR-075 point 4): `AddConnection.tsx`'s `formFolder` (the edited connection's, the
