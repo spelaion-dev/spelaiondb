@@ -129,6 +129,16 @@ app moves a connection, it stages its restriction at the destination as well.
       directory, or one on the `PATH`.
     - **An AppImage** runs from a mount that changes on every start, so its neighbour is never
       used: the `.deb` or the CLI on the `PATH` are the way on Linux.
+    - **A command that goes away when the app closes is never written (2026-12-30, SDB-828),**
+      wherever it is found: a client keeps the path. An AppImage's start puts its own folder first
+      in the `PATH`, and after an update the folder of the one before is still there. So nothing
+      inside `$APPDIR`, a `.mount_…` or an `appimage_extracted_…` folder counts, by its name or by
+      where a link leads, nor on macOS an app still in the image it was downloaded in or in the
+      copy that macOS makes of one that was not moved (`AppTranslocation`).
+    - **An entry that already has such a command** is shown as "Does not work", and its button
+      puts it right: with the command that stays or, when there is none, by taking our entry out.
+      Both follow point 10: the change is shown first, only our entry changes and a backup is kept.
+      Nothing is taken out without that click, and no other entry is.
     - Moving the app (or a new install path) leaves the old path in the clients' files; the
       card then says "Set up with another command" and offers to update it.
 12. **Tests and the smoke test never touch the user's files:** `SPELAION_MCP_CLIENTS_HOME`

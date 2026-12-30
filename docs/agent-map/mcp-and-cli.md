@@ -87,7 +87,10 @@
   fingerprint); the new file and the backup keep the old file's mode (owner-only when new) and
   a symbolic link stays a link. Tests and the smoke test point it at
   `SPELAION_MCP_CLIENTS_HOME`, never at the user's files; `SPELAION_CLI` names the `spelaiondb` it installs. The installers ship the CLI
-  next to the app (`externalBin`, only in `tauri.release.conf.json`).
+  next to the app (`externalBin`, only in `tauri.release.conf.json`). `find_cli` never gives one
+  that goes away when the app closes (`$APPDIR`, `is_fleeting`), wherever it finds it, and an entry
+  that has one is `InstallState::Fleeting`: `plan_change` replaces its command or, without one to
+  give, takes the entry out (SDB-828).
   Every MCP tool call goes to the store's append-only `audit` table with its tool, its
   process's session and its connection's folder (`audit.folder`, ADR-075: the canonical root
   of the folder the server serves for a repository connection, none for a personal one or for

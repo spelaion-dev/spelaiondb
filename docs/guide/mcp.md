@@ -39,8 +39,13 @@ The **MCP server** page (the plug icon above Settings) sets up Claude Desktop, C
 Codex, Cursor, Windsurf and Antigravity with one click. It shows the change to the client's file
 first, keeps a backup and touches only its own entry.
 
-The installers put the `spelaiondb` command next to the app. For another client, give it
-`spelaiondb mcp` as an MCP server; in Claude Code, for example:
+The installers put the `spelaiondb` command next to the app. An app that runs from an AppImage has
+none to give, because its folder is gone when it closes: install the `.deb` or `.rpm` package. On
+macOS, move the app to Applications first. A client that shows **Does not work** was given a command
+of that kind: press **Update configuration** or, if there is no other command, **Remove
+configuration**.
+
+For another client, give it `spelaiondb mcp` as an MCP server; in Claude Code, for example:
 
 ```bash
 claude mcp add spelaiondb -- spelaiondb mcp
