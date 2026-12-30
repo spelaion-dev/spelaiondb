@@ -1116,6 +1116,89 @@ fn drafts_never_overwrite_and_undo_the_file_if_the_keychain_fails() {
     );
 }
 
+/// What the keychain of a [`FakeBackend`] holds under `account`.
+fn held(backend: &FakeBackend, account: &str) -> Option<String> {
+    backend.keychain.lock().unwrap().get(account).cloned()
+}
+
+/// Whatever is saved under the name of a connection that does not exist was another's (SDB-847).
+#[test]
+fn a_new_connection_only_has_the_password_typed_for_it() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("leftover-new");
+    let config = load(Some(&fx.repo()), &fx.user());
+    let account = repo_account(&fx, "prod/eu/orders-prod");
+    let path = fx
+        .repo()
+        .join(".spelaion/connections/prod/eu/orders-prod.toml");
+    let leftover = || FakeBackend {
+        keychain: Mutex::new(BTreeMap::from([(account.clone(), "another's".into())])),
+        ..FakeBackend::default()
+    };
+    let mut draft = postgres_draft();
+    draft.password = PasswordChoice::Keychain;
+    for (typed, kept) in [
+        (None, None),
+        (Some(Secret::new("")), None),
+        (Some(Secret::new("typed")), Some("typed")),
+    ] {
+        let backend = leftover();
+        add_connection(&config, &draft, typed.as_ref(), &backend).unwrap();
+        assert_eq!(held(&backend, &account).as_deref(), kept);
+        // One that is there already is refused, and keeps its own.
+        assert!(add_connection(&config, &draft, None, &backend).is_err());
+        assert_eq!(held(&backend, &account).as_deref(), kept);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    // What cannot be forgotten is said, and no connection is left that would use it.
+    let locked = FakeBackend {
+        fail_keychain: true,
+        ..leftover()
+    };
+    let error = add_connection(&config, &draft, None, &locked).unwrap_err();
+    assert!(matches!(error, ResolveError::Secret { .. }), "{error}");
+    assert!(!path.exists());
+    // Without a keychain there is nothing to forget.
+    let none = FakeBackend {
+        no_keychain: true,
+        ..FakeBackend::default()
+    };
+    add_connection(&config, &draft, None, &none).unwrap();
+}
+
+#[test]
+fn a_connection_that_starts_saving_its_password_only_has_the_one_typed() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("leftover-edited");
+    let account = repo_account(&fx, "prod/eu/orders-prod");
+    let backend = FakeBackend::default();
+    let mut draft = postgres_draft();
+    let edit = |draft: &ConnectionDraft, typed: Option<&str>| {
+        let config = load(Some(&fx.repo()), &fx.user());
+        let typed = typed.map(Secret::new);
+        let id = ws("prod/eu/orders-prod");
+        spelaion_config::update_connection(&config, &id, draft, typed.as_ref(), &backend).unwrap();
+    };
+    draft.password = PasswordChoice::Prompt;
+    let config = load(Some(&fx.repo()), &fx.user());
+    add_connection(&config, &draft, None, &backend).unwrap();
+    for (typed, kept) in [(None, None), (Some("typed"), Some("typed"))] {
+        draft.password = PasswordChoice::Prompt;
+        edit(&draft, None);
+        backend
+            .keychain_set(&account, "another's")
+            .expect("saving the leftover");
+        draft.password = PasswordChoice::Keychain;
+        edit(&draft, typed);
+        assert_eq!(held(&backend, &account).as_deref(), kept);
+    }
+    // One that saved it already keeps it when none is typed.
+    draft.description = "Edited".into();
+    edit(&draft, None);
+    assert_eq!(held(&backend, &account).as_deref(), Some("typed"));
+}
+
 #[test]
 fn invalid_drafts_explain_what_is_wrong() {
     let _turn = crate::serial::file_turn(module_path!());
@@ -2166,6 +2249,66 @@ fn new_tunnels_are_written_without_secrets_and_load_back() {
         add_tunnel(&config, &draft, &TunnelPasswords::default(), &backend).is_err(),
         "never overwrites"
     );
+}
+
+#[test]
+fn a_network_profile_only_has_the_passwords_typed_for_it() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("leftover-tunnel");
+    let hop_of = |i| repo_hop(&fx, "bastion-eu", i);
+    let config = load(Some(&fx.repo()), &fx.user());
+    let proxy = proxy_account(&config, Source::Workspace, "bastion-eu");
+    let path = fx.repo().join(".spelaion/tunnels/bastion-eu.toml");
+    let backend = FakeBackend::default();
+    let leave = || {
+        for account in [hop_of(0), hop_of(1), proxy.clone()] {
+            backend.keychain_set(&account, "another's").unwrap();
+        }
+    };
+    let saves_password = |draft: &mut TunnelDraft, i: usize| {
+        draft.hops[i].auth = vec![SshAuth::Password];
+        draft.hops[i].password = PasswordChoice::Keychain;
+    };
+    let mut draft = two_hop_tunnel();
+    saves_password(&mut draft, 0);
+    draft.proxy = Some(proxy_draft("proxy.example.com"));
+
+    leave();
+    let typed = vec![None, Some(Secret::new("typed"))].into();
+    add_tunnel(&config, &draft, &typed, &backend).unwrap();
+    assert_eq!(held(&backend, &hop_of(0)), None);
+    assert_eq!(held(&backend, &hop_of(1)).as_deref(), Some("typed"));
+    assert_eq!(held(&backend, &proxy), None);
+    std::fs::remove_file(&path).unwrap();
+
+    // What cannot be forgotten is said, and no profile is left that would use it.
+    let locked = FakeBackend {
+        fail_keychain: true,
+        ..FakeBackend::default()
+    };
+    let none = TunnelPasswords::default();
+    let error = add_tunnel(&config, &draft, &none, &locked).unwrap_err();
+    assert!(matches!(error, ResolveError::Secret { .. }), "{error}");
+    assert!(!path.exists());
+
+    // An edit that starts saving one, in a hop it had, a new one or the proxy.
+    let mut before = two_hop_tunnel();
+    before.hops.truncate(1);
+    add_tunnel(&config, &before, &none, &backend).unwrap();
+    leave();
+    let config = load(Some(&fx.repo()), &fx.user());
+    update_tunnel(
+        &config,
+        Source::Workspace,
+        "bastion-eu",
+        &draft,
+        &typed,
+        &backend,
+    )
+    .unwrap();
+    assert_eq!(held(&backend, &hop_of(0)), None);
+    assert_eq!(held(&backend, &hop_of(1)).as_deref(), Some("typed"));
+    assert_eq!(held(&backend, &proxy), None);
 }
 
 #[test]

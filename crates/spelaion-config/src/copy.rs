@@ -467,8 +467,7 @@ pub fn paste_connection(
         {
             continue;
         }
-        // The form's own checks and writing; no password is typed, so the keychain is not
-        // touched.
+        // The form's own checks and writing; no password is typed, so it starts without any.
         let id = add_connection(config, &draft, None, backend).map_err(|e| match e {
             ResolveError::Config(e) => from_clipboard(e),
             other => other,
