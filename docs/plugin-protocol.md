@@ -235,7 +235,10 @@ waits before reading more from the server. Schemas, notices and the end of the s
 credit. This is what keeps a large result from filling the core's memory.
 
 `stream.drop` (`{"stream":4}`) says the core will read no more of that stream: the plugin
-stops it as if its consumer had gone (it does not cancel anything else on the session).
+stops it as if its consumer had gone (it does not cancel anything else on the session). It may
+arrive before the `execute` is answered, when the core no longer waits for the statement: the
+plugin keeps it until it answers, because a `cancel` for it may come next. `close` does let go of
+it: the plugin does not keep the session's connection open for a statement that did not answer.
 
 ### Cancelling
 `cancel` (`{"session":1}`) is a request: it interrupts what that session is running, as the

@@ -317,6 +317,55 @@ async fn a_result_nobody_finishes_reading_stops_in_the_plugin() {
     assert_eq!(first, later, "the dropped result went on being produced");
 }
 
+/// SDB-867: closing a session whose statement had not answered left it, and its connection, in the
+/// plugin until the engine answered.
+#[tokio::test]
+async fn a_closed_session_lets_go_of_a_statement_that_did_not_answer() {
+    let plugin = Plugin::new(PROGRAM);
+    let watching = connect(&plugin).await;
+    let connection = connect(&plugin).await;
+    assert_eq!(one(watching.as_ref(), "open").await, "2");
+    let options = ExecOptions::default();
+    let waited = tokio::time::timeout(
+        Duration::from_millis(300),
+        connection.execute("sleep-unanswered", &options),
+    )
+    .await;
+    assert!(waited.is_err(), "it has no answer");
+    // The session goes on, and closes when it is asked to.
+    assert_eq!(one(connection.as_ref(), "engine").await, "test");
+    drop(connection);
+    within(async {
+        while one(watching.as_ref(), "open").await != "1" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+}
+
+/// SDB-867: when an agent runs out of time, the core lets go of the statement first, then sends its
+/// cancel, then rolls back. The cancel must find the statement still in the driver, or the engine
+/// goes on with it and the rollback waits behind it.
+#[tokio::test]
+async fn a_cancel_still_finds_the_statement_that_the_core_let_go_of() {
+    let plugin = Plugin::new(PROGRAM);
+    let connection = connect(&plugin).await;
+    let options = ExecOptions::default();
+    for _ in 0..20 {
+        let waited = tokio::time::timeout(
+            Duration::from_millis(20),
+            connection.execute("numbered-unanswered", &options),
+        )
+        .await;
+        assert!(waited.is_err(), "it has no answer");
+        // Time for the plugin to read that it was let go of.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        within(connection.cancel_handle().cancel()).await.unwrap();
+        let next = within(async { one(connection.as_ref(), "after-the-one-before").await }).await;
+        assert_eq!(next, "ran");
+    }
+}
+
 // ------------------------------------------------------------------------ cancel
 
 #[tokio::test]
