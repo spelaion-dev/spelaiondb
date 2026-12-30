@@ -105,13 +105,17 @@
   once (a watcher in `Tunnel::new`), leaving the state and its reason as they are, and nothing
   is restarted. On Windows a child the command starts usually inherits its output pipe, so
   the end of that output is no sign that the command has exited: kubectl's exit is read with
-  `Child::wait`. `TunnelPool::close_all` (the app's exit) closes the SSH tunnels (hop commands
-  and SSM sessions) and the Kubernetes ones, all at once, so that programs that cannot be ended
-  hold the exit for one `STOP_WAIT` and not one each (SDB-825). Tests: `process_tree.rs`'s own; `tests/tunnel.rs`'s
+  `Child::wait`. `TunnelPool::close_all` (the app's exit) stops the programs that run before a
+  route (`[before]`), the SSH tunnels (hop commands and SSM sessions) and the Kubernetes ones, all
+  at once, so that programs that cannot be ended hold the exit for one `STOP_WAIT` in all
+  (SDB-825, SDB-826): whatever is added to it joins that wait, never one before or after it. It
+  first gives up every route that is still opening, and none opens after it: `start_tunnel` runs
+  inside `TunnelPool::until_ended`, because an opening holds the pool's lock while it connects, and
+  it may be waiting for the answer to a question whose window is gone. Tests: `process_tree.rs`'s own; `tests/tunnel.rs`'s
   SDB-511 section runs the stand-in `tests/support/fake_hop.rs` (`spelaion-test-fake-hop`, which
   starts a child) for a failed, timed-out and cancelled opening with no server, and a close and a
   lost hop against the bastions; `spelaion-core`'s `tests/kube.rs` uses the fake kubectl's
-  `+child` resources.
+  `+child` resources, and its `tests/app_exit.rs` ends the app while a route opens.
   AWS SSM (ADR-050) is a tunnel file's `[ssm]` table: `ssm.rs` runs `aws ssm start-session` with
   an argument list (values checked, options as `--name=value`) and stops the CLI and its plugin
   together through `ProcessTree`, a close waiting until both
