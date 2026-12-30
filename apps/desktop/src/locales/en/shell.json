@@ -734,7 +734,9 @@
       "fileRun_one": "An SQL file",
       "fileRun_other": "{{count}} SQL files",
       "task_one": "A saved task",
-      "task_other": "{{count}} saved tasks"
+      "task_other": "{{count}} saved tasks",
+      "databaseChange_one": "A change to a database",
+      "databaseChange_other": "{{count}} changes to databases"
     },
     "lost": "What was not finished is lost, and a file or a table may be left half done.",
     "hint": "To let it finish, press Cancel and wait.",

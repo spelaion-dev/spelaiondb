@@ -5416,7 +5416,12 @@ export type JobKind =
 /**  A schema comparison's reads (ADR-070). */
 "schemaCompare" | 
 /**  A saved task's run (ADR-089). */
-"task";
+"task" | 
+/**
+ *  A change made from a form or a dialog: a table's structure, a schema, an object, an
+ *  account or its privileges.
+ */
+"databaseChange";
 
 /**
  *  How a job ended (ADR-060): the one answer of every command that runs a job of the core (an

@@ -9733,6 +9733,98 @@ try {
     await page.keyboard.press("Control+w");
   }
 
+  // Before the servers' steps, so that CI runs it (SDB-841).
+  step("quitting or installing an update while an export or a change to a table's structure runs asks first; Cancel leaves it running");
+  {
+    const shown = page.locator(".tab-panel:not([hidden])");
+    const activeTab = page.locator(".tabbar .tab.active");
+    const shotBoth = async (name) => {
+      await shot(`${name}-light`);
+      await darkShot(`${name}-dark`);
+    };
+    // An export that never ends is asked about first, on its own, and Cancel leaves it running
+    // (ADR-121).
+    await newQuery("Shop (SQLite)", "with recursive forever(i) as (select 1 union all select i + 1 from forever) select i from forever;");
+    await run(shown);
+    await shown.locator(".export-button").getByRole("button", { name: "Export…" }).click();
+    const endless = page.getByRole("dialog", { name: "Export result" });
+    await endless.waitFor();
+    await chooseExportFormat(endless, "csv");
+    await endless.getByRole("radio", { name: "Every row: run the query again" }).check();
+    await page.evaluate((path) => { window.__spelaionSavePath = path; }, join(userDir, "endless.csv"));
+    await endless.getByRole("button", { name: "Export…" }).click();
+    await endless.locator(".export-progress").waitFor();
+    requestClose(app.pid);
+    const cut = page.getByRole("dialog", { name: "Quit while work is running?" });
+    await cut.waitFor();
+    assert.match(await cut.locator(".choice-message").innerText(), /will be cut short:\s+An export\s/);
+    await cut.getByRole("button", { name: "Quit and stop it" }).waitFor();
+    await shotBoth("11d2-quit-work-running");
+    await cut.getByRole("button", { name: "Cancel", exact: true }).click();
+    await cut.waitFor({ state: "detached" });
+    assert.equal(app.exitCode, null, "Cancel keeps the app open");
+    assert.ok(await endless.locator(".export-progress").isVisible(), "the export goes on");
+    // Installing an update asks the same (SDB-830).
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "install-requested", payload: {} }));
+    const cutToInstall = page.getByRole("dialog", { name: "Install the update while work is running?" });
+    await cutToInstall.waitFor();
+    assert.match(await cutToInstall.locator(".choice-message").innerText(), /will be cut short:\s+An export\s/);
+    await cutToInstall.getByRole("button", { name: "Install and stop it" }).waitFor();
+    await shotBoth("11d3-install-work-running");
+    await cutToInstall.getByRole("button", { name: "Cancel", exact: true }).click();
+    await cutToInstall.waitFor({ state: "detached" });
+    assert.ok(await endless.locator(".export-progress").isVisible(), "the export goes on");
+    await endless.getByRole("button", { name: "Cancel export" }).click();
+    await endless.locator(".export-progress").waitFor({ state: "detached" });
+    await endless.getByRole("button", { name: "Close dialog" }).click();
+    await endless.waitFor({ state: "detached" });
+    await page.evaluate(() => delete window.__spelaionSavePath);
+    // Its query may still be running: stopped, so closing the tab asks nothing.
+    const stopEndless = page.getByRole("button", { name: "Cancel query" });
+    if (await stopEndless.isVisible()) await stopEndless.click();
+    await activeTab.locator(".tab-running").waitFor({ state: "detached" });
+    const endlessTab = await activeTab.elementHandle();
+    await page.keyboard.press("Control+w");
+    await page.waitForFunction((tab) => !tab.isConnected, endlessTab);
+    // A table made from the form, which waits for the lock another program has on the file.
+    const node = page.locator(".connection-row", { hasText: "Shop (SQLite)" }).locator("xpath=..");
+    for (const name of ["Expand or collapse Shop (SQLite)", null, "Tables"]) {
+      const toggle = name === "Tables" ? node.getByRole("treeitem", { name, exact: true })
+        : name ? node.getByRole("button", { name, exact: true }) : node.getByRole("treeitem", { name: "main", exact: true });
+      await toggle.waitFor();
+      if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+    }
+    await node.getByRole("treeitem", { name: "Tables", exact: true }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "New table…" }).click();
+    const newTable = page.getByRole("dialog", { name: "New table in main" });
+    await newTable.getByLabel("Table name").fill("made_while_quitting");
+    await newTable.getByLabel("SQL that will run").filter({ hasText: "CREATE TABLE made_while_quitting" }).waitFor();
+    const { DatabaseSync } = await import("node:sqlite");
+    const other = new DatabaseSync(join(demo, "data", "shop.db"));
+    try {
+      other.exec("begin immediate");
+      await newTable.getByRole("button", { name: "Create table" }).click();
+      requestClose(app.pid);
+      await cut.waitFor();
+      const text = await cut.locator(".choice-message").innerText();
+      assert.match(text, /will be cut short:\s+A change to a database\s/);
+      await cut.getByRole("button", { name: "Cancel", exact: true }).click();
+      await cut.waitFor({ state: "detached" });
+    } finally {
+      // Before SQLite gives up waiting, five seconds after it started.
+      other.exec("rollback");
+      other.close();
+    }
+    assert.equal(app.exitCode, null, "Cancel keeps the app open");
+    await newTable.waitFor({ state: "detached" });
+    const made = node.getByRole("treeitem", { name: "made_while_quitting", exact: true });
+    await made.waitFor();
+    await made.focus();
+    await page.keyboard.press("Delete");
+    await page.getByRole("dialog", { name: "Drop made_while_quitting?" }).getByRole("button", { name: "Drop", exact: true }).click();
+    await made.waitFor({ state: "detached" });
+  }
+
   step("SQL files: Ctrl+O opens one, the unsaved marker, Ctrl+S keeps its encoding and line endings, a change on disk asks, save as, closing asks, recent files");
   {
     const sqlDir = join(userDir, "sql files");
@@ -17481,50 +17573,6 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await shown.getByText("Updated: 1", { exact: false }).waitFor();
     await activeTab.locator(".dot-connected").waitFor();
     await page.locator('.connection-row:has-text("Shop (SQLite)")').waitFor();
-    // An export that never ends is asked about first, on its own, and Cancel leaves it running
-    // (ADR-121).
-    await newQuery("Shop (SQLite)", "with recursive forever(i) as (select 1 union all select i + 1 from forever) select i from forever;");
-    await run(shown);
-    await shown.locator(".export-button").getByRole("button", { name: "Export…" }).click();
-    const endless = page.getByRole("dialog", { name: "Export result" });
-    await endless.waitFor();
-    await chooseExportFormat(endless, "csv");
-    await endless.getByRole("radio", { name: "Every row: run the query again" }).check();
-    await page.evaluate((path) => { window.__spelaionSavePath = path; }, join(userDir, "endless.csv"));
-    await endless.getByRole("button", { name: "Export…" }).click();
-    await endless.locator(".export-progress").waitFor();
-    requestClose(app.pid);
-    const cut = page.getByRole("dialog", { name: "Quit while work is running?" });
-    await cut.waitFor();
-    assert.match(await cut.locator(".choice-message").innerText(), /will be cut short:\s+An export\s/);
-    await cut.getByRole("button", { name: "Quit and stop it" }).waitFor();
-    await shotBoth("11d2-quit-work-running");
-    await cut.getByRole("button", { name: "Cancel", exact: true }).click();
-    await cut.waitFor({ state: "detached" });
-    assert.equal(app.exitCode, null, "Cancel keeps the app open");
-    assert.ok(await endless.locator(".export-progress").isVisible(), "the export goes on");
-    // Installing an update asks the same (SDB-830).
-    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "install-requested", payload: {} }));
-    const cutToInstall = page.getByRole("dialog", { name: "Install the update while work is running?" });
-    await cutToInstall.waitFor();
-    assert.match(await cutToInstall.locator(".choice-message").innerText(), /will be cut short:\s+An export\s/);
-    await cutToInstall.getByRole("button", { name: "Install and stop it" }).waitFor();
-    await shotBoth("11d3-install-work-running");
-    await cutToInstall.getByRole("button", { name: "Cancel", exact: true }).click();
-    await cutToInstall.waitFor({ state: "detached" });
-    assert.ok(await endless.locator(".export-progress").isVisible(), "the export goes on");
-    await endless.getByRole("button", { name: "Cancel export" }).click();
-    await endless.locator(".export-progress").waitFor({ state: "detached" });
-    await endless.getByRole("button", { name: "Close dialog" }).click();
-    await endless.waitFor({ state: "detached" });
-    await page.evaluate(() => delete window.__spelaionSavePath);
-    // Its query may still be running: stopped, so closing the tab asks nothing.
-    const stopEndless = page.getByRole("button", { name: "Cancel query" });
-    if (await stopEndless.isVisible()) await stopEndless.click();
-    await activeTab.locator(".tab-running").waitFor({ state: "detached" });
-    const endlessTab = await activeTab.elementHandle();
-    await page.keyboard.press("Control+w");
-    await page.waitForFunction((tab) => !tab.isConnected, endlessTab);
     // A query running in another tab: one question names both tabs, and Cancel stops nothing.
     await newQuery("Shop (SQLite)", "with recursive quit_spin(i) as (select 1 union all select i + 1 from quit_spin) select count(*) from quit_spin;");
     await run(shown);

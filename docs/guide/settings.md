@@ -34,8 +34,9 @@ row changes or a diagram were not saved, SpelaionDB asks first, as it does when 
 **Cancel** installs nothing, and you can install the update later.
 
 It also asks, when you quit or install an update, if an export, an import, a copy of a table, a
-backup, a restore, an SQL file or a saved task is still running. Going on stops it, and a file or a
-table may be left half done. **Cancel** lets it finish.
+backup, a restore, an SQL file, a saved task or a change to a database (a new table or a change to
+its structure, for example) is still running. Going on stops it, and a file or a table may be left
+half done. **Cancel** lets it finish.
 
 It asks only about what runs in the app. On Windows, installing an update also closes the
 `spelaiondb` command line without asking: a [scheduled task](tasks.md#running-tasks-on-a-schedule)

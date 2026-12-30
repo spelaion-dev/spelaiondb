@@ -1,6 +1,6 @@
 //! The desktop's one registry of running work (SDB-369, ADR-060): exports, data searches,
-//! column statistics, imports, backups and restores, file runs, connection tests, row loads and
-//! plugin installs.
+//! column statistics, imports, backups and restores, file runs, connection tests, row loads,
+//! plugin installs and changes to a database.
 //!
 //! - **The id is the registry's, never the page's.** A job command takes a `job` channel and
 //!   sends the job's ticket on it as soon as the job starts; the page keeps no counter and only
@@ -47,6 +47,9 @@ pub enum JobKind {
     SchemaCompare,
     /// A saved task's run (ADR-089).
     Task,
+    /// A change made from a form or a dialog: a table's structure, a schema, an object, an
+    /// account or its privileges.
+    DatabaseChange,
 }
 
 impl JobKind {
@@ -61,7 +64,8 @@ impl JobKind {
             | Self::Backup
             | Self::Restore
             | Self::FileRun
-            | Self::Task => true,
+            | Self::Task
+            | Self::DatabaseChange => true,
             Self::DataSearch
             | Self::ColumnStats
             | Self::ConnectionTest
@@ -155,6 +159,7 @@ mod tests {
             (JobKind::Restore, true),
             (JobKind::FileRun, true),
             (JobKind::Task, true),
+            (JobKind::DatabaseChange, true),
             (JobKind::DataSearch, false),
             (JobKind::ColumnStats, false),
             (JobKind::ConnectionTest, false),

@@ -336,7 +336,7 @@ pub async fn export_audit(
         AuditFormatItem::Json => spelaion_core::audit::AuditFormat::Json,
     };
     let count = entries.len();
-    tokio::task::spawn_blocking(move || {
+    crate::jobs::write_listed(&state.jobs, crate::jobs::JobKind::Export, move || {
         spelaion_core::audit::export_audit(&entries, format, std::path::Path::new(&path))
             .map_err(|e| format!("could not write {path}: {e}"))
     })

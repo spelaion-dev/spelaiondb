@@ -27,6 +27,17 @@ could leave half a file or a table with a part of its rows.
    app's, not a tab's, and closing a connection's window first could already cut it.
 5. **Going on cuts it at once, as before.** Cancel leaves it running.
 
+## Changes to a database, and every file the app writes (2026-12-30, SDB-841)
+
+- **A change to a database made from a form or a dialog asks too** (`JobKind::DatabaseChange`): a
+  table created or altered, a schema created, an object renamed, emptied or dropped, an account and
+  its privileges. It may be several statements, and an engine without transactions for them is left
+  with only some of them done. It also asks where a transaction would undo it, as in point 1.
+- **So does every file the app writes for the user, as an export:** a notebook as HTML, a
+  diagram, a chart, a cell's value, the MCP activity, the log, the settings and the connections.
+  They are usually over before anyone can quit.
+- **Creating an empty database file does not ask:** it is one short step and nothing is lost.
+
 ## Alternatives
 
 - **Ask only about what leaves something half done for certain.** A restore's file or an import's
