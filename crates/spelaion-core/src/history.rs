@@ -121,13 +121,13 @@ enum Request {
         reply: Reply<i64>,
     },
     MoveSnippet {
-        workspace: String,
+        workspaces: Vec<String>,
         id: i64,
         folder: Option<i64>,
         reply: Reply<()>,
     },
     DeleteVisibleSnippet {
-        workspace: String,
+        workspaces: Vec<String>,
         id: i64,
         reply: Reply<bool>,
     },
@@ -917,19 +917,19 @@ impl QueryHistory {
                             let _ = reply.send(store.create_snippet_folder(&workspace, &name));
                         }
                         Request::MoveSnippet {
-                            workspace,
+                            workspaces,
                             id,
                             folder,
                             reply,
                         } => {
-                            let _ = reply.send(store.move_snippet(&workspace, id, folder));
+                            let _ = reply.send(store.move_snippet_in(&workspaces, id, folder));
                         }
                         Request::DeleteVisibleSnippet {
-                            workspace,
+                            workspaces,
                             id,
                             reply,
                         } => {
-                            let _ = reply.send(store.delete_visible_snippet(&workspace, id));
+                            let _ = reply.send(store.delete_visible_snippet_in(&workspaces, id));
                         }
                         Request::AddBookmark {
                             workspace,
@@ -2016,27 +2016,31 @@ impl QueryHistory {
         })
         .await
     }
+    /// Moves a saved query of one of `workspaces`' folders, or a personal one, to a folder of its
+    /// own workspace.
     pub async fn move_snippet(
         &self,
-        workspace: String,
+        workspaces: Vec<String>,
         id: i64,
         folder: Option<i64>,
     ) -> Result<(), HistoryError> {
         self.request(|reply| Request::MoveSnippet {
-            workspace,
+            workspaces,
             id,
             folder,
             reply,
         })
         .await
     }
+    /// Deletes a saved query of one of `workspaces`' folders, or a personal one; whether it was
+    /// there.
     pub async fn delete_visible_snippet(
         &self,
-        workspace: String,
+        workspaces: Vec<String>,
         id: i64,
     ) -> Result<bool, HistoryError> {
         self.request(|reply| Request::DeleteVisibleSnippet {
-            workspace,
+            workspaces,
             id,
             reply,
         })

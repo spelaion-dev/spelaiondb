@@ -5,7 +5,7 @@ use tauri::State;
 
 /// The keys of every open folder (ADR-075): history and saved queries list each one's and the
 /// personal ones, every entry with its folder.
-async fn open_scopes(state: &AppState) -> Vec<String> {
+pub(crate) async fn open_scopes(state: &AppState) -> Vec<String> {
     let mut scopes: Vec<String> = Vec::new();
     for config in state.open_configs().await {
         let scope = spelaion_config::repository_scope(&config);
@@ -133,10 +133,10 @@ pub async fn move_snippet(
     folder: Option<u32>,
     state: State<'_, AppState>,
 ) -> CmdResult<()> {
-    let workspace = spelaion_config::repository_scope(&*state.config().await);
+    let workspaces = open_scopes(&state).await;
     state
         .history
-        .move_snippet(workspace, id.into(), folder.map(i64::from))
+        .move_snippet(workspaces, id.into(), folder.map(i64::from))
         .await
         .map_err(|e| e.to_string())
 }

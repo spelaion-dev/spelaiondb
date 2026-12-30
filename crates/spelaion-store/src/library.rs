@@ -454,11 +454,25 @@ impl Store {
         id: i64,
         folder: Option<i64>,
     ) -> Result<(), StoreError> {
+        self.move_snippet_in(&[workspace.to_string()], id, folder)
+    }
+
+    /// Moves a saved query of one of `workspaces`' folders, or a personal one, to a folder of its
+    /// own workspace.
+    pub fn move_snippet_in(
+        &self,
+        workspaces: &[String],
+        id: i64,
+        folder: Option<i64>,
+    ) -> Result<(), StoreError> {
+        let (within, scopes) = workspaces_in(workspaces);
+        let mut values = vec![Value::Integer(id)];
+        values.extend(scopes);
         let source: Option<String> = self
             .conn
             .query_row(
-                "select workspace from snippets where id=? and workspace in (?, '')",
-                params![id, workspace],
+                &format!("select workspace from snippets where id=? and workspace {within}"),
+                params_from_iter(values),
                 |r| r.get(0),
             )
             .optional()?;
@@ -485,9 +499,22 @@ impl Store {
     }
 
     pub fn delete_visible_snippet(&self, workspace: &str, id: i64) -> Result<bool, StoreError> {
+        self.delete_visible_snippet_in(&[workspace.to_string()], id)
+    }
+
+    /// Deletes a saved query of one of `workspaces`' folders, or a personal one; whether it was
+    /// there.
+    pub fn delete_visible_snippet_in(
+        &self,
+        workspaces: &[String],
+        id: i64,
+    ) -> Result<bool, StoreError> {
+        let (within, scopes) = workspaces_in(workspaces);
+        let mut values = vec![Value::Integer(id)];
+        values.extend(scopes);
         Ok(self.conn.execute(
-            "delete from snippets where id=? and workspace in (?, '')",
-            params![id, workspace],
+            &format!("delete from snippets where id=? and workspace {within}"),
+            params_from_iter(values),
         )? > 0)
     }
 }
@@ -776,6 +803,21 @@ mod tests {
         assert!(store.move_snippet("/repo", personal, Some(a)).is_err());
         assert!(store.move_snippet("/repo", query, Some(9999)).is_err());
         assert!(!store.delete_visible_snippet("/repo", foreign).unwrap());
+        // With both folders open, each query is still its own folder's: moved only there, and
+        // deleted whichever folder is shown (SDB-846).
+        let open = ["/repo".to_string(), "/other".to_string()];
+        let elsewhere = store.create_snippet_folder("/other", "Reports").unwrap();
+        assert!(store.move_snippet_in(&open, foreign, Some(a)).is_err());
+        store
+            .move_snippet_in(&open, foreign, Some(elsewhere))
+            .unwrap();
+        assert!(
+            !store
+                .delete_visible_snippet_in(&open[..1], foreign)
+                .unwrap()
+        );
+        assert!(store.delete_visible_snippet_in(&open, foreign).unwrap());
+        assert!(!store.delete_visible_snippet_in(&open, foreign).unwrap());
         let page = store
             .snippet_page(
                 "/repo",

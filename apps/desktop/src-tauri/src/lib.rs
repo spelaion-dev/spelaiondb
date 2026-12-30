@@ -53,8 +53,8 @@ use std::sync::Arc;
 
 use futures_util::StreamExt;
 use spelaion_config::{
-    Config, ConnectionDefinition, ConnectionDraft, ConnectionId, Resolver, Source, SystemBackend,
-    TrustStore, default_user_dir, load,
+    Config, ConnectionDefinition, ConnectionDraft, ConnectionId, ResolvedConnection, Resolver,
+    SecretBackend, Source, SystemBackend, TrustStore, default_user_dir, load,
 };
 use spelaion_core::{
     AppLog, Engines, ExportFormat, ExportOptions, FindQuery, GenericDialect, JobCancel, LogLevel,
@@ -184,6 +184,109 @@ fn open_folder_config(open: &[Arc<Config>], root: &str) -> CmdResult<Arc<Config>
         .find(|config| spelaion_config::repository_scope(config) == root)
         .cloned()
         .ok_or_else(|| format!("the folder {root} is not open"))
+}
+
+/// The configuration the connection of a session is read from (ADR-075): that of its own folder
+/// (`DesktopSession::folder`) among the `open` ones, or `shown` for a personal connection, which
+/// every folder's configuration has. A folder that is not open any more is an error, never another
+/// folder's configuration, which may have a connection of the same id (SDB-846).
+fn session_config(
+    open: &[Arc<Config>],
+    shown: &Arc<Config>,
+    folder: Option<&Path>,
+) -> CmdResult<Arc<Config>> {
+    let Some(folder) = folder else {
+        return Ok(shown.clone());
+    };
+    open.iter()
+        .find(|config| {
+            config
+                .workspace_root
+                .as_deref()
+                .is_some_and(|root| spelaion_config::canonical_folder(root) == folder)
+        })
+        .cloned()
+        .ok_or_else(|| "the connection's folder is not open any more".to_string())
+}
+
+/// The session another one is made from, as [`from_source`] reads it.
+struct SourceParts {
+    /// What it was opened from, under its identifier now.
+    resolved: ResolvedConnection,
+    /// The password the user typed for it.
+    typed: Option<Secret>,
+    /// Its connection's folder (`DesktopSession::folder`).
+    folder: Option<PathBuf>,
+    /// The definition it was opened from.
+    definition: Option<ConnectionDefinition>,
+    /// Is it on another database than its connection's own (ADR-074)?
+    other_database: bool,
+}
+
+/// What a session made from another one is opened with.
+struct FromSource {
+    resolved: ResolvedConnection,
+    password: Option<Secret>,
+    definition: Option<ConnectionDefinition>,
+}
+
+/// What a new session on `source`'s connection is opened with (SDB-426, the core decides): the
+/// source's own resolution while the configuration still says the same, or the saved file resolved
+/// again, with the typed password only for the same login. `None`: it needs the user (trust, a
+/// change, variables, a password for another login), as a new connection does.
+///
+/// Both are read in the connection's own folder ([`session_config`]), whichever is shown: another
+/// open folder may have a connection of the same id, on another database (SDB-846).
+fn from_source(
+    source: SourceParts,
+    open: &[Arc<Config>],
+    shown: &Arc<Config>,
+    trust: &TrustStore,
+    backend: &dyn SecretBackend,
+) -> CmdResult<Option<FromSource>> {
+    let config = session_config(open, shown, source.folder.as_deref())?;
+    let id = source.resolved.id.clone();
+    let definition = definition_now(&config, open, trust, &id);
+    let current = source
+        .definition
+        .as_ref()
+        .map(|opened| spelaion_core::session_source::source_session(opened, definition.as_ref()));
+    match current {
+        Some(spelaion_core::session_source::SourceSession::Current) => Ok(Some(FromSource {
+            resolved: source.resolved,
+            password: source.typed,
+            definition,
+        })),
+        Some(spelaion_core::session_source::SourceSession::Changed) | None => {
+            // Edited since the source opened: the saved file, resolved as `connect` does.
+            let Ok(fresh) = Resolver::new(&config, trust, backend)
+                .with_open_folders(&config_refs(open))
+                .resolve(&id)
+            else {
+                return Ok(None);
+            };
+            // A session on another database of the connection (ADR-074): the saved file would
+            // open its own database instead, so nothing is opened in its place.
+            if source.other_database {
+                return Err("the connection was edited since this database was opened: collapse its row in the explorer and expand it again".into());
+            }
+            let carried = spelaion_core::session_source::carried_password(
+                &source.resolved,
+                &fresh,
+                source.typed.as_ref(),
+            );
+            if matches!(fresh.password, spelaion_config::Password::Prompt { .. })
+                && carried.is_none()
+            {
+                return Ok(None);
+            }
+            Ok(Some(FromSource {
+                resolved: fresh,
+                password: carried,
+                definition,
+            }))
+        }
+    }
 }
 
 /// The configuration the add / edit connection form reads (ADR-075 point 4, SDB-529): the open
@@ -1490,8 +1593,10 @@ async fn list_history(
         .map_err(|e| e.to_string())
 }
 
-/// Saves the query under `name` for the open workspace (or personally outside one),
-/// replacing a saved query with that name. Returns its identifier.
+/// Saves the query under `name` in the folder of its tab's connection (ADR-075 point 7), so it
+/// opens again on that connection and never on another folder's of the same id (SDB-846); on a
+/// personal connection or with none, in the shown folder (or personally outside one). It replaces a
+/// saved query with that name there. Returns its identifier.
 #[command]
 async fn save_snippet(
     name: String,
@@ -1499,7 +1604,8 @@ async fn save_snippet(
     connection: Option<ConnectionKeyItem>,
     state: State<'_, AppState>,
 ) -> CmdResult<u32> {
-    let workspace = spelaion_config::repository_scope(&*state.config().await);
+    let folder = connection.as_ref().and_then(|key| key.folder.as_deref());
+    let workspace = spelaion_config::repository_scope(&*state.folder_config(folder).await?);
     let id = state
         .history
         .save_snippet(
@@ -1527,10 +1633,10 @@ async fn list_snippets(search: String, state: State<'_, AppState>) -> CmdResult<
 
 #[command]
 async fn delete_snippet(id: u32, state: State<'_, AppState>) -> CmdResult<bool> {
-    let workspace = spelaion_config::repository_scope(&*state.config().await);
+    let workspaces = library::open_scopes(&state).await;
     state
         .history
-        .delete_visible_snippet(workspace, id.into())
+        .delete_visible_snippet(workspaces, id.into())
         .await
         .map_err(|e| e.to_string())
 }
@@ -2832,61 +2938,34 @@ async fn connect_from_session(
     let Some(folder) = state.folder.settled() else {
         return Err("the folder is changing; select a connection again".into());
     };
-    let (source_open, typed, history_workspace, connection_folder, opened, other_database) = {
+    let (source_open, parts, history_workspace) = {
         let sessions = state.sessions.lock().await;
         let source = sessions
             .get(&source)
             .ok_or("the source connection is closed")?;
-        (
-            source.open.clone(),
-            source.password.clone(),
-            source.history_workspace.clone(),
-            source.folder.clone(),
-            source.definition.clone(),
-            source.other_database,
-        )
+        let parts = SourceParts {
+            resolved: source.open.resolved_now(),
+            typed: source.password.clone(),
+            folder: source.folder.clone(),
+            definition: source.definition.clone(),
+            other_database: source.other_database,
+        };
+        (source.open.clone(), parts, source.history_workspace.clone())
     };
+    let connection_folder = parts.folder.clone();
+    let other_database = parts.other_database;
     let trust = TrustStore::load(&state.user_dir).map_err(|e| e.to_string())?;
-    let (resolved, password, definition) = {
-        let config = state.config().await;
-        let open = state.open_configs().await;
-        let id = source_open.connection_id();
-        let now = definition_now(&config, &open, &trust, &id);
-        let current = opened
-            .as_ref()
-            .map(|opened| spelaion_core::session_source::source_session(opened, now.as_ref()));
-        match current {
-            Some(spelaion_core::session_source::SourceSession::Current) => {
-                (source_open.resolved_now(), typed.clone(), now)
-            }
-            Some(spelaion_core::session_source::SourceSession::Changed) | None => {
-                // Edited since the source opened: the saved file, resolved as `connect` does.
-                // Whatever needs the user (trust, a change, variables, a password for another
-                // login) is left to that path.
-                let Ok(fresh) = Resolver::new(&config, &trust, &SystemBackend)
-                    .with_open_folders(&config_refs(&open))
-                    .resolve(&id)
-                else {
-                    return Ok(FromSessionOutcome::ConnectAgain);
-                };
-                // A session on another database of the connection (ADR-074): the saved file
-                // would open its own database instead, so nothing is opened in its place.
-                if other_database {
-                    return Err("the connection was edited since this database was opened: collapse its row in the explorer and expand it again".into());
-                }
-                let carried = spelaion_core::session_source::carried_password(
-                    &source_open.resolved,
-                    &fresh,
-                    typed.as_ref(),
-                );
-                if matches!(fresh.password, spelaion_config::Password::Prompt { .. })
-                    && carried.is_none()
-                {
-                    return Ok(FromSessionOutcome::ConnectAgain);
-                }
-                (fresh, carried, now)
-            }
-        }
+    let (open, shown) = {
+        let folders = state.folders.read().await;
+        (folders.configs(), folders.shown())
+    };
+    let Some(FromSource {
+        resolved,
+        password,
+        definition,
+    }) = from_source(parts, &open, &shown, &trust, &SystemBackend)?
+    else {
+        return Ok(FromSessionOutcome::ConnectAgain);
     };
     let options = OpenOptions {
         tunnels: state.tunnels.clone(),
@@ -8478,6 +8557,80 @@ mod connection_identity_tests {
             listed_connections(&open[..1], &a).len(),
             a.connections.len()
         );
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// SDB-846: with two folders open that both have `orders`, on the same server and user, a
+    /// session made from one's is on that one's database whichever folder is shown, and the
+    /// password typed for it never goes to the other's; with its folder closed, it is refused.
+    #[test]
+    fn a_session_made_from_another_stays_on_its_folders_connection() {
+        let base = std::env::temp_dir().join(format!("spelaion-from-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let user = base.join("user");
+        std::fs::create_dir_all(&user).unwrap();
+        let write = |folder: &str, database: &str| {
+            let dir = base.join(folder).join(".spelaion/connections");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("orders.toml"),
+                format!(
+                    "schema_version = 1\nengine = \"postgres\"\nhost = \"db.internal\"\nuser = \"app\"\ndatabase = \"{database}\"\npassword = {{ secret = \"prompt\" }}\n"
+                ),
+            )
+            .unwrap();
+        };
+        write("a", "orders_a");
+        write("b", "orders_b");
+        let read = |folder: &str| Arc::new(load(Some(&base.join(folder)), &user));
+        let (a, b) = (read("a"), read("b"));
+        let mut trust = TrustStore::load(&user).unwrap();
+        trust.trust(&a).unwrap();
+        trust.trust(&b).unwrap();
+        let backend = NoSecrets;
+        let id = ConnectionId::parse("orders");
+        // A session of `config`'s `orders`, with a typed password, as `connect` keeps it.
+        let session =
+            |config: &Arc<Config>, open: &[Arc<Config>], trust: &TrustStore| SourceParts {
+                resolved: Resolver::new(config, trust, &backend)
+                    .with_open_folders(&config_refs(open))
+                    .resolve(&id)
+                    .unwrap(),
+                typed: Some(Secret::new("typed for this one")),
+                folder: spelaion_config::ConnectionKey::of(config, &id)
+                    .folder()
+                    .map(Path::to_path_buf),
+                definition: definition_now(config, open, trust, &id),
+                other_database: false,
+            };
+        let both = [a.clone(), b.clone()];
+        for (own, database) in [(&a, "orders_a"), (&b, "orders_b")] {
+            for shown in [&a, &b] {
+                let made = from_source(session(own, &both, &trust), &both, shown, &trust, &backend)
+                    .unwrap()
+                    .expect("nothing to ask");
+                assert_eq!(made.resolved.params.database, database);
+                assert!(made.password.is_some(), "nothing is asked again");
+            }
+        }
+
+        // Edited since: its own saved file, still never the other folder's.
+        let before = session(&a, &both, &trust);
+        write("a", "orders_a2");
+        let a = read("a");
+        trust.trust(&a).unwrap();
+        let both = [a.clone(), b.clone()];
+        let made = from_source(before, &both, &b, &trust, &backend)
+            .unwrap()
+            .expect("the same login");
+        assert_eq!(made.resolved.params.database, "orders_a2");
+        assert!(made.password.is_some());
+
+        // Its folder closed: refused, though the other has an `orders`.
+        let refused = from_source(session(&a, &both, &trust), &both[1..], &b, &trust, &backend)
+            .err()
+            .expect("never opened from another folder");
+        assert!(refused.contains("not open any more"), "{refused}");
         let _ = std::fs::remove_dir_all(base);
     }
 
