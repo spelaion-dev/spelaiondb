@@ -31,6 +31,8 @@ fn redact_literals(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
     let mut around = Around::default();
+    // How far the brackets of the values were read: once each.
+    let mut grouped_to = 0;
     let mut i = 0;
     while i < bytes.len() {
         around.read_to(bytes, i);
@@ -40,9 +42,9 @@ fn redact_literals(text: &str) -> String {
             continue;
         };
         let name = around.name_start..word_end;
-        // As JSON and a program's own text have it: `"password": "…"`, `pwd: '…'`.
-        if let Some(after) =
-            after_name(text, name.clone()).filter(|a| text[word_end..a.value].contains(':'))
+        // As JSON and a program's own text have it: `"password": "…"`, `pwd: '…'`; not `:=`.
+        if let Some(after) = after_name(text, name.clone())
+            .filter(|a| text[word_end..a.value].contains(':') && bytes.get(a.value) != Some(&b'='))
         {
             // `'Password: ' || …`: that quote ends the text the name is in.
             let ends_the_text = !after.quoted
@@ -84,35 +86,13 @@ fn redact_literals(text: &str) -> String {
             }
             None => word_end,
         };
-        let Some((mut j, list)) = before_literal(lower, name_end) else {
-            i = name_end;
-            continue;
-        };
-        loop {
-            // A Unicode (`N'…'`, SQL Server) or escape (`E'…'`, PostgreSQL) string's prefix is
-            // kept.
-            let prefix = bytes.get(j).copied().filter(|b| b"NnEe".contains(b));
-            if prefix.is_some() && bytes.get(j + 1) == Some(&b'\'') {
-                j += 1;
-            }
-            if !matches!(bytes.get(j), Some(b'\'' | b'"')) {
-                break;
-            }
-            let escapes = prefix.is_some_and(|b| b.eq_ignore_ascii_case(&b'e'));
-            out.push_str(&text[copied..j]);
+        i = name_end;
+        for value in values_after(lower, name_end, &mut grouped_to) {
+            out.push_str(&text[copied..value.start]);
             out.push_str(MASK);
-            copied = literal_end(bytes, j, escapes);
-            j = copied;
-            if !list {
-                break;
-            }
-            j = skip_spaces(bytes, j);
-            if bytes.get(j) != Some(&b',') {
-                break;
-            }
-            j = skip_spaces(bytes, j + 1);
+            copied = value.end;
+            i = copied;
         }
-        i = copied.max(name_end);
         around.skip_to(i);
     }
     out.push_str(&text[copied..]);
@@ -189,46 +169,332 @@ fn literal_end(bytes: &[u8], at: usize, escapes: bool) -> usize {
     bytes.len()
 }
 
-/// Where the literal after a name may start: with only spaces between them, after a comparison
-/// (`=`, `<>`, `LIKE`…), as the first value of a function (`= crypt('…'`) or of an `IN (…)`, and
-/// then the others of that list are secrets too.
-fn before_literal(lower: &[u8], name_end: usize) -> Option<(usize, bool)> {
-    let at = skip_spaces(lower, name_end);
-    let rest = lower.get(at..)?;
-    if rest.starts_with(b"=") {
-        let mut j = at;
-        while lower
-            .get(j)
-            .is_some_and(|b| is_sql_whitespace(*b) || *b == b'=')
-        {
-            j += 1;
-        }
-        let function = lower[j..]
+/// A piece of SQL.
+#[derive(Clone, Copy, PartialEq)]
+enum Piece {
+    /// `'…'` or `$tag$…$tag$`; a prefix, as in `N'…'`, is not of it. `true` when it is empty.
+    Text(bool),
+    /// `"…"`.
+    Quoted,
+    Number,
+    /// A name, a keyword or a parameter: `token`, `$2`, `:t`, `@t`.
+    Word,
+    Comment,
+    Sign,
+}
+
+/// The piece at `at`, which is not a space, and where it is. With `escapes`, as MySQL reads:
+/// a backslash escapes in every text, and `--` starts a comment only before a space.
+fn piece(bytes: &[u8], at: usize, escapes: bool) -> (Piece, Range<usize>) {
+    let byte = bytes[at];
+    let next = bytes.get(at + 1).copied();
+    let word_end = |from: usize| {
+        from + bytes[from..]
             .iter()
-            .take_while(|b| is_word(**b) || **b == b'.')
-            .count();
-        if function > 0 && lower.get(j + function) == Some(&b'(') {
-            j = skip_spaces(lower, j + function + 1);
-        }
-        return Some((j, false));
-    }
-    if rest.starts_with(b"<>") || rest.starts_with(b"!=") {
-        return Some((skip_spaces(lower, at + 2), false));
-    }
-    let word = |at: usize, word: &[u8]| {
-        let end = at + word.len();
-        (lower[at.min(lower.len())..].starts_with(word)
-            && !lower.get(end).copied().is_some_and(is_word))
-        .then(|| skip_spaces(lower, end))
+            .take_while(|b| is_word(**b) || !b.is_ascii())
+            .count()
     };
-    let at = word(at, b"not").unwrap_or(at);
-    if let Some(list) = word(at, b"in") {
-        return (lower.get(list) == Some(&b'(')).then(|| (skip_spaces(lower, list + 1), true));
+    let text = |quote: usize, escapes: bool| {
+        let end = literal_end(bytes, quote, escapes);
+        let empty = end == quote + 2 && bytes[quote + 1] == bytes[quote];
+        (Piece::Text(empty), quote..end)
+    };
+    match byte {
+        b'\'' => text(at, escapes),
+        b'"' => (Piece::Quoted, at..literal_end(bytes, at, escapes)),
+        _ if next == Some(b'\'') && b"nebxu".contains(&byte.to_ascii_lowercase()) => {
+            text(at + 1, escapes || byte.eq_ignore_ascii_case(&b'e'))
+        }
+        b'-' if next == Some(b'-')
+            && (!escapes || bytes.get(at + 2).is_none_or(|b| is_sql_whitespace(*b))) =>
+        {
+            let length = bytes[at..].iter().position(|b| *b == b'\n');
+            (Piece::Comment, at..at + length.unwrap_or(bytes.len() - at))
+        }
+        b'/' if next == Some(b'*') => {
+            let end = find(bytes, at + 2, b"*/").unwrap_or(bytes.len());
+            (Piece::Comment, at..end)
+        }
+        b':' if next == Some(b':') => (Piece::Sign, at..at + 2),
+        b'$' => {
+            let tag = word_end(at + 1);
+            if bytes.get(tag) == Some(&b'$') && !next.is_some_and(|b| b.is_ascii_digit()) {
+                let end = find(bytes, tag + 1, &bytes[at..=tag]).unwrap_or(bytes.len());
+                return (Piece::Text(end == tag + 1 + (tag + 1 - at)), at..end);
+            }
+            (Piece::Word, at..tag)
+        }
+        b':' | b'@' | b'?' => (Piece::Word, at..word_end(at + 1)),
+        _ if byte.is_ascii_digit() => {
+            let mut end = at;
+            while bytes.get(end).is_some_and(|b| is_word(*b) || *b == b'.') {
+                end += 1;
+            }
+            (Piece::Number, at..end)
+        }
+        _ if is_word(byte) || !byte.is_ascii() => (Piece::Word, at..word_end(at)),
+        _ => (Piece::Sign, at..at + 1),
     }
-    let at = word(at, b"like")
-        .or_else(|| word(at, b"ilike"))
-        .unwrap_or(at);
-    Some((at, false))
+}
+
+/// After spaces and short comments: a long one, read after each name, would take the square of the
+/// text's size.
+fn skip_short_blank(bytes: &[u8], mut at: usize) -> usize {
+    const SHORT: usize = 200;
+    loop {
+        at = skip_spaces(bytes, at);
+        let near = &bytes[at.min(bytes.len())..bytes.len().min(at + SHORT)];
+        let close: &[u8] = if near.starts_with(b"/*") {
+            b"*/"
+        } else if near.starts_with(b"--") {
+            b"\n"
+        } else {
+            return at;
+        };
+        let Some(end) = find(near, 2, close) else {
+            return at;
+        };
+        at += end;
+    }
+}
+
+/// Whether a comment starts at `at`. Asked first where one ends the reading: to read it whole after
+/// each name would take the square of the text's size.
+fn starts_comment(bytes: &[u8], at: usize) -> bool {
+    bytes
+        .get(at..)
+        .is_some_and(|rest| rest.starts_with(b"--") || rest.starts_with(b"/*"))
+}
+
+/// Where the first `mark` from `from` on ends.
+fn find(bytes: &[u8], from: usize, mark: &[u8]) -> Option<usize> {
+    bytes
+        .get(from..)?
+        .windows(mark.len())
+        .position(|window| window == mark)
+        .map(|at| from + at + mark.len())
+}
+
+/// After spaces and comments.
+fn skip_blank(bytes: &[u8], mut at: usize) -> usize {
+    loop {
+        at = skip_spaces(bytes, at);
+        if at >= bytes.len() {
+            return bytes.len();
+        }
+        match piece(bytes, at, false) {
+            (Piece::Comment, range) => at = range.end,
+            _ => return at,
+        }
+    }
+}
+
+/// After the word `word` at `at` and the spaces that follow it.
+fn after_word(lower: &[u8], at: usize, word: &str) -> Option<usize> {
+    let end = at + word.len();
+    (lower.get(at..)?.starts_with(word.as_bytes()) && !lower.get(end).copied().is_some_and(is_word))
+        .then(|| skip_spaces(lower, end))
+}
+
+/// Where the value that a name ending at `name_end` is compared with, or set to, starts, and
+/// whether it is a `BETWEEN`. The name may have a cast or be a function's: `lower(token) = '…'`.
+fn after_comparison(lower: &[u8], name_end: usize) -> Option<(usize, bool)> {
+    let mut at = skip_short_blank(lower, name_end);
+    // A few: after each name of a long chain of them, all would take the square of its size.
+    for _ in 0..8 {
+        if lower.get(at) == Some(&b')') {
+            at = skip_short_blank(lower, at + 1);
+        } else if lower.get(at..)?.starts_with(b"::") {
+            at = skip_short_blank(lower, skip_cast(lower, at));
+        } else {
+            break;
+        }
+    }
+    // `:=`, of a variable or an argument.
+    if lower.get(at..)?.starts_with(b":=") {
+        return Some((skip_short_blank(lower, at + 2), false));
+    }
+    let signs = lower[at..]
+        .iter()
+        .take_while(|b| b"=<>!~*".contains(b))
+        .count();
+    if signs > 0 {
+        let mut value = skip_short_blank(lower, at + signs);
+        while lower.get(value) == Some(&b'=') {
+            value = skip_short_blank(lower, value + 1);
+        }
+        return Some((value, false));
+    }
+    if let Some(at) = after_word(lower, at, "is") {
+        let at = after_word(lower, at, "not").unwrap_or(at);
+        let at = after_word(lower, at, "distinct")?;
+        return Some((after_word(lower, at, "from")?, false));
+    }
+    let at = after_word(lower, at, "not").unwrap_or(at);
+    if let Some(value) = after_word(lower, at, "between") {
+        return Some((value, true));
+    }
+    if let Some(at) = after_word(lower, at, "similar") {
+        return Some((after_word(lower, at, "to")?, false));
+    }
+    // A column that is created: `token varchar(20) not null default '…'`.
+    if let Some(value) = after_default(lower, at) {
+        return Some((value, false));
+    }
+    ["in", "like", "ilike", "rlike", "regexp"]
+        .iter()
+        .find_map(|word| after_word(lower, at, word))
+        .map(|value| (value, false))
+}
+
+/// After the `DEFAULT` that comes a few words after a column's name, with its type between.
+fn after_default(lower: &[u8], mut at: usize) -> Option<usize> {
+    for _ in 0..8 {
+        if let Some(value) = after_word(lower, at, "default") {
+            return Some(value);
+        }
+        let word = lower[at..]
+            .iter()
+            .take(64)
+            .take_while(|b| is_word(**b))
+            .count();
+        if word == 0 {
+            return None;
+        }
+        at = skip_spaces(lower, at + word);
+        if lower.get(at) == Some(&b'(') {
+            let near = &lower[at..lower.len().min(at + 32)];
+            at = skip_spaces(lower, at + find(near, 1, b")")?);
+        }
+    }
+    None
+}
+
+/// After the `::type` at `at`.
+fn skip_cast(bytes: &[u8], at: usize) -> usize {
+    let at = skip_spaces(bytes, at + 2);
+    let Some(byte) = bytes.get(at) else { return at };
+    if *byte == b'"' {
+        return literal_end(bytes, at, false);
+    }
+    at + bytes[at..]
+        .iter()
+        .take_while(|b| is_word(**b) || b"[].".contains(b))
+        .count()
+}
+
+/// The texts of the value of a secret's name that ends at `name_end`: of `PASSWORD '…'`, and all
+/// those of what the name is compared with or set to, `crypt('…', …)`, `'…' || '…'`, `('…', '…')`.
+/// A bracket before `grouped_to` was read already.
+fn values_after(lower: &[u8], name_end: usize, grouped_to: &mut usize) -> Vec<Range<usize>> {
+    let mut texts = Vec::new();
+    let Some((mut at, between)) = after_comparison(lower, name_end) else {
+        let at = skip_spaces(lower, name_end);
+        // Not a word, which is read whole and may be long.
+        if (matches!(lower.get(at), Some(b'\'' | b'"' | b'$')) || lower.get(at + 1) == Some(&b'\''))
+            && at < lower.len()
+            && !starts_comment(lower, at)
+            && let (Piece::Text(false) | Piece::Quoted, range) = piece(lower, at, false)
+        {
+            texts.push(range);
+        }
+        return texts;
+    };
+    if at < lower.len()
+        && !starts_comment(lower, at)
+        && let (Piece::Quoted, range) = piece(lower, at, false)
+    {
+        texts.push(range);
+        return texts;
+    }
+    at = value_texts(lower, at, &mut texts, grouped_to);
+    if between && let Some(at) = after_word(lower, at, "and") {
+        value_texts(lower, at, &mut texts, grouped_to);
+    }
+    texts
+}
+
+/// Adds the texts of the value at `at`, and gives where it ends.
+fn value_texts(
+    lower: &[u8],
+    mut at: usize,
+    texts: &mut Vec<Range<usize>>,
+    grouped_to: &mut usize,
+) -> usize {
+    while at < lower.len() && !starts_comment(lower, at) {
+        let (kind, range) = piece(lower, at, false);
+        let mut end = range.end;
+        match kind {
+            Piece::Text(empty) => {
+                if !empty {
+                    texts.push(range);
+                }
+            }
+            Piece::Quoted | Piece::Word | Piece::Number => {
+                while lower.get(end) == Some(&b'.') && end + 1 < lower.len() {
+                    end = piece(lower, end + 1, false).1.end;
+                }
+                if matches!(lower.get(end), Some(b'(' | b'[')) {
+                    end = group_texts(lower, end, texts, grouped_to);
+                }
+            }
+            Piece::Sign if matches!(lower[at], b'(' | b'[') => {
+                let inside = skip_spaces(lower, at + 1);
+                // Another statement: its names are read on their own.
+                if ["select", "with"]
+                    .iter()
+                    .any(|word| after_word(lower, inside, word).is_some())
+                {
+                    return at;
+                }
+                end = group_texts(lower, at, texts, grouped_to);
+            }
+            Piece::Sign | Piece::Comment => return at,
+        }
+        at = skip_spaces(lower, end);
+        while lower[at..].starts_with(b"::") {
+            at = skip_spaces(lower, skip_cast(lower, at));
+        }
+        if lower[at..].starts_with(b"||") {
+            at = skip_short_blank(lower, at + 2);
+        } else if lower.get(at) == Some(&b'+') {
+            at = skip_short_blank(lower, at + 1);
+        } else {
+            return at;
+        }
+    }
+    at.min(lower.len())
+}
+
+/// Adds the texts inside the bracket at `at`, and gives where it is closed.
+fn group_texts(
+    lower: &[u8],
+    at: usize,
+    texts: &mut Vec<Range<usize>>,
+    grouped_to: &mut usize,
+) -> usize {
+    if at < *grouped_to {
+        return *grouped_to;
+    }
+    let mut depth = 0usize;
+    let mut i = at;
+    while i < lower.len() {
+        let (kind, range) = piece(lower, i, false);
+        match kind {
+            Piece::Text(false) => texts.push(range.clone()),
+            Piece::Sign if matches!(lower[i], b'(' | b'[') => depth += 1,
+            Piece::Sign if matches!(lower[i], b')' | b']') => {
+                depth = depth.saturating_sub(1);
+            }
+            _ => {}
+        }
+        i = range.end;
+        if depth == 0 {
+            break;
+        }
+    }
+    *grouped_to = i;
+    i
 }
 
 /// The number that a name in quotes has in a JSON.
@@ -246,38 +512,49 @@ fn number(bytes: &[u8], after: &AfterName) -> Option<NamedText> {
     })
 }
 
-/// The values that an `INSERT INTO t (…, password) VALUES (…, '…')` gives to the columns with a
-/// secret's name.
+/// The texts and numbers in the values that an `INSERT INTO t (…, password) VALUES (…, '…')` gives
+/// to the columns with a secret's name.
 fn redact_inserts(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
-    let bytes = text.as_bytes();
+    let bytes = lower.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
     let mut from = 0;
-    while let Some(found) = lower[from..].find("into") {
+    while let Some(found) = lower[from..].find("in") {
         let start = from + found;
-        from = start + "into".len();
-        if (start > 0 && is_word(bytes[start - 1]))
-            || !bytes.get(from).is_some_and(|b| !is_word(*b))
-        {
+        from = start + "in".len();
+        if start > 0 && is_word(bytes[start - 1]) {
             continue;
         }
-        let Some((columns, end)) = column_list(text, from) else {
+        // SQL Server and a `MERGE` need no `INTO`; a `REPLACE INTO` has no `INSERT`.
+        let into = after_word(bytes, start, "into");
+        let Some(at) = into.or_else(|| after_word(bytes, start, "insert")) else {
             continue;
         };
-        from = end;
-        let at = skip_spaces(bytes, end);
-        if !columns.contains(&true) || !lower[at..].starts_with("values") {
+        let (columns, end) = column_list(bytes, at, into.is_some());
+        // Nothing is read twice, or a long text would take the square of its size.
+        from = skip_blank(bytes, end);
+        if !columns.contains(&true) {
             continue;
         }
-        let at = at + "values".len();
+        let mut at = from;
+        if let Some(whose) = after_word(bytes, at, "overriding") {
+            at = ["system", "user"]
+                .iter()
+                .find_map(|word| after_word(bytes, whose, word))
+                .and_then(|at| after_word(bytes, at, "value"))
+                .unwrap_or(at);
+        }
+        let Some(at) = after_word(bytes, at, "values") else {
+            continue;
+        };
         let read = [false, true]
             .into_iter()
             .find_map(|escapes| secret_values(bytes, at, &columns, escapes));
         let Some((values, end)) = read else {
             // Which value is which cannot be told.
             out.push_str(&text[copied..at]);
-            out.push_str(" ***");
+            out.push_str("***");
             return out;
         };
         for value in values {
@@ -291,60 +568,60 @@ fn redact_inserts(text: &str) -> String {
     out
 }
 
-/// After a table's name, its columns in brackets: whether each has a secret's name, and where the
-/// list ends. One that is not closed ends with the text, and has none.
-fn column_list(text: &str, from: usize) -> Option<(Vec<bool>, usize)> {
-    let bytes = text.as_bytes();
+/// After a table's name, its columns in brackets: whether each has a secret's name (none, when it
+/// is no such list), and how far it was read. Another `INSERT` or `INTO` is left to be read.
+fn column_list(bytes: &[u8], from: usize, mut into: bool) -> (Vec<bool>, usize) {
     let mut columns = Vec::new();
     let mut inside = false;
-    let mut name = String::new();
-    let mut i = from;
-    loop {
-        let Some(&byte) = bytes.get(i) else {
-            return Some((Vec::new(), bytes.len()));
-        };
-        match byte {
-            b'"' | b'`' | b'[' => {
+    let mut secret = false;
+    let mut i = skip_blank(bytes, from);
+    while i < bytes.len() {
+        let byte = bytes[i];
+        let (kind, mut range) = piece(bytes, i, false);
+        match kind {
+            _ if matches!(byte, b'`' | b'[') => {
                 let close = if byte == b'[' { b']' } else { byte };
-                let Some(length) = bytes[i + 1..].iter().position(|b| *b == close) else {
-                    return Some((Vec::new(), bytes.len()));
-                };
-                name.push_str(&text[i + 1..i + 1 + length]);
-                i += length + 2;
-                continue;
+                range.end = find(bytes, i + 1, &[close]).unwrap_or(bytes.len());
+                secret = is_secret_name(&bytes[i + 1..(range.end - 1).max(i + 1)]);
             }
-            b'(' if !inside => {
-                inside = true;
-                name.clear();
+            Piece::Quoted => {
+                secret = is_secret_name(&bytes[i + 1..(range.end - 1).max(i + 1)]);
             }
-            b',' | b')' if inside => {
-                columns.push(is_secret_name(&name));
-                name.clear();
+            Piece::Word | Piece::Number => {
+                let word = &bytes[range.clone()];
+                if !inside && (word == b"insert" || (word == b"into" && into)) {
+                    return (Vec::new(), i);
+                }
+                into |= word == b"into";
+                secret = is_secret_name(word);
+            }
+            Piece::Sign if byte == b'(' && !inside => inside = true,
+            Piece::Sign if matches!(byte, b',' | b')') && inside => {
+                columns.push(std::mem::take(&mut secret));
                 if byte == b')' {
-                    return Some((columns, i + 1));
+                    return (columns, i + 1);
                 }
             }
-            _ if is_word(byte) || !byte.is_ascii() || matches!(byte, b'.' | b'$' | b'#' | b'@') => {
-                name.push(char::from(byte));
-            }
-            _ if is_sql_whitespace(byte) => {}
-            _ => return None,
+            Piece::Sign if matches!(byte, b'.' | b'#') => {}
+            Piece::Text(_) | Piece::Comment | Piece::Sign => return (Vec::new(), i),
         }
-        i += 1;
+        i = skip_blank(bytes, range.end);
     }
+    (Vec::new(), bytes.len())
 }
 
 /// `password`, `user_password`, `db-token`; not `passwords`.
-fn is_secret_name(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
+fn is_secret_name(lower: &[u8]) -> bool {
     SECRET_WORDS.iter().any(|word| {
-        name.strip_suffix(word)
-            .is_some_and(|before| !before.ends_with(|c: char| c.is_ascii_alphanumeric()))
+        lower
+            .strip_suffix(word.as_bytes())
+            .is_some_and(|before| !before.last().is_some_and(u8::is_ascii_alphanumeric))
     })
 }
 
-/// The values of the rows at `at` for the `columns` that are secret, and where the rows end.
-/// Nothing when a row has another number of values: it was not read as the server does.
+/// What to hide of the rows at `at`: the texts and numbers in the values of the `columns` that are
+/// secret; and where the rows end. Nothing when a row has another number of values: it was not read
+/// as the server does.
 fn secret_values(
     bytes: &[u8],
     at: usize,
@@ -352,59 +629,60 @@ fn secret_values(
     escapes: bool,
 ) -> Option<(Vec<Range<usize>>, usize)> {
     let mut values = Vec::new();
-    let mut i = skip_spaces(bytes, at);
+    let mut i = skip_blank(bytes, at);
     loop {
         if bytes.get(i) != Some(&b'(') {
             return None;
         }
         i += 1;
         let mut column = 0;
-        let mut start = skip_spaces(bytes, i);
         let mut depth = 0usize;
+        // A `"…"` that is the whole value is a text (MySQL); in a longer one it is a name.
+        let mut alone: Option<Range<usize>> = None;
+        let mut pieces = 0;
         loop {
-            match *bytes.get(i)? {
-                b'\'' | b'"' => {
-                    let prefixed = i > start && bytes[i - 1].eq_ignore_ascii_case(&b'e');
-                    i = literal_end(bytes, i, escapes || prefixed);
-                    continue;
+            i = skip_spaces(bytes, i);
+            let byte = *bytes.get(i)?;
+            let (kind, range) = piece(bytes, i, escapes);
+            i = range.end;
+            if kind == Piece::Comment {
+                continue;
+            }
+            if depth == 0 && matches!(byte, b',' | b')') {
+                let secret = *columns.get(column)?;
+                if let Some(text) = alone.take()
+                    && secret
+                    && pieces == 1
+                    && text.len() > 2
+                {
+                    values.push(text);
                 }
-                b'(' | b'[' | b'{' => depth += 1,
-                byte @ (b',' | b')') if depth == 0 => {
-                    let end = start.max(
-                        i - bytes[start.min(i)..i]
-                            .iter()
-                            .rev()
-                            .take_while(|b| is_sql_whitespace(**b))
-                            .count(),
-                    );
-                    let value = &bytes[start..end];
-                    if *columns.get(column)?
-                        && !value.is_empty()
-                        && !value.eq_ignore_ascii_case(b"null")
-                        && !value.eq_ignore_ascii_case(b"default")
-                    {
-                        values.push(start..end);
-                    }
-                    column += 1;
-                    if byte == b')' {
-                        break;
-                    }
-                    start = skip_spaces(bytes, i + 1);
+                pieces = 0;
+                column += 1;
+                if byte == b')' {
+                    break;
                 }
-                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+                continue;
+            }
+            pieces += 1;
+            match kind {
+                Piece::Text(false) | Piece::Number if *columns.get(column)? => values.push(range),
+                Piece::Quoted => alone = Some(range),
+                Piece::Sign if matches!(byte, b'(' | b'[' | b'{') => depth += 1,
+                Piece::Sign if matches!(byte, b')' | b']' | b'}') => {
+                    depth = depth.saturating_sub(1);
+                }
                 _ => {}
             }
-            i += 1;
         }
         if column != columns.len() {
             return None;
         }
-        i += 1;
-        let next = skip_spaces(bytes, i);
+        let next = skip_blank(bytes, i);
         if bytes.get(next) != Some(&b',') {
             return Some((values, i));
         }
-        i = skip_spaces(bytes, next + 1);
+        i = skip_blank(bytes, next + 1);
     }
 }
 
@@ -883,7 +1161,7 @@ mod tests {
             ),
             (
                 "insert into u (user_password, n) values (crypt('x', f(1, 2)), 'kept')",
-                "insert into u (user_password, n) values ('***', 'kept')",
+                "insert into u (user_password, n) values (crypt('***', f('***', '***')), 'kept')",
             ),
             (
                 r"insert into u (n, token) values ('it\'s', 'x, y')",
@@ -892,6 +1170,64 @@ mod tests {
             (
                 "insert into u (n, token) values ('a', 'b', 'x')",
                 "insert into u (n, token) values ***",
+            ),
+            (
+                "insert into s (n, token) values (1, new.token), (2, $2), (3, ?), (4, @t), (5, md5(random()::text)), (6, (select token from t)), (7, true), (8, '')",
+                "insert into s (n, token) values (1, new.token), (2, $2), (3, ?), (4, @t), (5, md5(random()::text)), (6, (select token from t)), (7, true), (8, '')",
+            ),
+            (
+                "insert into s (n, /* it's */ token) values /* don't */ ($$it's$$, 'x' -- can't\n), ($a$'$a$, $$y$$)",
+                "insert into s (n, /* it's */ token) values /* don't */ ($$it's$$, '***' -- can't\n), ($a$'$a$, '***')",
+            ),
+            (
+                r#"insert "t" ("id", "token") values (1, N'x'), (2, "y"), (3, 98765)"#,
+                r#"insert "t" ("id", "token") values (1, N'***'), (2, '***'), (3, '***')"#,
+            ),
+            (
+                "when not matched then insert (n, token) overriding system value values ('a', 'x')",
+                "when not matched then insert (n, token) overriding system value values ('a', '***')",
+            ),
+            (
+                "replace into [t] ([n], [token]) values ('a', 'x'); select 'kept'",
+                "replace into [t] ([n], [token]) values ('a', '***'); select 'kept'",
+            ),
+            (
+                "where password <> '' and a = 'kept'",
+                "where password <> '' and a = 'kept'",
+            ),
+            (
+                r#""password" = hashbytes('SHA2_256', 'x') and a = 'kept'"#,
+                r#""password" = hashbytes('***', '***') and a = 'kept'"#,
+            ),
+            (
+                "set password = 'salt' || 'x'::text || lower(n), a = 'kept'",
+                "set password = '***' || '***'::text || lower(n), a = 'kept'",
+            ),
+            (
+                r#""password" = encode(digest('x', 'sha256'), 'hex'), a = 'kept'"#,
+                r#""password" = encode(digest('***', '***'), '***'), a = 'kept'"#,
+            ),
+            (
+                r#""token"::text = 'x' or lower("token") = 'y' or token = any(array['z']) or a = 'kept'"#,
+                r#""token"::text = '***' or lower("token") = '***' or token = any(array['***']) or a = 'kept'"#,
+            ),
+            (
+                "token ~ 'x' or token >= 'y' or token between 'v' and 'w' or token is distinct from 'z' and a = 'kept'",
+                "token ~ '***' or token >= '***' or token between '***' and '***' or token is distinct from '***' and a = 'kept'",
+            ),
+            (
+                r#"token := 'x'; "token" /* c */ = -- d
+ 'y' or token similar to 'z' or a = 'kept'"#,
+                r#"token := '***'; "token" /* c */ = -- d
+ '***' or token similar to '***' or a = 'kept'"#,
+            ),
+            (
+                r#"create table t ("token" varchar(20) not null default 'x', a text default 'kept')"#,
+                r#"create table t ("token" varchar(20) not null default '***', a text default 'kept')"#,
+            ),
+            (
+                "token in (select t from s where a = 'kept') and length(token) = 32",
+                "token in (select t from s where a = 'kept') and length(token) = 32",
             ),
             (
                 r#"where "token" in ('x', 'y') and token not in ('z') and n in ('kept')"#,
@@ -948,15 +1284,41 @@ mod tests {
             "pwd=f(",
             "'",
             "\\",
+            "into ",
+            "insert ",
+            "insert x into ",
+            "insert --",
+            "insert /*",
+            "insert into t (token) --",
+            "insert into t (token) values ('",
+            "insert into \"",
+            "password=--",
+            "password=a||",
+            "token=(token=(",
+            "passwordé",
+            "token::",
+            "token /* a */ ",
+            "token text ",
+            "token--",
+            "token/*",
+            "token=/*",
+            "token)",
+            "token between ",
+            "$",
+            "$a$",
+            "$token",
+            "password='x'||",
         ] {
-            let text = piece.repeat(1_000_000 / piece.len());
-            let started = std::time::Instant::now();
-            let _ = crate::app_log::scrub(&text);
-            assert!(
-                started.elapsed() < std::time::Duration::from_secs(5),
-                "{piece}: {:?}",
-                started.elapsed()
-            );
+            for end in ["", ";", "'", ")", "\n"] {
+                let text = piece.repeat(300_000 / piece.len()) + end;
+                let started = std::time::Instant::now();
+                let _ = crate::app_log::scrub(&text);
+                assert!(
+                    started.elapsed() < std::time::Duration::from_secs(5),
+                    "{piece}…{end}: {:?}",
+                    started.elapsed()
+                );
+            }
         }
     }
 
