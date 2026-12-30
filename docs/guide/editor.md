@@ -77,6 +77,9 @@ A run that stopped at a failed statement offers **Run the rest, continuing past 
 not offered when the failure rolled back the transaction (any error in a PostgreSQL
 transaction): roll back first, then run what is left.
 
+If the connection is lost while a statement is being cancelled, the message says so instead of
+"Query cancelled". The statement may have been done: check before you run it again.
+
 ## Use placeholders
 
 `:name` placeholders ask for their values before running:
