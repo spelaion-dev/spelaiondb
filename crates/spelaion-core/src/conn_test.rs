@@ -1648,9 +1648,13 @@ impl Redactor {
             out = replace_answered_secret(&out, secret);
         }
         drop(secrets);
-        let out = redact_url_credentials(&out);
         let out = redact_auth_headers(&out);
-        redact_key_values(&out)
+        // Both read the same text: in what one hides may be the name that the other looks for, and
+        // `https://host;password=p@ss` would leave `ss` (SDB-826).
+        let credentials = address_credentials(&out);
+        let mut places = named_values(&out, &credentials);
+        places.extend(credentials.places);
+        hide(&out, places)
     }
 
     fn direction(&self, direction: &Direction) -> Direction {
@@ -1822,9 +1826,12 @@ fn replace_encoded(text: &str, login: &str, secrets: &[String]) -> String {
     while let Some(at) = text[last..].find(login).map(|at| last + at) {
         let mut start = last + text[last..at].trim_end_matches(encoded).len();
         // An address keeps its `//`: what follows the login in it is hidden as an address's
-        // credentials are, and it is no address without them (SDB-825).
-        if text[..start].ends_with(':') && text[start..at].starts_with("//") {
-            start += 2;
+        // credentials are, and it is no address without them (SDB-825). Of an escaped one, only
+        // the last `/` is among those characters (SDB-826).
+        if let Some(colon) = text[last..start].rfind(':')
+            && let Some(mark) = scheme_mark(&text[last + colon..at])
+        {
+            start = start.max(last + colon + mark.end);
         }
         let own = at + login.len();
         let mut end = text.len() - text[own..].trim_start_matches(encoded).len();
@@ -1881,27 +1888,76 @@ fn replace_answered_secret(text: &str, secret: &str) -> String {
     out
 }
 
-/// `scheme://user:password@host` → `scheme://***@host`.
-fn redact_url_credentials(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find("://") {
-        let start = at + 3;
-        out.push_str(&rest[..start]);
-        let tail = &rest[start..];
+/// Where the first `://` of `text` is. JSON may write each `/` as `\/`, and as `\\/` inside another
+/// JSON (SDB-826).
+fn scheme_mark(text: &str) -> Option<Range<usize>> {
+    text.match_indices(':').find_map(|(at, colon)| {
+        let mut rest = &text[at + colon.len()..];
+        for _ in 0..2 {
+            rest = rest.trim_start_matches('\\').strip_prefix('/')?;
+        }
+        Some(at..text.len() - rest.len())
+    })
+}
+
+/// The `user:password` of the addresses of a text.
+#[derive(Default)]
+struct AddressCredentials {
+    /// In order, and none inside another.
+    places: Vec<Range<usize>>,
+    /// Where the user of each one ends, in order: `token` in `https://token:x@host` is a user, and
+    /// no name of a secret whose value would be `x@host`.
+    users: Vec<usize>,
+}
+
+impl AddressCredentials {
+    /// Where the credentials that `at` is inside of end.
+    fn end_around(&self, at: usize) -> Option<usize> {
+        let next = self.places.partition_point(|place| place.end <= at);
+        let place = self.places.get(next)?;
+        place.contains(&at).then_some(place.end)
+    }
+}
+
+/// `scheme://user:password@host` is shown as `scheme://***@host`.
+fn address_credentials(text: &str) -> AddressCredentials {
+    let mut found = AddressCredentials::default();
+    let mut from = 0;
+    while let Some(mark) = scheme_mark(&text[from..]) {
+        let start = from + mark.end;
+        let tail = &text[start..];
         let end = tail
             .find(|c: char| c.is_whitespace() || "/?#\"'<>()[]{}".contains(c))
             .unwrap_or(tail.len());
-        match tail[..end].rfind('@') {
-            Some(user_end) if user_end > 0 => {
-                out.push_str(REDACTED);
-                out.push_str(&tail[user_end..end]);
-            }
-            Some(_) | None => out.push_str(&tail[..end]),
+        // That `/` may be the next address's, with only a comma between the two (SDB-826).
+        let end = scheme_mark(tail).map_or(end, |next| end.min(next.start));
+        from = start + end;
+        let Some(length) = tail[..end].rfind('@').filter(|length| *length > 0) else {
+            continue;
+        };
+        found.places.push(start..start + length);
+        // Not past a separator: what is there is one of the fields that follow an address, as in
+        // `https://host;password:p@ss`.
+        if let Some(user) = tail[..length].find([':', ';', ',', '&', '|']) {
+            found.users.push(start + user);
         }
-        rest = &tail[end..];
     }
-    out.push_str(rest);
+    found
+}
+
+/// `text` with each of `places` as [`REDACTED`]; those that overlap or touch, as one.
+fn hide(text: &str, mut places: Vec<Range<usize>>) -> String {
+    places.sort_unstable_by_key(|place| (place.start, place.end));
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for place in places {
+        if last == 0 || place.start > last {
+            out.push_str(&text[last..place.start]);
+            out.push_str(REDACTED);
+        }
+        last = last.max(place.end);
+    }
+    out.push_str(&text[last..]);
     out
 }
 
@@ -1974,12 +2030,12 @@ const SAID_OF_CREDENTIALS: &[&str] = &[
     "user",
 ];
 
-/// `password=…`, `PGPASSWORD: …`, `"token": "…"` → the value becomes `***`.
-fn redact_key_values(text: &str) -> String {
+/// The values of `password=…`, `PGPASSWORD: …`, `"token": "…"`. An address's user is no such name,
+/// and what is inside its credentials does not end a value.
+fn named_values(text: &str, addresses: &AddressCredentials) -> Vec<Range<usize>> {
     let lower = text.to_ascii_lowercase();
     let bytes = text.as_bytes();
-    // (start, end) of each value to replace, in order.
-    let mut values: Vec<(usize, usize)> = Vec::new();
+    let mut values = Vec::new();
     for key in SECRET_KEYS {
         let mut from = 0;
         // Where the last value hidden for this name ends.
@@ -1991,6 +2047,7 @@ fn redact_key_values(text: &str) -> String {
             if bytes
                 .get(key_end)
                 .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                || addresses.users.binary_search(&key_end).is_ok()
             {
                 continue;
             }
@@ -2025,9 +2082,13 @@ fn redact_key_values(text: &str) -> String {
                     None => b.is_ascii_whitespace() || b";&,)\"'".contains(b),
                 };
                 if stop {
-                    break;
+                    match addresses.end_around(i) {
+                        Some(end) => i = end,
+                        None => break,
+                    }
+                } else {
+                    i += 1;
                 }
-                i += 1;
             }
             // MySQL's "(using password: YES)" says whether one was sent, not which.
             let whether = lower[..start].ends_with("(using password: ")
@@ -2045,26 +2106,12 @@ fn redact_key_values(text: &str) -> String {
                         && bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase)
                         && !names_a_field(&text[i..])));
             if i > start && !whether && !sentence && &text[start..i] != REDACTED {
-                values.push((start, i));
+                values.push(start..i);
                 hidden = i;
             }
         }
     }
-    values.sort_unstable();
-    let mut out = String::with_capacity(text.len());
-    let mut last = 0;
-    for (start, end) in values {
-        if start < last {
-            // Two names' values that overlap are hidden to the end of the longer one.
-            last = last.max(end);
-            continue;
-        }
-        out.push_str(&text[last..start]);
-        out.push_str(REDACTED);
-        last = end;
-    }
-    out.push_str(&text[last..]);
-    out
+    values
 }
 
 #[cfg(test)]
@@ -2453,6 +2500,10 @@ mod tests {
         for (piece, shown) in [
             ("pass:", "pass:***".to_string()),
             ("basic x ", "basic x ".repeat(125_000)),
+            // Addresses with nothing between them, and one with a great many fields (SDB-826).
+            ("a://b", "a://b".repeat(200_000)),
+            ("a://b:c@", "a://***@".repeat(125_000)),
+            (":\\", ":\\".repeat(500_000)),
         ] {
             let text = piece.repeat(1_000_000 / piece.len());
             assert!(redact(&[], &text) == shown, "{piece}");
@@ -2563,6 +2614,85 @@ mod tests {
             redact(&[], "postgres://u:p@db/x and https://example.com/a@b"),
             "postgres://***@db/x and https://example.com/a@b"
         );
+    }
+
+    /// Two addresses with nothing between them but a comma: the `//` of the second was read as
+    /// the end of the first, and its password was shown (SDB-826).
+    #[test]
+    fn every_address_of_a_list_loses_its_credentials() {
+        for (text, shown) in [
+            (
+                "no node of http://es1:9200,http://user:pw@es2:9200 answers",
+                "no node of http://es1:9200,http://***@es2:9200 answers",
+            ),
+            ("http://es1;http://user:pw@es2", "http://es1;http://***@es2"),
+            ("http://es1|http://user:pw@es2", "http://es1|http://***@es2"),
+            (
+                "http://a:b@es1,http://user:pw@es2,http://c:d@es3/x",
+                "http://***@es1,http://***@es2,http://***@es3/x",
+            ),
+            (
+                "jdbc:https://user:pw@db,http://es1",
+                "jdbc:https://***@db,http://es1",
+            ),
+            // With none, or with an `@` after the host, they stay.
+            (
+                "http://es1:9200,http://es2:9200/a@b",
+                "http://es1:9200,http://es2:9200/a@b",
+            ),
+        ] {
+            assert_eq!(redact(&[], text), shown, "{text}");
+        }
+    }
+
+    /// JSON may write each `/` as `\/`, and once more when it is inside another (SDB-826).
+    #[test]
+    fn an_address_with_its_slashes_escaped_loses_its_credentials() {
+        for (text, shown) in [
+            (
+                r#"{"url":"https:\/\/user:pw@host\/x"}"#,
+                r#"{"url":"https:\/\/***@host\/x"}"#,
+            ),
+            (
+                r#""{\"url\":\"https:\\/\\/user:pw@host\\/x\"}""#,
+                r#""{\"url\":\"https:\\/\\/***@host\\/x\"}""#,
+            ),
+            (
+                r"https:\/\/es1,https:\/\/user:pw@es2",
+                r"https:\/\/es1,https:\/\/***@es2",
+            ),
+            (r"https:\/\/es1\/a@b", r"https:\/\/es1\/a@b"),
+        ] {
+            assert_eq!(redact(&[], text), shown, "{text}");
+        }
+        // Beside a login that is known, in base64, as in an address that is not escaped.
+        let redactor = Redactor::new();
+        redactor.add_login("reader", "from-the-file");
+        assert_eq!(
+            redactor.redact(r"at https:\/\/cmVhZGVyOmZyb20tdGhlLWZpbGU:key@host\/x"),
+            r"at https:\/\/***@host\/x"
+        );
+    }
+
+    /// The fields after an address are no user and password of it: an `@` in the value of one
+    /// left the rest of that value in sight (SDB-826).
+    #[test]
+    fn a_secret_among_the_fields_after_an_address_is_hidden_whole() {
+        for (text, shown) in [
+            ("url=https://b;password=p@ss;x=1", "url=https://***;x=1"),
+            (
+                "a=https://a;b=https://b;password=p@ss;x=1",
+                "a=https://a;b=https://***;x=1",
+            ),
+            ("https://b,token:p@s/s?t, bye", "https://***, bye"),
+            ("https://b;password=p@s|http://c:d@e", "https://***"),
+            // And in the credentials of an address that is itself such a value.
+            ("token=https://u:a;b@host/x, bye", "token=***, bye"),
+            // A user of that name is a user: the host stays.
+            ("https://x-access-token:pw@host/x", "https://***@host/x"),
+        ] {
+            assert_eq!(redact(&[], text), shown, "{text}");
+        }
     }
 
     #[test]
