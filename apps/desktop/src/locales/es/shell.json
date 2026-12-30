@@ -736,7 +736,7 @@
       "task_other": "{{count}} tareas guardadas"
     },
     "lost": "Lo que no haya terminado se pierde, y un archivo o una tabla puede quedar a medias.",
-    "hint": "Para dejar que termine, cancela y espera.",
+    "hint": "Para dejar que termine, pulsa Cancelar y espera.",
     "proceed": {
       "quit": "Salir y pararlo",
       "install": "Instalar y pararlo"

@@ -736,7 +736,7 @@
       "task_other": "{{count}} saved tasks"
     },
     "lost": "What was not finished is lost, and a file or a table may be left half done.",
-    "hint": "To let it finish, cancel and wait.",
+    "hint": "To let it finish, press Cancel and wait.",
     "proceed": {
       "quit": "Quit and stop it",
       "install": "Install and stop it"

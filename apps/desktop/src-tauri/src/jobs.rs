@@ -25,7 +25,7 @@ use crate::{AppState, CmdResult};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum JobKind {
-    /// A streaming export: of a query, of tables, of the history, of a plan, of a library.
+    /// An export: of loaded rows, of a query, of tables, of the history, of a plan, of a library.
     Export,
     DataSearch,
     /// A column's statistics or its top values.
@@ -94,6 +94,22 @@ pub(crate) fn start(state: &AppState, kind: JobKind, job: &Channel<JobTicket>) -
     handle
 }
 
+/// Runs `write` where it may block, listed as a job of `kind` until it ends, also when the page
+/// that asked for it is gone. The page gets no ticket: `write` cannot be cancelled, only known
+/// about when the app is about to end.
+pub(crate) async fn write_listed<T: Send + 'static>(
+    jobs: &Jobs,
+    kind: JobKind,
+    write: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    let running = jobs.start(kind);
+    tokio::task::spawn_blocking(move || {
+        let _running = running;
+        write()
+    })
+    .await
+}
+
 /// Stops the running job `id`, which must be a `kind`: the ticket its command sent. A job that
 /// has ended is not an error; an id of another kind is refused and stops nothing.
 #[command]
@@ -108,7 +124,7 @@ pub async fn work_cut_by_ending(state: State<'_, AppState>) -> CmdResult<Vec<Job
     Ok(cut_by_ending(&state.jobs))
 }
 
-fn cut_by_ending(jobs: &Jobs) -> Vec<JobKind> {
+pub(crate) fn cut_by_ending(jobs: &Jobs) -> Vec<JobKind> {
     let mut kinds = jobs.kinds();
     kinds.retain(|kind| kind.leaves_half_done());
     kinds
@@ -127,5 +143,55 @@ mod tests {
         assert_eq!(cut_by_ending(&jobs), [JobKind::Restore, JobKind::Export]);
         drop(restore);
         assert_eq!(cut_by_ending(&jobs), [JobKind::Export]);
+    }
+
+    #[test]
+    fn every_kind_that_writes_is_asked_about() {
+        for (kind, asked) in [
+            (JobKind::Export, true),
+            (JobKind::Import, true),
+            (JobKind::Copy, true),
+            (JobKind::Backup, true),
+            (JobKind::Restore, true),
+            (JobKind::FileRun, true),
+            (JobKind::Task, true),
+            (JobKind::DataSearch, false),
+            (JobKind::ColumnStats, false),
+            (JobKind::ConnectionTest, false),
+            (JobKind::RowLoad, false),
+            (JobKind::PluginInstall, false),
+            (JobKind::SchemaCompare, false),
+        ] {
+            let jobs = Jobs::new();
+            let running = jobs.start(kind);
+            assert_eq!(!cut_by_ending(&jobs).is_empty(), asked, "{kind:?}");
+            drop(running);
+            assert!(cut_by_ending(&jobs).is_empty(), "{kind:?}");
+        }
+    }
+
+    /// The export of loaded rows (SDB-830): it is written to its end though nobody waits for it,
+    /// and until then ending the app would cut it.
+    #[test]
+    fn a_write_is_listed_until_it_ends_also_when_nobody_waits_for_it() {
+        tauri::async_runtime::block_on(async {
+            let jobs = Jobs::new();
+            let (finish, finished) = std::sync::mpsc::channel::<()>();
+            let mut writing = Box::pin(write_listed(&jobs, JobKind::Export, move || {
+                finished.recv().unwrap();
+            }));
+            assert!(futures_util::poll!(writing.as_mut()).is_pending());
+            assert_eq!(cut_by_ending(&jobs), [JobKind::Export]);
+            drop(writing);
+            assert_eq!(cut_by_ending(&jobs), [JobKind::Export]);
+            finish.send(()).unwrap();
+            for _ in 0..500 {
+                if cut_by_ending(&jobs).is_empty() {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            panic!("the write ended and is still listed");
+        });
     }
 }

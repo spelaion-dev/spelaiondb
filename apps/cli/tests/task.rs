@@ -3,9 +3,13 @@
 //! writes the same file both times, and its history shows both runs. Without
 //! `SPELAION_TEST_PG` these tests are skipped, which does not count as tested.
 
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use spelaion_config::{ConnectionId, Source};
 use spelaion_core::task::{
@@ -216,6 +220,266 @@ async fn an_export_task_runs_the_same_from_the_app_and_the_cli_and_its_history_s
         listed.contains("Exports/Weekly numbers — export on ~/numbers — last run"),
         "{listed}"
     );
+}
+
+/// A scheduler that ends the program (`timeout`, for one) cancels the run as Ctrl+C does
+/// (SDB-830): it is recorded so, and leaves no file.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_is_told_to_end_is_cancelled() {
+    let Some(address) = test_pg() else { return };
+    let fx = Fixture::new("end", &address);
+    let mut export = export_numbers(&fx.out());
+    if let TaskRequest::Export(ExportTask { source, .. }) = &mut export {
+        *source = ExportSource::Query {
+            sql: "select n, pg_sleep(60) from generate_series(1, 5) as n".into(),
+        };
+    }
+    let id = fx.save("Slow numbers", "~/numbers", export);
+    let mut run = Command::new(BIN)
+        .args(["task", "run", "Slow numbers"])
+        .env("SPELAION_USER_DIR", fx.user())
+        .spawn()
+        .unwrap();
+    // Its file is made once the query is sent; the signal is attended to long before.
+    let writes = || std::fs::read_dir(fx.out()).is_ok_and(|mut files| files.next().is_some());
+    let started = std::time::Instant::now();
+    while !writes() && started.elapsed().as_secs() < 10 {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let told = Command::new("kill")
+        .args(["-TERM", &run.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(told.success());
+    let ended = run.wait().unwrap();
+    assert_eq!(ended.code(), Some(1), "it ends by itself: {ended:?}");
+    let states: Vec<_> = task::task_runs(&fx.store(), id, 10)
+        .unwrap()
+        .iter()
+        .map(|r| r.state)
+        .collect();
+    assert_eq!(states, [TaskRunState::Cancelled]);
+    assert!(!writes(), "a file was left");
+}
+
+/// A message of PostgreSQL's protocol: its kind, its length and its body.
+fn framed(kind: u8, body: &[u8]) -> Vec<u8> {
+    let length = (body.len() as u32 + 4).to_be_bytes();
+    [&[kind], &length[..], body].concat()
+}
+
+/// A server that lets a session in and then answers nothing: neither a query nor a cancel.
+struct StuckServer {
+    address: String,
+    /// How many times a session asked it something it did not answer.
+    asked: Arc<AtomicUsize>,
+}
+
+impl StuckServer {
+    fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counts = asked.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let counts = counts.clone();
+                std::thread::spawn(move || Self::serve(stream, &counts));
+            }
+        });
+        Self { address, asked }
+    }
+
+    /// PostgreSQL's protocol up to the end of the login; then it only reads.
+    fn serve(mut stream: TcpStream, asked: &AtomicUsize) -> Option<()> {
+        const SSL_REQUEST: u32 = 80_877_103;
+        const CANCEL_REQUEST: u32 = 80_877_102;
+        let message = |stream: &mut TcpStream| {
+            let mut length = [0; 4];
+            stream.read_exact(&mut length).ok()?;
+            let mut body = vec![0; (u32::from_be_bytes(length) as usize).checked_sub(4)?];
+            stream.read_exact(&mut body).ok()?;
+            Some(body)
+        };
+        loop {
+            let first = message(&mut stream)?;
+            match u32::from_be_bytes(first.get(..4)?.try_into().ok()?) {
+                SSL_REQUEST => stream.write_all(b"N").ok()?,
+                CANCEL_REQUEST => break,
+                _ => {
+                    stream.write_all(&framed(b'R', b"\0\0\0\0")).ok()?;
+                    let login = [
+                        framed(b'S', b"server_version\x0017.0\0"),
+                        framed(b'S', b"client_encoding\0UTF8\0"),
+                        framed(b'K', b"\0\0\0\x01\0\0\0\x01"),
+                        framed(b'Z', b"I"),
+                    ];
+                    stream.write_all(&login.concat()).ok()?;
+                    break;
+                }
+            }
+        }
+        // Its version is what opening a session asks: the text of one column.
+        let version = |kind: u8| match kind {
+            b'P' => framed(b'1', b""),
+            b'D' => {
+                let mut column = b"\0\x01version\0".to_vec();
+                column.extend([
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 25, 255, 255, 255, 255, 255, 255, 0, 0,
+                ]);
+                [framed(b't', b"\0\0"), framed(b'T', &column)].concat()
+            }
+            b'B' => framed(b'2', b""),
+            b'E' => {
+                let text = b"PostgreSQL 17.0";
+                let row = [b"\0\x01\0\0\0", &[text.len() as u8][..], text].concat();
+                [framed(b'D', &row), framed(b'C', b"SELECT 1\0")].concat()
+            }
+            b'C' => framed(b'3', b""),
+            b'S' => framed(b'Z', b"I"),
+            _ => Vec::new(),
+        };
+        let mut open = true;
+        let mut kind = [0];
+        while stream.read_exact(&mut kind).is_ok() {
+            let body = message(&mut stream)?;
+            open &= kind[0] != b'P' || String::from_utf8_lossy(&body).contains("select version()");
+            if open {
+                stream.write_all(&version(kind[0])).ok()?;
+            } else {
+                asked.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        // The cancel's connection stays open too.
+        std::thread::sleep(Duration::from_secs(600));
+        Some(())
+    }
+}
+
+/// `spelaiondb task run` in a program that can be told to stop, as a terminal or a scheduler does.
+struct Told(Child);
+
+impl Told {
+    #[cfg(unix)]
+    fn run(fx: &Fixture, task: &str) -> Self {
+        let run = Command::new(BIN)
+            .args(["task", "run", task])
+            .env("SPELAION_USER_DIR", fx.user())
+            .spawn();
+        Self(run.unwrap())
+    }
+
+    /// Ends it as `kill` and `timeout` do.
+    #[cfg(unix)]
+    fn stop(&mut self) {
+        let told = Command::new("kill")
+            .args(["-TERM", &self.0.id().to_string()])
+            .status();
+        assert!(told.unwrap().success());
+    }
+
+    /// In a console of its own, without a window, which PowerShell shares and presses Ctrl+C in:
+    /// the only one that hears it, since PowerShell stops listening once the run has started.
+    #[cfg(windows)]
+    fn run(fx: &Fixture, task: &str) -> Self {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+$keys = Add-Type -Name Keys -Namespace Test -PassThru -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern bool GenerateConsoleCtrlEvent(uint key, uint group);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(IntPtr handler, bool ignore);
+'@
+[void]$keys::SetConsoleCtrlHandler([IntPtr]::Zero, $false)
+$start = New-Object Diagnostics.ProcessStartInfo $env:TEST_PROGRAM, $env:TEST_ARGUMENTS
+$start.UseShellExecute = $false
+$run = [Diagnostics.Process]::Start($start)
+[void]$keys::SetConsoleCtrlHandler([IntPtr]::Zero, $true)
+while ($null -ne [Console]::In.ReadLine()) { [void]$keys::GenerateConsoleCtrlEvent(0, 0) }
+$run.WaitForExit()
+exit $run.ExitCode
+"#;
+        let run = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+            .env("TEST_PROGRAM", BIN)
+            .env("TEST_ARGUMENTS", format!("task run \"{task}\""))
+            .env("SPELAION_USER_DIR", fx.user())
+            .stdin(std::process::Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+        Self(run.unwrap())
+    }
+
+    #[cfg(windows)]
+    fn stop(&mut self) {
+        let keyboard = self.0.stdin.as_mut().unwrap();
+        keyboard.write_all(b"ctrl+c\n").unwrap();
+        keyboard.flush().unwrap();
+    }
+
+    /// Its exit code, or `None` if it has not ended after `limit`: it is killed then.
+    fn ends_within(mut self, limit: Duration) -> Option<i32> {
+        drop(self.0.stdin.take());
+        let started = Instant::now();
+        while started.elapsed() < limit {
+            if let Some(status) = self.0.try_wait().unwrap() {
+                return status.code();
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+        None
+    }
+}
+
+/// Runs a task against a server that lets it in and then answers nothing, tells it to stop
+/// `times` times and checks that it ends within `limit` and leaves no doubt of how it ended.
+fn a_stuck_run_ends(name: &str, times: usize, limit: Duration) {
+    if std::env::var_os("SPELAION_DEV_PLUGIN_POSTGRES").is_none() {
+        eprintln!("SPELAION_DEV_PLUGIN_POSTGRES not set: a stuck server not tested");
+        return;
+    }
+    let server = StuckServer::start();
+    let fx = Fixture::new(name, &server.address);
+    let id = fx.save("Stuck numbers", "~/numbers", export_numbers(&fx.out()));
+    let mut run = Told::run(&fx, "Stuck numbers");
+    let started = Instant::now();
+    while server.asked.load(Ordering::SeqCst) == 0 {
+        assert!(
+            started.elapsed().as_secs() < 60,
+            "it never got to its query"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for time in 0..times {
+        // Two at once would be one.
+        std::thread::sleep(Duration::from_millis(if time == 0 { 0 } else { 1_000 }));
+        run.stop();
+    }
+    assert_eq!(
+        run.ends_within(limit),
+        Some(1),
+        "it goes on, or says it went well"
+    );
+    let runs = task::task_runs(&fx.store(), id, 10).unwrap();
+    let states: Vec<_> = runs.iter().map(|r| r.state).collect();
+    assert_eq!(states, [TaskRunState::Cancelled]);
+    assert!(runs[0].summary.contains("was left"), "{}", runs[0].summary);
+    let left: Vec<_> = std::fs::read_dir(fx.out()).unwrap().flatten().collect();
+    assert!(left.is_empty(), "a file was left: {left:?}");
+}
+
+#[test]
+fn a_run_told_to_end_does_not_wait_for_ever_for_a_stuck_server() {
+    a_stuck_run_ends("stuck", 1, Duration::from_secs(30));
+}
+
+#[test]
+fn a_run_told_to_end_twice_does_not_wait_for_a_stuck_server() {
+    // Less than the ten seconds it is given when it is told once.
+    a_stuck_run_ends("stuck-twice", 2, Duration::from_secs(9));
 }
 
 /// SDB-718: the connection's file moves with its folder, as the explorer moves it, and then by

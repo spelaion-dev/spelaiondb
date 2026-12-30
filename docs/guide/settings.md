@@ -37,8 +37,13 @@ It also asks, when you quit or install an update, if an export, an import, a cop
 backup, a restore, an SQL file or a saved task is still running. Going on stops it, and a file or a
 table may be left half done. **Cancel** lets it finish.
 
+It asks only about what runs in the app. On Windows, installing an update also closes the
+`spelaiondb` command line without asking: a [scheduled task](tasks.md#running-tasks-on-a-schedule)
+that is running stops halfway, and an AI agent loses its connection until it starts it again.
+
 On macOS, ⌘Q and **Quit SpelaionDB** in the menu ask the same as closing the window. **Quit** in the
-Dock and turning the computer off do not ask: close SpelaionDB first if you have work to keep.
+Dock and turning the computer off do not ask: close SpelaionDB first if you have work to keep. If
+SpelaionDB does not respond to ⌘Q, use **Quit** in the Dock.
 
 If the open tabs cannot be saved, for example because the disk is full, SpelaionDB also asks before
 it quits, installs an update or closes a folder, and names the tabs whose SQL is not in a file.

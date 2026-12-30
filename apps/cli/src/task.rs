@@ -5,6 +5,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use clap::Subcommand;
@@ -13,6 +14,7 @@ use spelaion_core::task::{
 };
 use spelaion_core::{Engines, JobCancel, TunnelPool};
 use spelaion_store::{Store, TaskOrigin};
+use tokio::sync::oneshot;
 
 #[derive(Subcommand)]
 pub enum TaskCommand {
@@ -132,6 +134,87 @@ fn history(user_dir: &Path, name: &str, limit: usize, log: bool) -> Result<()> {
     Ok(())
 }
 
+/// Each time this program is told to stop: Ctrl+C and, on Unix, a scheduler ending it. A backup's
+/// tool is not in this program's process group there, so nobody else would stop it (SDB-830). Its
+/// terminal closing is left as it was: attending to it would also stop a run started with `nohup`.
+#[cfg(unix)]
+struct Told {
+    interrupted: tokio::signal::unix::Signal,
+    ended: tokio::signal::unix::Signal,
+}
+
+#[cfg(unix)]
+impl Told {
+    fn listen() -> std::io::Result<Self> {
+        use tokio::signal::unix::{SignalKind, signal};
+        Ok(Self {
+            interrupted: signal(SignalKind::interrupt())?,
+            ended: signal(SignalKind::terminate())?,
+        })
+    }
+
+    async fn again(&mut self) {
+        tokio::select! {
+            _ = self.interrupted.recv() => {}
+            _ = self.ended.recv() => {}
+        }
+    }
+}
+
+#[cfg(windows)]
+struct Told(tokio::signal::windows::CtrlC);
+
+#[cfg(windows)]
+impl Told {
+    fn listen() -> std::io::Result<Self> {
+        Ok(Self(tokio::signal::windows::ctrl_c()?))
+    }
+
+    async fn again(&mut self) {
+        let _ = self.0.recv().await;
+    }
+}
+
+/// How long a run has to stop once it is told to, before it is left: what `timeout` or a
+/// scheduler expects of a program, however stuck its server is.
+const STOP_WAIT: Duration = Duration::from_secs(10);
+/// What a run whose tool was stopped then has to take away the file it was writing.
+const TIDY_WAIT: Duration = Duration::from_secs(1);
+/// The most the programs a run used are waited for, and the most the rest of the ending takes.
+const CLOSE_WAIT: Duration = Duration::from_secs(8);
+
+/// Stops the run when this program is told to, as the app's Cancel would: an export leaves no
+/// file. Told again, or after [`STOP_WAIT`], the run is left (`left`), and the program ends
+/// shortly after, whatever still waits.
+async fn stop_when_told(mut told: Told, cancel: Arc<JobCancel>, left: oneshot::Sender<()>) {
+    told.again().await;
+    eprintln!("cancelling…");
+    // Apart: the server may not answer the cancel either.
+    tokio::spawn(async move { cancel.cancel().await });
+    tokio::select! {
+        () = told.again() => {}
+        () = tokio::time::sleep(STOP_WAIT) => {}
+    }
+    eprintln!("it has not stopped: ending anyway…");
+    let _ = tokio::time::timeout(CLOSE_WAIT, spelaion_core::backup::stop_running_tools()).await;
+    tokio::time::sleep(TIDY_WAIT).await;
+    let _ = left.send(());
+    tokio::time::sleep(CLOSE_WAIT + TIDY_WAIT).await;
+    std::process::exit(1);
+}
+
+/// Stops the programs a cancelled run used, which outlive this one if they are busy.
+async fn close_programs(tunnels: &TunnelPool) {
+    let closing = async {
+        tokio::join!(
+            spelaion_core::backup::stop_running_tools(),
+            spelaion_core::plugins::stop_all(),
+            tunnels.close_all(),
+        )
+    };
+    let _ = tokio::time::timeout(CLOSE_WAIT, closing).await;
+}
+
 async fn run(user_dir: &Path, name: &str, yes: bool) -> Result<()> {
     let id = {
         let store = store(user_dir)?;
@@ -150,20 +233,41 @@ async fn run(user_dir: &Path, name: &str, yes: bool) -> Result<()> {
         tools: None,
     };
     let cancel = Arc::new(JobCancel::new());
-    // Ctrl+C stops the run as the app's Cancel would: an export leaves no file.
-    let on_interrupt = cancel.clone();
-    let interrupt = tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            eprintln!("cancelling…");
-            on_interrupt.cancel().await;
+    let (left, is_left) = oneshot::channel();
+    let stopping = tokio::spawn(stop_when_told(Told::listen()?, cancel.clone(), left));
+    let left = async {
+        if is_left.await.is_err() {
+            std::future::pending().await
         }
-    });
-    let events = |event: TaskEvent| match event {
-        TaskEvent::Log(line) => eprintln!("{line}"),
-        TaskEvent::Progress(_) => {}
     };
-    let outcome = task::run_task(id, TaskOrigin::Cli, &env, yes, &cancel, &events).await;
-    interrupt.abort();
+    let (tunnels, stops) = (env.tunnels.clone(), cancel.clone());
+    // On a thread of the runtime: Windows gives the main one a stack too small for a debug build.
+    let running = tokio::spawn(async move {
+        let events = |event: TaskEvent| match event {
+            TaskEvent::Log(line) => eprintln!("{line}"),
+            TaskEvent::Progress(_) => {}
+        };
+        task::run_task_until(id, TaskOrigin::Cli, &env, yes, &stops, &events, left).await
+    });
+    let outcome = running.await?;
+    let ended = ended(outcome);
+    if cancel.is_cancelled() {
+        // Not by returning: that would wait for whatever a stuck server still holds.
+        close_programs(&tunnels).await;
+        std::process::exit(match ended {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("Error: {e:?}");
+                1
+            }
+        });
+    }
+    stopping.abort();
+    ended
+}
+
+/// What the command prints of how the run ended.
+fn ended(outcome: Result<TaskOutcome, task::TaskError>) -> Result<()> {
     match outcome? {
         TaskOutcome::Ran {
             state: TaskRunState::Succeeded,

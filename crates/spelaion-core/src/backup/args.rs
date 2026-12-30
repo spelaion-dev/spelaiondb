@@ -38,6 +38,11 @@ pub(crate) fn password_variable(flavor: ToolFlavor) -> &'static str {
     }
 }
 
+/// PostgreSQL's tools fail when the server wants a password they were not given, instead of asking
+/// for it: nobody could answer, and on Unix one that asks the terminal from a process group of its
+/// own would stay stopped.
+const NO_PASSWORD_PROMPT: &str = "--no-password";
+
 /// A libpq connection string value: always quoted, `\` and `'` escaped.
 fn conninfo_value(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
@@ -115,6 +120,7 @@ pub(crate) fn pg_dump_args(
 ) -> Vec<String> {
     let mut args = vec![
         format!("--dbname={}", pg_conninfo(endpoint, &endpoint.database)),
+        NO_PASSWORD_PROMPT.to_string(),
         "--verbose".to_string(),
         format!("--format={}", options.format.letter()),
     ];
@@ -175,6 +181,7 @@ pub(crate) fn pg_restore_args(
 ) -> Vec<String> {
     let mut args = vec![
         format!("--dbname={}", pg_conninfo(endpoint, &endpoint.database)),
+        NO_PASSWORD_PROMPT.to_string(),
         "--verbose".to_string(),
         format!("--format={}", format.letter()),
         // Stop at the first error, as `psql` does with ON_ERROR_STOP.
@@ -202,6 +209,7 @@ pub(crate) fn pg_restore_args(
 pub(crate) fn psql_args(endpoint: &Endpoint, extra: &[String]) -> Vec<String> {
     let mut args = vec![
         format!("--dbname={}", pg_conninfo(endpoint, &endpoint.database)),
+        NO_PASSWORD_PROMPT.to_string(),
         "--no-psqlrc".to_string(),
         "--set=ON_ERROR_STOP=1".to_string(),
         "--echo-errors".to_string(),
@@ -574,6 +582,25 @@ mod tests {
         );
         assert!(args.contains(&"--if-exists".to_string()));
         assert!(!args.iter().any(|a| a.starts_with("--file")));
+    }
+
+    #[test]
+    fn no_postgresql_tool_asks_for_a_password() {
+        let extra = ["--verbose".to_string()];
+        let (dump, restore) = (PgDumpOptions::default(), PgRestoreOptions::default());
+        for (tool, args) in [
+            ("pg_dump", pg_dump_args(&endpoint(), &dump, None, &extra)),
+            (
+                "pg_restore",
+                pg_restore_args(&endpoint(), &restore, PgFormat::Custom, None, &extra),
+            ),
+            ("psql", psql_args(&endpoint(), &extra)),
+        ] {
+            assert!(
+                args.contains(&"--no-password".to_string()),
+                "{tool}: {args:?}"
+            );
+        }
     }
 
     #[test]

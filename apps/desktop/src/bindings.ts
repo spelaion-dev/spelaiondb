@@ -5396,7 +5396,7 @@ export type InteractionRequest = {
 
 /**  A kind of work the desktop runs and can stop. */
 export type JobKind = 
-/**  A streaming export: of a query, of tables, of the history, of a plan, of a library. */
+/**  An export: of loaded rows, of a query, of tables, of the history, of a plan, of a library. */
 "export" | "dataSearch" | 
 /**  A column's statistics or its top values. */
 "columnStats" | "import" | 

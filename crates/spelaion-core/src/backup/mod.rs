@@ -35,7 +35,7 @@ pub use options::{
     MysqlRestoreOptions, PgDumpOptions, PgFormat, PgRestoreOptions, RestoreFormat, RestoreOptions,
     RestoreRequest,
 };
-pub use process::BackupEvent;
+pub use process::{BackupEvent, stop_running_tools};
 pub use run_file::{FilePlan, FileRunSummary, RUN_FILE_MAX_BYTES, plan_sql_file, run_sql_file};
 pub use tools::{Tool, ToolError, ToolFlavor, ToolName, ToolSource, ToolVersion, locate};
 

@@ -22,6 +22,7 @@ mod agents_engines;
 mod babelfish;
 mod backup;
 mod backup_files;
+mod backup_tools;
 mod before;
 mod bulk_edits;
 mod cassandra;

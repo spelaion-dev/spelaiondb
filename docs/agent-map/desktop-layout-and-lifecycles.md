@@ -97,7 +97,9 @@ Schema compare (ADR-070) is `SchemaCompareDialog.tsx`, opened from a schema's ex
   with `cancelJob(id, kind)`. A new job is one `jobs::start` call, held until it ends; no map
   to add or remove from. A new kind says in `JobKind::leaves_half_done` whether ending the app asks
   about it (ADR-121): `work_cut_by_ending` lists those running, and `connect.ts`'s `mayCutWork` asks
-  before any window closes.
+  before any window closes. Work that cannot be cancelled but writes, as the export of loaded rows,
+  is listed without a ticket (`jobs::write_listed`, SDB-830). A main window whose page does not
+  listen yet closes only when nothing can be lost, running work included (`nothing_to_lose`).
   Saved tasks (ADR-089, SDB-33): `src-tauri/src/tasks.rs` only converts. `save_task` turns a
   dialog's request item (the same `ExportFileOptions`, `ImportRequestItem`, `BackupRequestItem`,
   `RestoreRequestItem`, `EmbeddedBackupItem` or file path it runs with) into the core's

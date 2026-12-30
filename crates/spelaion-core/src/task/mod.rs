@@ -22,7 +22,7 @@ pub use document::{
 };
 pub use run::{
     Questions, TaskEnv, TaskEvent, TaskOutcome, TaskPlan, TaskProgress, resolve_connection,
-    run_task,
+    run_task, run_task_until,
 };
 /// The store the adapters open to read and save tasks, and where a run started.
 pub use spelaion_store::{Store, TaskOrigin};
