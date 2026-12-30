@@ -1944,6 +1944,24 @@ try {
       await lateCloses();
       assert.match(await lateOpens(), new RegExp(`-- while ${command} waits`), `what was written while ${command} waited came back`);
     }
+    // However many times they are written before it closes, and the last one right before (SDB-843).
+    await page.waitForTimeout(1_000);
+    await hold("flush_tabs");
+    await closeLate();
+    const typed = [];
+    for (const round of [1, 2, 3, 4]) {
+      await page.waitForFunction(() => window.__spelaionHold.asked || !document.querySelector('.folder-group[aria-label$="tabs-late"]'));
+      if (!(await page.evaluate(() => window.__spelaionHold.asked))) break;
+      typed.push(` -- writing ${round}`);
+      await typeMore(typed.at(-1));
+      await hold(round < 4 ? "flush_tabs" : "none");
+      await letGo();
+    }
+    await lateCloses();
+    await page.evaluate(() => sessionStorage.setItem("hold-command", "none"));
+    const cameBack = await lateOpens();
+    assert.deepEqual(typed.filter((sql) => !cameBack.includes(sql)), [], "all that was written while its tabs were being kept came back");
+    assert.equal(typed.length, 4);
     // While the core closes it, they are off the screen: nothing can be written in them.
     await page.waitForTimeout(1_000);
     await hold("close_folder");
