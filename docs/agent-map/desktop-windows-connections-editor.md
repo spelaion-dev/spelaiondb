@@ -55,6 +55,9 @@
   editor tab goes through `openTabSession` (`connect.ts`), which opens its connection then moves
   it to its database with `change_tab_database` (the core's `change_session_database`: refused
   mid-run, then `open_other_database`), or leaves it disconnected, never on another database.
+  Every change of a tab's database goes through `moveTabToDatabase`: when the command answers
+  `connectAgain` (the connection now has another login, SDB-853) it connects as a new tab does,
+  which asks for the password, and a cancelled password leaves the tab's session as it was.
   A new query on a connection (`newQueryOnConnection`) opens on the last database chosen in a
   tab's picker (SDB-636): the picker (`SessionPickers.tsx`, an editor's or a notebook's) records
   the choice with `remember_tab_database` (its own

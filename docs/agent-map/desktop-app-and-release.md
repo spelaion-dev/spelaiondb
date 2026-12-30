@@ -77,6 +77,9 @@
   `waitForTimeout`, which stays only where nothing observable says the moment has come
   (SDB-654). The editor's list of suggestions is on screen before it takes Tab, Enter or the
   arrows: wait as the "editor suggestions" step does (SDB-776).
+  A step about who gets which password needs no `testing/docker`: `e2e/fakePostgres.mjs` is a
+  PostgreSQL that asks for a password, keeps every login it was sent and lists its databases
+  (SDB-853).
   It drives WebView2 over CDP, so the whole test runs on **Windows** only. The app opens the
   debugging port itself, but only in a build with the `e2e` feature, which only the smoke's
   builds turn on and never a release. `open_main_window` passes WebView2 the switches named in
