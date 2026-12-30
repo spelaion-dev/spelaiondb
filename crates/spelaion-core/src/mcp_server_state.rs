@@ -46,11 +46,15 @@ impl McpServerState {
 }
 
 /// Whether a client's file has our entry: with this command or another one (both start a
-/// `spelaiondb mcp`). An unreadable file proves nothing, so it does not count.
+/// `spelaiondb mcp`). One whose command goes away when the app closes does not count, nor does
+/// an unreadable file, which proves nothing.
 fn has_server(state: &InstallState) -> bool {
     match state {
         InstallState::Installed | InstallState::Different => true,
-        InstallState::NoFile | InstallState::NotInstalled | InstallState::Unreadable(_) => false,
+        InstallState::NoFile
+        | InstallState::NotInstalled
+        | InstallState::Fleeting
+        | InstallState::Unreadable(_) => false,
     }
 }
 
@@ -150,13 +154,18 @@ mod tests {
         let command = ServerCommand::new(Path::new("/opt/spelaiondb"));
         assert_eq!(mcp_clients_set_up(&env, &command), 0);
 
-        // Our entry with this command, our entry with another, a file without it, and one that
-        // cannot be read.
+        // Our entry with this command, our entry with another, one with an AppImage's own
+        // command, a file without it, and one that cannot be read.
         write_client(&env, McpClient::ClaudeCode, &command);
         write_client(
             &env,
             McpClient::Cursor,
             &ServerCommand::new(Path::new("/old/spelaiondb")),
+        );
+        write_client(
+            &env,
+            McpClient::Codex,
+            &ServerCommand::new(Path::new("/tmp/.mount_SpelaiAb/usr/bin/spelaiondb")),
         );
         let windsurf = mcp_clients::config_path(McpClient::Windsurf, &env);
         std::fs::create_dir_all(windsurf.parent().unwrap()).unwrap();

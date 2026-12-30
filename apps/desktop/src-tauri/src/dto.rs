@@ -7361,6 +7361,8 @@ pub enum McpInstallStateItem {
     NotInstalled,
     Installed,
     Different,
+    /// It runs a command that is there only while the app is open.
+    Fleeting,
     Unreadable,
 }
 
@@ -7431,7 +7433,7 @@ pub struct McpClientItem {
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct McpClientsItem {
-    /// `None`: no `spelaiondb` was found, so nothing can be installed.
+    /// `None`: no `spelaiondb` that lasts was found, so nothing can be installed.
     pub cli: Option<McpCliItem>,
     pub clients: Vec<McpClientItem>,
 }
@@ -7475,7 +7477,7 @@ impl From<spelaion_config::mcp_clients::DiffLine> for McpDiffLineItem {
     }
 }
 
-/// The change that installs our server in one client, shown before it is written.
+/// The change to our entry in one client's file, shown before it is written.
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct McpInstallPlanItem {
@@ -7483,6 +7485,8 @@ pub struct McpInstallPlanItem {
     pub path: String,
     /// The file does not exist yet.
     pub creates: bool,
+    /// Our entry goes, since there is no command to give it.
+    pub removes: bool,
     pub diff: Vec<McpDiffLineItem>,
     /// Sent back to write exactly this change.
     pub fingerprint: String,

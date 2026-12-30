@@ -85,7 +85,10 @@ export const commands = {
 	 *  when one last called it, decided by the core.
 	 */
 	mcpServerState: () => typedError<McpServerStateItem, string>(__TAURI_INVOKE("mcp_server_state")),
-	/**  The change that installs our server in one client, to show before writing it. */
+	/**
+	 *  The change that leaves one client well set up, to show before writing it: our server, or
+	 *  without our entry when it cannot start and there is no command to replace it with.
+	 */
 	mcpPlanInstall: (clientId: string) => typedError<McpInstallPlanItem, string>(__TAURI_INVOKE("mcp_plan_install", { clientId })),
 	/**  Writes the change the user was shown, and nothing else (the core checks the fingerprint). */
 	mcpApplyInstall: (clientId: string, fingerprint: string) => typedError<McpInstallDoneItem_Serialize, string>(__TAURI_INVOKE("mcp_apply_install", { clientId, fingerprint })),
@@ -6010,13 +6013,13 @@ export type McpClientItem_Serialize = {
 export type McpClientsItem = McpClientsItem_Serialize | McpClientsItem_Deserialize;
 
 export type McpClientsItem_Deserialize = {
-	/**  `None`: no `spelaiondb` was found, so nothing can be installed. */
+	/**  `None`: no `spelaiondb` that lasts was found, so nothing can be installed. */
 	cli?: McpCliItem | null,
 	clients: McpClientItem_Deserialize[],
 };
 
 export type McpClientsItem_Serialize = {
-	/**  `None`: no `spelaiondb` was found, so nothing can be installed. */
+	/**  `None`: no `spelaiondb` that lasts was found, so nothing can be installed. */
 	cli: McpCliItem | null,
 	clients: McpClientItem_Serialize[],
 };
@@ -6054,18 +6057,22 @@ export type McpInstallDoneItem_Serialize = {
 	backup: string | null,
 };
 
-/**  The change that installs our server in one client, shown before it is written. */
+/**  The change to our entry in one client's file, shown before it is written. */
 export type McpInstallPlanItem = {
 	client: string,
 	path: string,
 	/**  The file does not exist yet. */
 	creates: boolean,
+	/**  Our entry goes, since there is no command to give it. */
+	removes: boolean,
 	diff: McpDiffLineItem[],
 	/**  Sent back to write exactly this change. */
 	fingerprint: string,
 };
 
-export type McpInstallStateItem = "noFile" | "notInstalled" | "installed" | "different" | "unreadable";
+export type McpInstallStateItem = "noFile" | "notInstalled" | "installed" | "different" | 
+/**  It runs a command that is there only while the app is open. */
+"fleeting" | "unreadable";
 
 export type McpReadOnlyReasonItem = "allAgents" | "connectionOverride" | "connection" | "writesDenied" | 
 /**  The engine cannot run agents' writes yet (`runs_agent_writes`). */

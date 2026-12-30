@@ -16588,6 +16588,28 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.deepEqual(JSON.parse(readFileSync(join(clientsHome, ".cursor", "mcp.json"), "utf8")), {
     mcpServers: { spelaiondb: { command: fakeCli, args: ["mcp"] } },
   });
+  // An entry with a command from inside an AppImage, which goes away when the app closes: it is
+  // told, and the same button gives it the one that stays.
+  const windsurfFile = join(clientsHome, ".codeium", "windsurf", "mcp_config.json");
+  mkdirSync(dirname(windsurfFile), { recursive: true });
+  writeFileSync(windsurfFile, JSON.stringify({ mcpServers: { spelaiondb: { command: "/tmp/.mount_SpelaiAbCdEf/usr/bin/spelaiondb", args: ["mcp"] } } }, null, 2));
+  await mcp.getByRole("radio", { name: "Activity", exact: true }).click();
+  await mcp.getByRole("radio", { name: "Configuration", exact: true }).click();
+  const windsurf = clientCards.filter({ hasText: "Windsurf" });
+  await windsurf.locator(".mcp-state", { hasText: "Does not work" }).waitFor();
+  await windsurf.getByText("only there while SpelaionDB is open").waitFor();
+  for (const theme of ["light", "dark"]) {
+    await setTheme(theme, theme);
+    await shot(`sdb-828-fleeting-command-${theme}`);
+  }
+  await setTheme("light", "light");
+  await windsurf.getByRole("button", { name: "Update configuration" }).click();
+  const windsurfUpdate = page.getByRole("dialog", { name: "Set up Windsurf" });
+  await windsurfUpdate.locator(".diff-removed", { hasText: ".mount_SpelaiAbCdEf" }).waitFor();
+  await windsurfUpdate.getByRole("button", { name: "Write the file" }).click();
+  await windsurfUpdate.waitFor({ state: "detached" });
+  await windsurf.locator(".mcp-state", { hasText: /^Set up$/ }).waitFor();
+  assert.equal(JSON.parse(readFileSync(windsurfFile, "utf8")).mcpServers.spelaiondb.command, fakeCli);
   // The manual configuration of the selected client, and Claude Code's command.
   await clientCards.filter({ hasText: "Codex" }).getByRole("button", { name: "Codex", exact: true }).click();
   await mcp.getByRole("complementary", { name: "Manual configuration for Codex" }).getByText("[mcp_servers.spelaiondb]").waitFor();

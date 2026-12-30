@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use spelaion_config::mcp_clients::{
     CliSource, ClientEnv, DiffLine, InstallState, McpClient, McpClientError, Os, ServerCommand,
     apply_install, apply_shown, claude_code_command, config_path, diff_text, find_cli,
-    install_state, manual_config, plan_install,
+    install_state, manual_config, plan_change, plan_install,
 };
 
 fn temp(name: &str) -> PathBuf {
@@ -508,18 +508,29 @@ fn only_the_change_that_was_shown_is_written() {
     // Another command than the one shown (the app moved) is another change.
     let other = ServerCommand::new(Path::new("/elsewhere/spelaiondb"));
     assert!(matches!(
-        apply_shown(McpClient::Cursor, &path, &other, &plan.fingerprint()),
+        apply_shown(McpClient::Cursor, &path, Some(&other), &plan.fingerprint()),
         Err(McpClientError::Changed { .. })
     ));
     assert!(matches!(
-        apply_shown(McpClient::Cursor, &path, &command(), "0000000000000000"),
+        apply_shown(
+            McpClient::Cursor,
+            &path,
+            Some(&command()),
+            "0000000000000000"
+        ),
         Err(McpClientError::Changed { .. })
     ));
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         "{\"mcpServers\": {}}"
     );
-    let backup = apply_shown(McpClient::Cursor, &path, &command(), &plan.fingerprint()).unwrap();
+    let backup = apply_shown(
+        McpClient::Cursor,
+        &path,
+        Some(&command()),
+        &plan.fingerprint(),
+    )
+    .unwrap();
     assert!(backup.is_some());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), plan.after);
 }
@@ -536,43 +547,252 @@ fn the_cli_is_found_next_to_the_app_then_on_the_path() {
     let path = std::env::join_paths([bin_dir.clone()]).unwrap();
     // Nothing anywhere.
     assert_eq!(
-        find_cli(Some(&app), None, Some(&path), false, Os::Windows),
+        find_cli(Some(&app), None, Some(&path), None, Os::Windows),
         None
     );
     // On the PATH.
     std::fs::write(bin_dir.join("spelaiondb.exe"), b"").unwrap();
     assert_eq!(
-        find_cli(Some(&app), None, Some(&path), false, Os::Windows),
+        find_cli(Some(&app), None, Some(&path), None, Os::Windows),
         Some((bin_dir.join("spelaiondb.exe"), CliSource::Path))
     );
     // Next to the app wins (what the installers ship).
     std::fs::write(app_dir.join("spelaiondb.exe"), b"").unwrap();
     assert_eq!(
-        find_cli(Some(&app), None, Some(&path), false, Os::Windows),
+        find_cli(Some(&app), None, Some(&path), None, Os::Windows),
         Some((app_dir.join("spelaiondb.exe"), CliSource::Bundled))
-    );
-    // An AppImage's neighbour is in a mount that changes every run.
-    assert_eq!(
-        find_cli(Some(&app), None, Some(&path), true, Os::Windows),
-        Some((bin_dir.join("spelaiondb.exe"), CliSource::Path))
     );
     // The override wins, and only if it exists.
     let chosen = root.join("chosen.exe");
     assert_eq!(
-        find_cli(Some(&app), Some(&chosen), Some(&path), false, Os::Windows),
+        find_cli(Some(&app), Some(&chosen), Some(&path), None, Os::Windows),
         None
     );
     std::fs::write(&chosen, b"").unwrap();
     assert_eq!(
-        find_cli(Some(&app), Some(&chosen), Some(&path), false, Os::Windows),
+        find_cli(Some(&app), Some(&chosen), Some(&path), None, Os::Windows),
         Some((chosen, CliSource::Override))
     );
     // A relative PATH entry is never trusted.
     let relative = std::env::join_paths([PathBuf::from("bin")]).unwrap();
     assert_eq!(
-        find_cli(None, None, Some(&relative), false, Os::Windows),
+        find_cli(None, None, Some(&relative), None, Os::Windows),
         None
     );
+}
+
+/// `folder` with a `spelaiondb` in it.
+fn with_cli(folder: PathBuf) -> PathBuf {
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("spelaiondb"), b"").unwrap();
+    folder
+}
+
+/// An AppImage's start puts its own folder first in the `PATH`, and it is gone when the app
+/// closes: neither it nor the app's neighbour is given to a client.
+#[test]
+fn a_cli_that_goes_away_when_the_app_closes_is_never_given() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let root = temp("fleeting");
+    let find = |app: &Path, appdir: Option<&Path>, path: &[&PathBuf], os| {
+        let path = std::env::join_paths(path).unwrap();
+        find_cli(Some(app), None, Some(&path), appdir, os)
+    };
+    let lasting = with_cli(root.join("bin"));
+    let on_the_path = Some((lasting.join("spelaiondb"), CliSource::Path));
+
+    // The runtime's own folder, with the name it gives it and with any other.
+    for name in [
+        ".mount_SpelaiAbCdEf",
+        "appimage_extracted_0a1b",
+        "elsewhere",
+    ] {
+        let appdir = root.join(name);
+        let mounted = with_cli(appdir.join("usr/bin"));
+        let app = mounted.join("spelaion-desktop");
+        let found = |path: &[&PathBuf]| find(&app, Some(&appdir), path, Os::Linux);
+        assert_eq!(found(&[&mounted]), None, "{name}");
+        assert_eq!(found(&[&mounted, &lasting]), on_the_path, "{name}");
+    }
+
+    // After an update from the app, the one before is still in the `PATH` of the new one.
+    let before = with_cli(root.join(".mount_SpelaiBefore/usr/bin"));
+    let appdir = root.join(".mount_SpelaiAfter");
+    let now = with_cli(appdir.join("usr/bin"));
+    let app = now.join("spelaion-desktop");
+    assert_eq!(find(&app, Some(&appdir), &[&now, &before], Os::Linux), None);
+    assert_eq!(
+        find(&app, Some(&appdir), &[&now, &before, &lasting], Os::Linux),
+        on_the_path
+    );
+
+    // Another program's AppImage that started this app says nothing of the app's neighbour.
+    let installed = with_cli(root.join("installed"));
+    assert_eq!(
+        find(
+            &installed.join("spelaion-desktop"),
+            Some(&appdir),
+            &[&now],
+            Os::Linux
+        ),
+        Some((installed.join("spelaiondb"), CliSource::Bundled))
+    );
+
+    // macOS runs a copy of an app that was not moved since it was downloaded.
+    let moved = with_cli(root.join("AppTranslocation/0A1B/d/SpelaionDB.app/Contents/MacOS"));
+    assert_eq!(
+        find(&moved.join("spelaion-desktop"), None, &[], Os::MacOs),
+        None
+    );
+
+    // Nor when it is named by hand.
+    let chosen = now.join("spelaiondb");
+    assert_eq!(find_cli(None, Some(&chosen), None, None, Os::Linux), None);
+}
+
+/// A link in a folder of the `PATH` says where it is, not what it starts.
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_cli_that_goes_away_is_not_given() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let root = temp("fleeting-link");
+    let mounted = with_cli(root.join(".mount_SpelaiAbCdEf/usr/bin"));
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(mounted.join("spelaiondb"), bin.join("spelaiondb")).unwrap();
+    let path = std::env::join_paths([&bin]).unwrap();
+    assert_eq!(find_cli(None, None, Some(&path), None, Os::Linux), None);
+}
+
+const FLEETING: [&str; 5] = [
+    "/tmp/.mount_SpelaiAbCdEf/usr/bin/spelaiondb",
+    "/var/tmp/appimage_extracted_0a1b2c/usr/bin/spelaiondb",
+    "/Volumes/SpelaionDB/SpelaionDB.app/Contents/MacOS/spelaiondb",
+    "/Volumes/SpelaionDB 1/SpelaionDB.app/Contents/MacOS/spelaiondb",
+    "/private/var/folders/x/AppTranslocation/0A1B/d/SpelaionDB.app/Contents/MacOS/spelaiondb",
+];
+
+/// What an earlier version wrote is told apart, and one change puts it right.
+#[test]
+fn an_entry_whose_command_goes_away_is_told_and_replaced() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let dir = temp("fleeting-entry");
+    for (n, client) in McpClient::ALL.into_iter().enumerate() {
+        for (m, gone) in FLEETING.into_iter().enumerate() {
+            let path = dir.join(format!("{n}-{m}"));
+            let old = ServerCommand {
+                command: gone.into(),
+                args: vec!["mcp".into()],
+            };
+            std::fs::write(&path, manual_config(client, &old)).unwrap();
+            let state = || install_state(client, &path, &command());
+            assert_eq!(state(), InstallState::Fleeting, "{gone}");
+            let plan = plan_change(client, &path, Some(&command())).unwrap();
+            assert!(!plan.removes);
+            apply_install(&plan).unwrap();
+            assert_eq!(state(), InstallState::Installed);
+        }
+    }
+    // An app in a disk of another name stays, and so does any other path.
+    for stays in [
+        "/Volumes/Work/SpelaionDB.app/Contents/MacOS/spelaiondb",
+        "/usr/bin/spelaiondb",
+        "/home/ann/mount_x/spelaiondb",
+    ] {
+        let path = dir.join("stays");
+        let other = ServerCommand::new(Path::new(stays));
+        std::fs::write(&path, manual_config(McpClient::Cursor, &other)).unwrap();
+        let state = install_state(McpClient::Cursor, &path, &command());
+        assert_eq!(state, InstallState::Different, "{stays}");
+    }
+}
+
+/// With no command that lasts, the entry goes: the rest of the file stays as it was.
+#[test]
+fn an_entry_whose_command_goes_away_is_removed_when_there_is_no_other() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let dir = temp("fleeting-removed");
+    let ours = r#""spelaiondb": { "command": "/tmp/.mount_SpelaiAb/usr/bin/spelaiondb", "args": ["mcp"], "env": { "A": "}" } }"#;
+    let cases = [
+        // Alone, first, last, between two, on one line, and written twice.
+        (
+            format!("{{\n  \"mcpServers\": {{\n    {ours}\n  }},\n  \"n\": 1\n}}\n"),
+            "{\n  \"mcpServers\": {},\n  \"n\": 1\n}\n",
+        ),
+        (
+            format!("{{\r\n\t\"mcpServers\": {{\r\n\t\t{ours},\r\n\t\t\"b\": {{}}\r\n\t}}\r\n}}"),
+            "{\r\n\t\"mcpServers\": {\r\n\t\t\"b\": {}\r\n\t}\r\n}",
+        ),
+        (
+            format!("{{\n  \"mcpServers\": {{\n    \"a\": {{}},\n    {ours}\n  }}\n}}\n"),
+            "{\n  \"mcpServers\": {\n    \"a\": {}\n  }\n}\n",
+        ),
+        (
+            format!("\u{feff}{{\"mcpServers\": {{\"a\": {{}}, {ours}, \"b\": {{}}}}}}"),
+            "\u{feff}{\"mcpServers\": {\"a\": {}, \"b\": {}}}",
+        ),
+        (
+            format!("{{\"mcpServers\": {{{ours}, \"a\": {{}}, {ours}}}}}"),
+            "{\"mcpServers\": {\"a\": {}}}",
+        ),
+    ];
+    for (n, (before, after)) in cases.iter().enumerate() {
+        let path = dir.join(format!("{n}.json"));
+        std::fs::write(&path, before).unwrap();
+        let plan = plan_change(McpClient::Cursor, &path, None).unwrap();
+        assert!(plan.removes);
+        assert_eq!(&plan.after, after);
+        let shown = plan.fingerprint();
+        let backup = apply_shown(McpClient::Cursor, &path, None, &shown).unwrap();
+        assert_eq!(&std::fs::read_to_string(&path).unwrap(), after);
+        assert_eq!(&std::fs::read_to_string(backup.unwrap()).unwrap(), before);
+        let state = install_state(McpClient::Cursor, &path, &command());
+        assert_eq!(state, InstallState::NotInstalled);
+    }
+    let path = dir.join("config.toml");
+    let kept = "# mine\nmodel = \"x\"\n\n[mcp_servers.a]\ncommand = \"a\"\n";
+    let ours = "\n[mcp_servers.spelaiondb]\ncommand = \"/tmp/.mount_SpelaiAb/usr/bin/spelaiondb\"\nargs = [\"mcp\"]\n\n[mcp_servers.spelaiondb.env]\nA = \"1\"\n";
+    std::fs::write(&path, format!("{kept}{ours}")).unwrap();
+    let plan = plan_change(McpClient::Codex, &path, None).unwrap();
+    assert_eq!(plan.after, kept);
+}
+
+/// Without a command, nothing else of a client's file is changed: an entry that starts another
+/// `spelaiondb` may work.
+#[test]
+fn only_an_entry_whose_command_goes_away_is_removed() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let dir = temp("fleeting-only");
+    let path = dir.join("mcp.json");
+    let refused = || {
+        let change = plan_change(McpClient::Cursor, &path, None);
+        assert_eq!(change, Err(McpClientError::NoCommand));
+    };
+    refused();
+    std::fs::write(&path, "\n").unwrap();
+    refused();
+    std::fs::write(&path, r#"{"mcpServers": {"other": {}}}"#).unwrap();
+    refused();
+    let elsewhere = ServerCommand::new(Path::new("/opt/spelaiondb"));
+    std::fs::write(&path, manual_config(McpClient::Cursor, &elsewhere)).unwrap();
+    refused();
+
+    // Nor a file that does not parse, or one that is not as it was shown.
+    let gone = ServerCommand::new(Path::new(FLEETING[0]));
+    let ours = manual_config(McpClient::Cursor, &gone);
+    let broken = format!("{ours} {{");
+    std::fs::write(&path, &broken).unwrap();
+    assert!(plan_change(McpClient::Cursor, &path, None).is_err());
+    assert!(apply_shown(McpClient::Cursor, &path, None, "").is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+
+    std::fs::write(&path, &ours).unwrap();
+    let plan = plan_change(McpClient::Cursor, &path, None).unwrap();
+    let changed = format!("{ours}\n");
+    std::fs::write(&path, &changed).unwrap();
+    let applied = apply_shown(McpClient::Cursor, &path, None, &plan.fingerprint());
+    assert!(applied.is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), changed);
 }
 
 /// A file's permission bits.
@@ -601,7 +821,7 @@ fn a_private_file_and_its_backup_stay_private() {
         std::fs::write(&path, original).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         let plan = plan_install(client, &path, &command()).unwrap();
-        let backup = apply_shown(client, &path, &command(), &plan.fingerprint())
+        let backup = apply_shown(client, &path, Some(&command()), &plan.fingerprint())
             .unwrap()
             .expect("a backup of the old file");
         assert_eq!(mode(&path), 0o600, "{client:?} file");
@@ -636,7 +856,7 @@ fn a_linked_file_stays_a_link() {
     let backup = apply_shown(
         McpClient::ClaudeCode,
         &path,
-        &command(),
+        Some(&command()),
         &plan.fingerprint(),
     )
     .unwrap()

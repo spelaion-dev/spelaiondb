@@ -15,17 +15,19 @@ use crate::dto::*;
 use crate::{AppState, CmdResult};
 
 /// The `spelaiondb` the clients will run: `SPELAION_CLI`, the one installed next to the app,
-/// or the first on the PATH.
+/// or the first on the PATH that stays when the app closes.
 fn cli() -> Option<(PathBuf, CliSource)> {
     let exe = std::env::current_exe().ok();
     let chosen = std::env::var_os(mcp_clients::CLI_ENV)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
+    // An AppImage's start says there where it is while the app is open.
+    let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
     mcp_clients::find_cli(
         exe.as_deref(),
         chosen.as_deref(),
         std::env::var_os("PATH").as_deref(),
-        std::env::var_os("APPIMAGE").is_some(),
+        appdir.as_deref(),
         Os::current(),
     )
 }
@@ -38,11 +40,9 @@ fn client(id: &str) -> CmdResult<McpClient> {
     McpClient::parse(id).ok_or_else(|| format!("unknown AI client {id:?}"))
 }
 
-/// The command to install: only with a `spelaiondb` that exists.
-fn installable() -> CmdResult<ServerCommand> {
-    cli()
-        .map(|(path, _)| ServerCommand::new(&path))
-        .ok_or_else(|| "the spelaiondb command was not found".to_string())
+/// The command to install, if there is a `spelaiondb` that lasts.
+fn installable() -> Option<ServerCommand> {
+    cli().map(|(path, _)| ServerCommand::new(&path))
 }
 
 async fn blocking<T: Send + 'static>(
@@ -73,6 +73,7 @@ pub async fn mcp_clients() -> CmdResult<McpClientsItem> {
                     InstallState::NotInstalled => (McpInstallStateItem::NotInstalled, None),
                     InstallState::Installed => (McpInstallStateItem::Installed, None),
                     InstallState::Different => (McpInstallStateItem::Different, None),
+                    InstallState::Fleeting => (McpInstallStateItem::Fleeting, None),
                     InstallState::Unreadable(why) => (McpInstallStateItem::Unreadable, Some(why)),
                 };
                 McpClientItem {
@@ -121,18 +122,20 @@ pub async fn mcp_server_state(state: State<'_, AppState>) -> CmdResult<McpServer
         .map_err(|e| e.to_string())
 }
 
-/// The change that installs our server in one client, to show before writing it.
+/// The change that leaves one client well set up, to show before writing it: our server, or
+/// without our entry when it cannot start and there is no command to replace it with.
 #[command]
 pub async fn mcp_plan_install(client_id: String) -> CmdResult<McpInstallPlanItem> {
     blocking(move || {
         let client = client(&client_id)?;
         let path = mcp_clients::config_path(client, &env()?);
-        let plan =
-            mcp_clients::plan_install(client, &path, &installable()?).map_err(|e| e.to_string())?;
+        let plan = mcp_clients::plan_change(client, &path, installable().as_ref())
+            .map_err(|e| e.to_string())?;
         Ok(McpInstallPlanItem {
             client: client.id().into(),
             path: path.display().to_string(),
             creates: plan.before.is_none(),
+            removes: plan.removes,
             fingerprint: plan.fingerprint(),
             diff: plan.diff().into_iter().map(McpDiffLineItem::from).collect(),
         })
@@ -149,7 +152,7 @@ pub async fn mcp_apply_install(
     blocking(move || {
         let client = client(&client_id)?;
         let path = mcp_clients::config_path(client, &env()?);
-        let backup = mcp_clients::apply_shown(client, &path, &installable()?, &fingerprint)
+        let backup = mcp_clients::apply_shown(client, &path, installable().as_ref(), &fingerprint)
             .map_err(|e| e.to_string())?;
         Ok(McpInstallDoneItem {
             backup: backup.map(|b| b.display().to_string()),
