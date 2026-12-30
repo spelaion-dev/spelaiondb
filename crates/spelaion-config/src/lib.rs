@@ -170,7 +170,7 @@ pub use types::{ConnectionType, ConnectionTypes, PRODUCTION, Safeguards, Waivers
 pub use types_edit::{
     WaivedQuestion, remove_personal_type, set_personal_type, set_personal_waiver,
 };
-pub use vars::home_dir;
+pub use vars::{expand as expand_variables, home_dir};
 pub use workbench::{WorkbenchError, WorkbenchPasswords, read_workbench, workbench_dir};
 
 /// JSON Schema of each file type, for validation and autocompletion in the editor.

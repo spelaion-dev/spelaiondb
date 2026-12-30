@@ -18,7 +18,7 @@ import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
 import { crc32, deflateSync, gunzipSync } from "node:zlib";
 import { createCipheriv } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { chromium } from "playwright-core";
@@ -2382,6 +2382,56 @@ try {
     await page.keyboard.press("Control+w");
     await setHistorySaving("Shop (SQLite)", true);
     if (await schema.isVisible()) await page.getByRole("button", { name: "Expand or collapse Shop (SQLite)", exact: true }).click();
+  }
+
+  step("Copy diagnostic info with several folders: nothing of any folder opened in this run, open or closed, and of earlier runs only where an internal error happened (SDB-850)");
+  {
+    // Two folders with a space in their name, whose connection fails: the app log names each one.
+    // Their files are missing, so nothing is reached outside this computer.
+    const reported = [["Report One Ltd", "ledger-one"], ["Report Two Ltd", "ledger-two"]].map(([folder, id]) => ({ folder, id, path: join(userDir, folder) }));
+    for (const { id, path } of reported) {
+      mkdirSync(join(path, ".spelaion", "connections"), { recursive: true });
+      writeFileSync(join(path, ".spelaion", "connections", `${id}.toml`), `schema_version = 1\nname = "Books of ${id}"\nengine = "sqlite"\ndatabase = "data/${id}-missing.db"\n`);
+    }
+    const logFile = join(userDir, "logs", "spelaion.log");
+    const reportGroup = (folder) => page.getByRole("group", { name: `Connections of ${folder}` });
+    const report = () => page.evaluate(() => window.__TAURI_INTERNALS__.invoke("diagnostic_info", { failure: null }));
+    const failsToConnect = async ({ folder, id }) => {
+      const tabs = await page.locator(".tabbar .tab").count();
+      await reportGroup(folder).locator(".connection-row", { hasText: `Books of ${id}` }).locator(".label").dblclick();
+      await page.locator(".tab-panel:not([hidden])").getByText("Could not connect", { exact: false }).first().waitFor();
+      assert.ok(readFileSync(logFile, "utf8").includes(`could not connect to ${id}`), "the app log names the connection");
+      await page.keyboard.press("Control+w");
+      await page.waitForFunction((count) => document.querySelectorAll(".tabbar .tab").length === count, tabs);
+    };
+    const clean = (text, when) => {
+      for (const leak of ["ledger-one", "ledger-two", "Report One", "Report Two", "Ltd", "missing.db", "gone-host", "Gone customer"]) {
+        assert.ok(!text.includes(leak), `${leak} is in the diagnostic info ${when}:\n${text}`);
+      }
+    };
+    for (const each of reported) {
+      await addFolderFromMenu(each.path);
+      const review = reportGroup(each.folder).getByRole("button", { name: "Review and trust" });
+      await review.click();
+      await page.getByRole("dialog", { name: "Trust this repository?" }).getByRole("button", { name: "Trust", exact: true }).click();
+      await review.waitFor({ state: "detached" });
+    }
+    for (const each of reported) await failsToConnect(each);
+    const bothOpen = await report();
+    clean(bothOpen, "with both folders open");
+    assert.ok((bothOpen.match(/WARN could not connect to \*\*\*/g) ?? []).length >= 2, `both failures are told, without a name:\n${bothOpen}`);
+    // Closed, a folder is still in the log.
+    for (const { folder } of reported) {
+      await reportGroup(folder).getByRole("button", { name: `Close ${folder}` }).click();
+      await reportGroup(folder).waitFor({ state: "detached" });
+    }
+    clean(await report(), "with both folders closed");
+    // What another run wrote names what this one does not know: only the place of its internal
+    // error is told.
+    appendFileSync(logFile, "2026-01-02T03:04:05.000Z WARN could not connect to gone-host: Gone customer refused it\n2026-01-02T03:04:06.000Z ERROR internal error (panic) at crates/spelaion-core/src/session.rs:120:9, thread main: Gone customer\n");
+    const withEarlier = await report();
+    clean(withEarlier, "with lines of an earlier run");
+    assert.match(withEarlier, /2026-01-02T03:04:06\.000Z crates\/spelaion-core\/src\/session\.rs:120:9\n/, withEarlier);
   }
 
   step("SQLite: aggregation");

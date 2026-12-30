@@ -138,7 +138,8 @@ pub use agent_state::{
     AgentFailure, FailureCode, access_code, agents_ask_approval, all_agents_read_only,
 };
 pub use app_log::{
-    AppLog, LogEntry, LogLevel, LogPage, MAX_LOG_BYTES, MAX_LOG_ENTRIES, scrub as scrub_log,
+    AppLog, LogEntry, LogLevel, LogPage, MAX_LOG_BYTES, MAX_LOG_ENTRIES, ReportLog,
+    scrub as scrub_log,
 };
 pub use before::{BEFORE_OUTPUT_MAX, BeforeError, BeforeOutput};
 pub use catalog::{EngineAccess, EngineCategory, EngineInfo, engine_catalog};
