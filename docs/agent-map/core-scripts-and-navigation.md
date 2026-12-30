@@ -145,7 +145,9 @@
   `open_other_database`, which also goes back to the connection's own database, as its saved
   file opens it, from a session on another: the typed password goes with it only to the same login
   (`session_source::carried_password`), else `OpenError::PasswordRequired` before anything is
-  reached (SDB-853, `tests/session_source.rs`). `file_opens_database` is whether a file still
+  reached (SDB-853, `tests/session_source.rs`). When that file does not resolve (a repository's
+  change not reviewed, a variable not defined) and it still names the database as its own, it is
+  `OtherDatabaseError::Unusable` with the reason, never `NotNamed` (SDB-865). `file_opens_database` is whether a file still
   opens a database, for restored tabs (`open_tabs.rs`, `RestoreNote::DatabaseMissing`).
   `tests/postgres_other_databases.rs` opens one through the two-hop
   tunnel and tries each refusal; `spelaion-mcp`'s tests keep an agent on `all_databases` to

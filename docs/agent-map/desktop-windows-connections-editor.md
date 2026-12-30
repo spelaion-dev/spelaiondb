@@ -56,7 +56,10 @@
   it to its database with `change_tab_database` (the core's `change_session_database`: refused
   mid-run, then `open_other_database`), or leaves it disconnected, never on another database.
   Every move goes through `moveTabToDatabase`: `connectAgain` means that the file asks for a
-  password that was not typed for it, so the tab connects as a new one does (SDB-853).
+  password that was not typed for it (SDB-853), or cannot be used before its change is reviewed
+  (SDB-865), so the tab connects as a new one does, which asks. The explorer's `connect_database`
+  asks nothing: it says to disconnect and connect again. The smoke step of both runs in CI,
+  against `e2e/fakePostgres.mjs`.
   A new query on a connection (`newQueryOnConnection`) opens on the last database chosen in a
   tab's picker (SDB-636): the picker (`SessionPickers.tsx`, an editor's or a notebook's) records
   the choice with `remember_tab_database` (its own
