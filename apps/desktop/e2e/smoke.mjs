@@ -11227,7 +11227,7 @@ try {
   }
 
   // Needs (e2e/steps.mjs): into Shop's schema main, which the explorer step expanded.
-  step("import: a CSV into a new table, with its preview, columns and SQL shown first", { needs: ["explorer: view rows and generate SQL written by the core"] });
+  step("import: a CSV into a new table, with its preview, columns and SQL shown first", { needs: ["explorer: view rows and generate SQL written by the core", "windows: a tab's results in their own window"] });
   {
     // ADR-038. A value made of quotes and SQL must arrive as plain text.
     const csvPath = join(userDir, "smoke-import.csv");
