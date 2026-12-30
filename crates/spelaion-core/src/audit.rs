@@ -266,6 +266,16 @@ fn starts_comment(bytes: &[u8], at: usize) -> bool {
         .is_some_and(|rest| rest.starts_with(b"--") || rest.starts_with(b"/*"))
 }
 
+/// Whether `$$` or `$tag$` starts at `at`.
+fn opens_dollar_text(bytes: &[u8], at: usize) -> bool {
+    bytes.get(at) == Some(&b'$')
+        && !bytes.get(at + 1).is_some_and(u8::is_ascii_digit)
+        && bytes[at + 1..]
+            .iter()
+            .find(|b| !(is_word(**b) || !b.is_ascii()))
+            == Some(&b'$')
+}
+
 /// Where the first `mark` from `from` on ends.
 fn find(bytes: &[u8], from: usize, mark: &[u8]) -> Option<usize> {
     bytes
@@ -582,7 +592,7 @@ fn column_list(bytes: &[u8], from: usize, mut into: bool) -> (Vec<bool>, usize) 
     while i < bytes.len() {
         let byte = bytes[i];
         // A text is no name, and is not read: another `INTO` may come before its end.
-        if matches!(byte, b'\'' | b'$') || bytes.get(i + 1) == Some(&b'\'') {
+        if byte == b'\'' || opens_dollar_text(bytes, i) || bytes.get(i + 1) == Some(&b'\'') {
             return (Vec::new(), i);
         }
         let (kind, mut range) = piece(bytes, i, false);
@@ -596,6 +606,11 @@ fn column_list(bytes: &[u8], from: usize, mut into: bool) -> (Vec<bool>, usize) 
                 secret = is_secret_name(&bytes[i + 1..(range.end - 1).max(i + 1)]);
             }
             Piece::Word | Piece::Number => {
+                // `app$users`: inside a name, a `$` is of it.
+                range.end += bytes[range.end..]
+                    .iter()
+                    .take_while(|b| is_word(**b) || !b.is_ascii() || **b == b'$')
+                    .count();
                 let word = &bytes[range.clone()];
                 if !inside && (word == b"insert" || (word == b"into" && into)) {
                     return (Vec::new(), i);
@@ -1226,6 +1241,10 @@ mod tests {
                 "insert into u (n, password) values ('' || 'a', ''::text), (''||n, ''||'***')",
             ),
             (
+                "insert into app$users (id, a$b, c$d$, password) values (1, 2, 'kept', 'x')",
+                "insert into app$users (id, a$b, c$d$, password) values (1, 2, 'kept', '***')",
+            ),
+            (
                 "when not matched then insert (n, token) overriding system value values ('a', 'x')",
                 "when not matched then insert (n, token) overriding system value values ('a', '***')",
             ),
@@ -1349,6 +1368,9 @@ mod tests {
             "$",
             "$a$",
             "$token",
+            "into a$",
+            "into a$b$ ",
+            "into $a",
             "password='x'||",
         ] {
             for end in ["", ";", "'", ")", "\n"] {
