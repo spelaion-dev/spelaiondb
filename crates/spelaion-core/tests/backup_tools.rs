@@ -12,8 +12,8 @@ use spelaion_config::{
     ConnectionId, ResolvedConnection, Resolver, Source, SystemBackend, TrustStore, load,
 };
 use spelaion_core::backup::{
-    BackupError, DumpOptions, DumpRequest, DumpSummary, PgDumpOptions, PgFormat, ToolSource,
-    run_dump, stop_running_tools,
+    BackupError, DumpOptions, DumpRequest, DumpSummary, MysqlDumpOptions, PgDumpOptions, PgFormat,
+    ToolSource, run_dump, stop_running_tools,
 };
 use spelaion_core::{JobCancel, RouteOptions, TunnelPool};
 use spelaion_ssh::{KnownHosts, NonInteractive};
@@ -77,7 +77,7 @@ impl Setup {
         std::fs::read_dir(self.out())
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .filter(|name| name != "worker")
+            .filter(|name| name != "worker" && name != "arguments")
             .collect()
     }
 }
@@ -102,12 +102,17 @@ fn resolve(dir: &Path) -> ResolvedConnection {
 
 /// A backup in directory format, which the stand-in never ends.
 async fn dump(dir: PathBuf, cancel: Arc<JobCancel>) -> Result<DumpSummary, BackupError> {
-    dump_with(dir, "", cancel).await
+    let options = PgDumpOptions {
+        format: PgFormat::Directory,
+        ..PgDumpOptions::default()
+    };
+    dump_with(dir, "", DumpOptions::Postgres(options), cancel).await
 }
 
 async fn dump_with(
     dir: PathBuf,
     extra_args: &str,
+    options: DumpOptions,
     cancel: Arc<JobCancel>,
 ) -> Result<DumpSummary, BackupError> {
     let request = DumpRequest {
@@ -115,10 +120,7 @@ async fn dump_with(
         folder: dir.join("out"),
         name_pattern: "shop".into(),
         extra_args: extra_args.into(),
-        options: DumpOptions::Postgres(PgDumpOptions {
-            format: PgFormat::Directory,
-            ..PgDumpOptions::default()
-        }),
+        options,
     };
     let route = RouteOptions {
         tunnels: Arc::new(TunnelPool::new()),
@@ -145,15 +147,58 @@ fn listens(worker: SocketAddr) -> bool {
     std::net::TcpStream::connect_timeout(&worker, Duration::from_millis(500)).is_ok()
 }
 
-/// SDB-841: the stand-in never ends, as a tool that waits for a password.
-#[tokio::test]
-async fn a_tool_told_to_ask_for_a_password_never_starts() {
+/// SDB-863: `-W` in the extra arguments leaves no backup unmade and nothing waiting for an answer.
+/// The tool starts, and the last thing it is told about a password is not to ask for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_postgresql_tool_told_to_ask_for_a_password_starts_and_does_not_ask() {
     let _turn = crate::serial::file_turn(module_path!());
     let _alone = ONE_AT_A_TIME.lock().await;
     let setup = Setup::new("asks");
+    let cancel = Arc::new(JobCancel::new());
+    let options = PgDumpOptions {
+        format: PgFormat::Directory,
+        ..PgDumpOptions::default()
+    };
+    let (dir, stop) = (setup.dir.clone(), cancel.clone());
+    let backup = tokio::spawn(async move {
+        dump_with(dir, "--verbose -W", DumpOptions::Postgres(options), stop).await
+    });
+    setup.worker().await;
+    let given = std::fs::read_to_string(setup.out().join("arguments")).unwrap();
+    let last = given
+        .lines()
+        .rfind(|arg| ["-W", "--no-password"].contains(arg));
+    assert!(given.lines().any(|arg| arg == "-W"), "{given}");
+    assert_eq!(last, Some("--no-password"), "{given}");
+    cancel.cancel().await;
+    let ended = backup.await.unwrap();
+    assert!(matches!(ended, Err(BackupError::Cancelled)), "{ended:?}");
+}
+
+/// SDB-841: MySQL's has no option that takes it back.
+#[tokio::test]
+async fn a_mysql_tool_told_to_ask_for_a_password_never_starts() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let _alone = ONE_AT_A_TIME.lock().await;
+    let setup = Setup::new("asks-mysql");
+    let connection = setup.dir.join("user/connections/pg.toml");
+    let mysql = std::fs::read_to_string(&connection)
+        .unwrap()
+        .replace("\"postgres\"", "\"mysql\"");
+    std::fs::write(&connection, mysql).unwrap();
+    let tool = |name: &str| {
+        let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        setup.dir.join("tools").join(file)
+    };
+    std::fs::rename(tool("pg_dump"), tool("mysqldump")).unwrap();
+    let options = MysqlDumpOptions {
+        include_views: true,
+        ..MysqlDumpOptions::default()
+    };
     let asked = dump_with(
         setup.dir.clone(),
-        "--verbose -W",
+        "--verbose -p",
+        DumpOptions::Mysql(options),
         Arc::new(JobCancel::new()),
     );
     let refused = tokio::time::timeout(Duration::from_secs(30), asked)
@@ -161,10 +206,10 @@ async fn a_tool_told_to_ask_for_a_password_never_starts() {
         .expect("it waits for a password")
         .unwrap_err();
     assert!(
-        matches!(&refused, BackupError::Invalid(why) if why.contains("-W")),
+        matches!(&refused, BackupError::Invalid(why) if why.starts_with("-p makes mysqldump ask")),
         "{refused}"
     );
-    assert!(!setup.out().join("worker").exists() && setup.left().is_empty());
+    assert!(setup.left().is_empty());
 }
 
 /// A killed process may keep its port a moment more.
