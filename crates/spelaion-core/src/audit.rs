@@ -21,80 +21,396 @@ const SECRET_WORDS: [&str; 5] = ["password", "identified by", "secret", "pwd", "
 /// password of URLs (`user:pass@host`).
 /// A heuristic: it catches what statements usually carry, not a determined attempt.
 pub fn redact_secrets(statement: &str) -> String {
-    redact_urls(&redact_literals(statement))
+    redact_urls(&redact_literals(&redact_inserts(statement)))
 }
 
 fn redact_literals(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
+    let lower = lower.as_bytes();
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
+    let mut around = Around::default();
     let mut i = 0;
     while i < bytes.len() {
+        around.read_to(bytes, i);
         // Bytes, not `str` slices: `i` may fall inside a multi-byte character.
-        let Some(word_end) = sensitive_word_end(lower.as_bytes(), bytes, i) else {
+        let Some(word_end) = sensitive_word_end(lower, bytes, i) else {
             i += 1;
             continue;
         };
+        let name = around.name_start..word_end;
         // As JSON and a program's own text have it: `"password": "…"`, `pwd: '…'`.
-        let name = i..word_end;
-        // The quote that closes a name in quotes starts no literal.
-        let name_end = word_end + closes_name(bytes, &name).unwrap_or(0);
-        if let Some(value) = after_name(text, name)
-            .filter(|after| text[word_end..after.value].contains(':'))
-            .and_then(|after| quoted_text(text, after.value))
+        if let Some(after) =
+            after_name(text, name.clone()).filter(|a| text[word_end..a.value].contains(':'))
         {
-            if !value.inside.is_empty() {
-                out.push_str(&text[copied..value.inside.start]);
-                out.push_str("***");
-                copied = value.inside.end;
+            // `'Password: ' || …`: that quote ends the text the name is in.
+            let ends_the_text = !after.quoted
+                && around.open.is_some()
+                && bytes.get(after.value).copied() == around.open
+                && bytes.get(after.value + 1).copied() != around.open;
+            let value = if ends_the_text {
+                None
+            } else {
+                quoted_text(text, after.value).or_else(|| number(bytes, &after))
+            };
+            if let Some(value) = value {
+                if !value.inside.is_empty() {
+                    out.push_str(&text[copied..value.inside.start]);
+                    out.push_str("***");
+                    copied = value.inside.end;
+                }
+                i = value.end;
+            } else {
+                i = after.value;
             }
-            i = value.end;
+            if after.quoted {
+                around.open = None;
+            }
+            around.skip_to(i);
             continue;
         }
-        // SQL whitespace can separate the marker from its literal, including CRLF and LF.
-        let mut j = name_end;
-        while j < bytes.len() && (is_sql_whitespace(bytes[j]) || bytes[j] == b'=') {
-            j += 1;
+        // Of a longer name, `access_token`, only what JSON gives it.
+        if i > 0 && bytes[i - 1] == b'_' {
+            i = word_end;
+            continue;
         }
-        // A Unicode (`N'…'`, SQL Server) or escape (`E'…'`, PostgreSQL) string's prefix is kept.
-        let prefix = bytes.get(j).copied().filter(|b| b"NnEe".contains(b));
-        if prefix.is_some() && bytes.get(j + 1) == Some(&b'\'') {
-            j += 1;
-        }
-        let escapes = prefix.is_some_and(|b| b.eq_ignore_ascii_case(&b'e'));
-        let Some(&quote) = bytes.get(j).filter(|b| matches!(b, b'\'' | b'"')) else {
+        // The quote that closes a name in quotes starts no literal.
+        let name_end = match closes_name(bytes, &name) {
+            Some(length) => {
+                around.open = None;
+                around.skip_to(word_end + length);
+                word_end + length
+            }
+            None => word_end,
+        };
+        let Some((mut j, list)) = before_literal(lower, name_end) else {
             i = name_end;
             continue;
         };
-        // The literal ends at the next quote that is not doubled (nor escaped, in `E'…'`).
-        let mut k = j + 1;
-        while k < bytes.len() {
-            if escapes && bytes[k] == b'\\' {
-                k += 2;
-                continue;
+        loop {
+            // A Unicode (`N'…'`, SQL Server) or escape (`E'…'`, PostgreSQL) string's prefix is
+            // kept.
+            let prefix = bytes.get(j).copied().filter(|b| b"NnEe".contains(b));
+            if prefix.is_some() && bytes.get(j + 1) == Some(&b'\'') {
+                j += 1;
             }
-            if bytes[k] == quote {
-                if bytes.get(k + 1) == Some(&quote) {
-                    k += 2;
-                    continue;
-                }
+            if !matches!(bytes.get(j), Some(b'\'' | b'"')) {
                 break;
             }
-            k += 1;
+            let escapes = prefix.is_some_and(|b| b.eq_ignore_ascii_case(&b'e'));
+            out.push_str(&text[copied..j]);
+            out.push_str(MASK);
+            copied = literal_end(bytes, j, escapes);
+            j = copied;
+            if !list {
+                break;
+            }
+            j = skip_spaces(bytes, j);
+            if bytes.get(j) != Some(&b',') {
+                break;
+            }
+            j = skip_spaces(bytes, j + 1);
         }
-        out.push_str(&text[copied..j]);
-        out.push_str(MASK);
-        copied = (k + 1).min(bytes.len());
-        i = copied;
+        i = copied.max(name_end);
+        around.skip_to(i);
     }
     out.push_str(&text[copied..]);
     out
 }
 
+/// What is around a place of a text that is read from its start.
+#[derive(Default)]
+pub(crate) struct Around {
+    read: usize,
+    /// Where the name that reaches the place starts: `db.password`, `x-auth-token`.
+    pub name_start: usize,
+    /// The quote of the text that is open there.
+    open: Option<u8>,
+}
+
+impl Around {
+    pub(crate) fn read_to(&mut self, bytes: &[u8], at: usize) {
+        while self.read < at {
+            let i = self.read;
+            let byte = bytes[i];
+            if !(is_word(byte) || matches!(byte, b'-' | b'.')) {
+                self.name_start = i + 1;
+            }
+            if matches!(byte, b'\'' | b'"') {
+                if self.open == Some(byte) {
+                    self.open = None;
+                } else if self.open.is_none() && opens_text(bytes, i) {
+                    self.open = Some(byte);
+                }
+            }
+            self.read += 1;
+        }
+    }
+
+    /// Goes on at `at`, without what is before it: a value that was read whole.
+    pub(crate) fn skip_to(&mut self, at: usize) {
+        if at > self.read {
+            self.read = at;
+            self.name_start = at;
+        }
+    }
+}
+
+/// Whether the quote at `at` may open a text: not the one of `can't`, but that of `N'…'`.
+fn opens_text(bytes: &[u8], at: usize) -> bool {
+    let before = |back: usize| at.checked_sub(back).is_some_and(|i| is_word(bytes[i]));
+    !before(1) || !before(2)
+}
+
+fn skip_spaces(bytes: &[u8], mut at: usize) -> usize {
+    while bytes.get(at).copied().is_some_and(is_sql_whitespace) {
+        at += 1;
+    }
+    at
+}
+
+/// Where the SQL literal whose quote is at `at` ends: after the next one that is not doubled (nor
+/// escaped, with `escapes`), or at the text's end.
+fn literal_end(bytes: &[u8], at: usize, escapes: bool) -> usize {
+    let quote = bytes[at];
+    let mut k = at + 1;
+    while k < bytes.len() {
+        if escapes && bytes[k] == b'\\' {
+            k += 2;
+        } else if bytes[k] != quote {
+            k += 1;
+        } else if bytes.get(k + 1) == Some(&quote) {
+            k += 2;
+        } else {
+            return k + 1;
+        }
+    }
+    bytes.len()
+}
+
+/// Where the literal after a name may start: with only spaces between them, after a comparison
+/// (`=`, `<>`, `LIKE`…), as the first value of a function (`= crypt('…'`) or of an `IN (…)`, and
+/// then the others of that list are secrets too.
+fn before_literal(lower: &[u8], name_end: usize) -> Option<(usize, bool)> {
+    let at = skip_spaces(lower, name_end);
+    let rest = lower.get(at..)?;
+    if rest.starts_with(b"=") {
+        let mut j = at;
+        while lower
+            .get(j)
+            .is_some_and(|b| is_sql_whitespace(*b) || *b == b'=')
+        {
+            j += 1;
+        }
+        let function = lower[j..]
+            .iter()
+            .take_while(|b| is_word(**b) || **b == b'.')
+            .count();
+        if function > 0 && lower.get(j + function) == Some(&b'(') {
+            j = skip_spaces(lower, j + function + 1);
+        }
+        return Some((j, false));
+    }
+    if rest.starts_with(b"<>") || rest.starts_with(b"!=") {
+        return Some((skip_spaces(lower, at + 2), false));
+    }
+    let word = |at: usize, word: &[u8]| {
+        let end = at + word.len();
+        (lower[at.min(lower.len())..].starts_with(word)
+            && !lower.get(end).copied().is_some_and(is_word))
+        .then(|| skip_spaces(lower, end))
+    };
+    let at = word(at, b"not").unwrap_or(at);
+    if let Some(list) = word(at, b"in") {
+        return (lower.get(list) == Some(&b'(')).then(|| (skip_spaces(lower, list + 1), true));
+    }
+    let at = word(at, b"like")
+        .or_else(|| word(at, b"ilike"))
+        .unwrap_or(at);
+    Some((at, false))
+}
+
+/// The number that a name in quotes has in a JSON.
+fn number(bytes: &[u8], after: &AfterName) -> Option<NamedText> {
+    let length = bytes[after.value.min(bytes.len())..]
+        .iter()
+        .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'+' | b'.'))
+        .count();
+    let starts = bytes
+        .get(after.value)
+        .is_some_and(|b| b.is_ascii_digit() || *b == b'-');
+    (after.quoted && starts).then(|| NamedText {
+        inside: after.value..after.value + length,
+        end: after.value + length,
+    })
+}
+
+/// The values that an `INSERT INTO t (…, password) VALUES (…, '…')` gives to the columns with a
+/// secret's name.
+fn redact_inserts(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut from = 0;
+    while let Some(found) = lower[from..].find("into") {
+        let start = from + found;
+        from = start + "into".len();
+        if (start > 0 && is_word(bytes[start - 1]))
+            || !bytes.get(from).is_some_and(|b| !is_word(*b))
+        {
+            continue;
+        }
+        let Some((columns, end)) = column_list(text, from) else {
+            continue;
+        };
+        from = end;
+        let at = skip_spaces(bytes, end);
+        if !columns.contains(&true) || !lower[at..].starts_with("values") {
+            continue;
+        }
+        let at = at + "values".len();
+        let read = [false, true]
+            .into_iter()
+            .find_map(|escapes| secret_values(bytes, at, &columns, escapes));
+        let Some((values, end)) = read else {
+            // Which value is which cannot be told.
+            out.push_str(&text[copied..at]);
+            out.push_str(" ***");
+            return out;
+        };
+        for value in values {
+            out.push_str(&text[copied..value.start]);
+            out.push_str(MASK);
+            copied = value.end;
+        }
+        from = end;
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+/// After a table's name, its columns in brackets: whether each has a secret's name, and where the
+/// list ends. One that is not closed ends with the text, and has none.
+fn column_list(text: &str, from: usize) -> Option<(Vec<bool>, usize)> {
+    let bytes = text.as_bytes();
+    let mut columns = Vec::new();
+    let mut inside = false;
+    let mut name = String::new();
+    let mut i = from;
+    loop {
+        let Some(&byte) = bytes.get(i) else {
+            return Some((Vec::new(), bytes.len()));
+        };
+        match byte {
+            b'"' | b'`' | b'[' => {
+                let close = if byte == b'[' { b']' } else { byte };
+                let Some(length) = bytes[i + 1..].iter().position(|b| *b == close) else {
+                    return Some((Vec::new(), bytes.len()));
+                };
+                name.push_str(&text[i + 1..i + 1 + length]);
+                i += length + 2;
+                continue;
+            }
+            b'(' if !inside => {
+                inside = true;
+                name.clear();
+            }
+            b',' | b')' if inside => {
+                columns.push(is_secret_name(&name));
+                name.clear();
+                if byte == b')' {
+                    return Some((columns, i + 1));
+                }
+            }
+            _ if is_word(byte) || !byte.is_ascii() || matches!(byte, b'.' | b'$' | b'#' | b'@') => {
+                name.push(char::from(byte));
+            }
+            _ if is_sql_whitespace(byte) => {}
+            _ => return None,
+        }
+        i += 1;
+    }
+}
+
+/// `password`, `user_password`, `db-token`; not `passwords`.
+fn is_secret_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    SECRET_WORDS.iter().any(|word| {
+        name.strip_suffix(word)
+            .is_some_and(|before| !before.ends_with(|c: char| c.is_ascii_alphanumeric()))
+    })
+}
+
+/// The values of the rows at `at` for the `columns` that are secret, and where the rows end.
+/// Nothing when a row has another number of values: it was not read as the server does.
+fn secret_values(
+    bytes: &[u8],
+    at: usize,
+    columns: &[bool],
+    escapes: bool,
+) -> Option<(Vec<Range<usize>>, usize)> {
+    let mut values = Vec::new();
+    let mut i = skip_spaces(bytes, at);
+    loop {
+        if bytes.get(i) != Some(&b'(') {
+            return None;
+        }
+        i += 1;
+        let mut column = 0;
+        let mut start = skip_spaces(bytes, i);
+        let mut depth = 0usize;
+        loop {
+            match *bytes.get(i)? {
+                b'\'' | b'"' => {
+                    let prefixed = i > start && bytes[i - 1].eq_ignore_ascii_case(&b'e');
+                    i = literal_end(bytes, i, escapes || prefixed);
+                    continue;
+                }
+                b'(' | b'[' | b'{' => depth += 1,
+                byte @ (b',' | b')') if depth == 0 => {
+                    let end = start.max(
+                        i - bytes[start.min(i)..i]
+                            .iter()
+                            .rev()
+                            .take_while(|b| is_sql_whitespace(**b))
+                            .count(),
+                    );
+                    let value = &bytes[start..end];
+                    if *columns.get(column)?
+                        && !value.is_empty()
+                        && !value.eq_ignore_ascii_case(b"null")
+                        && !value.eq_ignore_ascii_case(b"default")
+                    {
+                        values.push(start..end);
+                    }
+                    column += 1;
+                    if byte == b')' {
+                        break;
+                    }
+                    start = skip_spaces(bytes, i + 1);
+                }
+                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            i += 1;
+        }
+        if column != columns.len() {
+            return None;
+        }
+        i += 1;
+        let next = skip_spaces(bytes, i);
+        if bytes.get(next) != Some(&b',') {
+            return Some((values, i));
+        }
+        i = skip_spaces(bytes, next + 1);
+    }
+}
+
 /// End of a sensitive keyword or the whitespace-flexible `IDENTIFIED BY` phrase.
 fn sensitive_word_end(lower: &[u8], bytes: &[u8], start: usize) -> Option<usize> {
-    if start > 0 && is_word(bytes[start - 1]) {
+    if start > 0 && bytes[start - 1].is_ascii_alphanumeric() {
         return None;
     }
     let tail = &lower[start..];
@@ -166,22 +482,21 @@ fn quote_at(bytes: &[u8], at: usize) -> Option<(usize, u8)> {
 /// `=` before its value. A `::` is a cast.
 pub(crate) fn after_name(text: &str, name: Range<usize>) -> Option<AfterName> {
     let bytes = text.as_bytes();
-    let skip_spaces = |mut at: usize| {
-        while bytes.get(at).copied().is_some_and(is_sql_whitespace) {
-            at += 1;
-        }
-        at
-    };
+    // A name with spaces, `"the password": …`, starts further back than it was read.
+    let quote = quote_at(bytes, name.end).map(|(slashes, _)| slashes + 1);
     let closing = closes_name(bytes, &name);
-    let at = skip_spaces(name.end + closing.unwrap_or(0));
+    let at = skip_spaces(bytes, name.end + quote.unwrap_or(0));
     let separator = *bytes.get(at)?;
+    if quote.is_some() && closing.is_none() && separator != b':' {
+        return None;
+    }
     if !matches!(separator, b':' | b'=') || (separator == b':' && bytes.get(at + 1) == Some(&b':'))
     {
         return None;
     }
     Some(AfterName {
-        quoted: closing.is_some(),
-        value: skip_spaces(at + 1),
+        quoted: quote.is_some(),
+        value: skip_spaces(bytes, at + 1),
     })
 }
 
@@ -232,16 +547,36 @@ pub(crate) fn quoted_text(text: &str, at: usize) -> Option<NamedText> {
     })
 }
 
+/// The options after an address whose value is a secret.
+const NAMED_IN_AN_ADDRESS: [&str; 6] = [
+    "password=",
+    "passwd=",
+    "pwd=",
+    "secret=",
+    "token=",
+    "passphrase=",
+];
+
 /// `scheme://user:password@host` → `scheme://user:***@host`. The user stays: who connected is what
 /// an audit is for.
 fn redact_urls(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
     for place in crate::addresses::credentials(text, "'\"/)") {
+        if place.start < copied {
+            continue;
+        }
         if let Some(colon) = text[place.clone()].find(':') {
             out.push_str(&text[copied..=place.start + colon]);
             out.push_str("***");
             copied = place.end;
+            // `host:1433;password=p@ss`: the `@` is the password's, and so is what follows it.
+            let hidden = text[place.clone()].to_ascii_lowercase();
+            if NAMED_IN_AN_ADDRESS.iter().any(|name| hidden.contains(name)) {
+                copied += text[copied..]
+                    .find(|c: char| c.is_whitespace() || ";&,'\"".contains(c))
+                    .unwrap_or(text.len() - copied);
+            }
         }
     }
     out.push_str(&text[copied..]);
@@ -530,6 +865,61 @@ mod tests {
                 r#"{"u":"https:\/\/user:***@host\/x"}"#,
             ),
             ("password = name", "password = name"),
+            (
+                "select 'Token: ' || token from t where a = 'b'",
+                "select 'Token: ' || token from t where a = 'b'",
+            ),
+            (
+                "insert into labels (es, en) values ('x:', 'Password:'), ('Usuario:', 'User:')",
+                "insert into labels (es, en) values ('x:', 'Password:'), ('Usuario:', 'User:')",
+            ),
+            (
+                "it can't open {pwd: 'x'}, password: 'a''b' c",
+                "it can't open {pwd: '***'}, password: '***' c",
+            ),
+            (
+                r#"insert into "users" ("name", "password") values ('ann', 'x'), ('it''s (', null)"#,
+                r#"insert into "users" ("name", "password") values ('ann', '***'), ('it''s (', null)"#,
+            ),
+            (
+                "insert into u (user_password, n) values (crypt('x', f(1, 2)), 'kept')",
+                "insert into u (user_password, n) values ('***', 'kept')",
+            ),
+            (
+                r"insert into u (n, token) values ('it\'s', 'x, y')",
+                r"insert into u (n, token) values ('it\'s', '***')",
+            ),
+            (
+                "insert into u (n, token) values ('a', 'b', 'x')",
+                "insert into u (n, token) values ***",
+            ),
+            (
+                r#"where "token" in ('x', 'y') and token not in ('z') and n in ('kept')"#,
+                r#"where "token" in ('***', '***') and token not in ('***') and n in ('kept')"#,
+            ),
+            (
+                r#"where "token" like 'x' or token <> 'y' or pwd = crypt('z', pwd)"#,
+                r#"where "token" like '***' or token <> '***' or pwd = crypt('***', pwd)"#,
+            ),
+            (
+                r#"{"password": 98765, "x-auth-token":"a", "db.password":"b", "access_token":"c"}"#,
+                r#"{"password": ***, "x-auth-token":"***", "db.password":"***", "access_token":"***"}"#,
+            ),
+            (r#"{"the password": "x"}"#, r#"{"the password": "***"}"#),
+            (
+                r#"select token::"char" from t"#,
+                r#"select token::"char" from t"#,
+            ),
+            ("access_token = 'kept'", "access_token = 'kept'"),
+            ("at http://u:p@ss@h/x", "at http://u:***@h/x"),
+            (
+                "(http://h:80)@kept http://h:80/a@kept http://@h:80",
+                "(http://h:80)@kept http://h:80/a@kept http://@h:80",
+            ),
+            (
+                "jdbc:sqlserver://h:1433;user=sa;password=p@x;encrypt=true",
+                "jdbc:sqlserver://h:***;encrypt=true",
+            ),
             ("password = n", "password = n"),
             (
                 "select 'ñandú' where pwd = 'clave'",
@@ -539,6 +929,34 @@ mod tests {
             assert_eq!(redact_secrets(sql), expect, "{sql}");
             // What is masked is masked again when it is read.
             assert_eq!(redact_secrets(expect), expect, "{sql}");
+        }
+    }
+
+    /// The time to mask a text grows with its size, not with its square.
+    #[test]
+    fn a_long_odd_text_is_masked_in_a_moment() {
+        for piece in [
+            "token-",
+            "token_",
+            "\"password\":{",
+            "password:",
+            "password ",
+            "insert into [",
+            "insert into t (token) values (",
+            "http://",
+            "token in (",
+            "pwd=f(",
+            "'",
+            "\\",
+        ] {
+            let text = piece.repeat(1_000_000 / piece.len());
+            let started = std::time::Instant::now();
+            let _ = crate::app_log::scrub(&text);
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(5),
+                "{piece}: {:?}",
+                started.elapsed()
+            );
         }
     }
 

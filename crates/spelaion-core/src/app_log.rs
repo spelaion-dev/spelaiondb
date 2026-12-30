@@ -257,8 +257,10 @@ pub fn scrub(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
+    let mut around = crate::audit::Around::default();
     let mut i = 0;
     while i < bytes.len() {
+        around.read_to(bytes, i);
         let key = SECRET_KEYS.iter().find(|key| {
             lower.as_bytes()[i..].starts_with(key.as_bytes())
                 && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
@@ -276,13 +278,7 @@ pub fn scrub(text: &str) -> String {
             i = j;
             continue;
         }
-        // The whole name, for the quote before it: `"access_token"`.
-        let before = bytes[..i]
-            .iter()
-            .rev()
-            .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-            .count();
-        let Some(after) = crate::audit::after_name(&text, i - before..j) else {
+        let Some(after) = crate::audit::after_name(&text, around.name_start..j) else {
             i = j;
             continue;
         };
@@ -294,12 +290,18 @@ pub fn scrub(text: &str) -> String {
                 copied = value.inside.end;
             }
             i = value.end;
+            around.skip_to(i);
             continue;
         }
         let start = after.value;
         if !after.quoted && text[j..start].contains(['\n', '\r']) {
             // A sentence that ends in the name, and another line.
             i = start;
+            continue;
+        }
+        // An object or a list, whose names are read on their own.
+        if after.quoted && matches!(bytes.get(start), Some(b'{' | b'[')) {
+            i = start + 1;
             continue;
         }
         j = start;
@@ -310,11 +312,10 @@ pub fn scrub(text: &str) -> String {
             j += 1;
         }
         let value = &text[start..j];
-        // JSON's own words, and an object or a list, whose names are read on their own.
-        let of_json = after.quoted
-            && (matches!(value, "null" | "true" | "false") || value.starts_with(['{', '[']));
+        // JSON's own words.
+        let of_json = after.quoted && matches!(value, "null" | "true" | "false");
         if value.is_empty() || value == "***" || of_json {
-            i = if of_json { start + 1 } else { j.max(i + 1) };
+            i = j.max(i + 1);
             continue;
         }
         out.push_str(&text[copied..start]);
@@ -474,6 +475,11 @@ mod tests {
                 "at http://es1:9200,http://user:pw@es2:9200: refused",
                 "at http://es1:9200,http://user:***@es2:9200: refused",
             ),
+            (
+                "at http://es1:9200,http://es2:9200;password=p@x;a=b",
+                "at http://es1:9200,http://es2:***;a=b",
+            ),
+            (r#"{"the passwd":"a b"}"#, r#"{"the passwd":"***"}"#),
             ("no passphrase:\nkept", "no passphrase:\nkept"),
             (
                 "the name \"passwd\" is taken",
