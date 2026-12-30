@@ -7,7 +7,8 @@ import { explorerConnectionOf, explorerSession } from "./windowContext";
 import { moveMark, movedSince } from "./connectionMoveLog";
 import { databaseOf, listedConnection, tabConnection, tabOnConnection, type ConnectionKey } from "./connectionKey";
 import { runningOutsideTransactions, workLines } from "./closeQuestion";
-import { endQuestions, keptInTime, type Ending } from "./endQuestions";
+import { endQuestions, keptInTime, type Ending, type NotKept } from "./endQuestions";
+import { folderNames } from "./folderNames";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import i18n from "./i18n";
 import { confirmUnsavedFiles } from "./sqlFiles";
@@ -270,20 +271,22 @@ async function mayLoseNotebooks(action: Ending | "folder", among?: string[]): Pr
   return choice === "end";
 }
 
-/** The open tabs were not kept (SDB-816): whether the app may end, or a folder close, without the
- *  SQL that would be lost. `reason` is null when they took too long; `among`: only these tabs. */
-async function mayLoseTabs(action: Ending | "folder", reason: string | null, among?: string[]): Promise<boolean> {
-  const lost = (await tabsToLose()).filter((tab) => among === undefined || among.includes(tab.id));
+/** Open tabs were not kept (SDB-816): whether the app may end, or a folder close, without the SQL
+ *  that would be lost. `among`: only these tabs. */
+async function mayLoseTabs(action: Ending | "folder", notKept: NotKept, among?: string[]): Promise<boolean> {
+  const unread = "unread" in notKept ? notKept.unread : null;
+  const lost = (await tabsToLose()).filter((tab) =>
+    (among === undefined || among.includes(tab.id)) && (unread === null || (tab.connectionFolder !== null && unread.includes(tab.connectionFolder))));
   // Tabs of the page before, which this one cannot name (SDB-824).
   const unseen = action !== "folder" && losesUnseenTabs();
   if (lost.length === 0 && !unseen) return true;
   if (action !== "folder") await showWindow();
   const names = lost.map(tabLabel).join(", ");
-  const whole = !tabsAreKept() ? "lostWhole" : action === "folder" ? "lostFolder" : "lost";
+  const whole = !tabsAreKept() || unread !== null ? "lostWhole" : action === "folder" ? "lostFolder" : "lost";
   return useDialogs.getState().askChoice({
     title: i18n.t(`shell:tabsNotKept.title.${action}`),
     message: [
-      reason === null ? i18n.t("shell:tabsNotKept.late") : i18n.t("shell:tabsNotKept.failed", { detail: reason }),
+      whyNotKept(notKept),
       ...(lost.length > 0 ? [i18n.t(`shell:tabsNotKept.${whole}`, { names })] : []),
       ...(unseen ? [i18n.t("shell:tabsNotKept.unseen")] : []),
       ...(lost.length > 0 ? [i18n.t("shell:tabsNotKept.hint")] : []),
@@ -295,13 +298,21 @@ async function mayLoseTabs(action: Ending | "folder", reason: string | null, amo
   }).then((choice) => choice === "end");
 }
 
+function whyNotKept(notKept: NotKept): string {
+  if ("unread" in notKept) {
+    const names = folderNames(useApp.getState().openFolders);
+    return i18n.t("shell:tabsNotKept.unread", { folders: notKept.unread.map((folder) => names.get(folder) ?? folder).join(", ") });
+  }
+  return notKept.reason === null ? i18n.t("shell:tabsNotKept.late") : i18n.t("shell:tabsNotKept.failed", { detail: notKept.reason });
+}
+
 /** Before the folder of the tabs `ids` closes and takes them away: whether it may, when they
  *  cannot be kept to come back with it (SDB-824). */
 export async function mayCloseFolderTabs(ids: string[]): Promise<boolean> {
   if (!useApp.getState().tabs.some((tab) => ids.includes(tab.id))) return true;
   if (!(await mayLoseNotebooks("folder", ids))) return false;
-  const failed = await keptInTime(keepTabs);
-  return failed === null || mayLoseTabs("folder", failed.reason, ids);
+  const notKept = await keptInTime(keepTabs);
+  return notKept === null || mayLoseTabs("folder", notKept, ids);
 }
 
 /** What is asked before the app ends, one question at a time (`endQuestions.ts`). */

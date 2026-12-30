@@ -16,7 +16,7 @@ function rig() {
     },
     write: async () => { said.push("write"); },
   });
-  return { sender, said, take: () => waiting.shift().done(), refuse: () => waiting.shift().fail(new Error("full disk")) };
+  return { sender, said, take: (unread = []) => waiting.shift().done(unread), refuse: () => waiting.shift().fail(new Error("full disk")) };
 }
 
 test("the tabs are written only once the core has the last ones", async () => {
@@ -39,6 +39,20 @@ test("tabs that the core could not take are told, and sent again", async () => {
   take();
   await sender.write();
   assert.deepEqual(said, ["send a", "write", "send a", "write"]);
+});
+
+test("the folders whose new tabs are not kept are told until the core keeps them (SDB-830)", async () => {
+  const { sender, take } = rig();
+  assert.deepEqual(await sender.write(), []);
+  sender.send("a");
+  take(["/held"]);
+  assert.deepEqual(await sender.write(), ["/held"]);
+  sender.send("a");
+  assert.deepEqual(await sender.write(), ["/held"], "nothing changed");
+  sender.forget();
+  sender.send("a");
+  take();
+  assert.deepEqual(await sender.write(), []);
 });
 
 test("tabs that did not change are not sent again", async () => {

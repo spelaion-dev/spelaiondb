@@ -11,12 +11,17 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use spelaion_config::{Config, canonical_folder, load, repository_scope};
 
 /// The most folders one window holds open (ADR-075 point 1).
 pub const MAX_FOLDERS: usize = 10;
+
+/// How long opening a folder waits for its disk: enough for one that was asleep, not for a network
+/// drive that is gone (SDB-830).
+const DISK_WAIT: Duration = Duration::from_secs(10);
 
 /// The file in the personal folder that remembers the open folders between runs.
 const REMEMBERED_FILE: &str = "desktop-open-folders.json";
@@ -47,6 +52,8 @@ pub enum FolderError {
     NotAFolder(PathBuf),
     /// No open folder has this root.
     NotOpen(PathBuf),
+    /// Its disk did not answer in time.
+    NoAnswer(PathBuf),
 }
 
 impl std::fmt::Display for FolderError {
@@ -58,6 +65,9 @@ impl std::fmt::Display for FolderError {
             ),
             FolderError::NotAFolder(path) => write!(f, "{} is not a folder", path.display()),
             FolderError::NotOpen(root) => write!(f, "{} is not open", root.display()),
+            FolderError::NoAnswer(path) => {
+                write!(f, "the disk of {} does not answer", path.display())
+            }
         }
     }
 }
@@ -75,6 +85,47 @@ pub struct OpenFolders {
 /// The canonical root of a folder loaded from `path`.
 fn root_of(path: &Path, config: &Config) -> PathBuf {
     canonical_folder(config.workspace_root.as_deref().unwrap_or(path))
+}
+
+/// A folder read from its disk, to open it with [`OpenFolders::add_read`].
+#[derive(Debug)]
+pub struct ReadFolder {
+    path: PathBuf,
+    root: PathBuf,
+    config: Config,
+}
+
+impl ReadFolder {
+    fn read(path: &Path, user_dir: &Path) -> Result<Self, FolderError> {
+        if !path.is_dir() {
+            return Err(FolderError::NotAFolder(path.to_path_buf()));
+        }
+        let config = load(Some(path), user_dir);
+        Ok(Self {
+            path: path.to_path_buf(),
+            root: root_of(path, &config),
+            config,
+        })
+    }
+
+    /// Reads `path` without holding the open folders, and gives up on a disk that does not answer
+    /// (SDB-830).
+    pub async fn read_in_time(path: PathBuf, user_dir: PathBuf) -> Result<Self, FolderError> {
+        let read = path.clone();
+        in_time(DISK_WAIT, path, move || Self::read(&read, &user_dir)).await
+    }
+}
+
+/// What `read` says of `path`, unless it takes longer than `wait`.
+async fn in_time<T: Send + 'static>(
+    wait: Duration,
+    path: PathBuf,
+    read: impl FnOnce() -> Result<T, FolderError> + Send + 'static,
+) -> Result<T, FolderError> {
+    match tokio::time::timeout(wait, tokio::task::spawn_blocking(read)).await {
+        Ok(Ok(read)) => read,
+        Ok(Err(_)) | Err(_) => Err(FolderError::NoAnswer(path)),
+    }
 }
 
 impl OpenFolders {
@@ -98,11 +149,12 @@ impl OpenFolders {
     /// Opens `path` after the others; nothing open is closed. The same root again is the folder
     /// already open (its index is returned).
     pub fn add(&mut self, path: &Path) -> Result<usize, FolderError> {
-        if !path.is_dir() {
-            return Err(FolderError::NotAFolder(path.to_path_buf()));
-        }
-        let config = load(Some(path), &self.user_dir);
-        let root = root_of(path, &config);
+        self.add_read(ReadFolder::read(path, &self.user_dir)?)
+    }
+
+    /// [`OpenFolders::add`] of a folder that was read already.
+    pub fn add_read(&mut self, read: ReadFolder) -> Result<usize, FolderError> {
+        let ReadFolder { path, root, config } = read;
         if let Some(index) = self.folders.iter().position(|f| f.root == root) {
             return Ok(index);
         }
@@ -111,7 +163,7 @@ impl OpenFolders {
         }
         self.next_opening += 1;
         self.folders.push(OpenFolder {
-            path: path.to_path_buf(),
+            path,
             root,
             config: Arc::new(config),
             opened: self.next_opening,
@@ -338,6 +390,28 @@ mod tests {
             open.add(&dirs.base.join("missing")).unwrap_err(),
             FolderError::NotAFolder(dirs.base.join("missing"))
         );
+    }
+
+    /// SDB-830.
+    #[tokio::test]
+    async fn a_folder_whose_disk_does_not_answer_is_given_up() {
+        let dirs = Dirs::new("no-answer");
+        let a = dirs.repo("a");
+        let read = ReadFolder::read_in_time(a.clone(), dirs.user())
+            .await
+            .unwrap();
+        let mut open = OpenFolders::open(&dirs.user(), &[]);
+        assert_eq!(open.add_read(read).unwrap(), 0);
+
+        let asleep = || {
+            std::thread::sleep(Duration::from_secs(1));
+            Ok(())
+        };
+        let refused = in_time(Duration::from_millis(50), a.clone(), asleep)
+            .await
+            .unwrap_err();
+        assert_eq!(refused, FolderError::NoAnswer(a));
+        assert!(refused.to_string().contains("does not answer"), "{refused}");
     }
 
     #[test]

@@ -750,6 +750,7 @@
     },
     "failed": "The open tabs could not be saved: {{detail}}",
     "late": "The open tabs are taking too long to save.",
+    "unread": "New tabs of {{folders}} are not saved while the tabs from last time have not been read.",
     "lost": "The latest changes to their SQL may not come back when SpelaionDB starts again: {{names}}",
     "lostFolder": "The latest changes to their SQL may not come back when you open the folder again: {{names}}",
     "lostWhole": "The SQL of these tabs will not come back: {{names}}",

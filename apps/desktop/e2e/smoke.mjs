@@ -570,13 +570,15 @@ try {
   // The folder menu (SDB-397, ADR-075): Add folder… adds a folder beside the open ones
   // (`__spelaionOpenFolder` answers the folder chooser); each open folder has its Close.
   const folderMenu = () => page.getByRole("menu", { name: "Folders" });
-  const addFolderFromMenu = async (folder) => {
+  // `asks`: the question that opening it brings, which this waits for instead.
+  const addFolderFromMenu = async (folder, { asks } = {}) => {
     await page.evaluate((target) => (window.__spelaionOpenFolder = target), folder);
     await page.getByTitle("Add or close folders").click();
     await folderMenu().getByRole("menuitem", { name: "Add folder…" }).click();
     await folderMenu().waitFor({ state: "detached" });
     // Open once the core lists it and the menu's button is usable again.
-    await page.waitForFunction(async (target) => {
+    if (asks) await asks.waitFor();
+    else await page.waitForFunction(async (target) => {
       const { folders } = await window.__TAURI_INTERNALS__.invoke("list_folders");
       const fold = (path) => path.replace(/[\\/]+$/, "").replaceAll("\\", "/").toLowerCase();
       return folders.some((f) => fold(f.path) === fold(target)) && !document.querySelector(".folder-menu-button")?.disabled;
@@ -1652,6 +1654,128 @@ try {
     await page.waitForFunction((count) => document.querySelectorAll(".tabbar .tab").length === count, tabsBefore);
     await secondGroup.getByRole("button", { name: "Close second-repo" }).click();
     await page.waitForFunction(() => document.querySelectorAll(".folder-group").length === 0);
+  }
+
+  step("the tabs of a folder: its new ones while the kept ones are not read, reading them again, giving them up, and a folder that cannot close (SDB-830)");
+  {
+    const held = join(userDir, "tabs-held");
+    const beside = join(userDir, "tabs-beside");
+    for (const [folder, name] of [[held, "Held notes"], [beside, "Notes beside"]]) {
+      mkdirSync(join(folder, ".spelaion", "connections"), { recursive: true });
+      writeFileSync(join(folder, ".spelaion", "connections", "notes.toml"), `schema_version = 1\nname = "${name}"\nengine = "sqlite"\ndatabase = "notes.db"\n`);
+      // An empty file is an empty SQLite database.
+      writeFileSync(join(folder, "notes.db"), "");
+    }
+    const tabsBefore = await page.locator(".tabbar .tab").count();
+    const tabsAre = (count) => page.waitForFunction((n) => document.querySelectorAll(".tabbar .tab").length === n, count);
+    const group = (name) => page.getByRole("group", { name: `Connections of ${name}` });
+    const shownPanel = page.locator(".tab-panel:not([hidden])");
+    const shownText = shownPanel.locator(".cm-content");
+    const activeLabel = async () => (await page.locator(".tabbar .tab.active .tab-label").innerText()).trim();
+    const trust = async (name) => {
+      await group(name).getByRole("button", { name: "Review and trust" }).click();
+      await page.getByRole("dialog", { name: "Trust this repository?" }).getByRole("button", { name: "Trust", exact: true }).click();
+      await group(name).getByRole("button", { name: "Review and trust" }).waitFor({ state: "detached" });
+    };
+    const close = (name) => group(name).getByRole("button", { name: `Close ${name}` }).click();
+    // The page sends its tabs a moment after the last change (`SEND_DELAY_MS`).
+    const sent = () => page.waitForTimeout(1_000);
+    const namesLost = async (dialog) => /will not come back: (.*)/.exec(await dialog.locator(".choice-message").innerText())?.[1];
+    await page.evaluate(() => {
+      const real = window.fetch;
+      window.__spelaionRealFetch = real;
+      window.fetch = (url, ...rest) => (window.__spelaionFailing && String(url).endsWith(`/${window.__spelaionFailing}`)
+        ? Promise.resolve(new Response(JSON.stringify("the store is damaged"), { headers: { "Tauri-Response": "error", "content-type": "application/json" } }))
+        : real(url, ...rest));
+    });
+    const failing = (command) => page.evaluate((name) => { window.__spelaionFailing = name; }, command);
+    const notRead = page.getByRole("dialog", { name: "Open the folder without its tabs?" });
+    await addFolderFromMenu(held);
+    await trust("tabs-held");
+    await newQuery("Held notes", "select 'kept with its folder';");
+    await shownPanel.locator(".status-connected").waitFor();
+    // The core cannot close it: its sessions ended before, and its tab says so.
+    await failing("close_folder");
+    await close("tabs-held");
+    await page.getByText("the store is damaged", { exact: false }).first().waitFor();
+    assert.match(await shownText.innerText(), /kept with its folder/);
+    assert.equal(await shownPanel.locator(".status-connected").count(), 0, "its session ended: the tab is not shown as connected");
+    await failing(null);
+    await close("tabs-held");
+    await tabsAre(tabsBefore);
+    // "Try again" reads them once more, as many times as it takes.
+    await failing("restore_tabs_for_workspace");
+    await addFolderFromMenu(held, { asks: notRead });
+    await notRead.getByRole("button", { name: "Try again" }).click();
+    await notRead.waitFor();
+    await failing(null);
+    await notRead.getByRole("button", { name: "Try again" }).click();
+    await notRead.waitFor({ state: "detached" });
+    await tabsAre(tabsBefore + 1);
+    await page.locator(".tabbar .tab").last().click();
+    assert.match(await shownText.innerText(), /kept with its folder/);
+    await close("tabs-held");
+    await tabsAre(tabsBefore);
+    // Left for later: only its new tabs are at risk, not the ones of another folder.
+    await failing("restore_tabs_for_workspace");
+    await addFolderFromMenu(held, { asks: notRead });
+    await notRead.getByRole("button", { name: "Go on without them" }).click();
+    await notRead.waitFor({ state: "detached" });
+    await failing(null);
+    await addFolderFromMenu(beside);
+    await trust("tabs-beside");
+    await newQuery("Notes beside", "select 'kept well';");
+    await newQuery("Held notes", "select 'new in its folder';");
+    const newLabel = await activeLabel();
+    await sent();
+    requestClose(app.pid);
+    const quitWithout = page.getByRole("dialog", { name: "Quit without saving the open tabs?" });
+    await quitWithout.waitFor();
+    assert.equal(await namesLost(quitWithout), newLabel, "only the new tab of the folder whose tabs were not read");
+    assert.match(await quitWithout.locator(".choice-message").innerText(), /New tabs of tabs-held are not saved/);
+    await shot("sdb-830-quit-folder-tabs-not-read-light");
+    await darkShot("sdb-830-quit-folder-tabs-not-read-dark");
+    await quitWithout.getByRole("button", { name: "Cancel", exact: true }).click();
+    await quitWithout.waitFor({ state: "detached" });
+    // Closing the other folder loses nothing, so it asks nothing.
+    await close("tabs-beside");
+    await tabsAre(tabsBefore + 1);
+    await group("tabs-beside").waitFor({ state: "detached" });
+    await close("tabs-held");
+    const closeWithout = page.getByRole("dialog", { name: "Close the folder without saving its open tabs?" });
+    await closeWithout.waitFor();
+    assert.equal(await namesLost(closeWithout), newLabel, "nothing of its new tab comes back, not only its last changes");
+    await closeWithout.getByRole("button", { name: "Close folder anyway" }).click();
+    await tabsAre(tabsBefore);
+    // The kept one was never written over. "Discard them" gives it up, and the new ones are kept.
+    await failing("restore_tabs_for_workspace");
+    await addFolderFromMenu(held, { asks: notRead });
+    await notRead.getByRole("button", { name: "Go on without them" }).click();
+    await notRead.waitFor({ state: "detached" });
+    await failing(null);
+    await addFolderFromMenu(held);
+    await tabsAre(tabsBefore + 1);
+    await page.locator(".tabbar .tab").last().click();
+    assert.match(await shownText.innerText(), /kept with its folder/);
+    await close("tabs-held");
+    await tabsAre(tabsBefore);
+    await failing("restore_tabs_for_workspace");
+    await addFolderFromMenu(held, { asks: notRead });
+    await notRead.getByRole("button", { name: "Discard them" }).click();
+    await notRead.waitFor({ state: "detached" });
+    await failing(null);
+    await newQuery("Held notes", "select 'after giving them up';");
+    await close("tabs-held");
+    await tabsAre(tabsBefore);
+    await addFolderFromMenu(held);
+    await tabsAre(tabsBefore + 1);
+    await page.locator(".tabbar .tab").last().click();
+    assert.match(await shownText.innerText(), /after giving them up/);
+    await page.keyboard.press("Control+w");
+    await tabsAre(tabsBefore);
+    await close("tabs-held");
+    await page.waitForFunction(() => document.querySelectorAll(".folder-group").length === 0);
+    await page.evaluate(() => { window.fetch = window.__spelaionRealFetch; delete window.__spelaionRealFetch; delete window.__spelaionFailing; });
   }
 
   step("move a repository connection between folders: drag and drop, Move to folder…, still trusted");
@@ -15726,6 +15850,84 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await unread.waitFor({ state: "detached" });
     await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 3);
     assert.equal(await page.locator(".tabbar .tab.active .tab-label").innerText(), "restart.sql");
+  }
+  {
+    // The tabs of last time take long to read, and meanwhile another folder is opened and
+    // something is written: every tab comes back once, and what was written stays (SDB-830).
+    const elsewhere = join(userDir, "tabs-elsewhere");
+    const itsFile = join(elsewhere, "of-the-folder.sql");
+    writeFileSync(itsFile, "select 'in the file of the folder';\n");
+    const tabsAre = (count) => page.waitForFunction((n) => document.querySelectorAll(".tabbar .tab").length === n, count);
+    const fileTabs = page.locator(".tabbar .tab", { hasText: "of-the-folder.sql" });
+    await addFolderFromMenu(elsewhere);
+    await tabsAre(4);
+    await page.locator(".tabbar .tab").last().click();
+    assert.match(await page.locator(".tab-panel:not([hidden]) .cm-content").innerText(), /kept across a start/);
+    await page.keyboard.press("Control+w");
+    await tabsAre(3);
+    // A tab of its connection on a file without changes: the file has its text.
+    await page.evaluate((path) => { window.__spelaionOpenPath = path; }, itsFile);
+    await page.keyboard.press("Control+o");
+    await page.locator(".tabbar .tab.active .tab-label", { hasText: "of-the-folder.sql" }).waitFor();
+    await page.evaluate(() => { delete window.__spelaionOpenPath; });
+    const connectionOf = page.locator(".tab-panel:not([hidden])").getByRole("combobox", { name: "Connection", exact: true });
+    const onABranch = (await connectionOf.locator("option").allInnerTexts()).find((text) => text.startsWith("On a branch"));
+    await connectionOf.selectOption({ label: onABranch });
+    await closeFolderFromMenu("tabs-elsewhere");
+    await tabsAre(3);
+    await page.addInitScript(() => {
+      const late = sessionStorage.getItem("late-tabs");
+      if (!late) return;
+      const real = window.fetch;
+      const until = new Promise((resolve) => { window.__spelaionTabsNow = resolve; });
+      let start = true;
+      window.fetch = (url, ...rest) => {
+        if (!start || !String(url).endsWith("/restore_tabs_for_workspace")) return real(url, ...rest);
+        start = false;
+        window.__spelaionTabsAsked = true;
+        // The core reads them before the folder is open, or after it.
+        const answer = late === "answer" ? real(url, ...rest) : null;
+        return until.then(() => answer ?? real(url, ...rest));
+      };
+    });
+    for (const late of ["question", "answer"]) {
+      await page.waitForTimeout(1_000);
+      await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("flush_tabs"));
+      await page.evaluate((what) => sessionStorage.setItem("late-tabs", what), late);
+      await page.reload();
+      await page.waitForFunction(() => window.__spelaionTabsAsked);
+      await page.evaluate(() => sessionStorage.removeItem("late-tabs"));
+      await tabsAre(0);
+      if (late === "question") {
+        await page.keyboard.press("Control+t");
+        await page.locator(".tab-panel:not([hidden]) .cm-content").click();
+        await page.keyboard.insertText("select 'written while it starts';");
+      }
+      await page.evaluate((target) => { window.__spelaionOpenFolder = target; }, elsewhere);
+      await page.getByTitle("Add or close folders").click();
+      await folderMenu().getByRole("menuitem", { name: "Add folder…" }).click();
+      // Time for the folder to open and its tabs to come before the others, if it did not wait.
+      await page.waitForTimeout(2_000);
+      await page.evaluate(() => { delete window.__spelaionOpenFolder; window.__spelaionTabsNow(); });
+      await page.getByRole("group", { name: "Connections of tabs-elsewhere" }).waitFor();
+      await page.waitForFunction(() => !document.querySelector(".folder-menu-button")?.disabled);
+      await page.locator(".tabbar .tab", { hasText: "restart.sql" }).waitFor();
+      // Time for a second copy.
+      await page.waitForTimeout(1_000);
+      assert.equal(await fileTabs.count(), 1, `the folder's tab is there once when the ${late} is late`);
+      assert.equal(await page.locator(".tabbar .tab").count(), late === "question" ? 5 : 4);
+      if (late === "question") {
+        await page.locator(".tabbar .tab", { hasNotText: ".sql" }).last().click();
+        assert.match(await page.locator(".tab-panel:not([hidden]) .cm-content").innerText(), /written while it starts/);
+        await page.keyboard.press("Control+w");
+        await tabsAre(4);
+      }
+      await closeFolderFromMenu("tabs-elsewhere");
+      await tabsAre(3);
+    }
+    await page.waitForFunction(() => document.querySelectorAll(".folder-group").length === 0);
+    await page.locator(".tabbar .tab", { hasText: "restart.sql" }).click();
+    await page.locator(".tabbar .tab.active .tab-label", { hasText: "restart.sql" }).waitFor();
   }
   await page.locator(".connection-row", { hasText: "Shop (SQLite)" }).waitFor();
   await page.locator(".connection-row", { hasText: "Docker PG (edited)" }).waitFor();

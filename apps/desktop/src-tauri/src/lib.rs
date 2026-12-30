@@ -1092,10 +1092,13 @@ async fn open_workspace(path: String, state: State<'_, AppState>) -> CmdResult<W
 #[command]
 async fn add_folder(path: String, state: State<'_, AppState>) -> CmdResult<AddedFolderItem> {
     let switch = state.folder.begin_switch().map_err(|e| e.to_string())?;
+    let read = open_folders::ReadFolder::read_in_time(path.clone().into(), state.user_dir.clone())
+        .await
+        .map_err(|e| e.to_string())?;
     let root = {
         let mut folders = state.folders.write().await;
         let before = folders.folders().len();
-        let index = folders.add(Path::new(&path)).map_err(|e| e.to_string())?;
+        let index = folders.add_read(read).map_err(|e| e.to_string())?;
         let root = folders.folders()[index].root.display().to_string();
         if folders.folders().len() > before {
             // What a personal connection reads changed: work started before is stale.

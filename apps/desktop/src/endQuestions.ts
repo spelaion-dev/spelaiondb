@@ -4,15 +4,22 @@
 
 export type Ending = "quit" | "install";
 
+/** What was not kept of the open tabs. */
+export type NotKept =
+  /** None could be written: why, or null when they took longer than the limit. */
+  | { reason: string | null }
+  /** Only the new tabs of these folders, whose kept ones were not read (SDB-830). */
+  | { unread: string[] };
+
 /** What the questions need from the page and the core. */
 export interface EndingSteps {
   /** Asks what ending the app would lose, over every window: true when it may end. */
   mayEnd(ending: Ending): Promise<boolean>;
-  /** Has the core write the open tabs as they are now; fails when it could not. */
-  keepTabs(): Promise<unknown>;
-  /** The tabs were not kept: whether the app may end without them. `reason` is null when they
-   *  took longer than the limit. */
-  mayLoseTabs(ending: Ending, reason: string | null): Promise<boolean>;
+  /** Has the core write the open tabs as they are now; fails when it could not. The folders whose
+   *  new tabs it does not keep. */
+  keepTabs(): Promise<string[]>;
+  /** Some tabs were not kept: whether the app may end without them. */
+  mayLoseTabs(ending: Ending, notKept: NotKept): Promise<boolean>;
   /** Tells the core that the page got its request to quit. */
   quitAsking(): Promise<unknown>;
   quitApp(): Promise<unknown>;
@@ -24,22 +31,21 @@ export interface EndingSteps {
  *  something else, such as a connection being moved (SDB-816). */
 const KEEP_LIMIT_MS = 5_000;
 
-/** Has the tabs written, within the limit: null once they are, or why they are not (`reason` is
- *  null when it took longer). */
-export async function keptInTime(keepTabs: () => Promise<unknown>, limitMs = KEEP_LIMIT_MS): Promise<{ reason: string | null } | null> {
+/** Has the tabs written, within the limit: null once they all are, or what was not kept. */
+export async function keptInTime(keepTabs: () => Promise<string[]>, limitMs = KEEP_LIMIT_MS): Promise<NotKept | null> {
   try {
-    await within(keepTabs(), limitMs);
-    return null;
+    const unread = await within(keepTabs(), limitMs);
+    return unread.length === 0 ? null : { unread };
   } catch (e) {
     return { reason: e === null ? null : e instanceof Error ? e.message : String(e) };
   }
 }
 
 /** Settles as `work` does, or fails with `null` after `ms`. */
-function within(work: Promise<unknown>, ms: number): Promise<void> {
+function within<T>(work: Promise<T>, ms: number): Promise<T> {
   return new Promise((done, fail) => {
     const timer = setTimeout(() => fail(null), ms);
-    work.then(() => done(), fail).finally(() => clearTimeout(timer));
+    work.then(done, fail).finally(() => clearTimeout(timer));
   });
 }
 
@@ -82,9 +88,9 @@ export function endQuestions(steps: EndingSteps, keepLimitMs = KEEP_LIMIT_MS) {
 
   async function agreed(ending: Ending): Promise<boolean> {
     if (!(await steps.mayEnd(ending))) return false;
-    const failed = await keptInTime(() => steps.keepTabs(), keepLimitMs);
+    const notKept = await keptInTime(() => steps.keepTabs(), keepLimitMs);
     // Tabs that could not be written never keep the app from ending: the person decides.
-    return failed === null || steps.mayLoseTabs(ending, failed.reason);
+    return notKept === null || steps.mayLoseTabs(ending, notKept);
   }
 
   /** A second request while a question is open only tells the core that the page is alive. */

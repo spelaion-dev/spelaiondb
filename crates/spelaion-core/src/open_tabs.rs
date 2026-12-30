@@ -18,15 +18,19 @@ use std::path::Path;
 use std::time::Duration;
 
 use spelaion_config::{ConnectionId, Source};
-use spelaion_store::{SavedTab, SavedTabs};
+use spelaion_store::{SavedFile, SavedTab, SavedTabs};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
-use crate::sql_file::{FileError, content_hash, read_sql_file};
+use crate::sql_file::{FileError, SqlFile, content_hash, read_sql_file};
 use crate::{HistoryError, QueryHistory};
 
 /// Longest time between a change to the tabs and its write to the store.
 pub const TAB_SAVE_DELAY: Duration = Duration::from_secs(1);
+
+/// How long the files of the kept tabs may take to be read, all together: enough for a disk that
+/// was asleep, not for a network drive that is gone (SDB-830).
+const FILES_WAIT: Duration = Duration::from_secs(10);
 
 enum KeeperRequest {
     /// Each workspace's tabs as they are now; workspaces not named keep what they have.
@@ -248,6 +252,23 @@ pub fn restore_window_tabs(
     connection_exists: impl Fn(&str, &str) -> bool,
     database_opened: impl Fn(&str, &str, &str) -> bool,
 ) -> (Vec<(String, RestoredTab)>, Option<usize>) {
+    restore_window_tabs_with(
+        sets,
+        connection_exists,
+        database_opened,
+        look_at_file,
+        FILES_WAIT,
+    )
+}
+
+/// [`restore_window_tabs`], looking at the files with `look` for at most `wait`.
+fn restore_window_tabs_with(
+    sets: Vec<(String, SavedTabs)>,
+    connection_exists: impl Fn(&str, &str) -> bool,
+    database_opened: impl Fn(&str, &str, &str) -> bool,
+    look: LookAtFile,
+    wait: Duration,
+) -> (Vec<(String, RestoredTab)>, Option<usize>) {
     /// A kept tab with where it goes back.
     struct Kept {
         /// Placed tabs first, by their place in the window; then the ones kept before places
@@ -275,11 +296,14 @@ pub fn restore_window_tabs(
     }
     kept.sort_by_key(|k| k.order);
     let active = kept.iter().position(|k| k.shown);
+    let files = files_now(kept.iter().map(|k| &k.tab), look, wait);
     let tabs = kept
         .into_iter()
-        .map(|k| {
+        .zip(files)
+        .map(|(k, file)| {
             let restored = restore_tab(
                 k.tab,
+                file,
                 |id| connection_exists(&k.scope, id),
                 |id, database| database_opened(&k.scope, id, database),
             );
@@ -318,7 +342,8 @@ pub struct RestoredTab {
 /// - The other database it was on, if `database_opened` says its connection no longer opens
 ///   it, is taken off the tab, with a note: it comes back on its connection's own database.
 /// - A file tab without unsaved changes is read again from disk, so it shows the file as it is
-///   now; if that fails, its kept text comes back as unsaved, with a note.
+///   now; if that fails, or its disk does not answer in time, its kept text comes back as
+///   unsaved, with a note.
 /// - A file tab with unsaved changes keeps its text; a note says if the file changed since.
 ///
 /// The tabs carry their text only: there is nothing in them to run, and no result, session or
@@ -329,17 +354,71 @@ pub fn restore_tabs(
     database_opened: impl Fn(&str, &str) -> bool,
 ) -> (Vec<RestoredTab>, Option<usize>) {
     let active = saved.active.filter(|i| *i < saved.tabs.len());
+    let files = files_now(saved.tabs.iter(), look_at_file, FILES_WAIT);
     let tabs = saved
         .tabs
         .into_iter()
-        .map(|tab| restore_tab(tab, &connection_exists, &database_opened))
+        .zip(files)
+        .map(|(tab, file)| restore_tab(tab, file, &connection_exists, &database_opened))
         .collect();
     (tabs, active)
 }
 
-/// One kept tab, checked ([`restore_tabs`]).
+/// What the disk has of a tab's file.
+#[derive(Debug)]
+enum FileNow {
+    /// The file, for a tab without unsaved changes, which shows it.
+    Read(SqlFile),
+    /// The hash of its bytes, for a tab with changes of its own.
+    Hash(String),
+}
+
+type LookAtFile = fn(&SavedFile) -> Result<FileNow, FileError>;
+
+fn look_at_file(file: &SavedFile) -> Result<FileNow, FileError> {
+    let path = Path::new(&file.path);
+    if file.modified {
+        Ok(FileNow::Hash(content_hash(&std::fs::read(path)?)))
+    } else {
+        read_sql_file(path).map(FileNow::Read)
+    }
+}
+
+/// Looks at the files of `tabs`, each on its own, so a disk that does not answer within `wait`
+/// says nothing of the others' (SDB-830). In the order of `tabs`; `None` for one without a file.
+fn files_now<'a>(
+    tabs: impl Iterator<Item = &'a SavedTab>,
+    look: LookAtFile,
+    wait: Duration,
+) -> Vec<Option<Result<FileNow, FileError>>> {
+    let until = std::time::Instant::now() + wait;
+    let (found, looks) = std::sync::mpsc::channel();
+    let mut files: Vec<_> = tabs
+        .enumerate()
+        .map(|(index, tab)| {
+            let file = tab.file.clone()?;
+            let found = found.clone();
+            // One that cannot start leaves its file as not answered.
+            let _ = std::thread::Builder::new().spawn(move || {
+                let _ = found.send((index, look(&file)));
+            });
+            Some(Err(FileError::Io("its disk does not answer".into())))
+        })
+        .collect();
+    // Without this one, the wait ends when the last look does.
+    drop(found);
+    while let Ok((index, file)) =
+        looks.recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
+    {
+        files[index] = Some(file);
+    }
+    files
+}
+
+/// One kept tab, checked ([`restore_tabs`]). `on_disk`: what [`files_now`] says of its file.
 fn restore_tab(
     mut tab: SavedTab,
+    on_disk: Option<Result<FileNow, FileError>>,
     connection_exists: impl Fn(&str) -> bool,
     database_opened: impl Fn(&str, &str) -> bool,
 ) -> RestoredTab {
@@ -359,29 +438,22 @@ fn restore_tab(
         (Some(_), Some(database)) => notes.push(RestoreNote::DatabaseMissing { database }),
         (None, _) | (_, None) => {}
     }
-    if let Some(file) = tab.file.as_mut() {
-        let path = Path::new(&file.path);
-        if file.modified {
-            match std::fs::read(path) {
-                Ok(bytes) => {
-                    if file.hash.as_deref() != Some(content_hash(&bytes).as_str()) {
-                        notes.push(RestoreNote::FileChangedOnDisk);
-                    }
-                }
-                Err(e) => notes.push(file_note(e.into())),
+    if let (Some(file), Some(on_disk)) = (tab.file.as_mut(), on_disk) {
+        match on_disk {
+            Ok(FileNow::Read(read)) => {
+                tab.text = read.text;
+                file.hash = Some(read.hash);
+                file.encoding = read.format.encoding;
+                file.line_ending = read.format.line_ending;
             }
-        } else {
-            match read_sql_file(path) {
-                Ok(read) => {
-                    tab.text = read.text;
-                    file.hash = Some(read.hash);
-                    file.encoding = read.format.encoding;
-                    file.line_ending = read.format.line_ending;
+            Ok(FileNow::Hash(hash)) => {
+                if file.hash.as_ref() != Some(&hash) {
+                    notes.push(RestoreNote::FileChangedOnDisk);
                 }
-                Err(e) => {
-                    file.modified = true;
-                    notes.push(file_note(e));
-                }
+            }
+            Err(e) => {
+                file.modified = true;
+                notes.push(file_note(e));
             }
         }
     }
@@ -401,7 +473,7 @@ fn file_note(error: FileError) -> RestoreNote {
 mod tests {
     use super::*;
     use crate::sql_file::{FileFormat, SaveCheck, write_sql_file};
-    use spelaion_store::{FileEncoding, LineEnding, SavedFile, Store};
+    use spelaion_store::{FileEncoding, LineEnding, Store};
     use std::path::PathBuf;
 
     fn temp(name: &str) -> PathBuf {
@@ -623,6 +695,51 @@ mod tests {
             |_, _| true,
         );
         assert_eq!(active, None);
+    }
+
+    /// SDB-830.
+    #[test]
+    fn a_file_whose_disk_does_not_answer_brings_back_the_text_its_tab_had() {
+        let look = |file: &SavedFile| {
+            if file.path.starts_with("asleep") {
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            Ok(FileNow::Hash("h".into()))
+        };
+        let tab = |path: &str, modified| {
+            file_tab(
+                Path::new(path),
+                "select 'kept';",
+                Some("h".into()),
+                modified,
+            )
+        };
+        let saved = SavedTabs {
+            tabs: vec![
+                tab("asleep.sql", false),
+                tab("awake.sql", true),
+                console("no file"),
+            ],
+            active: None,
+        };
+        let started = std::time::Instant::now();
+        let (restored, _) = restore_window_tabs_with(
+            vec![(String::new(), saved)],
+            |_, _| true,
+            |_, _, _| true,
+            look,
+            Duration::from_millis(200),
+        );
+        assert!(started.elapsed() < Duration::from_secs(1), "nobody waits");
+        let (asleep, awake) = (&restored[0].1, &restored[1].1);
+        assert_eq!(asleep.tab.text, "select 'kept';");
+        assert!(asleep.tab.file.as_ref().unwrap().modified, "unsaved");
+        assert!(matches!(
+            asleep.notes.as_slice(),
+            [RestoreNote::FileUnreadable { message }] if message.contains("does not answer")
+        ));
+        assert!(awake.notes.is_empty(), "{:?}", awake.notes);
+        assert_eq!(restored[2].1.tab.text, "no file");
     }
 
     #[test]

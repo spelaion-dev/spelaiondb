@@ -426,10 +426,10 @@ export const commands = {
 	 *  The window's tabs as they are now, in the tab bar's order (ADR-075): the core keeps each
 	 *  under its connection's folder, or under the window's key, and writes them within a second
 	 *  (ADR-036). Closed folders keep the tabs they had, and so does an open one whose kept tabs the
-	 *  page does not have: it fails when there are new tabs of it, which are not kept (SDB-827,
-	 *  SDB-829).
+	 *  page does not have (SDB-827, SDB-829): the ones of these with new tabs, which are not kept, are
+	 *  returned as `OpenTabItem::folder` names them.
 	 */
-	saveTabs: (tabs: OpenTabItem_Deserialize[], active: number | null) => typedError<null, string>(__TAURI_INVOKE("save_tabs", { tabs, active })),
+	saveTabs: (tabs: OpenTabItem_Deserialize[], active: number | null) => typedError<string[], string>(__TAURI_INVOKE("save_tabs", { tabs, active })),
 	/**
 	 *  The person gave up the kept tabs of `folder` (of every open folder with `None`) that could not
 	 *  be read: the window's replace them from now on (SDB-827).
