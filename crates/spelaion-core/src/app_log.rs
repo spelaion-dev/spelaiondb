@@ -9,12 +9,17 @@
 //! [`MAX_LOG_BYTES`] the file becomes `spelaion.log.1` (replacing the previous one) and a new one
 //! starts.
 //!
+//! It outlives the app, and `spelaiondb mcp` and saved tasks write to it too: a report takes from
+//! it only what this run wrote, which is kept in memory ([`AppLog::for_report`], SDB-850).
+//!
 //! An entry is one line, `<time> <LEVEL> <message>`, with the message's later lines indented by
 //! four spaces. Entries written before there were levels (before 0.18) have none and read as
 //! errors: the log held only failures then.
 
+use std::collections::VecDeque;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use spelaion_config::atomic_file::{AtomicWriter, NewFileMode};
@@ -24,6 +29,12 @@ pub const MAX_LOG_BYTES: u64 = 1024 * 1024;
 
 /// The most entries [`AppLog::read`] returns.
 pub const MAX_LOG_ENTRIES: usize = 5_000;
+
+/// How many of the last lines this run wrote a report carries.
+pub const REPORT_LINES: usize = 40;
+
+/// How many of the internal errors this run did not write a report carries.
+const REPORT_EARLIER: usize = 5;
 
 const FILE_NAME: &str = "spelaion.log";
 const CONTINUATION: &str = "    ";
@@ -76,23 +87,40 @@ pub struct LogPage {
     pub infos: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a report takes from the log (`diagnostics.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReportLog {
+    /// The last lines this run wrote, oldest first, at most [`REPORT_LINES`].
+    pub lines: Vec<String>,
+    /// The last internal errors someone else wrote (an earlier run, the MCP server), oldest
+    /// first: when, and where in the source. Not their message: this run does not know which
+    /// names it would have to hide in it.
+    pub earlier_panics: Vec<String>,
+}
+
+/// The log's file, and what this run wrote to it: a clone writes to the same.
+#[derive(Debug, Clone)]
 pub struct AppLog {
     path: PathBuf,
+    /// The last lines written through this log and its clones, at most [`REPORT_LINES`].
+    run: Arc<Mutex<VecDeque<String>>>,
 }
 
 impl AppLog {
     /// The log in the personal folder `user_dir`.
     pub fn in_user_dir(user_dir: &Path) -> Self {
-        Self {
-            path: user_dir.join("logs").join(FILE_NAME),
-        }
+        Self::at(user_dir.join("logs").join(FILE_NAME))
     }
 
     /// The log when there is no personal folder to keep it in.
     pub fn without_user_dir() -> Self {
+        Self::at(std::env::temp_dir().join(FILE_NAME))
+    }
+
+    fn at(path: PathBuf) -> Self {
         Self {
-            path: std::env::temp_dir().join(FILE_NAME),
+            path,
+            run: Arc::default(),
         }
     }
 
@@ -110,12 +138,6 @@ impl AppLog {
     /// Adds `message` as one entry of `level`, with the time (UTC), scrubbed. Its lines after
     /// the first are indented, so an entry never reads as two.
     pub fn append(&self, level: LogLevel, message: &str) -> std::io::Result<()> {
-        if let Some(folder) = self.path.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        if std::fs::metadata(&self.path).is_ok_and(|m| m.len() > MAX_LOG_BYTES) {
-            std::fs::rename(&self.path, self.previous_path())?;
-        }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
@@ -126,11 +148,57 @@ impl AppLog {
             level.as_str(),
             scrub(message.trim_end()).replace('\n', &format!("\n{CONTINUATION}"))
         );
+        // First, so that a report has it even when the file cannot be written.
+        self.keep(&entry);
+        if let Some(folder) = self.path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        if std::fs::metadata(&self.path).is_ok_and(|m| m.len() > MAX_LOG_BYTES) {
+            std::fs::rename(&self.path, self.previous_path())?;
+        }
         std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&self.path)?
             .write_all(entry.as_bytes())
+    }
+
+    /// Keeps `entry`'s lines as this run's. A panic writes here too: a lock someone panicked
+    /// with is taken all the same.
+    fn keep(&self, entry: &str) {
+        let mut run = self.run.lock().unwrap_or_else(PoisonError::into_inner);
+        run.extend(entry.lines().map(str::to_string));
+        let extra = run.len().saturating_sub(REPORT_LINES);
+        run.drain(..extra);
+    }
+
+    /// What a report takes from the log: the last lines this run wrote, and where the internal
+    /// errors that others wrote happened. A log that cannot be read has none of those.
+    pub fn for_report(&self) -> ReportLog {
+        let lines: Vec<String> = {
+            let run = self.run.lock().unwrap_or_else(PoisonError::into_inner);
+            run.iter().cloned().collect()
+        };
+        let mut earlier_panics: Vec<String> = self
+            .entries()
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .filter_map(|entry| {
+                let place = crate::panics::place_in(&entry.message)?;
+                let start = format!("{} {} ", entry.time, entry.level.as_str());
+                let ours = lines
+                    .iter()
+                    .any(|line| line.strip_prefix(&start) == Some(entry.message.as_str()));
+                (!ours).then(|| format!("{} {place}", entry.time))
+            })
+            .take(REPORT_EARLIER)
+            .collect();
+        earlier_panics.reverse();
+        ReportLog {
+            lines,
+            earlier_panics,
+        }
     }
 
     /// Every entry of the log and of the previous file, oldest first, scrubbed. A file that
@@ -389,6 +457,91 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("INFO started"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_report_has_this_runs_lines_and_only_the_place_of_the_internal_errors_of_others() {
+        let dir = scratch("report");
+        let earlier = AppLog::in_user_dir(&dir);
+        earlier
+            .append(LogLevel::Warning, "could not connect to old-host")
+            .unwrap();
+        let internal = |place: &str, message: &str| {
+            format!("internal error (panic) at {place}, thread main: {message}")
+        };
+        for i in 0..6 {
+            let place = format!("crates/spelaion-core/src/session.rs:{i}:9");
+            earlier
+                .append(LogLevel::Error, &internal(&place, "old-customer"))
+                .unwrap();
+        }
+        // No place, and a server's words that only look like one.
+        earlier
+            .append(
+                LogLevel::Error,
+                &internal("an unknown place", "old-customer"),
+            )
+            .unwrap();
+        earlier
+            .append(
+                LogLevel::Warning,
+                "could not connect to x: internal error (panic) at old-server, thread 1: no",
+            )
+            .unwrap();
+
+        let log = AppLog::in_user_dir(&dir);
+        assert!(log.for_report().lines.is_empty());
+        // A clone (the panic hook's, the plugins') is the same run.
+        let ours = internal("crates/spelaion-core/src/open.rs:7:1", "ours");
+        log.clone().append(LogLevel::Error, &ours).unwrap();
+        log.append(LogLevel::Info, "connected\nto two lines")
+            .unwrap();
+        // Another program of the app, which writes to the same file meanwhile.
+        earlier
+            .append(LogLevel::Warning, "lost other-host")
+            .unwrap();
+
+        let report = log.for_report();
+        assert_eq!(report.lines.len(), 3, "{report:?}");
+        assert!(report.lines[0].ends_with(&format!("Z ERROR {ours}")));
+        assert!(report.lines[1].ends_with("Z INFO connected"));
+        assert_eq!(report.lines[2], "    to two lines");
+        let places: Vec<&str> = report
+            .earlier_panics
+            .iter()
+            .filter_map(|line| line.split_once("Z ").map(|(_, place)| place))
+            .collect();
+        assert_eq!(
+            places,
+            (1..6)
+                .map(|i| format!("crates/spelaion-core/src/session.rs:{i}:9"))
+                .collect::<Vec<_>>()
+        );
+        // The viewer still has everything.
+        assert_eq!(log.read(LogLevel::Info).unwrap().entries.len(), 12);
+
+        for i in 0..REPORT_LINES {
+            log.append(LogLevel::Info, &format!("line {i}")).unwrap();
+        }
+        let lines = log.for_report().lines;
+        assert_eq!(lines.len(), REPORT_LINES);
+        assert!(lines[0].ends_with("line 0"), "{lines:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_report_has_what_could_not_be_written_to_the_file() {
+        let dir = scratch("unwritable");
+        std::fs::create_dir_all(&dir).unwrap();
+        // A file where the folder of the logs should be.
+        std::fs::write(dir.join("logs"), "").unwrap();
+        let log = AppLog::in_user_dir(&dir);
+        assert!(log.append(LogLevel::Error, "the disk is full").is_err());
+        let report = log.for_report();
+        assert_eq!(report.lines.len(), 1);
+        assert!(report.lines[0].ends_with("Z ERROR the disk is full"));
+        assert!(report.earlier_panics.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

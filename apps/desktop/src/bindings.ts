@@ -489,8 +489,8 @@ export const commands = {
 	pluginsOverview: () => typedError<PluginsOverview_Serialize, string>(__TAURI_INVOKE("plugins_overview")),
 	/**
 	 *  The diagnostic report, scrubbed by the core: the app's version and system, its plugins and
-	 *  builds, the engines in use (never a connection's name or host) and the app log's last lines,
-	 *  and the failed screen when there is one.
+	 *  builds, the engines in use (never a connection's name or host) and the last lines this run
+	 *  wrote to the app log, and the failed screen when there is one.
 	 */
 	diagnosticInfo: (failure: ScreenFailureItem | null) => typedError<string, string>(__TAURI_INVOKE("diagnostic_info", { failure })),
 	/**

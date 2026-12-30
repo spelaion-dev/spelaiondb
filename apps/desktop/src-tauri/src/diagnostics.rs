@@ -6,10 +6,7 @@
 
 use serde::Deserialize;
 use specta::Type;
-use spelaion_core::AppLog;
-use spelaion_core::diagnostics::{
-    DiagnosticsInput, LOG_LINES, PluginLine, ScreenFailure, Scrubber, log_tail, report,
-};
+use spelaion_core::diagnostics::{DiagnosticsInput, PluginLine, ScreenFailure, Scrubber, report};
 use spelaion_desktop_macros::command;
 use tauri::State;
 
@@ -34,8 +31,8 @@ pub struct ScreenFailureItem {
 }
 
 /// The diagnostic report, scrubbed by the core: the app's version and system, its plugins and
-/// builds, the engines in use (never a connection's name or host) and the app log's last lines,
-/// and the failed screen when there is one.
+/// builds, the engines in use (never a connection's name or host) and the last lines this run
+/// wrote to the app log, and the failed screen when there is one.
 #[command]
 pub async fn diagnostic_info(
     failure: Option<ScreenFailureItem>,
@@ -81,9 +78,14 @@ pub async fn diagnostic_info(
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .map(std::path::PathBuf::from);
     let user_name = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).ok();
-    let config = state.config().await;
-    let scrubber = Scrubber::new(&config, home.as_deref(), user_name.as_deref());
-    let log = log_tail(&AppLog::in_user_dir(&state.user_dir), LOG_LINES);
+    // Before the names: a line written meanwhile could have one they do not.
+    let log = state.log.for_report();
+    let scrubber = Scrubber::new(
+        state.folders.read().await.names(),
+        &state.user_dir,
+        home.as_deref(),
+        user_name.as_deref(),
+    );
     Ok(report(&input, &log, &scrubber))
 }
 

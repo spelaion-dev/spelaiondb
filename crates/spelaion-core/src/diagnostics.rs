@@ -8,14 +8,16 @@
 //! profile file (names, hosts, users, databases, files), the computer's user name, the home
 //! folder and any other absolute path, IP addresses and host names. Too much hidden is a report
 //! that asks one more question; too little is a leak.
+//!
+//! What is hidden by name has to be known ([`KnownNames`]): it is that of everything opened since
+//! the app started, open or not any more, so the report carries only the log lines this run wrote
+//! ([`crate::AppLog::for_report`], SDB-850).
 
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
-use crate::AppLog;
+use crate::ReportLog;
 use crate::conn_test::{REDACTED, Redactor};
-
-/// How many of the app log's last lines a report carries.
-pub const LOG_LINES: usize = 40;
 
 /// What stands for a host name or an IP address.
 const HOST: &str = "<host>";
@@ -63,94 +65,155 @@ pub struct DiagnosticsInput {
     pub failure: Option<ScreenFailure>,
 }
 
+/// The names a report hides (SDB-850): the texts of every connection and network profile this run
+/// of the app has read, of the personal folder and of every folder opened, and where those are.
+/// It only grows: a folder that closed, or a connection that is another one now, is still in the
+/// log. It lives in memory and is never written.
+#[derive(Default)]
+pub struct KnownNames {
+    texts: BTreeSet<String>,
+    /// Folders and files, as they may be written (`spellings`).
+    paths: BTreeSet<String>,
+}
+
+/// Only how many it knows: they are what must not be told.
+impl std::fmt::Debug for KnownNames {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "KnownNames({})", self.texts.len() + self.paths.len())
+    }
+}
+
+impl KnownNames {
+    /// Learns what `config` holds: its folder's connections and network profiles and the personal
+    /// ones, as their files say it and with their variables in place.
+    pub fn learn(&mut self, config: &spelaion_config::Config) {
+        self.learn_files(&config.connections, &config.tunnels, &config.user.vars);
+        if let Some(root) = &config.workspace_root {
+            self.learn_path(root);
+        }
+    }
+
+    /// Learns where a folder is, or a file: also one that could not be read.
+    pub fn learn_path(&mut self, path: &Path) {
+        self.paths.extend(spellings(path));
+    }
+
+    fn learn_files(
+        &mut self,
+        connections: &[spelaion_config::ConnectionEntry],
+        tunnels: &[spelaion_config::TunnelEntry],
+        vars: &BTreeMap<String, String>,
+    ) {
+        let mut add = |value: &str| {
+            self.add(value);
+            // The log has what `${user.…}` and `${env:…}` stand for.
+            if value.contains("${")
+                && let Ok(real) =
+                    spelaion_config::expand_variables(value, vars, &|name| std::env::var(name).ok())
+            {
+                self.add(&real);
+            }
+        };
+        vars.values().for_each(|value| add(value));
+        for connection in connections {
+            add(&connection.id.to_string());
+            add(&connection.id.path);
+            add(&connection.name());
+            strings_of(&connection.file, &mut add);
+        }
+        for tunnel in tunnels {
+            add(&tunnel.name);
+            strings_of(&tunnel.file, &mut add);
+        }
+        for file in connections
+            .iter()
+            .map(|connection| &connection.file_path)
+            .chain(tunnels.iter().map(|tunnel| &tunnel.file_path))
+        {
+            self.learn_path(file);
+        }
+    }
+
+    fn add(&mut self, value: &str) {
+        let value = value.trim();
+        if !tells_something(value) {
+            return;
+        }
+        self.texts.insert(value.to_string());
+        // A path inside a folder may be written with the other slash.
+        if value.contains(['/', '\\']) {
+            self.texts.insert(value.replace('\\', "/"));
+            self.texts.insert(value.replace('/', "\\"));
+        }
+    }
+}
+
+/// Whether hiding `value` hides something of the user's.
+fn tells_something(value: &str) -> bool {
+    // An engine's name stays (the report lists engines); a single character would only blur the
+    // text. The app's own name tells nothing about the user (the demo's bastions log in as
+    // `spelaion`), and hiding it would hide the plugins' names and the log's file.
+    // `path` is the placeholder's own word: what follows it would show again.
+    let ours = ["spelaion", "spelaiondb", "path"]
+        .iter()
+        .any(|name| value.eq_ignore_ascii_case(name));
+    let engine = spelaion_config::Engine::ALL
+        .iter()
+        .any(|engine| engine.as_str() == value);
+    value.chars().count() >= 2 && !engine && !ours
+}
+
 /// Takes out of a text what could tell who the user is or what they connect to.
 pub struct Scrubber {
     redactor: Redactor,
-    /// Folders replaced by a placeholder, longest first: `(folder, placeholder)`.
-    folders: Vec<(String, &'static str)>,
+    /// Folders and files replaced by a placeholder, longest first: `(path, placeholder)`.
+    paths: Vec<(String, &'static str)>,
 }
 
 impl Scrubber {
-    /// A scrubber for this configuration: every text of its connection and network profile
-    /// files is hidden, as are `user_dir` (shown as the personal folder), `home` (`~`) and the
-    /// computer's `user_name`.
+    /// A scrubber that hides `names`, `user_dir` (shown as the personal folder), `home` (`~`)
+    /// and the computer's `user_name`.
     pub fn new(
-        config: &spelaion_config::Config,
-        home: Option<&Path>,
-        user_name: Option<&str>,
-    ) -> Self {
-        Self::from_parts(
-            &config.connections,
-            &config.tunnels,
-            config.workspace_root.as_deref(),
-            &config.user_dir,
-            home,
-            user_name,
-        )
-    }
-
-    /// [`Scrubber::new`] from the configuration's parts.
-    pub fn from_parts(
-        connections: &[spelaion_config::ConnectionEntry],
-        tunnels: &[spelaion_config::TunnelEntry],
-        workspace_root: Option<&Path>,
+        names: &KnownNames,
         user_dir: &Path,
         home: Option<&Path>,
         user_name: Option<&str>,
     ) -> Self {
         let redactor = Redactor::new();
-        let engines: Vec<&str> = spelaion_config::Engine::ALL
+        let mut texts: Vec<&str> = names.texts.iter().map(String::as_str).collect();
+        texts.extend(
+            user_name
+                .map(str::trim)
+                .filter(|name| tells_something(name)),
+        );
+        // The redactor keeps them longest first: in that order, it has nothing to move.
+        texts.sort_by_key(|text| std::cmp::Reverse(text.len()));
+        for text in texts {
+            redactor.add(text);
+        }
+        let mut paths: Vec<(String, &'static str)> = names
+            .paths
             .iter()
-            .map(|engine| engine.as_str())
+            .map(|path| (path.clone(), PATH))
             .collect();
-        let mut add = |value: &str| {
-            let value = value.trim();
-            // An engine's name stays (the report lists engines); a single character would only
-            // blur the text.
-            // The app's own name tells nothing about the user (the demo's bastions log in as
-            // `spelaion`), and hiding it would hide the plugins' names and the log's file.
-            let ours = ["spelaion", "spelaiondb"]
-                .iter()
-                .any(|name| value.eq_ignore_ascii_case(name));
-            if value.chars().count() >= 2 && !engines.contains(&value) && !ours {
-                redactor.add(value);
-            }
-        };
-        for connection in connections {
-            add(&connection.id.to_string());
-            add(&connection.name());
-            strings_of(&connection.file, &mut add);
-            add(&connection.file_path.display().to_string());
-        }
-        for tunnel in tunnels {
-            add(&tunnel.name);
-            strings_of(&tunnel.file, &mut add);
-            add(&tunnel.file_path.display().to_string());
-        }
-        if let Some(root) = workspace_root {
-            add(&root.display().to_string());
-        }
-        if let Some(name) = user_name {
-            add(name);
-        }
-        let mut folders = Vec::new();
         for (folder, placeholder) in [(Some(user_dir), PERSONAL), (home, "~")] {
-            if let Some(folder) = folder {
-                for spelling in spellings(folder) {
-                    folders.push((spelling, placeholder));
-                }
-            }
+            paths.extend(
+                folder
+                    .into_iter()
+                    .flat_map(spellings)
+                    .map(|path| (path, placeholder)),
+            );
         }
-        folders.sort_by_key(|(folder, _)| std::cmp::Reverse(folder.len()));
-        Self { redactor, folders }
+        paths.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
+        Self { redactor, paths }
     }
 
     /// `text` with nothing personal left: see the module's description.
     pub fn scrub(&self, text: &str) -> String {
         let mut out = text.to_string();
-        // Folders first: the user name inside a home path becomes `~`, not `C:\Users\***`.
-        for (folder, placeholder) in &self.folders {
-            out = replace_ignoring_case(&out, folder, placeholder);
+        // Paths first: the user name inside a home path becomes `~`, not `C:\Users\***`.
+        for (path, placeholder) in &self.paths {
+            out = replace_path(&out, path, placeholder);
         }
         let out = self.redactor.redact(&out);
         let out = crate::audit::redact_secrets(&out);
@@ -175,38 +238,52 @@ fn strings_of(value: &impl serde::Serialize, add: &mut impl FnMut(&str)) {
     }
 }
 
-/// A folder as it may be written: as given, with the other slash, and with a slash at the end
-/// removed.
-fn spellings(folder: &Path) -> Vec<String> {
-    let text = folder.display().to_string();
-    let text = text.trim_end_matches(['/', '\\']).to_string();
-    if text.chars().count() < 3 {
-        return Vec::new();
-    }
-    let mut out = vec![
-        text.clone(),
-        text.replace('\\', "/"),
-        text.replace('/', "\\"),
-    ];
-    out.sort();
-    out.dedup();
-    out
+/// A path as it may be written: as given and without Windows' `\\?\`, with either slash, and with
+/// none at the end.
+fn spellings(path: &Path) -> BTreeSet<String> {
+    let text = path.display().to_string();
+    let text = text.trim_end_matches(['/', '\\']);
+    let plain = match text.strip_prefix(r"\\?\") {
+        Some(rest) => match rest.strip_prefix(r"UNC\") {
+            Some(share) => format!(r"\\{share}"),
+            None => rest.to_string(),
+        },
+        None => text.to_string(),
+    };
+    [text, plain.as_str()]
+        .into_iter()
+        .filter(|text| text.chars().count() >= 3)
+        .flat_map(|text| {
+            [
+                text.to_string(),
+                text.replace('\\', "/"),
+                text.replace('/', "\\"),
+            ]
+        })
+        .collect()
 }
 
-/// Every occurrence of `needle` in `text`, compared without case (Windows paths), replaced.
-fn replace_ignoring_case(text: &str, needle: &str, replacement: &str) -> String {
+/// Every occurrence of `path` in `text`, compared without case (Windows paths), replaced. Where
+/// its last name goes on (`C:\Work\acme-old`), it is another path, hidden as one.
+fn replace_path(text: &str, path: &str, placeholder: &str) -> String {
     let lower_text = text.to_lowercase();
-    let lower_needle = needle.to_lowercase();
+    let lower_path = path.to_lowercase();
     // Lower-casing changed a length: compare as written.
-    if lower_text.len() != text.len() || lower_needle.len() != needle.len() {
-        return text.replace(needle, replacement);
-    }
+    let (searched, wanted) = if lower_text.len() == text.len() && lower_path.len() == path.len() {
+        (lower_text.as_str(), lower_path.as_str())
+    } else {
+        (text, path)
+    };
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
-    while let Some(found) = lower_text[at..].find(&lower_needle) {
+    while let Some(found) = searched[at..].find(wanted) {
         out.push_str(&text[at..at + found]);
-        out.push_str(replacement);
-        at += found + needle.len();
+        at += found + wanted.len();
+        let goes_on = text[at..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphanumeric() || matches!(c, '-' | '_'));
+        out.push_str(if goes_on { PATH } else { placeholder });
     }
     out.push_str(&text[at..]);
     out
@@ -217,13 +294,27 @@ fn ends_word(c: char) -> bool {
     c.is_whitespace() || "\"'`<>()[]{},;|".contains(c)
 }
 
-/// Absolute paths that are left (`C:\…`, `\\server\…`, `/home/…`) become [`PATH`]. A relative
-/// path (a panic's `crates/…/src/x.rs:1:2`) stays.
+/// Absolute paths that are left (`C:\…`, `\\server\…`, `/home/…`) become [`PATH`], and so does
+/// what follows a path that is one already. A relative path (a panic's
+/// `crates/…/src/x.rs:1:2`) stays.
 fn scrub_absolute_paths(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
+    let hidden: Vec<char> = PATH.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < chars.len() {
+        // Inside a known folder: its folders and files are the user's too.
+        if chars[i..].starts_with(&hidden) {
+            let mut end = i + hidden.len();
+            while end < chars.len() && !ends_word(chars[end]) {
+                end += 1;
+            }
+            let rest: String = chars[i + hidden.len()..end].iter().collect();
+            out.push_str(PATH);
+            out.push_str(place_of(&rest));
+            i = end;
+            continue;
+        }
         // Not right after a placeholder (`<personal folder>/logs`): that path is the app's.
         let starts_word =
             i == 0 || (ends_word(chars[i - 1]) && chars[i - 1] != '>') || chars[i - 1] == '=';
@@ -346,26 +437,9 @@ fn host_word(word: &str) -> String {
     format!("{HOST}{}{rest}", &name[trimmed.len()..])
 }
 
-/// The app log's last `lines` lines (both files when the log has just started over), oldest
-/// first. A log that cannot be read gives none.
-pub fn log_tail(log: &AppLog, lines: usize) -> Vec<String> {
-    let read = |path: &Path| std::fs::read_to_string(path).unwrap_or_default();
-    let mut previous = log.path().as_os_str().to_owned();
-    previous.push(".1");
-    let text = format!("{}{}", read(&PathBuf::from(previous)), read(log.path()));
-    let all: Vec<&str> = text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .collect();
-    all[all.len().saturating_sub(lines)..]
-        .iter()
-        .map(|line| (*line).to_string())
-        .collect()
-}
-
 /// The report: the app's version and system, its plugins, the engines in use, the failed
-/// screen if any and the log's last lines, every outside text scrubbed.
-pub fn report(input: &DiagnosticsInput, log: &[String], scrubber: &Scrubber) -> String {
+/// screen if any and what `log` has for it, every outside text scrubbed.
+pub fn report(input: &DiagnosticsInput, log: &ReportLog, scrubber: &Scrubber) -> String {
     let mut out = String::new();
     out.push_str("SpelaionDB diagnostic info\n");
     out.push_str(&format!("Version: {}\n", input.app_version));
@@ -418,11 +492,20 @@ pub fn report(input: &DiagnosticsInput, log: &[String], scrubber: &Scrubber) -> 
         out.push_str(&engines.join(", "));
         out.push('\n');
     }
-    out.push_str(&format!("\nLast lines of the app log ({}):\n", log.len()));
-    if log.is_empty() {
+    out.push_str(&format!(
+        "\nLast lines of the app log since the app started ({}):\n",
+        log.lines.len()
+    ));
+    if log.lines.is_empty() {
         out.push_str("  none\n");
     }
-    for line in log {
+    for line in &log.lines {
+        out.push_str(&format!("  {}\n", scrubber.scrub(line)));
+    }
+    if !log.earlier_panics.is_empty() {
+        out.push_str("\nOther internal errors in the app log, only where they happened:\n");
+    }
+    for line in &log.earlier_panics {
         out.push_str(&format!("  {}\n", scrubber.scrub(line)));
     }
     out.push_str(&format!(
@@ -438,6 +521,8 @@ fn one_line(text: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
     use spelaion_config::{ConnectionEntry, ConnectionFile, ConnectionId, Engine, Source};
 
@@ -468,15 +553,38 @@ mod tests {
         )]
     }
 
-    fn scrubber() -> Scrubber {
-        Scrubber::from_parts(
-            &connections(),
-            &[],
-            Some(Path::new("C:\\Work\\acme")),
+    fn known(
+        connections: &[ConnectionEntry],
+        tunnels: &[spelaion_config::TunnelEntry],
+        folders: &[&str],
+    ) -> KnownNames {
+        let mut names = KnownNames::default();
+        names.learn_files(connections, tunnels, &BTreeMap::new());
+        for folder in folders {
+            names.learn_path(Path::new(folder));
+        }
+        names
+    }
+
+    /// On Ann's computer.
+    fn scrubber_of(names: &KnownNames) -> Scrubber {
+        Scrubber::new(
+            names,
             Path::new("C:\\Users\\ann\\.spelaion"),
             Some(Path::new("C:\\Users\\ann")),
             Some("ann"),
         )
+    }
+
+    fn scrubber() -> Scrubber {
+        scrubber_of(&known(&connections(), &[], &["C:\\Work\\acme"]))
+    }
+
+    fn log_of(lines: &[&str]) -> ReportLog {
+        ReportLog {
+            lines: lines.iter().map(|line| (*line).to_string()).collect(),
+            earlier_panics: Vec::new(),
+        }
     }
 
     fn input() -> DiagnosticsInput {
@@ -534,7 +642,7 @@ mod tests {
 
     #[test]
     fn a_report_keeps_the_version_the_plugins_and_the_engines() {
-        let report = report(&input(), &[], &scrubber());
+        let report = report(&input(), &ReportLog::default(), &scrubber());
         assert!(report.contains("Version: 0.11.0"), "{report}");
         assert!(report.contains(std::env::consts::OS));
         assert!(
@@ -545,27 +653,31 @@ mod tests {
             report.contains("Engines in use: postgres (2), sqlite (1)"),
             "{report}"
         );
-        assert!(report.contains("Last lines of the app log (0):\n  none"));
+        assert!(
+            report.contains("Last lines of the app log since the app started (0):\n  none"),
+            "{report}"
+        );
+        assert!(!report.contains("Other internal errors"), "{report}");
     }
 
     #[test]
     fn passwords_hosts_and_home_folders_in_the_log_never_reach_the_report() {
-        let log = vec![
-            "1700000000000 could not connect to postgres://svc_reports:hunter2@pg-billing-7.internal.acme.example:5432/ledger_live".to_string(),
-            "1700000000001 PGPASSWORD=hunter2 pg_dump --host 10.20.30.40".to_string(),
-            "1700000000002 Authorization: Bearer s3cr3t-T0ken".to_string(),
-            "1700000000003 password = 'hunter2' token=s3cr3t-T0ken".to_string(),
-            "1700000000004 could not read C:\\Users\\ann\\Documents\\orders.sql: denied".to_string(),
-            "1700000000005 could not read C:/Users/ann/Documents/orders.sql".to_string(),
-            "1700000000006 could not open /home/bob/data/prod.duckdb".to_string(),
-            "1700000000007 tunnel through [fe80::1]:22 and db.partner.example.org failed".to_string(),
-            "1700000000008 connection Billing replica (billing) lost".to_string(),
-            "1700000000009 opened C:\\Work\\acme\\.spelaion\\connections\\billing.toml for ann".to_string(),
-            "1700000000010 tags: finance".to_string(),
-            "1700000000013 kubectl port-forward to localhost:15432".to_string(),
-            "1700000000011 internal error (panic) at crates/spelaion-core/src/session.rs:120:9, thread tokio-1: boom".to_string(),
-            "1700000000012 wrote C:\\Users\\ann\\.spelaion\\logs\\spelaion.log".to_string(),
-        ];
+        let log = log_of(&[
+            "1700000000000 could not connect to postgres://svc_reports:hunter2@pg-billing-7.internal.acme.example:5432/ledger_live",
+            "1700000000001 PGPASSWORD=hunter2 pg_dump --host 10.20.30.40",
+            "1700000000002 Authorization: Bearer s3cr3t-T0ken",
+            "1700000000003 password = 'hunter2' token=s3cr3t-T0ken",
+            "1700000000004 could not read C:\\Users\\ann\\Documents\\orders.sql: denied",
+            "1700000000005 could not read C:/Users/ann/Documents/orders.sql",
+            "1700000000006 could not open /home/bob/data/prod.duckdb",
+            "1700000000007 tunnel through [fe80::1]:22 and db.partner.example.org failed",
+            "1700000000008 connection Billing replica (billing) lost",
+            "1700000000009 opened C:\\Work\\acme\\.spelaion\\connections\\billing.toml for ann",
+            "1700000000010 tags: finance",
+            "1700000000013 kubectl port-forward to localhost:15432",
+            "1700000000011 internal error (panic) at crates/spelaion-core/src/session.rs:120:9, thread tokio-1: boom",
+            "1700000000012 wrote C:\\Users\\ann\\.spelaion\\logs\\spelaion.log",
+        ]);
         let report = report(&input(), &log, &scrubber());
         assert_clean(&report);
         // What helps a report stays: the place of a panic, the app's own folder as a
@@ -601,7 +713,7 @@ mod tests {
         });
         let scrubber = scrubber();
         scrubber.redactor.add("hunter2");
-        let report = report(&input, &[], &scrubber);
+        let report = report(&input, &ReportLog::default(), &scrubber);
         assert_clean(&report);
         assert!(report.contains("Screen that failed: explorer"), "{report}");
         assert!(report.contains("TypeError: cannot read"), "{report}");
@@ -631,10 +743,8 @@ mod tests {
             file_path: PathBuf::from("/home/bob/.spelaion/tunnels/prod-hops.toml"),
             file,
         };
-        let scrubber = Scrubber::from_parts(
-            &[],
-            &[tunnel],
-            None,
+        let scrubber = Scrubber::new(
+            &known(&[], &[tunnel], &[]),
             Path::new("/home/bob/.spelaion"),
             Some(Path::new("/home/bob")),
             Some("bob"),
@@ -663,14 +773,17 @@ mod tests {
             file_path: PathBuf::from("tunnels/demo-hops.toml"),
             file,
         };
-        let scrubber = Scrubber::from_parts(&[], &[tunnel], None, Path::new("/tmp/u"), None, None);
+        let scrubber = Scrubber::new(&known(&[], &[tunnel], &[]), Path::new("/tmp/u"), None, None);
         assert_eq!(
             scrubber.scrub("spelaiondb-plugin-duckdb wrote spelaion.log via bastion9"),
             "spelaiondb-plugin-duckdb wrote spelaion.log via ***"
         );
         let mut input = input();
         input.plugins[0].name = "spelaiondb-plugin-postgres".into();
-        assert!(report(&input, &[], &scrubber).contains("  spelaiondb-plugin-postgres 0.3.1:"));
+        assert!(
+            report(&input, &ReportLog::default(), &scrubber)
+                .contains("  spelaiondb-plugin-postgres 0.3.1:")
+        );
     }
 
     #[test]
@@ -697,21 +810,143 @@ mod tests {
         );
     }
 
+    /// SDB-850: the names of every configuration learned are hidden, whichever was the last, and
+    /// one that is not as it was, or is not open any more, hides what it said before.
     #[test]
-    fn the_log_tail_reads_the_last_lines_of_both_files() {
-        let dir = std::env::temp_dir().join(format!("spelaion-diag-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let log = AppLog::in_user_dir(&dir);
-        log.append(crate::LogLevel::Info, "first").unwrap();
-        log.append(crate::LogLevel::Info, "second").unwrap();
-        log.append(crate::LogLevel::Info, "third").unwrap();
-        let tail = log_tail(&log, 2);
-        assert_eq!(tail.len(), 2);
-        assert!(
-            tail[0].ends_with("second") && tail[1].ends_with("third"),
-            "{tail:?}"
+    fn the_names_of_everything_opened_are_hidden_and_none_is_forgotten() {
+        let base = std::env::temp_dir().join(format!("spelaion-known-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let user = base.join("user");
+        let write = |folder: &str, id: &str, host: &str| {
+            let folder = base.join(folder);
+            let connections = folder.join(".spelaion").join("connections");
+            std::fs::create_dir_all(&connections).unwrap();
+            std::fs::write(
+                connections.join(format!("{id}.toml")),
+                format!(
+                    "schema_version = 1\nname = \"Books of {id}\"\nengine = \"postgres\"\nhost = \"{host}\"\nuser = \"${{user.login}}\"\ndatabase = \"db_{id}_${{env:CARGO_PKG_NAME}}\"\n"
+                ),
+            )
+            .unwrap();
+            spelaion_config::load(Some(&folder), &user)
+        };
+        std::fs::create_dir_all(user.join("connections")).unwrap();
+        std::fs::write(
+            user.join("user.toml"),
+            "schema_version = 1\n[vars]\nlogin = \"ann_dba\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            user.join("connections").join("own.toml"),
+            "schema_version = 1\nengine = \"mysql\"\nhost = \"srv-own\"\nuser = \"root\"\n",
+        )
+        .unwrap();
+        let mut names = KnownNames::default();
+        names.learn(&write("One Ltd", "ledger", "srv-one"));
+        names.learn(&write("One Ltd", "ledger", "srv-one-moved"));
+        names.learn(&write("Two Ltd", "payroll", "srv-two"));
+        // Remembered from the last run, and its disk did not answer.
+        names.learn_path(&base.join("Three Ltd"));
+
+        let scrubber = Scrubber::new(&names, &user, None, None);
+        // Cargo sets it for the tests: the database's name has a variable of the system.
+        let package = std::env::var("CARGO_PKG_NAME").unwrap();
+        let inside = |folder: &str| base.join(folder).join("notes").join("x.sql");
+        let log = [
+            format!("could not connect to ledger: srv-one refused ann_dba on db_ledger_{package}"),
+            format!(
+                "could not connect to payroll: srv-two refused ann_dba on db_payroll_{package}"
+            ),
+            "reconnected to Books of ledger at srv-one-moved".to_string(),
+            "lost the session of ~/own: srv-own went away".to_string(),
+            format!("opened {}", inside("One Ltd").display()),
+            format!("opened {}", inside("Two Ltd").display()),
+            format!("no answer from {}", inside("Three Ltd").display()),
+        ];
+        for line in &log {
+            let scrubbed = scrubber.scrub(line);
+            for leak in [
+                "ledger", "payroll", "srv-", "moved", "ann_dba", "own", "Ltd", "notes", "x.sql",
+                &package,
+            ] {
+                assert!(!scrubbed.contains(leak), "{leak} in {scrubbed}");
+            }
+        }
+        assert_eq!(
+            scrubber.scrub(&log[0]),
+            "could not connect to ***: *** refused *** on ***"
         );
-        assert!(log_tail(&AppLog::in_user_dir(&dir.join("none")), 5).is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
+        // What it knows is never told by itself.
+        assert!(!format!("{names:?}").contains("srv"), "{names:?}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_known_folder_is_hidden_however_it_is_written_with_all_that_is_inside_it() {
+        let scrubber = scrubber_of(&known(
+            &[connection(
+                "billing",
+                "schema_version = 1\nengine = \"sqlite\"\ndatabase = \"my data/shop one.db\"\n",
+            )],
+            &[],
+            &[
+                r"\\?\C:\Clients\Acme Corp",
+                r"\\?\UNC\nas\Team Share\books",
+                r"C:\Users\ann\Big Client",
+            ],
+        ));
+        for (line, clean) in [
+            (r"read C:\Clients\Acme Corp\q.sql now", "read <path> now"),
+            (r"read c:/clients/acme corp/q.sql now", "read <path> now"),
+            (
+                r"at file:///C:/Clients/Acme Corp/x.rs:12:5",
+                "at file:///<path>:12:5",
+            ),
+            (
+                r"read C:\Clients\Acme Corp-old\q.sql now",
+                "read <path> now",
+            ),
+            (r"read \\nas\Team Share\books\q.sql now", "read <path> now"),
+            (
+                r"open C:\Clients\Acme Corp\my data\shop one.db now",
+                "open <path> now",
+            ),
+            // Inside the home folder, or beside it.
+            (r"read C:\Users\ann\Big Client\q.sql now", "read <path> now"),
+            (r"read C:\Users\anna\q.sql now", "read <path> now"),
+            // The app's own folder is told, not the names of the connections in it.
+            (
+                r"wrote C:\Users\ann\.spelaion\logs\spelaion.log",
+                r"wrote <personal folder>\logs\spelaion.log",
+            ),
+        ] {
+            assert_eq!(scrubber.scrub(line), clean, "{line}");
+        }
+        let mut names = KnownNames::default();
+        names.learn_path(Path::new(
+            r"C:\Users\ann\.spelaion\connections\big client.toml",
+        ));
+        assert_eq!(
+            scrubber_of(&names)
+                .scrub(r"C:\Users\ann\.spelaion\connections\big client.toml:3:1 is wrong"),
+            "<path>:3:1 is wrong"
+        );
+    }
+
+    #[test]
+    fn the_internal_errors_of_another_run_are_told_by_their_place() {
+        let mut log = log_of(&["2026-12-30T10:00:00.000Z INFO SpelaionDB 0.19.0 started"]);
+        log.earlier_panics = vec![
+            "2026-12-29T10:00:00.000Z crates/spelaion-core/src/session.rs:120:9".to_string(),
+            r"2026-12-29T11:00:00.000Z C:\build\acme\src\main.rs:3:7".to_string(),
+        ];
+        let report = report(&input(), &log, &scrubber());
+        assert!(
+            report.contains(
+                "Last lines of the app log since the app started (1):\n  2026-12-30T10:00:00.000Z INFO SpelaionDB 0.19.0 started\n\nOther internal errors in the app log, only where they happened:\n  2026-12-29T10:00:00.000Z crates/spelaion-core/src/session.rs:120:9\n  2026-12-29T11:00:00.000Z <path>:3:7\n"
+            ),
+            "{report}"
+        );
+        assert_clean(&report);
     }
 }

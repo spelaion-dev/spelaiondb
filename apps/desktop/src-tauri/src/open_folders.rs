@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use spelaion_config::{Config, canonical_folder, load};
+use spelaion_core::diagnostics::KnownNames;
 
 /// The most folders one window holds open (ADR-075 point 1).
 pub const MAX_FOLDERS: usize = 10;
@@ -83,6 +84,9 @@ pub struct OpenFolders {
     folders: Vec<OpenFolder>,
     personal: Arc<Config>,
     next_opening: u64,
+    /// What a problem report hides (SDB-850): every configuration that comes in here is learned,
+    /// and closing its folder forgets nothing.
+    names: KnownNames,
 }
 
 /// The canonical root of a folder loaded from `path`.
@@ -162,8 +166,12 @@ impl OpenFolders {
             folders: Vec::new(),
             personal: Arc::new(load(None, user_dir)),
             next_opening: 0,
+            names: KnownNames::default(),
         };
+        folders.names.learn(&folders.personal);
         for path in paths {
+            // Also of one that cannot be read.
+            folders.names.learn_path(path);
             // A remembered folder that is gone, or one past the limit, is left out.
             let _ = folders.add(path);
         }
@@ -179,6 +187,9 @@ impl OpenFolders {
     /// [`OpenFolders::add`] of a folder that was read already.
     pub fn add_read(&mut self, read: ReadFolder) -> Result<usize, FolderError> {
         let ReadFolder { path, root, config } = read;
+        self.names.learn(&config);
+        self.names.learn_path(&path);
+        self.names.learn_path(&root);
         if let Some(index) = self.folders.iter().position(|f| f.root == root) {
             return Ok(index);
         }
@@ -210,6 +221,11 @@ impl OpenFolders {
     /// Every open folder, in the order they were opened.
     pub fn folders(&self) -> &[OpenFolder] {
         &self.folders
+    }
+
+    /// The names of everything opened since the app started, open or not any more.
+    pub fn names(&self) -> &KnownNames {
+        &self.names
     }
 
     /// The configuration the page shows: the last folder opened, or the personal layer alone.
@@ -251,7 +267,12 @@ impl OpenFolders {
     /// it is), and never into another folder. Two that are in the same repository now are one
     /// folder, the first, as when they open. The personal layer alone is loaded again too.
     pub fn install(&mut self, loaded: Vec<ReadAgain>, personal: Config) {
+        self.names.learn(&personal);
         for read in loaded {
+            self.names.learn(&read.config);
+            if let Some(root) = &read.repository {
+                self.names.learn_path(root);
+            }
             if let Some(folder) = self.folders.iter_mut().find(|f| f.opened == read.opened) {
                 folder.config = Arc::new(read.config);
                 if let Some(repository) = read.repository {
@@ -389,6 +410,53 @@ mod tests {
         assert_eq!(
             open.close(&a).unwrap_err(),
             FolderError::NotOpen(canonical_folder(&a))
+        );
+    }
+
+    /// SDB-850: a problem report hides what was open since the app started, wherever each folder
+    /// came from: remembered, added, read again, closed, or never read.
+    #[test]
+    fn the_names_of_every_folder_opened_are_known_after_it_changes_or_closes() {
+        let dirs = Dirs::new("names");
+        let host_of = |folder: &Path, host: &str| {
+            let connections = folder.join(".spelaion").join("connections");
+            std::fs::create_dir_all(&connections).unwrap();
+            std::fs::write(
+                connections.join("orders.toml"),
+                format!(
+                    "schema_version = 1\nengine = \"postgres\"\nhost = \"{host}\"\ndatabase = \"shop\"\nuser = \"app\"\n"
+                ),
+            )
+            .unwrap();
+        };
+        let (a, b) = (dirs.repo("One Ltd"), dirs.repo("Two Ltd"));
+        host_of(&a, "srv-one");
+        host_of(&b, "srv-two");
+        let gone = dirs.base.join("Gone Ltd");
+        let mut open = OpenFolders::open(&dirs.user(), &[gone.clone(), a.clone()]);
+        assert_eq!(open.paths(), std::slice::from_ref(&a));
+        open.add(&b).unwrap();
+        host_of(&a, "srv-moved");
+        let again = open
+            .to_reload()
+            .iter()
+            .map(|(path, opened)| ReadAgain::read(path, *opened, &dirs.user()))
+            .collect();
+        open.install(again, load(None, &dirs.user()));
+        open.close(&a).unwrap();
+        open.close(&b).unwrap();
+
+        let scrubber =
+            spelaion_core::diagnostics::Scrubber::new(open.names(), &dirs.user(), None, None);
+        let line = format!(
+            "srv-one srv-two srv-moved {} {} {} orders",
+            a.display(),
+            b.display(),
+            gone.display()
+        );
+        assert_eq!(
+            scrubber.scrub(&line),
+            "*** *** *** <path> <path> <path> ***"
         );
     }
 

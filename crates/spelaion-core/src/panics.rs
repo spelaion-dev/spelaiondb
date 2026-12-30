@@ -20,6 +20,9 @@ use crate::AppLog;
 pub const INTERNAL_ERROR: &str =
     "an internal error stopped it (a bug in SpelaionDB): where it happened is in the app log";
 
+/// How a panic's log entry starts; its place follows.
+const ENTRY: &str = "internal error (panic) at ";
+
 /// The most of a panic's message the log keeps, after redaction.
 const MESSAGE_MAX: usize = 300;
 
@@ -69,9 +72,25 @@ fn panic_entry(info: &std::panic::PanicHookInfo<'_>) -> String {
         .or_else(|| info.payload().downcast_ref::<String>().cloned())
         .unwrap_or_default();
     format!(
-        "internal error (panic) at {place}, thread {thread}: {}",
+        "{ENTRY}{place}, thread {thread}: {}",
         shorten(&hidden(&message))
     )
+}
+
+/// Where in the source the panic of a log entry happened (`file:line:column`); `None` for any
+/// other entry, and for a panic without a known place.
+pub(crate) fn place_in(entry: &str) -> Option<&str> {
+    let (place, _) = entry.strip_prefix(ENTRY)?.split_once(", thread ")?;
+    let mut parts = place.rsplitn(3, ':');
+    let number = |part: Option<&str>| {
+        part.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let known = number(parts.next())
+        && number(parts.next())
+        && parts
+            .next()
+            .is_some_and(|file| file.ends_with(".rs") && !file.contains(char::is_whitespace));
+    known.then_some(place)
 }
 
 /// `message` without what looks like a secret, by the rules of the app log and those of the
