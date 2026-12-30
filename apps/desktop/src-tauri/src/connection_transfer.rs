@@ -33,6 +33,7 @@ pub async fn export_personal_connections(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> CmdResult<ConnectionsExportedItem> {
+    let _running = state.jobs.start(crate::jobs::JobKind::Export);
     let password = Secret::new(password);
     let mut paths = Vec::with_capacity(ids.len());
     for id in ids {

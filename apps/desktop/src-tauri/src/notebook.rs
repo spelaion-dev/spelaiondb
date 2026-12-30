@@ -227,7 +227,7 @@ pub(crate) async fn export_notebook_html(
         written_at: now_text(),
         outputs: read,
     };
-    tokio::task::spawn_blocking(move || {
+    crate::jobs::write_listed(&state.jobs, crate::jobs::JobKind::Export, move || {
         let html = notebook_html(&notebook, &export)?;
         write_notebook_html(Path::new(&path), &html)
     })

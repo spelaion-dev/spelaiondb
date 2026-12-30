@@ -14,6 +14,7 @@ pub async fn export_settings(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> CmdResult<SettingsSummaryItem> {
+    let _running = state.jobs.start(crate::jobs::JobKind::Export);
     let version = app.package_info().version.to_string();
     spelaion_core::export_settings(
         &state.history,

@@ -5342,8 +5342,9 @@ async fn save_chart_image(
     path: String,
     format: ChartImageFormatItem,
     data: String,
+    state: State<'_, AppState>,
 ) -> CmdResult<()> {
-    tokio::task::spawn_blocking(move || {
+    jobs::write_listed(&state.jobs, jobs::JobKind::Export, move || {
         spelaion_core::save_chart_image(std::path::Path::new(&path), format.into(), &data)
             .map_err(|e| e.to_string())
     })
@@ -5936,7 +5937,7 @@ async fn save_cell_value(
         .results
         .stored(ResultId(result.into()))
         .map_err(|e| e.to_string())?;
-    tokio::task::spawn_blocking(move || {
+    jobs::write_listed(&state.jobs, jobs::JobKind::Export, move || {
         let stored = stored
             .read()
             .map_err(|_| "result lock poisoned".to_string())?;
@@ -6771,6 +6772,7 @@ async fn apply_new_schema(
     confirmed: bool,
     state: State<'_, AppState>,
 ) -> CmdResult<()> {
+    let _running = state.jobs.start(jobs::JobKind::DatabaseChange);
     let (open, workspace) = {
         let sessions = state.sessions.lock().await;
         let entry = sessions
@@ -6970,6 +6972,7 @@ async fn apply_object_change(
     confirmed: bool,
     state: State<'_, AppState>,
 ) -> CmdResult<u32> {
+    let _running = state.jobs.start(jobs::JobKind::DatabaseChange);
     let open = state.session(&session).await?;
     let change = spelaion_core::ObjectChange::try_from(change)?;
     let ran = spelaion_core::apply_change(
@@ -7026,6 +7029,7 @@ async fn apply_principal_change(
     confirmed: bool,
     state: State<'_, AppState>,
 ) -> CmdResult<u32> {
+    let _running = state.jobs.start(jobs::JobKind::DatabaseChange);
     let password = password.map(Secret::new);
     let open = state.session(&session).await?;
     let ran = spelaion_core::apply_principal_change(
@@ -7123,6 +7127,7 @@ async fn apply_privilege_change(
     confirmed: bool,
     state: State<'_, AppState>,
 ) -> CmdResult<u32> {
+    let _running = state.jobs.start(jobs::JobKind::DatabaseChange);
     let open = state.session(&session).await?;
     let ran = spelaion_core::apply_privilege_change(
         &open.session,
@@ -7198,6 +7203,7 @@ async fn apply_table_alteration(
     confirmed: bool,
     state: State<'_, AppState>,
 ) -> CmdResult<u32> {
+    let _running = state.jobs.start(jobs::JobKind::DatabaseChange);
     let open = state.session(&session).await?;
     let ran = spelaion_core::apply_alteration(
         &open.session,
@@ -7241,6 +7247,7 @@ async fn apply_create_table(
     confirmed: bool,
     state: State<'_, AppState>,
 ) -> CmdResult<u32> {
+    let _running = state.jobs.start(jobs::JobKind::DatabaseChange);
     let open = state.session(&session).await?;
     let ran = spelaion_core::apply_create_table(
         &open.session,

@@ -734,7 +734,9 @@
       "fileRun_one": "Un archivo SQL",
       "fileRun_other": "{{count}} archivos SQL",
       "task_one": "Una tarea guardada",
-      "task_other": "{{count}} tareas guardadas"
+      "task_other": "{{count}} tareas guardadas",
+      "databaseChange_one": "Un cambio en una base de datos",
+      "databaseChange_other": "{{count}} cambios en bases de datos"
     },
     "lost": "Lo que no haya terminado se pierde, y un archivo o una tabla puede quedar a medias.",
     "hint": "Para dejar que termine, pulsa Cancelar y espera.",

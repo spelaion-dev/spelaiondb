@@ -751,7 +751,7 @@ pub async fn save_diagram_text(
     state: State<'_, AppState>,
 ) -> CmdResult<()> {
     let model = model(&state, diagram)?;
-    tokio::task::spawn_blocking(move || {
+    crate::jobs::write_listed(&state.jobs, crate::jobs::JobKind::Export, move || {
         let text = match format {
             DiagramTextFormatItem::Mermaid => spelaion_core::mermaid(&model),
             DiagramTextFormatItem::Dbml => spelaion_core::dbml(&model),

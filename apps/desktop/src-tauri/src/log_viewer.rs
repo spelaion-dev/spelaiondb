@@ -29,9 +29,12 @@ pub async fn export_log(
     state: State<'_, AppState>,
 ) -> CmdResult<u32> {
     let path = PathBuf::from(path);
-    state
-        .log
-        .export(level.into(), &path)
-        .map(|count| u32::try_from(count).unwrap_or(u32::MAX))
-        .map_err(|e| format!("could not write {}: {e}", path.display()))
+    let log = state.log.clone();
+    crate::jobs::write_listed(&state.jobs, crate::jobs::JobKind::Export, move || {
+        log.export(level.into(), &path)
+            .map(|count| u32::try_from(count).unwrap_or(u32::MAX))
+            .map_err(|e| format!("could not write {}: {e}", path.display()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
