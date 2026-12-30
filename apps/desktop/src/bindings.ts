@@ -1426,9 +1426,11 @@ export const commands = {
 	 *  for the tab, which then takes the tab's place; the old one is closed (its transaction, which
 	 *  the page asked about, rolls back). Refused while a run goes on. Nothing the user ran is run
 	 *  again; results the old session read stay, and are no longer editable (ADR-061: they are of
-	 *  that session). Answers the new session's server version.
+	 *  that session). Answers the new session's server version, or that the tab has to connect as a
+	 *  new one does: the connection's own database logs in elsewhere since an edit, and the password
+	 *  typed for the tab is not for there (SDB-853). The tab keeps its session until it does.
 	 */
-	changeTabDatabase: (session: string, database: string) => typedError<string, ConnectErrorItem_Serialize>(__TAURI_INVOKE("change_tab_database", { session, database })),
+	changeTabDatabase: (session: string, database: string) => typedError<FromSessionOutcome, ConnectErrorItem_Serialize>(__TAURI_INVOKE("change_tab_database", { session, database })),
 	/**
 	 *  Keeps the database chosen in a tab's picker as the one the connection's new query tabs open
 	 *  on (SDB-636); `None`, its own, forgets it. Local data only, never in the connection's file.
@@ -4715,8 +4717,9 @@ export type FoundObjectItem_Serialize = { kind: "relation"; object: ObjectItem_S
 /**  A session made from another one (SDB-426). */
 export type FromSessionOutcome = { kind: "connected"; serverVersion: string } | 
 /**
- *  The connection was edited since the source session opened and the new session needs
- *  the user (a password for another login, trust, variables): connect as a new tab does.
+ *  The connection was edited since the source session (or the tab's own, when it changes
+ *  database) opened and the new session needs the user (a password for another login, trust,
+ *  variables): connect as a new tab does.
  */
 { kind: "connectAgain" };
 

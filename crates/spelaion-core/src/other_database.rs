@@ -14,6 +14,10 @@
 //!   read-only mode, masking, connection type and setup statements, through
 //!   [`crate::open_connection`] like every session. Its default schema is not set (it is the
 //!   connection's own database's): it starts with the server's `search_path`.
+//! - **Back on its own database** from a session on another one: as its saved file says now, which
+//!   an edit may have moved to another login. The password typed for the open session goes with
+//!   it only to the same login ([`carried_password`], SDB-853); every other way opens what the
+//!   session itself was opened from, the login it was typed for.
 //! - **Refused**, each with its own reason ([`OtherDatabaseError`]): an engine that opens no
 //!   other database, a server that is not PostgreSQL itself or SQL Server itself (ADR-074
 //!   point 7, ADR-094 point 6: Babelfish), a pooler (point 7), a file that names no other
@@ -29,11 +33,12 @@
 use std::sync::Arc;
 
 use spelaion_config::{
-    Config, ConnectionFile, ConnectionId, Engine, OtherDatabases, ResolvedConnection, Resolver,
-    SecretBackend, TrustStore, engine_options,
+    Config, ConnectionFile, ConnectionId, Engine, OtherDatabases, Password, ResolvedConnection,
+    Resolver, SecretBackend, TrustStore, engine_options,
 };
 
 use crate::open::{Engines, OpenConnection, OpenError, OpenOptions, open_connection};
+use crate::session_source::carried_password;
 use crate::{ResultStore, ServerFamily};
 
 /// The databases a connection opens, its own first.
@@ -100,6 +105,12 @@ pub enum OtherDatabaseError {
     /// A script runs in the session: it is not cut short to change database (SDB-505).
     #[error("a script is running in this tab: cancel it, or wait for it, before changing database")]
     Running,
+    /// Its own database opens as its saved file says, which asks for a password that was not
+    /// typed for that login (SDB-853): the one typed for the open session is never sent there.
+    #[error(
+        "the connection was edited since this session was opened and needs its password again: disconnect it and connect to enter it"
+    )]
+    PasswordNeeded,
     /// The server's list could not be read, so the name could not be checked.
     #[error("the server's databases could not be listed: {0}")]
     Unlisted(String),
@@ -120,6 +131,7 @@ impl OtherDatabaseError {
             | OtherDatabaseError::NotListed { .. }
             | OtherDatabaseError::HasOwnConnection { .. }
             | OtherDatabaseError::Running
+            | OtherDatabaseError::PasswordNeeded
             | OtherDatabaseError::Unlisted(_) => self.to_string(),
         }
     }
@@ -205,7 +217,9 @@ pub struct Configuration<'a> {
 /// Opens a session on `database` of `own`'s connection, as ADR-074 allows, or says why not.
 /// `configuration` is what `own` was resolved from. `options`
 /// are those of a new session of `own` (its typed password, its tunnels), and `results` the
-/// store its results go to. Asking for its own database opens it as the connection does.
+/// store its results go to. Asking for its own database opens it as the connection does, or
+/// answers [`OtherDatabaseError::PasswordNeeded`] when its saved file asks for the password of
+/// another login: the caller connects as anew.
 pub async fn open_other_database(
     own: &OpenConnection,
     database: &str,
@@ -218,10 +232,19 @@ pub async fn open_other_database(
         return Ok(open_connection(own.resolved_now(), engines, options, results).await?);
     }
     // The connection's own database, asked from a session on another one (a tab's picker,
-    // SDB-505): as its saved file opens it, its default schema included.
+    // SDB-505): as its saved file opens it, its default schema included. That file may log in
+    // elsewhere by now: only the same login takes the password typed for `own`.
     if let Some(saved) = saved(configuration, &own.resolved_now())
         && saved.params.database == database
     {
+        let password = carried_password(&own.resolved, &saved, options.password.as_ref());
+        if matches!(saved.password, Password::Prompt { .. }) && password.is_none() {
+            return Err(OtherDatabaseError::PasswordNeeded);
+        }
+        let options = OpenOptions {
+            password,
+            ..options
+        };
         return Ok(open_connection(saved, engines, options, results).await?);
     }
     server_refusal(own)?;

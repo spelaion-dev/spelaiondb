@@ -2501,8 +2501,9 @@ pub enum FromSessionOutcome {
     Connected {
         server_version: String,
     },
-    /// The connection was edited since the source session opened and the new session needs
-    /// the user (a password for another login, trust, variables): connect as a new tab does.
+    /// The connection was edited since the source session (or the tab's own, when it changes
+    /// database) opened and the new session needs the user (a password for another login, trust,
+    /// variables): connect as a new tab does.
     ConnectAgain,
 }
 

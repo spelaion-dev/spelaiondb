@@ -389,10 +389,30 @@ async function openSessionInner(session: string, key: ConnectionKey): Promise<st
   return outcome.serverVersion;
 }
 
+/**
+ * Moves a connected tab to `database` of its connection, in a session of its own (ADR-074 point
+ * 4). The connection's own database opens as its file says now: when that is another login since
+ * an edit, it is connected to as a new tab is, which asks for its password (SDB-853). Null if
+ * the user cancelled that: the tab stays on the session it had.
+ */
+export async function moveTabToDatabase(tabId: string, connection: ConnectionKey, database: string): Promise<OpenedSession | null> {
+  const outcome = await call(commands.changeTabDatabase(tabId, database));
+  switch (outcome.kind) {
+    case "connected":
+      return { version: outcome.serverVersion };
+    case "connectAgain":
+      return openSession(tabId, connection);
+    default: {
+      const unknown: never = outcome;
+      return unknown;
+    }
+  }
+}
+
 /** Open an independent editor session from a connected explorer without exposing its password. */
 /**
  * Opens an editor tab's session on its database (ADR-074, SDB-505): its connection's own, or
- * the other one the tab is on, through the core (`changeTabDatabase`). Never quietly another:
+ * the other one the tab is on, through the core (`moveTabToDatabase`). Never quietly another:
  * a tab whose database cannot be opened is left disconnected, with the core's reason.
  */
 export async function openTabSession(tabId: string, connection: ConnectionKey): Promise<OpenedSession | null> {
@@ -401,7 +421,9 @@ export async function openTabSession(tabId: string, connection: ConnectionKey): 
   const database = useApp.getState().tabs.find((tab) => tab.id === tabId)?.database ?? null;
   if (database === null) return session;
   try {
-    return { version: await call(commands.changeTabDatabase(tabId, database)) };
+    const moved = await moveTabToDatabase(tabId, connection, database);
+    if (moved === null) await call(commands.disconnect(tabId)).catch(() => undefined);
+    return moved;
   } catch (e) {
     await call(commands.disconnect(tabId)).catch(() => undefined);
     throw e;
@@ -447,7 +469,7 @@ export function connectTabFromExplorer(tabId: string, source: string, database?:
       if (outcome.kind === "connectAgain" && database) {
         await call(commands.selectDatabase(tabId, database)).catch(() => undefined);
       }
-      const moved = lastDatabase ? await moveToLastDatabase(tabId, lastDatabase, session) : session;
+      const moved = lastDatabase ? await moveToLastDatabase(tabId, movedSince(mark, connection), lastDatabase, session) : session;
       useApp.getState().setConnection(tabId, connectedWith(moved));
     } catch (e) {
       failConnecting(tabId, movedSince(mark, connection), e);
@@ -458,14 +480,15 @@ export function connectTabFromExplorer(tabId: string, source: string, database?:
 /**
  * Moves a new query tab, connected to its connection's own database, to the last database
  * chosen on the connection (SDB-636): a disconnect and a connect through the core, as the
- * picker does (`changeTabDatabase`, ADR-074 point 4), before anything is run in it. One that
+ * picker does (`moveTabToDatabase`, ADR-074 point 4), before anything is run in it. One that
  * does not open leaves the tab on its own database, connected, with a note saying why.
  */
-async function moveToLastDatabase(tabId: string, database: string, session: OpenedSession): Promise<OpenedSession> {
+async function moveToLastDatabase(tabId: string, connection: ConnectionKey, database: string, session: OpenedSession): Promise<OpenedSession> {
   try {
-    const version = await call(commands.changeTabDatabase(tabId, database));
+    const moved = await moveTabToDatabase(tabId, connection, database);
+    if (moved === null) return session;
     useApp.getState().updateTab(tabId, { database });
-    return await opened(tabId, version);
+    return await opened(tabId, moved.version);
   } catch (e) {
     const detail = e instanceof Error ? e.message : String(e);
     const text = i18n.t("editor:messages.lastDatabaseFailed", { database, detail });
@@ -513,7 +536,7 @@ export function newQueryOnConnection(connection: ConnectionKey): string {
     }
     try {
       const own = await openSession(tabId, now);
-      const session = own !== null && lastDatabase !== null ? await moveToLastDatabase(tabId, lastDatabase, own) : own;
+      const session = own !== null && lastDatabase !== null ? await moveToLastDatabase(tabId, movedSince(mark, connection), lastDatabase, own) : own;
       const tab = useApp.getState().tabs.find((item) => item.id === tabId);
       if (!tab || !tabOnConnection(tab, movedSince(mark, connection)) || !isConnecting(tab)) {
         if (session !== null) await call(commands.disconnect(tabId)).catch(() => undefined);

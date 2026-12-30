@@ -75,6 +75,7 @@ mod open;
 mod opening_secrets;
 mod oracle;
 mod oracle_reads;
+mod other_database_password;
 mod panics;
 mod pgbouncer;
 mod plans;

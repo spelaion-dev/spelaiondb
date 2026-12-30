@@ -26,6 +26,7 @@ import { commandLines, requestClose } from "./processes.mjs";
 import { freePort, ROWS, RUN_TIME, webviewPage } from "./cdpPage.mjs";
 import { parseStepArguments, runSelectedSteps } from "./steps.mjs";
 import { dropRunObjects } from "./run-objects.mjs";
+import { fakePostgres } from "./fakePostgres.mjs";
 
 if (process.platform === "linux") {
   console.error("smoke.mjs drives WebView2 over CDP; on Linux run node e2e/smoke-linux.mjs (AGENTS.md)");
@@ -6420,6 +6421,79 @@ try {
     await confirmDelete.waitFor({ state: "detached" });
     rmSync(join(userDir, "tunnels", "proxy-that-is-refused.toml"));
     proxy.close();
+  }
+
+  step("a tab that goes back to its connection's own database after the connection moved to another server asks for that server's password, and never sends it the one typed before (SDB-853)");
+  {
+    const databases = ["archive", "orders"];
+    const [before, after] = await Promise.all(["typed-for-before", "typed-for-after"].map((password) => fakePostgres({ password, databases })));
+    const name = "Moving server";
+    await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+    const form = page.locator(".modal.wizard").first();
+    await form.locator(".engine-card", { hasText: "PostgreSQL" }).click();
+    for (const [field, value] of [["name", name], ["host", "127.0.0.1"], ["database", "orders"], ["user", "ann"]]) {
+      await form.locator(`[data-field="${field}"]`).fill(value);
+    }
+    await form.getByLabel("Port", { exact: true }).fill(String(before.port));
+    await form.getByRole("radiogroup", { name: "Databases" }).getByRole("radio", { name: "These databases too" }).check();
+    await form.getByLabel("Other databases it opens").fill("archive");
+    await form.getByRole("tab", { name: "Options" }).click();
+    await form.getByRole("radio", { name: "Personal", exact: true }).check();
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await form.waitFor({ state: "detached" });
+
+    const asked = page.getByRole("dialog").filter({ hasText: `Password for ${name}` });
+    const type = async (password) => {
+      await asked.locator('input[type="password"]').fill(password);
+      await asked.getByRole("button", { name: "Connect", exact: true }).click();
+      await asked.waitFor({ state: "detached" });
+    };
+    // The picker shows the database once the tab is on it, and is enabled when the change ended.
+    const pickerShows = (database) => page.waitForFunction((database) => {
+      const select = document.querySelector('.tab-panel:not([hidden]) select[name="tab-database"]');
+      return select !== null && !select.disabled && select.value === database;
+    }, database);
+    await page.locator(".connection-row > .label", { hasText: name }).dblclick();
+    await asked.waitFor();
+    await type("typed-for-before");
+    const tab = page.locator(".tab-panel:not([hidden])");
+    const picker = tab.locator('select[name="tab-database"]');
+    await pickerShows("orders");
+    await picker.selectOption("archive");
+    await pickerShows("archive");
+    // The explorer and the tab's completion open sessions too: what counts is each one's password.
+    const sentTo = (server) => [...new Set(server.logins.map((login) => `${login.user} ${login.password}`))];
+    assert.deepEqual(sentTo(before), ["ann typed-for-before"]);
+    assert.ok(before.logins.some((login) => login.database === "archive"), "the same server takes the same password");
+
+    await (await connectionMenu(name)).getByRole("menuitem", { name: "Edit…" }).click();
+    await form.getByRole("heading", { name: `Edit ${name}` }).waitFor();
+    await form.getByLabel("Port", { exact: true }).fill(String(after.port));
+    await form.getByRole("button", { name: "Save changes" }).click();
+    await form.waitFor({ state: "detached" });
+    // Cancelled, the tab stays on the session it had.
+    await picker.selectOption("orders");
+    await Promise.race([asked.waitFor(), after.firstLogin]);
+    assert.deepEqual(sentTo(after), [], "nothing was sent to the other server before its password was typed");
+    await shot("sdb-853-password-of-the-other-server");
+    await asked.getByRole("button", { name: "Cancel", exact: true }).click();
+    await pickerShows("archive");
+    await tab.locator(".status-connected").waitFor();
+    await picker.selectOption("orders");
+    await asked.waitFor();
+    await type("typed-for-after");
+    await pickerShows("orders");
+    await tab.locator(".status-connected").waitFor();
+    assert.deepEqual(sentTo(after), ["ann typed-for-after"]);
+    assert.deepEqual(sentTo(before), ["ann typed-for-before"]);
+
+    await page.keyboard.press("Control+w");
+    await (await connectionMenu(name)).getByRole("menuitem", { name: "Delete…" }).click();
+    const confirmDelete = page.getByRole("dialog", { name: "Delete connection?" });
+    await confirmDelete.getByRole("button", { name: "Delete connection", exact: true }).click();
+    await confirmDelete.waitFor({ state: "detached" });
+    before.close();
+    after.close();
   }
 
   step("preferences follow every window: changed in the main window, shown in a connection's window, never written back from it (SDB-535)");

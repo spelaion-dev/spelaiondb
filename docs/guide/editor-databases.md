@@ -22,6 +22,9 @@ Choosing another database disconnects the tab and connects it to that one:
 - It asks first if a transaction is open, which is rolled back.
 - Nothing you ran is run again.
 - The rows on screen, read in the other database, can no longer be edited.
+- Going back to the connection's own database asks for the password again if the connection was
+  edited to another server, user or route since the tab was opened. **Cancel** leaves the tab on
+  the database it was on.
 
 A tab opened from a database in the explorer is on that database.
 
