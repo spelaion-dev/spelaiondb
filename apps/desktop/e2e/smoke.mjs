@@ -2196,6 +2196,123 @@ try {
     await page.evaluate(() => { window.fetch = window.__spelaionRealFetch; delete window.__spelaionRealFetch; });
   }
 
+  step("two folders with a connection of the same id: a tab opened from one, its suggestions and its saved queries stay on its own database, and none opens once its folder is closed (SDB-846)");
+  {
+    // Each with `notes.toml` on its own `notes.db`, with a table only that one has. The folder
+    // opened last is the one the core reads when nothing names another.
+    const { DatabaseSync } = await import("node:sqlite");
+    const twins = ["twin-one", "twin-two"].map((name) => ({ name, path: join(userDir, name), label: `Notes of ${name}`, table: `only_in_${name.replace("-", "_")}` }));
+    const [one, two] = twins;
+    const tabsBefore = await page.locator(".tabbar .tab").count();
+    const shownPanel = page.locator(".tab-panel:not([hidden])");
+    const twinGroup = (twin) => page.getByRole("group", { name: `Connections of ${twin.name}` });
+    const twinRow = (twin) => twinGroup(twin).locator(".connection-row", { hasText: twin.label });
+    for (const twin of twins) {
+      mkdirSync(join(twin.path, ".spelaion", "connections"), { recursive: true });
+      writeFileSync(join(twin.path, ".spelaion", "connections", "notes.toml"), `schema_version = 1\nname = "${twin.label}"\nengine = "sqlite"\ndatabase = "notes.db"\n`);
+      const db = new DatabaseSync(join(twin.path, "notes.db"));
+      db.exec(`CREATE TABLE ${twin.table} (id INTEGER PRIMARY KEY);`);
+      db.close();
+      await addFolderFromMenu(twin.path);
+      await twinGroup(twin).getByRole("button", { name: "Review and trust" }).click();
+      await page.getByRole("dialog", { name: "Trust this repository?" }).getByRole("button", { name: "Trust", exact: true }).click();
+      await page.getByRole("dialog", { name: "Trust this repository?" }).waitFor({ state: "detached" });
+    }
+    // The sessions the page asks for from an open one: a new tab's and the suggestions'.
+    await page.evaluate(() => {
+      const real = window.fetch;
+      window.__spelaionRealFetch = real;
+      window.__spelaionFromSession = [];
+      window.fetch = (url, options, ...rest) => {
+        if (String(url).endsWith("/connect_from_session")) window.__spelaionFromSession.push(JSON.parse(options.body));
+        return real(url, options, ...rest);
+      };
+    });
+    // What a run in the tab shown reads, as its grid announces the first cell (SDB-619).
+    const tablesOfTab = async () => {
+      await replaceQuery(shownPanel, "select group_concat(name) as tables_here from sqlite_master where type = 'table'");
+      await run(shownPanel);
+      await shownPanel.locator(ROWS, { hasText: "1 row" }).waitFor();
+      await shownPanel.locator(".editor-action-cancel").waitFor({ state: "detached" });
+      const grid = shownPanel.locator(".grid-scroller");
+      const box = await settledBox(grid);
+      const handle = await grid.elementHandle();
+      await page.mouse.click(box.x + 80, box.y + 34 + 12);
+      const said = await page.waitForFunction((el) => {
+        const id = el.getAttribute("aria-activedescendant");
+        const text = id === null ? "" : (document.getElementById(id)?.textContent ?? "");
+        return text.startsWith("Row 1, tables_here") && text;
+      }, handle);
+      return (await said.jsonValue()).split("): ").at(-1);
+    };
+    // Expanded, so the new tab is opened from the explorer's session.
+    for (const twin of twins) {
+      await twinRow(twin).locator(".twisty").click();
+      await twinGroup(twin).getByRole("treeitem", { name: "main", exact: true }).waitFor();
+      await twinRow(twin).click({ button: "right" });
+      await page.getByRole("menuitem", { name: "New query", exact: true }).click();
+      await shownPanel.locator(".status-connected").waitFor();
+      assert.equal(await tablesOfTab(), twin.table, `the tab of ${twin.name} runs on its own database`);
+    }
+    await shot("sdb-846-same-id");
+    // Back on the first folder's tab, the suggestions are its own tables.
+    await page.locator(".tabbar .tab").nth(tabsBefore).click();
+    await replaceQuery(shownPanel, "select * from ");
+    await page.keyboard.type("only_", { delay: 40 });
+    const suggested = page.locator(".cm-tooltip-autocomplete li");
+    await suggested.filter({ hasText: one.table }).first().waitFor();
+    assert.equal(await suggested.filter({ hasText: two.table }).count(), 0, "no table of the other folder");
+    await page.keyboard.press("Escape");
+    // Saved from that tab, a query opens again on that connection (ADR-075, point 7), and is
+    // deleted whichever folder was opened last.
+    await replaceQuery(shownPanel, `select count(*) from ${one.table}`);
+    await page.keyboard.press("Control+s");
+    await page.getByRole("dialog", { name: "Save query" }).getByLabel("Name").fill("Twin query");
+    await page.keyboard.press("Enter");
+    await shownPanel.getByRole("status").filter({ hasText: "Saved as “Twin query”" }).waitFor();
+    const saved = page.getByRole("complementary", { name: "Saved queries" });
+    const entry = saved.locator(".snippet-entry", { hasText: "Twin query" });
+    await page.getByRole("button", { name: "Saved queries", exact: true }).click();
+    await entry.locator(".history-meta", { hasText: one.label }).waitFor();
+    await entry.getByRole("button", { name: "Open" }).click();
+    await saved.waitFor({ state: "detached" });
+    assert.match(await shownPanel.getByRole("combobox", { name: "Connection", exact: true }).evaluate((select) => select.selectedOptions[0].text), new RegExp(one.label));
+    await page.getByRole("button", { name: "Saved queries", exact: true }).click();
+    await entry.getByText("Organize", { exact: true }).click();
+    await entry.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.getByRole("dialog", { name: "Delete saved query?" }).getByRole("button", { name: "Delete saved query", exact: true }).click();
+    await entry.waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "Close saved queries" }).click();
+    // Its folder closed, its sessions make no other: never one on the folder that is still open.
+    const asked = await page.evaluate(() => window.__spelaionFromSession);
+    assert.ok(asked.some((call) => call.editor), "a tab was opened from the explorer's session");
+    assert.ok(asked.some((call) => !call.editor), "the suggestions were read from the tab's session");
+    await closeFolderFromMenu(one.name);
+    await twinGroup(one).waitFor({ state: "detached" });
+    const after = await page.evaluate(async (calls) => {
+      const answers = [];
+      for (const source of new Set(calls.map((call) => call.source))) {
+        const session = `sdb-846-${answers.length}`;
+        try {
+          await window.__TAURI_INTERNALS__.invoke("connect_from_session", { source, session, database: null, editor: false });
+          const tables = await window.__TAURI_INTERNALS__.invoke("list_objects", { session, schema: "main", filter: null, serverSide: false }).catch((error) => String(error));
+          await window.__TAURI_INTERNALS__.invoke("disconnect", { session });
+          answers.push({ opened: JSON.stringify(tables) });
+        } catch (error) {
+          answers.push({ refused: typeof error === "string" ? error : JSON.stringify(error) });
+        }
+      }
+      return answers;
+    }, asked);
+    assert.ok(after.some((answer) => answer.refused), "the closed folder's sessions are refused");
+    assert.ok(after.every((answer) => !answer.opened?.includes(one.table)), JSON.stringify(after));
+    await page.evaluate(() => { window.fetch = window.__spelaionRealFetch; delete window.__spelaionRealFetch; delete window.__spelaionFromSession; });
+    await closeFolderFromMenu(two.name);
+    await page.waitForFunction(() => document.querySelectorAll(".folder-group").length === 0);
+    // The folders' tabs closed with them.
+    await page.waitForFunction((count) => document.querySelectorAll(".tabbar .tab").length === count, tabsBefore);
+  }
+
   step("move a repository connection between folders: drag and drop, Move to folder…, still trusted");
   const shopBefore = readFileSync(shopFile, "utf8");
   const movedShop = join(demo, ".spelaion", "connections", "docker", "shop.toml");

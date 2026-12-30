@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use specta::Type;
-use spelaion_config::{Config, ConnectionKey, SystemBackend, TrustStore, canonical_folder};
+use spelaion_config::{Config, ConnectionKey, SystemBackend, TrustStore};
 use spelaion_core::{ConnectionDatabases, OpenOptions, RouteAddresses};
 use spelaion_desktop_macros::command;
 use spelaion_ssh::KnownHosts;
@@ -17,7 +17,7 @@ use tauri::{Manager, State};
 
 use crate::dto::{ConnectErrorItem, ConnectionKeyItem};
 use crate::interaction::AppInteraction;
-use crate::{AppState, CmdResult, DesktopSession, watch_session};
+use crate::{AppState, CmdResult, DesktopSession, session_config, watch_session};
 
 /// A connection that a database opens only as (ADR-074 point 3).
 #[derive(Debug, Clone, Serialize, Type)]
@@ -61,23 +61,10 @@ pub enum ConnectionDatabasesItem {
 }
 
 /// The configuration of the open folder a session's connection belongs to (ADR-075): its
-/// folder's, or the one shown for a personal connection, which every folder's has. A folder
-/// that is not open any more is an error, never another folder's configuration.
+/// folder's, or the one shown for a personal connection ([`session_config`]).
 async fn folder_config(state: &AppState, folder: Option<&Path>) -> CmdResult<Arc<Config>> {
-    let Some(folder) = folder else {
-        return Ok(state.config().await);
-    };
-    state
-        .open_configs()
-        .await
-        .into_iter()
-        .find(|config| {
-            config
-                .workspace_root
-                .as_deref()
-                .is_some_and(|root| canonical_folder(root) == folder)
-        })
-        .ok_or_else(|| "the connection's folder is not open any more".to_string())
+    let folders = state.folders.read().await;
+    session_config(&folders.configs(), &folders.shown(), folder)
 }
 
 /// The folder of the session `session`'s connection.
