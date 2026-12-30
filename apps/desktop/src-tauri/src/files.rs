@@ -251,14 +251,14 @@ pub(crate) async fn restore_tabs_for_workspace(
 /// The window's tabs as they are now, in the tab bar's order (ADR-075): the core keeps each
 /// under its connection's folder, or under the window's key, and writes them within a second
 /// (ADR-036). Closed folders keep the tabs they had, and so does an open one whose kept tabs the
-/// page does not have: it fails when there are new tabs of it, which are not kept (SDB-827,
-/// SDB-829).
+/// page does not have (SDB-827, SDB-829): the ones of these with new tabs, which are not kept, are
+/// returned as `OpenTabItem::folder` names them.
 #[command]
 pub(crate) async fn save_tabs(
     tabs: Vec<OpenTabItem>,
     active: Option<u32>,
     state: State<'_, AppState>,
-) -> CmdResult<()> {
+) -> CmdResult<Vec<String>> {
     let open: Vec<String> = tab_scopes(&state)
         .await
         .into_iter()
@@ -274,13 +274,7 @@ pub(crate) async fn save_tabs(
     let mut sets = window_sets(&open, tabs, active.map(|i| i as usize));
     let not_kept = state.window_tabs.take_out_unread(&mut sets);
     state.tabs.update_window(sets);
-    if not_kept.is_empty() {
-        return Ok(());
-    }
-    Err(format!(
-        "the tabs kept of {} have not been read, so its new ones are not saved over them",
-        not_kept.join(", ")
-    ))
+    Ok(not_kept)
 }
 
 /// The person gave up the kept tabs of `folder` (of every open folder with `None`) that could not

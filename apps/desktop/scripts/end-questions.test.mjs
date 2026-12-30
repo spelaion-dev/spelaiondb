@@ -7,13 +7,14 @@ import { answerAskedBefore, endQuestions, keptInTime } from "../src/endQuestions
 
 /** The questions over a pretend page and core: `said` is what they did, in order, and
  *  `answers[ending](yes)` is the person's answer. `broken` steps fail. */
-function rig(broken = [], keepLimitMs = 5_000) {
+function rig(broken = [], keepLimitMs = 5_000, unread = []) {
   const said = [];
   const answers = {};
   const step = (name) => async (value) => {
     await turn();
     said.push(value === undefined ? name : `${name} ${value}`);
     if (broken.includes(name)) throw new Error(name);
+    return [];
   };
   const questions = endQuestions({
     mayEnd: (ending) => {
@@ -22,9 +23,9 @@ function rig(broken = [], keepLimitMs = 5_000) {
         answers[ending] = (yes) => (yes === "fails" ? reject(new Error("page")) : resolve(yes));
       });
     },
-    keepTabs: broken.includes("stuck") ? () => (said.push("keep"), new Promise(() => {})) : step("keep"),
-    mayLoseTabs: (ending, reason) => {
-      said.push(`lose ${ending} ${reason}`);
+    keepTabs: broken.includes("stuck") ? () => (said.push("keep"), new Promise(() => {})) : async () => [...await step("keep")(), ...unread],
+    mayLoseTabs: (ending, notKept) => {
+      said.push(`lose ${ending} ${"unread" in notKept ? `new of ${notKept.unread}` : notKept.reason}`);
       return new Promise((resolve) => { answers.lose = resolve; });
     },
     quitAsking: step("asking"),
@@ -73,6 +74,18 @@ test("tabs that cannot be written are lost only if the person says so (SDB-816)"
     await done;
     assert.deepEqual(said, [...before, end]);
   }
+});
+
+test("the new tabs of a folder whose kept ones were not read are asked about, and only those (SDB-830)", async () => {
+  const { questions, said, answers } = rig([], 5_000, ["/held"]);
+  const done = questions.quit();
+  await settled();
+  answers.quit(true);
+  await settled();
+  assert.deepEqual(said, ["asking", "ask quit", "keep", "lose quit new of /held"]);
+  answers.lose(false);
+  await done;
+  assert.equal(said.at(-1), "stay");
 });
 
 test("tabs that take too long do not hold the end of the app (SDB-816)", async () => {
@@ -211,7 +224,8 @@ test("a close and an update that waited for the page are both asked, the close f
 });
 
 test("tabs are kept in time, or it is said why not (SDB-824)", async () => {
-  assert.equal(await keptInTime(async () => undefined), null);
+  assert.equal(await keptInTime(async () => []), null);
+  assert.deepEqual(await keptInTime(async () => ["/held"]), { unread: ["/held"] });
   assert.deepEqual(await keptInTime(async () => { throw new Error("full disk"); }), { reason: "full disk" });
   assert.deepEqual(await keptInTime(() => new Promise(() => {}), 5), { reason: null });
 });

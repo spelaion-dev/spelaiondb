@@ -16,7 +16,7 @@ import { useTranslation } from "react-i18next";
 import { connectionName, folderNames } from "./folderNames";
 import { confirmLeaving, mayCloseFolderTabs } from "./connect";
 import { useApp, type Tab } from "./store";
-import { isConnecting, isRunning, savingEdits } from "./tabState";
+import { DISCONNECTED, hasSession, isConnecting, isRunning, savingEdits } from "./tabState";
 import { restoreFolderTabs, tabsAreKept, whileFoldersChange } from "./tabPersistence";
 import { refreshConnections } from "./components/Sidebar";
 
@@ -142,22 +142,24 @@ export async function closeFolder(root: string): Promise<boolean> {
   app.setFolderError(null);
   try {
     await whileFoldersChange(async () => {
-      const closing = now.tabs.filter(inFolder);
+      const closing = useApp.getState().tabs.filter(inFolder);
       const connections = now.connections.filter((c) => c.folder === root).map(keyOf);
       // The core stops the runs the user agreed to cancel, then the sessions close.
       await Promise.all(closing.filter(isRunning).map((t) => call(commands.cancel(t.id)).catch(() => undefined)));
       await Promise.all(
         [...closing.map((t) => t.id), ...connections.map(explorerSession)].map((session) => call(commands.disconnect(session)).catch(() => undefined)),
       );
-      await Promise.all(closing.map((t) => call(commands.releaseResults(t.id)).catch(() => undefined)));
-      // Before its tabs leave the screen: if it cannot close, it stays open with them (SDB-827).
-      await call(commands.closeFolder(root));
-      // Written under the folder already (`whileFoldersChange`): they come back with it.
-      useApp.getState().closeTabs(closing.map((t) => t.id), false);
+      // Shown before it closes: if it cannot, its sessions ended all the same (SDB-830).
+      for (const tab of closing.filter(hasSession)) useApp.getState().setConnection(tab.id, DISCONNECTED);
       for (const key of connections) {
         useApp.getState().setExplorerConnected(key, false);
         useApp.getState().setConnectionOpen(key, false);
       }
+      // Before its tabs leave the screen: if it cannot close, it stays open with them (SDB-827).
+      await call(commands.closeFolder(root));
+      await Promise.all(closing.map((t) => call(commands.releaseResults(t.id)).catch(() => undefined)));
+      // Written under the folder already (`whileFoldersChange`): they come back with it.
+      useApp.getState().closeTabs(closing.map((t) => t.id), false);
       // The open folders and their connections come together (`refreshConnections`).
       await refreshConnections();
     });

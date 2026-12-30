@@ -77,10 +77,10 @@ function schedule() {
 }
 
 /** Sends what is waiting and has the core write it, before the app ends: fails when it could not
- *  (SDB-816). */
-export async function keepTabs(): Promise<void> {
+ *  (SDB-816). The folders whose new tabs are not kept, since their kept ones were not read. */
+export async function keepTabs(): Promise<string[]> {
   sendNow();
-  await sender.write();
+  return sender.write();
 }
 
 /** The same before folders change, which goes on either way, also when the disk does not answer. */
@@ -130,12 +130,21 @@ export function detachTabs() {
   sender.forget();
 }
 
+/** The reading of the kept tabs at the start, until it ends (`whileFoldersChange`). */
+let starting: Promise<void> = Promise.resolve();
+
+/** Reads the kept tabs at the start and puts them back. */
+export function restoreTabs(): Promise<void> {
+  starting = readKeptTabs();
+  return starting;
+}
+
 /** Puts back the window's kept tabs and every open folder's, replacing the ones on screen, and
  *  starts keeping them. A tab on a personal connection, or none, comes back whatever folder is
  *  open (ADR-075). With "reconnect at startup", connects them one at a time afterwards (never
  *  runs). When they cannot be read, the person says what to do (SDB-824): nothing is written over
  *  them before. Text written on screen while they were read stays, beside them (SDB-827). */
-export async function restoreTabs(): Promise<void> {
+async function readKeptTabs(): Promise<void> {
   let kept: RestoredTabsItem | null = null;
   while (kept === null) {
     try {
@@ -213,8 +222,11 @@ export async function restoreFolderTabs(root: string): Promise<boolean> {
 /** Runs `change` (a folder opened or closed beside the others) with the tabs written first and
  *  none sent meanwhile: the core keeps a set per open folder, so the tabs on screen must match
  *  the open folders again (a closed folder's taken out, an opened one's put back) before they
- *  are sent, or a folder's kept tabs would be written as none. */
+ *  are sent, or a folder's kept tabs would be written as none. At the start it waits until the
+ *  tabs of last time are on screen: read meanwhile, a folder's would come twice, or go when the
+ *  others came (SDB-830). */
 export async function whileFoldersChange<T>(change: () => Promise<T>): Promise<T> {
+  await starting.catch(() => undefined);
   const keeping = restored;
   await flushTabs();
   detachTabs();

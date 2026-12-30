@@ -750,6 +750,7 @@
     },
     "failed": "No se han podido guardar las pestañas abiertas: {{detail}}",
     "late": "Las pestañas abiertas están tardando demasiado en guardarse.",
+    "unread": "Las pestañas nuevas de {{folders}} no se guardan mientras no se lean las de la última vez.",
     "lost": "Puede que los últimos cambios de su SQL no vuelvan cuando SpelaionDB arranque de nuevo: {{names}}",
     "lostFolder": "Puede que los últimos cambios de su SQL no vuelvan cuando abras la carpeta de nuevo: {{names}}",
     "lostWhole": "El SQL de estas pestañas no volverá: {{names}}",

@@ -3,16 +3,18 @@
 // that `node --test` loads it as it is (scripts/tab-sender.test.mjs).
 
 export interface TabSenderSteps<T> {
-  /** Gives the core the tabs as they are now. */
-  save(tabs: T): Promise<unknown>;
+  /** Gives the core the tabs as they are now: the folders whose new tabs it does not keep, since
+   *  their kept ones were not read (SDB-830). */
+  save(tabs: T): Promise<string[]>;
   /** Has the core write what it was given. */
   write(): Promise<unknown>;
 }
 
 export function tabSender<T>(steps: TabSenderSteps<T>) {
   let last = "";
-  /** The last tabs sent: settled once the core has them, with why it could not take them. */
-  let sending: Promise<{ failed: unknown } | null> = Promise.resolve(null);
+  /** The last tabs sent: settled once the core has them, with what `save` said of them or why it
+   *  could not take them. */
+  let sending: Promise<{ unread: string[] } | { failed: unknown }> = Promise.resolve({ unread: [] });
   /** Why no tabs are sent, until the core has some again. */
   let stopped: { failed: unknown } | null = null;
   /** The core may hold tabs of the page before, which it could not write (SDB-824). */
@@ -24,7 +26,7 @@ export function tabSender<T>(steps: TabSenderSteps<T>) {
     if (text === last) return;
     last = text;
     sending = steps.save(tabs).then(
-      () => null,
+      (unread) => ({ unread }),
       (failed: unknown) => {
         // Sent again with the next change.
         if (last === text) last = "";
@@ -35,8 +37,9 @@ export function tabSender<T>(steps: TabSenderSteps<T>) {
 
   return {
     send,
-    /** Writes the tabs sent; fails when the last ones could not be sent or written. */
-    async write(): Promise<void> {
+    /** Writes the tabs sent; fails when the last ones could not be sent or written. The folders
+     *  whose new tabs are not kept. */
+    async write(): Promise<string[]> {
       if (stopped) {
         // What the page before sent is written if it can be: this one does not have it.
         await steps.write();
@@ -46,7 +49,8 @@ export function tabSender<T>(steps: TabSenderSteps<T>) {
       // Written before the core has them, they would wait for its next write (SDB-813).
       const sent = await sending;
       await steps.write();
-      if (sent) throw sent.failed;
+      if ("failed" in sent) throw sent.failed;
+      return sent.unread;
     },
     /** The core has these already. */
     has(tabs: T): void {
