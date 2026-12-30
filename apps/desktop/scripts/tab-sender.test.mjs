@@ -30,6 +30,14 @@ test("the tabs are written only once the core has the last ones", async () => {
   assert.deepEqual(said, ["send a", "write"]);
 });
 
+test("the folders whose new tabs are not kept are known also when nothing can be written", async () => {
+  const sender = tabSender({ save: async () => ["C:/repo"], write: async () => { throw new Error("full disk"); } });
+  assert.deepEqual(sender.unread(), []);
+  sender.send("a");
+  await assert.rejects(sender.write(), /full disk/);
+  assert.deepEqual(sender.unread(), ["C:/repo"]);
+});
+
 test("tabs that the core could not take are told, and sent again", async () => {
   const { sender, said, take, refuse } = rig();
   sender.send("a");

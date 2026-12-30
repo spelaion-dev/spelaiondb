@@ -24,6 +24,10 @@ const SEND_DELAY_MS = 250;
  *  switch in progress) can never overwrite the kept tabs. */
 let restored = false;
 let timer: ReturnType<typeof setTimeout> | null = null;
+/** The SQL of each tab as it was last sent. */
+let sent = new Map<string, string>();
+/** `keepTabs` waits for the tabs to be sent again: what was sent before is written already. */
+let onlyNotSent = false;
 const sender = tabSender<ReturnType<typeof snapshot>>({
   save: (now) => call(commands.saveTabs(now.tabs, now.active)),
   write: () => call(commands.flushTabs()),
@@ -33,6 +37,11 @@ const sender = tabSender<ReturnType<typeof snapshot>>({
  *  explorer. Never results, transaction or session state. */
 function kept(tab: Tab): boolean {
   return !tab.table && !tab.tableDetails && !tab.plan && !tab.diagram;
+}
+
+/** The folder that `tab` is kept under, or null for the window (ADR-075). */
+export function folderOf(tab: Tab): string | null {
+  return tab.connectionId ? tab.connectionFolder : null;
 }
 
 function snapshot(tabs: Tab[], activeTab: string | null): { tabs: OpenTabItem[]; active: number | null } {
@@ -45,7 +54,7 @@ function snapshot(tabs: Tab[], activeTab: string | null): { tabs: OpenTabItem[];
       connection: tab.connectionId,
       database: tab.connectionId ? (tab.database ?? null) : null,
       // The core keeps the tab under this folder, or under the window's key (ADR-075).
-      folder: tab.connectionId ? tab.connectionFolder : null,
+      folder: folderOf(tab),
       pinned: tab.pinned ?? false,
       onError: tab.runOptions?.onError ?? null,
       timeoutSeconds: tab.runOptions?.timeoutSeconds ?? null,
@@ -69,7 +78,14 @@ function sendNow() {
   if (!restored) return;
   const { tabs, activeTab } = useApp.getState();
   sender.send(snapshot(tabs, activeTab));
+  sent = textsOf(tabs);
 }
+
+function textsOf(tabs: Tab[]): Map<string, string> {
+  return new Map(tabs.filter(kept).map((tab) => [tab.id, tab.sql]));
+}
+
+const notSent = (tab: Tab) => sent.get(tab.id) !== tab.sql;
 
 function schedule() {
   if (!restored || timer) return;
@@ -77,10 +93,18 @@ function schedule() {
 }
 
 /** Sends what is waiting and has the core write it, before the app ends: fails when it could not
- *  (SDB-816). The folders whose new tabs are not kept, since their kept ones were not read. */
+ *  (SDB-816). The folders whose new tabs are not kept, since their kept ones were not read. While
+ *  none are sent, SQL written since then waits until they are again (SDB-838). */
 export async function keepTabs(): Promise<string[]> {
-  sendNow();
-  return sender.write();
+  for (;;) {
+    const sends = restored;
+    onlyNotSent = false;
+    sendNow();
+    const unread = await sender.write();
+    if (sends || !tabsOnlyHere().some(notSent)) return unread;
+    onlyNotSent = true;
+    await (starting ?? changing);
+  }
 }
 
 /** The same before folders change, which goes on either way, also when the disk does not answer. */
@@ -106,17 +130,25 @@ function tabsOnlyHere(): Tab[] {
 }
 
 /** The tabs that are lost if they are not kept: those of `tabsOnlyHere`, and those whose file is
- *  not on the disk any more (SDB-824). */
+ *  not on the disk any more (SDB-824). Only the ones written since the last were sent, when the
+ *  others are kept (SDB-838). */
 export async function tabsToLose(): Promise<Tab[]> {
+  const atRisk = onlyNotSent ? (tab: Tab) => notSent(tab) || neverKept(tab) : () => true;
   const files = useApp.getState().tabs.flatMap((tab) => (kept(tab) && tab.file ? [tab.file.path] : []));
   const missing = files.length === 0 ? [] : await call(commands.filesMissing(files)).catch(() => files);
   const here = new Set(tabsOnlyHere().map((tab) => tab.id));
-  return useApp.getState().tabs.filter((tab) => here.has(tab.id) || (kept(tab) && tab.file && missing.includes(tab.file.path)));
+  return useApp.getState().tabs.filter((tab) => atRisk(tab) && (here.has(tab.id) || (kept(tab) && tab.file && missing.includes(tab.file.path))));
 }
 
 /** Whether the tabs on screen are kept at all: not when the kept ones could not be read. */
 export function tabsAreKept(): boolean {
   return restored;
+}
+
+/** Whether nothing of `tab` is kept, not only its last changes: it was never sent, or its folder's
+ *  kept tabs were not read, so the core writes none over them. */
+export function neverKept(tab: Tab): boolean {
+  return !sent.has(tab.id) || sender.unread().includes(folderOf(tab) ?? "");
 }
 
 /** Whether ending now may lose tabs that this page never had (`tabSender.losesUnseen`). */
@@ -130,13 +162,22 @@ export function detachTabs() {
   sender.forget();
 }
 
-/** The reading of the kept tabs at the start, until it ends (`whileFoldersChange`). */
-let starting: Promise<void> = Promise.resolve();
+/** Settled once the tabs of last time were read, or left, and null from then on. There from the
+ *  beginning, since the page reads its connections first (SDB-835). */
+let started: () => void = () => undefined;
+let starting: Promise<void> | null = new Promise((done) => { started = done; });
+
+/** The last change of folders, settled once it ended. */
+let changing: Promise<unknown> = Promise.resolve();
 
 /** Reads the kept tabs at the start and puts them back. */
-export function restoreTabs(): Promise<void> {
-  starting = readKeptTabs();
-  return starting;
+export async function restoreTabs(): Promise<void> {
+  try {
+    await readKeptTabs();
+  } finally {
+    starting = null;
+    started();
+  }
 }
 
 /** Puts back the window's kept tabs and every open folder's, replacing the ones on screen, and
@@ -146,20 +187,23 @@ export function restoreTabs(): Promise<void> {
  *  them before. Text written on screen while they were read stays, beside them (SDB-827). */
 async function readKeptTabs(): Promise<void> {
   let kept: RestoredTabsItem | null = null;
+  let discards = false;
   while (kept === null) {
     try {
+      if (discards) {
+        await call(commands.discardKeptTabs(null));
+        sender.replace();
+        restored = true;
+        schedule();
+        return;
+      }
       kept = await call(commands.restoreTabsForWorkspace(null));
     } catch (e) {
       sender.stop(e);
       const answer = await askUnreadTabs(e instanceof Error ? e.message : String(e), null);
-      if (answer === "retry") continue;
-      if (answer === "discard") {
-        await call(commands.discardKeptTabs(null)).catch(() => undefined);
-        sender.replace();
-        restored = true;
-        schedule();
-      }
-      return;
+      if (answer !== "retry" && answer !== "discard") return;
+      // Until the core gives them up it keeps no new tab, so an error is told too (SDB-835).
+      discards = answer === "discard";
     }
   }
   const written = tabsOnlyHere().length > 0;
@@ -171,7 +215,7 @@ async function readKeptTabs(): Promise<void> {
     // The core has the kept ones only.
     sender.forget();
     schedule();
-  }
+  } else sent = textsOf(useApp.getState().tabs);
   if (kept.reconnect) void reconnectRestored();
 }
 
@@ -225,8 +269,14 @@ export async function restoreFolderTabs(root: string): Promise<boolean> {
  *  are sent, or a folder's kept tabs would be written as none. At the start it waits until the
  *  tabs of last time are on screen: read meanwhile, a folder's would come twice, or go when the
  *  others came (SDB-830). */
-export async function whileFoldersChange<T>(change: () => Promise<T>): Promise<T> {
-  await starting.catch(() => undefined);
+export function whileFoldersChange<T>(change: () => Promise<T>): Promise<T> {
+  const changed = changeFolders(change);
+  changing = changed.catch(() => undefined);
+  return changed;
+}
+
+async function changeFolders<T>(change: () => Promise<T>): Promise<T> {
+  await starting;
   const keeping = restored;
   await flushTabs();
   detachTabs();

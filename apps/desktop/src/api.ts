@@ -11,6 +11,7 @@ import {
   type CopySpecialItem,
   type UpdateSourceItem,
   type WindowErrorItem,
+  type AddFolderErrorItem,
   type ConnectErrorItem_Serialize as ConnectErrorItem,
   type ColumnItem,
   type ConnectionDraftItem_Deserialize,
@@ -259,7 +260,8 @@ export type { FileFormatItem, RecentFileItem, RestoreNoteItem, SaveFileOutcome, 
 export type OpenTabItem = OpenTabItem_Deserialize;
 export type RestoredTabsItem = RestoredTabsItem_Serialize;
 
-type Typed<T> = { status: "ok"; data: T } | { status: "error"; error: string | ConnectErrorItem };
+type Failure = string | ConnectErrorItem | AddFolderErrorItem;
+type Typed<T> = { status: "ok"; data: T } | { status: "error"; error: Failure };
 
 /** Unwraps a command result: returns the data or throws the backend error. */
 export async function call<T>(promise: Promise<Typed<T>>): Promise<T> {
@@ -268,15 +270,17 @@ export async function call<T>(promise: Promise<Typed<T>>): Promise<T> {
   return result.data;
 }
 
-/** A command's error as it is shown: the core's text, or why a server was not reached in the
- *  app's language (SDB-790). */
-function failureText(error: string | ConnectErrorItem): string {
+/** A command's error as it is shown: the core's text, or, in the app's language, why a server was
+ *  not reached (SDB-790) or a folder's disk does not answer (SDB-835). */
+function failureText(error: Failure): string {
   if (typeof error === "string") return error;
   switch (error.kind) {
     case "notReached":
       return notReachedText(error, (key, values) => i18n.t(`editor:${key}`, values));
     case "beyondTunnel":
       return beyondTunnelText(error, (key, values) => i18n.t(`editor:${key}`, values));
+    case "diskNoAnswer":
+      return i18n.t("shell:folderDiskNoAnswer", { path: error.path });
     case "failed":
       return error.message;
     default: {

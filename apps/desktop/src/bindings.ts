@@ -1273,16 +1273,10 @@ export const commands = {
 	 */
 	importConnections: (client: string, path: string | null, filePassword: string | null, choices: ImportChoice[], target: ImportTarget_Deserialize) => typedError<ImportReport, string>(__TAURI_INVOKE("import_connections", { client, path, filePassword, choices, target })),
 	/**
-	 *  The page chose a folder (it shows one at a time, ADR-075): every other open folder closes,
-	 *  with its sessions, and `path` opens. Personal connections' sessions stay; the page asked
-	 *  first and disconnected its own tabs.
-	 */
-	openWorkspace: (path: string) => typedError<WorkspaceInfo_Serialize, string>(__TAURI_INVOKE("open_workspace", { path })),
-	/**
 	 *  Opens `path` beside the folders already open (ADR-075): nothing closes. The same root again
 	 *  is the folder already open; an eleventh is refused. The page shows the last one opened.
 	 */
-	addFolder: (path: string) => typedError<AddedFolderItem, string>(__TAURI_INVOKE("add_folder", { path })),
+	addFolder: (path: string) => typedError<AddedFolderItem, AddFolderErrorItem>(__TAURI_INVOKE("add_folder", { path })),
 	/**
 	 *  Closes the open folder of `root` (as listed) and its sessions (ADR-075). Personal
 	 *  connections' sessions and other folders' stay.
@@ -1746,6 +1740,12 @@ export const events = {
 };
 
 /* Types */
+/**
+ *  Why a folder did not open: a disk that does not answer is worded by the page, in the app's
+ *  language (SDB-835).
+ */
+export type AddFolderErrorItem = { kind: "diskNoAnswer"; path: string } | { kind: "failed"; message: string };
+
 /**  A folder `add_folder` opened, or found open already (ADR-075). */
 export type AddedFolderItem = {
 	/**  Its canonical root, as `OpenFolderItem::root` names it. */
@@ -8145,7 +8145,7 @@ export type RestoreFormatItem = "auto" | "plain" | "custom" | "directory" | "tar
 /**  Why a restored tab is not exactly as it was kept. */
 export type RestoreNoteItem = { kind: "connectionMissing"; connection: string } | 
 /**  Its connection no longer opens the database it was on (ADR-074): it is on its own now. */
-{ kind: "databaseMissing"; database: string } | { kind: "fileMissing" } | { kind: "fileUnreadable"; message: string } | { kind: "fileChangedOnDisk" };
+{ kind: "databaseMissing"; database: string } | { kind: "fileMissing" } | { kind: "fileNoAnswer" } | { kind: "fileUnreadable"; message: string } | { kind: "fileChangedOnDisk" };
 
 export type RestoreOptionsItem = { kind: "postgres"; clean: boolean; noOwner: boolean; create: boolean } | { kind: "mysql"; 
 /**  Empty: the connection's. */

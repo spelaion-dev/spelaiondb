@@ -1487,21 +1487,28 @@ function Folder({
   );
 }
 
+/** The shown folder and the open ones, as the core last read them. */
+async function openNow() {
+  const [workspace, folders] = await Promise.all([call(commands.workspaceInfo()), call(commands.listFolders())]);
+  return { workspace, folders };
+}
+
 /** Reads the connections and folders again. `moves`: what just moved, which everything here
  *  follows in the same step as the new list, so nothing is ever drawn half moved (SDB-717). */
 export async function refreshConnections(moves: ConnectionMove[] = []) {
   // Everything is read first and set together: the explorer never shows the open folders of one
   // moment with the connections of another (a closed folder's connections under the one left,
   // or an added folder's group empty, ADR-075).
-  const read = await Promise.all([
-    call(commands.listConnections()),
-    call(commands.workspaceInfo()),
-    call(commands.listFolders()),
-  ]).then((answers) => ({ answers }), (error: unknown) => ({ error }));
+  // The connections come first: for them the core reads the folders again, and the others say what
+  // it read (SDB-837).
+  const read = await (async () => {
+    const list = await call(commands.listConnections());
+    return { list, ...await openNow() };
+  })().catch((error: unknown) => ({ error }));
   // What moved has moved, whatever became of the list.
   applyMoves(moves);
   if ("error" in read) throw read.error;
-  const [list, workspace, folders] = read.answers;
+  const { list, workspace, folders } = read;
   const app = useApp.getState();
   // A connection's own window (SDB-30) offers that connection only, in its explorer, its
   // pickers and its palette.

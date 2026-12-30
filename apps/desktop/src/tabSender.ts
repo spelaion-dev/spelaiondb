@@ -19,6 +19,8 @@ export function tabSender<T>(steps: TabSenderSteps<T>) {
   let stopped: { failed: unknown } | null = null;
   /** The core may hold tabs of the page before, which it could not write (SDB-824). */
   let behind = false;
+  /** What `save` last said: also known when the tabs cannot be written (SDB-835). */
+  let unread: string[] = [];
 
   /** Sends the tabs if they changed since the last time. */
   function send(tabs: T): void {
@@ -26,7 +28,10 @@ export function tabSender<T>(steps: TabSenderSteps<T>) {
     if (text === last) return;
     last = text;
     sending = steps.save(tabs).then(
-      (unread) => ({ unread }),
+      (folders) => {
+        unread = folders;
+        return { unread: folders };
+      },
       (failed: unknown) => {
         // Sent again with the next change.
         if (last === text) last = "";
@@ -68,6 +73,10 @@ export function tabSender<T>(steps: TabSenderSteps<T>) {
       stopped = null;
       behind = false;
       last = "";
+    },
+    /** The folders whose new tabs the core does not keep, as it last said. */
+    unread(): string[] {
+      return unread;
     },
     /** Whether ending now may lose tabs of the page before, which this one never had. */
     losesUnseen(): boolean {

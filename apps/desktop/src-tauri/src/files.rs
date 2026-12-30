@@ -259,11 +259,19 @@ pub(crate) async fn save_tabs(
     active: Option<u32>,
     state: State<'_, AppState>,
 ) -> CmdResult<Vec<String>> {
-    let open: Vec<String> = tab_scopes(&state)
+    let mut open: Vec<String> = tab_scopes(&state)
         .await
         .into_iter()
         .map(|(scope, _)| scope)
         .collect();
+    // Also a folder on a branch without its `.spelaion`, whose tabs the window may still have: that
+    // the last of them was closed is written too (SDB-835).
+    for folder in state.folders.read().await.folders() {
+        let root = folder.root.display().to_string();
+        if !open.contains(&root) {
+            open.push(root);
+        }
+    }
     let tabs = tabs
         .into_iter()
         .map(|tab| {

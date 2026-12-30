@@ -416,12 +416,12 @@ impl AppState {
     async fn reload(&self) {
         let moment = self.folder.moment();
         let pending = self.folders.read().await.to_reload();
-        let loaded: Vec<(u64, Config)> = pending
+        let loaded: Vec<open_folders::ReadAgain> = pending
             .iter()
-            .map(|(path, opened)| (*opened, load(Some(path), &self.user_dir)))
+            .map(|(path, opened)| open_folders::ReadAgain::read(path, *opened, &self.user_dir))
             .collect();
-        for (_, config) in &loaded {
-            let _ = self.change_trust(|trust| trust.adopt(config));
+        for read in &loaded {
+            let _ = self.change_trust(|trust| trust.adopt(&read.config));
         }
         let personal = load(None, &self.user_dir);
         let mut folders = self.folders.write().await;
@@ -1049,56 +1049,20 @@ async fn set_update_check(
     Ok(())
 }
 
-/// The page chose a folder (it shows one at a time, ADR-075): every other open folder closes,
-/// with its sessions, and `path` opens. Personal connections' sessions stay; the page asked
-/// first and disconnected its own tabs.
-#[command]
-async fn open_workspace(path: String, state: State<'_, AppState>) -> CmdResult<WorkspaceInfo> {
-    // Settled again when it is dropped, whatever happens below, a panic included (SDB-377).
-    let switch = state.folder.begin_switch().map_err(|e| e.to_string())?;
-    let path = PathBuf::from(&path);
-    let others: Vec<PathBuf> = state
-        .folders
-        .read()
-        .await
-        .folders()
-        .iter()
-        .map(|folder| folder.root.clone())
-        .collect();
-    for root in &others {
-        let _ = state.folders.write().await.close(root);
-        state.close_folder_sessions(root).await;
-    }
-    {
-        let mut folders = state.folders.write().await;
-        folders.add(&path).map_err(|e| e.to_string())?;
-        // Still changing, but reloads that saw the old folders are stale.
-        switch.path_changed();
-        let _ = open_folders::remember(&state.user_dir, &folders.paths());
-    }
-    // The folder menu's and the palette's recent folders (SDB-397): a list, never a reason
-    // for the folder not to open.
-    let _ = state
-        .history
-        .add_recent_folder(path.display().to_string())
-        .await;
-    state.reload().await;
-    drop(switch);
-    state.info().await
-}
-
 /// Opens `path` beside the folders already open (ADR-075): nothing closes. The same root again
 /// is the folder already open; an eleventh is refused. The page shows the last one opened.
 #[command]
-async fn add_folder(path: String, state: State<'_, AppState>) -> CmdResult<AddedFolderItem> {
+async fn add_folder(
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<AddedFolderItem, AddFolderErrorItem> {
     let switch = state.folder.begin_switch().map_err(|e| e.to_string())?;
-    let read = open_folders::ReadFolder::read_in_time(path.clone().into(), state.user_dir.clone())
-        .await
-        .map_err(|e| e.to_string())?;
+    let read =
+        open_folders::ReadFolder::read_in_time(path.clone().into(), state.user_dir.clone()).await?;
     let root = {
         let mut folders = state.folders.write().await;
         let before = folders.folders().len();
-        let index = folders.add_read(read).map_err(|e| e.to_string())?;
+        let index = folders.add_read(read)?;
         let root = folders.folders()[index].root.display().to_string();
         if folders.folders().len() > before {
             // What a personal connection reads changed: work started before is stale.
@@ -7911,7 +7875,6 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             kube_names,
             kube_ports,
             connection_import::import_connections,
-            open_workspace,
             add_folder,
             close_folder,
             list_folders,

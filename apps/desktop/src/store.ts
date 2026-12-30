@@ -444,6 +444,8 @@ interface AppStore {
   connections: ConnectionItem[];
   tabs: Tab[];
   activeTab: string | null;
+  /** How many times kept tabs were put back, which nobody opened (SDB-835). */
+  tabsPutBack: number;
   /** One tab, or two side by side or one above the other (SDB-30); the focused pane is
    *  `activeTab`. Changed only with `splitView.ts`'s transitions. */
   layout: SplitLayout;
@@ -601,6 +603,7 @@ export const useApp = create<AppStore>((set) => ({
   connections: [],
   tabs: [],
   activeTab: null,
+  tabsPutBack: 0,
   layout: SINGLE,
   historyOpen: false,
   snippetsOpen: false,
@@ -778,7 +781,7 @@ export const useApp = create<AppStore>((set) => ({
     const tabs = restored.map(restoredTab);
     const ordered = pinnedFirst(tabs);
     const activeTab = (active !== null ? tabs[active]?.id : undefined) ?? ordered[ordered.length - 1]?.id ?? null;
-    set({ tabs: ordered, activeTab, layout: SINGLE, recentTabs: activeTab ? [activeTab] : [], closedTabs: [], renamingTab: null });
+    set((s) => ({ tabs: ordered, activeTab, layout: SINGLE, recentTabs: activeTab ? [activeTab] : [], closedTabs: [], renamingTab: null, tabsPutBack: s.tabsPutBack + 1 }));
   },
   addRestoredTabs: (restored) => set((s) => {
     const tabs = [...s.tabs];
@@ -788,7 +791,7 @@ export const useApp = create<AppStore>((set) => ({
       .sort((a, b) => (a.item.position ?? Number.MAX_SAFE_INTEGER) - (b.item.position ?? Number.MAX_SAFE_INTEGER) || a.order - b.order);
     for (const { item } of placed) tabs.splice(Math.min(item.position ?? tabs.length, tabs.length), 0, restoredTab(item));
     const ordered = pinnedFirst(tabs);
-    return { tabs: ordered, activeTab: s.activeTab ?? ordered[ordered.length - 1]?.id ?? null };
+    return { tabs: ordered, activeTab: s.activeTab ?? ordered[ordered.length - 1]?.id ?? null, tabsPutBack: s.tabsPutBack + 1 };
   }),
   updateTab: (id, patch) => set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, ...patch } : t)) })),
   setConnection: (id, next) => set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, connectionState: next } : t)) })),

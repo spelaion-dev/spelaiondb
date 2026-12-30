@@ -13,7 +13,7 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import i18n from "./i18n";
 import { confirmUnsavedFiles } from "./sqlFiles";
 import { type RunState, type Tab, useApp, useDialogs } from "./store";
-import { keepTabs, losesUnseenTabs, notebookBehind, tabsAreKept, tabsToLose, writeNotebooks } from "./tabPersistence";
+import { folderOf, keepTabs, losesUnseenTabs, neverKept, notebookBehind, tabsToLose, writeNotebooks } from "./tabPersistence";
 import { CONNECTING, DISCONNECTED, connectFailed, connectedWith, explorerSessionOpen, hasPendingEdits, hasUnsavedEdits, isConnecting, isRunning, savingEdits, type OpenedSession } from "./tabState";
 
 /**
@@ -276,18 +276,20 @@ async function mayLoseNotebooks(action: Ending | "folder", among?: string[]): Pr
 async function mayLoseTabs(action: Ending | "folder", notKept: NotKept, among?: string[]): Promise<boolean> {
   const unread = "unread" in notKept ? notKept.unread : null;
   const lost = (await tabsToLose()).filter((tab) =>
-    (among === undefined || among.includes(tab.id)) && (unread === null || (tab.connectionFolder !== null && unread.includes(tab.connectionFolder))));
+    (among === undefined || among.includes(tab.id)) && (unread === null || unread.includes(folderOf(tab) ?? "")));
   // Tabs of the page before, which this one cannot name (SDB-824).
   const unseen = action !== "folder" && losesUnseenTabs();
   if (lost.length === 0 && !unseen) return true;
   if (action !== "folder") await showWindow();
-  const names = lost.map(tabLabel).join(", ");
-  const whole = !tabsAreKept() || unread !== null ? "lostWhole" : action === "folder" ? "lostFolder" : "lost";
+  const names = (tabs: Tab[]) => tabs.map(tabLabel).join(", ");
+  const whole = lost.filter(neverKept);
+  const changes = lost.filter((tab) => !whole.includes(tab));
   return useDialogs.getState().askChoice({
     title: i18n.t(`shell:tabsNotKept.title.${action}`),
     message: [
       whyNotKept(notKept),
-      ...(lost.length > 0 ? [i18n.t(`shell:tabsNotKept.${whole}`, { names })] : []),
+      ...(whole.length > 0 ? [i18n.t("shell:tabsNotKept.lostWhole", { names: names(whole) })] : []),
+      ...(changes.length > 0 ? [i18n.t(`shell:tabsNotKept.${action === "folder" ? "lostFolder" : "lost"}`, { names: names(changes) })] : []),
       ...(unseen ? [i18n.t("shell:tabsNotKept.unseen")] : []),
       ...(lost.length > 0 ? [i18n.t("shell:tabsNotKept.hint")] : []),
     ].join("\n\n"),
@@ -301,7 +303,7 @@ async function mayLoseTabs(action: Ending | "folder", notKept: NotKept, among?: 
 function whyNotKept(notKept: NotKept): string {
   if ("unread" in notKept) {
     const names = folderNames(useApp.getState().openFolders);
-    return i18n.t("shell:tabsNotKept.unread", { folders: notKept.unread.map((folder) => names.get(folder) ?? folder).join(", ") });
+    return i18n.t("shell:tabsNotKept.unread", { folders: notKept.unread.map((folder) => names.get(folder) ?? (folder || i18n.t("shell:personal"))).join(", ") });
   }
   return notKept.reason === null ? i18n.t("shell:tabsNotKept.late") : i18n.t("shell:tabsNotKept.failed", { detail: notKept.reason });
 }

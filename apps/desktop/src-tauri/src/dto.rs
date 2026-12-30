@@ -1896,6 +1896,38 @@ pub struct AddedFolderItem {
     pub folders: Vec<OpenFolderItem>,
 }
 
+/// Why a folder did not open: a disk that does not answer is worded by the page, in the app's
+/// language (SDB-835).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum AddFolderErrorItem {
+    DiskNoAnswer { path: String },
+    Failed { message: String },
+}
+
+impl From<crate::open_folders::FolderError> for AddFolderErrorItem {
+    fn from(error: crate::open_folders::FolderError) -> Self {
+        match error {
+            crate::open_folders::FolderError::NoAnswer(path) => Self::DiskNoAnswer {
+                path: path.display().to_string(),
+            },
+            other => Self::Failed {
+                message: other.to_string(),
+            },
+        }
+    }
+}
+
+impl From<String> for AddFolderErrorItem {
+    fn from(message: String) -> Self {
+        Self::Failed { message }
+    }
+}
+
 /// One open folder.
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -8695,6 +8727,7 @@ pub enum RestoreNoteItem {
         database: String,
     },
     FileMissing,
+    FileNoAnswer,
     FileUnreadable {
         message: String,
     },
@@ -8711,6 +8744,7 @@ impl From<spelaion_core::RestoreNote> for RestoreNoteItem {
                 Self::DatabaseMissing { database }
             }
             spelaion_core::RestoreNote::FileMissing => Self::FileMissing,
+            spelaion_core::RestoreNote::FileNoAnswer => Self::FileNoAnswer,
             spelaion_core::RestoreNote::FileUnreadable { message } => {
                 Self::FileUnreadable { message }
             }
