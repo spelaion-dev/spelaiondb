@@ -29,8 +29,8 @@
 use std::sync::Arc;
 
 use spelaion_config::{
-    Config, ConnectionFile, ConnectionId, Engine, OtherDatabases, ResolvedConnection, Resolver,
-    SecretBackend, TrustStore, engine_options,
+    Config, ConnectionFile, ConnectionId, Engine, OtherDatabases, ResolveError, ResolvedConnection,
+    Resolver, SecretBackend, TrustStore, engine_options,
 };
 
 use crate::open::{Engines, OpenConnection, OpenError, OpenOptions, open_connection};
@@ -104,6 +104,11 @@ pub enum OtherDatabaseError {
     /// The server's list could not be read, so the name could not be checked.
     #[error("the server's databases could not be listed: {0}")]
     Unlisted(String),
+    /// The connection's own database, whose saved file cannot be used as it is: a repository's
+    /// change that was not reviewed, a variable not defined, a secret that could not be read.
+    /// Connecting again asks for what is missing, or says why (SDB-865).
+    #[error("{0}")]
+    Unusable(ResolveError),
     #[error("{0}")]
     Open(#[from] OpenError),
 }
@@ -121,6 +126,7 @@ impl OtherDatabaseError {
             | OtherDatabaseError::NotListed { .. }
             | OtherDatabaseError::HasOwnConnection { .. }
             | OtherDatabaseError::Running
+            | OtherDatabaseError::Unusable(_)
             | OtherDatabaseError::Unlisted(_) => self.to_string(),
         }
     }
@@ -207,7 +213,8 @@ pub struct Configuration<'a> {
 /// `configuration` is what `own` was resolved from. `options`
 /// are those of a new session of `own` (its typed password, its tunnels), and `results` the
 /// store its results go to. Asking for its own database opens it as the connection does.
-/// [`OpenError::PasswordRequired`] when its file now asks for a password that was not typed.
+/// [`OpenError::PasswordRequired`] when its file now asks for a password that was not typed, and
+/// [`OtherDatabaseError::Unusable`] when its file cannot be used as it is.
 pub async fn open_other_database(
     own: &OpenConnection,
     database: &str,
@@ -221,9 +228,8 @@ pub async fn open_other_database(
     }
     // The connection's own database, asked from a session on another one (a tab's picker,
     // SDB-505): as its saved file opens it, its default schema included.
-    if let Some(saved) = saved(configuration, &own.resolved_now())
-        && saved.params.database == database
-    {
+    if let Some(saved) = saved_on(configuration, &own.resolved_now(), database) {
+        let saved = saved.map_err(OtherDatabaseError::Unusable)?;
         // Its file may name another server by now: the typed password goes only to the login it
         // was typed for, and is asked for again otherwise (SDB-853).
         let options = OpenOptions {
@@ -314,26 +320,34 @@ pub fn database_owner(
     if database == own.resolved.params.database || !own.resolved.engine.opens_other_databases() {
         return None;
     }
-    if saved(configuration, &own.resolved_now())
-        .is_some_and(|saved| saved.params.database == database)
-    {
+    if saved_on(configuration, &own.resolved_now(), database).is_some() {
         return None;
     }
     owner(configuration, &own.resolved_now(), database)
 }
 
-/// `own`'s connection as its saved file resolves, on its own database with its default schema.
-fn saved(
+/// `own`'s connection as its saved file resolves, with its default schema, if `database` is its
+/// own database there. When it does not resolve, what its file says decides, and the reason is
+/// given.
+fn saved_on(
     configuration: &Configuration<'_>,
     own: &ResolvedConnection,
-) -> Option<ResolvedConnection> {
-    Resolver::new(
+    database: &str,
+) -> Option<Result<ResolvedConnection, ResolveError>> {
+    let resolved = Resolver::new(
         configuration.config,
         configuration.trust,
         configuration.backend,
     )
-    .resolve(&own.id)
-    .ok()
+    .resolve(&own.id);
+    let its_own = match &resolved {
+        Ok(saved) => saved.params.database == database,
+        Err(_) => configuration
+            .config
+            .connection(&own.id)
+            .is_some_and(|entry| entry.file.database.as_deref() == Some(database)),
+    };
+    its_own.then_some(resolved)
 }
 
 /// The connection's resolved definition on `database`: only the database changes, and the

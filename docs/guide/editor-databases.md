@@ -23,8 +23,11 @@ Choosing another database disconnects the tab and connects it to that one:
 - Nothing you ran is run again.
 - The rows on screen, read in the other database, can no longer be edited.
 - The password you typed is used again only for the same server, user and route. If the
-  connection's file changed any of them, going back to its own database asks for it. Cancel leaves
-  the tab where it was.
+  connection's file changed any of them, or the `kubeconfig` it uses, going back to its own
+  database asks for it. Cancel leaves the tab where it was.
+- If the connection is a repository's and it changed since you trusted it, going back to its own
+  database shows the change for you to review first. In the explorer, disconnect the connection
+  and connect it again.
 
 A tab opened from a database in the explorer is on that database.
 

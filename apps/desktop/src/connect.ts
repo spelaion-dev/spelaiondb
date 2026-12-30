@@ -412,8 +412,9 @@ export async function openTabSession(tabId: string, connection: ConnectionKey): 
 
 /**
  * Moves a connected tab to `database` of its connection, through the core (`changeTabDatabase`).
- * When the connection's file changed and asks for a password that was not typed for it, the tab
- * connects as a new one does, from the file and asking (SDB-853). Null if the user cancelled: the
+ * When the connection's file changed and asks for a password that was not typed for it (SDB-853),
+ * or its change is not reviewed yet (SDB-865), the tab connects as a new one does, from the file
+ * and asking. Null if the user cancelled: the
  * tab keeps the session it had.
  */
 export async function moveTabToDatabase(tabId: string, connection: ConnectionKey, database: string): Promise<OpenedSession | null> {

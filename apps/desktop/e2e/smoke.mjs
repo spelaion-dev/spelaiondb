@@ -2321,6 +2321,102 @@ try {
     await page.waitForFunction((count) => document.querySelectorAll(".tabbar .tab").length === count, tabsBefore);
   }
 
+  step("a tab goes back to its own database after its connection's file changed: a change to a repository is reviewed first, and a typed password goes to no other server (SDB-853, SDB-865)");
+  {
+    const { fakePostgres } = await import("./fakePostgres.mjs");
+    const tabsBefore = await page.locator(".tabbar .tab").count();
+    const shownPanel = page.locator(".tab-panel:not([hidden])");
+    const picker = shownPanel.locator('select[name="tab-database"]');
+    const pickerShows = (name) => page.waitForFunction((name) => {
+      const select = document.querySelector('.tab-panel:not([hidden]) select[name="tab-database"]');
+      return select !== null && !select.disabled && select.value === name;
+    }, name);
+    const repo = join(userDir, "moved-repo");
+    const review = page.getByRole("dialog", { name: "This changed since you trusted the repository" });
+    const [first, second] = [await fakePostgres(["orders", "billing"]), await fakePostgres(["orders", "billing"])];
+    const invoke = (command, args) => page.evaluate(([command, args]) => window.__TAURI_INTERNALS__.invoke(command, args), [command, args]);
+    const kinds = [
+      { personal: true, name: "Moved personal", user: "me", file: join(userDir, "connections", "moved.toml") },
+      { personal: false, name: "Moved repository", user: "team", file: join(repo, ".spelaion", "connections", "moved.toml") },
+    ].map((kind) => ({
+      ...kind,
+      write: (port, own = "orders", other = "billing") => {
+        mkdirSync(dirname(kind.file), { recursive: true });
+        writeFileSync(kind.file, `schema_version = 1\nname = "${kind.name}"\nengine = "postgres"\nhost = "127.0.0.1"\nport = ${port}\ndatabase = "${own}"\ndatabases = ["${other}"]\nuser = "${kind.user}"\npassword = { secret = "prompt" }\n[tls]\nmode = "disable"\n`);
+      },
+    }));
+    // Each with a user of its own: with the same login, a database is only one connection's
+    // (ADR-074 point 3). Both are listed once the folder is added.
+    for (const { write } of kinds) write(first.port);
+    await addFolderFromMenu(repo);
+    await page.getByRole("group", { name: "Connections of moved-repo" }).getByRole("button", { name: "Review and trust" }).click();
+    await page.getByRole("dialog", { name: "Trust this repository?" }).getByRole("button", { name: "Trust", exact: true }).click();
+    await page.getByRole("dialog", { name: "Trust this repository?" }).waitFor({ state: "detached" });
+    for (const { personal, name, write } of kinds) {
+      for (const server of [first, second]) server.logins.length = 0;
+      const password = page.getByRole("dialog").filter({ hasText: `Password for ${name}` });
+      const typePassword = async (text) => {
+        await password.getByLabel("Password", { exact: true }).fill(text);
+        await password.getByRole("button", { name: "Connect", exact: true }).click();
+        await password.waitFor({ state: "detached" });
+      };
+      await page.locator(".connection-row", { hasText: name }).click({ button: "right" });
+      await page.getByRole("menuitem", { name: "New query", exact: true }).click();
+      await typePassword("typed-for-the-first");
+      await pickerShows("orders");
+      await picker.selectOption("billing");
+      await pickerShows("billing");
+      assert.deepEqual(new Set(first.logins.map((login) => login.password)), new Set(["typed-for-the-first"]));
+
+      // The file goes to the second server. Saying no leaves the tab where it was.
+      write(second.port);
+      const connections = await invoke("list_connections");
+      const asks = personal ? password : review;
+      await picker.selectOption("orders");
+      await asks.waitFor();
+      if (!personal) await shot("sdb-865-review-the-change");
+      await asks.getByRole("button", { name: personal ? "Cancel" : "Don't use it", exact: true }).click();
+      await asks.waitFor({ state: "detached" });
+      await pickerShows("billing");
+      await shownPanel.locator(".status-connected").waitFor();
+      assert.deepEqual(second.logins, [], "nothing goes to the second server before the user says so");
+
+      // Accepted, it asks for that server's password, and the tab is on its own database there.
+      await picker.selectOption("orders");
+      if (!personal) {
+        await review.getByRole("button", { name: "Accept the change" }).click();
+        await review.waitFor({ state: "detached" });
+      }
+      await typePassword("typed-for-the-second");
+      await pickerShows("orders");
+      await shownPanel.locator(".status-connected").waitFor();
+      assert.deepEqual(new Set(second.logins.map((login) => login.password)), new Set(["typed-for-the-second"]));
+      assert.equal(second.logins.at(-1).database, "orders");
+
+      // The explorer opens no dialog there: it says to connect again.
+      const { folder, id } = connections.find((connection) => connection.name === name);
+      const key = { folder, id };
+      const source = `sdb-865-${personal}`;
+      await invoke("connect", { session: source, connection: key, password: "typed-for-the-second", remember: false, editor: false });
+      write(first.port, "billing", "orders");
+      await invoke("list_connections");
+      first.logins.length = 0;
+      const refused = await page.evaluate((args) => window.__TAURI_INTERNALS__.invoke("connect_database", args).then(() => "opened", (error) => JSON.stringify(error)), { source, session: `${source}-other`, database: "billing" });
+      assert.match(refused, /disconnect it and connect again to open this database/);
+      assert.deepEqual(first.logins, []);
+      await invoke("disconnect", { session: source });
+
+      await page.locator(".tabbar .tab.active .close").click();
+      await page.waitForFunction((n) => document.querySelectorAll(".tabbar .tab").length === n, tabsBefore);
+    }
+    rmSync(kinds[0].file);
+    await closeFolderFromMenu("moved-repo");
+    for (const { name } of kinds) await page.locator(".connection-row", { hasText: name }).waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.querySelectorAll(".folder-group").length === 0);
+    await first.close();
+    await second.close();
+  }
+
   step("move a repository connection between folders: drag and drop, Move to folder…, still trusted");
   const shopBefore = readFileSync(shopFile, "utf8");
   const movedShop = join(demo, ".spelaion", "connections", "docker", "shop.toml");

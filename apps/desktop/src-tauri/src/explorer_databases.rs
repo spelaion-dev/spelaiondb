@@ -148,8 +148,9 @@ pub async fn connection_databases(
 /// the page asked about, rolls back). Refused while a run goes on. Nothing the user ran is run
 /// again; results the old session read stay, and are no longer editable (ADR-061: they are of
 /// that session). Answers the new session's server version, or that the connection's file now asks
-/// for a password that was not typed: the page then connects as a new tab does, and the old
-/// session stays until it has (SDB-853).
+/// for a password that was not typed (SDB-853), or cannot be used before the user reviews its
+/// change or fills in a variable (SDB-865): the page then connects as a new tab does, which asks,
+/// and the old session stays until it has.
 #[command]
 pub async fn change_tab_database(
     session: String,
@@ -203,9 +204,10 @@ pub async fn change_tab_database(
     .await;
     let opened = match opened {
         Ok(opened) => opened,
-        Err(OtherDatabaseError::Open(OpenError::PasswordRequired { .. })) => {
-            return Ok(FromSessionOutcome::ConnectAgain);
-        }
+        Err(
+            OtherDatabaseError::Open(OpenError::PasswordRequired { .. })
+            | OtherDatabaseError::Unusable(_),
+        ) => return Ok(FromSessionOutcome::ConnectAgain),
         Err(e) => {
             return Err(ConnectErrorItem::opening_other(
                 &e,
@@ -270,6 +272,9 @@ pub async fn change_tab_database(
     }
     Ok(FromSessionOutcome::Connected { server_version })
 }
+
+/// Why the explorer does not open a connection's own database once its file asks for something.
+const FILE_CHANGED: &str = "this connection's file changed since it was connected: disconnect it and connect again to open this database";
 
 /// Opens `database` of the connection whose explorer session is `source` as the session
 /// `session` (ADR-074 point 4): a new session, never a switch, with the connection's settings and
@@ -338,7 +343,12 @@ pub async fn connect_database(
         state.results.clone(),
     )
     .await
-    .map_err(|e| ConnectErrorItem::opening_other(&e, &RouteAddresses::of(&own.resolved)))?;
+    .map_err(|e| match e {
+        // Here nothing asks: the connection itself has to connect again (SDB-865).
+        OtherDatabaseError::Open(OpenError::PasswordRequired { .. })
+        | OtherDatabaseError::Unusable(_) => FILE_CHANGED.into(),
+        e => ConnectErrorItem::opening_other(&e, &RouteAddresses::of(&own.resolved)),
+    })?;
     // Kept with the session only if it is the one it was opened with.
     let password = carried_password(&own.resolved, &opened.resolved, password.as_ref());
     let mut sessions = state.sessions.lock().await;
