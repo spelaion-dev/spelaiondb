@@ -17069,17 +17069,17 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await mcp.waitFor({ state: "detached" });
 
   step("MCP server page: the header says what this computer proves, never that the server runs (SDB-609)", {
-    needs: ["MCP server page: a client is set up", "MCP server page, Activity"],
+    needs: ["MCP server page: a client is set up", "MCP server page, Security: default tool output", "MCP server page, Activity"],
   });
   {
     // ADR-104: the core reports how many AI clients' files have the server and the latest
     // recorded call; the app does not run the server, so the chip never says it is running.
-    // The Activity step cleared the log, and the first step set up Cursor (and Claude Desktop
-    // on Windows).
+    // The Activity step cleared the log, and the first step set up Cursor and Windsurf (and
+    // Claude Desktop on Windows).
     await page.getByRole("button", { name: "MCP server", exact: true }).click();
     const header = mcp.locator(".page-header");
     const chip = header.locator(".page-state .status-chip.status-chip-dot.mcp-server-state");
-    const clientsSetUp = process.platform === "win32" ? 2 : 1;
+    const clientsSetUp = process.platform === "win32" ? 3 : 2;
     await chip.filter({ hasText: new RegExp(`^Set up in ${clientsSetUp} AI clients?$`) }).waitFor();
     assert.match(await chip.getAttribute("title"), /No call is recorded\. The app does not run the server/);
     assert.equal(await header.getByText(/running/i).count(), 0, "the page never says the server is running");
