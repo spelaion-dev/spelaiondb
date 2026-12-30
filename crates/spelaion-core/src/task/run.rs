@@ -345,6 +345,25 @@ pub async fn run_task(
     cancel: &JobCancel,
     events: &(dyn Fn(TaskEvent) + Send + Sync),
 ) -> Result<TaskOutcome, TaskError> {
+    let never = std::future::pending();
+    run_task_until(task_id, origin, env, confirmed, cancel, events, never).await
+}
+
+/// What the history says of a run that was left before it stopped.
+const LEFT: &str = "it did not stop in time and was left: what the server was doing may go on";
+
+/// [`run_task`] for a program that must end soon after it was told to: once `left` resolves, a run
+/// that its cancel did not stop (its server answers nothing, not even to the cancel) is dropped
+/// where it is and recorded as cancelled. The caller stops the programs it used.
+pub async fn run_task_until(
+    task_id: i64,
+    origin: TaskOrigin,
+    env: &TaskEnv,
+    confirmed: bool,
+    cancel: &JobCancel,
+    events: &(dyn Fn(TaskEvent) + Send + Sync),
+    left: impl Future<Output = ()>,
+) -> Result<TaskOutcome, TaskError> {
     let store = Store::open(&spelaion_config::state_db(&env.user_dir))?;
     let stored = store
         .task(task_id)?
@@ -361,7 +380,11 @@ pub async fn run_task(
     ));
     let step = match TaskDocument::from_json(&stored.document) {
         Err(reason) => Step::Failed(format!("this task cannot be read: {reason}")),
-        Ok(document) => run_document(&document, env, confirmed, cancel, &log).await,
+        Ok(document) => tokio::select! {
+            biased;
+            step = run_document(&document, env, confirmed, cancel, &log) => step,
+            () = left => Step::Cancelled(LEFT.into()),
+        },
     };
     let (ending, summary, message) = match step {
         Step::Done(summary) => (TaskEnding::Succeeded, summary, None),

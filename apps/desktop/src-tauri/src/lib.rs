@@ -26,7 +26,8 @@ mod jobs;
 mod launch;
 mod library;
 mod log_viewer;
-#[cfg(target_os = "macos")]
+// Its rule is tested on every system: no pull request's CI builds the app on macOS.
+#[cfg(any(target_os = "macos", test))]
 mod mac_menu;
 mod mcp;
 mod notebook;
@@ -3262,8 +3263,8 @@ fn open_transactions(sessions: &HashMap<String, DesktopSession>) -> Vec<String> 
 /// looks for row edits not applied, queries running and open transactions, asks if there are any,
 /// and calls `quit_app` (at once when there is nothing to ask) or `quit_cancelled`. Nothing is
 /// committed or rolled back here. Also without sessions, since the open tabs may be impossible to
-/// save, which only the UI asks about (SDB-820). While its page does not listen yet and there are
-/// no sessions, nothing can be lost: it closes.
+/// save, which only the UI asks about (SDB-820). A page that does not listen yet, or is loading
+/// again, is asked once it does, unless nothing can be lost ([`nothing_to_lose`]): then it closes.
 ///
 /// The event loop never waits, not even for the sessions' lock. If a request was sent and the
 /// UI never said it got it (it is frozen), the next close request quits.
@@ -3293,6 +3294,18 @@ fn on_close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) {
             windows::WindowCloseRequested { install: false }.emit_to(window.app_handle(), label);
         return;
     }
+    match ask_to_quit(window.app_handle()) {
+        app_lifecycle::CloseDecision::Close => {}
+        app_lifecycle::CloseDecision::Stay | app_lifecycle::CloseDecision::AskTheUi => {
+            api.prevent_close();
+        }
+    }
+}
+
+/// The main window's close button, or ⌘Q, was pressed: whether the app ends now. When its page
+/// must decide, it has been asked.
+fn ask_to_quit(app: &AppHandle) -> app_lifecycle::CloseDecision {
+    let state = app.state::<AppState>();
     // A command holding the sessions means there are some: the UI decides. A lost session
     // counts here too: its tab may hold row edits not applied, which only the UI knows, and the
     // UI asks about those (its transaction is gone with its connection: `open_transactions`).
@@ -3301,21 +3314,29 @@ fn on_close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) {
         .try_lock()
         .map(|sessions| sessions.is_empty())
         .unwrap_or(false);
-    // A connection window may hold work its page knows about (SDB-30): quitting asks it first.
-    let nothing_to_ask = no_sessions
-        && !state.windows.listens(windows::MAIN)
-        && state.windows.connection_windows().is_empty();
-    match state.quit.close_requested(nothing_to_ask) {
-        app_lifecycle::CloseDecision::Close => return,
-        app_lifecycle::CloseDecision::Stay => {
-            api.prevent_close();
-            return;
-        }
-        app_lifecycle::CloseDecision::AskTheUi => {}
+    let decision = state.quit.close_requested(nothing_to_lose(
+        no_sessions,
+        state.windows.listens(windows::MAIN),
+        !state.windows.connection_windows().is_empty(),
+        &state.jobs,
+    ));
+    if decision == app_lifecycle::CloseDecision::AskTheUi {
+        // To the main window only: another window's page never answers for quitting.
+        let _ = QuitRequested {}.emit_to(app, windows::MAIN);
     }
-    api.prevent_close();
-    // To the main window only: another window's page never answers for quitting.
-    let _ = QuitRequested {}.emit_to(window.app_handle(), windows::MAIN);
+    decision
+}
+
+/// Whether the app may end without asking its page. Not while the page listens: only it knows
+/// whether the open tabs can be kept. Nor with a connection's window, which may hold work its own
+/// page knows about (SDB-30), nor while work runs that ending the app would cut (ADR-121).
+fn nothing_to_lose(
+    no_sessions: bool,
+    page_listens: bool,
+    connection_windows: bool,
+    jobs: &jobs::Jobs,
+) -> bool {
+    no_sessions && !page_listens && !connection_windows && jobs::cut_by_ending(jobs).is_empty()
 }
 
 /// A window is gone (SDB-30): a quit that waited for it hears so, the results windows it owned
@@ -4454,7 +4475,7 @@ async fn export_result(
         .results
         .stored(ResultId(result.into()))
         .map_err(|e| e.to_string())?;
-    let summary = tokio::task::spawn_blocking(move || {
+    let summary = jobs::write_listed(&state.jobs, jobs::JobKind::Export, move || {
         let stored = stored
             .read()
             .map_err(|_| "result lock poisoned".to_string())?;
@@ -8394,9 +8415,10 @@ pub fn run() {
         if let tauri::RunEvent::Opened { urls } = &event {
             launch::opened(app, urls);
         }
-        // Tauri exits without dropping the state: close every tunnel first, or a
-        // `kubectl port-forward` (ADR-015), a hop's command or what they started would
-        // outlive the app.
+        // Tauri exits without dropping the state: stop the vendors' tools and the plugins that
+        // run (SDB-830) and close every tunnel first, or a `pg_dump`, a plugin busy with a
+        // statement, a `kubectl port-forward` (ADR-015), a hop's command or what they started
+        // would outlive the app.
         if let tauri::RunEvent::Exit = event {
             let state = app.state::<AppState>();
             // The open tabs the core already has are written now, not in a second
@@ -8404,7 +8426,11 @@ pub fn run() {
             let tabs = state.tabs.clone();
             update::keep_before_end(tabs.flush());
             let tunnels = state.tunnels.clone();
-            tauri::async_runtime::block_on(tunnels.close_all());
+            tauri::async_runtime::block_on(futures_util::future::join3(
+                spelaion_core::backup::stop_running_tools(),
+                spelaion_core::plugins::stop_all(),
+                tunnels.close_all(),
+            ));
         }
     });
 }
@@ -8833,5 +8859,43 @@ mod connection_identity_tests {
         spelaion_config::delete_tunnel(&a, Source::Workspace, "new-a", &NoSecrets).unwrap();
         assert!(!base.join("a/.spelaion/tunnels/new-a.toml").exists());
         let _ = std::fs::remove_dir_all(base);
+    }
+}
+
+#[cfg(test)]
+mod ending_tests {
+    use super::*;
+
+    /// Read in the code, since no test here can end the app: on Windows the smoke test sees only
+    /// the plugins, because a tool's job ends it there whatever the app does.
+    #[test]
+    fn the_exit_stops_every_program_the_app_started() {
+        let code = include_str!("lib.rs");
+        let (_, exit) = code
+            .split_once("if let tauri::RunEvent::Exit = event {")
+            .expect("the app's exit");
+        let (exit, _) = exit.split_once("\n}").expect("the end of `run`");
+        for stops in [
+            "backup::stop_running_tools()",
+            "plugins::stop_all()",
+            "tunnels.close_all()",
+        ] {
+            assert!(exit.contains(stops), "the exit does not call {stops}");
+        }
+    }
+
+    #[test]
+    fn a_page_that_does_not_listen_is_not_a_reason_to_cut_work() {
+        let jobs = jobs::Jobs::new();
+        assert!(nothing_to_lose(true, false, false, &jobs));
+        assert!(!nothing_to_lose(false, false, false, &jobs), "a session");
+        assert!(!nothing_to_lose(true, true, false, &jobs), "its tabs");
+        assert!(!nothing_to_lose(true, false, true, &jobs), "another window");
+        // While the page loads again (SDB-830).
+        let import = jobs.start(jobs::JobKind::Import);
+        assert!(!nothing_to_lose(true, false, false, &jobs));
+        drop(import);
+        let _reading = jobs.start(jobs::JobKind::DataSearch);
+        assert!(nothing_to_lose(true, false, false, &jobs));
     }
 }

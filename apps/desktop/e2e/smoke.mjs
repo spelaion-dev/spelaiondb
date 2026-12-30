@@ -17481,6 +17481,16 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await cut.waitFor({ state: "detached" });
     assert.equal(app.exitCode, null, "Cancel keeps the app open");
     assert.ok(await endless.locator(".export-progress").isVisible(), "the export goes on");
+    // Installing an update asks the same (SDB-830).
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "install-requested", payload: {} }));
+    const cutToInstall = page.getByRole("dialog", { name: "Install the update while work is running?" });
+    await cutToInstall.waitFor();
+    assert.match(await cutToInstall.locator(".choice-message").innerText(), /will be cut short:\s+An export\s/);
+    await cutToInstall.getByRole("button", { name: "Install and stop it" }).waitFor();
+    await shotBoth("11d3-install-work-running");
+    await cutToInstall.getByRole("button", { name: "Cancel", exact: true }).click();
+    await cutToInstall.waitFor({ state: "detached" });
+    assert.ok(await endless.locator(".export-progress").isVisible(), "the export goes on");
     await endless.getByRole("button", { name: "Cancel export" }).click();
     await endless.locator(".export-progress").waitFor({ state: "detached" });
     await endless.getByRole("button", { name: "Close dialog" }).click();
@@ -17545,6 +17555,154 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await shown.getByText("No pending changes", { exact: true }).waitFor();
     await shown.getByRole("grid").press("Control+w");
     await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 0);
+  }
+
+  // Needs (e2e/steps.mjs): the DuckDB connection analytics.
+  step("quitting while an export of loaded rows, an import, a copy or a restore runs asks first; accepted, it stops them and quits (SDB-830)", { needs: ["DuckDB: a new database file, nested types as DuckDB writes them, two tabs on one file"] });
+  {
+    const forever = "with recursive forever(i) as (select 1 union all select i + 1 from forever) select i from forever";
+    // The close button asks about `what`, on its own, and Cancel leaves it running in `dialog`.
+    const asksAbout = async (what, dialog, running) => {
+      await running.waitFor();
+      requestClose(app.pid);
+      const question = page.getByRole("dialog", { name: "Quit while work is running?" });
+      await question.waitFor();
+      const text = await question.locator(".choice-message").innerText();
+      assert.ok(text.split("\n").includes(what), text);
+      await question.getByRole("button", { name: "Cancel", exact: true }).click();
+      await question.waitFor({ state: "detached" });
+      assert.equal(app.exitCode, null, "Cancel keeps the app open");
+      assert.ok(await running.isVisible(), `${what} goes on: ${await dialog.innerText()}`);
+    };
+    const node = (connectionName) => page.locator(".connection-row", { hasText: connectionName }).locator("xpath=..");
+    const expand = async (button) => {
+      await button.waitFor();
+      if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
+    };
+    const collapse = async (connectionName) => {
+      const toggle = page.getByRole("button", { name: `Expand or collapse ${connectionName}`, exact: true });
+      if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
+    };
+    const closeTab = async () => {
+      const count = await page.locator(".tabbar .tab").count();
+      await page.keyboard.press("Control+w");
+      await page.waitForFunction((n) => document.querySelectorAll(".tabbar .tab").length === n - 1, count);
+    };
+
+    // The export of the loaded rows, which cannot be cancelled: a workbook of a million rows.
+    const loaded = await newQuery(
+      "analytics",
+      "select range as id, 'item ' || range as name, range * 1.5 as price, 'some text to write ' || range as note from range(1000000) limit 1000000;",
+    );
+    await run(loaded);
+    await loaded.locator(ROWS, { hasText: "1,000,000 rows" }).waitFor({ timeout: 120_000 });
+    await loaded.locator(".export-button").getByRole("button", { name: "Export…" }).click();
+    const exporting = page.getByRole("dialog", { name: "Export result" });
+    await exporting.waitFor();
+    await chooseExportFormat(exporting, "xlsx");
+    await exporting.getByRole("radio", { name: /^The rows loaded/ }).check();
+    const workbookPath = join(userDir, "loaded.xlsx");
+    await page.evaluate((path) => { window.__spelaionSavePath = path; }, workbookPath);
+    await exporting.getByRole("button", { name: "Export…" }).click();
+    await asksAbout("An export", exporting, exporting.locator(".export-progress"));
+    await exporting.locator(".export-result").waitFor({ timeout: 120_000 });
+    await page.evaluate(() => delete window.__spelaionSavePath);
+    assert.ok(existsSync(workbookPath), "the export ended after the question");
+    await exporting.getByRole("button", { name: "Close dialog" }).click();
+    await exporting.waitFor({ state: "detached" });
+    rmSync(workbookPath);
+    await closeTab();
+
+    // An import long enough to be asked about: a million and a half rows into SQLite.
+    const longCsv = join(userDir, "long-import.csv");
+    {
+      const block = Array.from({ length: 1_000 }, (_, i) => `${i},name ${i},some text to read and write ${i}`).join("\n") + "\n";
+      writeFileSync(longCsv, "id,name,note\n" + block.repeat(1_500));
+    }
+    await expand(node("Shop (SQLite)").getByRole("button", { name: "Expand or collapse Shop (SQLite)", exact: true }));
+    await node("Shop (SQLite)").getByRole("treeitem", { name: "main", exact: true }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Import data into a new table…" }).click();
+    const importing = page.getByRole("dialog", { name: "Import data" });
+    await importing.waitFor();
+    await page.evaluate((path) => { window.__spelaionOpenPath = path; }, longCsv);
+    await importing.getByRole("button", { name: "Choose file…" }).click();
+    await importing.getByRole("region", { name: "Preview" }).locator("tbody tr").first().waitFor();
+    await page.evaluate(() => { delete window.__spelaionOpenPath; });
+    await importing.getByRole("button", { name: "Next", exact: true }).click();
+    await importing.getByRole("button", { name: "Review SQL…" }).click();
+    await importing.locator(".import-sql").waitFor();
+    await importing.getByRole("button", { name: "Import", exact: true }).click();
+    await asksAbout("An import", importing, importing.locator(".import-progress"));
+    await importing.getByRole("button", { name: "Cancel import" }).click();
+    await importing.locator(".import-result").waitFor();
+    await importing.getByRole("button", { name: "Close dialog" }).click();
+    await importing.waitFor({ state: "detached" });
+    rmSync(longCsv);
+
+    // A copy to another connection of a view that never ends.
+    const views = await newQuery("analytics", `create view endless as ${forever};`);
+    await run(views);
+    await views.getByText("Statement 1: OK", { exact: false }).first().waitFor();
+    await closeTab();
+    await expand(node("analytics").getByRole("button", { name: "Expand or collapse analytics", exact: true }));
+    await expand(node("analytics").getByRole("treeitem", { name: "main", exact: true }));
+    await expand(node("analytics").getByRole("treeitem", { name: "Views", exact: true }));
+    await node("analytics").getByRole("treeitem", { name: "endless", exact: true }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Copy to another connection…" }).click();
+    const copying = page.getByRole("dialog", { name: /^Copy main\.endless from analytics/ });
+    await copying.waitFor();
+    const target = copying.getByLabel("Connection");
+    await target.selectOption(await target.locator("option", { hasText: "Shop (SQLite)" }).first().getAttribute("value"));
+    await copying.locator("label.field", { hasText: /^Schema/ }).locator("select").locator("option", { hasText: "main" }).waitFor({ state: "attached" });
+    await copying.getByRole("textbox", { name: "New table", exact: true }).fill("endless_copy");
+    await copying.getByRole("button", { name: "Next", exact: true }).click();
+    await copying.locator("pre.import-sql", { hasText: "CREATE TABLE" }).waitFor();
+    await copying.getByRole("button", { name: "Copy", exact: true }).click();
+    await asksAbout("A copy of a table", copying, copying.locator(".import-progress"));
+    await copying.getByRole("button", { name: "Cancel copy" }).click();
+    await copying.locator(".import-result").waitFor();
+    await copying.getByRole("button", { name: "Close dialog" }).click();
+    await copying.waitFor({ state: "detached" });
+    await collapse("analytics");
+    await collapse("Shop (SQLite)");
+    // What both left goes again.
+    const cleaning = await newQuery("Shop (SQLite)", "drop table if exists long_import;\ndrop table if exists endless_copy;");
+    await run(cleaning);
+    const dropLeft = page.getByRole("dialog", { name: "Run these statements?" });
+    await dropLeft.getByRole("button", { name: "Run anyway" }).click();
+    await dropLeft.waitFor({ state: "detached" });
+    await cleaning.getByText("2 statements: 2 OK", { exact: false }).first().waitFor();
+    await closeTab();
+
+    // A restore: a DuckDB export whose schema never ends.
+    const endlessExport = join(userDir, "endless-export");
+    mkdirSync(endlessExport, { recursive: true });
+    writeFileSync(join(endlessExport, "schema.sql"), `CREATE TABLE endless_restore AS ${forever};\n`);
+    writeFileSync(join(endlessExport, "load.sql"), "");
+    await (await connectionMenu("analytics")).getByRole("menuitem", { name: "Restore…" }).click();
+    const restoring = page.getByRole("dialog", { name: "Restore into analytics" });
+    await restoring.waitFor();
+    await restoring.getByLabel("Backup file", { exact: true }).fill(endlessExport);
+    await restoring.getByRole("button", { name: "Restore…", exact: true }).click();
+    const confirmRestore = page.getByRole("dialog", { name: /^Restore into .*\?$/ });
+    await confirmRestore.getByRole("button", { name: "Restore", exact: true }).click();
+    await asksAbout("A restore", restoring, restoring.getByRole("button", { name: "Cancel restore" }));
+
+    // Accepted, it is stopped and the app quits, though it would never have ended.
+    const exitedCutting = once(app, "exit");
+    requestClose(app.pid);
+    await page.getByRole("dialog", { name: "Quit while work is running?" }).getByRole("button", { name: "Quit and stop it" }).click();
+    await Promise.race([exitedCutting, new Promise((_, reject) => setTimeout(() => reject(new Error("the app did not quit")), 15_000))]);
+    // DuckDB's plugin was busy with it: it does not go on without the app.
+    const goingOn = commandLines("spelaiondb-plugin-duckdb").filter((line) => line.includes(dirname(exe)));
+    assert.deepEqual(goingOn, [], "a plugin outlived the app");
+    await browser.close().catch(() => {});
+    app = startApp();
+    browser = await connect();
+    page = await appPage();
+    page.setDefaultTimeout(30_000);
+    await page.locator(".connection-row", { hasText: "analytics" }).waitFor();
+    rmSync(endlessExport, { recursive: true });
   }
 
   step("quitting or closing a folder with an ER diagram not saved asks first; Cancel keeps it (SDB-521)");

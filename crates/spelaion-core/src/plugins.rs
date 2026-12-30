@@ -26,6 +26,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 pub use spelaion_plugin_host::{Plugin, PluginDriver, PluginEvent};
 
@@ -162,6 +163,30 @@ pub async fn stop(program: &Path) {
     }
 }
 
+/// The longest [`stop_all`] waits: a little over what a plugin has to end by itself before it is
+/// killed. One that is only starting may take longer to stop, and has nothing to go on with.
+const STOP_ALL_WAIT: Duration = Duration::from_secs(7);
+
+/// Stops every plugin of this program, all at once, as [`stop`] does: for whoever is about to end
+/// the program (ADR-041, point 3). Its input closing is not enough for one that is busy, which
+/// would go on with a statement nobody waits for (SDB-830).
+pub async fn stop_all() {
+    let plugins = registered_plugins();
+    let stopping = futures_util::future::join_all(plugins.iter().map(Plugin::stop));
+    let _ = tokio::time::timeout(STOP_ALL_WAIT, stopping).await;
+}
+
+/// Every plugin this program knows, running or not.
+fn registered_plugins() -> Vec<Plugin> {
+    PLUGINS
+        .get_or_init(Default::default)
+        .lock()
+        .expect("lock poisoned")
+        .values()
+        .cloned()
+        .collect()
+}
+
 /// A plugin whose process runs now, and what it uses (SDB-399).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunningPlugin {
@@ -173,15 +198,8 @@ pub struct RunningPlugin {
 /// The plugins of this program whose process runs now, with their memory, processor time and
 /// sessions, read from the operating system for each process. Nothing is started.
 pub async fn running() -> Vec<RunningPlugin> {
-    let plugins: Vec<Plugin> = PLUGINS
-        .get_or_init(Default::default)
-        .lock()
-        .expect("lock poisoned")
-        .values()
-        .cloned()
-        .collect();
     let mut out = Vec::new();
-    for plugin in plugins {
+    for plugin in registered_plugins() {
         if let Some(usage) = plugin.usage().await {
             out.push(RunningPlugin {
                 program: plugin.program().to_path_buf(),

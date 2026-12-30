@@ -48,7 +48,8 @@
     the Plugins page asks again only once it has its answer; elsewhere a plugin that starts
     another program must become it (`exec`), or only its own process is counted. The test plugin's
     `child MIB` starts such a child. The core lists them (`plugins::running`) and Settings › Plugins' Restart is
-    `plugins::stop`. `conformance.rs` is the set a plugin runs against itself in its own CI
+    `plugins::stop`. The app's exit is `plugins::stop_all` (SDB-830): a plugin busy with a
+    statement does not end because its input closes. `conformance.rs` is the set a plugin runs against itself in its own CI
     (ADR-042).
   `crates/spelaion-test-plugin` is a made-up engine served as a plugin, never shipped; its
   `tests/protocol.rs` runs the protocol end to end (results, credit, cancel, a plugin that

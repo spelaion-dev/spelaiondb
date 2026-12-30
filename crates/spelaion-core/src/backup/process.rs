@@ -1,12 +1,16 @@
 //! Running one tool (ADR-049): an argument list, never a shell; the password only in its
 //! environment; its standard output written to a file or logged, a file fed to its standard
-//! input, every log line redacted; stopped by a cancel.
+//! input, every log line redacted; stopped by a cancel, and by the app's end
+//! ([`stop_running_tools`]), with every process it started: `pg_dump --jobs` and `pg_restore
+//! --jobs` start one for each job on Unix.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use spelaion_driver_api::Secret;
+use spelaion_ssh::{Console, ProcessTree};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
@@ -71,6 +75,46 @@ pub(crate) enum RunEnd {
     Cancelled,
 }
 
+/// The tools running now. A program ends without dropping what it holds, so on Unix nothing else
+/// would stop them then; on Windows each one's job ends with the program (SDB-830).
+static RUNNING: Mutex<Vec<(u64, ProcessTree)>> = Mutex::new(Vec::new());
+
+/// A tool in [`RUNNING`], until this is dropped.
+struct Listed(u64);
+
+impl Listed {
+    fn add(tree: &ProcessTree) -> Self {
+        let mut running = RUNNING.lock().expect("lock poisoned");
+        let id = running.last().map_or(0, |(id, _)| id + 1);
+        running.push((id, tree.clone()));
+        Self(id)
+    }
+}
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        // Never panics while it unwinds.
+        let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        running.retain(|(id, _)| *id != self.0);
+    }
+}
+
+/// Stops every backup and restore tool that runs, with what each one started, and waits a moment
+/// until they are gone: for whoever is about to end the program.
+pub async fn stop_running_tools() {
+    let running: Vec<ProcessTree> = {
+        let running = RUNNING.lock().expect("lock poisoned");
+        running.iter().map(|(_, tree)| tree.clone()).collect()
+    };
+    for tree in &running {
+        tree.kill();
+    }
+    let gone = running
+        .iter()
+        .map(|tree| tree.wait_gone(ProcessTree::STOP_WAIT));
+    futures_util::future::join_all(gone).await;
+}
+
 /// The longest log line kept.
 const LINE_MAX: usize = 4000;
 /// The tool's last lines, for the failure message.
@@ -110,19 +154,18 @@ pub(crate) async fn run_tool(
             Input::File(_) => Stdio::piped(),
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .stderr(Stdio::piped());
     for (name, value) in &run.env {
         command.env(name, value.expose());
     }
-    no_window(&mut command);
     events(BackupEvent::Started {
         command_line: redactor.redact(&command_line(&run.program, &run.args)),
     });
     if cancel.is_cancelled() {
         return Ok(RunEnd::Cancelled);
     }
-    let mut child = command.spawn()?;
+    let (mut child, tree) = ProcessTree::spawn(&mut command, Console::Hidden)?;
+    let _listed = Listed::add(&tree);
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let stdin = child.stdin.take();
@@ -171,21 +214,24 @@ pub(crate) async fn run_tool(
                 _ => Ok(()),
             }
         };
-        let (stderr_done, written, fed, status) =
-            tokio::join!(stderr_task, stdout_task, stdin_task, child.wait());
-        (stderr_done, written, fed, status)
+        // Not reaped yet: until its output is read, a cancel may still stop what it started.
+        let (stderr_done, written, fed, ()) =
+            tokio::join!(stderr_task, stdout_task, stdin_task, tree.ended(&mut child));
+        (stderr_done, written, fed)
     };
     let finished = tokio::select! {
         biased;
         () = cancel.cancelled() => None,
         done = work => Some(done),
     };
-    let Some((stderr_done, written, fed, status)) = finished else {
+    // Stopped by `stop_running_tools`: on Windows it would read as a tool that finished well.
+    let finished = finished.filter(|_| !tree.killed());
+    let Some((stderr_done, written, fed)) = finished else {
         // Killed and waited for, so its files are closed before the caller removes them.
-        let _ = child.kill().await;
+        tree.stop(&mut child).await;
         return Ok(RunEnd::Cancelled);
     };
-    let status = status?;
+    let status = tree.wait(&mut child).await?;
     stderr_done?;
     if !status.success() {
         let code = status

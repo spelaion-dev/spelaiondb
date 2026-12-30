@@ -57,6 +57,8 @@
   argument list (never the password: it goes in `PGPASSWORD` / `MYSQL_PWD`), `process.rs` starts
   the tool without a shell, writes its output to `<name>.part` (renamed when it succeeds), feeds
   a restore's file to it and passes every log line through the connection test's `Redactor`.
+  A tool runs in a `ProcessTree`, so a cancel also stops what it started; the app's exit calls
+  `stop_running_tools`, since on Unix nothing else would (SDB-830, `tests/backup_tools.rs`).
   A restore is refused on a read-only connection and unless confirmed. `embedded.rs` is SQLite's
   `VACUUM INTO` and DuckDB's `EXPORT` / `IMPORT DATABASE` in a session of their own, and
   `run_file.rs` runs an `.sql` file there (ADR-036's decoding, the engine's splitter, statements
@@ -85,6 +87,10 @@
   its own through the same job functions and records the ending with the log, every line
   through the run's `Redactor`. An export never writes over a file (`free_path`). The tests
   with databases are `apps/cli/tests/task.rs` (the app's run and the real binary).
+  `run_task_until` is for a program that must end soon after it is told to (`spelaiondb task run`,
+  SDB-830): a run its cancel did not stop is dropped and recorded as cancelled. The command then
+  stops its tools, plugins and tunnels itself and exits without returning, which would wait for what
+  a stuck server holds (`apps/cli/tests/task.rs`, with a server that lets in and never answers).
   `conn_test.rs` is the connection test (ADR-032): one step at a time (resolve, proxy, each
   hop through `Tunnel::connect_observed`, Kubernetes, reaching the target with
   `Tunnel::probe`, login and session setup with the same safeguards as opening a session), its own
