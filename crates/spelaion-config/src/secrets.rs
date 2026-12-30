@@ -143,7 +143,8 @@ pub trait SecretBackend: Send + Sync {
     fn keychain_get(&self, account: &str) -> Result<Option<String>, String>;
     /// Writes an entry. Callers go through [`store`], which also reads it back.
     fn keychain_set(&self, account: &str, secret: &str) -> Result<(), String>;
-    /// Deletes an entry; does not fail if it does not exist.
+    /// Deletes an entry, wherever [`Self::keychain_get`] would find it: nothing is read under
+    /// `account` afterwards. Does not fail if it does not exist.
     fn keychain_delete(&self, account: &str) -> Result<(), String>;
     fn env(&self, name: &str) -> Option<String>;
     /// Runs a program and returns its standard output, within the backend's time limit
@@ -281,11 +282,13 @@ pub(crate) fn forget_own(
     config: &crate::load::Config,
     account: &str,
 ) -> Result<(), String> {
-    forget(backend, account)?;
-    match crate::accounts::legacy_account(config, account) {
+    // Both are tried: one that stays does not keep the other.
+    let own = forget(backend, account);
+    let legacy = match crate::accounts::legacy_account(config, account) {
         Some(legacy) => forget(backend, &legacy),
         None => Ok(()),
-    }
+    };
+    own.and(legacy)
 }
 
 /// The passphrase remembered for the SSH key file at `key` (ADR-090), if there is a keychain
@@ -452,10 +455,13 @@ impl SecretBackend for SystemBackend {
     }
 
     fn keychain_delete(&self, account: &str) -> Result<(), String> {
-        match keychain_entry(account)?.delete_credential() {
-            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-            Err(e) => Err(e.to_string()),
-        }
+        // One saved before the rename too, or the next read would copy it back.
+        crate::migrate::keychain_delete_with_old(account, KEYCHAIN_SERVICE, |service, account| {
+            match service_entry(service, account)?.delete_credential() {
+                Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
+                Err(e) => Err(e.to_string()),
+            }
+        })
     }
 
     fn keychain_available(&self) -> bool {
