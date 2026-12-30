@@ -1608,6 +1608,50 @@ try {
     await secondGroup.getByRole("button", { name: "Close second-repo" }).click();
     await page.waitForFunction(() => document.querySelectorAll(".folder-group").length === 0);
     await page.evaluate(() => { window.fetch = window.__spelaionRealFetch; delete window.__spelaionRealFetch; delete window.__spelaionFailing; });
+    // A folder opened on a branch without its `.spelaion` has kept tabs that nobody has read: they
+    // come back when the branch with it does, and nothing is written over them before (SDB-829).
+    const itsConfiguration = join(second, ".spelaion");
+    const otherBranch = join(second, "spelaion-of-another-branch");
+    await addFolderFromMenu(second);
+    await secondRow.locator(".label").dblclick();
+    await page.waitForFunction((count) => document.querySelectorAll(".tabbar .tab").length === count, tabsBefore + 1);
+    await folderText.click();
+    await page.keyboard.insertText("select 'kept across branches';");
+    await page.locator(".tab-panel:not([hidden])").getByText("Could not connect", { exact: false }).waitFor();
+    for (const again of ["the folder is opened again", "something else reads the connections"]) {
+      await secondGroup.getByRole("button", { name: "Close second-repo" }).click();
+      await page.waitForFunction((count) => document.querySelectorAll(".tabbar .tab").length === count, tabsBefore);
+      renameSync(itsConfiguration, otherBranch);
+      await addFolderFromMenu(second);
+      await secondGroup.waitFor();
+      assert.equal(await secondRow.count(), 0, "opened without connections");
+      assert.equal(await page.locator(".tabbar .tab").count(), tabsBefore);
+      renameSync(otherBranch, itsConfiguration);
+      if (again === "something else reads the connections") {
+        await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("list_connections"));
+        // The page sends its tabs a moment after they change (`SEND_DELAY_MS`).
+        await page.keyboard.press("Control+t");
+        await page.waitForTimeout(1_000);
+        await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("flush_tabs"));
+        await page.keyboard.press("Control+w");
+        await page.waitForFunction((count) => document.querySelectorAll(".tabbar .tab").length === count, tabsBefore);
+      }
+      await addFolderFromMenu(second);
+      await secondRow.waitFor();
+      await page.waitForFunction((count) => document.querySelectorAll(".tabbar .tab").length === count, tabsBefore + 1)
+        .catch(() => assert.fail(`the folder's kept tab did not come back when ${again}`));
+      await page.locator(".tabbar .tab").last().click();
+      assert.match(await folderText.innerText(), /kept across branches/);
+    }
+    // Read once: reading the connections again brings no second copy.
+    await addFolderFromMenu(second);
+    await page.waitForTimeout(1_000);
+    assert.equal(await page.locator(".tabbar .tab").count(), tabsBefore + 1);
+    await page.locator(".tabbar .tab").last().click();
+    await page.keyboard.press("Control+w");
+    await page.waitForFunction((count) => document.querySelectorAll(".tabbar .tab").length === count, tabsBefore);
+    await secondGroup.getByRole("button", { name: "Close second-repo" }).click();
+    await page.waitForFunction(() => document.querySelectorAll(".folder-group").length === 0);
   }
 
   step("move a repository connection between folders: drag and drop, Move to folder…, still trusted");
@@ -15498,6 +15542,24 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.keyboard.insertText("-- unsaved line");
     await page.locator(".tabbar .tab.active .tab-unsaved").waitFor();
     assert.equal(await page.locator(".tabbar .tab").count(), 3);
+    // Another folder has a kept tab, and the app starts with it open on a branch without its
+    // `.spelaion` (SDB-829, checked after the restart).
+    mkdirSync(join(elsewhere, ".spelaion", "connections"), { recursive: true });
+    writeFileSync(join(elsewhere, ".spelaion", "connections", "branch.toml"), 'schema_version = 1\nname = "On a branch"\nengine = "sqlite"\ndatabase = "missing/branch.db"\n');
+    await addFolderFromMenu(elsewhere);
+    await page.locator(".connection-row", { hasText: "On a branch" }).locator(".label").dblclick();
+    await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 4);
+    await page.getByRole("dialog", { name: "Trust this repository?" }).getByRole("button", { name: "Don't trust" }).click();
+    await page.locator(".tab-panel:not([hidden]) .status-connecting").waitFor({ state: "detached" });
+    await page.locator(".tab-panel:not([hidden]) .cm-content").click();
+    await page.keyboard.insertText("select 'kept across a start';");
+    await closeFolderFromMenu("tabs-elsewhere");
+    await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 3);
+    renameSync(join(elsewhere, ".spelaion"), join(elsewhere, "spelaion-of-another-branch"));
+    await addFolderFromMenu(elsewhere);
+    await page.getByRole("group", { name: "Connections of tabs-elsewhere" }).waitFor();
+    await page.locator(".tabbar .tab", { hasText: "restart.sql" }).click();
+    await page.locator(".tabbar .tab.active .tab-label", { hasText: "restart.sql" }).waitFor();
     // The core writes the tabs at most 1.25 s after a change; the app is then killed (as a
     // crash would) unless it closes cleanly below.
     await page.waitForTimeout(2_000);
@@ -15576,6 +15638,23 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   assert.equal(await savedLanguage(), "es");
   await setLanguage("en");
   await setTheme("system", systemTheme);
+  {
+    // The folder that was open without its `.spelaion` has it again: its tab comes back (SDB-829).
+    const elsewhere = join(userDir, "tabs-elsewhere");
+    renameSync(join(elsewhere, "spelaion-of-another-branch"), join(elsewhere, ".spelaion"));
+    await addFolderFromMenu(elsewhere);
+    await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 4);
+    await closeFolderFromMenu("tabs-elsewhere");
+    await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 3);
+    await addFolderFromMenu(elsewhere);
+    await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 4);
+    await page.locator(".tabbar .tab").last().click();
+    assert.match(await page.locator(".tab-panel:not([hidden]) .cm-content").innerText(), /kept across a start/);
+    await closeFolderFromMenu("tabs-elsewhere");
+    await page.waitForFunction(() => document.querySelectorAll(".folder-group").length === 0);
+    await page.locator(".tabbar .tab", { hasText: "restart.sql" }).click();
+    await page.locator(".tabbar .tab.active .tab-label", { hasText: "restart.sql" }).waitFor();
+  }
   {
     // With no connection open too, tabs that cannot be saved are asked about before quitting
     // (SDB-820): those whose text is nowhere else, so not a file without changes.

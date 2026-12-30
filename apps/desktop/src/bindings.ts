@@ -418,15 +418,16 @@ export const commands = {
 	 *  one comes back disconnected, in the window's order, with its text and a note when its
 	 *  connection or file is gone. A connection is looked up in the folder the tab was kept under
 	 *  (and personal ones among the personal connections), never in another folder. Nothing is run.
-	 *  With `folder` (an open folder's root, as listed), only that folder's tabs: it was just
-	 *  opened beside the others, whose tabs are on screen.
+	 *  With `folder` (an open folder's root, as listed), only that folder's tabs, and none if the
+	 *  window has them already: the others' are on screen. Without it, the page starts with no tabs.
 	 */
 	restoreTabsForWorkspace: (folder: string | null) => typedError<RestoredTabsItem_Serialize, string>(__TAURI_INVOKE("restore_tabs_for_workspace", { folder })),
 	/**
 	 *  The window's tabs as they are now, in the tab bar's order (ADR-075): the core keeps each
 	 *  under its connection's folder, or under the window's key, and writes them within a second
 	 *  (ADR-036). Closed folders keep the tabs they had, and so does an open one whose kept tabs the
-	 *  page does not have: it fails when there are new tabs of it, which are not kept (SDB-827).
+	 *  page does not have: it fails when there are new tabs of it, which are not kept (SDB-827,
+	 *  SDB-829).
 	 */
 	saveTabs: (tabs: OpenTabItem_Deserialize[], active: number | null) => typedError<null, string>(__TAURI_INVOKE("save_tabs", { tabs, active })),
 	/**
@@ -434,6 +435,12 @@ export const commands = {
 	 *  be read: the window's replace them from now on (SDB-827).
 	 */
 	discardKeptTabs: (folder: string | null) => typedError<null, string>(__TAURI_INVOKE("discard_kept_tabs", { folder })),
+	/**
+	 *  The open folders (their roots, as listed) with kept tabs that the window has not read, to read
+	 *  them with `restore_tabs_for_workspace`: just opened, or a repository only since then, as when
+	 *  its branch with `.spelaion` comes back (SDB-829).
+	 */
+	foldersWithUnreadTabs: () => typedError<string[], string>(__TAURI_INVOKE("folders_with_unread_tabs")),
 	/**  Writes the tabs waiting now (before switching folders). */
 	flushTabs: () => typedError<null, string>(__TAURI_INVOKE("flush_tabs")),
 	/**
@@ -1743,11 +1750,6 @@ export const events = {
 export type AddedFolderItem = {
 	/**  Its canonical root, as `OpenFolderItem::root` names it. */
 	root: string,
-	/**
-	 *  The window does not have its kept tabs, because it was not open before or because they
-	 *  could not be read then: they come back now (`restore_tabs_for_workspace`).
-	 */
-	tabsUnread: boolean,
 	folders: OpenFolderItem[],
 };
 

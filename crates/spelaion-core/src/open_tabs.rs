@@ -188,49 +188,49 @@ pub fn window_sets(
     sets.into_iter().collect()
 }
 
-/// The folders opened whose kept tabs the window does not have yet: they could not be read, or
-/// opening the folder failed before (SDB-827). Until they are read, or the person gives them up,
-/// nothing is written over them.
+/// The workspaces whose kept tabs the window has: it read them, or the person gave them up
+/// (SDB-827). Nothing is written over the tabs of any other, whatever the reason they were not
+/// read: also of a folder that becomes a repository while it is open, as when its branch with
+/// `.spelaion` comes back (SDB-829).
 #[derive(Debug, Default)]
-pub struct UnreadTabs(std::sync::Mutex<BTreeSet<String>>);
+pub struct WindowTabs(std::sync::Mutex<BTreeSet<String>>);
 
-impl UnreadTabs {
-    /// `folder` was just opened: the window does not have its tabs.
-    pub fn opened(&self, folder: &str) {
-        self.folders().insert(folder.to_owned());
+impl WindowTabs {
+    /// The window starts again, with no tabs.
+    pub fn started(&self) {
+        self.workspaces().clear();
     }
 
-    /// The window has the tabs of `folder` (of every folder with `None`), they were given up, or
-    /// the folder closed.
-    pub fn settled(&self, folder: Option<&str>) {
-        match folder {
-            Some(folder) => {
-                self.folders().remove(folder);
-            }
-            None => self.folders().clear(),
-        }
+    /// The window has the tabs of `workspace`, or they were given up.
+    pub fn settled(&self, workspace: &str) {
+        self.workspaces().insert(workspace.to_owned());
     }
 
-    pub fn contains(&self, folder: &str) -> bool {
-        self.folders().contains(folder)
+    /// The folder closed, and the window let go of its tabs.
+    pub fn closed(&self, workspace: &str) {
+        self.workspaces().remove(workspace);
     }
 
-    /// Takes the sets of those folders out of `sets`, which are the ones to write, and returns
-    /// which of them had tabs: those are not kept.
-    pub fn take_out(&self, sets: &mut Vec<(String, SavedTabs)>) -> Vec<String> {
-        let unread = self.folders();
+    pub fn has(&self, workspace: &str) -> bool {
+        self.workspaces().contains(workspace)
+    }
+
+    /// Takes out of `sets`, which are the ones to write, those of the workspaces whose kept tabs
+    /// the window does not have, and returns which of them had tabs: those are not kept.
+    pub fn take_out_unread(&self, sets: &mut Vec<(String, SavedTabs)>) -> Vec<String> {
+        let read = self.workspaces();
         let mut not_kept = Vec::new();
-        sets.retain(|(folder, set)| {
-            let held = unread.contains(folder);
-            if held && !set.tabs.is_empty() {
-                not_kept.push(folder.clone());
+        sets.retain(|(workspace, set)| {
+            let write = read.contains(workspace);
+            if !write && !set.tabs.is_empty() {
+                not_kept.push(workspace.clone());
             }
-            !held
+            write
         });
         not_kept
     }
 
-    fn folders(&self) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
+    fn workspaces(&self) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
         self.0.lock().expect("lock poisoned")
     }
 }
@@ -808,27 +808,65 @@ mod tests {
         store
             .save_window_tabs(&window_sets(&both, kept_before, None))
             .unwrap();
-        let unread = UnreadTabs::default();
-        unread.opened("/a");
+        let has = WindowTabs::default();
+        has.settled("");
+        has.settled("/b");
 
         // The window has none of its tabs, and then a new one: neither is written over them, and
         // the new one is said not to be kept. The other folder's are written.
         let mut sets = window_sets(&both, window(&[("b1", Some("orders"), Some("/b"))]), None);
-        assert!(unread.take_out(&mut sets).is_empty());
+        assert!(has.take_out_unread(&mut sets).is_empty());
         store.save_window_tabs(&sets).unwrap();
         let new = window(&[("a2", Some("orders"), Some("/a"))]);
         let mut sets = window_sets(&both, new.clone(), None);
-        assert_eq!(unread.take_out(&mut sets), ["/a"]);
+        assert_eq!(has.take_out_unread(&mut sets), ["/a"]);
         assert_eq!(store.open_tabs("/a").unwrap().tabs[0].text, "a1");
         assert_eq!(store.open_tabs("/b").unwrap().tabs[0].text, "b1");
 
         // Once they are read, or given up, the window's are the ones kept.
-        unread.settled(Some("/a"));
-        assert!(!unread.contains("/a"));
+        has.settled("/a");
+        assert!(has.has("/a"));
         let mut sets = window_sets(&both, new, None);
-        assert!(unread.take_out(&mut sets).is_empty());
+        assert!(has.take_out_unread(&mut sets).is_empty());
         store.save_window_tabs(&sets).unwrap();
         assert_eq!(store.open_tabs("/a").unwrap().tabs[0].text, "a2");
+    }
+
+    /// The folder was open already, on a branch without its `.spelaion`, when the window read the
+    /// kept tabs of every open one (SDB-829).
+    #[test]
+    fn a_folder_that_becomes_a_repository_while_open_keeps_its_tabs() {
+        let dir = temp("late-repository");
+        let mut store = Store::open(&dir.join("state.db")).unwrap();
+        let with_a = ["/a".to_string(), String::new()];
+        let kept_before = window(&[("a1", Some("orders"), Some("/a"))]);
+        store
+            .save_window_tabs(&window_sets(&with_a, kept_before, None))
+            .unwrap();
+        let has = WindowTabs::default();
+        has.settled("");
+        let mut save = |open: &[String], tabs| {
+            let mut sets = window_sets(open, tabs, None);
+            assert!(has.take_out_unread(&mut sets).is_empty());
+            store.save_window_tabs(&sets).unwrap();
+            store.open_tabs("/a").unwrap().tabs.len()
+        };
+
+        let mine = window(&[("mine", None, None)]);
+        assert_eq!(save(&[String::new()], mine.clone()), 1);
+        // Its `.spelaion` is there again: the window has none of its tabs, and does not know.
+        assert_eq!(save(&with_a, mine.clone()), 1);
+        // Read by a page that then started again without the folder's `.spelaion`.
+        has.settled("/a");
+        has.started();
+        has.settled("");
+        assert_eq!(save(&with_a, mine.clone()), 1);
+        // Read and closed one by one, it keeps none; closed with its folder, the ones it had.
+        has.settled("/a");
+        has.closed("/a");
+        assert_eq!(save(&with_a, mine.clone()), 1);
+        has.settled("/a");
+        assert_eq!(save(&with_a, mine), 0);
     }
 
     #[test]
