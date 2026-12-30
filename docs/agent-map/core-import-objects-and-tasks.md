@@ -59,6 +59,8 @@
   a restore's file to it and passes every log line through the connection test's `Redactor`.
   A tool runs in a `ProcessTree`, so a cancel also stops what it started; the app's exit calls
   `stop_running_tools`, since on Unix nothing else would (SDB-830, `tests/backup_tools.rs`).
+  No tool may ask for a password, since nobody could answer: `args::refuse_password_prompt` refuses
+  the extra arguments that make it (`-W`, a bare `-p`) before it starts (SDB-841).
   `spelaiondb task run` ends the same way when it is told to (`stop_when_told` in the CLI's
   `task.rs`, `tests/task.rs`): nothing on that path may wait for the server, a secret's command or
   whoever reads its output, so it writes with `say`, never `eprintln!`, which panics on a closed
