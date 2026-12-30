@@ -154,11 +154,16 @@
   `position`), closing takes its tabs out without letting Ctrl+Shift+T reopen them, once the core
   closed it. The core's `WindowTabs` (SDB-827, SDB-829) knows whose kept tabs the window has:
   those `restore_tabs_for_workspace` gave it or `discard_kept_tabs` gave up. `save_tabs` writes
-  nothing of any other folder, and fails when there are new tabs of it, so a new way of opening a
+  nothing of any other folder, and answers which of them have new tabs, the only ones that quitting
+  or closing such a folder then names (`NotKept`, SDB-830), so a new way of opening a
   folder, or a folder that becomes a repository while it is open (its branch with `.spelaion`
   comes back), loses nothing. `folders_with_unread_tabs` lists them, by root; `folders.ts` asks
   each time the folders were read again (`readTabsOfNewRepositories`) and reads them, but those
-  the person left for later, which wait until the folder is opened again. Closing
+  the person left for later, which wait until the folder is opened again. At the start folders change
+  only once the tabs of last time are read (`whileFoldersChange`). A disk that does not answer holds
+  neither for more than 10 seconds (SDB-830): `add_folder` reads the folder without the lock
+  (`ReadFolder::read_in_time`) and fails, and a tab whose file is there comes back with its kept text,
+  as unsaved (`files_now`). Closing
   asks only about that folder's tabs (`confirmLeaving`'s `among`). `confirmLeaving` (quitting,
   installing an update,
   a folder closing, a connection window closing) also lists diagram tabs whose `diagramModified`
