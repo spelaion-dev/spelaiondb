@@ -42,8 +42,10 @@ pub fn source_session(
 
 /// The password typed for `old`'s session, if it may be used to open `new` (the connection
 /// resolved again after an edit): only when `new` still asks for one and logs in as the same
-/// user on the same server through the same route. A password is never sent anywhere it was
-/// not typed for; `None` means `new` opens as a new connection does (its keychain entry, its
+/// user on the same server through the same route. On Kubernetes that is also the same
+/// `kubeconfig`: another file can give another cluster under the same context name (SDB-860). A
+/// weaker TLS mode does not ask again: it is the same server, and the edit is the user's own or
+/// one they reviewed. A password is never sent anywhere it was not typed for; `None` means `new` opens as a new connection does (its keychain entry, its
 /// variable, or asking).
 pub fn carried_password(
     old: &ResolvedConnection,
@@ -53,10 +55,13 @@ pub fn carried_password(
     let typed = typed?;
     let both_ask = matches!(old.password, Password::Prompt { .. })
         && matches!(new.password, Password::Prompt { .. });
-    (both_ask && same_login(old, new)).then(|| typed.clone())
+    let kubeconfig = |c: &ResolvedConnection| c.kubernetes.as_ref().map(|k| k.kubeconfig.clone());
+    (both_ask && same_login(old, new) && kubeconfig(old) == kubeconfig(new)).then(|| typed.clone())
 }
 
-/// The same engine, server, user and route (tunnel hops, proxy, SSM, Kubernetes).
+/// The same engine, server, user and route (tunnel hops, proxy, SSM, Kubernetes). It says
+/// nothing of the `kubeconfig`: whether a database belongs to another connection (ADR-074 point 3)
+/// is asked with this, and two files may well be the same cluster, so when in doubt it does.
 pub(crate) fn same_login(old: &ResolvedConnection, new: &ResolvedConnection) -> bool {
     let target = |c: &ResolvedConnection| {
         (

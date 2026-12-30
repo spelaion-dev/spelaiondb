@@ -8,13 +8,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use spelaion_config::{
-    ConnectionDraft, ConnectionId, ResolvedConnection, Resolver, Source, SystemBackend, TrustStore,
-    load, update_connection,
+    ConnectionDraft, ConnectionId, ResolveError, ResolvedConnection, Resolver, Source,
+    SystemBackend, TrustStore, load, update_connection,
 };
 use spelaion_core::session_source::{SourceSession, carried_password, source_session};
 use spelaion_core::{
     Configuration, Engines, OpenConnection, OpenError, OpenOptions, OtherDatabaseError,
-    ResultStore, TunnelPool, change_session_database, open_connection,
+    ResultStore, TunnelPool, change_session_database, database_owner, open_connection,
 };
 use spelaion_driver_api::{ConnectParams, Connection, Driver, DriverError, Secret};
 use spelaion_driver_sqlite::SqliteDriver;
@@ -215,6 +215,9 @@ fn the_typed_password_goes_only_to_the_same_login_on_the_same_route() {
         carried_password(&old, &same, Some(&typed)).map(|s| s.expose().to_string()),
         Some("typed-for-db.internal".into())
     );
+    // Nor does its TLS mode: it is the same server (SDB-860).
+    let tls = resolved(&format!("{base}[tls]\nmode = \"disable\"\n"));
+    assert!(carried_password(&old, &tls, Some(&typed)).is_some());
     // Nothing typed, nothing carried.
     assert!(carried_password(&old, &same, None).is_none());
 
@@ -245,6 +248,22 @@ fn the_typed_password_goes_only_to_the_same_login_on_the_same_route() {
         assert!(
             carried_password(&old, &new, Some(&typed)).is_none(),
             "{what}: the typed password went to a changed login"
+        );
+    }
+    // SDB-860: a context of the same name in another file may be another cluster.
+    let cluster = |kubeconfig: &str| {
+        resolved(&base.replace(
+            "tunnel = \"jump\"\n",
+            &format!("[kubernetes]\ncontext = \"prod\"\nresource = \"svc/db\"\n{kubeconfig}"),
+        ))
+    };
+    let first = cluster("kubeconfig = \"one.yaml\"\n");
+    let again = cluster("kubeconfig = \"one.yaml\"\n");
+    assert!(carried_password(&first, &again, Some(&typed)).is_some());
+    for other in ["kubeconfig = \"two.yaml\"\n", ""] {
+        assert!(
+            carried_password(&first, &cluster(other), Some(&typed)).is_none(),
+            "{other:?}: the typed password went to another cluster"
         );
     }
     // A password that now comes from somewhere else (an environment variable here, one that is always set) is that
@@ -373,6 +392,96 @@ async fn going_back_to_the_own_database_takes_the_typed_password_only_to_the_sam
     assert_eq!(password.as_deref(), std::env::var("PATH").ok().as_deref());
     elsewhere.close().await;
     tab.close().await;
+}
+
+/// SDB-865: a repository's connection changed and nobody reviewed it. Its own database was said not
+/// to be one of its databases; what is said now is the change, and nothing is opened.
+#[tokio::test]
+async fn going_back_to_the_own_database_says_that_its_change_is_not_reviewed() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let base = std::env::temp_dir().join(format!("spelaion-back-changed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (repo, user) = (base.join("repo"), base.join("user"));
+    let connections = repo.join(".spelaion").join("connections");
+    std::fs::create_dir_all(&connections).unwrap();
+    std::fs::create_dir_all(&user).unwrap();
+    let file = |host: &str, database: &str, other: &str| {
+        format!(
+            "schema_version = 1\nengine = \"postgres\"\nhost = \"{host}\"\ndatabase = \"{database}\"\ndatabases = [\"{other}\"]\nuser = \"app\"\npassword = {{ secret = \"prompt\" }}\n"
+        )
+    };
+    let write = |name: &str, text: &str| std::fs::write(connections.join(name), text).unwrap();
+    write("pg.toml", &file("db.internal", "other", "app"));
+    // Another connection with the same login has it too: the tab's own still goes first.
+    write("twin.toml", &file("db.internal", "app", "other"));
+    let config = load(Some(&repo), &user);
+    let mut trust = TrustStore::load(&user).unwrap();
+    trust.trust(&config).unwrap();
+    let id = ConnectionId {
+        source: Source::Workspace,
+        path: "pg".into(),
+    };
+    let resolved = Resolver::new(&config, &trust, &SystemBackend)
+        .resolve(&id)
+        .unwrap();
+    let logins = Logins::default();
+    let seen = logins.0.clone();
+    let engines = Engines::builtin().with_driver(Arc::new(logins));
+    let options = || OpenOptions {
+        tunnels: Arc::new(TunnelPool::new()),
+        known_hosts: KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: user.join("known_hosts"),
+        },
+        interaction: Arc::new(NonInteractive),
+        password: Some(Secret::new("typed")),
+        read_only_session: false,
+    };
+    let results = || Arc::new(ResultStore::new());
+    let tab = open_connection(resolved, &engines, options(), results())
+        .await
+        .expect("opening the tab");
+    seen.lock().unwrap().clear();
+
+    write("pg.toml", &file("elsewhere.example", "app", "other"));
+    let config = load(Some(&repo), &user);
+    let configuration = Configuration {
+        config: &config,
+        trust: &trust,
+        backend: &SystemBackend,
+    };
+    let refused =
+        change_session_database(&tab, "app", &configuration, &engines, options(), results())
+            .await
+            .map(|_| ());
+    assert!(
+        matches!(
+            refused,
+            Err(OtherDatabaseError::Unusable(ResolveError::Changed { .. }))
+        ),
+        "{refused:?}"
+    );
+    assert!(seen.lock().unwrap().is_empty());
+    // It is the tab's own, not another connection's.
+    assert!(database_owner(&tab, "app", &configuration).is_none());
+    // One that its file does not name is still said so.
+    let refused = change_session_database(
+        &tab,
+        "third",
+        &configuration,
+        &engines,
+        options(),
+        results(),
+    )
+    .await
+    .map(|_| ());
+    assert!(
+        !matches!(refused, Err(OtherDatabaseError::Unusable(_)) | Ok(())),
+        "{refused:?}"
+    );
+    tab.close().await;
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// Several folders open (ADR-075, SDB-526): a personal connection's session is not reused
