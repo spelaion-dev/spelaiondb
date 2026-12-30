@@ -34,7 +34,7 @@ use std::io;
 use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, OwnedHandle};
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use tokio::process::{Child, Command};
@@ -87,6 +87,18 @@ impl Console {
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// The programs a thread waits for ([`ProcessTree::spawn_sync`]): nothing else can reach them.
+static WAITED: Mutex<Waited> = Mutex::new(Waited {
+    trees: Vec::new(),
+    ended: false,
+});
+
+struct Waited {
+    trees: Vec<Weak<Inner>>,
+    /// No other one starts: the program is about to end.
+    ended: bool,
+}
 
 /// A started program and every process it starts. Clones are the same tree; once the last one
 /// is dropped, what is left of the tree is stopped (without waiting) or left, as its [`OnDrop`]
@@ -283,7 +295,42 @@ impl ProcessTree {
 
     /// [`ProcessTree::spawn`] for synchronous code, with `std`'s process: stop it with
     /// [`ProcessTree::stop_sync`]. The child is not killed when it is dropped (`std` never does).
+    /// [`ProcessTree::end_waited`] stops it too, for as long as a clone of its tree is held.
     pub fn spawn_sync(
+        command: &mut std::process::Command,
+        console: Console,
+        on_drop: OnDrop,
+    ) -> io::Result<(std::process::Child, ProcessTree)> {
+        // Held while it starts: none starts unseen by `end_waited`.
+        let mut waited = WAITED.lock().unwrap_or_else(|e| e.into_inner());
+        if waited.ended {
+            return Err(io::Error::other("this program is ending"));
+        }
+        let (child, tree) = ProcessTree::start_sync(command, console, on_drop)?;
+        waited.trees.retain(|tree| tree.strong_count() > 0);
+        waited.trees.push(Arc::downgrade(&tree.inner));
+        Ok((child, tree))
+    }
+
+    /// Stops every program that a thread of this one waits for (a secret's command), with what
+    /// each started, and lets no other start: for whoever is about to end this program, which
+    /// would leave them running and without their time limit (SDB-830).
+    pub async fn end_waited() {
+        let trees: Vec<ProcessTree> = {
+            let mut waited = WAITED.lock().unwrap_or_else(|e| e.into_inner());
+            waited.ended = true;
+            let trees = waited.trees.iter().filter_map(Weak::upgrade);
+            trees.map(|inner| ProcessTree { inner }).collect()
+        };
+        for tree in &trees {
+            tree.kill();
+        }
+        for tree in &trees {
+            tree.wait_gone(STOP_WAIT).await;
+        }
+    }
+
+    fn start_sync(
         command: &mut std::process::Command,
         console: Console,
         on_drop: OnDrop,

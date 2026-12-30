@@ -6,16 +6,20 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use spelaion_config::{ConnectionId, Source};
+#[cfg(unix)]
+use spelaion_core::backup::{DumpOptions, PgDumpOptions};
 use spelaion_core::task::{
     self, ExportSettings, ExportSource, ExportTask, Questions, RunFileTask, TaskConnection,
     TaskDocument, TaskEnv, TaskOutcome, TaskRequest, TaskRunState,
 };
+#[cfg(unix)]
+use spelaion_core::task::{TaskDumpRequest, TaskTools};
 use spelaion_core::{CsvOptions, ExportFormat, JsonOptions, SqlOptions, TextEncoding};
 use spelaion_core::{Engines, FileNamePattern, JobCancel, TunnelPool};
 use spelaion_store::{Store, TaskOrigin};
@@ -54,6 +58,31 @@ impl Fixture {
 
     fn user(&self) -> PathBuf {
         self.base.join("user")
+    }
+
+    fn change_numbers(&self, change: impl FnOnce(String) -> String) {
+        let file = self.user().join("connections/numbers.toml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, change(text)).unwrap();
+    }
+
+    /// The password of `Numbers` is what `program` prints, from now on.
+    fn password_from(&self, program: &str) {
+        self.change_numbers(|text| {
+            assert!(text.contains("cmd:echo spelaion"));
+            text.replace("cmd:echo spelaion", &format!("cmd:{program}"))
+        });
+    }
+
+    /// `Numbers` is reached through `kubectl`, a program of the test.
+    #[cfg(unix)]
+    fn through_kubernetes(&self, kubectl: &Path) {
+        self.change_numbers(|text| {
+            format!(
+                "{text}\n[kubernetes]\nresource = 'service/db'\nkubectl = '{}'\n",
+                kubectl.display()
+            )
+        });
     }
 
     fn out(&self) -> PathBuf {
@@ -360,12 +389,17 @@ impl StuckServer {
 /// `spelaiondb task run` in a program that can be told to stop, as a terminal or a scheduler does.
 struct Told(Child);
 
+/// As in a small server or container: what holds the runtime's one thread holds everything.
+const ONE_CORE: [(&str, &str); 1] = [("TOKIO_WORKER_THREADS", "1")];
+
 impl Told {
     #[cfg(unix)]
-    fn run(fx: &Fixture, task: &str) -> Self {
+    fn run(fx: &Fixture, task: &str, said: Stdio) -> Self {
         let run = Command::new(BIN)
             .args(["task", "run", task])
             .env("SPELAION_USER_DIR", fx.user())
+            .envs(ONE_CORE)
+            .stderr(said)
             .spawn();
         Self(run.unwrap())
     }
@@ -382,7 +416,7 @@ impl Told {
     /// In a console of its own, without a window, which PowerShell shares and presses Ctrl+C in:
     /// the only one that hears it, since PowerShell stops listening once the run has started.
     #[cfg(windows)]
-    fn run(fx: &Fixture, task: &str) -> Self {
+    fn run(fx: &Fixture, task: &str, said: Stdio) -> Self {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         const SCRIPT: &str = r#"
@@ -405,7 +439,9 @@ exit $run.ExitCode
             .env("TEST_PROGRAM", BIN)
             .env("TEST_ARGUMENTS", format!("task run \"{task}\""))
             .env("SPELAION_USER_DIR", fx.user())
-            .stdin(std::process::Stdio::piped())
+            .envs(ONE_CORE)
+            .stdin(Stdio::piped())
+            .stderr(said)
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
         Self(run.unwrap())
@@ -418,7 +454,7 @@ exit $run.ExitCode
         keyboard.flush().unwrap();
     }
 
-    /// Its exit code, or `None` if it has not ended after `limit`: it is killed then.
+    /// Its exit code, or `None` if it has not ended after `limit`.
     fn ends_within(mut self, limit: Duration) -> Option<i32> {
         drop(self.0.stdin.take());
         let started = Instant::now();
@@ -428,58 +464,270 @@ exit $run.ExitCode
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        let _ = self.0.kill();
-        let _ = self.0.wait();
         None
     }
 }
 
-/// Runs a task against a server that lets it in and then answers nothing, tells it to stop
-/// `times` times and checks that it ends within `limit` and leaves no doubt of how it ended.
-fn a_stuck_run_ends(name: &str, times: usize, limit: Duration) {
-    if std::env::var_os("SPELAION_DEV_PLUGIN_POSTGRES").is_none() {
-        eprintln!("SPELAION_DEV_PLUGIN_POSTGRES not set: a stuck server not tested");
-        return;
+impl Drop for Told {
+    /// A test that failed leaves nothing running, which would hold its folder.
+    fn drop(&mut self) {
+        if let Ok(None) = self.0.try_wait() {
+            #[cfg(windows)]
+            let _ = Command::new("taskkill")
+                .args(["/T", "/F", "/PID", &self.0.id().to_string()])
+                .output();
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
     }
-    let server = StuckServer::start();
-    let fx = Fixture::new(name, &server.address);
-    let id = fx.save("Stuck numbers", "~/numbers", export_numbers(&fx.out()));
-    let mut run = Told::run(&fx, "Stuck numbers");
+}
+
+/// A task that got to its query on a server that lets it in and then answers nothing.
+struct Stuck {
+    _server: StuckServer,
+    fx: Fixture,
+    id: i64,
+    run: Told,
+}
+
+impl Stuck {
+    /// `None` without PostgreSQL's plugin, which is not tested then.
+    fn start(name: &str, said: Stdio) -> Option<Self> {
+        if std::env::var_os("SPELAION_DEV_PLUGIN_POSTGRES").is_none() {
+            eprintln!("SPELAION_DEV_PLUGIN_POSTGRES not set: a stuck server not tested");
+            return None;
+        }
+        let server = StuckServer::start();
+        let fx = Fixture::new(name, &server.address);
+        let id = fx.save("Stuck numbers", "~/numbers", export_numbers(&fx.out()));
+        let run = Told::run(&fx, "Stuck numbers", said);
+        wait_until("it gets to its query", || {
+            server.asked.load(Ordering::SeqCst) > 0
+        });
+        Some(Self {
+            _server: server,
+            fx,
+            id,
+            run,
+        })
+    }
+
+    /// It ends within `limit`, with an error, and leaves no doubt of how it ended and no file.
+    fn ends_within(self, limit: Duration) {
+        let ended = self.run.ends_within(limit);
+        assert_eq!(ended, Some(1), "it goes on, or says it went well");
+        let run = only_run(&self.fx, self.id);
+        assert_eq!(run.state, TaskRunState::Cancelled);
+        assert!(run.summary.contains("was left"), "{}", run.summary);
+        let left: Vec<_> = std::fs::read_dir(self.fx.out())
+            .unwrap()
+            .flatten()
+            .collect();
+        assert!(left.is_empty(), "a file was left: {left:?}");
+    }
+}
+
+fn only_run(fx: &Fixture, id: i64) -> task::TaskRun {
+    let mut runs = task::task_runs(&fx.store(), id, 10).unwrap();
+    assert_eq!(runs.len(), 1);
+    runs.remove(0)
+}
+
+fn wait_until(what: &str, mut happens: impl FnMut() -> bool) {
     let started = Instant::now();
-    while server.asked.load(Ordering::SeqCst) == 0 {
-        assert!(
-            started.elapsed().as_secs() < 60,
-            "it never got to its query"
-        );
+    while !happens() {
+        assert!(started.elapsed().as_secs() < 60, "never: {what}");
         std::thread::sleep(Duration::from_millis(50));
     }
-    for time in 0..times {
-        // Two at once would be one.
-        std::thread::sleep(Duration::from_millis(if time == 0 { 0 } else { 1_000 }));
-        run.stop();
-    }
-    assert_eq!(
-        run.ends_within(limit),
-        Some(1),
-        "it goes on, or says it went well"
-    );
-    let runs = task::task_runs(&fx.store(), id, 10).unwrap();
-    let states: Vec<_> = runs.iter().map(|r| r.state).collect();
-    assert_eq!(states, [TaskRunState::Cancelled]);
-    assert!(runs[0].summary.contains("was left"), "{}", runs[0].summary);
-    let left: Vec<_> = std::fs::read_dir(fx.out()).unwrap().flatten().collect();
-    assert!(left.is_empty(), "a file was left: {left:?}");
 }
+
+/// Longer than what counts as being told once, and shorter than what a run is given to stop.
+const AGAIN: Duration = Duration::from_millis(1_500);
 
 #[test]
 fn a_run_told_to_end_does_not_wait_for_ever_for_a_stuck_server() {
-    a_stuck_run_ends("stuck", 1, Duration::from_secs(30));
+    let Some(mut stuck) = Stuck::start("stuck", Stdio::inherit()) else {
+        return;
+    };
+    let told = Instant::now();
+    stuck.run.stop();
+    // `timeout` says it twice in a row, which is once: the run still has its time to stop.
+    std::thread::sleep(Duration::from_millis(300));
+    stuck.run.stop();
+    stuck.ends_within(Duration::from_secs(20));
+    let took = told.elapsed();
+    assert!(took >= Duration::from_secs(6), "left after {took:?}");
 }
 
 #[test]
 fn a_run_told_to_end_twice_does_not_wait_for_a_stuck_server() {
-    // Less than the ten seconds it is given when it is told once.
-    a_stuck_run_ends("stuck-twice", 2, Duration::from_secs(9));
+    let Some(mut stuck) = Stuck::start("stuck-twice", Stdio::inherit()) else {
+        return;
+    };
+    stuck.run.stop();
+    std::thread::sleep(AGAIN);
+    stuck.run.stop();
+    // What is left of the time it is given when it is told once.
+    stuck.ends_within(Duration::from_secs(6) - AGAIN);
+}
+
+/// `task run … 2>&1 | tee log`: Ctrl+C ends `tee` too.
+#[test]
+fn a_run_told_to_end_stops_also_when_nobody_reads_what_it_says_any_more() {
+    let Some(mut stuck) = Stuck::start("no-reader", Stdio::piped()) else {
+        return;
+    };
+    drop(stuck.run.0.stderr.take());
+    stuck.run.stop();
+    std::thread::sleep(AGAIN);
+    stuck.run.stop();
+    stuck.ends_within(Duration::from_secs(15));
+}
+
+/// How long the programs of these tests go on if nobody stops them; then they leave a file.
+const GOES_ON: Duration = Duration::from_secs(12);
+
+/// The password of a connection comes from a program that takes its time.
+#[test]
+fn a_run_told_to_end_does_not_wait_for_a_password_nor_leaves_its_program() {
+    let fx = Fixture::new("slow-password", "127.0.0.1:1");
+    let id = fx.save("Slow password", "~/numbers", export_numbers(&fx.out()));
+    let (started, late) = (fx.base.join("started"), fx.base.join("late"));
+    let seconds = GOES_ON.as_secs();
+    let program = if cfg!(windows) {
+        format!(
+            "echo on> {} & ping -n {} 127.0.0.1 >nul & echo late> {}",
+            started.display(),
+            seconds + 1,
+            late.display()
+        )
+    } else {
+        format!(
+            "echo on > {}; sleep {seconds}; echo late > {}",
+            started.display(),
+            late.display()
+        )
+    };
+    fx.password_from(&program);
+    let mut run = Told::run(&fx, "Slow password", Stdio::inherit());
+    wait_until("the program runs", || started.exists());
+    let since = Instant::now();
+    run.stop();
+    assert_eq!(run.ends_within(Duration::from_secs(5)), Some(1));
+    assert_eq!(only_run(&fx, id).state, TaskRunState::Cancelled);
+    std::thread::sleep((GOES_ON + Duration::from_secs(2)).saturating_sub(since.elapsed()));
+    assert!(!late.exists(), "the program went on");
+}
+
+/// The processes `program` started, by their ids.
+#[cfg(unix)]
+fn started_by(program: u32) -> Vec<String> {
+    let found = Command::new("pgrep")
+        .args(["-P", &program.to_string()])
+        .output()
+        .unwrap();
+    let found = String::from_utf8(found.stdout).unwrap();
+    found.lines().map(str::to_string).collect()
+}
+
+#[cfg(unix)]
+fn signalled(signal: &str, process: &str) -> bool {
+    let told = Command::new("kill").args([signal, process]).output();
+    told.unwrap().status.success()
+}
+
+/// A plugin that hears nothing, not even that its input closes.
+#[cfg(unix)]
+#[test]
+fn a_run_told_to_end_leaves_no_plugin_that_does_not_answer() {
+    let Some(mut stuck) = Stuck::start("frozen", Stdio::inherit()) else {
+        return;
+    };
+    let plugins = started_by(stuck.run.0.id());
+    assert_eq!(plugins.len(), 1, "{plugins:?}");
+    assert!(signalled("-STOP", &plugins[0]));
+    stuck.run.stop();
+    std::thread::sleep(AGAIN);
+    stuck.run.stop();
+    stuck.ends_within(Duration::from_secs(20));
+    let gone = !signalled("-0", &plugins[0]);
+    let _ = signalled("-KILL", &plugins[0]);
+    assert!(gone, "the plugin is still there");
+}
+
+/// What it says is no longer read, so it cannot go on, not even to stop: the last resort ends it,
+/// with its backup tool and its tunnel. Not on Windows, where both end with the program anyway.
+#[cfg(unix)]
+#[test]
+fn a_run_that_cannot_go_on_still_ends_with_what_it_started() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fixture::new("unread", "127.0.0.1:1");
+    let script = |name: &str, text: &str| {
+        let path = fx.base.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\ntrap '' PIPE\n{text}\n")).unwrap();
+        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
+        path
+    };
+    let goes_on = |name: &str| {
+        let late = fx.base.join(name);
+        (
+            format!(
+                "sleep {}; echo late > '{}'",
+                GOES_ON.as_secs(),
+                late.display()
+            ),
+            late,
+        )
+    };
+    let (tunnel_goes_on, tunnel_late) = goes_on("tunnel-late");
+    let (tool_goes_on, tool_late) = goes_on("tool-late");
+    let kubectl = script(
+        "kubectl",
+        &format!("echo 'Forwarding from 127.0.0.1:1 -> 5432'\n{tunnel_goes_on}"),
+    );
+    // More than a pipe holds.
+    let started = fx.base.join("started");
+    script(
+        "pg_dump",
+        &format!(
+            "case \"$1\" in --version) echo 'pg_dump (PostgreSQL) 17.0'; exit;; esac\n\
+             i=0; while [ $i -lt 20000 ]; do echo \"dumping the table number $i\"; i=$((i+1)); \
+             done >&2 &\necho on > '{}'\n{tool_goes_on}",
+            started.display()
+        ),
+    );
+    let id = fx.save(
+        "Unread backup",
+        "~/numbers",
+        TaskRequest::Dump(TaskDumpRequest {
+            tools: TaskTools::Folder {
+                path: fx.base.clone(),
+            },
+            folder: fx.out(),
+            name_pattern: "numbers".into(),
+            extra_args: String::new(),
+            options: DumpOptions::Postgres(PgDumpOptions::default()),
+        }),
+    );
+    fx.through_kubernetes(&kubectl);
+    let mut run = Told::run(&fx, "Unread backup", Stdio::piped());
+    wait_until("the tool runs", || started.exists());
+    // Until its lines fill what nobody reads.
+    std::thread::sleep(Duration::from_secs(2));
+    let since = Instant::now();
+    run.stop();
+    std::thread::sleep(AGAIN);
+    run.stop();
+    // Its standard error stays open and unread meanwhile. The tool is waited for twice: only the
+    // run, which cannot go on, would take its end from the system.
+    let unread = run.0.stderr.take();
+    assert_eq!(run.ends_within(Duration::from_secs(15)), Some(1));
+    drop(unread);
+    std::thread::sleep((GOES_ON + Duration::from_secs(4)).saturating_sub(since.elapsed()));
+    assert!(!tool_late.exists(), "the tool went on");
+    assert!(!tunnel_late.exists(), "the tunnel went on");
+    // Nobody could record how it ended: it reads as a run whose program stopped.
+    assert_eq!(only_run(&fx, id).state, TaskRunState::Unfinished);
 }
 
 /// SDB-718: the connection's file moves with its folder, as the explorer moves it, and then by

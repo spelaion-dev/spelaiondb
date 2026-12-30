@@ -3,18 +3,23 @@
 //! a yes runs only with `--yes`, the confirmation written in the command itself. Nothing here
 //! schedules anything; the user's own scheduler calls `task run`.
 
+use std::io::Write as _;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use clap::Subcommand;
+use spelaion_core::backup::stop_running_tools;
+use spelaion_core::plugins::stop_all as stop_plugins;
 use spelaion_core::task::{
     self, Questions, TaskEnv, TaskEvent, TaskOutcome, TaskRunState, format_time,
 };
-use spelaion_core::{Engines, JobCancel, TunnelPool};
+use spelaion_core::{Engines, INTERNAL_ERROR, JobCancel, TunnelPool};
+use spelaion_ssh::ProcessTree;
 use spelaion_store::{Store, TaskOrigin};
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 
 #[derive(Subcommand)]
 pub enum TaskCommand {
@@ -175,41 +180,72 @@ impl Told {
     }
 }
 
-/// How long a run has to stop once it is told to, before it is left: what `timeout` or a
-/// scheduler expects of a program, however stuck its server is.
-const STOP_WAIT: Duration = Duration::from_secs(10);
-/// What a run whose tool was stopped then has to take away the file it was writing.
+/// How long a run has to stop once it is told to, before it is left. With what comes after, less
+/// than the ten seconds `docker stop` gives a program before it kills it.
+const STOP_WAIT: Duration = Duration::from_secs(6);
+/// Told again this soon is told once: `timeout` tells the program and then its whole group.
+const ONCE: Duration = Duration::from_secs(1);
+/// How long a run that is about to be left has to take away the file of a tool it has just
+/// stopped, and one that was left to be recorded.
 const TIDY_WAIT: Duration = Duration::from_secs(1);
-/// The most the programs a run used are waited for, and the most the rest of the ending takes.
+/// The most the programs a run used are waited for: longer than a plugin has to end by itself.
 const CLOSE_WAIT: Duration = Duration::from_secs(8);
+
+/// Writes a line to standard error, if anyone still reads it: `eprintln!` panics when nobody
+/// does, and in `task run … 2>&1 | tee log` Ctrl+C ends `tee` as well (SDB-830).
+fn say(line: &str) {
+    let _ = writeln!(std::io::stderr(), "{line}");
+}
+
+/// [`say`], without waiting for whoever reads it to do so.
+fn say_apart(line: &'static str) {
+    drop(tokio::task::spawn_blocking(move || say(line)));
+}
 
 /// Stops the run when this program is told to, as the app's Cancel would: an export leaves no
 /// file. Told again, or after [`STOP_WAIT`], the run is left (`left`), and the program ends
 /// shortly after, whatever still waits.
-async fn stop_when_told(mut told: Told, cancel: Arc<JobCancel>, left: oneshot::Sender<()>) {
+async fn stop_when_told(
+    mut told: Told,
+    cancel: Arc<JobCancel>,
+    left: oneshot::Sender<()>,
+    tunnels: Arc<TunnelPool>,
+) {
     told.again().await;
-    eprintln!("cancelling…");
+    let first = Instant::now();
     // Apart: the server may not answer the cancel either.
     tokio::spawn(async move { cancel.cancel().await });
+    say_apart("cancelling…");
+    let told_again = async {
+        loop {
+            told.again().await;
+            if first.elapsed() >= ONCE {
+                break;
+            }
+        }
+    };
     tokio::select! {
-        () = told.again() => {}
+        () = told_again => {}
         () = tokio::time::sleep(STOP_WAIT) => {}
     }
-    eprintln!("it has not stopped: ending anyway…");
-    let _ = tokio::time::timeout(CLOSE_WAIT, spelaion_core::backup::stop_running_tools()).await;
+    say_apart("it has not stopped: ending anyway…");
+    let _ = tokio::time::timeout(CLOSE_WAIT, stop_running_tools()).await;
     tokio::time::sleep(TIDY_WAIT).await;
     let _ = left.send(());
-    tokio::time::sleep(CLOSE_WAIT + TIDY_WAIT).await;
+    tokio::time::sleep(TIDY_WAIT).await;
+    // The run ends the program itself by now, unless even leaving it waits.
+    close_programs(&tunnels).await;
     std::process::exit(1);
 }
 
-/// Stops the programs a cancelled run used, which outlive this one if they are busy.
+/// Stops the programs a cancelled run used, which may go on without this one.
 async fn close_programs(tunnels: &TunnelPool) {
     let closing = async {
         tokio::join!(
-            spelaion_core::backup::stop_running_tools(),
-            spelaion_core::plugins::stop_all(),
+            stop_running_tools(),
+            stop_plugins(),
             tunnels.close_all(),
+            ProcessTree::end_waited(),
         )
     };
     let _ = tokio::time::timeout(CLOSE_WAIT, closing).await;
@@ -234,7 +270,12 @@ async fn run(user_dir: &Path, name: &str, yes: bool) -> Result<()> {
     };
     let cancel = Arc::new(JobCancel::new());
     let (left, is_left) = oneshot::channel();
-    let stopping = tokio::spawn(stop_when_told(Told::listen()?, cancel.clone(), left));
+    let stopping = tokio::spawn(stop_when_told(
+        Told::listen()?,
+        cancel.clone(),
+        left,
+        env.tunnels.clone(),
+    ));
     let left = async {
         if is_left.await.is_err() {
             std::future::pending().await
@@ -244,20 +285,20 @@ async fn run(user_dir: &Path, name: &str, yes: bool) -> Result<()> {
     // On a thread of the runtime: Windows gives the main one a stack too small for a debug build.
     let running = tokio::spawn(async move {
         let events = |event: TaskEvent| match event {
-            TaskEvent::Log(line) => eprintln!("{line}"),
+            // It waits while nobody reads a full pipe, and the runtime must still hear a signal.
+            TaskEvent::Log(line) => tokio::task::block_in_place(|| say(&line)),
             TaskEvent::Progress(_) => {}
         };
         task::run_task_until(id, TaskOrigin::Cli, &env, yes, &stops, &events, left).await
     });
-    let outcome = running.await?;
-    let ended = ended(outcome);
+    let ended = ended(finished(running).await);
     if cancel.is_cancelled() {
         // Not by returning: that would wait for whatever a stuck server still holds.
         close_programs(&tunnels).await;
         std::process::exit(match ended {
             Ok(()) => 0,
             Err(e) => {
-                eprintln!("Error: {e:?}");
+                say(&format!("Error: {e:?}"));
                 1
             }
         });
@@ -266,15 +307,26 @@ async fn run(user_dir: &Path, name: &str, yes: bool) -> Result<()> {
     ended
 }
 
+/// How the run ended. The text of a panic may hold a secret, and `JoinError` shows it: only the
+/// app log has it, redacted.
+async fn finished(
+    running: JoinHandle<Result<TaskOutcome, task::TaskError>>,
+) -> Result<TaskOutcome> {
+    match running.await {
+        Ok(outcome) => Ok(outcome?),
+        Err(_) => Err(anyhow!(INTERNAL_ERROR)),
+    }
+}
+
 /// What the command prints of how the run ended.
-fn ended(outcome: Result<TaskOutcome, task::TaskError>) -> Result<()> {
+fn ended(outcome: Result<TaskOutcome>) -> Result<()> {
     match outcome? {
         TaskOutcome::Ran {
             state: TaskRunState::Succeeded,
             summary,
             ..
         } => {
-            println!("{summary}");
+            let _ = writeln!(std::io::stdout(), "{summary}");
             Ok(())
         }
         TaskOutcome::Ran { state, message, .. } => Err(anyhow!(
@@ -286,5 +338,23 @@ fn ended(outcome: Result<TaskOutcome, task::TaskError>) -> Result<()> {
         TaskOutcome::NeedsConfirmation(_) | TaskOutcome::PasswordRequired { .. } => {
             Err(anyhow!("the task asked a question nobody can answer here"))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_text_of_a_panic_is_never_shown() {
+        let running = tokio::spawn(async {
+            if std::hint::black_box(true) {
+                panic!("could not open postgres://ann:hunter2@db/shop");
+            }
+            Err(task::TaskError::NotFound("none".into()))
+        });
+        let shown = format!("{:?}", ended(finished(running).await).unwrap_err());
+        assert!(!shown.contains("hunter2"), "{shown}");
+        assert!(shown.contains(INTERNAL_ERROR), "{shown}");
     }
 }

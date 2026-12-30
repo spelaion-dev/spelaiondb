@@ -8,6 +8,7 @@
 //! short. The error the user or the agent sees never holds it.
 
 use std::future::Future;
+use std::io::Write as _;
 use std::panic::AssertUnwindSafe;
 
 use futures_util::FutureExt as _;
@@ -42,11 +43,13 @@ pub struct Panicked;
 pub fn install_panic_log(log: Option<AppLog>) {
     std::panic::set_hook(Box::new(move |info| {
         let entry = panic_entry(info);
-        eprintln!("{entry}");
+        // Never `eprintln!`: whoever read standard error may be gone, and a panic here aborts.
+        let _ = writeln!(std::io::stderr(), "{entry}");
         if let Some(log) = &log
             && let Err(e) = log.append(crate::LogLevel::Error, &entry)
         {
-            eprintln!("could not write the log {}: {e}", log.path().display());
+            let path = log.path().display();
+            let _ = writeln!(std::io::stderr(), "could not write the log {path}: {e}");
         }
     }));
 }
