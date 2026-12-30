@@ -11,6 +11,7 @@
   "queryTab": "Consulta {{number}}",
   "openFolderTitle": "Añadir una carpeta con .spelaion/",
   "personal": "Personal",
+  "folderDiskNoAnswer": "El disco de {{path}} no responde.",
   "noFolder": "Ninguna carpeta abierta",
   "openAnotherFolder": "Añadir o cerrar carpetas",
   "folderMenu": "Carpetas",

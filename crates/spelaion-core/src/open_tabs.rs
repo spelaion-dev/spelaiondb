@@ -323,6 +323,8 @@ pub enum RestoreNote {
     DatabaseMissing { database: String },
     /// Its file is gone: the kept text came back as unsaved.
     FileMissing,
+    /// The disk of its file did not answer in time: the kept text came back as unsaved (SDB-830).
+    FileNoAnswer,
     /// Its file could not be read: the kept text came back as unsaved.
     FileUnreadable { message: String },
     /// It had unsaved changes and its file changed on disk since: saving will ask.
@@ -371,6 +373,8 @@ enum FileNow {
     Read(SqlFile),
     /// The hash of its bytes, for a tab with changes of its own.
     Hash(String),
+    /// Nothing yet: it did not answer in time.
+    NoAnswer,
 }
 
 type LookAtFile = fn(&SavedFile) -> Result<FileNow, FileError>;
@@ -402,7 +406,7 @@ fn files_now<'a>(
             let _ = std::thread::Builder::new().spawn(move || {
                 let _ = found.send((index, look(&file)));
             });
-            Some(Err(FileError::Io("its disk does not answer".into())))
+            Some(Ok(FileNow::NoAnswer))
         })
         .collect();
     // Without this one, the wait ends when the last look does.
@@ -450,6 +454,10 @@ fn restore_tab(
                 if file.hash.as_ref() != Some(&hash) {
                     notes.push(RestoreNote::FileChangedOnDisk);
                 }
+            }
+            Ok(FileNow::NoAnswer) => {
+                file.modified = true;
+                notes.push(RestoreNote::FileNoAnswer);
             }
             Err(e) => {
                 file.modified = true;
@@ -734,10 +742,7 @@ mod tests {
         let (asleep, awake) = (&restored[0].1, &restored[1].1);
         assert_eq!(asleep.tab.text, "select 'kept';");
         assert!(asleep.tab.file.as_ref().unwrap().modified, "unsaved");
-        assert!(matches!(
-            asleep.notes.as_slice(),
-            [RestoreNote::FileUnreadable { message }] if message.contains("does not answer")
-        ));
+        assert_eq!(asleep.notes, [RestoreNote::FileNoAnswer]);
         assert!(awake.notes.is_empty(), "{:?}", awake.notes);
         assert_eq!(restored[2].1.tab.text, "no file");
     }

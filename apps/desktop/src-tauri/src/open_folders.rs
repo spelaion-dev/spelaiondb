@@ -9,12 +9,13 @@
 //! and what is remembered between runs are decided here, with their tests, so the card that
 //! shows several folders only changes the page.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use spelaion_config::{Config, canonical_folder, load, repository_scope};
+use spelaion_config::{Config, canonical_folder, load};
 
 /// The most folders one window holds open (ADR-075 point 1).
 pub const MAX_FOLDERS: usize = 10;
@@ -34,7 +35,9 @@ pub struct OpenFolder {
     /// The path as it was chosen (what is remembered and shown in the recent folders).
     pub path: PathBuf,
     /// Its canonical root: the repository's when the path is inside one, else the path's. Two
-    /// paths with the same root are one folder.
+    /// paths with the same root are one folder. It follows the repository that is there when the
+    /// folder is read again, and stays while there is none, as on a branch without its
+    /// `.spelaion`: what is open on its connections is known by it (SDB-837).
     pub root: PathBuf,
     /// This folder loaded alone with the personal layer, replaced whole on a reload.
     pub config: Arc<Config>,
@@ -113,6 +116,27 @@ impl ReadFolder {
     pub async fn read_in_time(path: PathBuf, user_dir: PathBuf) -> Result<Self, FolderError> {
         let read = path.clone();
         in_time(DISK_WAIT, path, move || Self::read(&read, &user_dir)).await
+    }
+}
+
+/// An open folder read again, to install it with [`OpenFolders::install`].
+#[derive(Debug)]
+pub struct ReadAgain {
+    opened: u64,
+    /// The canonical root of the repository it is in now.
+    repository: Option<PathBuf>,
+    pub config: Config,
+}
+
+impl ReadAgain {
+    /// `path` and `opened`: one of [`OpenFolders::to_reload`].
+    pub fn read(path: &Path, opened: u64, user_dir: &Path) -> Self {
+        let config = load(Some(path), user_dir);
+        Self {
+            opened,
+            repository: config.workspace_root.as_deref().map(canonical_folder),
+            config,
+        }
     }
 }
 
@@ -195,14 +219,16 @@ impl OpenFolders {
             .map_or_else(|| self.personal.clone(), |f| f.config.clone())
     }
 
-    /// What the tabs of the open folder `root` (as listed) are kept under: its repository, or
-    /// nothing while it has none. It is not always `root`: the `.spelaion` found after opening it
-    /// may be that of a folder above it. `None`: it is not open.
+    /// What the tabs of the open folder `root` (as listed) are kept under: its repository, which
+    /// is its root, or nothing while it has none. `None`: it is not open.
     pub fn tab_scope(&self, root: &str) -> Option<String> {
         self.folders
             .iter()
             .find(|f| f.root.display().to_string() == root)
-            .map(|f| repository_scope(&f.config))
+            .map(|f| match f.config.workspace_root {
+                Some(_) => root.to_owned(),
+                None => String::new(),
+            })
     }
 
     /// Every open folder's configuration, in the order they were opened (what a personal
@@ -220,15 +246,21 @@ impl OpenFolders {
             .collect()
     }
 
-    /// Installs configurations loaded for [`OpenFolders::to_reload`]: each only into the same
+    /// Installs the folders of [`OpenFolders::to_reload`], read again: each only into the same
     /// opening of its folder (one closed, or closed and opened again, in the meantime is left as
-    /// it is), and never into another folder. The personal layer alone is loaded again too.
-    pub fn install(&mut self, loaded: Vec<(u64, Config)>, personal: Config) {
-        for (opened, config) in loaded {
-            if let Some(folder) = self.folders.iter_mut().find(|f| f.opened == opened) {
-                folder.config = Arc::new(config);
+    /// it is), and never into another folder. Two that are in the same repository now are one
+    /// folder, the first, as when they open. The personal layer alone is loaded again too.
+    pub fn install(&mut self, loaded: Vec<ReadAgain>, personal: Config) {
+        for read in loaded {
+            if let Some(folder) = self.folders.iter_mut().find(|f| f.opened == read.opened) {
+                folder.config = Arc::new(read.config);
+                if let Some(repository) = read.repository {
+                    folder.root = repository;
+                }
             }
         }
+        let mut roots = HashSet::new();
+        self.folders.retain(|f| roots.insert(f.root.clone()));
         self.personal = Arc::new(personal);
     }
 
@@ -473,9 +505,9 @@ mod tests {
             open.folders()[0].config.clone(),
             open.folders()[1].config.clone(),
         );
-        let loaded: Vec<(u64, Config)> = pending
+        let loaded = pending
             .iter()
-            .map(|(path, opened)| (*opened, load(Some(path), &dirs.user())))
+            .map(|(path, opened)| ReadAgain::read(path, *opened, &dirs.user()))
             .collect();
         open.install(loaded, load(None, &dirs.user()));
         assert!(
@@ -488,28 +520,59 @@ mod tests {
         );
     }
 
+    fn read_again(open: &mut OpenFolders, dirs: &Dirs) {
+        let loaded = open
+            .to_reload()
+            .iter()
+            .map(|(path, opened)| ReadAgain::read(path, *opened, &dirs.user()))
+            .collect();
+        open.install(loaded, load(None, &dirs.user()));
+    }
+
     /// Opened on a branch without its `.spelaion`, a folder has nothing kept under it until it is
     /// read again with it (SDB-829).
     #[test]
     fn a_folders_tabs_have_their_key_once_its_repository_is_there() {
         let dirs = Dirs::new("late-repository");
-        let (a, sub) = (dirs.base.join("a"), dirs.base.join("a/sub"));
-        std::fs::create_dir_all(&sub).unwrap();
-        let mut open = OpenFolders::open(&dirs.user(), &[a.clone(), sub.clone()]);
+        let a = dirs.base.join("a");
+        std::fs::create_dir_all(&a).unwrap();
+        let mut open = OpenFolders::open(&dirs.user(), std::slice::from_ref(&a));
         let root = |path: &Path| canonical_folder(path).display().to_string();
         assert_eq!(open.tab_scope(&root(&a)).as_deref(), Some(""));
 
         dirs.repo("a");
-        let loaded = open
-            .to_reload()
-            .iter()
-            .map(|(path, opened)| (*opened, load(Some(path), &dirs.user())))
-            .collect();
-        open.install(loaded, load(None, &dirs.user()));
+        read_again(&mut open, &dirs);
         assert_eq!(open.tab_scope(&root(&a)), Some(root(&a)));
-        // The one inside it is still listed by its own root: its repository is the other's.
-        assert_eq!(open.tab_scope(&root(&sub)), Some(root(&a)));
         assert_eq!(open.tab_scope(&root(&dirs.user())), None, "not open");
+    }
+
+    /// Opened by a folder inside it, a repository is listed by its own root once it is one, so
+    /// closing it closes what is open on its connections (SDB-837).
+    #[test]
+    fn a_folder_follows_the_repository_that_appears_above_it() {
+        let dirs = Dirs::new("repository-above");
+        let (a, b, sub) = (dirs.base.join("a"), dirs.repo("b"), dirs.base.join("a/sub"));
+        std::fs::create_dir_all(&sub).unwrap();
+        let mut open = OpenFolders::open(&dirs.user(), &[sub.clone(), b.clone(), a.clone()]);
+        let roots = |open: &OpenFolders| {
+            let roots = open.folders().iter().map(|f| f.root.clone());
+            roots.collect::<Vec<_>>()
+        };
+        let (a_root, b_root) = (canonical_folder(&a), canonical_folder(&b));
+        assert_eq!(
+            roots(&open),
+            [canonical_folder(&sub), b_root.clone(), a_root.clone()]
+        );
+
+        dirs.repo("a");
+        read_again(&mut open, &dirs);
+        assert_eq!(roots(&open), [a_root.clone(), b_root.clone()], "one folder");
+        assert_eq!(open.paths(), [sub, b]);
+        // On a branch without it, it is still the folder of what is open on its connections.
+        std::fs::remove_dir_all(a.join(".spelaion")).unwrap();
+        read_again(&mut open, &dirs);
+        assert_eq!(roots(&open), [a_root.clone(), b_root]);
+        assert_eq!(open.close(&a).unwrap().root, a_root);
     }
 
     #[test]

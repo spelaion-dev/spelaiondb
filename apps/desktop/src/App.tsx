@@ -120,13 +120,17 @@ export default function App() {
   const processConnection = chosenProcess && movedSince(chosenProcess.mark, chosenProcess.key);
   const setProcessConnection = (key: ConnectionKey | null) => setChosenProcess(key && { key, mark: moveMark() });
   const connections = useApp((s) => s.connections);
-  const workspaceChanging = useApp((s) => s.workspaceChanging);
   // The MCP server page fills the window: it has no sidebar.
   const sidebarOpen = sidebarSection !== null && !isPage(sidebarSection);
-  // Opening or switching a query tab (from history, a shortcut…) leaves the MCP page.
+  // Opening or switching a query tab (from history, a shortcut…) leaves the MCP page; kept tabs
+  // that are put back do not (SDB-835).
+  const tabsPutBack = useApp((s) => s.tabsPutBack);
+  const putBackBefore = useRef(tabsPutBack);
   useEffect(() => {
-    setSidebarSection((section) => (isPage(section) ? "connections" : section));
-  }, [activeTab, tabIds.length]);
+    const putBack = putBackBefore.current !== tabsPutBack;
+    putBackBefore.current = tabsPutBack;
+    if (!putBack) setSidebarSection((section) => (isPage(section) ? "connections" : section));
+  }, [activeTab, tabIds.length, tabsPutBack]);
   const selectedProcessConnection = processConnection === null ? undefined : listedConnection(connections, processConnection);
   const [windowWidth, setWindowWidth] = useState(window.innerWidth);
   const sidebarDrag = useRef<{ x: number; width: number } | null>(null);
@@ -140,9 +144,11 @@ export default function App() {
     return () => window.removeEventListener("resize", resize);
   }, []);
 
+  // Its folder closed, or it was deleted: choosing it again is up to the person.
+  const processConnectionGone = processConnection !== null && selectedProcessConnection === undefined;
   useEffect(() => {
-    if (workspaceChanging) setProcessConnection(null);
-  }, [workspaceChanging]);
+    if (processConnectionGone) setProcessConnection(null);
+  }, [processConnectionGone]);
 
 
   async function loadConnections() {

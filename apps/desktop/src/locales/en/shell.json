@@ -11,6 +11,7 @@
   "queryTab": "Query {{number}}",
   "openFolderTitle": "Add a folder with .spelaion/",
   "personal": "Personal",
+  "folderDiskNoAnswer": "The disk of {{path}} does not answer.",
   "noFolder": "No folder open",
   "openAnotherFolder": "Add or close folders",
   "folderMenu": "Folders",

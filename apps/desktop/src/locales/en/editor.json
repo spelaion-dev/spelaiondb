@@ -1062,6 +1062,7 @@
     "databaseMissing": "Its connection no longer opens {{database}}: it connects to the connection's own database.",
     "connectionMissing": "The connection “{{connection}}” no longer exists: choose another one to run this tab.",
     "fileMissing": "The file is no longer on disk: this is the text the tab had, unsaved.",
+    "fileNoAnswer": "The file's disk did not answer: this is the text the tab had, unsaved.",
     "fileUnreadable": "The file could not be read ({{message}}): this is the text the tab had, unsaved.",
     "fileChangedOnDisk": "The file changed on disk while the app was closed: these are your unsaved changes, and saving asks before overwriting it.",
     "dismiss": "Dismiss"
