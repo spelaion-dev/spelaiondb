@@ -34,6 +34,36 @@ const FILE_ENDINGS: &[&str] = &[
     "yaml", "lock", "gz", "zip",
 ];
 
+/// What the files let the user choose among, as they write it: ways to log in through SSH, where
+/// a password comes from, proxy types, TLS modes, pooler modes, isolation levels and what agents
+/// may write.
+const CHOICES: &[&str] = &[
+    "agent",
+    "key",
+    "password",
+    "keyboard-interactive",
+    "prompt",
+    "keychain",
+    "socks5",
+    "socks4",
+    "http",
+    "disable",
+    "prefer",
+    "require",
+    "verify-ca",
+    "verify-full",
+    "session",
+    "transaction",
+    "read-uncommitted",
+    "read-committed",
+    "repeatable-read",
+    "serializable",
+    "snapshot",
+    "deny",
+    "confirm",
+    "allow",
+];
+
 /// One plugin, as the Plugins page shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginLine {
@@ -153,9 +183,12 @@ fn tells_something(value: &str) -> bool {
     // An engine's name stays (the report lists engines); a single character would only blur the
     // text. The app's own name tells nothing about the user (the demo's bastions log in as
     // `spelaion`), and hiding it would hide the plugins' names and the log's file.
-    // `path` is the placeholder's own word: what follows it would show again.
+    // `path` is the placeholder's own word: what follows it would show again. A choice of our
+    // files is not a name either, and the text needs it: `password` says that a secret follows,
+    // and `session` is part of our sources' names.
     let ours = ["spelaion", "spelaiondb", "path"]
         .iter()
+        .chain(CHOICES)
         .any(|name| value.eq_ignore_ascii_case(name));
     let engine = spelaion_config::Engine::ALL
         .iter()
@@ -784,6 +817,68 @@ mod tests {
             report(&input, &ReportLog::default(), &scrubber)
                 .contains("  spelaiondb-plugin-postgres 0.3.1:")
         );
+    }
+
+    /// The choices our own files offer are not the user's names. Hidden as such, they took with
+    /// them the word that says a secret follows, and what a report is read for.
+    #[test]
+    fn the_choices_a_file_offers_are_not_learned_as_names() {
+        let connections = [
+            ("disable", "session", "read-uncommitted", "deny"),
+            ("prefer", "transaction", "read-committed", "confirm"),
+            ("require", "session", "repeatable-read", "allow"),
+            ("verify-ca", "transaction", "serializable", "deny"),
+            ("verify-full", "session", "snapshot", "deny"),
+        ]
+        .map(|(tls, pooler, isolation, writes)| {
+            connection(
+                "billing",
+                &format!(
+                    "schema_version = 1\nengine = \"postgres\"\nhost = \"srv-one\"\npooler = \"{pooler}\"\npassword = {{ secret = \"prompt\" }}\n[tls]\nmode = \"{tls}\"\n[session]\nisolation = \"{isolation}\"\n[mcp]\nwrites = \"{writes}\"\n"
+                ),
+            )
+        });
+        let tunnels = ["socks5", "socks4", "http"].map(|proxy| {
+            let file = toml::from_str(&format!(
+                "schema_version = 1\n[proxy]\ntype = \"{proxy}\"\nhost = \"gate\"\nport = 1080\npassword = {{ secret = \"keychain\" }}\n[[hops]]\nhost = \"jumpbox\"\nuser = \"ops\"\nauth = [\"agent\", \"key\", \"password\", \"keyboard-interactive\"]\n"
+            ))
+            .unwrap();
+            spelaion_config::TunnelEntry {
+                source: Source::Workspace,
+                name: "to-prod".into(),
+                file_path: PathBuf::from("tunnels/to-prod.toml"),
+                file,
+            }
+        });
+        let scrubber = scrubber_of(&known(&connections, &tunnels, &[]));
+        for kept in [
+            "password authentication failed",
+            "agent, key, password and keyboard-interactive were tried",
+            "asked with prompt, read from the keychain",
+            "a socks5, socks4 or http proxy",
+            "disable, prefer, require, verify-ca, verify-full",
+            "src/session.rs:120:9 in a transaction",
+            "read-uncommitted, read-committed, repeatable-read, serializable, snapshot",
+            "deny, confirm, allow",
+        ] {
+            assert_eq!(scrubber.scrub(kept), kept);
+        }
+        // What names a secret stays, so the secret is still found: in the log and in the error
+        // of a screen that failed.
+        let said = "srv-one refused ops: password=hunter2";
+        let mut input = input();
+        input.failure = Some(ScreenFailure {
+            screen: "explorer".into(),
+            error: said.into(),
+            stack: said.into(),
+        });
+        let report = report(&input, &log_of(&[said]), &scrubber);
+        assert_eq!(
+            report.matches("*** refused ***: password=***\n").count(),
+            3,
+            "{report}"
+        );
+        assert!(!report.contains("hunter2"), "{report}");
     }
 
     #[test]

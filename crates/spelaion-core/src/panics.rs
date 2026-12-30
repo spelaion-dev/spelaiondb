@@ -174,6 +174,32 @@ mod tests {
         }
     }
 
+    /// The place goes into a report as it is: only what this file writes is one.
+    #[test]
+    fn only_a_panic_s_own_entry_has_a_place() {
+        let place = "crates/spelaion-core/src/session.rs:120:9";
+        assert_eq!(
+            place_in(&format!("{ENTRY}{place}, thread tokio-1: boom")),
+            Some(place)
+        );
+        for entry in [
+            // Another entry that quotes one.
+            "could not connect to x: internal error (panic) at gone.rs:1:2, thread main: boom",
+            // Not all of it.
+            "internal error (panic) at gone.rs:1:2",
+            "internal error (panic) at an unknown place, thread main: boom",
+            // No line, or no column.
+            "internal error (panic) at gone.rs:x:2, thread main: boom",
+            "internal error (panic) at gone.rs:1:x, thread main: boom",
+            "internal error (panic) at gone.rs::2, thread main: boom",
+            // Not one of our sources.
+            "internal error (panic) at gone.sql:1:2, thread main: boom",
+            "internal error (panic) at my work/gone.rs:1:2, thread main: boom",
+        ] {
+            assert_eq!(place_in(entry), None, "{entry}");
+        }
+    }
+
     #[test]
     fn long_messages_are_cut_short() {
         let long = "x".repeat(MESSAGE_MAX * 2);
