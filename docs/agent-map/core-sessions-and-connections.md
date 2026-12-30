@@ -107,5 +107,8 @@
   `connect_from_session`) may reuse that session's resolved connection: only while the
   `ConnectionDefinition` it was opened from (`spelaion-config`'s `definition.rs`, no secrets)
   is still the configuration's. After a saved edit the saved file is resolved again, and the
-  typed password goes with it only to the same login on the same route (`carried_password`);
+  typed password goes with it only to the same login on the same route (`carried_password`), on
+  Kubernetes read from the same `kubeconfig` (SDB-860; `same_login` alone leaves that out, since
+  ADR-074 point 3 asks it whether a database may be another connection's). A weaker TLS mode on
+  the same server does not ask again;
   otherwise the tab connects as a new one does. Nothing is run again (`tests/session_source.rs`).
