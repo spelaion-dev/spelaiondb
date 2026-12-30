@@ -279,13 +279,10 @@ fn find(bytes: &[u8], from: usize, mark: &[u8]) -> Option<usize> {
 fn skip_blank(bytes: &[u8], mut at: usize) -> usize {
     loop {
         at = skip_spaces(bytes, at);
-        if at >= bytes.len() {
-            return bytes.len();
+        if !starts_comment(bytes, at) {
+            return at.min(bytes.len());
         }
-        match piece(bytes, at, false) {
-            (Piece::Comment, range) => at = range.end,
-            _ => return at,
-        }
+        at = piece(bytes, at, false).1.end;
     }
 }
 
@@ -435,7 +432,10 @@ fn value_texts(
                     end = piece(lower, end + 1, false).1.end;
                 }
                 if matches!(lower.get(end), Some(b'(' | b'[')) {
-                    end = group_texts(lower, end, texts, grouped_to);
+                    let Some(closed) = group_texts(lower, end, texts, grouped_to) else {
+                        return end;
+                    };
+                    end = closed;
                 }
             }
             Piece::Sign if matches!(lower[at], b'(' | b'[') => {
@@ -447,7 +447,10 @@ fn value_texts(
                 {
                     return at;
                 }
-                end = group_texts(lower, at, texts, grouped_to);
+                let Some(closed) = group_texts(lower, at, texts, grouped_to) else {
+                    return at;
+                };
+                end = closed;
             }
             Piece::Sign | Piece::Comment => return at,
         }
@@ -466,15 +469,16 @@ fn value_texts(
     at.min(lower.len())
 }
 
-/// Adds the texts inside the bracket at `at`, and gives where it is closed.
+/// Adds the texts inside the bracket at `at`, and gives where it is closed; `None` when it was
+/// read already, with what follows it.
 fn group_texts(
     lower: &[u8],
     at: usize,
     texts: &mut Vec<Range<usize>>,
     grouped_to: &mut usize,
-) -> usize {
+) -> Option<usize> {
     if at < *grouped_to {
-        return *grouped_to;
+        return None;
     }
     let mut depth = 0usize;
     let mut i = at;
@@ -494,7 +498,7 @@ fn group_texts(
         }
     }
     *grouped_to = i;
-    i
+    Some(i)
 }
 
 /// The number that a name in quotes has in a JSON.
@@ -577,6 +581,10 @@ fn column_list(bytes: &[u8], from: usize, mut into: bool) -> (Vec<bool>, usize) 
     let mut i = skip_blank(bytes, from);
     while i < bytes.len() {
         let byte = bytes[i];
+        // A text is no name, and is not read: another `INTO` may come before its end.
+        if matches!(byte, b'\'' | b'$') || bytes.get(i + 1) == Some(&b'\'') {
+            return (Vec::new(), i);
+        }
         let (kind, mut range) = piece(bytes, i, false);
         match kind {
             _ if matches!(byte, b'`' | b'[') => {
@@ -665,6 +673,17 @@ fn secret_values(
                 continue;
             }
             pieces += 1;
+            // The statement is inside a text, `exec('insert … values (\'\'x\'\')')`: `''` opens and
+            // closes its own texts.
+            if kind == Piece::Text(true) && byte != b'$' && opens_doubled(bytes, i) {
+                let end = find(bytes, i, b"''")?;
+                if *columns.get(column)? {
+                    // One quote of each two stays, beside the mask's own.
+                    values.push(i - 1..end - 1);
+                }
+                i = end;
+                continue;
+            }
             match kind {
                 Piece::Text(false) | Piece::Number if *columns.get(column)? => values.push(range),
                 Piece::Quoted => alone = Some(range),
@@ -684,6 +703,17 @@ fn secret_values(
         }
         i = skip_blank(bytes, next + 1);
     }
+}
+
+/// Whether a text goes on right after the `''` that ends at `at`: none of what may follow an empty
+/// one is there.
+fn opens_doubled(bytes: &[u8], at: usize) -> bool {
+    let rest = bytes.get(at..).unwrap_or_default();
+    rest.first()
+        .is_some_and(|b| !is_sql_whitespace(*b) && !b",)]}+".contains(b))
+        && !["::", "||", "--", "/*"]
+            .iter()
+            .any(|sign| rest.starts_with(sign.as_bytes()))
 }
 
 /// End of a sensitive keyword or the whitespace-flexible `IDENTIFIED BY` phrase.
@@ -1184,6 +1214,18 @@ mod tests {
                 r#"insert "t" ("id", "token") values (1, N'***'), (2, '***'), (3, '***')"#,
             ),
             (
+                r#"select dblink_exec('dbname=x', 'insert into "users" ("id", "password") values (7, ''x'')')"#,
+                r#"select dblink_exec('dbname=x', 'insert into "users" ("id", "password") values (7, ''***'')')"#,
+            ),
+            (
+                "exec sp_executesql N'insert into u (n, password, a) values (N''a, b'', N''x, (y'', 1), (''c'', ''it''''s'', ''kept'')'",
+                "exec sp_executesql N'insert into u (n, password, a) values (N''a, b'', N''***'', 1), (''c'', ''***''''***'', ''kept'')'",
+            ),
+            (
+                "insert into u (n, password) values ('' || 'a', ''::text), (''||n, ''||'x')",
+                "insert into u (n, password) values ('' || 'a', ''::text), (''||n, ''||'***')",
+            ),
+            (
                 "when not matched then insert (n, token) overriding system value values ('a', 'x')",
                 "when not matched then insert (n, token) overriding system value values ('a', '***')",
             ),
@@ -1310,16 +1352,26 @@ mod tests {
             "password='x'||",
         ] {
             for end in ["", ";", "'", ")", "\n"] {
-                let text = piece.repeat(300_000 / piece.len()) + end;
-                let started = std::time::Instant::now();
-                let _ = crate::app_log::scrub(&text);
-                assert!(
-                    started.elapsed() < std::time::Duration::from_secs(5),
-                    "{piece}…{end}: {:?}",
-                    started.elapsed()
-                );
+                masked_in_a_moment(piece, &(piece.repeat(300_000 / piece.len()) + end));
             }
         }
+        // Each opens another text, and one inside another with more after it.
+        for word in ["into", "insert"] {
+            let text: String = (0..20_000).map(|n| format!("{word} $a{n}$ ")).collect();
+            masked_in_a_moment(word, &text);
+        }
+        let nested = "token=f(".repeat(20_000) + &")".repeat(20_000) + &"||a".repeat(40_000);
+        masked_in_a_moment("nested", &nested);
+    }
+
+    fn masked_in_a_moment(shape: &str, text: &str) {
+        let started = std::time::Instant::now();
+        let _ = crate::app_log::scrub(text);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "{shape}: {:?}",
+            started.elapsed()
+        );
     }
 
     fn entry(statement: &str, decision: Decision) -> AuditEntry {
