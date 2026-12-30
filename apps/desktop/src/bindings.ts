@@ -1140,8 +1140,10 @@ export const commands = {
 	 */
 	applyTableEdits: (session: string, result: number, schema: string, name: string, confirmed: boolean) => typedError<number, string>(__TAURI_INVOKE("apply_table_edits", { session, result, schema, name, confirmed })),
 	/**
-	 *  Saves the query under `name` for the open workspace (or personally outside one),
-	 *  replacing a saved query with that name. Returns its identifier.
+	 *  Saves the query under `name` in the folder of its tab's connection (ADR-075 point 7), so it
+	 *  opens again on that connection and never on another folder's of the same id (SDB-846); on a
+	 *  personal connection or with none, in the shown folder (or personally outside one). It replaces a
+	 *  saved query with that name there. Returns its identifier.
 	 */
 	saveSnippet: (name: string, sql: string, connection: ConnectionKeyItem_Deserialize | null) => typedError<number, string>(__TAURI_INVOKE("save_snippet", { name, sql, connection })),
 	/**  Saved queries of the open workspace and the personal ones, by name. */
