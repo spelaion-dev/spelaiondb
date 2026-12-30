@@ -344,7 +344,7 @@ async fn postgres_dumps_and_restores_through_two_hops() {
                 tools: tools(PG_IMAGE),
                 folder: ws.out(),
                 name_pattern: format!("{{database}}_{format:?}_{{timestamp}}"),
-                extra_args: String::new(),
+                extra_args: "-W".into(),
                 options: DumpOptions::Postgres(PgDumpOptions {
                     schemas: vec![schema.clone()],
                     format,
@@ -374,7 +374,7 @@ async fn postgres_dumps_and_restores_through_two_hops() {
                 tools: tools(PG_IMAGE),
                 input: summary.path.clone(),
                 format: RestoreFormat::Auto,
-                extra_args: String::new(),
+                extra_args: "-vW".into(),
                 options: RestoreOptions::Postgres(PgRestoreOptions::default()),
             };
             let read_only = ws.resolve("remote_ro");
@@ -695,7 +695,7 @@ async fn postgres_dumps_and_restores_another_database_of_a_connection() {
             tools: tools(PG_IMAGE),
             folder: ws.out(),
             name_pattern: "{database}".into(),
-            extra_args: String::new(),
+            extra_args: "--password".into(),
             options: DumpOptions::Postgres(PgDumpOptions {
                 format: PgFormat::Plain,
                 ..PgDumpOptions::default()
@@ -728,7 +728,7 @@ async fn postgres_dumps_and_restores_another_database_of_a_connection() {
         tools: tools(PG_IMAGE),
         input: summary.path.clone(),
         format: RestoreFormat::Auto,
-        extra_args: String::new(),
+        extra_args: "-W".into(),
         options: RestoreOptions::Postgres(PgRestoreOptions::default()),
     };
     let log = Log::default();

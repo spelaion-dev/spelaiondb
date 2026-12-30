@@ -1,4 +1,5 @@
-//! A stand-in for `pg_dump`, for `tests/backup_tools.rs`: copied into a folder under that name.
+//! A stand-in for `pg_dump`, for `tests/backup_tools.rs`: copied into a folder under that name, or
+//! under `mysqldump`'s where nothing may start it but to ask its version.
 //! Never shipped. It says a version, and a backup in directory format never ends: the program
 //! starts a worker, as `pg_dump --jobs` does on Unix, and both stay.
 //!
@@ -12,13 +13,25 @@ use std::time::Duration;
 
 const WORKER: &str = "__worker";
 
+/// The arguments it was started with, one in each line, beside the backup.
+const ARGUMENTS: &str = "arguments";
+
 /// How long anything here stays at most, so a failing test leaves nothing for long.
 const AT_MOST: Duration = Duration::from_secs(60);
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--version") {
-        println!("pg_dump (PostgreSQL) 17.2");
+        let mysql = std::env::current_exe()
+            .is_ok_and(|exe| exe.file_stem().is_some_and(|name| name == "mysqldump"));
+        println!(
+            "{}",
+            if mysql {
+                "mysqldump  Ver 8.4.13 for Linux on x86_64"
+            } else {
+                "pg_dump (PostgreSQL) 17.2"
+            }
+        );
         return ExitCode::SUCCESS;
     }
     if let [first, beside] = args.as_slice()
@@ -30,7 +43,7 @@ fn main() -> ExitCode {
         eprintln!("fake pg_dump: only the directory format: {args:?}");
         return ExitCode::from(2);
     };
-    match dump(Path::new(folder)) {
+    match dump(Path::new(folder), &args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("fake pg_dump: {e}");
@@ -39,13 +52,15 @@ fn main() -> ExitCode {
     }
 }
 
-fn dump(folder: &Path) -> std::io::Result<()> {
+fn dump(folder: &Path, args: &[String]) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
+    let beside = folder.parent().unwrap_or(folder);
+    std::fs::write(beside.join(ARGUMENTS), args.join("\n"))?;
     std::fs::write(folder.join("1.dat"), "half of a table")?;
     let mut command = Command::new(std::env::current_exe()?);
     command
         .arg(WORKER)
-        .arg(folder.parent().unwrap_or(folder))
+        .arg(beside)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
