@@ -257,6 +257,73 @@ fn several_folders_a_broken_or_changed_types_file_refuses_typed_personal_connect
     resolve(&a, &[], &trust, &personal("mine")).unwrap();
 }
 
+/// A folder whose disk does not answer is one whose safeguards are not known (SDB-836): a personal
+/// connection that could take one from it waits, and nothing else does.
+#[test]
+fn several_folders_one_that_cannot_be_read_takes_no_safeguard_from_a_personal_connection() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Folders::new("unread");
+    fx.write(
+        "b/.spelaion/connection-types.toml",
+        "schema_version = 1\n\n[types.prod]\nconfirm_execution = true\n",
+    );
+    fx.write("b/.spelaion/known_hosts", &hosts(KEY));
+    fx.write(
+        "a/.spelaion/tunnels/shared.toml",
+        &bastion("bastion.internal"),
+    );
+    fx.write("user/tunnels/own.toml", &bastion("bastion.internal"));
+    fx.write("user/connections/typed.toml", &sqlite("prod"));
+    fx.write("user/connections/label.toml", &sqlite("only a label"));
+    fx.write(
+        "user/connections/plain.toml",
+        "schema_version = 1\nengine = \"sqlite\"\ndatabase = \"app.db\"\n",
+    );
+    fx.write("user/connections/tunnelled.toml", &through("own"));
+    fx.write("user/connections/shared.toml", &through("shared"));
+    fx.write("a/.spelaion/connections/orders.toml", &sqlite("prod"));
+    let trust = fx.trust_both();
+    let (a, b) = (fx.load("a"), fx.load("b"));
+    let without_repository = fx.personal_only();
+    let path = fx.path("b");
+    let unread = Config::without_folder(&fx.personal_only(), &path, "its disk does not answer");
+
+    // Whatever is open beside it, and whichever folder the window shows.
+    for (own, open) in [
+        (&a, vec![&a, &unread]),
+        (&unread, vec![&unread]),
+        (&unread, vec![&without_repository, &unread]),
+    ] {
+        for id in ["typed", "label", "tunnelled", "shared"] {
+            let refused = message(resolve(own, &open, &trust, &personal(id)));
+            assert!(
+                refused.contains("its disk does not answer")
+                    && refused.contains(&path.display().to_string()),
+                "{id}: {refused}"
+            );
+        }
+        // Nothing of a folder is for this one.
+        resolve(own, &open, &trust, &personal("plain")).unwrap();
+        // The form offers what connecting would use.
+        let offered: Vec<&str> = spelaion_config::personal_connection_profiles(own, &open)
+            .into_iter()
+            .map(|(_, tunnel)| tunnel.name.as_str())
+            .collect();
+        assert_eq!(offered, ["own"]);
+    }
+    // A folder's connection reads its own.
+    resolve(&a, &[&a, &unread], &trust, &ws("orders")).unwrap();
+
+    // Read again, and with it closed, they connect; its safeguards are there once it is read.
+    for open in [vec![&a, &b], vec![&a]] {
+        for id in ["typed", "label", "tunnelled", "shared"] {
+            resolve(&a, &open, &trust, &personal(id)).unwrap();
+        }
+    }
+    let typed = resolve(&a, &[&a, &b], &trust, &personal("typed")).unwrap();
+    assert!(typed.kind.unwrap().safeguards.confirm_execution);
+}
+
 #[test]
 fn several_folders_every_folders_known_hosts_checks_a_personal_tunnel_and_a_folders_only_its_own() {
     let _turn = crate::serial::file_turn(module_path!());

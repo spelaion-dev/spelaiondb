@@ -229,12 +229,15 @@ const testKeychain = join(userDir, "e2e-keychain.json");
 // writes their addresses to this file, one per line, and opens nothing.
 const browserLog = join(userDir, "e2e-browser.txt");
 
-function startApp(extraEnv = {}, extraArgs = []) {
-  return spawn(exe, [demo, ...extraArgs], {
+/** Another app beside the run's own has its own personal folder and debugging port (`apart`), and
+ *  opens the folders remembered there. */
+function startApp(extraEnv = {}, extraArgs = [], apart = null) {
+  const { folder, debugging } = apart ?? { folder: userDir, debugging: port };
+  return spawn(exe, apart ? extraArgs : [demo, ...extraArgs], {
     env: {
       ...process.env,
       ...extraEnv,
-      SPELAION_USER_DIR: userDir,
+      SPELAION_USER_DIR: folder,
       SPELAION_E2E_KEYCHAIN: testKeychain,
       SPELAION_E2E_BROWSER: browserLog,
       // Its window is kept out of the user's way (SDB-274, CONTRIBUTING.md): it opens without
@@ -246,7 +249,7 @@ function startApp(extraEnv = {}, extraArgs = []) {
       // WebView2's switches, passed by the app itself (webview_args.rs): GitHub's Windows runners
       // ignore WebView2's own WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS (SDB-155).
       SPELAION_E2E_WEBVIEW2_ARGUMENTS: [
-        `--remote-debugging-port=${port}`,
+        `--remote-debugging-port=${debugging}`,
         "--disable-features=CalculateNativeWinOcclusion",
         "--disable-backgrounding-occluded-windows",
         "--disable-renderer-backgrounding",
@@ -254,7 +257,7 @@ function startApp(extraEnv = {}, extraArgs = []) {
       ].join(" "),
       // Its own WebView2 profile: an installed SpelaionDB that is open (same app identifier)
       // would otherwise share it and the second webview fails to start.
-      WEBVIEW2_USER_DATA_FOLDER: join(userDir, "webview2"),
+      WEBVIEW2_USER_DATA_FOLDER: join(folder, "webview2"),
       // kubectl only ever sees the test cluster (or nothing), never the user's clusters.
       KUBECONFIG: process.env.SPELAION_TEST_K8S ?? join(userDir, "no-kubeconfig"),
       // No request to GitHub for updates: the run must not depend on the network (ADR-021).
@@ -420,9 +423,9 @@ async function setDiskFull(page, full) {
 }
 
 /** Closes the app like its window's close button (WM_CLOSE), so its exit code runs. */
-async function closeApp() {
-  const exited = once(app, "exit");
-  requestClose(app.pid);
+async function closeApp(closing = app) {
+  const exited = once(closing, "exit");
+  requestClose(closing.pid);
   const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("the app did not close")), 15_000));
   await Promise.race([exited, timeout]);
 }
@@ -436,9 +439,9 @@ function testKubectls() {
 /** The app's page. Its window never has the foreground (SDB-274), so the page is told it has
  *  the focus, as it would in a window the user is working in: focus and blur events, `:focus`
  *  and `document.hasFocus()` behave as they do for a user. */
-async function appPage() {
+async function appPage(shown = browser) {
   // Every start (the first and each restart) waits for WebView2's context and page.
-  const page = await webviewPage(browser);
+  const page = await webviewPage(shown);
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   watchContentSecurityPolicy(page);
@@ -464,19 +467,19 @@ function checkContentSecurityPolicy() {
   if (cspViolations.length) throw new Error(`the Content Security Policy refused something:\n${cspViolations.join("\n")}`);
 }
 
-async function connect() {
+async function connect(started = app, debugging = port) {
   for (let i = 0; i < 60; i++) {
-    if (app.exitCode !== null || app.signalCode !== null) {
-      throw new Error(`the app ended (${app.exitCode ?? app.signalCode}) before it opened the debugging port`);
+    if (started.exitCode !== null || started.signalCode !== null) {
+      throw new Error(`the app ended (${started.exitCode ?? started.signalCode}) before it opened the debugging port`);
     }
     try {
-      return await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+      return await chromium.connectOverCDP(`http://127.0.0.1:${debugging}`);
     } catch {
       await new Promise((r) => setTimeout(r, 500));
     }
   }
   throw new Error(
-    `the app is running but did not open the debugging port ${port} in 30 s (was it built with --features spelaion-desktop/e2e? CONTRIBUTING.md)\n${startDiagnostics()}`,
+    `the app is running but did not open the debugging port ${debugging} in 30 s (was it built with --features spelaion-desktop/e2e? CONTRIBUTING.md)\n${startDiagnostics()}`,
   );
 }
 
@@ -2194,6 +2197,134 @@ try {
     await closeFolderFromMenu("repo-above");
     await page.waitForFunction(() => document.querySelectorAll(".folder-group").length === 0);
     await page.evaluate(() => { window.fetch = window.__spelaionRealFetch; delete window.__spelaionRealFetch; });
+  }
+
+  step("a folder whose disk does not answer holds neither the start nor the other folders, can be closed, and comes back with its tabs (SDB-836)");
+  {
+    // An app of its own: it is started with that folder among the ones of last time.
+    const apart = { folder: join(userDir, "no-answer"), debugging: await freePort() };
+    const repository = (name, connection) => {
+      const path = join(userDir, name);
+      mkdirSync(join(path, ".spelaion", "connections"), { recursive: true });
+      writeFileSync(join(path, ".spelaion", "connections", "notes.toml"), `schema_version = 1\nname = "${connection}"\nengine = "sqlite"\ndatabase = "notes.db"\n`);
+      writeFileSync(join(path, "notes.db"), "");
+      return path;
+    };
+    const [shop, ledger] = [repository("shop", "Shop notes"), repository("ledger", "Ledger notes")];
+    const rememberedFile = join(apart.folder, "desktop-open-folders.json");
+    mkdirSync(apart.folder, { recursive: true });
+    writeFileSync(rememberedFile, JSON.stringify({ schema_version: 1, folders: [shop, ledger] }));
+    const remembered = () => JSON.parse(readFileSync(rememberedFile, "utf8")).folders;
+    let itsApp, itsBrowser, its, holding;
+    const open = async () => {
+      itsApp = startApp({}, [], apart);
+      itsBrowser = await connect(itsApp, apart.debugging);
+      its = await appPage(itsBrowser);
+      its.setDefaultTimeout(30_000);
+      await its.locator(".activity-bar").waitFor();
+    };
+    const quit = async () => {
+      await closeApp(itsApp);
+      await itsBrowser.close().catch(() => {});
+    };
+    // Reading one of ledger's files waits until it is let go, as with a network drive that is off.
+    const stopAnswering = async () => {
+      holding = spawn("powershell", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dirname, "hold-file.ps1"), "-Path", join(ledger, ".spelaion", "connections", "notes.toml")], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+      const [said] = await Promise.race([once(holding.stdout, "data"), once(holding, "exit").then(() => ["nothing: it ended"])]);
+      assert.match(String(said), /^held/);
+    };
+    const answer = async () => {
+      const ended = once(holding, "exit");
+      holding.stdin.end("\n");
+      await ended;
+      holding = null;
+    };
+    const row = (name) => its.locator(".connection-row", { hasText: name });
+    const waiting = () => its.getByRole("group", { name: "Connections of ledger" }).getByRole("status").filter({ hasText: "does not answer. Its connections and tabs come back when it does." });
+    const tabs = () => its.locator(".tabbar .tab").count();
+    const tabsAre = (count, why) => its.waitForFunction((n) => document.querySelectorAll(".tabbar .tab").length === n, count)
+      .catch(async () => assert.fail(`${why}: ${await tabs()} tabs, not ${count}`));
+    const invoke = (command, args) => its.evaluate(([name, given]) => window.__TAURI_INTERNALS__.invoke(name, given), [command, args]);
+    // The page sends its tabs a moment after the last change (`SEND_DELAY_MS`).
+    const sent = async () => {
+      await its.waitForTimeout(1_000);
+      await invoke("flush_tabs");
+    };
+    /** Reads the connections again, as a change to any of them does, and how long that took. */
+    const readAgain = async () => {
+      const asked = Date.now();
+      await invoke("list_connections");
+      return Date.now() - asked;
+    };
+    const runsOn = async (name, sql) => {
+      await row(name).click({ button: "right" });
+      await its.getByRole("menuitem", { name: "New query", exact: true }).click();
+      const panel = its.locator(".tab-panel:not([hidden])");
+      await panel.locator(".cm-content").click();
+      await its.keyboard.press("Control+a");
+      await its.keyboard.insertText(sql);
+      await its.keyboard.press("Control+Enter");
+      await panel.locator(ROWS).waitFor();
+    };
+    try {
+      await open();
+      await invoke("set_language", { language: "en" });
+      await its.reload();
+      for (const name of ["shop", "ledger"]) {
+        const review = its.getByRole("group", { name: `Connections of ${name}` }).getByRole("button", { name: "Review and trust" });
+        await review.click();
+        await its.getByRole("dialog", { name: "Trust this repository?" }).getByRole("button", { name: "Trust", exact: true }).click();
+        await review.waitFor({ state: "detached" });
+      }
+      await runsOn("Ledger notes", "select 'kept with its folder'");
+      await sent();
+      await quit();
+
+      // The start does not wait for it, the other folder works, and nothing of it is forgotten.
+      await stopAnswering();
+      await open();
+      // There is a window already; on a slow computer it may take as long as the app waits.
+      await its.getByText("Reading the connections…").or(waiting()).first().waitFor();
+      await shot("sdb-836-reading-light", its);
+      await waiting().waitFor();
+      assert.equal(await row("Ledger notes").count(), 0);
+      assert.equal(await tabs(), 0, "its tabs wait with it");
+      assert.ok(await readAgain() < 5_000, "only the first to find out waits for that disk");
+      await runsOn("Shop notes", "select 'the other folder'");
+      await sent();
+      await shot("sdb-836-no-answer-light", its);
+      await darkShot("sdb-836-no-answer-dark", its);
+      assert.deepEqual(remembered(), [shop, ledger]);
+      await answer();
+      await row("Ledger notes").waitFor();
+      await waiting().waitFor({ state: "detached" });
+      await tabsAre(2, "its tab comes back with it");
+      // In its place, before the other folder's.
+      await its.locator(".tabbar .tab").first().click();
+      assert.match(await its.locator(".tab-panel:not([hidden]) .cm-content").innerText(), /kept with its folder/);
+
+      // It stops answering while the app is open: its tabs stay, and it closes at once.
+      await sent();
+      await stopAnswering();
+      const waited = await readAgain();
+      assert.ok(waited < 20_000, `the connections were read in ${waited} ms`);
+      await invoke("plugin:event|emit", { event: "connections-moved", payload: { moves: [] } });
+      await waiting().waitFor();
+      assert.equal(await tabs(), 2);
+      await runsOn("Shop notes", "select 'still the other folder'");
+      await its.getByRole("group", { name: "Connections of ledger" }).getByRole("button", { name: "Close ledger" }).click();
+      await its.getByRole("group", { name: "Connections of ledger" }).waitFor({ state: "detached", timeout: 5_000 });
+      await tabsAre(2, "its tab closes with it, and the other folder's stay");
+      assert.deepEqual(remembered(), [shop]);
+      await answer();
+      await quit();
+    } catch (error) {
+      await its?.screenshot({ path: join(shots, "failure-other-app.png") }).catch(() => {});
+      throw error;
+    } finally {
+      holding?.kill();
+      if (itsApp.exitCode === null && itsApp.signalCode === null) itsApp.kill();
+    }
   }
 
   step("move a repository connection between folders: drag and drop, Move to folder…, still trusted");

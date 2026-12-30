@@ -11,6 +11,7 @@ mod connection_transfer;
 mod dashboard;
 mod diagnostics;
 mod diagram;
+mod disk;
 mod docs_site;
 mod dto;
 // The smoke builds' keychain in a file (SDB-538), only with the `e2e` feature.
@@ -67,7 +68,7 @@ use spelaion_ssh::KnownHosts;
 use tauri::ipc::{Channel, Response};
 use tauri::{AppHandle, Manager, State};
 use tauri_specta::Event as _;
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{Mutex, OnceCell, RwLock};
 
 use crate::dto::*;
 use crate::interaction::{AppInteraction, Pending};
@@ -83,6 +84,8 @@ struct AppState {
     /// The folders the window holds open, each with its own configuration (ADR-075, SDB-500).
     /// The page shows one at a time (`config()`): the last one opened.
     folders: RwLock<open_folders::OpenFolders>,
+    /// Done once the folders remembered from the last run were read (`first_reading`).
+    folders_read: OnceCell<()>,
     /// The shown folder's generation, and whether the page is switching it (SDB-377). Adding
     /// or closing a folder counts as a switch: what a personal connection reads changes.
     folder: app_lifecycle::Folder,
@@ -414,31 +417,60 @@ impl AppState {
     /// Loads every open folder again, each alone with the personal layer (ADR-075): a folder's
     /// new configuration lands only in the same opening of that folder, and never in another.
     async fn reload(&self) {
-        let moment = self.folder.moment();
-        let pending = self.folders.read().await.to_reload();
-        let loaded: Vec<open_folders::ReadAgain> = pending
-            .iter()
-            .map(|(path, opened)| open_folders::ReadAgain::read(path, *opened, &self.user_dir))
-            .collect();
-        for read in &loaded {
-            let _ = self.change_trust(|trust| trust.adopt(&read.config));
+        if self.folders_read.initialized() {
+            self.read_folders().await;
+        } else {
+            self.first_reading().await;
+        }
+    }
+
+    /// Waits for the folders remembered from the last run to be read, once: the window opens
+    /// without them, since a disk may not answer (SDB-836).
+    async fn first_reading(&self) {
+        let read = || async {
+            self.read_folders().await;
+            // The folder opened at start is the most recent one (SDB-397).
+            let shown = self.folders.read().await.shown_path();
+            if let Some(path) = shown {
+                let _ = self.history.add_recent_folder(path).await;
+            }
+        };
+        self.folders_read.get_or_init(read).await;
+    }
+
+    /// What was read goes in also when a folder was opened or closed meanwhile: each one only into
+    /// its own opening, and never over a later reading (`OpenFolders::install`).
+    async fn read_folders(&self) {
+        let readings = open_folders::read_again(&self.folders).await;
+        self.install_folders(readings).await;
+    }
+
+    async fn install_folders(&self, readings: open_folders::Readings) {
+        for config in readings.configs() {
+            let _ = self.change_trust(|trust| trust.adopt(config));
         }
         let personal = load(None, &self.user_dir);
-        let mut folders = self.folders.write().await;
-        // A reload started before the page switched folder must not overwrite the new one.
-        if self.folder.still(moment) {
-            folders.install(loaded, personal);
-        }
+        self.folders.write().await.install(readings, personal);
+    }
+
+    /// Goes before anything that looks at the open folders' disks, as comparing a connection's
+    /// folder or checking its trust do: one that does not answer is out from here on, so only the
+    /// first to find out waits for it, and never holding what others need (SDB-836).
+    async fn ask_disks(&self) {
+        self.first_reading().await;
+        open_folders::ask_disks(&self.folders).await;
     }
 
     /// The configuration the page shows: the last folder opened, or the personal layer alone.
     async fn config(&self) -> Arc<Config> {
+        self.ask_disks().await;
         self.folders.read().await.shown()
     }
 
     /// Every open folder's configuration, in the order they were opened: what a personal
     /// connection reads (ADR-075, `Resolver::with_open_folders`).
     async fn open_configs(&self) -> Vec<Arc<Config>> {
+        self.ask_disks().await;
         self.folders.read().await.configs()
     }
 
@@ -457,10 +489,18 @@ impl AppState {
 
     /// The configuration of the open folder whose repository is `root` (as a connection's
     /// identity and `OpenFolderItem::root` name it), where a new or imported repository
-    /// connection goes (ADR-075); `None`: the shown folder's. Refused when it is not open.
+    /// connection goes (ADR-075); `None`: the shown folder's. Refused when it is not open, or its
+    /// disk does not answer.
     async fn folder_config(&self, root: Option<&str>) -> CmdResult<Arc<Config>> {
-        let folders = self.folders.read().await;
-        form_config(&folders.configs(), &folders.shown(), root)
+        self.ask_disks().await;
+        let (open, shown) = {
+            let folders = self.folders.read().await;
+            if let Some(root) = root {
+                folders.refuse_unread(root).map_err(|e| e.to_string())?;
+            }
+            (folders.configs(), folders.shown())
+        };
+        form_config(&open, &shown, root)
     }
 
     /// Closes the sessions of the folder of `root` (canonical). Personal connections' sessions
@@ -483,19 +523,24 @@ impl AppState {
 
     /// The open folders as the page lists them.
     async fn open_folders_item(&self) -> CmdResult<OpenFoldersItem> {
+        self.ask_disks().await;
         let trust = TrustStore::load(&self.user_dir).map_err(|e| e.to_string())?;
-        let folders = self.folders.read().await;
-        let open = folders.folders();
+        let (open, configs, shown) = {
+            let folders = self.folders.read().await;
+            (
+                folders.folders().to_vec(),
+                folders.configs(),
+                folders.shown(),
+            )
+        };
         Ok(OpenFoldersItem {
-            connection_folders: connection_moves::folder_items(
-                &folders.configs(),
-                &folders.shown(),
-            ),
+            connection_folders: connection_moves::folder_items(&configs, &shown),
             folders: open
                 .iter()
                 .map(|folder| OpenFolderItem {
                     path: folder.path.display().to_string(),
                     root: folder.root.display().to_string(),
+                    answers: folder.answers(),
                     repository: folder.config.workspace_root.is_some(),
                     trusted: folder
                         .config
@@ -510,8 +555,7 @@ impl AppState {
                 })
                 .collect(),
             // The shown configuration's: every folder loads the same personal layer.
-            personal_problems: folders
-                .shown()
+            personal_problems: shown
                 .problems_of(Source::User)
                 .map(ToString::to_string)
                 .collect(),
@@ -1097,6 +1141,17 @@ async fn close_folder(root: String, state: State<'_, AppState>) -> CmdResult<Ope
     // The page lets go of its tabs once this answers; if it fails, it still has them.
     state.window_tabs.closed(&closed.root.display().to_string());
     Ok(open)
+}
+
+/// Waits until the disk of the open folder `root` (as listed), which did not answer, does, and
+/// reads the folder again; until it closes, if it does not. The page then lists everything again
+/// (SDB-836).
+#[command]
+async fn wait_for_folder(root: String, state: State<'_, AppState>) -> CmdResult<()> {
+    if let Some(readings) = open_folders::back(&state.folders, Path::new(&root)).await {
+        state.install_folders(readings).await;
+    }
+    Ok(())
 }
 
 /// The open folders, in the order they were opened, each with its trust.
@@ -1735,9 +1790,8 @@ async fn list_tunnels(
     state: State<'_, AppState>,
 ) -> CmdResult<Vec<TunnelItem>> {
     if personal {
-        let folders = state.folders.read().await;
-        let open = folders.configs();
-        return Ok(personal_tunnel_items(&folders.shown(), &config_refs(&open)));
+        let (shown, open) = (state.config().await, state.open_configs().await);
+        return Ok(personal_tunnel_items(&shown, &config_refs(&open)));
     }
     let config = state.folder_config(repository.as_deref()).await?;
     Ok(tunnel_items(&config))
@@ -1747,8 +1801,8 @@ async fn list_tunnels(
 /// (ADR-027, ADR-075), for Settings → Network.
 #[command]
 async fn network_profiles(state: State<'_, AppState>) -> CmdResult<Vec<NetworkProfileItem>> {
-    let folders = state.folders.read().await;
-    Ok(network_profile_items(&folders.configs(), &folders.shown()))
+    let (shown, open) = (state.config().await, state.open_configs().await);
+    Ok(network_profile_items(&open, &shown))
 }
 
 /// Tests a connection that may not be saved yet, step by step (ADR-032): every change to its
@@ -4041,7 +4095,8 @@ async fn script_tree(
     let Some(file) = file else {
         return Ok(None);
     };
-    let folders = state.folders.read().await.paths();
+    state.ask_disks().await;
+    let folders = state.folders.read().await.answering_paths();
     tokio::task::spawn_blocking(move || {
         spelaion_core::ScriptTree::for_file(Path::new(&file), &folders)
     })
@@ -7877,6 +7932,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             connection_import::import_connections,
             add_folder,
             close_folder,
+            wait_for_folder,
             list_folders,
             trust_workspace,
             repository_programs,
@@ -8254,13 +8310,12 @@ pub fn run() {
         .map(|plan| plan.display().to_string());
     // Initial folders: the ones open when the app last ran (ADR-075), each trusted or not as it
     // was, and the command line's added to them (it closes nothing, so nothing is asked); it is
-    // the one shown.
+    // the one shown. They are read once the window is there (`first_reading`).
     let mut initial = open_folders::remembered(&user_dir);
     if let Some(folder) = &launch_request.folder {
         initial.push(folder.clone());
     }
     let folders = open_folders::OpenFolders::open(&user_dir, &initial);
-    let workspace = folders.folders().last().map(|folder| folder.path.clone());
     // The folder is open already and the plan has its own way: the rest goes to the page.
     let launch_slot = {
         let mut item = launch::LaunchRequestItem::from(&launch_request);
@@ -8275,11 +8330,6 @@ pub fn run() {
         }
     };
     let history = open_history(&user_dir, &log);
-    // The folder opened at start is the most recent one (SDB-397).
-    if let Some(folder) = &workspace {
-        let _ =
-            tauri::async_runtime::block_on(history.add_recent_folder(folder.display().to_string()));
-    }
     // Its writer runs on Tauri's runtime, which `block_on` starts here.
     let tabs = tauri::async_runtime::block_on(async { TabKeeper::spawn(history.clone()) });
     // The plugins installed from the Plugins page, under the last catalogue accepted (ADR-055).
@@ -8300,6 +8350,7 @@ pub fn run() {
         log: log.clone(),
         user_dir,
         folders: RwLock::new(folders),
+        folders_read: OnceCell::new(),
         folder: app_lifecycle::Folder::default(),
         engines: std::sync::RwLock::new(engines),
         plugins: plugins::PluginOps::default(),
@@ -8364,6 +8415,10 @@ pub fn run() {
             if let Some(server) = instance {
                 launch::serve(server, approvals.clone(), app.handle().clone());
             }
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                handle.state::<AppState>().first_reading().await;
+            });
             if let Err(e) = open_main_window(app, interface_size) {
                 startup::ask(&StartupFailure::window(&e), &setup_log);
                 std::process::exit(1);

@@ -1282,6 +1282,12 @@ export const commands = {
 	 *  connections' sessions and other folders' stay.
 	 */
 	closeFolder: (root: string) => typedError<OpenFoldersItem_Serialize, string>(__TAURI_INVOKE("close_folder", { root })),
+	/**
+	 *  Waits until the disk of the open folder `root` (as listed), which did not answer, does, and
+	 *  reads the folder again; until it closes, if it does not. The page then lists everything again
+	 *  (SDB-836).
+	 */
+	waitForFolder: (root: string) => typedError<null, string>(__TAURI_INVOKE("wait_for_folder", { root })),
 	/**  The open folders, in the order they were opened, each with its trust. */
 	listFolders: () => typedError<OpenFoldersItem_Serialize, string>(__TAURI_INVOKE("list_folders")),
 	/**
@@ -6596,6 +6602,11 @@ export type OpenFolderItem = {
 	path: string,
 	/**  Its canonical root: what `close_folder` takes, and what a connection's folder is. */
 	root: string,
+	/**
+	 *  Its disk answers. While it does not, nothing of the folder is listed, and
+	 *  `wait_for_folder` says when it does again (SDB-836).
+	 */
+	answers: boolean,
 	/**  It is (inside) a repository: it has a `.spelaion` folder. */
 	repository: boolean,
 	/**  The repository is trusted (ADR-022). */

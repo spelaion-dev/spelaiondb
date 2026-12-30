@@ -8,21 +8,30 @@
 //! choosing a folder closes the others first. The list, its limit, the same root never twice
 //! and what is remembered between runs are decided here, with their tests, so the card that
 //! shows several folders only changes the page.
+//!
+//! A folder whose disk does not answer ([`disk::WAIT`]) stays in the list, and is remembered, as
+//! one that is not read: only [`back`] asks its disk, until it answers (SDB-836).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use spelaion_config::{Config, canonical_folder, load};
+use tokio::sync::RwLock;
+
+use crate::disk::{self, Disk};
 
 /// The most folders one window holds open (ADR-075 point 1).
 pub const MAX_FOLDERS: usize = 10;
 
-/// How long opening a folder waits for its disk: enough for one that was asleep, not for a network
-/// drive that is gone (SDB-830).
-const DISK_WAIT: Duration = Duration::from_secs(10);
+/// How often a disk that says at once that it is out of reach is asked again.
+const ASK_AGAIN: Duration = Duration::from_secs(5);
+
+/// Longer than any system waits for a disk.
+const FOR_EVER: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The file in the personal folder that remembers the open folders between runs.
 const REMEMBERED_FILE: &str = "desktop-open-folders.json";
@@ -39,11 +48,60 @@ pub struct OpenFolder {
     /// folder is read again, and stays while there is none, as on a branch without its
     /// `.spelaion`: what is open on its connections is known by it (SDB-837).
     pub root: PathBuf,
-    /// This folder loaded alone with the personal layer, replaced whole on a reload.
+    /// This folder loaded alone with the personal layer, replaced whole on a reload. Without its
+    /// disk, the personal layer and what it says of a folder that cannot be read.
     pub config: Arc<Config>,
     /// Tells this opening of the folder from a later one of the same root: a reload started
     /// before the folder was closed and opened again never lands in the new one.
     opened: u64,
+    reading: Reading,
+    /// The reading of the folders that `config` is from: an earlier one that ends later, since it
+    /// waited for another folder's disk, does not replace it.
+    read_in: u64,
+    /// Reads it.
+    disk: Disk,
+    /// Says whether its disk answers: apart, so that nobody waits for a long reading to know it.
+    probe: Disk,
+}
+
+/// Where the reading of an open folder stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// Remembered from the last run, and not read since: `root` is only its path.
+    NotYet,
+    Read,
+    /// Its disk did not answer. `read`: it was read before that, so `root` is known.
+    NoAnswer {
+        read: bool,
+    },
+}
+
+impl OpenFolder {
+    /// Whether its disk answers, as far as is known.
+    pub fn answers(&self) -> bool {
+        match self.reading {
+            Reading::NotYet | Reading::Read => true,
+            Reading::NoAnswer { .. } => false,
+        }
+    }
+
+    fn has_root(&self) -> bool {
+        match self.reading {
+            Reading::NotYet => false,
+            Reading::Read => true,
+            Reading::NoAnswer { read } => read,
+        }
+    }
+
+    /// The folder as `read`: it follows the repository that is there now, if there is one.
+    fn install(&mut self, read: ReadFolder, read_in: u64) {
+        if !self.has_root() || read.config.workspace_root.is_some() {
+            self.root = read.root;
+        }
+        self.config = Arc::new(read.config);
+        self.reading = Reading::Read;
+        self.read_in = read_in;
+    }
 }
 
 /// Why a folder could not be added or closed.
@@ -83,6 +141,7 @@ pub struct OpenFolders {
     folders: Vec<OpenFolder>,
     personal: Arc<Config>,
     next_opening: u64,
+    readings: u64,
 }
 
 /// The canonical root of a folder loaded from `path`.
@@ -90,121 +149,245 @@ fn root_of(path: &Path, config: &Config) -> PathBuf {
     canonical_folder(config.workspace_root.as_deref().unwrap_or(path))
 }
 
+/// What stands for a folder that is not read: the personal layer, which refuses to a personal
+/// connection what it would take from that folder (ADR-075 point 5).
+fn unread(personal: &Config, path: &Path) -> Arc<Config> {
+    let why = "this open folder's disk does not answer, so what it asks of a personal connection is not known: close the folder to connect without it";
+    Arc::new(Config::without_folder(personal, path, why))
+}
+
 /// A folder read from its disk, to open it with [`OpenFolders::add_read`].
 #[derive(Debug)]
 pub struct ReadFolder {
     path: PathBuf,
     root: PathBuf,
-    config: Config,
+    /// The path is a folder.
+    there: bool,
+    pub config: Config,
 }
 
 impl ReadFolder {
     fn read(path: &Path, user_dir: &Path) -> Result<Self, FolderError> {
-        if !path.is_dir() {
-            return Err(FolderError::NotAFolder(path.to_path_buf()));
-        }
         let config = load(Some(path), user_dir);
+        // After it was read: a disk that went meanwhile left only a part of it.
+        let there = match std::fs::metadata(path) {
+            Ok(found) => found.is_dir(),
+            Err(e) if disk::out_of_reach(&e) => {
+                return Err(FolderError::NoAnswer(path.to_path_buf()));
+            }
+            Err(_) => false,
+        };
         Ok(Self {
             path: path.to_path_buf(),
             root: root_of(path, &config),
+            there,
             config,
         })
     }
 
-    /// Reads `path` without holding the open folders, and gives up on a disk that does not answer
-    /// (SDB-830).
+    /// Reads `path` to open it, without holding the open folders, and gives up on a disk that does
+    /// not answer (SDB-830). A thread of its own each time: a person asks for it, maybe since the
+    /// disk is back while an earlier look still waits.
     pub async fn read_in_time(path: PathBuf, user_dir: PathBuf) -> Result<Self, FolderError> {
+        Self::read_on(&Disk::default(), path, user_dir).await
+    }
+
+    async fn read_on(disk: &Disk, path: PathBuf, user_dir: PathBuf) -> Result<Self, FolderError> {
         let read = path.clone();
-        in_time(DISK_WAIT, path, move || Self::read(&read, &user_dir)).await
+        disk.ask(disk::WAIT, move || Self::read(&read, &user_dir))
+            .await
+            .unwrap_or(Err(FolderError::NoAnswer(path)))
     }
 }
 
-/// An open folder read again, to install it with [`OpenFolders::install`].
+/// Open folders read again ([`read_again`], [`back`]), to install them with
+/// [`OpenFolders::install`].
 #[derive(Debug)]
-pub struct ReadAgain {
-    opened: u64,
-    /// The canonical root of the repository it is in now.
-    repository: Option<PathBuf>,
-    pub config: Config,
+pub struct Readings {
+    number: u64,
+    read: Vec<(u64, ReadFolder)>,
+    /// The openings whose disk did not answer.
+    no_answer: Vec<u64>,
 }
 
-impl ReadAgain {
-    /// `path` and `opened`: one of [`OpenFolders::to_reload`].
-    pub fn read(path: &Path, opened: u64, user_dir: &Path) -> Self {
-        let config = load(Some(path), user_dir);
-        Self {
-            opened,
-            repository: config.workspace_root.as_deref().map(canonical_folder),
-            config,
+impl Readings {
+    /// What was read of the folders, to be adopted by the trust store.
+    pub fn configs(&self) -> impl Iterator<Item = &Config> {
+        self.read.iter().map(|(_, read)| &read.config)
+    }
+}
+
+/// Reads every open folder again, at the same time and without holding the list, but those whose
+/// disk is known not to answer.
+pub async fn read_again(folders: &RwLock<OpenFolders>) -> Readings {
+    let (number, user_dir, asked) = {
+        let mut folders = folders.write().await;
+        folders.readings += 1;
+        let asked: Vec<_> = folders
+            .answering()
+            .map(|f| (f.opened, f.disk.clone(), f.path.clone()))
+            .collect();
+        (folders.readings, folders.user_dir.clone(), asked)
+    };
+    let reading = asked.into_iter().map(|(opened, disk, path)| {
+        let user_dir = user_dir.clone();
+        async move { (opened, ReadFolder::read_on(&disk, path, user_dir).await) }
+    });
+    let mut readings = Readings {
+        number,
+        read: Vec::new(),
+        no_answer: Vec::new(),
+    };
+    for (opened, read) in join_all(reading).await {
+        match read {
+            Ok(read) => readings.read.push((opened, read)),
+            Err(_) => readings.no_answer.push(opened),
         }
     }
+    readings
 }
 
-/// What `read` says of `path`, unless it takes longer than `wait`.
-async fn in_time<T: Send + 'static>(
-    wait: Duration,
-    path: PathBuf,
-    read: impl FnOnce() -> Result<T, FolderError> + Send + 'static,
-) -> Result<T, FolderError> {
-    match tokio::time::timeout(wait, tokio::task::spawn_blocking(read)).await {
-        Ok(Ok(read)) => read,
-        Ok(Err(_)) | Err(_) => Err(FolderError::NoAnswer(path)),
+/// Asks the disk of every open folder, so that what is done next with what was read of them does
+/// not wait for one that is gone; the ones that do not answer are marked.
+pub async fn ask_disks(folders: &RwLock<OpenFolders>) {
+    let asked: Vec<_> = folders
+        .read()
+        .await
+        .answering()
+        .map(|f| {
+            let root = f.config.workspace_root.as_ref().unwrap_or(&f.path);
+            (f.opened, f.probe.clone(), root.clone())
+        })
+        .collect();
+    let asking = asked.into_iter().map(|(opened, probe, root)| async move {
+        // As it is looked at for a connection's identity and its trust.
+        let look = move || !matches!(root.canonicalize(), Err(e) if disk::out_of_reach(&e));
+        (!probe.answers(look).await).then_some(opened)
+    });
+    let no_answer: Vec<u64> = join_all(asking).await.into_iter().flatten().collect();
+    if !no_answer.is_empty() {
+        folders.write().await.no_answer(&no_answer);
+    }
+}
+
+/// The open folder `root` (as listed) read again, once its disk answers; nothing when it is not
+/// one that does not answer, or it is closed. One thread at a time waits for the disk, for as long
+/// as the system does, and what it says counts only as that it is back: the folder is read then,
+/// and in time.
+pub async fn back(folders: &RwLock<OpenFolders>, root: &Path) -> Option<Readings> {
+    loop {
+        let (opened, disk, path, user_dir) = {
+            let folders = folders.read().await;
+            let folder = folders.find(root).filter(|f| !f.answers())?;
+            (
+                folder.opened,
+                folder.disk.clone(),
+                folder.path.clone(),
+                folders.user_dir.clone(),
+            )
+        };
+        let looked = path.clone();
+        let there = disk.ask(FOR_EVER, move || looked.is_dir()).await;
+        if there == Some(true)
+            && let Ok(read) = ReadFolder::read_on(&disk, path, user_dir).await
+        {
+            let mut folders = folders.write().await;
+            folders.readings += 1;
+            return Some(Readings {
+                number: folders.readings,
+                read: vec![(opened, read)],
+                no_answer: Vec::new(),
+            });
+        }
+        tokio::time::sleep(ASK_AGAIN).await;
     }
 }
 
 impl OpenFolders {
-    /// `paths` opened in this order (the remembered ones, or the one a launch names): those that
-    /// are not folders any more are left out, a root already open is opened once, and no more
-    /// than [`MAX_FOLDERS`].
+    /// `paths` open in this order (the remembered ones, and the one a launch names), to be read
+    /// with [`read_again`]: the window does not wait for their disks. Then those that are not
+    /// folders any more are left out, a root is open once, and no more than [`MAX_FOLDERS`].
     pub fn open(user_dir: &Path, paths: &[PathBuf]) -> Self {
+        let personal = Arc::new(load(None, user_dir));
         let mut folders = Self {
             user_dir: user_dir.to_path_buf(),
             folders: Vec::new(),
-            personal: Arc::new(load(None, user_dir)),
+            personal: personal.clone(),
             next_opening: 0,
+            readings: 0,
         };
         for path in paths {
-            // A remembered folder that is gone, or one past the limit, is left out.
-            let _ = folders.add(path);
+            let config = unread(&personal, path);
+            folders.push(path.clone(), path.clone(), config, Reading::NotYet);
         }
         folders
     }
 
-    /// Opens `path` after the others; nothing open is closed. The same root again is the folder
-    /// already open (its index is returned).
-    pub fn add(&mut self, path: &Path) -> Result<usize, FolderError> {
-        self.add_read(ReadFolder::read(path, &self.user_dir)?)
+    fn push(&mut self, path: PathBuf, root: PathBuf, config: Arc<Config>, reading: Reading) {
+        self.next_opening += 1;
+        self.folders.push(OpenFolder {
+            path,
+            root,
+            config,
+            opened: self.next_opening,
+            reading,
+            read_in: self.readings,
+            disk: Disk::default(),
+            probe: Disk::default(),
+        });
     }
 
-    /// [`OpenFolders::add`] of a folder that was read already.
+    /// Opens a folder after the others; nothing open is closed. The same root again is the folder
+    /// already open (its index is returned), which is read now if it was not, or its disk did not
+    /// answer.
     pub fn add_read(&mut self, read: ReadFolder) -> Result<usize, FolderError> {
-        let ReadFolder { path, root, config } = read;
-        if let Some(index) = self.folders.iter().position(|f| f.root == root) {
+        if !read.there {
+            return Err(FolderError::NotAFolder(read.path));
+        }
+        let same = |f: &OpenFolder| f.root == read.root || (!f.has_root() && f.path == read.path);
+        if let Some(index) = self.folders.iter().position(same) {
+            if self.folders[index].reading != Reading::Read {
+                self.readings += 1;
+                let folder = &mut self.folders[index];
+                // Not the ones of before: their looks may still wait.
+                (folder.disk, folder.probe) = (Disk::default(), Disk::default());
+                folder.install(read, self.readings);
+            }
             return Ok(index);
         }
         if self.folders.len() >= MAX_FOLDERS {
             return Err(FolderError::TooMany);
         }
-        self.next_opening += 1;
-        self.folders.push(OpenFolder {
-            path,
-            root,
-            config: Arc::new(config),
-            opened: self.next_opening,
-        });
+        self.readings += 1;
+        self.push(read.path, read.root, Arc::new(read.config), Reading::Read);
         Ok(self.folders.len() - 1)
     }
 
-    /// Closes the folder of `root` (canonical, as listed) and returns it. The caller closes its
-    /// sessions; the personal ones and other folders' stay.
+    /// Closes the folder of `root` (as listed) and returns it, without asking its disk. The caller
+    /// closes its sessions; the personal ones and other folders' stay.
     pub fn close(&mut self, root: &Path) -> Result<OpenFolder, FolderError> {
-        let root = canonical_folder(root);
         let index = self
             .folders
             .iter()
             .position(|f| f.root == root)
-            .ok_or_else(|| FolderError::NotOpen(root.clone()))?;
+            .ok_or_else(|| FolderError::NotOpen(root.to_path_buf()))?;
         Ok(self.folders.remove(index))
+    }
+
+    fn find(&self, root: &Path) -> Option<&OpenFolder> {
+        self.folders.iter().find(|f| f.root == root)
+    }
+
+    fn answering(&self) -> impl Iterator<Item = &OpenFolder> {
+        self.folders.iter().filter(|f| f.answers())
+    }
+
+    /// Refused when the folder `root` (as listed) is open and its disk does not answer.
+    pub fn refuse_unread(&self, root: &str) -> Result<(), FolderError> {
+        match self.find(Path::new(root)) {
+            Some(folder) if !folder.answers() => Err(FolderError::NoAnswer(folder.path.clone())),
+            Some(_) | None => Ok(()),
+        }
     }
 
     /// Every open folder, in the order they were opened.
@@ -217,6 +400,12 @@ impl OpenFolders {
         self.folders
             .last()
             .map_or_else(|| self.personal.clone(), |f| f.config.clone())
+    }
+
+    /// The path of that folder, if there is one and it was read.
+    pub fn shown_path(&self) -> Option<String> {
+        let shown = self.folders.last().filter(|f| f.reading == Reading::Read)?;
+        Some(shown.path.display().to_string())
     }
 
     /// What the tabs of the open folder `root` (as listed) are kept under: its repository, which
@@ -237,36 +426,63 @@ impl OpenFolders {
         self.folders.iter().map(|f| f.config.clone()).collect()
     }
 
-    /// What to load again: each open folder's path and opening, read under the lock, loaded
-    /// outside it and installed with [`OpenFolders::install`].
-    pub fn to_reload(&self) -> Vec<(PathBuf, u64)> {
-        self.folders
-            .iter()
-            .map(|f| (f.path.clone(), f.opened))
-            .collect()
-    }
-
-    /// Installs the folders of [`OpenFolders::to_reload`], read again: each only into the same
-    /// opening of its folder (one closed, or closed and opened again, in the meantime is left as
-    /// it is), and never into another folder. Two that are in the same repository now are one
-    /// folder, the first, as when they open. The personal layer alone is loaded again too.
-    pub fn install(&mut self, loaded: Vec<ReadAgain>, personal: Config) {
-        for read in loaded {
-            if let Some(folder) = self.folders.iter_mut().find(|f| f.opened == read.opened) {
-                folder.config = Arc::new(read.config);
-                if let Some(repository) = read.repository {
-                    folder.root = repository;
-                }
+    /// Installs `readings`: each folder only into the same opening of it (one closed, or closed and
+    /// opened again, in the meantime is left as it is), and never into another folder. Two that are
+    /// in the same repository now are one folder, the first. `personal`: the personal layer alone,
+    /// read again too.
+    pub fn install(&mut self, readings: Readings, personal: Config) {
+        let Readings {
+            number,
+            read,
+            mut no_answer,
+        } = readings;
+        self.personal = Arc::new(personal);
+        no_answer.retain(|opened| {
+            let mut folders = self.folders.iter();
+            folders.any(|f| f.opened == *opened && f.read_in < number)
+        });
+        self.no_answer(&no_answer);
+        for (opened, read) in read {
+            let Some(index) = self.folders.iter().position(|f| f.opened == opened) else {
+                continue;
+            };
+            let folder = &mut self.folders[index];
+            if !read.there && !folder.has_root() {
+                // Remembered, and not a folder any more.
+                self.folders.remove(index);
+            } else if folder.read_in < number {
+                folder.install(read, number);
             }
+        }
+        for folder in self.folders.iter_mut().filter(|f| !f.answers()) {
+            folder.config = unread(&self.personal, &folder.path);
         }
         let mut roots = HashSet::new();
         self.folders.retain(|f| roots.insert(f.root.clone()));
-        self.personal = Arc::new(personal);
+        self.folders.truncate(MAX_FOLDERS);
+    }
+
+    /// The disks of these openings do not answer: what was read of them stays out until they do
+    /// ([`back`]).
+    pub fn no_answer(&mut self, opened: &[u64]) {
+        for folder in self.folders.iter_mut() {
+            if folder.answers() && opened.contains(&folder.opened) {
+                folder.reading = Reading::NoAnswer {
+                    read: folder.has_root(),
+                };
+                folder.config = unread(&self.personal, &folder.path);
+            }
+        }
     }
 
     /// The paths to remember, in order.
     pub fn paths(&self) -> Vec<PathBuf> {
         self.folders.iter().map(|f| f.path.clone()).collect()
+    }
+
+    /// The paths that can be looked at.
+    pub fn answering_paths(&self) -> Vec<PathBuf> {
+        self.answering().map(|f| f.path.clone()).collect()
     }
 }
 
@@ -330,6 +546,45 @@ pub fn sessions_of<'a>(
 mod tests {
     use super::*;
 
+    impl OpenFolders {
+        fn add(&mut self, path: &Path) -> Result<usize, FolderError> {
+            self.add_read(ReadFolder::read(path, &self.user_dir)?)
+        }
+
+        /// Reads every folder again; the disks of `stuck` do not answer.
+        fn read(&mut self, stuck: &[&Path]) -> Readings {
+            self.readings += 1;
+            let (no_answer, read): (Vec<_>, Vec<_>) = self
+                .answering()
+                .partition(|f| stuck.contains(&f.path.as_path()));
+            let read = read.iter().map(|f| {
+                let read = ReadFolder::read(&f.path, &self.user_dir).unwrap();
+                (f.opened, read)
+            });
+            Readings {
+                number: self.readings,
+                read: read.collect(),
+                no_answer: no_answer.iter().map(|f| f.opened).collect(),
+            }
+        }
+
+        fn read_and_install(&mut self, stuck: &[&Path]) {
+            let readings = self.read(stuck);
+            self.install(readings, load(None, &self.user_dir));
+        }
+
+        fn roots(&self) -> Vec<PathBuf> {
+            self.folders.iter().map(|f| f.root.clone()).collect()
+        }
+    }
+
+    /// `paths` open as when the app starts, once they were read.
+    fn started(dirs: &Dirs, paths: &[PathBuf]) -> OpenFolders {
+        let mut open = OpenFolders::open(&dirs.user(), paths);
+        open.read_and_install(&[]);
+        open
+    }
+
     struct Dirs {
         base: PathBuf,
     }
@@ -377,18 +632,17 @@ mod tests {
 
         open.add(&a).unwrap();
         open.add(&b).unwrap();
-        let roots: Vec<PathBuf> = open.folders().iter().map(|f| f.root.clone()).collect();
-        assert_eq!(roots, [canonical_folder(&a), canonical_folder(&b)]);
+        let a_root = canonical_folder(&a);
+        assert_eq!(open.roots(), [a_root.clone(), canonical_folder(&b)]);
         assert_eq!(open.configs().len(), 2);
         // The page shows the last one opened.
         assert_eq!(open.shown().workspace_root.as_deref(), Some(b.as_path()));
 
-        let closed = open.close(&a).unwrap();
-        assert_eq!(closed.root, canonical_folder(&a));
+        assert_eq!(open.close(&a_root).unwrap().root, a_root);
         assert_eq!(open.paths(), std::slice::from_ref(&b));
         assert_eq!(
-            open.close(&a).unwrap_err(),
-            FolderError::NotOpen(canonical_folder(&a))
+            open.close(&a_root).unwrap_err(),
+            FolderError::NotOpen(a_root)
         );
     }
 
@@ -424,26 +678,157 @@ mod tests {
         );
     }
 
-    /// SDB-830.
-    #[tokio::test]
-    async fn a_folder_whose_disk_does_not_answer_is_given_up() {
-        let dirs = Dirs::new("no-answer");
-        let a = dirs.repo("a");
-        let read = ReadFolder::read_in_time(a.clone(), dirs.user())
-            .await
-            .unwrap();
-        let mut open = OpenFolders::open(&dirs.user(), &[]);
-        assert_eq!(open.add_read(read).unwrap(), 0);
+    /// At the start nothing is read before there is a window, and nothing is forgotten (SDB-836).
+    #[test]
+    fn a_remembered_folder_whose_disk_does_not_answer_is_open_and_waits() {
+        let dirs = Dirs::new("start-no-answer");
+        let (a, b) = (dirs.repo("a"), dirs.repo("b"));
+        let sub = b.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let mut open = OpenFolders::open(&dirs.user(), &[a.clone(), sub.clone()]);
+        assert!(open.configs().iter().all(|c| c.workspace_root.is_none()));
 
-        let asleep = || {
-            std::thread::sleep(Duration::from_secs(1));
+        open.read_and_install(&[&sub]);
+        assert_eq!(open.paths(), [a.clone(), sub.clone()], "remembered");
+        assert_eq!(open.answering_paths(), std::slice::from_ref(&a));
+        let answers: Vec<bool> = open.folders().iter().map(OpenFolder::answers).collect();
+        assert_eq!(answers, [true, false]);
+        assert_eq!(open.shown_path(), None);
+        // Nothing asks it again, nor loses that it has not answered.
+        open.read_and_install(&[]);
+        assert!(!open.folders()[1].answers());
+        // Its root is not known, so it is listed, refused and closed by its path.
+        let listed = open.folders()[1].root.clone();
+        assert_eq!(listed, sub);
+        assert_eq!(
+            open.tab_scope(&listed.display().to_string()).as_deref(),
+            Some("")
+        );
+        let refused = open.refuse_unread(&listed.display().to_string());
+        assert_eq!(refused, Err(FolderError::NoAnswer(sub.clone())));
+        assert_eq!(
+            open.refuse_unread(&canonical_folder(&a).display().to_string()),
             Ok(())
-        };
-        let refused = in_time(Duration::from_millis(50), a.clone(), asleep)
+        );
+
+        // Chosen again once it answers, it is the same folder, in its place.
+        assert_eq!(open.add(&sub).unwrap(), 1);
+        assert_eq!(open.roots(), [canonical_folder(&a), canonical_folder(&b)]);
+        assert!(open.folders()[1].answers());
+    }
+
+    /// SDB-836.
+    #[test]
+    fn a_folder_whose_disk_stops_answering_stays_and_closes_without_it() {
+        let dirs = Dirs::new("stops");
+        let (a, b, c) = (dirs.repo("a"), dirs.repo("b"), dirs.repo("c"));
+        let mut open = started(&dirs, &[a.clone(), b.clone(), c.clone()]);
+        let roots = open.roots();
+        open.no_answer(&[open.folders()[1].opened]);
+        assert_eq!(open.roots(), roots);
+        let config = &open.configs()[1];
+        assert_eq!(config.workspace_root, None, "nothing of it is used");
+        assert!(config.unread.is_some(), "and it is known to be missing");
+        // The others are read again; it is not, and what was asked before does not bring it back.
+        open.read_and_install(&[]);
+        assert!(!open.folders()[1].answers());
+        assert!(open.configs()[1].unread.is_some());
+        assert_eq!(open.shown().workspace_root.as_deref(), Some(c.as_path()));
+
+        // Its disk is not looked at: there is nothing on it any more.
+        std::fs::remove_dir_all(&b).unwrap();
+        assert_eq!(open.close(&roots[1]).unwrap().root, roots[1]);
+        assert_eq!(open.paths(), [a, c]);
+    }
+
+    /// A launch or a person opens one while the folders of last time are still being read.
+    #[test]
+    fn a_remembered_folder_opened_again_before_it_was_read_is_read_then() {
+        let dirs = Dirs::new("start-add");
+        let (a, b) = (dirs.repo("a"), dirs.repo("b"));
+        let mut open = OpenFolders::open(&dirs.user(), &[a.clone(), b.clone()]);
+        let first = open.read(&[&b]);
+        assert_eq!(open.add(&b).unwrap(), 1);
+        assert_eq!(open.folders()[1].root, canonical_folder(&b));
+        assert_eq!(open.shown().workspace_root.as_deref(), Some(b.as_path()));
+        // The first reading, which gave up on it, ends after it.
+        open.install(first, load(None, &dirs.user()));
+        assert_eq!(open.roots(), [canonical_folder(&a), canonical_folder(&b)]);
+        assert!(open.folders()[1].answers(), "it was read since");
+    }
+
+    #[test]
+    fn a_reading_that_ends_late_does_not_replace_a_later_one() {
+        let dirs = Dirs::new("late-reading");
+        let a = dirs.repo("a");
+        let mut open = started(&dirs, std::slice::from_ref(&a));
+        let early = open.read(&[]);
+        std::fs::create_dir_all(a.join(".spelaion/connections")).unwrap();
+        std::fs::write(
+            a.join(".spelaion/connections/orders.toml"),
+            "schema_version = 1\nengine = \"sqlite\"\ndatabase = \"app.db\"\n",
+        )
+        .unwrap();
+        open.read_and_install(&[]);
+        assert_eq!(open.shown().connections.len(), 1);
+        open.install(early, load(None, &dirs.user()));
+        assert_eq!(open.shown().connections.len(), 1);
+    }
+
+    /// A file that is a pipe is read when somebody writes it: as a disk that does not answer.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_disk_that_does_not_answer_is_given_up_once_and_its_folder_comes_back() {
+        let dirs = Dirs::new("stuck");
+        let (a, b) = (dirs.repo("a"), dirs.repo("b"));
+        let file = b.join(".spelaion/connections/orders.toml");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(&file).status();
+        assert!(made.unwrap().success());
+        let pipe = dirs.base.join("pipe");
+        std::fs::hard_link(&file, &pipe).unwrap();
+
+        let refused = ReadFolder::read_in_time(b.clone(), dirs.user());
+        let folders = RwLock::new(OpenFolders::open(&dirs.user(), &[a.clone(), b.clone()]));
+        let (refused, readings) = tokio::join!(refused, read_again(&folders));
+        assert_eq!(refused.unwrap_err(), FolderError::NoAnswer(b.clone()));
+        folders
+            .write()
             .await
-            .unwrap_err();
-        assert_eq!(refused, FolderError::NoAnswer(a));
-        assert!(refused.to_string().contains("does not answer"), "{refused}");
+            .install(readings, load(None, &dirs.user()));
+        assert_eq!(folders.read().await.answering_paths(), [a]);
+
+        // Whoever looks now does not wait for it.
+        let asked = std::time::Instant::now();
+        ask_disks(&folders).await;
+        let readings = read_again(&folders).await;
+        assert!(asked.elapsed() < disk::WAIT / 2);
+        folders
+            .write()
+            .await
+            .install(readings, load(None, &dirs.user()));
+
+        // Its disk answers: what waited ends, and the folder is read again.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::write(
+            &file,
+            "schema_version = 1\nengine = \"sqlite\"\ndatabase = \"app.db\"\n",
+        )
+        .unwrap();
+        let both = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&pipe);
+        std::thread::sleep(Duration::from_millis(200));
+        drop(both.unwrap());
+        let back = back(&folders, &b).await.unwrap();
+        folders
+            .write()
+            .await
+            .install(back, load(None, &dirs.user()));
+        let folders = folders.into_inner();
+        assert_eq!(folders.roots()[1], canonical_folder(&b));
+        assert_eq!(folders.shown().connections.len(), 1);
     }
 
     #[test]
@@ -464,7 +849,7 @@ mod tests {
         assert_eq!(again.paths(), [a.clone(), b.clone()]);
         // A remembered folder that is gone is left out.
         std::fs::remove_dir_all(&a).unwrap();
-        let without_a = OpenFolders::open(&dirs.user(), &remembered(&dirs.user()));
+        let without_a = started(&dirs, &remembered(&dirs.user()));
         assert_eq!(without_a.paths(), [b]);
     }
 
@@ -472,12 +857,12 @@ mod tests {
     fn a_restored_folder_is_trusted_or_not_as_it_was() {
         let dirs = Dirs::new("trust");
         let (a, b) = (dirs.repo("a"), dirs.repo("b"));
-        let open = OpenFolders::open(&dirs.user(), &[a.clone(), b.clone()]);
+        let open = started(&dirs, &[a.clone(), b.clone()]);
         let mut trust = spelaion_config::TrustStore::load(&dirs.user()).unwrap();
         trust.trust(&open.folders()[0].config).unwrap();
         remember(&dirs.user(), &open.paths()).unwrap();
 
-        let again = OpenFolders::open(&dirs.user(), &remembered(&dirs.user()));
+        let again = started(&dirs, &remembered(&dirs.user()));
         let trust = spelaion_config::TrustStore::load(&dirs.user()).unwrap();
         let trusted: Vec<bool> = again
             .folders()
@@ -496,20 +881,16 @@ mod tests {
     fn a_reload_lands_only_in_the_same_opening_of_its_folder() {
         let dirs = Dirs::new("reload");
         let (a, b) = (dirs.repo("a"), dirs.repo("b"));
-        let mut open = OpenFolders::open(&dirs.user(), &[a.clone(), b.clone()]);
-        let pending = open.to_reload();
+        let mut open = started(&dirs, &[a.clone(), b.clone()]);
+        let readings = open.read(&[]);
         // A is closed and opened again while its reload runs: that reload is stale.
-        open.close(&a).unwrap();
+        open.close(&canonical_folder(&a)).unwrap();
         open.add(&a).unwrap();
         let (b_before, a_before) = (
             open.folders()[0].config.clone(),
             open.folders()[1].config.clone(),
         );
-        let loaded = pending
-            .iter()
-            .map(|(path, opened)| ReadAgain::read(path, *opened, &dirs.user()))
-            .collect();
-        open.install(loaded, load(None, &dirs.user()));
+        open.install(readings, load(None, &dirs.user()));
         assert!(
             Arc::ptr_eq(&open.folders()[1].config, &a_before),
             "A's new opening kept"
@@ -520,15 +901,6 @@ mod tests {
         );
     }
 
-    fn read_again(open: &mut OpenFolders, dirs: &Dirs) {
-        let loaded = open
-            .to_reload()
-            .iter()
-            .map(|(path, opened)| ReadAgain::read(path, *opened, &dirs.user()))
-            .collect();
-        open.install(loaded, load(None, &dirs.user()));
-    }
-
     /// Opened on a branch without its `.spelaion`, a folder has nothing kept under it until it is
     /// read again with it (SDB-829).
     #[test]
@@ -536,12 +908,12 @@ mod tests {
         let dirs = Dirs::new("late-repository");
         let a = dirs.base.join("a");
         std::fs::create_dir_all(&a).unwrap();
-        let mut open = OpenFolders::open(&dirs.user(), std::slice::from_ref(&a));
+        let mut open = started(&dirs, std::slice::from_ref(&a));
         let root = |path: &Path| canonical_folder(path).display().to_string();
         assert_eq!(open.tab_scope(&root(&a)).as_deref(), Some(""));
 
         dirs.repo("a");
-        read_again(&mut open, &dirs);
+        open.read_and_install(&[]);
         assert_eq!(open.tab_scope(&root(&a)), Some(root(&a)));
         assert_eq!(open.tab_scope(&root(&dirs.user())), None, "not open");
     }
@@ -553,26 +925,22 @@ mod tests {
         let dirs = Dirs::new("repository-above");
         let (a, b, sub) = (dirs.base.join("a"), dirs.repo("b"), dirs.base.join("a/sub"));
         std::fs::create_dir_all(&sub).unwrap();
-        let mut open = OpenFolders::open(&dirs.user(), &[sub.clone(), b.clone(), a.clone()]);
-        let roots = |open: &OpenFolders| {
-            let roots = open.folders().iter().map(|f| f.root.clone());
-            roots.collect::<Vec<_>>()
-        };
+        let mut open = started(&dirs, &[sub.clone(), b.clone(), a.clone()]);
         let (a_root, b_root) = (canonical_folder(&a), canonical_folder(&b));
         assert_eq!(
-            roots(&open),
+            open.roots(),
             [canonical_folder(&sub), b_root.clone(), a_root.clone()]
         );
 
         dirs.repo("a");
-        read_again(&mut open, &dirs);
-        assert_eq!(roots(&open), [a_root.clone(), b_root.clone()], "one folder");
+        open.read_and_install(&[]);
+        assert_eq!(open.roots(), [a_root.clone(), b_root.clone()], "one folder");
         assert_eq!(open.paths(), [sub, b]);
         // On a branch without it, it is still the folder of what is open on its connections.
         std::fs::remove_dir_all(a.join(".spelaion")).unwrap();
-        read_again(&mut open, &dirs);
-        assert_eq!(roots(&open), [a_root.clone(), b_root]);
-        assert_eq!(open.close(&a).unwrap().root, a_root);
+        open.read_and_install(&[]);
+        assert_eq!(open.roots(), [a_root.clone(), b_root]);
+        assert_eq!(open.close(&a_root).unwrap().root, a_root);
     }
 
     #[test]

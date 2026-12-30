@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use specta::Type;
-use spelaion_config::{Config, ConnectionKey, SystemBackend, TrustStore, canonical_folder};
+use spelaion_config::{Config, ConnectionKey, SystemBackend, TrustStore};
 use spelaion_core::{ConnectionDatabases, OpenOptions, RouteAddresses};
 use spelaion_desktop_macros::command;
 use spelaion_ssh::KnownHosts;
@@ -64,20 +64,8 @@ pub enum ConnectionDatabasesItem {
 /// folder's, or the one shown for a personal connection, which every folder's has. A folder
 /// that is not open any more is an error, never another folder's configuration.
 async fn folder_config(state: &AppState, folder: Option<&Path>) -> CmdResult<Arc<Config>> {
-    let Some(folder) = folder else {
-        return Ok(state.config().await);
-    };
-    state
-        .open_configs()
-        .await
-        .into_iter()
-        .find(|config| {
-            config
-                .workspace_root
-                .as_deref()
-                .is_some_and(|root| canonical_folder(root) == folder)
-        })
-        .ok_or_else(|| "the connection's folder is not open any more".to_string())
+    let root = folder.map(|folder| folder.display().to_string());
+    state.folder_config(root.as_deref()).await
 }
 
 /// The folder of the session `session`'s connection.

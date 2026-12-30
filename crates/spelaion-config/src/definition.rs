@@ -136,7 +136,9 @@ impl Config {
         let tunnel = entry.file.tunnel.as_deref().and_then(|name| {
             match crate::folders::profile(self, &configs, entry.id.source, name) {
                 crate::folders::Profile::Found(_, t) => Some((t.file_path.clone(), t.file.clone())),
-                crate::folders::Profile::Missing | crate::folders::Profile::Several(_) => None,
+                crate::folders::Profile::Missing
+                | crate::folders::Profile::Several(_)
+                | crate::folders::Profile::Unread(_) => None,
             }
         });
         // A tunnel (not a Kubernetes profile, which opens no SSH) is checked against the

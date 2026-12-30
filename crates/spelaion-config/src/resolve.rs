@@ -350,6 +350,7 @@ impl<'a> Resolver<'a> {
                 format!("tunnel {name:?} does not exist in .spelaion/tunnels/"),
             )
             .into()),
+            crate::folders::Profile::Unread(e) => Err(e.into()),
             crate::folders::Profile::Several(several) => {
                 let folders = several
                     .iter()
@@ -1043,8 +1044,8 @@ impl<'a> Resolver<'a> {
 
     /// The teams' `.spelaion/known_hosts` a tunnel of a connection from `source` is checked
     /// against: each folder it reads (`folders_for`) that has one, is trusted and has it as
-    /// the user trusted it. `strict`: a changed file is an error to review; otherwise it is
-    /// just not used.
+    /// the user trusted it. `strict`: a changed file is an error to review, and a folder that
+    /// could not be read is one too; otherwise it is just not used.
     fn team_known_hosts(
         &self,
         source: Source,
@@ -1052,6 +1053,9 @@ impl<'a> Resolver<'a> {
     ) -> Result<Vec<spelaion_ssh::KnownHostsFile>, ResolveError> {
         let mut files = Vec::new();
         for config in self.folders_for(source) {
+            if let (Some(e), true) = (&config.unread, strict) {
+                return Err(e.clone().into());
+            }
             let Some(root) = config.workspace_root.as_deref() else {
                 continue;
             };
