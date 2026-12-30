@@ -96,25 +96,21 @@ pub(crate) fn keychain_get_or_migrate(
     }
 }
 
-/// Deletes a keychain entry from today's service and from the old one, where
-/// [`keychain_get_or_migrate`] would find it again. Both are tried, and either one that stays is
-/// an error. `delete` takes the service and the account, and nothing to delete is not an error.
+/// Deletes a keychain entry from the old service, where [`keychain_get_or_migrate`] would find it
+/// again, and then from today's. If the old one stays, so does today's: without it, the next read
+/// would give an older password. `delete` takes the service and the account, and nothing to delete
+/// is not an error.
 pub(crate) fn keychain_delete_with_old(
     account: &str,
     service: &str,
     delete: impl Fn(&str, &str) -> Result<(), String>,
 ) -> Result<(), String> {
-    let current = delete(service, account);
-    let old = delete(LEGACY_KEYCHAIN_SERVICE, account).map_err(|message| {
+    delete(LEGACY_KEYCHAIN_SERVICE, account).map_err(|message| {
         format!(
-            "the copy saved when the app was called {LEGACY_KEYCHAIN_SERVICE} stayed: {message}"
+            "the entry saved when the app was called {LEGACY_KEYCHAIN_SERVICE} could not be deleted, so today's was left too: {message}"
         )
-    });
-    match (current, old) {
-        (Ok(()), old) => old,
-        (Err(current), Ok(())) => Err(current),
-        (Err(current), Err(old)) => Err(format!("{current}; {old}")),
-    }
+    })?;
+    delete(service, account)
 }
 
 #[cfg(test)]
@@ -179,49 +175,49 @@ mod tests {
         assert_eq!(read("~/missing/password").unwrap(), None);
     }
 
-    #[test]
-    fn an_entry_that_stays_in_either_service_is_said_and_the_other_is_still_deleted() {
-        for (stuck, said) in [
-            (vec!["Spelaion"], "Spelaion is locked"),
-            (
-                vec!["SpelunkDB"],
-                "the copy saved when the app was called SpelunkDB stayed: SpelunkDB is locked",
-            ),
-            (
-                vec!["Spelaion", "SpelunkDB"],
-                "Spelaion is locked; the copy saved when the app was called SpelunkDB stayed: SpelunkDB is locked",
-            ),
-        ] {
-            let tried = RefCell::new(Vec::new());
-            let result = keychain_delete_with_old("~/orders/password", "Spelaion", |service, _| {
-                tried.borrow_mut().push(service.to_string());
-                if stuck.contains(&service) {
-                    return Err(format!("{service} is locked"));
-                }
-                Ok(())
-            });
-            assert_eq!(result, Err(said.to_string()));
-            assert_eq!(*tried.borrow(), ["Spelaion", "SpelunkDB"]);
-        }
-    }
-
     /// A keychain in memory with both services, read and deleted as `SystemBackend` does.
     #[derive(Default)]
-    struct Keychain(Mutex<BTreeMap<(String, String), String>>);
+    struct Keychain {
+        entries: Mutex<BTreeMap<(String, String), String>>,
+        /// What fails: writing or deleting an entry, by its service and account.
+        refused: Mutex<Vec<(Refused, String, String)>>,
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Refused {
+        Write,
+        Delete,
+    }
 
     impl Keychain {
         fn save(&self, service: &str, account: &str, secret: &str) {
             let entry = (service.to_string(), account.to_string());
-            self.0.lock().unwrap().insert(entry, secret.to_string());
+            self.entries
+                .lock()
+                .unwrap()
+                .insert(entry, secret.to_string());
         }
 
         fn saved(&self, service: &str, account: &str) -> Option<String> {
             let entry = (service.to_string(), account.to_string());
-            self.0.lock().unwrap().get(&entry).cloned()
+            self.entries.lock().unwrap().get(&entry).cloned()
         }
 
         fn has(&self, service: &str, account: &str) -> bool {
             self.saved(service, account).is_some()
+        }
+
+        fn refuse(&self, what: Refused, service: &str, account: &str) {
+            let refused = (what, service.to_string(), account.to_string());
+            self.refused.lock().unwrap().push(refused);
+        }
+
+        fn allowed(&self, what: Refused, service: &str, account: &str) -> Result<(), String> {
+            let asked = (what, service.to_string(), account.to_string());
+            if self.refused.lock().unwrap().contains(&asked) {
+                return Err(format!("{service} is locked"));
+            }
+            Ok(())
         }
     }
 
@@ -232,6 +228,7 @@ mod tests {
                 KEYCHAIN_SERVICE,
                 |service, account| Ok(self.saved(service, account)),
                 |service, account, secret| {
+                    self.allowed(Refused::Write, service, account)?;
                     self.save(service, account, secret);
                     Ok(())
                 },
@@ -239,14 +236,16 @@ mod tests {
         }
 
         fn keychain_set(&self, account: &str, secret: &str) -> Result<(), String> {
+            self.allowed(Refused::Write, KEYCHAIN_SERVICE, account)?;
             self.save(KEYCHAIN_SERVICE, account, secret);
             Ok(())
         }
 
         fn keychain_delete(&self, account: &str) -> Result<(), String> {
             keychain_delete_with_old(account, KEYCHAIN_SERVICE, |service, account| {
+                self.allowed(Refused::Delete, service, account)?;
                 let entry = (service.to_string(), account.to_string());
-                self.0.lock().unwrap().remove(&entry);
+                self.entries.lock().unwrap().remove(&entry);
                 Ok(())
             })
         }
@@ -411,17 +410,8 @@ mod tests {
     #[test]
     fn a_repositorys_entry_under_its_older_name_is_read_and_does_not_come_back() {
         let keychain = Keychain::default();
-        let user_dir = folder("repository-user");
-        let repository = folder("repository");
-        connection(&repository.join(".spelaion/connections"), "team");
-        let config = load(Some(&repository), &user_dir);
-        let id = ConnectionId {
-            source: Source::Workspace,
-            path: "team".to_string(),
-        };
-        assert!(config.connection(&id).is_some());
-        let account = crate::accounts::connection_account(&config, &id);
-        let older = crate::accounts::legacy_account(&config, &account).unwrap();
+        let base = folder("older-name");
+        let (config, account, older) = repositorys(&base);
 
         // Deleted before anything read it.
         keychain.save(LEGACY_KEYCHAIN_SERVICE, &older, "fake-old");
@@ -435,7 +425,104 @@ mod tests {
         assert!(!keychain.has(LEGACY_KEYCHAIN_SERVICE, &older));
         forget_own(&keychain, &config, &account).unwrap();
         assert_eq!(read_own(&keychain, &config, &account), Ok(None));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// The configuration of a repository under `base` with a connection, and the names its entry
+    /// has today and had before ADR-113.
+    fn repositorys(base: &Path) -> (crate::Config, String, String) {
+        let (user_dir, repository) = (base.join("user"), base.join("repository"));
+        connection(&repository.join(".spelaion/connections"), "team");
+        let config = load(Some(&repository), &user_dir);
+        let id = ConnectionId {
+            source: Source::Workspace,
+            path: "team".to_string(),
+        };
+        let account = crate::accounts::connection_account(&config, &id);
+        let older = crate::accounts::legacy_account(&config, &account).unwrap();
+        (config, account, older)
+    }
+
+    #[test]
+    fn one_that_cannot_be_copied_is_used_all_the_same() {
+        let keychain = Keychain::default();
+        let account = "~/kept/password";
+        keychain.save(LEGACY_KEYCHAIN_SERVICE, account, "fake-old");
+        keychain.refuse(Refused::Write, KEYCHAIN_SERVICE, account);
+        for _ in 0..2 {
+            let read = keychain.keychain_get(account).unwrap();
+            assert_eq!(read.as_deref(), Some("fake-old"));
+            assert!(!keychain.has(KEYCHAIN_SERVICE, account));
+        }
+    }
+
+    /// The connection goes on as it was, with the password it had and not an older one.
+    #[test]
+    fn an_old_entry_that_stays_keeps_todays_and_is_said() {
+        let keychain = Keychain::default();
+        let user_dir = folder("stays");
+        connection(&user_dir.join("connections"), "stays");
+        let config = load(None, &user_dir);
+        let id = personal("stays");
+        let account = crate::accounts::connection_account(&config, &id);
+        keychain.save(LEGACY_KEYCHAIN_SERVICE, &account, "fake-old");
+        keychain.save(KEYCHAIN_SERVICE, &account, "fake-new");
+        keychain.refuse(Refused::Delete, LEGACY_KEYCHAIN_SERVICE, &account);
+
+        let mut draft = crate::ConnectionDraft::from_entry(config.connection(&id).unwrap());
+        draft.password = crate::PasswordChoice::Prompt;
+        let error = crate::update_connection(&config, &id, &draft, None, &keychain).unwrap_err();
+        let error = error.to_string();
+        assert!(
+            error.contains("when the app was called SpelunkDB"),
+            "{error}"
+        );
+        assert!(error.contains("SpelunkDB is locked"), "{error}");
+        let config = load(None, &user_dir);
+        let entry = config.connection(&id).unwrap();
+        assert!(crate::connection_password_stored(&config, entry, &keychain));
+        let read = read_own(&keychain, &config, &account).unwrap();
+        assert_eq!(read.as_deref(), Some("fake-new"));
+
+        // Today's is the one that stays: said as well.
+        let keychain = Keychain::default();
+        keychain.save(KEYCHAIN_SERVICE, &account, "fake-new");
+        keychain.refuse(Refused::Delete, KEYCHAIN_SERVICE, &account);
+        let stayed = forget(&keychain, &account);
+        assert_eq!(stayed, Err("Spelaion is locked".to_string()));
         let _ = std::fs::remove_dir_all(user_dir);
-        let _ = std::fs::remove_dir_all(repository);
+    }
+
+    #[test]
+    fn each_name_of_an_entry_is_deleted_though_the_other_stays_and_that_is_said() {
+        let base = folder("both-names");
+        let (config, account, older) = repositorys(&base);
+        for (stays, goes) in [(&account, &older), (&older, &account)] {
+            let keychain = Keychain::default();
+            keychain.save(KEYCHAIN_SERVICE, &account, "fake-new");
+            keychain.save(KEYCHAIN_SERVICE, &older, "fake-old");
+            keychain.refuse(Refused::Delete, KEYCHAIN_SERVICE, stays);
+            let error = forget_own(&keychain, &config, &account).unwrap_err();
+            assert!(error.contains("Spelaion is locked"), "{error}");
+            assert_eq!(error.contains(&older), *stays == older, "{error}");
+            assert!(keychain.has(KEYCHAIN_SERVICE, stays));
+            assert!(!keychain.has(KEYCHAIN_SERVICE, goes));
+        }
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_moved_to_its_name_stays_under_the_older_one() {
+        let base = folder("not-moved");
+        let (config, account, older) = repositorys(&base);
+        let keychain = Keychain::default();
+        keychain.save(KEYCHAIN_SERVICE, &older, "fake-old");
+        keychain.refuse(Refused::Write, KEYCHAIN_SERVICE, &account);
+        for _ in 0..2 {
+            let read = read_own(&keychain, &config, &account).unwrap();
+            assert_eq!(read.as_deref(), Some("fake-old"));
+            assert!(keychain.has(KEYCHAIN_SERVICE, &older));
+        }
+        let _ = std::fs::remove_dir_all(base);
     }
 }

@@ -284,11 +284,16 @@ pub(crate) fn forget_own(
 ) -> Result<(), String> {
     // Both are tried: one that stays does not keep the other.
     let own = forget(backend, account);
-    let legacy = match crate::accounts::legacy_account(config, account) {
-        Some(legacy) => forget(backend, &legacy),
+    let older = match crate::accounts::legacy_account(config, account) {
+        Some(older) => forget(backend, &older)
+            .map_err(|message| format!("its older entry keychain:{older} stayed: {message}")),
         None => Ok(()),
     };
-    own.and(legacy)
+    match (own, older) {
+        (Ok(()), older) => older,
+        (Err(own), Ok(())) => Err(own),
+        (Err(own), Err(older)) => Err(format!("{own}; {older}")),
+    }
 }
 
 /// The passphrase remembered for the SSH key file at `key` (ADR-090), if there is a keychain
