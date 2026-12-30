@@ -4,7 +4,7 @@
 //! Needs nothing external (SQLite is compiled in; the server connections are only resolved).
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use spelaion_config::{
@@ -12,8 +12,12 @@ use spelaion_config::{
     load, update_connection,
 };
 use spelaion_core::session_source::{SourceSession, carried_password, source_session};
-use spelaion_core::{Engines, OpenOptions, ResultStore, TunnelPool, open_connection};
-use spelaion_driver_api::Secret;
+use spelaion_core::{
+    Configuration, Engines, OpenConnection, OpenError, OpenOptions, OtherDatabaseError,
+    ResultStore, TunnelPool, change_session_database, open_connection,
+};
+use spelaion_driver_api::{ConnectParams, Connection, Driver, DriverError, Secret};
+use spelaion_driver_sqlite::SqliteDriver;
 use spelaion_ssh::{KnownHosts, NonInteractive};
 
 struct Folder {
@@ -247,6 +251,128 @@ fn the_typed_password_goes_only_to_the_same_login_on_the_same_route() {
     // one, never the typed one.
     let from_env = resolved(&base.replace("{ secret = \"prompt\" }", "{ secret = \"env:PATH\" }"));
     assert!(carried_password(&old, &from_env, Some(&typed)).is_none());
+}
+
+/// A server and the password sent to it.
+type Login = (String, Option<String>);
+
+/// PostgreSQL's place, taken by an empty SQLite that keeps the server and the password of each
+/// login.
+#[derive(Default)]
+struct Logins(Arc<Mutex<Vec<Login>>>);
+
+#[async_trait::async_trait]
+impl Driver for Logins {
+    fn engine(&self) -> &str {
+        "postgres"
+    }
+
+    async fn connect(&self, params: &ConnectParams) -> Result<Box<dyn Connection>, DriverError> {
+        let password = params.password.as_ref().map(|p| p.expose().to_string());
+        self.0.lock().unwrap().push((params.host.clone(), password));
+        let memory = ConnectParams {
+            database: ":memory:".into(),
+            ..params.clone()
+        };
+        SqliteDriver::default().connect(&memory).await
+    }
+}
+
+/// SDB-853: a tab on another database goes back to its connection's own, which opens as the file
+/// says by then. The password typed for the tab goes there only if it is the same login.
+#[tokio::test]
+async fn going_back_to_the_own_database_takes_the_typed_password_only_to_the_same_login() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let folder = Folder::new("back");
+    folder.write(
+        "tunnels/jump.toml",
+        "schema_version = 1\n[[hops]]\nhost = \"127.0.0.1\"\nport = 1\nuser = \"ops\"\nauth = [\"agent\"]\n",
+    );
+    folder.write(
+        "tunnels/proxy.toml",
+        "schema_version = 1\n[proxy]\ntype = \"socks5\"\nhost = \"127.0.0.1\"\nport = 1\n",
+    );
+    let logins = Logins::default();
+    let seen = logins.0.clone();
+    let engines = Engines::builtin().with_driver(Arc::new(logins));
+    let typed = "typed-for-db.internal";
+    let options = || OpenOptions {
+        tunnels: Arc::new(TunnelPool::new()),
+        known_hosts: KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: folder.user().join("known_hosts"),
+        },
+        interaction: Arc::new(NonInteractive),
+        password: Some(Secret::new(typed)),
+        read_only_session: false,
+    };
+    let own = "schema_version = 1\nengine = \"postgres\"\nhost = \"db.internal\"\ndatabase = \"app\"\ndatabases = [\"other\"]\nuser = \"app\"\npassword = { secret = \"prompt\" }\n";
+    // The tab, on `other`.
+    folder.write(
+        "connections/pg.toml",
+        &own.replace("database = \"app\"", "database = \"other\"")
+            .replace("databases = [\"other\"]", "databases = [\"app\"]"),
+    );
+    let tab = folder.resolve(&folder.config(), &personal("pg"));
+    let tab = open_connection(tab, &engines, options(), Arc::new(ResultStore::new()))
+        .await
+        .expect("opening the tab");
+    assert_eq!(tab.resolved.params.database, "other");
+
+    let back = async |file: &str| -> Result<OpenConnection, OtherDatabaseError> {
+        seen.lock().unwrap().clear();
+        folder.write("connections/pg.toml", file);
+        let config = folder.config();
+        let trust = TrustStore::load(&folder.user()).unwrap();
+        let configuration = Configuration {
+            config: &config,
+            trust: &trust,
+            backend: &SystemBackend,
+        };
+        let results = Arc::new(ResultStore::new());
+        change_session_database(&tab, "app", &configuration, &engines, options(), results).await
+    };
+    let logins = || seen.lock().unwrap().clone();
+
+    // The same login, though something else changed: nothing is asked again.
+    let same = back(&format!("{own}statement_timeout = 30\n"))
+        .await
+        .expect("the same login");
+    assert_eq!(same.resolved.params.database, "app");
+    assert_eq!(logins(), [("db.internal".into(), Some(typed.into()))]);
+    same.close().await;
+
+    for (what, file) in [
+        ("server", own.replace("db.internal", "elsewhere.example")),
+        ("port", format!("{own}port = 6543\n")),
+        ("user", own.replace("user = \"app\"", "user = \"admin\"")),
+        ("hop", format!("{own}tunnel = \"jump\"\n")),
+        ("proxy", format!("{own}tunnel = \"proxy\"\n")),
+    ] {
+        let refused = back(&file).await.map(|_| ());
+        assert!(
+            matches!(
+                refused,
+                Err(OtherDatabaseError::Open(OpenError::PasswordRequired { .. }))
+            ),
+            "{what}: {refused:?}"
+        );
+        assert!(logins().is_empty(), "{what}: {:?}", logins());
+    }
+
+    // Another server with a password of its own (a variable that is always set) opens with it.
+    let file = own
+        .replace("db.internal", "elsewhere.example")
+        .replace("{ secret = \"prompt\" }", "{ secret = \"env:PATH\" }");
+    let elsewhere = back(&file).await.expect("its own password");
+    let [(host, password)] = &logins()[..] else {
+        panic!("{:?}", logins());
+    };
+    assert_eq!(host, "elsewhere.example");
+    assert_eq!(password.as_deref(), std::env::var("PATH").ok().as_deref());
+    elsewhere.close().await;
+    tab.close().await;
 }
 
 /// Several folders open (ADR-075, SDB-526): a personal connection's session is not reused

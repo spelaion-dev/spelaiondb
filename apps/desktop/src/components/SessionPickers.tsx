@@ -15,7 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { call, commands } from "../api";
 import type { ExplorerDatabaseItem_Serialize as ExplorerDatabaseItem } from "../bindings";
-import { confirmOpenTransactions } from "../connect";
+import { confirmOpenTransactions, moveTabToDatabase } from "../connect";
 import { tabConnectionOf } from "../connectionKey";
 import { useEngineInfo } from "../engines";
 import { useApp, type Tab } from "../store";
@@ -203,7 +203,8 @@ export function useSessionPickers(tab: Tab, connection: ConnectionItem | null, h
    *  being editable (ADR-061). The old session stays if the new one fails. */
   async function changeTabDatabase(next: string) {
     const own = tabDatabases?.find((d) => d.own)?.name ?? null;
-    if (!next || next === tabDatabaseShown || latest.current.running || tabDatabaseBusy) return;
+    const key = tab.connectionId === null ? null : tabConnectionOf(tab.connectionId, tab.connectionFolder);
+    if (!key || !next || next === tabDatabaseShown || latest.current.running || tabDatabaseBusy) return;
     const blocked = latest.current.blocked();
     if (blocked) { latest.current.onNotice({ text: blocked, error: true }); return; }
     if (!(await confirmOpenTransactions([tab.id], "disconnect"))) return;
@@ -213,11 +214,15 @@ export function useSessionPickers(tab: Tab, connection: ConnectionItem | null, h
     setTabDatabaseBusy(true);
     setConnection(tab.id, CONNECTING);
     try {
-      const version = await call(commands.changeTabDatabase(tab.id, next));
+      const moved = await moveTabToDatabase(tab.id, key, next);
+      if (moved === null) {
+        setConnection(tab.id, before !== null ? connectedWith({ version: before }) : DISCONNECTED);
+        return;
+      }
       updateTab(tab.id, { database: next === own ? null : next });
       // The connection's new query tabs open on it from now on (SDB-636); local data only.
-      if (tab.connectionId) void call(commands.rememberTabDatabase(tabConnectionOf(tab.connectionId, tab.connectionFolder), next === own ? null : next)).catch(() => undefined);
-      setConnection(tab.id, connectedWith({ version }));
+      void call(commands.rememberTabDatabase(key, next === own ? null : next)).catch(() => undefined);
+      setConnection(tab.id, connectedWith(moved));
       latest.current.onMoved();
     } catch (e) {
       setConnection(tab.id, before !== null ? connectedWith({ version: before }) : DISCONNECTED);

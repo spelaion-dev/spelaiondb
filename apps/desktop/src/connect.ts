@@ -401,11 +401,24 @@ export async function openTabSession(tabId: string, connection: ConnectionKey): 
   const database = useApp.getState().tabs.find((tab) => tab.id === tabId)?.database ?? null;
   if (database === null) return session;
   try {
-    return { version: await call(commands.changeTabDatabase(tabId, database)) };
+    const moved = await moveTabToDatabase(tabId, connection, database);
+    if (moved === null) await call(commands.disconnect(tabId)).catch(() => undefined);
+    return moved;
   } catch (e) {
     await call(commands.disconnect(tabId)).catch(() => undefined);
     throw e;
   }
+}
+
+/**
+ * Moves a connected tab to `database` of its connection, through the core (`changeTabDatabase`).
+ * When the connection's file changed and asks for a password that was not typed for it, the tab
+ * connects as a new one does, from the file and asking (SDB-853). Null if the user cancelled: the
+ * tab keeps the session it had.
+ */
+export async function moveTabToDatabase(tabId: string, connection: ConnectionKey, database: string): Promise<OpenedSession | null> {
+  const outcome = await call(commands.changeTabDatabase(tabId, database));
+  return outcome.kind === "connected" ? opened(tabId, outcome.serverVersion) : openSession(tabId, connection);
 }
 
 /** The database a tab connected from `source` is on: the explorer session's database, or the
@@ -447,7 +460,7 @@ export function connectTabFromExplorer(tabId: string, source: string, database?:
       if (outcome.kind === "connectAgain" && database) {
         await call(commands.selectDatabase(tabId, database)).catch(() => undefined);
       }
-      const moved = lastDatabase ? await moveToLastDatabase(tabId, lastDatabase, session) : session;
+      const moved = lastDatabase ? await moveToLastDatabase(tabId, movedSince(mark, connection), lastDatabase, session) : session;
       useApp.getState().setConnection(tabId, connectedWith(moved));
     } catch (e) {
       failConnecting(tabId, movedSince(mark, connection), e);
@@ -461,11 +474,12 @@ export function connectTabFromExplorer(tabId: string, source: string, database?:
  * picker does (`changeTabDatabase`, ADR-074 point 4), before anything is run in it. One that
  * does not open leaves the tab on its own database, connected, with a note saying why.
  */
-async function moveToLastDatabase(tabId: string, database: string, session: OpenedSession): Promise<OpenedSession> {
+async function moveToLastDatabase(tabId: string, connection: ConnectionKey, database: string, session: OpenedSession): Promise<OpenedSession> {
   try {
-    const version = await call(commands.changeTabDatabase(tabId, database));
+    const moved = await moveTabToDatabase(tabId, connection, database);
+    if (moved === null) return session;
     useApp.getState().updateTab(tabId, { database });
-    return await opened(tabId, version);
+    return moved;
   } catch (e) {
     const detail = e instanceof Error ? e.message : String(e);
     const text = i18n.t("editor:messages.lastDatabaseFailed", { database, detail });
@@ -513,7 +527,7 @@ export function newQueryOnConnection(connection: ConnectionKey): string {
     }
     try {
       const own = await openSession(tabId, now);
-      const session = own !== null && lastDatabase !== null ? await moveToLastDatabase(tabId, lastDatabase, own) : own;
+      const session = own !== null && lastDatabase !== null ? await moveToLastDatabase(tabId, now, lastDatabase, own) : own;
       const tab = useApp.getState().tabs.find((item) => item.id === tabId);
       if (!tab || !tabOnConnection(tab, movedSince(mark, connection)) || !isConnecting(tab)) {
         if (session !== null) await call(commands.disconnect(tabId)).catch(() => undefined);

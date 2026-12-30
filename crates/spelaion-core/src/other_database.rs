@@ -34,6 +34,7 @@ use spelaion_config::{
 };
 
 use crate::open::{Engines, OpenConnection, OpenError, OpenOptions, open_connection};
+use crate::session_source::carried_password;
 use crate::{ResultStore, ServerFamily};
 
 /// The databases a connection opens, its own first.
@@ -206,6 +207,7 @@ pub struct Configuration<'a> {
 /// `configuration` is what `own` was resolved from. `options`
 /// are those of a new session of `own` (its typed password, its tunnels), and `results` the
 /// store its results go to. Asking for its own database opens it as the connection does.
+/// [`OpenError::PasswordRequired`] when its file now asks for a password that was not typed.
 pub async fn open_other_database(
     own: &OpenConnection,
     database: &str,
@@ -222,6 +224,12 @@ pub async fn open_other_database(
     if let Some(saved) = saved(configuration, &own.resolved_now())
         && saved.params.database == database
     {
+        // Its file may name another server by now: the typed password goes only to the login it
+        // was typed for, and is asked for again otherwise (SDB-853).
+        let options = OpenOptions {
+            password: carried_password(&own.resolved, &saved, options.password.as_ref()),
+            ..options
+        };
         return Ok(open_connection(saved, engines, options, results).await?);
     }
     server_refusal(own)?;

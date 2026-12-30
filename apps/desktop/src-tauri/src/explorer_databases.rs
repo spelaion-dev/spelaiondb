@@ -10,12 +10,15 @@ use std::sync::Arc;
 use serde::Serialize;
 use specta::Type;
 use spelaion_config::{Config, ConnectionKey, SystemBackend, TrustStore};
-use spelaion_core::{ConnectionDatabases, OpenOptions, RouteAddresses};
+use spelaion_core::session_source::carried_password;
+use spelaion_core::{
+    ConnectionDatabases, OpenError, OpenOptions, OtherDatabaseError, RouteAddresses,
+};
 use spelaion_desktop_macros::command;
 use spelaion_ssh::KnownHosts;
 use tauri::{Manager, State};
 
-use crate::dto::{ConnectErrorItem, ConnectionKeyItem};
+use crate::dto::{ConnectErrorItem, ConnectionKeyItem, FromSessionOutcome};
 use crate::interaction::AppInteraction;
 use crate::{AppState, CmdResult, DesktopSession, session_config, watch_session};
 
@@ -144,14 +147,16 @@ pub async fn connection_databases(
 /// for the tab, which then takes the tab's place; the old one is closed (its transaction, which
 /// the page asked about, rolls back). Refused while a run goes on. Nothing the user ran is run
 /// again; results the old session read stay, and are no longer editable (ADR-061: they are of
-/// that session). Answers the new session's server version.
+/// that session). Answers the new session's server version, or that the connection's file now asks
+/// for a password that was not typed: the page then connects as a new tab does, and the old
+/// session stays until it has (SDB-853).
 #[command]
 pub async fn change_tab_database(
     session: String,
     database: String,
     window: tauri::Window,
     state: State<'_, AppState>,
-) -> Result<String, ConnectErrorItem> {
+) -> Result<FromSessionOutcome, ConnectErrorItem> {
     let app = window.app_handle().clone();
     let Some(folder) = state.folder.settled() else {
         return Err("the folder is changing; select a connection again".into());
@@ -195,8 +200,21 @@ pub async fn change_tab_database(
         options,
         state.results.clone(),
     )
-    .await
-    .map_err(|e| ConnectErrorItem::opening_other(&e, &RouteAddresses::of(&old.resolved)))?;
+    .await;
+    let opened = match opened {
+        Ok(opened) => opened,
+        Err(OtherDatabaseError::Open(OpenError::PasswordRequired { .. })) => {
+            return Ok(FromSessionOutcome::ConnectAgain);
+        }
+        Err(e) => {
+            return Err(ConnectErrorItem::opening_other(
+                &e,
+                &RouteAddresses::of(&old.resolved),
+            ));
+        }
+    };
+    // Kept with the session only if it is the one it was opened with.
+    let password = carried_password(&old.resolved, &opened.resolved, password.as_ref());
     let server_version = match opened.session.connection().server_version().await {
         Ok(version) => version,
         Err(error) => {
@@ -250,7 +268,7 @@ pub async fn change_tab_database(
             open.close().await;
         }
     }
-    Ok(server_version)
+    Ok(FromSessionOutcome::Connected { server_version })
 }
 
 /// Opens `database` of the connection whose explorer session is `source` as the session
@@ -321,6 +339,8 @@ pub async fn connect_database(
     )
     .await
     .map_err(|e| ConnectErrorItem::opening_other(&e, &RouteAddresses::of(&own.resolved)))?;
+    // Kept with the session only if it is the one it was opened with.
+    let password = carried_password(&own.resolved, &opened.resolved, password.as_ref());
     let mut sessions = state.sessions.lock().await;
     if !state.folder.still(folder)
         || !sessions

@@ -11273,6 +11273,42 @@ try {
     await replaceQuery(gisPanel, "select current_database() from generate_series(1, 3) where current_database() = 'spelaion_gis';");
     await run(gisPanel);
     await ran(3);
+
+    // SDB-853: the connection's file changes to another server while the tab is on spelaion_gis.
+    // Going back to its own database asks for the password again, as the one typed was for the
+    // server before; Cancel leaves the tab where it was.
+    const allFile = join(userDir, "connections", "pg-all-databases.toml");
+    const asSaved = readFileSync(allFile, "utf8");
+    const elsewhere = asSaved.replace('"127.0.0.1"', '"localhost"');
+    assert.notEqual(elsewhere, asSaved);
+    const connectionsRead = () => page.evaluate(() => window.__TAURI_INTERNALS__.invoke("list_connections"));
+    writeFileSync(allFile, elsewhere);
+    await connectionsRead();
+    const asksAgain = page.getByRole("dialog").filter({ hasText: "Password for PG all databases" });
+    await picker.selectOption("spelaion");
+    await asksAgain.waitFor();
+    await asksAgain.getByRole("button", { name: "Cancel", exact: true }).click();
+    await asksAgain.waitFor({ state: "detached" });
+    await pickerShows("spelaion_gis");
+    await gisPanel.locator(".status-connected").waitFor();
+    await replaceQuery(gisPanel, "select current_database() from generate_series(1, 4) where current_database() = 'spelaion_gis';");
+    await run(gisPanel);
+    await ran(4);
+    await picker.selectOption("spelaion");
+    await asksAgain.waitFor();
+    await page.getByLabel("Password", { exact: true }).fill("spelaion");
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await pickerShows("spelaion");
+    await gisPanel.locator(".status-connected").waitFor();
+    await replaceQuery(gisPanel, "select current_database() from generate_series(1, 5) where current_database() = 'spelaion';");
+    await run(gisPanel);
+    await ran(5);
+    // As it was, and spelaion_gis the last database chosen, for what follows.
+    writeFileSync(allFile, asSaved);
+    await connectionsRead();
+    await picker.selectOption("spelaion_gis");
+    await pickerShows("spelaion_gis");
+
     // Closed before the next tabs are counted: a close takes a moment to leave the tab bar.
     const closeActiveTab = async () => {
       const count = await page.locator(".tabbar .tab").count();
