@@ -1815,6 +1815,11 @@ try {
     // `answers` says what the page answered. Also from the first moment of a page that loads again.
     const holds = () => {
       if (!sessionStorage.getItem("hold-command")) return;
+      const next = sessionStorage.getItem("hold-in-next-page");
+      if (next) {
+        sessionStorage.setItem("hold-command", next);
+        sessionStorage.removeItem("hold-in-next-page");
+      }
       const real = window.fetch;
       const hold = { real, asked: false, answers: [], go: null };
       window.__spelaionHold = hold;
@@ -1839,6 +1844,11 @@ try {
       sessionStorage.setItem("hold-command", name);
       if (window.__spelaionHold) window.__spelaionHold.asked = false;
     }, command);
+    // Only the page that loads takes it: the one that goes away may still ask for the same command.
+    const holdFromReload = async (command) => {
+      await page.evaluate((name) => sessionStorage.setItem("hold-in-next-page", name), command);
+      await page.reload();
+    };
     const held = () => page.waitForFunction(() => window.__spelaionHold?.asked);
     const letGo = () => page.evaluate(() => window.__spelaionHold.go());
     const leaving = {
@@ -1986,8 +1996,7 @@ try {
     await page.addInitScript(holds);
     for (const command of ["list_connections", "restore_tabs_for_workspace"]) {
       await page.waitForTimeout(1_000);
-      await hold(command);
-      await page.reload();
+      await holdFromReload(command);
       await held();
       assert.equal(await page.locator(".tabbar .tab").count(), 0);
       assert.equal(await leave("quit"), null, `nothing was written before ${command} answered: nothing is asked`);
@@ -2008,8 +2017,7 @@ try {
     await page.waitForTimeout(1_000);
     await closeFolderFromMenu("tabs-late");
     await tabsAre(count);
-    await hold("list_connections");
-    await page.reload();
+    await holdFromReload("list_connections");
     await held();
     // Time for the folder to open and its tab to come, if it did not wait.
     await addFolderFromMenu(late, { asks: { waitFor: () => page.waitForTimeout(2_000) } });
