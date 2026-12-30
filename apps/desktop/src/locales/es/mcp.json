@@ -18,7 +18,7 @@
   },
   "config": {
     "clients": "Clientes de IA",
-    "noCli": "No se ha encontrado el comando spelaiondb junto a la aplicación ni en el PATH, así que no se puede configurar ningún cliente desde aquí. Instala SpelaionDB con su instalador, o la línea de comandos spelaiondb, y vuelve.",
+    "noCli": "No se ha encontrado el comando spelaiondb junto a la aplicación ni en el PATH, o desaparece al cerrarla, como con la AppImage o, en macOS, hasta que la muevas a Aplicaciones. No se puede configurar ningún cliente desde aquí. Instala SpelaionDB con su instalador, o la línea de comandos spelaiondb, y vuelve.",
     "cli": {
       "bundled": "Los clientes ejecutarán el comando que viene con la aplicación:",
       "path": "Los clientes ejecutarán el comando encontrado en el PATH:",
@@ -29,10 +29,13 @@
       "notInstalled": "Sin configurar",
       "installed": "Configurado",
       "different": "Configurado con otro comando",
+      "fleeting": "No funciona",
       "unreadable": "No se puede leer el archivo"
     },
     "install": "Instalar configuración",
     "update": "Actualizar configuración",
+    "remove": "Quitar configuración",
+    "fleeting": "Su comando está en una carpeta que solo existe mientras SpelaionDB está abierto, así que {{client}} no puede contar con él.",
     "manualFor": "Configuración manual para {{client}}",
     "manualJson": "Para configurarlo a mano, añade esto a {{path}}, dentro de su mcpServers si ya tiene uno.",
     "manualToml": "Para configurarlo a mano, añade esta tabla a {{path}}.",
@@ -55,6 +58,10 @@
     "restart": "Reinicia {{client}} para que cargue las herramientas de SpelaionDB.",
     "cancel": "Cancelar",
     "write": "Escribir el archivo",
+    "removeTitle": "¿Quitar SpelaionDB de {{client}}?",
+    "remove": "Quitar",
+    "removeWhy": "No hay otro comando spelaiondb que darle a {{client}}. Cuando instales uno, podrás volver a configurarlo desde aquí.",
+    "removed": "{{client}} ya no tiene SpelaionDB; el archivo anterior se ha guardado como {{backup}}. Reinícialo para que el cambio tenga efecto.",
     "done": "{{client}} está configurado. Reinícialo para que cargue las herramientas de SpelaionDB.",
     "doneBackup": "{{client}} está configurado; el archivo anterior se ha guardado como {{backup}}. Reinícialo para que cargue las herramientas de SpelaionDB."
   },

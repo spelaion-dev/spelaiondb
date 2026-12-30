@@ -268,6 +268,8 @@ pub enum McpClientError {
     Changed { path: PathBuf },
     #[error("{path} cannot be written: {message}")]
     Write { path: PathBuf, message: String },
+    #[error("no spelaiondb command that stays when the app closes was found")]
+    NoCommand,
 }
 
 /// Whether a client already runs our server.
@@ -281,6 +283,9 @@ pub enum InstallState {
     Installed,
     /// Our entry is there with another command (an older path, other arguments).
     Different,
+    /// Our entry runs a command that is there only while the app is open, as earlier versions
+    /// could write (an AppImage's own): the client cannot start it later.
+    Fleeting,
     /// The file cannot be read or parsed: it is left alone.
     Unreadable(String),
 }
@@ -303,6 +308,57 @@ fn read(path: &Path) -> Result<Option<String>, McpClientError> {
     }
 }
 
+/// What our entry runs: its `command` and its `args`, each if it says it as it has to.
+type OurEntry = (Option<String>, Option<Vec<String>>);
+
+/// Our entry in `body`, a client's file.
+fn our_entry(
+    client: McpClient,
+    path: &Path,
+    body: &str,
+) -> Result<Option<OurEntry>, McpClientError> {
+    if client.toml() {
+        let doc = body
+            .parse::<toml_edit::DocumentMut>()
+            .map_err(|e| parse_error(path, "TOML", e))?;
+        let entry = doc
+            .get("mcp_servers")
+            .and_then(|s| s.as_table_like())
+            .and_then(|s| s.get(SERVER_NAME));
+        return Ok(entry.map(|entry| {
+            let entry = entry.as_table_like();
+            let command = entry
+                .and_then(|e| e.get("command"))
+                .and_then(|c| c.as_str())
+                .map(str::to_string);
+            let args = entry
+                .and_then(|e| e.get("args"))
+                .and_then(|a| a.as_array())
+                .map(|a| {
+                    a.iter()
+                        .map(|v| v.as_str().unwrap_or_default().to_string())
+                        .collect()
+                });
+            (command, args)
+        }));
+    }
+    let json = serde_json::from_str::<serde_json::Value>(body)
+        .map_err(|e| parse_error(path, "JSON", e))?;
+    let entry = json.get("mcpServers").and_then(|s| s.get(SERVER_NAME));
+    Ok(entry.map(|entry| {
+        let command = entry
+            .get("command")
+            .and_then(|c| c.as_str())
+            .map(str::to_string);
+        let args = entry.get("args").and_then(|a| a.as_array()).map(|a| {
+            a.iter()
+                .map(|v| v.as_str().unwrap_or_default().to_string())
+                .collect()
+        });
+        (command, args)
+    }))
+}
+
 /// Whether `client` (whose file is at `path`) runs `command` as our server.
 pub fn install_state(client: McpClient, path: &Path, command: &ServerCommand) -> InstallState {
     let text = match read(path) {
@@ -314,55 +370,16 @@ pub fn install_state(client: McpClient, path: &Path, command: &ServerCommand) ->
     if body.trim().is_empty() {
         return InstallState::NotInstalled;
     }
-    let entry = if client.toml() {
-        match body.parse::<toml_edit::DocumentMut>() {
-            Ok(doc) => doc
-                .get("mcp_servers")
-                .and_then(|s| s.as_table_like())
-                .and_then(|s| s.get(SERVER_NAME))
-                .map(|entry| {
-                    let entry = entry.as_table_like();
-                    let command_of = entry
-                        .and_then(|e| e.get("command"))
-                        .and_then(|c| c.as_str())
-                        .map(str::to_string);
-                    let args_of = entry
-                        .and_then(|e| e.get("args"))
-                        .and_then(|a| a.as_array())
-                        .map(|a| {
-                            a.iter()
-                                .map(|v| v.as_str().unwrap_or_default().to_string())
-                                .collect::<Vec<_>>()
-                        });
-                    (command_of, args_of)
-                }),
-            Err(e) => return InstallState::Unreadable(parse_error(path, "TOML", e).to_string()),
-        }
-    } else {
-        match serde_json::from_str::<serde_json::Value>(body) {
-            Ok(json) => json
-                .get("mcpServers")
-                .and_then(|s| s.get(SERVER_NAME))
-                .map(|entry| {
-                    let command_of = entry
-                        .get("command")
-                        .and_then(|c| c.as_str())
-                        .map(str::to_string);
-                    let args_of = entry.get("args").and_then(|a| a.as_array()).map(|a| {
-                        a.iter()
-                            .map(|v| v.as_str().unwrap_or_default().to_string())
-                            .collect::<Vec<_>>()
-                    });
-                    (command_of, args_of)
-                }),
-            Err(e) => return InstallState::Unreadable(parse_error(path, "JSON", e).to_string()),
-        }
+    let entry = match our_entry(client, path, body) {
+        Ok(entry) => entry,
+        Err(e) => return InstallState::Unreadable(e.to_string()),
     };
     match entry {
         None => InstallState::NotInstalled,
         Some((Some(c), Some(a))) if c == command.command && a == command.args => {
             InstallState::Installed
         }
+        Some((Some(c), _)) if is_fleeting(Path::new(&c)) => InstallState::Fleeting,
         Some(_) => InstallState::Different,
     }
 }
@@ -385,7 +402,7 @@ pub enum DiffLine {
     Gap(usize),
 }
 
-/// The change that installs our server in one client, computed but not written.
+/// The change to our entry in one client's file, computed but not written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallPlan {
     pub client: McpClient,
@@ -393,6 +410,8 @@ pub struct InstallPlan {
     /// The file as it was read; `None` if it does not exist.
     pub before: Option<String>,
     pub after: String,
+    /// Our entry goes, instead of running a command.
+    pub removes: bool,
 }
 
 impl InstallPlan {
@@ -450,6 +469,48 @@ pub fn plan_install(
         path: path.to_path_buf(),
         before,
         after: format!("{bom}{after_body}"),
+        removes: false,
+    })
+}
+
+/// The change that leaves `client` well set up: with `command`, our entry runs it. Without one
+/// (none that lasts was found), an entry that is [`InstallState::Fleeting`] goes, and nothing
+/// else is changed.
+pub fn plan_change(
+    client: McpClient,
+    path: &Path,
+    command: Option<&ServerCommand>,
+) -> Result<InstallPlan, McpClientError> {
+    match command {
+        Some(command) => plan_install(client, path, command),
+        None => plan_removal(client, path),
+    }
+}
+
+fn plan_removal(client: McpClient, path: &Path) -> Result<InstallPlan, McpClientError> {
+    let before = read(path)?.ok_or(McpClientError::NoCommand)?;
+    let body = before.strip_prefix('\u{feff}').unwrap_or(&before);
+    if body.trim().is_empty() {
+        return Err(McpClientError::NoCommand);
+    }
+    let fleeting = our_entry(client, path, body)?
+        .and_then(|(command, _)| command)
+        .is_some_and(|command| is_fleeting(Path::new(&command)));
+    if !fleeting {
+        return Err(McpClientError::NoCommand);
+    }
+    let after_body = if client.toml() {
+        toml_remove(path, body)?
+    } else {
+        json_remove(path, body)?
+    };
+    let bom = &before[..before.len() - body.len()];
+    Ok(InstallPlan {
+        client,
+        path: path.to_path_buf(),
+        after: format!("{bom}{after_body}"),
+        before: Some(before),
+        removes: true,
     })
 }
 
@@ -489,16 +550,16 @@ pub fn apply_install(plan: &InstallPlan) -> Result<Option<PathBuf>, McpClientErr
     Ok(backup)
 }
 
-/// Installs our server in `client` only if the change is still the one the user was shown
+/// Makes [`plan_change`]'s change in `client` only if it is still the one the user was shown
 /// (`fingerprint`, from [`InstallPlan::fingerprint`]): the file is read again and the change
 /// computed again, and anything different is refused. Returns the backup's path.
 pub fn apply_shown(
     client: McpClient,
     path: &Path,
-    command: &ServerCommand,
+    command: Option<&ServerCommand>,
     fingerprint: &str,
 ) -> Result<Option<PathBuf>, McpClientError> {
-    let plan = plan_install(client, path, command)?;
+    let plan = plan_change(client, path, command)?;
     if plan.fingerprint() != fingerprint {
         return Err(McpClientError::Changed {
             path: path.to_path_buf(),
@@ -680,6 +741,24 @@ fn toml_install(
         out = out.replace("\r\n", "\n").replace('\n', "\r\n");
     }
     Ok(out)
+}
+
+fn toml_remove(path: &Path, body: &str) -> Result<String, McpClientError> {
+    let mut doc = body
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| parse_error(path, "TOML", e))?;
+    if let Some(servers) = doc
+        .get_mut("mcp_servers")
+        .and_then(|servers| servers.as_table_like_mut())
+    {
+        servers.remove(SERVER_NAME);
+    }
+    let out = doc.to_string();
+    Ok(if body.contains("\r\n") {
+        out.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        out
+    })
 }
 
 // --- JSON: edited as text ------------------------------------------------------------------
@@ -999,6 +1078,36 @@ fn json_install(
     Ok(out)
 }
 
+/// `body` without our entry, however many times it is written: parsers keep the last one, so
+/// taking out only that one would bring back the one before.
+fn json_remove(path: &Path, body: &str) -> Result<String, McpClientError> {
+    serde_json::from_str::<serde_json::Value>(body).map_err(|e| parse_error(path, "JSON", e))?;
+    let mut out = body.to_string();
+    loop {
+        let scan = Scanner { text: &out };
+        let root = scan
+            .object(scan.ws(0))
+            .ok_or_else(|| shape(path, "the file is not a JSON object"))?;
+        let Some(servers) = root.member("mcpServers") else {
+            return Ok(out);
+        };
+        let servers = scan
+            .object(servers.value_start)
+            .ok_or_else(|| shape(path, "mcpServers is not an object"))?;
+        let members = &servers.members;
+        let Some(ours) = members.iter().rposition(|m| m.key == SERVER_NAME) else {
+            return Ok(out);
+        };
+        // With the comma that parts it from the next one, or else from the one before.
+        let taken = match (ours.checked_sub(1), members.get(ours + 1)) {
+            (_, Some(next)) => members[ours].key_start..next.key_start,
+            (Some(before), None) => members[before].value_end..members[ours].value_end,
+            (None, None) => servers.open + 1..servers.close,
+        };
+        out.replace_range(taken, "");
+    }
+}
+
 // --- The change, line by line -------------------------------------------------------------
 
 /// The lines that differ between `before` and `after`, with `context` unchanged lines around
@@ -1128,29 +1237,68 @@ fn cli_file_name(os: Os) -> &'static str {
 }
 
 /// The `spelaiondb` binary the AI clients should run: [`CLI_ENV`], else the one next to
-/// `app_exe` (the installers put it there, ADR-033), else the first on `path`. An AppImage
-/// runs from a mount that changes each time, so its neighbour is never used.
+/// `app_exe` (the installers put it there, ADR-033), else the first on `path`. One that goes away
+/// when the app closes is never one of them, since a client keeps its path: `appdir` is
+/// `$APPDIR`, the folder where an AppImage is while it is open, which its start puts first in
+/// `path` too.
 pub fn find_cli(
     app_exe: Option<&Path>,
     override_path: Option<&Path>,
     path: Option<&std::ffi::OsStr>,
-    appimage: bool,
+    appdir: Option<&Path>,
     os: Os,
 ) -> Option<(PathBuf, CliSource)> {
+    let lasts = |file: &Path| {
+        let really = file.canonicalize().ok();
+        file.is_file()
+            && !appdir.is_some_and(|folder| is_inside(file, folder))
+            && match os {
+                Os::Windows => true,
+                Os::MacOs | Os::Linux => {
+                    !is_fleeting(file) && !really.is_some_and(|file| is_fleeting(&file))
+                }
+            }
+    };
     if let Some(chosen) = override_path {
-        return chosen
-            .is_file()
-            .then(|| (chosen.to_path_buf(), CliSource::Override));
+        return lasts(chosen).then(|| (chosen.to_path_buf(), CliSource::Override));
     }
     let name = cli_file_name(os);
-    if !appimage && let Some(dir) = app_exe.and_then(Path::parent) {
+    if let Some(dir) = app_exe.and_then(Path::parent) {
         let next = dir.join(name);
-        if next.is_file() {
+        if lasts(&next) {
             return Some((next, CliSource::Bundled));
         }
     }
     std::env::split_paths(path?)
         .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_absolute() && candidate.is_file())
+        .find(|candidate| candidate.is_absolute() && lasts(candidate))
         .map(|found| (found, CliSource::Path))
+}
+
+/// Whether `file` is in `folder`, by the names they are given or by where they really are.
+fn is_inside(file: &Path, folder: &Path) -> bool {
+    // Everything would be inside an empty one.
+    folder.is_absolute()
+        && (file.starts_with(folder)
+            || file
+                .canonicalize()
+                .and_then(|file| Ok(file.starts_with(folder.canonicalize()?)))
+                .unwrap_or(false))
+}
+
+/// Whether `file`, by its names, is where a program is only while its app is open. It need not
+/// be there any more, so a client's file can be asked about.
+/// - The folder of any AppImage, by what its runtime calls it: after an update the one before is
+///   still in the `PATH` of the new one.
+/// - On macOS, the image that was downloaded, whose volume is called as the app (a second one is
+///   `SpelaionDB 1`), or the copy that macOS runs of an app that was not moved since it was
+///   downloaded. An app in a volume of another name is on another disk, and stays.
+fn is_fleeting(file: &Path) -> bool {
+    let names: Vec<&str> = file.iter().filter_map(|name| name.to_str()).collect();
+    let in_an_app_image = names
+        .iter()
+        .any(|name| name.starts_with(".mount_") || name.starts_with("appimage_extracted_"));
+    let in_a_download = matches!(names.as_slice(), [_, "Volumes", volume, app, ..]
+        if app.strip_suffix(".app").is_some_and(|app| volume.starts_with(app)));
+    in_an_app_image || in_a_download || names.contains(&"AppTranslocation")
 }

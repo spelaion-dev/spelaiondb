@@ -18,7 +18,7 @@
   },
   "config": {
     "clients": "AI clients",
-    "noCli": "The spelaiondb command was not found next to the app or on the PATH, so no client can be set up from here. Install SpelaionDB with its installer, or the spelaiondb command line, and come back.",
+    "noCli": "The spelaiondb command was not found next to the app or on the PATH, or it goes away when the app closes, as with the AppImage or, on macOS, until you move the app to Applications. No client can be set up from here. Install SpelaionDB with its installer, or the spelaiondb command line, and come back.",
     "cli": {
       "bundled": "Clients will run the command that came with the app:",
       "path": "Clients will run the command found on the PATH:",
@@ -29,10 +29,13 @@
       "notInstalled": "Not set up",
       "installed": "Set up",
       "different": "Set up with another command",
+      "fleeting": "Does not work",
       "unreadable": "File cannot be read"
     },
     "install": "Install configuration",
     "update": "Update configuration",
+    "remove": "Remove configuration",
+    "fleeting": "Its command is in a folder that is only there while SpelaionDB is open, so {{client}} cannot count on it.",
     "manualFor": "Manual configuration for {{client}}",
     "manualJson": "To set it up by hand, add this to {{path}}, inside its mcpServers if it already has one.",
     "manualToml": "To set it up by hand, add this table to {{path}}.",
@@ -55,6 +58,10 @@
     "restart": "Restart {{client}} for it to load SpelaionDB's tools.",
     "cancel": "Cancel",
     "write": "Write the file",
+    "removeTitle": "Remove SpelaionDB from {{client}}?",
+    "remove": "Remove",
+    "removeWhy": "There is no other spelaiondb command to give {{client}}. Once one is installed, you can set it up again from here.",
+    "removed": "{{client}} no longer has SpelaionDB; the previous file was kept as {{backup}}. Restart it for the change to take effect.",
     "done": "{{client}} is set up. Restart it to load SpelaionDB's tools.",
     "doneBackup": "{{client}} is set up; the previous file was kept as {{backup}}. Restart it to load SpelaionDB's tools."
   },

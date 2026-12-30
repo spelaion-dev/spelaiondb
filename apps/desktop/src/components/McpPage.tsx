@@ -108,15 +108,36 @@ function ServerStateChip({ state }: { state: McpServerStateItem }) {
 
 // --- Configuration ----------------------------------------------------------------------
 
-/** Each client's state as a status chip: set up, set up otherwise or unreadable (a risk), or
- *  not yet (neutral). */
+/** Each client's state as a status chip: set up, set up otherwise, with a command that goes away
+ *  or unreadable (a risk), or not yet (neutral). */
 const STATE_TONES: Record<McpInstallStateItem, string> = {
   noFile: "status-chip-neutral",
   notInstalled: "status-chip-neutral",
   installed: "status-chip-success",
   different: "status-chip-warning",
+  fleeting: "status-chip-warning",
   unreadable: "status-chip-warning",
 };
+
+/** What a client's button does. */
+function changeOf(state: McpInstallStateItem, hasCommand: boolean): "install" | "update" | "remove" {
+  switch (state) {
+    case "different":
+      return "update";
+    // With no command that stays to give it, its entry can only go.
+    case "fleeting":
+      return hasCommand ? "update" : "remove";
+    case "noFile":
+    case "notInstalled":
+    case "installed":
+    case "unreadable":
+      return "install";
+    default: {
+      const never: never = state;
+      return never;
+    }
+  }
+}
 
 function ConfigurationTab({ onInstalled }: { onInstalled(): void }) {
   const { t } = useTranslation("mcp");
@@ -177,16 +198,17 @@ function ConfigurationTab({ onInstalled }: { onInstalled(): void }) {
                     </div>
                     <code className="mcp-client-path" title={client.path}>{client.path}</code>
                     {client.problem && <p className="error mcp-client-problem">{client.problem}</p>}
+                    {client.state === "fleeting" && <p className="error mcp-client-problem">{t("config.fleeting", { client: client.name })}</p>}
                   </div>
                   <button
-                    disabled={!clients.cli || client.state === "installed" || client.state === "unreadable"}
+                    disabled={(!clients.cli && client.state !== "fleeting") || client.state === "installed" || client.state === "unreadable"}
                     onClick={(e) => {
                       e.stopPropagation();
                       setSelected(client.id);
                       void review(client);
                     }}
                   >
-                    {client.state === "different" ? t("config.update") : t("config.install")}
+                    {t(`config.${changeOf(client.state, clients.cli !== null)}`)}
                   </button>
                 </div>
               </li>
@@ -272,7 +294,8 @@ function InstallDialog({ plan, name, onClose, onDone }: { plan: McpInstallPlanIt
     setError(null);
     try {
       const done = await call(commands.mcpApplyInstall(plan.client, plan.fingerprint));
-      onDone(done.backup ? t("install.doneBackup", { client: name, backup: done.backup }) : t("install.done", { client: name }));
+      if (plan.removes) onDone(t("install.removed", { client: name, backup: done.backup }));
+      else onDone(done.backup ? t("install.doneBackup", { client: name, backup: done.backup }) : t("install.done", { client: name }));
     } catch (e) {
       setError(message(e));
       setBusy(false);
@@ -281,14 +304,14 @@ function InstallDialog({ plan, name, onClose, onDone }: { plan: McpInstallPlanIt
 
   return (
     <DialogFrame
-      title={t("install.title", { client: name })}
+      title={t(plan.removes ? "install.removeTitle" : "install.title", { client: name })}
       className="mcp-install-dialog"
       onClose={onClose}
       closeDisabled={busy}
       footer={
         <DialogFooter>
           <button onClick={onClose} disabled={busy}>{t("install.cancel")}</button>
-          <button className="primary" onClick={() => void apply()} disabled={busy}>{t("install.write")}</button>
+          <button className="primary" onClick={() => void apply()} disabled={busy}>{t(plan.removes ? "install.remove" : "install.write")}</button>
         </DialogFooter>
       }
     >
@@ -302,7 +325,7 @@ function InstallDialog({ plan, name, onClose, onDone }: { plan: McpInstallPlanIt
           </span>
         ))}
       </pre>
-      <p className="muted">{t("install.restart", { client: name })}</p>
+      <p className="muted">{t(plan.removes ? "install.removeWhy" : "install.restart", { client: name })}</p>
       {error && <p className="error" role="alert">{error}</p>}
     </DialogFrame>
   );
