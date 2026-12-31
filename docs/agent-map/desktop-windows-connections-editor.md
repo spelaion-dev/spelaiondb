@@ -158,7 +158,9 @@
   `position`), closing takes its tabs out without letting Ctrl+Shift+T reopen them. They leave the
   screen in the same step that finds nothing written since they were last kept, right before the core
   closes the folder, and `takeTabs` puts them back if it cannot; what is written before that, while
-  their sessions end, is kept or asked about again (SDB-840). The core's `WindowTabs` (SDB-827, SDB-829) knows whose kept tabs the window has:
+  their sessions end, is kept or asked about again (SDB-840). `folderClosing.ts` decides it, over what the
+  core keeps of each tab (`keptOf`: a new name counts too) and its row edits and diagrams not saved; a
+  tab connected meanwhile leaves the folder open (SDB-843). The core's `WindowTabs` (SDB-827, SDB-829) knows whose kept tabs the window has:
   those `restore_tabs_for_workspace` gave it or `discard_kept_tabs` gave up. `save_tabs` writes
   nothing of any other folder, and answers which of them have new tabs, the only ones that quitting
   or closing such a folder then names (`NotKept`, SDB-830), so a new way of opening a
