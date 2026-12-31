@@ -9429,6 +9429,41 @@ try {
     await page.locator(".connection-row", { hasText: "Compare A" }).waitFor({ state: "detached" });
   }
 
+  step("don't ask again: given another type while it is open, a connection turns nothing off on the type it was opened with (SDB-851)");
+  {
+    const name = "Type changed";
+    const typesFile = join(userDir, "connection-types.toml");
+    const typesBefore = existsSync(typesFile) ? readFileSync(typesFile, "utf8") : null;
+    const twoTypes = `${typesBefore ?? "schema_version = 1\n"}\n[types.staging]\nname = "Staging"\nconfirm_data_changes = true\n`;
+    writeFileSync(typesFile, twoTypes);
+    await productionConnection(name, "type-changed.sqlite", "CREATE TABLE items (id INTEGER PRIMARY KEY);");
+    const typed = await newQuery(name, "insert into items values (1);");
+    await typed.locator(".status-connected").waitFor();
+    // Another type that asks too: the session goes on as it was opened, as Production.
+    await (await connectionMenu(name)).getByRole("menuitem", { name: "Edit…" }).click();
+    const form = page.locator(".modal.wizard");
+    await form.getByRole("tab", { name: "Options" }).click();
+    await form.getByRole("combobox", { name: "Connection type", exact: true }).selectOption({ label: "Staging" });
+    await form.getByRole("button", { name: "Save changes" }).click();
+    await form.waitFor({ state: "detached" });
+    await run(typed);
+    const asked = page.getByRole("dialog", { name: "Run these statements?" });
+    await asked.getByRole("button", { name: "Run, and don't ask again on Staging" }).click();
+    await asked.getByRole("alert").filter({ hasText: "the connection's type changed after it was opened as Production" }).waitFor();
+    await shot("sdb-851-type-changed");
+    assert.equal(readFileSync(typesFile, "utf8"), twoTypes, "nothing is turned off, on either type");
+    await asked.getByRole("button", { name: "Cancel" }).click();
+    await asked.waitFor({ state: "detached" });
+    const { DatabaseSync } = await import("node:sqlite");
+    const after = new DatabaseSync(join(userDir, "type-changed.sqlite"), { readOnly: true });
+    assert.equal(after.prepare("SELECT count(*) AS n FROM items").get().n, 0, "nothing ran");
+    after.close();
+    await page.keyboard.press("Control+w");
+    await deleteConnection(name);
+    if (typesBefore === null) rmSync(typesFile);
+    else writeFileSync(typesFile, typesBefore);
+  }
+
   // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
   step("query parameters: :name values asked once, written in by the core", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
   await replaceQuery(panel, "select :name as who, :n + 1 as next, :name || '!' as again;");

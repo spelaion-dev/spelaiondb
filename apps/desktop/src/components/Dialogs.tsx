@@ -10,7 +10,7 @@ import { errorText, type Loaded } from "../dialogState";
 import { useKeychain } from "../keychain";
 import { usePreferences } from "../preferences";
 import { tabLabel } from "../connect";
-import { useApp, useDialogs } from "../store";
+import { useApp, useDialogs, type RiskWaiver } from "../store";
 import { shownPath } from "../folderLabels";
 import { refreshConnections } from "./Sidebar";
 import { DialogFooter, DialogFrame } from "./DialogFrame";
@@ -532,11 +532,11 @@ function RiskDialog() {
   // user may waive: never for a drop, a truncate or a change of every row (ADR-098).
   const waiver = request.waiver && request.statements.every((s) => s.risk === "dataChange") ? request.waiver : null;
   const busy = waiving.kind === "saving";
-  async function waiveAndRun(session: string) {
+  async function waiveAndRun({ session, typeId }: RiskWaiver) {
     if (!request) return;
     setWaiving({ kind: "saving" });
     try {
-      await call(commands.setConnectionTypeWaiver(session, "dataChanges", true));
+      await call(commands.setConnectionTypeWaiver(session, typeId, "dataChanges", true));
       await refreshConnections();
       request.resolve(true);
     } catch (e) {
@@ -563,7 +563,7 @@ function RiskDialog() {
           {t("risk.cancel")}
         </button>
         {waiver && (
-          <button disabled={wait > 0 || busy} onClick={() => void waiveAndRun(waiver.session)}>
+          <button disabled={wait > 0 || busy} onClick={() => void waiveAndRun(waiver)}>
             {busy ? t("risk.waiving") : t("risk.waiveAndRun", { type: waiver.typeName })}
           </button>
         )}

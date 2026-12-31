@@ -101,9 +101,11 @@ export interface ScriptErrorRequest {
 
 /** Statements the core wants confirmed before they run. */
 /** A connection type whose data change questions this user may turn off from the dialog
- *  (ADR-098): the core said it is waivable. It is the type of `session`'s connection. */
+ *  (ADR-098): the core said it is waivable. It is the type of `session`'s connection as listed now;
+ *  the core refuses it when the session was opened with another. */
 export interface RiskWaiver {
   session: string;
+  typeId: string;
   typeName: string;
 }
 

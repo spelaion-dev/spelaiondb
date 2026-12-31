@@ -1327,11 +1327,12 @@ export const commands = {
 	/**
 	 *  Turns one of the editor's questions off (`waived`) or back on for this user on a type
 	 *  (ADR-098), in their own `connection-types.toml`: from the run dialog's "Don't ask again". The
-	 *  type is the one of the connection of `session`. Refused on a type a team defines for that
+	 *  type is the one of the connection of `session`, and `type_id` the one the dialog named: a yes
+	 *  about one never turns the question off on another. Refused on a type a team defines for that
 	 *  connection, which stays as strict as the team set it: another open folder's team says nothing of
 	 *  it (SDB-851).
 	 */
-	setConnectionTypeWaiver: (session: string, question: WaivedQuestionItem, waived: boolean) => typedError<null, string>(__TAURI_INVOKE("set_connection_type_waiver", { session, question, waived })),
+	setConnectionTypeWaiver: (session: string, typeId: string, question: WaivedQuestionItem, waived: boolean) => typedError<null, string>(__TAURI_INVOKE("set_connection_type_waiver", { session, typeId, question, waived })),
 	/**
 	 *  Removes the user's definition of a connection type: a type of their own goes, and a
 	 *  built-in or team one goes back to how the others define it.

@@ -169,7 +169,7 @@ type PressedRun =
 /** The type whose data change questions this user may turn off from the run dialog: only one
  *  the core says is waivable and that asks before data changes (ADR-098). */
 function waiverOf(session: string, kind: ConnectionTypeItem | null | undefined): RiskWaiver | undefined {
-  return kind && kind.waivable && kind.safeguards.confirmDataChanges ? { session, typeName: kind.name } : undefined;
+  return kind && kind.waivable && kind.safeguards.confirmDataChanges ? { session, typeId: kind.id, typeName: kind.name } : undefined;
 }
 export function EditorTab({ tab }: { tab: Tab }) {
   // Its connection, as the status line, the buttons and the effects below read it (SDB-371).

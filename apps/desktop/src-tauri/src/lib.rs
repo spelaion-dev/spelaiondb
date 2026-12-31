@@ -229,6 +229,19 @@ fn session_type(
         .ok_or_else(|| format!("there is no connection type {id:?}"))
 }
 
+/// Refuses to turn a question off on the type a session was `opened` with, which is what its runs
+/// read, when the dialog `named` another: its connection was given that one since, and the session
+/// goes on with the old one until it connects again (SDB-851).
+fn named_as_opened(opened: &spelaion_config::ConnectionType, named: &str) -> CmdResult<()> {
+    if opened.id == named {
+        return Ok(());
+    }
+    Err(format!(
+        "the connection's type changed after it was opened as {}: connect it again to turn the question off, or run without turning it off",
+        opened.name
+    ))
+}
+
 /// The configuration a new connection's Kubernetes tab reads (ADR-015, ADR-075, SDB-851): the open
 /// folder chosen in "Save in" (`repository`, its root; `None`: the shown one). A personal one's is
 /// the folder its network `profile` comes from, as connecting finds it.
@@ -1385,12 +1398,14 @@ async fn delete_connection_type(id: String, state: State<'_, AppState>) -> CmdRe
 
 /// Turns one of the editor's questions off (`waived`) or back on for this user on a type
 /// (ADR-098), in their own `connection-types.toml`: from the run dialog's "Don't ask again". The
-/// type is the one of the connection of `session`. Refused on a type a team defines for that
+/// type is the one of the connection of `session`, and `type_id` the one the dialog named: a yes
+/// about one never turns the question off on another. Refused on a type a team defines for that
 /// connection, which stays as strict as the team set it: another open folder's team says nothing of
 /// it (SDB-851).
 #[command]
 async fn set_connection_type_waiver(
     session: String,
+    type_id: String,
     question: WaivedQuestionItem,
     waived: bool,
     state: State<'_, AppState>,
@@ -1408,6 +1423,7 @@ async fn set_connection_type_waiver(
             session.folder.clone(),
         )
     };
+    named_as_opened(&opened, &type_id)?;
     let kind = session_type(
         &state.open_configs().await,
         &state.config().await,
@@ -8927,6 +8943,20 @@ mod connection_identity_tests {
         };
         assert!(of(&b).waivable());
         assert!(!of(&a).waivable());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// SDB-851: a connection opened as Production and given another type since still asks as
+    /// Production, and a yes to "don't ask again" on the new one turns nothing off on Production.
+    #[test]
+    fn a_question_is_turned_off_only_on_the_type_the_dialog_named() {
+        let (_, b, base) = form_folders("named");
+        let trust = TrustStore::load(&base.join("user")).unwrap();
+        let types = spelaion_config::ConnectionTypes::load(&b, &trust);
+        let opened = types.get("prod").unwrap();
+        assert!(named_as_opened(opened, "prod").is_ok());
+        let refused = named_as_opened(opened, "staging").unwrap_err();
+        assert!(refused.contains(&opened.name), "{refused}");
         let _ = std::fs::remove_dir_all(base);
     }
 
