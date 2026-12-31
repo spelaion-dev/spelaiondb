@@ -90,7 +90,9 @@
   next to the app (`externalBin`, only in `tauri.release.conf.json`). `find_cli` never gives one
   that goes away when the app closes (`$APPDIR`, `is_fleeting`), wherever it finds it, and an entry
   that has one is `InstallState::Fleeting`: `plan_change` replaces its command or, without one to
-  give, takes the entry out (SDB-828).
+  give, takes the entry out (SDB-828), as text at its spans (`toml_cut`): the comments above it may
+  be about something else. An AppImage's folder counts only in the temporary folder, and `$APPDIR`
+  only with `$APPIMAGE`: one that a person took out of its AppImage stays (SDB-832).
   Every MCP tool call goes to the store's append-only `audit` table with its tool, its
   process's session and its connection's folder (`audit.folder`, ADR-075: the canonical root
   of the folder the server serves for a repository connection, none for a personal one or for
