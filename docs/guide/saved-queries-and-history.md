@@ -6,8 +6,14 @@ In a query tab that is not a file, **Ctrl+S** (or **Save** in the editor toolbar
 under a name, with its connection; saving again under the same name replaces it.
 
 **Saved queries** in the activity bar lists them, with a search box. **Open** puts one in a new
-tab without connecting or running it, and **Delete** asks for a second click. They are kept on
-this computer, per repository.
+tab without connecting or running it. They are kept on this computer, each with the folder of its
+connection, or as **personal**. With several folders open you see the queries of all of them;
+those of a folder you close come back when you open it again.
+
+To group them, press **New folder…**, name it and choose in **Save in** the open folder whose
+queries it is for, or **Personal**. Then **Organize** on a query moves it into a folder or
+deletes it: it offers only the folders for queries kept in the same place. **Folder**, next to the
+search box, shows the queries of one of them.
 
 ## Query history
 

@@ -561,7 +561,7 @@
     "close": "Cerrar las consultas guardadas",
     "searchPlaceholder": "Buscar nombre o SQL…",
     "searchLabel": "Buscar consultas guardadas",
-    "help": "Se guardan en este equipo, para este repositorio (o para todos si se guardan fuera de uno). Guardar con un nombre que ya existe lo reemplaza.",
+    "help": "Se guardan en este equipo, cada una con la carpeta de su conexión, o como personal. Se muestran las de las carpetas abiertas y las personales. Guardar con un nombre que ya existe lo reemplaza.",
     "empty": "Aún no hay consultas guardadas. {{shortcut}} en una pestaña del editor guarda su SQL.",
     "noMatches": "Ninguna consulta guardada coincide.",
     "personal": "personal",

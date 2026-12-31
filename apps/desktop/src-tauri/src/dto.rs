@@ -2421,6 +2421,8 @@ pub struct SnippetFolderItem {
     pub id: i64,
     pub name: String,
     pub personal: bool,
+    /// The open folder whose queries it holds (its root, ADR-075); `None`: the personal ones.
+    pub repository: Option<String>,
 }
 
 /// One `${name}` variable of the editor's scripts and its value (SDB-383).
@@ -2454,6 +2456,8 @@ pub struct SnippetItem {
     pub updated_ms: i64,
     /// Saved outside any repository: visible from every workspace.
     pub personal: bool,
+    /// The open folder it is kept with (its root, ADR-075); `None` for a personal one.
+    pub repository: Option<String>,
     #[specta(type=Option<specta_typescript::Number>)]
     pub folder_id: Option<i64>,
 }
@@ -2463,6 +2467,7 @@ impl From<spelaion_core::Snippet> for SnippetItem {
         Self {
             id: s.id,
             personal: s.workspace.is_empty(),
+            repository: Some(s.workspace.clone()).filter(|root| !root.is_empty()),
             identity: ConnectionKeyItem::stored(&s.workspace, &s.connection),
             name: s.name,
             statement: s.statement,
@@ -5410,10 +5415,12 @@ impl From<KubernetesDraftItem> for spelaion_config::KubernetesDraft {
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum KubeEditor {
     /// The connection form's Kubernetes tab; `editing` is the connection's identity, and
-    /// `profile` the Kubernetes network profile it uses, whose settings come first.
+    /// `profile` the Kubernetes network profile it uses, whose settings come first. `repository`
+    /// is the open folder a new one is saved into (its root; `None`: the shown folder, ADR-075).
     Connection {
         personal: bool,
         editing: Option<ConnectionKeyItem>,
+        repository: Option<String>,
         profile: Option<String>,
     },
     /// The network profile editor; `editing` is the profile's name, and `repository` the open

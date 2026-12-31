@@ -762,22 +762,21 @@ pub async fn save_diagram_text(
     .map_err(|e| e.to_string())?
 }
 
-/// A saved diagram's connection by its folder and its id, when it is one of the open folder's
-/// connections and still the one of the scope it was saved under (ADR-075): only those are
-/// listed and opened, as bookmarks are.
+/// A saved diagram's connection by its folder and its id, when it is one of the open folders'
+/// connections, or a personal one, and still the one of the scope it was saved under (ADR-075):
+/// only those are listed and opened, as bookmarks are.
 fn connection_of(
-    config: &spelaion_config::Config,
+    open: &[Arc<spelaion_config::Config>],
+    shown: &Arc<spelaion_config::Config>,
     summary: &SavedDiagramSummary,
 ) -> Option<ConnectionKeyItem> {
-    let id = spelaion_config::ConnectionId::parse(&summary.connection);
-    config.connection(&id)?;
-    let key = spelaion_config::ConnectionKey::of(config, &id);
-    (key.store_scope() == summary.workspace).then(|| ConnectionKeyItem::from(&key))
+    crate::kept_connection(open, shown, &summary.workspace, &summary.connection)
+        .map(|key| ConnectionKeyItem::from(&key))
 }
 
-const NOT_IN_FOLDER: &str = "the saved diagram's connection is not in the open folder";
+const NOT_IN_FOLDER: &str = "the saved diagram's connection is not in an open folder";
 
-/// The saved diagrams of the open folder's connections, each checked by the core: one that
+/// The saved diagrams of the open folders' connections and the personal ones, each checked by the core: one that
 /// cannot be read says why.
 #[command]
 pub async fn saved_diagrams(state: State<'_, AppState>) -> CmdResult<Vec<SavedDiagramItem>> {
@@ -786,11 +785,11 @@ pub async fn saved_diagrams(state: State<'_, AppState>) -> CmdResult<Vec<SavedDi
         .saved_diagrams()
         .await
         .map_err(|e| e.to_string())?;
-    let config = state.config().await;
+    let (open, shown) = (state.open_configs().await, state.config().await);
     Ok(saved
         .into_iter()
         .filter_map(|s| {
-            let connection = connection_of(&config, &s)?;
+            let connection = connection_of(&open, &shown, &s)?;
             Some(SavedDiagramItem::listed(s, connection))
         })
         .collect())
@@ -807,7 +806,12 @@ pub async fn open_saved_diagram(
         .saved_diagram(i64::from(id))
         .await
         .map_err(|e| e.to_string())?;
-    let connection = connection_of(&*state.config().await, &saved.summary).ok_or(NOT_IN_FOLDER)?;
+    let connection = connection_of(
+        &state.open_configs().await,
+        &state.config().await,
+        &saved.summary,
+    )
+    .ok_or(NOT_IN_FOLDER)?;
     Ok(SavedDiagramDetailItem::listed(saved, connection))
 }
 
@@ -851,13 +855,18 @@ pub async fn rename_saved_diagram(
     name: String,
     state: State<'_, AppState>,
 ) -> CmdResult<SavedDiagramItem> {
-    // Only a diagram of the open folder's connections, as it is listed and opened.
+    // Only a diagram of the open folders' connections, as it is listed and opened.
     let saved = state
         .history
         .saved_diagram(i64::from(id))
         .await
         .map_err(|e| e.to_string())?;
-    let connection = connection_of(&*state.config().await, &saved.summary).ok_or(NOT_IN_FOLDER)?;
+    let connection = connection_of(
+        &state.open_configs().await,
+        &state.config().await,
+        &saved.summary,
+    )
+    .ok_or(NOT_IN_FOLDER)?;
     state
         .history
         .rename_saved_diagram(i64::from(id), &name)

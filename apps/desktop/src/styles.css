@@ -3106,7 +3106,7 @@ select {
 /* Local query library: one bounded page, with filters and paging always reachable. */
 .library-panel { overflow: hidden; }
 .library-filters { display: flex; flex-direction: column; gap: var(--space-md); }
-.library-filters label, .library-organize label, .library-dialog label {
+.library-filters label, .library-organize label, .library-dialog .dialog-form > label {
   display: flex; flex-direction: column; gap: var(--space-xs); min-width: 0;
   font-size: var(--text-sm);
 }
@@ -3138,7 +3138,7 @@ select {
 .library-organize[open] { display: flex; flex-direction: column; gap: var(--space-md); }
 .library-backdrop { background: var(--backdrop); z-index: var(--z-dialog); }
 .modal.library-dialog { width: min(400px, calc(100vw - var(--space-3xl))); }
-.library-dialog input { width: 100%; }
+.library-dialog .dialog-form > label input { width: 100%; }
 .danger-text {
   color: var(--danger);
 }

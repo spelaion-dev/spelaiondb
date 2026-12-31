@@ -86,7 +86,7 @@ export function CommandPalette({ onClose }: { onClose(): void }) {
   const [recent, setRecent] = useState<RecentFileItem[]>([]);
   // The recent folders (SDB-397), except the open one; none while the folder cannot change.
   const [folders, setFolders] = useState<RecentFolderItem[]>([]);
-  // The open folder's saved ER diagrams (ADR-084).
+  // The open folders' saved ER diagrams, and the personal ones (ADR-084).
   const [diagrams, setDiagrams] = useState<SavedDiagramItem[]>([]);
   const list = useRef<HTMLUListElement>(null);
   const input = useRef<HTMLInputElement>(null);

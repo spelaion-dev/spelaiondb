@@ -1740,6 +1740,7 @@ function ConnectionForm(props: {
           <div id="connection-tab-kubernetes" role="tabpanel" hidden={tab !== "kubernetes"}>
             <KubernetesTab
               mode="connection"
+              repository={formFolder}
               resourceMark={fieldMark("kubernetesResource")}
               resourceNote={fieldNote("kubernetesResource")}
               enabled={useKubernetes}
