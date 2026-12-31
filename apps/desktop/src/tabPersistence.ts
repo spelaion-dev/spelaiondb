@@ -44,27 +44,37 @@ export function folderOf(tab: Tab): string | null {
   return tab.connectionId ? tab.connectionFolder : null;
 }
 
+/** What the core keeps of `tab`, to tell whether it changed since it was sent. A notebook's text
+ *  may still be waiting for its cells. */
+export function keptOf(tab: Tab): string {
+  return `${tab.notebook?.revision ?? ""}\n${JSON.stringify(openTabItem(tab))}`;
+}
+
+function openTabItem(tab: Tab): OpenTabItem {
+  return {
+    title: tab.title ?? null,
+    text: tab.sql,
+    connection: tab.connectionId,
+    database: tab.connectionId ? (tab.database ?? null) : null,
+    // The core keeps the tab under this folder, or under the window's key (ADR-075).
+    folder: folderOf(tab),
+    pinned: tab.pinned ?? false,
+    onError: tab.runOptions?.onError ?? null,
+    timeoutSeconds: tab.runOptions?.timeoutSeconds ?? null,
+    snippetName: tab.snippetName ?? null,
+    file: tab.file
+      ? { path: tab.file.path, hash: tab.file.hash, format: tab.file.format, modified: isModified(tab) }
+      : null,
+    // A notebook keeps its text, as its file holds it, and comes back as a notebook (ADR-087).
+    notebook: Boolean(tab.notebook),
+  };
+}
+
 function snapshot(tabs: Tab[], activeTab: string | null): { tabs: OpenTabItem[]; active: number | null } {
   const items = tabs.filter(kept);
   const active = items.findIndex((t) => t.id === activeTab);
   return {
-    tabs: items.map((tab) => ({
-      title: tab.title ?? null,
-      text: tab.sql,
-      connection: tab.connectionId,
-      database: tab.connectionId ? (tab.database ?? null) : null,
-      // The core keeps the tab under this folder, or under the window's key (ADR-075).
-      folder: folderOf(tab),
-      pinned: tab.pinned ?? false,
-      onError: tab.runOptions?.onError ?? null,
-      timeoutSeconds: tab.runOptions?.timeoutSeconds ?? null,
-      snippetName: tab.snippetName ?? null,
-      file: tab.file
-        ? { path: tab.file.path, hash: tab.file.hash, format: tab.file.format, modified: isModified(tab) }
-        : null,
-      // A notebook keeps its text, as its file holds it, and comes back as a notebook (ADR-087).
-      notebook: Boolean(tab.notebook),
-    })),
+    tabs: items.map(openTabItem),
     active: active < 0 ? null : active,
   };
 }

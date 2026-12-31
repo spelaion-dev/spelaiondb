@@ -1830,6 +1830,7 @@ try {
           return new Response("null", { headers: { "Tauri-Response": "ok", "content-type": "application/json" } });
         }
         if (sessionStorage.getItem("fail-commands")?.split(" ").includes(command)) {
+          window.__spelaionFailed = command;
           return new Response(JSON.stringify(`${command} failed`), { headers: { "Tauri-Response": "error", "content-type": "application/json" } });
         }
         if (command === sessionStorage.getItem("hold-command")) {
@@ -1961,6 +1962,132 @@ try {
     await letGo();
     await lateCloses();
     assert.match(await lateOpens(), /-- while flush_tabs waits/);
+    // Written during the last save, once their sessions ended and right before they leave the
+    // screen: the text, the tab's name, or the cell of a notebook (SDB-843).
+    const lastSave = async (meanwhile) => {
+      await page.waitForTimeout(1_000);
+      await hold("disconnect");
+      await closeLate();
+      await held();
+      await hold("flush_tabs");
+      await letGo();
+      await held();
+      await meanwhile();
+      await letGo();
+      await lateCloses();
+    };
+    await lastSave(async () => {
+      await typeMore(" -- during the last save");
+      await page.locator(".tabbar .tab.active .tab-label").dblclick();
+      const name = page.locator(".tabbar .tab.active input.tab-rename");
+      await name.fill("Renamed at the end");
+      await name.press("Enter");
+    });
+    assert.match(await lateOpens(), /-- during the last save/);
+    assert.equal(await activeLabel(), "Renamed at the end");
+    // With no way to close it, its tab goes back where it was, beside the same one, and the page
+    // that is shown stays.
+    await write("select 'after it';");
+    const labels = () => page.locator(".tabbar .tab .tab-label").allInnerTexts();
+    await page.locator(".tabbar .tab.active").click({ button: "right" });
+    await page.getByRole("menu", { name: /^Actions for / }).getByRole("menuitem", { name: "Split right" }).click();
+    await page.locator(".editor-workspace.split-right").waitFor();
+    const beside = page.locator(".tabbar .tab.beside .tab-label");
+    const wasSplit = { labels: await labels(), active: await activeLabel(), beside: await beside.innerText() };
+    assert.ok([wasSplit.active, wasSplit.beside].includes("Renamed at the end"), JSON.stringify(wasSplit));
+    await page.waitForTimeout(1_000);
+    await hold("flush_tabs");
+    await closeLate();
+    await held();
+    await page.getByRole("button", { name: "MCP server", exact: true }).click();
+    const mcpPage = page.getByRole("heading", { name: "MCP server", level: 1 });
+    await mcpPage.waitFor();
+    await page.evaluate(() => sessionStorage.setItem("fail-commands", "close_folder"));
+    await letGo();
+    await page.waitForFunction(() => window.__spelaionFailed === "close_folder");
+    await page.waitForFunction((n) => document.querySelectorAll(".tabbar .tab").length === n, count + 2);
+    await page.waitForTimeout(500);
+    assert.equal(await mcpPage.count(), 1, "tabs that go back do not leave the page shown");
+    await page.evaluate(() => sessionStorage.removeItem("fail-commands"));
+    await page.getByRole("button", { name: "Connections", exact: true }).click();
+    await page.getByText("close_folder failed", { exact: false }).first().waitFor();
+    assert.deepEqual({ labels: await labels(), active: await activeLabel(), beside: await beside.innerText() }, wasSplit);
+    await page.locator(".tabbar .tab.active").click({ button: "right" });
+    await page.getByRole("menu", { name: /^Actions for / }).getByRole("menuitem", { name: "Close split" }).click();
+    await page.locator(".tabbar .tab").last().click();
+    await page.keyboard.press("Control+w");
+    await tabsAre(count + 1);
+    // A query opened on it while it closes: the folder stays, and the tab connects.
+    await page.waitForTimeout(1_000);
+    await hold("disconnect");
+    await closeLate();
+    await held();
+    await page.locator('.connection-row:has-text("Late notes") > .label').first().dblclick();
+    const trustLate = page.getByRole("dialog", { name: "Trust this repository?" });
+    await trustLate.waitFor();
+    await letGo();
+    await page.waitForFunction(() => !document.querySelector(".folder-menu-button")?.disabled);
+    await trustLate.getByRole("button", { name: "Trust", exact: true }).click();
+    await page.locator(".tab-panel:not([hidden]) .status-connected").waitFor();
+    assert.equal(await lateGroup.count(), 1, "a folder that is in use again stays open");
+    // Row edits begun while it closes are asked about.
+    const editing = page.locator(".tab-panel:not([hidden])");
+    await replaceQuery(editing, "create table if not exists notes (id integer primary key, body text);");
+    await run(editing);
+    await editing.locator(".messages").waitFor();
+    await page.locator(".tabbar .tab.active .tab-running").waitFor({ state: "detached" });
+    await replaceQuery(editing, "select id, body from notes;");
+    await run(editing);
+    await editing.getByRole("button", { name: "Add row" }).and(editing.locator(":enabled")).waitFor();
+    await page.waitForTimeout(1_000);
+    await hold("flush_tabs");
+    await closeLate();
+    await held();
+    await editing.getByRole("button", { name: "Add row", exact: true }).click();
+    await page.getByRole("dialog", { name: "New row" }).getByRole("button", { name: "Add", exact: true }).click();
+    await editing.getByRole("button", { name: "Discard new row 1" }).waitFor();
+    await letGo();
+    const loseEdits = page.getByRole("dialog", { name: "Close the folder with unsaved row changes?" });
+    await loseEdits.getByRole("button", { name: "Cancel", exact: true }).click();
+    await loseEdits.waitFor({ state: "detached" });
+    // Its session is still open: they can be applied.
+    await editing.locator(".status-connected").waitFor();
+    await editing.getByRole("button", { name: "Discard new row 1" }).click();
+    await editing.getByText("No pending changes", { exact: true }).waitFor();
+    // Once its session is ending, no row can be edited.
+    await hold("disconnect");
+    await closeLate();
+    await held();
+    await editing.locator(".status-disconnected").waitFor();
+    assert.equal(await editing.getByRole("button", { name: "Add row", exact: true }).and(editing.locator(":enabled")).count(), 0);
+    await letGo();
+    await lateCloses();
+    await addFolderFromMenu(late);
+    await tabsAre(count + 2);
+    await page.locator(".tabbar .tab").last().click();
+    // The cells of a notebook reach its text a moment later: what is written last is kept too.
+    await page.keyboard.press("Control+w");
+    await tabsAre(count + 1);
+    await page.getByRole("button", { name: "Open a file or a recent one" }).click();
+    await page.getByRole("menu", { name: "Open a file or a recent one" }).getByRole("menuitem", { name: "New notebook" }).click();
+    const lateNotebook = page.locator(".tab-panel:not([hidden]) .notebook-tab");
+    const lateCell = lateNotebook.locator('section.notebook-cell[data-cell="cell_1"] .cm-content');
+    await lateCell.click();
+    await page.keyboard.insertText("select 1");
+    const notebookConnection = lateNotebook.getByRole("combobox", { name: "Connection", exact: true });
+    await notebookConnection.selectOption({ label: await notebookConnection.locator("option", { hasText: "Late notes" }).innerText() });
+    await lastSave(async () => {
+      await lateCell.click();
+      await page.keyboard.press("Control+End");
+      await page.keyboard.insertText(" as last_word");
+    });
+    await addFolderFromMenu(late);
+    await tabsAre(count + 2);
+    await page.locator(".tabbar .tab").last().click();
+    assert.match(await lateCell.innerText(), /select 1 as last_word/, "the notebook's last change came back");
+    await page.keyboard.press("Control+w");
+    await tabsAre(count + 1);
+    await page.locator(".tabbar .tab", { hasText: "Renamed at the end" }).click();
     // When it cannot be kept, it is asked about, and the folder can stay open with it.
     await page.waitForTimeout(1_000);
     const own = await activeLabel();
