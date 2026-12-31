@@ -201,7 +201,16 @@
   `connection_in(&state.config())`, which only knows the shown folder. What starts from a session
   reads its own folder (`DesktopSession::folder`) with `session_config`: the explorer's other
   databases, and a session made from another one (`connect_from_session`, decided in
-  `from_source`), which is refused once that folder is closed (SDB-846). Another folder may have
+  `from_source`), which is refused once that folder is closed (SDB-846). What
+  the local store kept (bookmarks, saved diagrams) finds its connection with `kept_connection`:
+  the folder it was kept under among the open ones, never the shown one's connection of the same
+  id, and nothing while that folder is closed. Folders of saved queries belong to one open
+  folder or to the personal ones (`create_snippet_folder`'s `repository`, asked in the dialog).
+  A question turned off in the run dialog is decided on the type of the session's connection
+  (`session_type`), a new connection's Kubernetes tab reads the folder chosen in "Save in" or its
+  profile's (`new_kube_config`), and an agent's request has no type badge when its server's folder
+  is not open here (`approvals.rs`'s `type_badge`) (SDB-851).
+  Another folder may have
   a connection of the same id, so `state.config()` is only for the personal layer (waivers, port
   range, masking, personal connections) and for what the page shows. Where a new or imported
   repository connection goes is `folder_config(repository)` (`add_connection`'s and the
