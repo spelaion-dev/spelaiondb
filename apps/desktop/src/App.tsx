@@ -123,7 +123,7 @@ export default function App() {
   // The MCP server page fills the window: it has no sidebar.
   const sidebarOpen = sidebarSection !== null && !isPage(sidebarSection);
   // Opening or switching a query tab (from history, a shortcut…) leaves the MCP page; kept tabs
-  // that are put back do not (SDB-835).
+  // that are put back, or that leave with their folder, do not (SDB-835, SDB-843).
   const tabsPutBack = useApp((s) => s.tabsPutBack);
   const putBackBefore = useRef(tabsPutBack);
   useEffect(() => {

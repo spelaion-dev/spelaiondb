@@ -717,6 +717,8 @@ export const useApp = create<AppStore>((set) => ({
   takeTabs: (ids) => {
     const before = useApp.getState();
     before.closeTabs(ids, false);
+    // Nobody chose another tab: the page that is shown stays (SDB-843).
+    set((s) => ({ tabsPutBack: s.tabsPutBack + 1 }));
     const taken = useApp.getState();
     return () => set((s) => {
       const tabs = [...s.tabs];

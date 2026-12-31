@@ -16,8 +16,9 @@ import { useTranslation } from "react-i18next";
 import { connectionName, folderNames } from "./folderNames";
 import { confirmLeaving, mayCloseFolderTabs } from "./connect";
 import { useApp, type Tab } from "./store";
-import { DISCONNECTED, hasSession, isConnecting, isRunning, savingEdits } from "./tabState";
-import { restoreFolderTabs, tabsAreKept, whileFoldersChange, writeNotebooks } from "./tabPersistence";
+import { DISCONNECTED, hasSession, hasUnsavedEdits, isConnecting, isRunning, savingEdits } from "./tabState";
+import { folderClosing } from "./folderClosing";
+import { keptOf, restoreFolderTabs, tabsAreKept, whileFoldersChange, writeNotebooks } from "./tabPersistence";
 import { refreshConnections } from "./components/Sidebar";
 
 /** Fired on `window` when the recent folders change. */
@@ -134,18 +135,19 @@ export async function closeFolder(root: string): Promise<boolean> {
   } catch {
     // The sessions are gone: nothing is left to roll back.
   }
+  // The page can still be used while it closes.
+  const closingTabs = folderClosing({
+    tabs: () => useApp.getState().tabs.filter(inFolder)
+      .map((t) => ({ id: t.id, kept: keptOf(t), edited: hasUnsavedEdits(t) || t.diagramModified === true, session: hasSession(t) })),
+    writeNotebooks,
+    mayLoseEdits: (edited) => confirmLeaving("folder", [], [], edited),
+    mayCloseTabs: mayCloseFolderTabs,
+  });
   if (!(await confirmLeaving("folder", open, [], ids))) return false;
-  // What its tabs said when they were last kept, or given up by the person.
-  let settled = new Map<string, string>();
-  const texts = () => new Map(useApp.getState().tabs.filter(inFolder).map((t) => [t.id, `${t.notebook?.revision ?? ""}\n${t.sql}`]));
-  const writtenSince = () => [...texts()].filter(([id, text]) => settled.get(id) !== text).map(([id]) => id);
-  const mayGo = async () => {
-    await writeNotebooks();
-    const written = writtenSince();
-    settled = texts();
-    return mayCloseFolderTabs(written);
-  };
-  if (!(await mayGo())) return false;
+  // Asked while their sessions are open: once they end, the row edits cannot be applied.
+  do {
+    if (!(await closingTabs.mayGo())) return false;
+  } while (closingTabs.changed());
   // Saving started while the question was open, or a tab began connecting: nothing changes.
   const now = useApp.getState();
   if (now.tabs.some((t) => inFolder(t) && (savingEdits(t) || isConnecting(t))) || folderSwitchBlocked(now)) return false;
@@ -154,20 +156,23 @@ export async function closeFolder(root: string): Promise<boolean> {
   try {
     const ending = now.tabs.filter(inFolder);
     const connections = now.connections.filter((c) => c.folder === root).map(keyOf);
+    // Shown before they end, so that no row is edited meanwhile, which would be lost (SDB-843), and
+    // before the folder closes: if it cannot, they ended all the same (SDB-830).
+    for (const tab of ending.filter(hasSession)) useApp.getState().setConnection(tab.id, DISCONNECTED);
     // The core stops the runs the user agreed to cancel, then the sessions close.
     await Promise.all(ending.filter(isRunning).map((t) => call(commands.cancel(t.id)).catch(() => undefined)));
     await Promise.all(
       [...ending.map((t) => t.id), ...connections.map(explorerSession)].map((session) => call(commands.disconnect(session)).catch(() => undefined)),
     );
-    // Shown before it closes: if it cannot, its sessions ended all the same (SDB-830).
-    for (const tab of ending.filter(hasSession)) useApp.getState().setConnection(tab.id, DISCONNECTED);
     for (const key of connections) {
       useApp.getState().setExplorerConnected(key, false);
       useApp.getState().setConnectionOpen(key, false);
     }
     const close = async () => {
-      // Written in meanwhile: kept, or asked about, once more.
-      if (writtenSince().length > 0) return false;
+      // Changed meanwhile: kept, or asked about, once more. Connected meanwhile: the folder is in
+      // use again, and a tab taken now would come back as connecting for ever (SDB-843).
+      const state = closingTabs.now();
+      if (state !== "go") return state;
       const closing = useApp.getState().tabs.filter(inFolder).map((t) => t.id);
       const putBack = useApp.getState().takeTabs(closing);
       try {
@@ -180,12 +185,14 @@ export async function closeFolder(root: string): Promise<boolean> {
       await Promise.all(closing.map((id) => call(commands.releaseResults(id)).catch(() => undefined)));
       // The open folders and their connections come together (`refreshConnections`).
       await refreshConnections();
-      return true;
+      return "closed";
     };
+    let state: "closed" | "again" | "inUse";
     do {
-      if (!(await mayGo())) return false;
-    } while (!(await whileFoldersChange(close)));
-    return true;
+      if (!(await closingTabs.mayGo())) return false;
+      state = await whileFoldersChange(close);
+    } while (state === "again");
+    return state === "closed";
   } catch (e) {
     app.setFolderError(errorText(e));
     await refreshConnections().catch(() => undefined);
