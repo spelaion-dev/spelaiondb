@@ -602,6 +602,10 @@ try {
     console.log(`· ${text}`);
   };
 
+  // For a step that only needs a Shop query tab open: the one shown, or a new one.
+  async function onShopQueryTab() {
+    if (await page.locator(".tab-panel:not([hidden]) .cm-content").count() === 0) await newQuery("Shop (SQLite)", "");
+  }
   async function newQuery(connection, sql) {
     // Double-clicking a connection opens a new query on it (its row has no buttons, SDB-102).
     // A name matches any row containing it; a RegExp is matched against the row's label alone,
@@ -2603,7 +2607,8 @@ try {
       assert.ok(own.length < 4 || !text.toLowerCase().includes(own.toLowerCase()), `the page shows "${own}", which does not belong on a documentation picture`);
     }
   }
-  step("results: elapsed time, cancellation and toolbar Refresh (SDB-430)");
+  // Needs (e2e/steps.mjs): goes to another tab and back while a query runs.
+  step("results: elapsed time, cancellation and toolbar Refresh (SDB-430)", { needs: ["SQLite: aggregation"] });
   // Its runs stay out of the history, which the history step counts.
   await setHistorySaving("Shop (SQLite)", false);
   {
@@ -4860,6 +4865,8 @@ try {
 
   // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
   step("run with no connection: only the whole script can be sent, and the button says so", { needs: ["history: successes, error", "error with its position underlined"] });
+  // The statements it finds again below, once the other tab has gone.
+  await replaceQuery(panel, "select 'first' as which;\nselect 'second;' as which;\n\n-- the third\nselect 'third' as which");
   const tabsWithEditor = await page.getByRole("tab").count();
   await page.keyboard.press("Control+t");
   await page.waitForFunction((count) => document.querySelectorAll('[role="tab"]').length === count + 1, tabsWithEditor);
@@ -4875,8 +4882,8 @@ try {
   await resultTabs.nth(2).waitFor();
   await panel.locator(".editor-action-run[data-run-target]").waitFor();
 
-  // Needs (e2e/steps.mjs): on the Shop query tab of the error step.
-  step("risky statements: the core asks before a DELETE without WHERE runs", { needs: ["history: successes, error", "error with its position underlined"] });
+  // Needs (e2e/steps.mjs): on the Shop query tab of the error step, with the three results the step before leaves.
+  step("risky statements: the core asks before a DELETE without WHERE runs", { needs: ["history: successes, error", "error with its position underlined", "run with no connection: only the whole script"] });
   await replaceQuery(panel, "create temp table scratch (x);\ninsert into scratch values (1), (2);\ndelete from scratch;");
   await run(panel);
   let risk = page.getByRole("dialog", { name: "Run these statements?" });
@@ -5932,7 +5939,7 @@ try {
   // Needs (e2e/steps.mjs): closes and reopens a Shop query tab.
   step("tabs: Ctrl+W closes, Ctrl+Shift+T reopens with the SQL, Ctrl+Tab goes back to the previous tab", { needs: ["history: successes, error", "error with its position underlined"] });
   const queryTabCount = await page.locator(".tabbar .tab").count();
-  await sqlEditor.click();
+  await replaceQuery(panel, "select 'unterminated");
   await page.keyboard.press("Control+w");
   await page.waitForFunction((n) => document.querySelectorAll(".tabbar .tab").length === n, queryTabCount - 1);
   await page.keyboard.press("Control+Shift+T");
@@ -5968,8 +5975,8 @@ try {
   await shot("05e-tabs-dark");
   await setTheme("light", "light");
 
-  // Needs (e2e/steps.mjs): renames and moves the open tabs.
-  step("tab management: rename, pin, duplicate, drag, the Ctrl+Tab switcher, the running indicator and maximized results", { needs: ["error with its position underlined"] });
+  // Needs (e2e/steps.mjs): renames and moves the open tabs, of which there must be two.
+  step("tab management: rename, pin, duplicate, drag, the Ctrl+Tab switcher, the running indicator and maximized results", { needs: ["SQLite: aggregation", "error with its position underlined"] });
   {
     const tabs = page.locator(".tabbar .tab");
     const activeTab = page.locator(".tabbar .tab.active");
@@ -5977,6 +5984,7 @@ try {
     const labels = () => page.locator(".tabbar .tab .tab-label").allInnerTexts();
     const activeLabel = () => activeTab.locator(".tab-label").innerText();
     const tabMenu = page.getByRole("menu", { name: /^Actions for / });
+    await replaceQuery(shown, "select 'unterminated");
     // Rename from the tab's menu: the name is edited in place, Enter keeps it.
     await activeTab.click({ button: "right" });
     await tabMenu.getByRole("menuitem", { name: /^Rename/ }).click();
@@ -9370,6 +9378,7 @@ try {
 
   // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
   step("query parameters: :name values asked once, written in by the core", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
+  await onShopQueryTab();
   await replaceQuery(panel, "select :name as who, :n + 1 as next, :name || '!' as again;");
   await run(panel);
   const paramsDialog = page.getByRole("dialog", { name: "Query parameters" });
@@ -9397,6 +9406,7 @@ try {
 
   // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
   step("saved queries: Ctrl+S names the SQL, the panel opens and deletes it", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
+  await onShopQueryTab();
   await replaceQuery(panel, "select 'snippet_marker' as saved;");
   await page.keyboard.press("Control+s");
   const saveDialog = page.getByRole("dialog", { name: "Save query" });
@@ -9434,6 +9444,7 @@ try {
 
   // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
   step("SQLite plan: Copy for an assistant shows the text without its literals, from the button and the palette, and copies it", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
+  await onShopQueryTab();
   {
     await replaceQuery(panel, "select c.country, o.total from orders o join customer c on c.id = o.customer_id where c.country = 'smoke_secret_value' and o.total > 4242.5;");
     await panel.getByRole("button", { name: "Explain query", exact: true }).click();
