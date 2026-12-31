@@ -1427,8 +1427,9 @@ export const commands = {
 	 *  the page asked about, rolls back). Refused while a run goes on. Nothing the user ran is run
 	 *  again; results the old session read stay, and are no longer editable (ADR-061: they are of
 	 *  that session). Answers the new session's server version, or that the connection's file now asks
-	 *  for a password that was not typed: the page then connects as a new tab does, and the old
-	 *  session stays until it has (SDB-853).
+	 *  for a password that was not typed (SDB-853), or cannot be used before the user reviews its
+	 *  change or fills in a variable (SDB-865): the page then connects as a new tab does, which asks,
+	 *  and the old session stays until it has.
 	 */
 	changeTabDatabase: (session: string, database: string) => typedError<FromSessionOutcome, ConnectErrorItem_Serialize>(__TAURI_INVOKE("change_tab_database", { session, database })),
 	/**

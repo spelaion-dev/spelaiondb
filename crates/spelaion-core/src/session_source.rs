@@ -45,8 +45,8 @@ pub fn source_session(
 /// user on the same server through the same route. On Kubernetes that is also the same
 /// `kubeconfig`: another file can give another cluster under the same context name (SDB-860). A
 /// weaker TLS mode does not ask again: it is the same server, and the edit is the user's own or
-/// one they reviewed. A password is never sent anywhere it was not typed for; `None` means `new` opens as a new connection does (its keychain entry, its
-/// variable, or asking).
+/// one they reviewed. A password is never sent anywhere it was not typed for; `None` means `new`
+/// opens as a new connection does (its keychain entry, its variable, or asking).
 pub fn carried_password(
     old: &ResolvedConnection,
     new: &ResolvedConnection,
