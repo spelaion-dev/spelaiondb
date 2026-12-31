@@ -6480,6 +6480,45 @@ try {
     proxy.close();
   }
 
+  step("connection test: Cancel while a program gives the password ends that program (SDB-855)");
+  {
+    const name = "Password from a slow program";
+    await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+    let form = page.locator(".modal.wizard").first();
+    await form.locator(".engine-card", { hasText: "PostgreSQL" }).click();
+    for (const [field, value] of [["name", name], ["host", "127.0.0.1"], ["database", "app"], ["user", "app"]]) {
+      await form.locator(`[data-field="${field}"]`).fill(value);
+    }
+    await form.getByRole("checkbox", { name: "Save password" }).uncheck();
+    await form.getByRole("tab", { name: "Options" }).click();
+    await form.getByRole("radio", { name: "Personal", exact: true }).check();
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await form.waitFor({ state: "detached" });
+    // No form writes such a password: it is written in the file.
+    const [began, wentOn] = ["password-began.txt", "password-went-on.txt"].map((file) => join(userDir, file));
+    const file = join(userDir, "connections", "password-from-a-slow-program.toml");
+    assert.ok(existsSync(file), "the form saved it there");
+    const program = `cmd:echo on> ${began}& ping -n 7 127.0.0.1 >nul& echo on> ${wentOn}`;
+    writeFileSync(file, `schema_version = 1\nname = "${name}"\nengine = "postgres"\nhost = "127.0.0.1"\ndatabase = "app"\nuser = "app"\npassword = { secret = '${program}' }\n`);
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("list_connections"));
+    await (await connectionMenu(name)).getByRole("menuitem", { name: "Edit…" }).click();
+    form = page.locator(".modal.wizard").first();
+    await form.getByRole("button", { name: "Test connection" }).click();
+    for (let i = 0; i < 100 && !existsSync(began); i++) await page.waitForTimeout(100);
+    assert.ok(existsSync(began), "the password's program runs");
+    await form.locator(".test-log").getByRole("button", { name: "Cancel test", exact: true }).click();
+    await form.locator(".test-result", { hasText: "Cancelled" }).waitFor({ timeout: 3_000 });
+    await page.waitForTimeout(8_000);
+    assert.ok(!existsSync(wentOn), "the password's program went on after the cancel");
+    await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    await form.waitFor({ state: "detached" });
+    await (await connectionMenu(name)).getByRole("menuitem", { name: "Delete…" }).click();
+    const confirmDelete = page.getByRole("dialog", { name: "Delete connection?" });
+    await confirmDelete.getByRole("button", { name: "Delete connection", exact: true }).click();
+    await confirmDelete.waitFor({ state: "detached" });
+    rmSync(began);
+  }
+
   step("preferences follow every window: changed in the main window, shown in a connection's window, never written back from it (SDB-535)");
   {
     const storedGrid = () => page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_grid_preferences"));

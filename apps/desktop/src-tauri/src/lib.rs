@@ -1882,25 +1882,39 @@ async fn test_connection(
     let draft = ConnectionDraft::try_from(draft)?;
     let name = draft.name.clone();
     let trust = TrustStore::load(&state.user_dir).map_err(|e| e.to_string())?;
+    let scope = if network_only {
+        spelaion_core::TestScope::Network
+    } else {
+        spelaion_core::TestScope::Full
+    };
+    // An edited connection in its own folder's configuration (ADR-075); a new one in the
+    // folder it would be saved into (SDB-529).
+    let (config, edited) = match &editing {
+        Some(key) => {
+            let (config, id) = state.connection_config(key).await?;
+            (config, Some(id))
+        }
+        None => (state.folder_config(repository.as_deref()).await?, None),
+    };
+    let open = state.open_configs().await;
+    // Before the secrets are read: one's command may take half a minute, and Stop ends it.
+    let running = jobs::start(&state, jobs::JobKind::ConnectionTest, &job);
+    let observer = |steps: &[spelaion_core::TestStep]| {
+        let _ = on_step.send(steps.iter().map(TestStepItem::from).collect());
+    };
     let resolved = {
-        // An edited connection in its own folder's configuration (ADR-075); a new one in the
-        // folder it would be saved into (SDB-529).
-        let (config, edited) = match &editing {
-            Some(key) => {
-                let (config, id) = state.connection_config(key).await?;
-                (config, Some(id))
-            }
-            None => (state.folder_config(repository.as_deref()).await?, None),
+        let resolving = spelaion_core::resolve_apart(running.cancel().cancelled(), move || {
+            let open = config_refs(&open);
+            resolve_form_draft(&config, &open, &trust, edited.as_ref(), &draft)
+        });
+        let Some(resolved) = resolving.await else {
+            let report = spelaion_core::test_stopped_while_resolving(scope, &name, &observer);
+            return Ok(ConnectionTestOutcome::Tested {
+                report: report.into(),
+                tls_warning: None,
+            });
         };
-        let open = state.open_configs().await;
-        let resolved = resolve_form_draft(
-            &config,
-            &config_refs(&open),
-            &trust,
-            edited.as_ref(),
-            &draft,
-        );
-        match resolved {
+        match resolved.map_err(|_| spelaion_core::INTERNAL_ERROR)? {
             Err(spelaion_config::ResolveError::Untrusted { root }) => {
                 return Ok(ConnectionTestOutcome::Untrusted {
                     root: root.display().to_string(),
@@ -1922,11 +1936,7 @@ async fn test_connection(
         .and_then(spelaion_core::connection_tls_warning)
         .map(TlsWarningItem::from);
     let options = spelaion_core::TestOptions {
-        scope: if network_only {
-            spelaion_core::TestScope::Network
-        } else {
-            spelaion_core::TestScope::Full
-        },
+        scope,
         known_hosts: KnownHosts::for_user(&state.user_dir),
         interaction: Arc::new(AppInteraction::for_window(
             app,
@@ -1936,13 +1946,9 @@ async fn test_connection(
         password: password.filter(|p| !p.is_empty()).map(Secret::new),
         name,
     };
-    let running = jobs::start(&state, jobs::JobKind::ConnectionTest, &job);
     let stop = {
         let cancel = running.cancel().clone();
         async move { cancel.cancelled().await }
-    };
-    let observer = |steps: &[spelaion_core::TestStep]| {
-        let _ = on_step.send(steps.iter().map(TestStepItem::from).collect());
     };
     let report =
         spelaion_core::test_connection(resolved, &state.engines(), options, &observer, stop).await;
@@ -2446,22 +2452,35 @@ async fn test_tunnel(
 ) -> CmdResult<TunnelTestOutcome> {
     let draft = spelaion_config::TunnelDraft::from(draft);
     let trust = TrustStore::load(&state.user_dir).map_err(|e| e.to_string())?;
-    let resolved = {
-        let config = state.folder_config(repository.as_deref()).await?;
-        match Resolver::new(&config, &trust, &SystemBackend).resolve_tunnel_draft(&draft) {
-            Err(spelaion_config::ResolveError::Untrusted { .. }) => {
-                return Ok(TunnelTestOutcome::Untrusted);
-            }
-            other => other,
-        }
-    };
+    let config = state.folder_config(repository.as_deref()).await?;
+    // Before the secrets are read: one's command may take half a minute, and Stop ends it.
     let running = jobs::start(&state, jobs::JobKind::ConnectionTest, &job);
+    let observer = |steps: &[spelaion_core::TestStep]| {
+        let _ = on_step.send(steps.iter().map(TestStepItem::from).collect());
+    };
+    let resolving = spelaion_core::resolve_apart(running.cancel().cancelled(), move || {
+        Resolver::new(&config, &trust, &SystemBackend).resolve_tunnel_draft(&draft)
+    });
+    let resolved = match resolving.await {
+        None => {
+            let report = spelaion_core::test_stopped_while_resolving(
+                spelaion_core::TestScope::Network,
+                "",
+                &observer,
+            );
+            return Ok(TunnelTestOutcome::Tested {
+                report: report.into(),
+            });
+        }
+        Some(Err(_)) => return Err(spelaion_core::INTERNAL_ERROR.into()),
+        Some(Ok(Err(spelaion_config::ResolveError::Untrusted { .. }))) => {
+            return Ok(TunnelTestOutcome::Untrusted);
+        }
+        Some(Ok(other)) => other,
+    };
     let stop = {
         let cancel = running.cancel().clone();
         async move { cancel.cancelled().await }
-    };
-    let observer = |steps: &[spelaion_core::TestStep]| {
-        let _ = on_step.send(steps.iter().map(TestStepItem::from).collect());
     };
     let report = spelaion_core::test_network_profile(
         resolved,
@@ -8512,11 +8531,16 @@ pub fn run() {
             let tabs = state.tabs.clone();
             update::keep_before_end(tabs.flush());
             let tunnels = state.tunnels.clone();
-            tauri::async_runtime::block_on(futures_util::future::join4(
+            tauri::async_runtime::block_on(futures_util::future::join5(
                 spelaion_core::backup::stop_running_tools(),
                 spelaion_core::plugins::stop_all(),
                 tunnels.close_all(),
                 spelaion_ssh::ProcessTree::end_waited(),
+                // Their routes are not in the pool (SDB-834).
+                state.jobs.end_all(
+                    jobs::JobKind::ConnectionTest,
+                    spelaion_ssh::ProcessTree::STOP_WAIT * 2,
+                ),
             ));
         }
     });
@@ -9044,6 +9068,7 @@ mod ending_tests {
             "plugins::stop_all()",
             "tunnels.close_all()",
             "ProcessTree::end_waited()",
+            "jobs.end_all(",
         ] {
             assert!(exit.contains(stops), "the exit does not call {stops}");
         }

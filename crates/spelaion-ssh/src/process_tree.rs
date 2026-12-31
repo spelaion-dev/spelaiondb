@@ -29,12 +29,13 @@
 //! Tunnels start their programs with [`ProcessTree::spawn`] (tokio); a secret's command, run from
 //! synchronous code, with [`ProcessTree::spawn_sync`] and [`ProcessTree::stop_sync`].
 
+use std::cell::RefCell;
 use std::io;
 #[cfg(windows)]
 use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, OwnedHandle};
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use tokio::process::{Child, Command};
@@ -88,16 +89,108 @@ impl Console {
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// The programs a thread waits for ([`ProcessTree::spawn_sync`]): nothing else can reach them.
-static WAITED: Mutex<Waited> = Mutex::new(Waited {
-    trees: Vec::new(),
-    ended: false,
-});
+/// Every program a thread waits for ([`ProcessTree::spawn_sync`]): nothing else can reach them.
+static WAITED: LazyLock<WaitedPrograms> = LazyLock::new(WaitedPrograms::default);
 
+thread_local! {
+    /// Whose work this thread does now ([`WaitedPrograms::run`]).
+    static WORK: RefCell<Option<WaitedPrograms>> = const { RefCell::new(None) };
+}
+
+/// The programs that one piece of synchronous work starts and waits for (a connection's secrets,
+/// each with its command), so whoever no longer wants its result stops them: a thread that waits
+/// cannot be stopped itself (SDB-855). Clones are the same work.
+#[derive(Clone, Default)]
+pub struct WaitedPrograms {
+    waited: Arc<Mutex<Waited>>,
+}
+
+#[derive(Default)]
 struct Waited {
     trees: Vec<Weak<Inner>>,
-    /// No other one starts: the program is about to end.
+    /// How many are starting: not in `trees` yet. The lock is not held meanwhile, since a folder
+    /// of the `PATH` that does not answer keeps one there without end (SDB-855).
+    starting: usize,
+    /// No other one starts: nobody wants them any more.
     ended: bool,
+}
+
+/// A program that is starting, counted in [`Waited::starting`] until it is dropped.
+struct Starting(WaitedPrograms);
+
+impl Starting {
+    /// It started: it is known from now on. Whether it may go on.
+    fn started(self, tree: &ProcessTree) -> bool {
+        let mut waited = self.0.lock();
+        waited.trees.retain(|tree| tree.strong_count() > 0);
+        waited.trees.push(Arc::downgrade(&tree.inner));
+        !waited.ended
+    }
+}
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        self.0.lock().starting -= 1;
+    }
+}
+
+impl WaitedPrograms {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Waited> {
+        self.waited.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Does `work` on this thread: the programs it starts with [`ProcessTree::spawn_sync`] are
+    /// stopped by [`WaitedPrograms::stop`].
+    pub fn run<T>(&self, work: impl FnOnce() -> T) -> T {
+        /// Puts back what the thread did before, also after a panic: threads are used again.
+        struct Before(Option<WaitedPrograms>);
+        impl Drop for Before {
+            fn drop(&mut self) {
+                WORK.set(self.0.take());
+            }
+        }
+        let _before = Before(WORK.replace(Some(self.clone())));
+        work()
+    }
+
+    /// Stops the programs that run, with what each started, and lets no other start. Without
+    /// waiting: the thread that waits for each one sees it end. One that is starting is stopped by
+    /// that thread as soon as it has started.
+    pub fn stop(&self) {
+        for tree in self.end() {
+            tree.kill();
+        }
+    }
+
+    fn end(&self) -> Vec<ProcessTree> {
+        let mut waited = self.lock();
+        waited.ended = true;
+        let trees = waited.trees.iter().filter_map(Weak::upgrade);
+        trees.map(|inner| ProcessTree { inner }).collect()
+    }
+
+    /// [`WaitedPrograms::stop`], and waits at most `bound` until nothing of them is left.
+    async fn stop_and_wait(&self, bound: Duration) {
+        let deadline = tokio::time::Instant::now() + bound;
+        self.stop();
+        while self.lock().starting > 0 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(POLL).await;
+        }
+        for tree in self.end() {
+            tree.kill();
+            tree.wait_gone(deadline.saturating_duration_since(tokio::time::Instant::now()))
+                .await;
+        }
+    }
+
+    fn starting(&self) -> io::Result<Starting> {
+        let mut waited = self.lock();
+        if waited.ended {
+            return Err(io::Error::other("it was stopped before it started"));
+        }
+        waited.starting += 1;
+        Ok(Starting(self.clone()))
+    }
 }
 
 /// A started program and every process it starts. Clones are the same tree; once the last one
@@ -295,20 +388,23 @@ impl ProcessTree {
 
     /// [`ProcessTree::spawn`] for synchronous code, with `std`'s process: stop it with
     /// [`ProcessTree::stop_sync`]. The child is not killed when it is dropped (`std` never does).
-    /// [`ProcessTree::end_waited`] stops it too, for as long as a clone of its tree is held.
+    /// [`ProcessTree::end_waited`] and the [`WaitedPrograms`] of the thread's work stop it too, for
+    /// as long as a clone of its tree is held.
     pub fn spawn_sync(
         command: &mut std::process::Command,
         console: Console,
         on_drop: OnDrop,
     ) -> io::Result<(std::process::Child, ProcessTree)> {
-        // Held while it starts: none starts unseen by `end_waited`.
-        let mut waited = WAITED.lock().unwrap_or_else(|e| e.into_inner());
-        if waited.ended {
-            return Err(io::Error::other("this program is ending"));
-        }
+        // Counted while it starts: none starts unseen by whoever stops them.
+        let everyone = WAITED.starting()?;
+        let work = WORK.with_borrow(|work| work.as_ref().map(WaitedPrograms::starting));
+        let work = work.transpose()?;
         let (child, tree) = ProcessTree::start_sync(command, console, on_drop)?;
-        waited.trees.retain(|tree| tree.strong_count() > 0);
-        waited.trees.push(Arc::downgrade(&tree.inner));
+        let wanted = everyone.started(&tree);
+        if !work.is_none_or(|work| work.started(&tree)) || !wanted {
+            tree.stop_sync(child);
+            return Err(io::Error::other("it was stopped while it started"));
+        }
         Ok((child, tree))
     }
 
@@ -316,18 +412,7 @@ impl ProcessTree {
     /// each started, and lets no other start: for whoever is about to end this program, which
     /// would leave them running and without their time limit (SDB-830).
     pub async fn end_waited() {
-        let trees: Vec<ProcessTree> = {
-            let mut waited = WAITED.lock().unwrap_or_else(|e| e.into_inner());
-            waited.ended = true;
-            let trees = waited.trees.iter().filter_map(Weak::upgrade);
-            trees.map(|inner| ProcessTree { inner }).collect()
-        };
-        for tree in &trees {
-            tree.kill();
-        }
-        for tree in &trees {
-            tree.wait_gone(STOP_WAIT).await;
-        }
+        WAITED.stop_and_wait(STOP_WAIT).await;
     }
 
     fn start_sync(
@@ -335,6 +420,8 @@ impl ProcessTree {
         console: Console,
         on_drop: OnDrop,
     ) -> io::Result<(std::process::Child, ProcessTree)> {
+        #[cfg(test)]
+        tests::LATE.with(|late| std::thread::sleep(late.get()));
         #[cfg(unix)]
         {
             let _ = console;
@@ -605,8 +692,9 @@ impl Inner {
         #[cfg(unix)]
         {
             // A process has ended (its sockets closed) before it leaves its group.
-            self.group
-                .is_some_and(|group| is_left(rustix::process::test_kill_process_group(group)))
+            self.group.is_some_and(|group| {
+                is_left(rustix::process::test_kill_process_group(group)) && !only_ended(group)
+            })
         }
         #[cfg(windows)]
         {
@@ -641,6 +729,41 @@ impl Drop for Inner {
 #[cfg(unix)]
 fn is_left(asked: rustix::io::Result<()>) -> bool {
     asked != Err(rustix::io::Errno::SRCH)
+}
+
+/// Whether every process left in `group` has ended and only waits for its parent to collect it.
+/// What a program started belongs to the system's first process once the program is gone, and in a
+/// container that is any program, which may never collect it (SDB-855). `false` when it cannot be
+/// told: where there is no `/proc`, that first process always does.
+#[cfg(unix)]
+fn only_ended(group: rustix::process::Pid) -> bool {
+    let Ok(processes) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    let group = group.as_raw_nonzero().to_string();
+    let mut found = false;
+    for process in processes.flatten() {
+        if !process.file_name().as_encoded_bytes()[0].is_ascii_digit() {
+            continue;
+        }
+        // `id (name) state parent group …`: a name may have anything in it, also `)`.
+        let Ok(stat) = std::fs::read(process.path().join("stat")) else {
+            continue;
+        };
+        let stat = String::from_utf8_lossy(&stat);
+        let Some((_, after)) = stat.rsplit_once(')') else {
+            continue;
+        };
+        let mut fields = after.split_whitespace();
+        let (state, of) = (fields.next(), fields.nth(1));
+        if of == Some(group.as_str()) {
+            if !matches!(state, Some("Z" | "X")) {
+                return false;
+            }
+            found = true;
+        }
+    }
+    found
 }
 
 /// The process group the program leads (`process_group(0)`): its id is the group's.
@@ -1000,6 +1123,114 @@ mod tests {
         assert!(tree.stop_sync(child), "a process outlived the stop");
         #[cfg(unix)]
         assert!(tree.inner.has_ended().is_err(), "the program was reaped");
+        assert!(started.elapsed() < STOP_WAIT, "{:?}", started.elapsed());
+    }
+
+    /// A program that goes on for a minute, for synchronous code.
+    fn goes_on() -> std::process::Command {
+        #[cfg(windows)]
+        let mut command = {
+            use std::os::windows::process::CommandExt;
+            let mut command = std::process::Command::new("cmd");
+            command.raw_arg("/d /c ping -n 60 127.0.0.1 >nul");
+            command
+        };
+        #[cfg(unix)]
+        let mut command = {
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", "sleep 60; true"]);
+            command
+        };
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command
+    }
+
+    fn start(
+        command: &mut std::process::Command,
+    ) -> io::Result<(std::process::Child, ProcessTree)> {
+        ProcessTree::spawn_sync(command, Console::Hidden, OnDrop::Leave)
+    }
+
+    /// What a piece of work waits for is stopped and no more starts, and nobody else's is
+    /// (SDB-855).
+    #[test]
+    fn the_programs_of_one_work_are_stopped_and_no_others() {
+        let programs = WaitedPrograms::default();
+        let (other, others) = start(&mut goes_on()).unwrap();
+        let (mut child, tree) = programs.run(|| start(&mut goes_on())).unwrap();
+        programs.stop();
+        child.wait().unwrap();
+        assert!(tree.killed() && !others.killed());
+        assert!(programs.run(|| start(&mut goes_on())).is_err(), "one more");
+        // The thread is nobody's again, also after a panic.
+        let panicked = std::panic::catch_unwind(|| programs.run(|| panic!("on purpose")));
+        assert!(panicked.is_err());
+        let (another, tree) = start(&mut goes_on()).unwrap();
+        assert!(tree.stop_sync(another) && others.stop_sync(other));
+    }
+
+    /// A folder of the `PATH` that does not answer holds the start of one program: the others
+    /// start all the same, and whoever stops them does not wait for it (SDB-855).
+    #[tokio::test]
+    async fn a_program_slow_to_start_holds_no_other() {
+        let programs = WaitedPrograms::default();
+        let slow = programs.clone();
+        let starts = std::thread::spawn(move || {
+            LATE.set(Duration::from_secs(3));
+            slow.run(|| start(&mut goes_on())).map(|_| ())
+        });
+        let asked = Instant::now();
+        while programs.lock().starting == 0 {
+            assert!(asked.elapsed() < Duration::from_secs(2), "it never began");
+            std::thread::sleep(POLL);
+        }
+        let asked = Instant::now();
+        let (child, tree) = start(&mut goes_on()).unwrap();
+        assert!(
+            asked.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            asked.elapsed()
+        );
+        assert!(tree.stop_sync(child));
+        // It is given time to start, and to be stopped, but not without end.
+        let asked = Instant::now();
+        programs.stop_and_wait(Duration::from_millis(200)).await;
+        assert!(
+            asked.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            asked.elapsed()
+        );
+        assert!(!starts.is_finished());
+        programs.stop_and_wait(STOP_WAIT * 2).await;
+        assert_eq!(programs.lock().starting, 0);
+        assert!(starts.join().unwrap().is_err(), "it went on");
+    }
+
+    /// In a container nobody may collect what a stopped program leaves behind: it has ended all
+    /// the same, and was waited for until the limit (SDB-855). Here it is this program's to
+    /// collect, which does not.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_ended_and_nobody_collects_is_not_waited_for() {
+        rustix::process::set_child_subreaper(Some(rustix::process::getpid())).unwrap();
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", "sleep 60 & sleep 60; true"]);
+        command.stdin(Stdio::null()).stdout(Stdio::null());
+        let (child, tree) = start(&mut command).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(tree.alive());
+        let started = Instant::now();
+        let stopped = tree.stop_sync(child);
+        rustix::process::set_child_subreaper(None).unwrap();
+        let group = tree.inner.group.unwrap();
+        assert!(
+            is_left(rustix::process::test_kill_process_group(group)),
+            "they were collected, so this shows nothing"
+        );
+        assert!(stopped, "they had ended");
         assert!(started.elapsed() < STOP_WAIT, "{:?}", started.elapsed());
     }
 

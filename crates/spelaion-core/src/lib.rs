@@ -159,7 +159,7 @@ pub use column_stats::{
 pub use conn_test::{
     FailureKind, REDACTED, Redactor, StepFailure, StepKind, StepObserver, StepStatus, TestOptions,
     TestReport, TestScope, TestStep, classify_driver, classify_ssh, test_connection,
-    test_network_profile,
+    test_network_profile, test_stopped_while_resolving,
 };
 pub use cursor::{
     MAX_OUTLINE_ENTRIES, OUTLINE_SUMMARY_CHARS, Outline, OutlineEntry, PickedText, RunKind,
@@ -251,7 +251,9 @@ pub use include::{
     IncludeError, IncludedFile, MAX_INCLUDE_DEPTH, MAX_INCLUDED_BYTES, MAX_INCLUDED_FILES,
     PathRefusal, ScriptTree, check_included_files,
 };
-pub use job::{CancelRefused, JobCancel, JobEnd, JobHandle, JobRegistry, Refusal, TablesStopped};
+pub use job::{
+    CancelRefused, JobCancel, JobEnd, JobHandle, JobRegistry, Refusal, TablesStopped, resolve_apart,
+};
 pub use load_rows::{
     LOAD_PAGE_ROWS, LoadCancel, LoadEstimate, LoadOutcome, LoadedRows, MAX_LOADED_ROWS,
     estimate_query_load, estimate_table_load, load_query_rows,

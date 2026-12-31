@@ -3,8 +3,11 @@
 //! stopped by one [`JobCancel`], and is read as one [`JobEnd`]. Each job keeps its own error
 //! type for why it failed; how that error reads as an ending is written here, once per job.
 
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
+use spelaion_ssh::WaitedPrograms;
 use tokio::sync::Notify;
 
 use crate::backup::BackupError;
@@ -83,6 +86,30 @@ impl JobCancel {
         }
         *bound = Some(session.canceller());
         Some(Attached(self))
+    }
+}
+
+/// Does `work`, which may wait for a secret's command, on a thread of its own, unless `stop`
+/// completes first: `None` then. Nobody wants its result any more, so the commands it waits for
+/// are stopped, with what they started, and it starts no other (SDB-855). So they are when this is
+/// dropped halfway.
+pub async fn resolve_apart<T: Send + 'static>(
+    stop: impl Future<Output = ()>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<Result<T, tokio::task::JoinError>> {
+    struct StopOnDrop(WaitedPrograms);
+    impl Drop for StopOnDrop {
+        fn drop(&mut self) {
+            // Nothing once the work has ended: it waits for none.
+            self.0.stop();
+        }
+    }
+    let programs = WaitedPrograms::default();
+    let _stop = StopOnDrop(programs.clone());
+    let resolving = tokio::task::spawn_blocking(move || programs.run(work));
+    tokio::select! {
+        resolved = resolving => Some(resolved),
+        () = stop => None,
     }
 }
 
@@ -335,6 +362,23 @@ impl<K: Copy + Eq + std::fmt::Debug> JobRegistry<K> {
         Ok(())
     }
 
+    /// Cancels every job of `kind` and waits, at most `bound`, until each has ended: for whoever
+    /// is about to end the program, which would leave what they started running (SDB-834).
+    pub async fn end_all(&self, kind: K, bound: Duration) {
+        let cancels: Vec<_> = {
+            let jobs = self.jobs.lock().expect("lock poisoned");
+            let of_kind = jobs.running.values().filter(|(k, _)| *k == kind);
+            of_kind.map(|(_, cancel)| cancel.clone()).collect()
+        };
+        let ending = async {
+            futures_util::future::join_all(cancels.iter().map(|cancel| cancel.cancel())).await;
+            while self.kinds().contains(&kind) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let _ = tokio::time::timeout(bound, ending).await;
+    }
+
     /// The kind of the job `id`, while it runs.
     pub fn kind_of(&self, id: u32) -> Option<K> {
         self.jobs
@@ -398,8 +442,99 @@ impl<K> Drop for JobHandle<K> {
 }
 
 #[cfg(test)]
+mod resolving_tests {
+    use std::path::Path;
+
+    use spelaion_config::{SecretBackend, SystemBackend};
+
+    use super::*;
+
+    /// A secret's command that says that it began, and some seconds later that it went on.
+    fn slow(dir: &Path) -> String {
+        let file = |name: &str| dir.join(name).display().to_string();
+        let (began, went_on) = (file("began"), file("went-on"));
+        if cfg!(windows) {
+            format!("echo x>\"{began}\"& ping -n 5 127.0.0.1 >nul& echo x>\"{went_on}\"")
+        } else {
+            format!("echo x>\"{began}\"; sleep 4; echo x>\"{went_on}\"")
+        }
+    }
+
+    /// Nobody waits for a secret any more, by a cancel or because its waiter is gone: its command
+    /// is stopped, and not left until its own limit (SDB-855).
+    #[tokio::test]
+    async fn a_secret_nobody_waits_for_leaves_no_command_running() {
+        for cancelled in [true, false] {
+            let dir = std::env::temp_dir().join(format!(
+                "spelaion-resolving-{cancelled}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let began = async {
+                while !dir.join("began").exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            };
+            let began = tokio::time::timeout(Duration::from_secs(20), began);
+            let cancel = JobCancel::new();
+            let command = slow(&dir);
+            let resolving = resolve_apart(cancel.cancelled(), move || {
+                // The next secret's command does not start either.
+                let first = SystemBackend.run_shell(&command);
+                (first, SystemBackend.run_shell(&command))
+            });
+            if cancelled {
+                let (resolved, ()) = tokio::join!(resolving, async {
+                    began.await.expect("the command began");
+                    cancel.cancel().await;
+                });
+                assert!(resolved.is_none());
+            } else {
+                tokio::select! {
+                    _ = resolving => panic!("it ended first"),
+                    began = began => began.expect("the command began"),
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            assert!(!dir.join("went-on").exists(), "cancelled {cancelled}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_secret_read_in_time_is_given() {
+        let read = resolve_apart(std::future::pending(), || {
+            SystemBackend.run_shell("echo fake")
+        });
+        assert_eq!(read.await.unwrap().unwrap(), Ok("fake".to_string()));
+    }
+}
+
+#[cfg(test)]
 mod registry_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_jobs_of_a_kind_are_ended_and_waited_for() {
+        let registry = JobRegistry::new();
+        let (test, other) = (registry.start(Kind::Export), registry.start(Kind::Import));
+        let ends = async {
+            test.cancel().cancelled().await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            drop(test);
+        };
+        let ended = registry.end_all(Kind::Export, Duration::from_secs(10));
+        let ended = async { tokio::join!(ends, ended) };
+        let ended = tokio::time::timeout(Duration::from_secs(20), ended).await;
+        assert!(ended.is_ok(), "it was not cancelled");
+        assert_eq!(registry.kinds(), [Kind::Import]);
+        assert!(!other.cancel().is_cancelled());
+        // One that does not end is not waited for without end.
+        let ending = registry.end_all(Kind::Import, Duration::from_millis(50));
+        let ended = tokio::time::timeout(Duration::from_secs(20), ending).await;
+        assert!(ended.is_ok() && other.cancel().is_cancelled());
+    }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Kind {

@@ -26,7 +26,7 @@ use crate::export_stream::{
 };
 use crate::guard::{Risk, script_risks};
 use crate::import::{ImportError, ImportProgress, plan_import, run_import};
-use crate::job::{JobCancel, JobEnd, Refusal};
+use crate::job::{JobCancel, JobEnd, Refusal, resolve_apart};
 use crate::open::{Engines, OpenConnection, OpenError, OpenOptions, RouteOptions, TunnelPool};
 use crate::panics::INTERNAL_ERROR;
 use crate::{Redactor, ResultStore};
@@ -464,14 +464,14 @@ async fn run_document(
     cancel: &JobCancel,
     log: &RunLog<'_>,
 ) -> Step {
-    // On a thread of its own, which a cancel leaves: a secret's command may take half a minute.
-    let resolving = {
+    // A secret's command may take half a minute: a cancel stops it.
+    let resolved = {
         let (user_dir, connection) = (env.user_dir.clone(), document.connection.clone());
-        tokio::task::spawn_blocking(move || resolve_connection(&user_dir, &connection))
+        let resolving = move || resolve_connection(&user_dir, &connection);
+        resolve_apart(cancel.cancelled(), resolving).await
     };
-    let resolved = tokio::select! {
-        resolved = resolving => resolved,
-        () = cancel.cancelled() => return Step::Cancelled(String::new()),
+    let Some(resolved) = resolved else {
+        return Step::Cancelled(String::new());
     };
     let (resolved, notes) = match resolved {
         Ok(Ok(resolved)) => resolved,
