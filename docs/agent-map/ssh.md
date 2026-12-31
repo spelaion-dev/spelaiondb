@@ -95,7 +95,13 @@
   (`SshError::Timeout::command`). A secret's command (spelaion-config's
   `secrets.rs`, synchronous code) uses the same tree through `ProcessTree::spawn_sync` and
   `stop_sync`, with `OnDrop::Leave`: its tree is killed only at the time limit, never on drop, or
-  by `ProcessTree::end_waited` when the program that waits for it is about to end (SDB-830).
+  by `ProcessTree::end_waited` when the program that waits for it is about to end (SDB-830), or by
+  `WaitedPrograms::stop` when nobody wants the result any more (SDB-855): whatever resolves a
+  connection behind a Cancel does it inside `job::resolve_apart`, which runs it on a thread of its
+  own as one `WaitedPrograms`. No lock is held while a program starts, since a folder of the `PATH`
+  that does not answer would hold the others and the exit: it is counted as `starting`, and
+  stopped by its own thread if it starts too late. On Linux a group whose processes have all ended
+  counts as gone though nobody collected them, as in a container (`only_ended`).
   Nothing waits for ever for a program that the system does not let us end, such as one under
   `sudo` (SDB-818): `stop` and `stop_sync` have `STOP_WAIT` and say whether nothing is left, which
   a message must follow (`spelaion_config::stop_said`); after a program closes its output use

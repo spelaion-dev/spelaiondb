@@ -102,7 +102,8 @@
   `conn_test.rs` is the connection test (ADR-032): one step at a time (resolve, proxy, each
   hop through `Tunnel::connect_observed`, Kubernetes, reaching the target with
   `Tunnel::probe`, login and session setup with the same safeguards as opening a session), its own
-  tunnel, Stop that closes what it opened, failures classified
+  tunnel, Stop that closes what it opened (its tunnel is not in the `TunnelPool`, so the app's exit
+  ends the test itself, with `JobRegistry::end_all`, SDB-834), failures classified
   there and a `Redactor` every label, message and the diagnostics text pass through: any change
   there needs tests that try to leak a secret (`tests/conn_test.rs`). A hop's step carries
   what its key exchange agreed (`TestStep::agreed`, SDB-564), from `TunnelEvent::Agreed`, set
