@@ -207,7 +207,8 @@
   id, and nothing while that folder is closed. Folders of saved queries belong to one open
   folder or to the personal ones (`create_snippet_folder`'s `repository`, asked in the dialog).
   A question turned off in the run dialog is decided on the type of the session's connection
-  (`session_type`), a new connection's Kubernetes tab reads the folder chosen in "Save in" or its
+  (`session_type`), and refused when the dialog named another, because the connection was given one
+  since (`named_as_opened`); a new connection's Kubernetes tab reads the folder chosen in "Save in" or its
   profile's (`new_kube_config`), and an agent's request has no type badge when its server's folder
   is not open here (`approvals.rs`'s `type_badge`) (SDB-851).
   Another folder may have
