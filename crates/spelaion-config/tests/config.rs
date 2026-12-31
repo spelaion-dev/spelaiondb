@@ -2311,6 +2311,254 @@ fn a_network_profile_only_has_the_passwords_typed_for_it() {
     assert_eq!(held(&backend, &proxy), None);
 }
 
+/// A keychain that fails from one of its uses on, or only at that one.
+struct FailsAt {
+    inner: FakeBackend,
+    left: Mutex<usize>,
+    and_after: bool,
+}
+
+impl FailsAt {
+    fn used(&self) -> Result<(), String> {
+        let mut left = self.left.lock().unwrap();
+        match *left {
+            0 => return Err("keychain gone".into()),
+            1 if self.and_after => *left = 0,
+            1 => *left = usize::MAX,
+            usize::MAX => return Ok(()),
+            _ => {
+                *left -= 1;
+                return Ok(());
+            }
+        }
+        Err("keychain gone".into())
+    }
+
+    fn failed(&self) -> bool {
+        matches!(*self.left.lock().unwrap(), 0 | usize::MAX)
+    }
+}
+
+impl SecretBackend for FailsAt {
+    fn keychain_get(&self, account: &str) -> Result<Option<String>, String> {
+        self.used()?;
+        self.inner.keychain_get(account)
+    }
+
+    fn keychain_set(&self, account: &str, secret: &str) -> Result<(), String> {
+        self.used()?;
+        self.inner.keychain_set(account, secret)
+    }
+
+    fn keychain_delete(&self, account: &str) -> Result<(), String> {
+        self.used()?;
+        self.inner.keychain_delete(account)
+    }
+
+    fn env(&self, name: &str) -> Option<String> {
+        self.inner.env(name)
+    }
+
+    fn run(&self, program: &str, args: &[&str]) -> Result<String, spelaion_config::CommandError> {
+        self.inner.run(program, args)
+    }
+
+    fn run_shell(&self, command: &str) -> Result<String, spelaion_config::CommandError> {
+        self.inner.run_shell(command)
+    }
+}
+
+/// A profile of these servers, in order, each with its password in the keychain; one written
+/// `agent:…` saves none. The proxy too, when there is one.
+fn servers_tunnel(hosts: &[&str], proxy: Option<&str>) -> TunnelDraft {
+    let mut draft = two_hop_tunnel();
+    draft.hops = hosts
+        .iter()
+        .map(|host| match host.strip_prefix("agent:") {
+            Some(host) => hop(host, "ana", vec![SshAuth::Agent], PasswordChoice::None),
+            None => hop(
+                host,
+                "ana",
+                vec![SshAuth::Password],
+                PasswordChoice::Keychain,
+            ),
+        })
+        .collect();
+    draft.proxy = proxy.map(proxy_draft);
+    draft
+}
+
+/// Wherever the keychain fails while a profile is saved, no server is left with the password of
+/// another (SDB-858). Each password here is the name of its server.
+#[test]
+fn a_keychain_that_fails_halfway_never_leaves_a_password_for_another_server() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("halfway");
+    let path = fx.repo().join(".spelaion/tunnels/bastion-eu.toml");
+    let proxy_name = {
+        let config = load(Some(&fx.repo()), &fx.user());
+        proxy_account(&config, Source::Workspace, "bastion-eu")
+    };
+    // Every password the saved file would use: the name it has in the keychain and its server.
+    let uses = |config: &spelaion_config::Config| {
+        let entry = config.tunnel_for(Source::Workspace, "bastion-eu").unwrap();
+        let mut uses = Vec::new();
+        for (i, hop) in entry.file.hops.iter().enumerate() {
+            if hop.password.is_some() {
+                uses.push((repo_hop(&fx, "bastion-eu", i), hop.host.clone()));
+            }
+        }
+        if let Some(proxy) = &entry.file.proxy {
+            uses.push((proxy_name.clone(), proxy.host.clone()));
+        }
+        uses
+    };
+    type Servers = (&'static [&'static str], Option<&'static str>);
+    let edits: [(Servers, Servers); 9] = [
+        ((&["a"], None), (&["b"], None)),
+        // One is replaced and another added.
+        ((&["a"], None), (&["b", "c"], None)),
+        ((&["a", "b"], None), (&["c", "d", "e"], None)),
+        // One is taken out, and the next ones take its place.
+        ((&["a", "b"], None), (&["b"], None)),
+        ((&["a", "b", "c"], None), (&["b", "c"], None)),
+        ((&["a", "b"], None), (&["b", "a"], None)),
+        // One starts saving its password, and one stops.
+        ((&["a", "agent:b"], None), (&["agent:a", "b"], None)),
+        // The proxy.
+        ((&["a"], Some("p")), (&["b"], Some("q"))),
+        ((&["a", "b"], Some("p")), (&["b"], None)),
+    ];
+    let (mut failures, mut kept) = (0, 0);
+    for (before, after) in edits {
+        let _ = std::fs::remove_file(&path);
+        let config = load(Some(&fx.repo()), &fx.user());
+        let none = TunnelPasswords::default();
+        let old = servers_tunnel(before.0, before.1);
+        add_tunnel(&config, &old, &none, &FakeBackend::default()).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let new = servers_tunnel(after.0, after.1);
+        // Each one typed, or only those of the servers whose place changes.
+        for all_typed in [true, false] {
+            for and_after in [true, false] {
+                for at in 1.. {
+                    std::fs::write(&path, &original).unwrap();
+                    let config = load(Some(&fx.repo()), &fx.user());
+                    let backend = FailsAt {
+                        inner: FakeBackend::default(),
+                        left: Mutex::new(at),
+                        and_after,
+                    };
+                    let had = uses(&config);
+                    for i in 0..3 {
+                        let left_there = repo_hop(&fx, "bastion-eu", i);
+                        backend
+                            .inner
+                            .keychain_set(&left_there, "another's")
+                            .unwrap();
+                    }
+                    for (account, server) in &had {
+                        backend.inner.keychain_set(account, server).unwrap();
+                    }
+                    let typed = |server: &str, was: Option<&&str>| {
+                        (all_typed || was != Some(&server)).then(|| Secret::new(server))
+                    };
+                    let passwords = TunnelPasswords {
+                        hops: (after.0.iter().enumerate())
+                            .map(|(i, server)| typed(server, before.0.get(i)))
+                            .collect(),
+                        proxy: after.1.and_then(|server| typed(server, before.1.as_ref())),
+                    };
+                    let saved = update_tunnel(
+                        &config,
+                        Source::Workspace,
+                        "bastion-eu",
+                        &new,
+                        &passwords,
+                        &backend,
+                    );
+                    let case = format!(
+                        "{before:?} to {after:?}, all typed {all_typed}, fails at {at}, and after {and_after}: {saved:?}"
+                    );
+                    let now = uses(&load(Some(&fx.repo()), &fx.user()));
+                    let went_back = std::fs::read(&path).unwrap() == original;
+                    for (account, server) in &now {
+                        let held = held(&backend.inner, account);
+                        let its_own = held.as_ref() == Some(server);
+                        assert!(its_own || held.is_none(), "{case}: {server} has {held:?}");
+                        // One that did not change is never lost, and a save that ends has all.
+                        let same = had.contains(&(account.clone(), server.clone()))
+                            && after.0.iter().chain(&after.1).any(|s| s == server)
+                            && uses_same(&before, &after, server);
+                        assert!(its_own || (saved.is_err() && !same), "{case}: {server}");
+                    }
+                    assert_eq!(saved.is_err(), backend.failed(), "{case}");
+                    let Err(error) = saved else {
+                        assert!(!went_back, "{case}");
+                        break;
+                    };
+                    failures += 1;
+                    kept += usize::from(!went_back);
+                    // A profile that does not go back is said.
+                    let said = error.to_string().contains("was saved with its new servers");
+                    assert_eq!(said, !went_back, "{case}");
+                }
+            }
+        }
+    }
+    // Both ends were seen, and going back is the usual one.
+    assert!(kept > 0 && failures > kept * 2, "{kept} of {failures}");
+}
+
+/// Whether a server keeps its place in a profile of [`servers_tunnel`].
+fn uses_same(
+    before: &(&[&str], Option<&str>),
+    after: &(&[&str], Option<&str>),
+    server: &str,
+) -> bool {
+    let place = |servers: &(&[&str], Option<&str>)| {
+        let hop = servers.0.iter().position(|s| *s == server);
+        (hop, servers.1 == Some(server))
+    };
+    place(before) == place(after)
+}
+
+/// A new connection that asks for its password has nothing to do with the keychain.
+#[test]
+fn a_new_connection_that_asks_does_not_need_the_keychain() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("asks");
+    let config = load(Some(&fx.repo()), &fx.user());
+    let locked = FakeBackend {
+        fail_keychain: true,
+        ..FakeBackend::default()
+    };
+    let mut draft = postgres_draft();
+    draft.password = PasswordChoice::Prompt;
+    add_connection(&config, &draft, None, &locked).unwrap();
+}
+
+/// A hop that starts saving its password had none, whatever the others of its profile had.
+#[test]
+fn a_hop_that_starts_saving_its_password_does_not_take_the_one_left_there() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("leftover-hop");
+    let backend = FakeBackend::default();
+    let none = TunnelPasswords::default();
+    let config = load(Some(&fx.repo()), &fx.user());
+    let before = servers_tunnel(&["a", "agent:b"], None);
+    add_tunnel(&config, &before, &none, &backend).unwrap();
+    let hop_of = |i| repo_hop(&fx, "bastion-eu", i);
+    backend.keychain_set(&hop_of(0), "a").unwrap();
+    backend.keychain_set(&hop_of(1), "another's").unwrap();
+    let config = load(Some(&fx.repo()), &fx.user());
+    let after = servers_tunnel(&["a", "b"], None);
+    let (source, name) = (Source::Workspace, "bastion-eu");
+    update_tunnel(&config, source, name, &after, &none, &backend).unwrap();
+    assert_eq!(held(&backend, &hop_of(0)).as_deref(), Some("a"));
+    assert_eq!(held(&backend, &hop_of(1)), None);
+}
+
 #[test]
 fn invalid_tunnels_explain_what_is_wrong() {
     let _turn = crate::serial::file_turn(module_path!());

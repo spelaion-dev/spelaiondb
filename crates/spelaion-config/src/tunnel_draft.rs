@@ -24,6 +24,9 @@ pub const TUNNEL_SCHEMA_URL: &str = "https://spelaion.dev/schema/db/tunnel.schem
 
 const DEFAULT_SSH_PORT: u16 = 22;
 
+/// Added to the keychain's error when a profile stays saved though not all its passwords are.
+const PROFILE_KEPT: &str = "the network profile was saved with its new servers, and the passwords that could not be saved are asked when connecting";
+
 /// One hop as typed in the form. Empty strings mean "not set".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HopDraft {
@@ -489,42 +492,106 @@ fn find<'a>(
         .ok_or_else(|| ConfigError::new(Path::new(name), format!("tunnel {name:?} does not exist")))
 }
 
-/// Stores the typed passwords whose reference is `keychain`. With none typed, a hop or a proxy
-/// that did not use the keychain in `old` (`None` for a new tunnel) starts without any: an entry
-/// left under its name was another's (SDB-847).
-fn store_passwords(
+/// A password of a profile that is saved in the keychain, before or after the change.
+struct PasswordChange<'a> {
+    account: String,
+    /// The one typed, when the saved profile keeps it in the keychain.
+    typed: Option<&'a Secret>,
+    /// Whether what is in the keychain is this same server's, and stays with none typed.
+    same_server: bool,
+}
+
+/// What saving `new` over `old` (`None` for a new profile) does to each password that one of
+/// them has in the keychain.
+fn password_changes<'a>(
     config: &Config,
     source: Source,
     name: &str,
     old: Option<&TunnelFile>,
-    file: &TunnelFile,
-    passwords: &TunnelPasswords,
+    new: &TunnelFile,
+    passwords: &'a TunnelPasswords,
+) -> Vec<PasswordChange<'a>> {
+    let old_hops = old.map(|old| old.hops.as_slice()).unwrap_or_default();
+    let port = |hop: &HopConfig| hop.port.unwrap_or(DEFAULT_SSH_PORT);
+    let mut changes = Vec::new();
+    for i in 0..old_hops.len().max(new.hops.len()) {
+        let before = old_hops.get(i).filter(|hop| uses_keychain(hop));
+        let after = new.hops.get(i).filter(|hop| uses_keychain(hop));
+        if before.is_none() && after.is_none() {
+            continue;
+        }
+        changes.push(PasswordChange {
+            account: tunnel_account(config, source, name, i),
+            typed: after.and_then(|_| passwords.hop(i)),
+            same_server: matches!((before, after), (Some(a), Some(b))
+                if a.host == b.host && a.user == b.user && port(a) == port(b)),
+        });
+    }
+    let before = old.filter(|old| proxy_uses_keychain(old));
+    let after = Some(new).filter(|new| proxy_uses_keychain(new));
+    if before.is_some() || after.is_some() {
+        let proxy = |file: Option<&TunnelFile>| {
+            file.and_then(|file| file.proxy.as_ref())
+                .map(|p| (p.kind, p.host.clone(), p.port, p.user.clone()))
+        };
+        changes.push(PasswordChange {
+            account: proxy_account(config, source, name),
+            typed: after.and_then(|_| passwords.proxy()),
+            same_server: before.is_some() && proxy(before) == proxy(after),
+        });
+    }
+    changes
+}
+
+fn keychain_error(account: &str, message: String) -> ResolveError {
+    ResolveError::Secret {
+        reference: format!("keychain:{account}"),
+        message,
+    }
+}
+
+/// Forgets what the keychain has under each name that is not of the server it is for now:
+/// another server's, or what was left there (SDB-847). Always before [`store_typed`]: one that
+/// is not saved in the end is asked for, never replaced by another's.
+fn forget_replaced(
+    config: &Config,
+    changes: &[PasswordChange<'_>],
     backend: &dyn SecretBackend,
 ) -> Result<(), ResolveError> {
-    let save = |account: String, typed: Option<&Secret>, had: bool| {
-        match typed {
-            Some(secret) => crate::secrets::store(backend, &account, secret.expose()),
-            None if had => Ok(()),
-            None => crate::secrets::forget_own(backend, config, &account),
-        }
-        .map_err(|message| ResolveError::Secret {
-            reference: format!("keychain:{account}"),
-            message,
-        })
-    };
-    for (i, hop) in file.hops.iter().enumerate() {
-        if uses_keychain(hop) {
-            let had = old.is_some_and(|old| old.hops.get(i).is_some_and(uses_keychain));
-            let account = tunnel_account(config, source, name, i);
-            save(account, passwords.hop(i), had)?;
-        }
-    }
-    if proxy_uses_keychain(file) {
-        let had = old.is_some_and(proxy_uses_keychain);
-        let account = proxy_account(config, source, name);
-        save(account, passwords.proxy(), had)?;
+    for change in changes.iter().filter(|change| !change.same_server) {
+        crate::secrets::forget_own(backend, config, &change.account)
+            .map_err(|message| keychain_error(&change.account, message))?;
     }
     Ok(())
+}
+
+fn store_typed(
+    changes: &[PasswordChange<'_>],
+    backend: &dyn SecretBackend,
+) -> Result<(), ResolveError> {
+    for change in changes {
+        if let Some(secret) = change.typed {
+            crate::secrets::store(backend, &change.account, secret.expose())
+                .map_err(|message| keychain_error(&change.account, message))?;
+        }
+    }
+    Ok(())
+}
+
+/// Takes back what [`store_typed`] saved for a server the profile did not have. Whether none of
+/// it is left: if some is, the profile must not go back to the server it had before.
+fn take_back_typed(
+    config: &Config,
+    changes: &[PasswordChange<'_>],
+    backend: &dyn SecretBackend,
+) -> bool {
+    let mut all = true;
+    for change in changes {
+        if change.typed.is_some() && !change.same_server {
+            all &= crate::secrets::forget_own(backend, config, &change.account).is_ok();
+        }
+    }
+    all
 }
 
 /// Writes a new tunnel file and stores the typed `keychain` passwords. Never overwrites an
@@ -557,7 +624,10 @@ pub fn add_tunnel(
             ConfigError::new(&path, message)
         },
     )?;
-    if let Err(e) = store_passwords(config, draft.source, &name, None, &file, passwords, backend) {
+    let changes = password_changes(config, draft.source, &name, None, &file, passwords);
+    let saved =
+        forget_replaced(config, &changes, backend).and_then(|()| store_typed(&changes, backend));
+    if let Err(e) = saved {
         let _ = std::fs::remove_file(&path);
         for i in 0..file.hops.len() {
             let _ = backend.keychain_delete(&tunnel_account(config, draft.source, &name, i));
@@ -839,7 +909,9 @@ fn forget_replaced_keys(
 }
 
 /// Saves edited hops by position, preserving comments and `command`. A stored password is
-/// forgotten when its hop stops using the keychain or points to another server.
+/// forgotten when its hop stops using the keychain or points to another server. If the keychain
+/// fails the file goes back to what it was, unless a password of a new server cannot be taken
+/// back: then the file keeps the new servers, and the error says so.
 pub fn update_tunnel(
     config: &Config,
     source: Source,
@@ -891,55 +963,26 @@ pub fn update_tunnel(
     let parsed = validate_tunnel(path, parsed)?;
     write_doc(path, &doc, new_file_mode(source))?;
 
-    let mut result = store_passwords(config, source, name, Some(old), &new, passwords, backend);
-    if result.is_ok() {
-        for (i, old_hop) in old.hops.iter().enumerate() {
-            if !uses_keychain(old_hop) {
-                continue;
-            }
-            let typed = passwords.hop(i).is_some();
-            let keep = new.hops.get(i).is_some_and(|hop| {
-                uses_keychain(hop)
-                    && (typed
-                        || (hop.host == old_hop.host
-                            && hop.user == old_hop.user
-                            && hop.port.unwrap_or(DEFAULT_SSH_PORT)
-                                == old_hop.port.unwrap_or(DEFAULT_SSH_PORT)))
-            });
-            if !keep {
-                let account = tunnel_account(config, source, name, i);
-                if let Err(message) = crate::secrets::forget_own(backend, config, &account) {
-                    result = Err(ResolveError::Secret {
-                        reference: format!("keychain:{account}"),
-                        message,
-                    });
-                    break;
-                }
-            }
-        }
-    }
-    // The proxy's stored password is forgotten when it stops using the keychain or the proxy
-    // points elsewhere, as a hop's is.
-    if result.is_ok() && proxy_uses_keychain(old) {
-        let same = |a: &ProxyConfig, b: &ProxyConfig| {
-            a.kind == b.kind && a.host == b.host && a.port == b.port && a.user == b.user
-        };
-        let keep = proxy_uses_keychain(&new)
-            && (passwords.proxy().is_some()
-                || matches!((&old.proxy, &new.proxy), (Some(a), Some(b)) if same(a, b)));
-        if !keep {
-            let account = proxy_account(config, source, name);
-            if let Err(message) = crate::secrets::forget_own(backend, config, &account) {
-                result = Err(ResolveError::Secret {
-                    reference: format!("keychain:{account}"),
-                    message,
+    // The keychain can fail at any of these steps, and what stays must never send a password to
+    // a server it was not typed for: everything is forgotten before anything is saved.
+    let changes = password_changes(config, source, name, Some(old), &new, passwords);
+    let forgotten = forget_replaced(config, &changes, backend)
+        .and_then(|()| forget_replaced_keys(config, source, name, old, &new, backend));
+    let result = match forgotten {
+        Err(error) => Err(error),
+        Ok(()) => match store_typed(&changes, backend) {
+            Err(ResolveError::Secret { reference, message })
+                if !take_back_typed(config, &changes, backend) =>
+            {
+                // A new server's password stays, so its address does too.
+                return Err(ResolveError::Secret {
+                    reference,
+                    message: format!("{message}; {PROFILE_KEPT}"),
                 });
             }
-        }
-    }
-    if result.is_ok() {
-        result = forget_replaced_keys(config, source, name, old, &new, backend);
-    }
+            stored => stored,
+        },
+    };
     if result.is_err() {
         // Put the file back as it was, the same way it was written.
         let _ = atomic_file::replace(path, original.as_bytes(), new_file_mode(source));

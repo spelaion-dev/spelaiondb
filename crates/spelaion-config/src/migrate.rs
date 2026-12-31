@@ -107,7 +107,7 @@ pub(crate) fn keychain_delete_with_old(
 ) -> Result<(), String> {
     delete(LEGACY_KEYCHAIN_SERVICE, account).map_err(|message| {
         format!(
-            "the entry saved when the app was called {LEGACY_KEYCHAIN_SERVICE} could not be deleted, so today's was left too: {message}"
+            "the keychain did not delete the password, nor one saved when the app was called {LEGACY_KEYCHAIN_SERVICE} if there is any: {message}"
         )
     })?;
     delete(service, account)
@@ -524,5 +524,89 @@ mod tests {
             assert!(keychain.has(KEYCHAIN_SERVICE, &older));
         }
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// What a deleted item left under the name from before ADR-113 is not a new one's either.
+    #[test]
+    fn what_was_left_under_the_older_name_is_not_for_a_new_item() {
+        let base = folder("older-left");
+        let keychain = Keychain::default();
+        let (config, account, older) = repositorys(&base);
+        let repository = base.join("repository");
+        let reload = || load(Some(&repository), &base.join("user"));
+        let team = ConnectionId {
+            source: Source::Workspace,
+            path: "team".to_string(),
+        };
+        let draft = crate::ConnectionDraft::from_entry(config.connection(&team).unwrap());
+        let gone = |config: &crate::Config, account: &str, older: &str| {
+            assert_eq!(read_own(&keychain, config, account), Ok(None));
+            assert!(!keychain.has(KEYCHAIN_SERVICE, older));
+        };
+
+        // A new connection.
+        std::fs::remove_file(repository.join(".spelaion/connections/team.toml")).unwrap();
+        keychain.save(KEYCHAIN_SERVICE, &older, "fake-old");
+        crate::add_connection(&reload(), &draft, None, &keychain).unwrap();
+        gone(&reload(), &account, &older);
+
+        // One that is edited to start saving its password.
+        for choice in [
+            crate::PasswordChoice::Prompt,
+            crate::PasswordChoice::Keychain,
+        ] {
+            keychain.save(KEYCHAIN_SERVICE, &older, "fake-old");
+            let edited = crate::ConnectionDraft {
+                password: choice,
+                ..draft.clone()
+            };
+            crate::update_connection(&reload(), &team, &edited, None, &keychain).unwrap();
+        }
+        gone(&reload(), &account, &older);
+
+        // A new network profile.
+        let tunnels = base.join("user/tunnels");
+        std::fs::create_dir_all(&tunnels).unwrap();
+        std::fs::write(
+            tunnels.join("office.toml"),
+            "schema_version = 1\n\n[[hops]]\nhost = 'jump'\nuser = 'ann'\nauth = ['password']\npassword = { secret = 'keychain' }\n",
+        )
+        .unwrap();
+        let config = reload();
+        let mut profile =
+            crate::TunnelDraft::from_entry(config.tunnel_for(Source::User, "office").unwrap());
+        profile.source = Source::Workspace;
+        let hop = crate::accounts::tunnel_account(&config, Source::Workspace, "office", 0);
+        let older = crate::accounts::legacy_account(&config, &hop).unwrap();
+        keychain.save(KEYCHAIN_SERVICE, &older, "fake-old");
+        let none = crate::TunnelPasswords::default();
+        crate::add_tunnel(&config, &profile, &none, &keychain).unwrap();
+        gone(&reload(), &hop, &older);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn both_names_of_an_entry_are_said_when_both_stay() {
+        let base = folder("both-stay");
+        let (config, account, older) = repositorys(&base);
+        let keychain = Keychain::default();
+        keychain.refuse(Refused::Delete, KEYCHAIN_SERVICE, &account);
+        keychain.refuse(Refused::Delete, LEGACY_KEYCHAIN_SERVICE, &older);
+        let error = forget_own(&keychain, &config, &account).unwrap_err();
+        assert!(error.contains("Spelaion is locked"), "{error}");
+        assert!(error.contains(&older), "{error}");
+        assert!(error.contains("SpelunkDB is locked"), "{error}");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// Nobody knows then whether there is an old entry, so it is not said that there is.
+    #[test]
+    fn a_keychain_that_does_not_answer_does_not_say_there_is_an_old_entry() {
+        let keychain = Keychain::default();
+        let account = "~/new/password";
+        keychain.refuse(Refused::Delete, LEGACY_KEYCHAIN_SERVICE, account);
+        let error = forget(&keychain, account).unwrap_err();
+        assert!(error.contains("if there is any"), "{error}");
+        assert!(error.contains("SpelunkDB is locked"), "{error}");
     }
 }

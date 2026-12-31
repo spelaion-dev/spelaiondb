@@ -2681,9 +2681,9 @@ async fn update_tunnel(
     state: State<'_, AppState>,
 ) -> CmdResult<()> {
     let draft = spelaion_config::TunnelDraft::from(draft);
-    {
+    let saved = {
         let config = state.folder_config(repository.as_deref()).await?;
-        let written = spelaion_config::update_tunnel_at_revision(
+        spelaion_config::update_tunnel_at_revision(
             &config,
             source_of(personal),
             &name,
@@ -2692,13 +2692,18 @@ async fn update_tunnel(
             &SystemBackend,
             &revision,
         )
-        .map_err(|e| e.to_string())?;
-        if !personal {
-            state.change_trust(|trust| trust.accept_tunnel_edit(&config, &name, &written))?;
-        }
-    }
+        .map_err(|e| e.to_string())
+        .and_then(|written| {
+            if personal {
+                return Ok(());
+            }
+            state.change_trust(|trust| trust.accept_tunnel_edit(&config, &name, &written))
+        })
+    };
+    // Also after an error: when the keychain fails, the file can keep its new servers (SDB-858),
+    // and their passwords must not be used with the old ones.
     state.reload().await;
-    Ok(())
+    saved
 }
 
 /// Deletes a tunnel that no connection uses, with its stored passwords. `repository` is the
