@@ -68,6 +68,11 @@
   The old one goes first, and if it stays so does today's, or the next read would give an older password.
   What is saved under the name of an item with no file was another's: a connection, a hop or a proxy
   that starts using the keychain with no password typed forgets it (SDB-847).
+  Saving a network profile can fail at any use of the keychain (SDB-858, `tunnel_draft.rs`): it
+  forgets everything that is not of the same server first, saves what was typed afterwards, and on
+  an error takes that back before the file goes back. If it cannot, the file keeps the new servers
+  and the error says so, so whoever calls `update_tunnel` reads the configuration again also after
+  an error. A new step goes through the test that fails at each use of the keychain in turn.
   `test_keychain.rs` is a keychain in a plain JSON file for the Windows smoke (SDB-538), installed
   as `keyring-core`'s default store through `secrets::choose_store`, so `SystemBackend` runs as in
   a release. `use_test_keychain` and `choose_store` exist only with the `test-keychain` feature,
