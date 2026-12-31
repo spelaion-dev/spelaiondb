@@ -27,7 +27,8 @@ their process's session.
      with a ring for its dot: "Not set up".
    - `SetUp { clients }`: that many of the clients the page knows have our entry (with this
      command or another: both start a `spelaiondb mcp`; an unreadable file proves nothing and
-     does not count), and no call is recorded. "Set up in 2 AI clients", filled dot.
+     does not count, nor, since SDB-828, does an entry whose command goes away when the app
+     closes), and no call is recorded. "Set up in 2 AI clients", filled dot.
    - `Called { at_ms, client, clients }`: the latest call a `spelaiondb mcp` recorded (the end
      of the most recent session in the log) and the client that made it. "Last call
      07/12/2026, 14:03", filled dot; its tooltip names the client. It wins over the files: a
