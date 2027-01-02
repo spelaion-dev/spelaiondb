@@ -19,6 +19,9 @@
     in the order they were read (`Turn` in `serve.rs`, SDB-428): an execute's driver future is
     polled once (where the MySQL and PostgreSQL plugins number their statement) before a cancel
     read after it reaches the driver, and a cancel is delivered before the next execute starts.
+    An execute that has not answered is let go of (its driver's future is dropped) when the
+    session closes, never at `stream.drop`: an agent's time limit drops first and cancels after,
+    and the cancel must find the statement in the driver (SDB-867).
     Standard output is the protocol: a plugin never prints to it.
   - `crates/spelaion-plugin-host`: the core's side. `Plugin` is one process per program,
     started on the first connection and shared by every session of its engines. Its pipes are

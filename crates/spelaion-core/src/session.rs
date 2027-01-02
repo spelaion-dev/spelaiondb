@@ -1337,6 +1337,7 @@ impl Session {
                 match opened {
                     Err(e) => {
                         answered = Some(Instant::now());
+                        lost = matches!(e, DriverError::Connection(_));
                         failure = Some(StatementError::from_driver(e, &script, span));
                     }
                     Ok(mut events) => {
@@ -1457,27 +1458,33 @@ impl Session {
                 summary.fetch += fetch;
                 let user_cancelled = cancelled();
                 if let Some(error) = failure.as_mut() {
-                    if user_cancelled {
+                    // A connection lost after a cancel is not the cancel (SDB-867): the statement
+                    // may have been done, and "cancelled" would have the person run it again.
+                    if user_cancelled && !lost {
                         // Some engines report a cancel as an ordinary error (PostgreSQL's 57014).
                         error.ended(StatementEnd::Cancelled);
-                    } else if timed_out {
+                    } else if timed_out && !user_cancelled {
                         error.ended(StatementEnd::TimedOut);
-                        let limit = run_options.statement_timeout.unwrap_or_default();
+                        let limit = seconds(run_options.statement_timeout.unwrap_or_default());
+                        let then = if lost {
+                            "the connection was lost while it was being cancelled"
+                        } else {
+                            "was cancelled"
+                        };
                         error.message = format!(
-                            "the statement ran longer than its timeout ({}) and was cancelled: {}",
-                            seconds(limit),
+                            "the statement ran longer than its timeout ({limit}) and {then}: {}",
                             error.message
                         );
                     }
                 }
                 // The result cut short says why (SDB-367): its rows stay kept and shown.
                 if let Some(result) = cut {
-                    let reason = if user_cancelled {
+                    let reason = if lost {
+                        PartialReason::ConnectionLost
+                    } else if user_cancelled {
                         PartialReason::Cancelled
                     } else if timed_out {
                         PartialReason::TimedOut
-                    } else if lost {
-                        PartialReason::ConnectionLost
                     } else {
                         PartialReason::Failed
                     };

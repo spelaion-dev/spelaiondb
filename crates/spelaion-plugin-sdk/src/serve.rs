@@ -20,7 +20,7 @@ use spelaion_plugin_protocol::{
     Program, RenewPassword, RpcError, Run, SessionRequest, StreamCredit, StreamDone, StreamError,
     StreamId, StreamNotice, VERSION, Version, code, method, read_frame, write_frame,
 };
-use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
+use tokio::sync::{Notify, Semaphore, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 
 use crate::Plugin;
@@ -193,6 +193,8 @@ struct Session {
     connection: Box<dyn Connection>,
     /// `session.closed` was sent.
     closed_sent: AtomicBool,
+    /// The core closed the session: nobody waits for what it still runs.
+    closed: watch::Sender<bool>,
 }
 
 enum Slot {
@@ -419,8 +421,12 @@ impl Shared {
             .lock()
             .expect("lock poisoned")
             .remove(&request.session);
-        if let Some(Slot::Connecting(given_up)) = slot {
-            given_up.notify_one();
+        match slot {
+            Some(Slot::Connecting(given_up)) => given_up.notify_one(),
+            Some(Slot::Open(session)) => {
+                session.closed.send_replace(true);
+            }
+            None => {}
         }
         self.turns
             .lock()
@@ -695,6 +701,7 @@ async fn connecting(shared: &Shared, message: &Message) -> Result<Value, RpcErro
                 Slot::Open(Arc::new(Session {
                     connection,
                     closed_sent: AtomicBool::new(false),
+                    closed: watch::Sender::new(false),
                 })),
             );
             serde_json::to_value(ConnectResult { capabilities }).map_err(|e| RpcError {
@@ -965,9 +972,22 @@ async fn execute(shared: &Arc<Shared>, id: u64, message: &Message, mut turn: Opt
             // its statement there. Then the turn passes, and the statement goes on.
             let first = first_poll(&mut starting).await;
             drop(turn.take());
+            // Until it answers, only closing the session lets go of it: the driver's `execute`
+            // is dropped there and then, or it would hold the connection until the engine answers
+            // (SDB-867). Never at `stream.drop`: the core lets go of a statement that ran out of
+            // time before it sends its cancel, which must still find it in the driver.
+            let mut closing = session.closed.subscribe();
+            let closing = async {
+                // An error is the session gone, which `session` keeps from happening.
+                let _ = closing.wait_for(|closed| *closed).await;
+            };
             let started = match first {
                 Some(started) => started,
-                None => starting.await,
+                None => tokio::select! {
+                    biased;
+                    () = closing => Err(DriverError::Cancelled),
+                    started = &mut starting => started,
+                },
             };
             started.map_err(driver_error)
         }

@@ -16,7 +16,8 @@ use spelaion_driver_api::{
 use tokio::sync::Notify;
 
 use crate::{
-    CoreEvent, PartialReason, ResultEnd, ResultFreed, ResultId, ResultStore, ScriptOptions, Session,
+    CoreEvent, PartialReason, ResultEnd, ResultFreed, ResultId, ResultStore, ScriptOptions,
+    ScriptStop, Session, StatementEnd,
 };
 
 /// How the fake statement's stream ends after its rows.
@@ -33,6 +34,18 @@ enum Ending {
     /// The engine keeps it running until it is cancelled, then answers the cancel with an
     /// error, as PostgreSQL does.
     UntilCancelled,
+    /// The same, but the connection is lost before the cancel is answered.
+    LostWhenCancelled,
+    /// The same, with no answer to the statement at all until then.
+    LostUnanswered,
+}
+
+/// How long a cancel waits before its connection is found lost: time for the person's own cancel
+/// to come after a timeout's.
+const LOST_AFTER: Duration = Duration::from_millis(200);
+
+fn lost() -> DriverError {
+    DriverError::Connection("the answer never came".into())
 }
 
 /// One statement: a column, `rows` rows in two batches, then `ending`.
@@ -77,6 +90,11 @@ impl Connection for Scripted {
         &self.capabilities
     }
     async fn execute(&self, _sql: &str, _opts: &ExecOptions) -> Result<EventStream> {
+        if matches!(self.ending, Ending::LostUnanswered) {
+            self.cancelled.notified().await;
+            tokio::time::sleep(LOST_AFTER).await;
+            return Err(lost());
+        }
         let schema = schema();
         let half = self.rows / 2;
         let rows: Vec<Result<ExecEvent>> = vec![
@@ -100,11 +118,17 @@ impl Connection for Scripted {
                     panic!("the scripted driver panicked")
                 },
             ))),
-            Ending::UntilCancelled => {
+            ending @ (Ending::UntilCancelled
+            | Ending::LostWhenCancelled
+            | Ending::LostUnanswered) => {
                 let cancelled = self.cancelled.clone();
                 Box::pin(rows.chain(futures_util::stream::once(async move {
                     cancelled.notified().await;
-                    Err(DriverError::Cancelled)
+                    if matches!(ending, Ending::UntilCancelled) {
+                        return Err(DriverError::Cancelled);
+                    }
+                    tokio::time::sleep(LOST_AFTER).await;
+                    Err(lost())
                 })))
             }
         };
@@ -275,6 +299,54 @@ async fn a_cancelled_statement_leaves_a_partial_result_that_says_it_was_cancelle
     events.extend(run.collect::<Vec<_>>().await);
     let ran = drain(&store, events).await;
     check(&ran, ResultEnd::Partial(PartialReason::Cancelled), 120);
+}
+
+/// SDB-867: the write may have been done. "Cancelled" had the person run it again.
+#[tokio::test]
+async fn a_connection_lost_after_a_cancel_or_a_timeout_says_so() {
+    for ending in [Ending::LostWhenCancelled, Ending::LostUnanswered] {
+        let limit = Some(Duration::from_millis(20));
+        for (timeout, by_user) in [(None, true), (limit, false), (limit, true)] {
+            let (session, store) = session(10, ending.clone());
+            let options = ScriptOptions {
+                statement_timeout: timeout,
+                ..ScriptOptions::default()
+            };
+            let run = session.run_script_with("select n from t", options);
+            let (events, ()) = tokio::join!(run.collect::<Vec<_>>(), async {
+                if by_user {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    session.cancel().await.unwrap();
+                }
+            });
+            let error = events
+                .iter()
+                .find_map(|event| match event {
+                    CoreEvent::StatementFailed { error, .. } => Some(error.clone()),
+                    _ => None,
+                })
+                .expect("the statement failed");
+            assert!(error.message.contains("the answer never came"), "{error:?}");
+            assert!(!error.cancelled, "{error:?}");
+            let stop = events.iter().find_map(|event| match event {
+                CoreEvent::ScriptFinished { summary, .. } => summary.stop,
+                _ => None,
+            });
+            if !by_user {
+                assert_eq!(error.end, StatementEnd::TimedOut);
+                assert!(!error.message.contains("was cancelled"), "{error:?}");
+            } else {
+                assert_eq!(error.end, StatementEnd::Failed);
+                assert!(!error.message.contains("timeout"), "{error:?}");
+                // The run was cancelled all the same: nothing after it is offered.
+                assert_eq!(stop, Some(ScriptStop::Cancelled { index: 0 }));
+            }
+            if matches!(ending, Ending::LostWhenCancelled) {
+                let ran = drain(&store, events).await;
+                check(&ran, ResultEnd::Partial(PartialReason::ConnectionLost), 10);
+            }
+        }
+    }
 }
 
 #[tokio::test]

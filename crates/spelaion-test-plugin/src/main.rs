@@ -582,6 +582,23 @@ impl Connection for MadeConnection {
                     }
                 }))
             }
+            // Numbered as `numbered-sleep`, and answers only once a cancel ends it. Let go of
+            // before that, the engine goes on with it: it stays in flight.
+            ["numbered-unanswered"] => {
+                let number = NUMBERED.fetch_add(1, Ordering::SeqCst);
+                let stop = Arc::new(Notify::new());
+                *self.in_flight.lock().expect("lock poisoned") = Some((number, stop.clone()));
+                stop.notified().await;
+                *self.in_flight.lock().expect("lock poisoned") = None;
+                Err(DriverError::Cancelled)
+            }
+            // What an engine that runs one statement at a time does with the next one.
+            ["after-the-one-before"] => {
+                while self.in_flight.lock().expect("lock poisoned").is_some() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                events(texts("after", vec![Some("ran".into())]))
+            }
             // Runs until it is cancelled.
             ["sleep"] => {
                 let cancelled = self.cancelled.clone();
