@@ -188,7 +188,10 @@
   folder's root, `""` for personal: `scopeOf`, `data-drop-scope`), so it moves only among its
   own folder's folders. `folderNames.ts` (pure, tested) names folders and, where two share a
   name, connections in pickers (`useConnectionName`). `SaveInChoices.tsx` is the folder choice
-  of the add and import forms. Adding or closing
+  of the add and import forms. An open folder without `.spelaion` is offered there too, never by
+  default (SDB-889): `folder_config(root)` gives the configuration its first saved file would have
+  (`load_to_save`, a root with no file), so the lists, the test and the trust dialog work on it,
+  and only saving writes. Adding or closing
   a folder is a switch of `AppState::folder` (SDB-377), so a connection started before lands
   nowhere. The open folders are remembered in `desktop-open-folders.json` and opened again at
   start (a launch that names a folder opens that one); `desktop-last-workspace.txt` is read
