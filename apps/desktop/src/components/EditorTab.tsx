@@ -24,7 +24,7 @@ import { latestOnly } from "../latestRequest";
 import { ExportButton } from "./ExportButton";
 import { ResultFilter } from "./ResultFilter";
 import { defaultChart, ResultChart, type ChartSettings } from "./ResultChart";
-import { editabilityStatus, ResultGrid, type ColumnView, type ColumnWidths, type GridEditing, type GridEditingState } from "./ResultGrid";
+import { editabilityStatus, ResultGrid, type ColumnView, type ColumnWidths, type GridEditing, type GridEditingState, type KeptEdits } from "./ResultGrid";
 import { TransposedView } from "./TransposedView";
 import { RunOptionsButton, runOptionsOf } from "./RunOptions";
 import { failureMessages, messagesSayMore, messagesUnderError, restAfter, showsSummary, summaryMessages, summaryShort, type ListedFailure } from "../scriptRun";
@@ -460,7 +460,8 @@ export function EditorTab({ tab }: { tab: Tab }) {
     ? { schema: tab.table.schema, name: tab.table.name, connection: tabConnection(tab) }
     : (queryTable ? { schema: queryTable.schema, name: queryTable.name, connection: tabConnection(tab) } : undefined);
 
-  // A page shown again (another result tab, a tab restored) shows the edits its core holds.
+  // A page shown again (another result tab, a tab restored) shows the edits its core holds, and
+  // so does one whose session ended or came back: disconnecting may have discarded them.
   const activeResultId = activeResult && ended(activeResult) ? activeResult.id : null;
   useEffect(() => {
     if (activeResultId === null) return;
@@ -470,7 +471,7 @@ export function EditorTab({ tab }: { tab: Tab }) {
       .then((edits) => { if (live && seq === editSeq.current) setPendingView({ result: activeResultId, edits }); })
       .catch(() => undefined);
     return () => { live = false; };
-  }, [activeResultId]);
+  }, [activeResultId, tabStatus]);
 
   /** Sends one edit to the core, after the ones before it; `local` draws it before the answer. */
   function sendEdit(edit: PendingEditItem, local?: (cells: PendingEdits) => PendingEdits): Promise<PendingEdits | null> {
@@ -554,6 +555,17 @@ export function EditorTab({ tab }: { tab: Tab }) {
           onRedo: () => void sendEdit({ kind: "redo" }),
         }
       : undefined;
+  // Without a session, or on another one, they can only be discarded (SDB-884).
+  const keptEdits: KeptEdits | undefined =
+    editing || pendingCount === 0 || editingState.kind === "checking" ? undefined : {
+      cells: pending.cells,
+      defaults: pending.defaults,
+      deleted: pending.deleted,
+      inserts: pending.inserts,
+      updatedRows: pending.updatedRows,
+      busy: running || savingEdits || pageLoading,
+      onDiscard: () => void sendEdit({ kind: "discard" }),
+    };
   const editingRef = useRef(editing);
   editingRef.current = editing;
   // Undo and redo from the command palette reach this tab's pending edits.
@@ -1884,6 +1896,7 @@ ${t("transaction.lostWithTransaction")}` : lost.reason}>
         keyTable={keyTable}
         editing={editing}
         columnComments={tab.table ? columnComments : undefined}
+        keptEdits={keptEdits}
         editingState={editingState}
         pendingEdits={pendingCount > 0}
         refreshDisabled={refreshDisabled}
@@ -2198,6 +2211,7 @@ export function Results({
   keyTable,
   editing,
   columnComments,
+  keptEdits,
   editingState,
   pendingEdits,
   refreshDisabled,
@@ -2265,6 +2279,8 @@ export function Results({
   keyTable?: { schema: string; name: string; connection: ConnectionKey | null };
   editing?: GridEditing;
   columnComments?: Record<string, string>;
+  /** Pending edits that can only be discarded (SDB-884). */
+  keptEdits?: KeptEdits;
   editingState: GridEditingState;
   pendingEdits: boolean;
   refreshDisabled: boolean;
@@ -2513,7 +2529,8 @@ export function Results({
             keyTable={keyTable}
             columnComments={columnComments}
             editing={filteringResult === active.id || restoringView ? undefined : editing}
-            editingState={editingState}
+            keptEdits={keptEdits}
+        editingState={editingState}
             restoringView={restoringView}
             viewerOpen={viewerOpen}
             onViewerOpen={setViewerOpen}

@@ -237,7 +237,8 @@
   folder's connections and the personal ones once (`listed_connections`), each with its own
   folder's types, and a connection's sessions are told apart by folder as well as id. An
   "untrusted" outcome (`ConnectOutcome`, `ConnectionTestOutcome`, `EditorAccessOutcome`) names
-  the folder it is about (`root`), which the page trusts: not always the shown one.
+  the folder it is about (`root`), which the page trusts: not always the shown one. Every place
+  that trusts one reads the connections again, for its notice to go (SDB-884).
 - The add / edit form's name (ADR-116, SDB-697): `nameTyped` turns on at the first edit of the
   field (typed, deleted or pasted, never reset), and from then on the pattern
   (`suggest_connection_name`) only sets the placeholder (`nameSuggestion`), never the value, so an

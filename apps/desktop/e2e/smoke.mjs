@@ -1660,6 +1660,53 @@ try {
     await page.waitForFunction(() => document.querySelectorAll(".folder-group").length === 0);
   }
 
+  step("trusting a folder from a query takes its notice away, and Disconnect and discard leaves no row edit behind (SDB-884)");
+  {
+    const folder = join(userDir, "sdb-884-repo");
+    mkdirSync(join(folder, ".spelaion", "connections"), { recursive: true });
+    writeFileSync(join(folder, ".spelaion", "connections", "edits.toml"), 'schema_version = 1\nname = "Edited notes"\nengine = "sqlite"\ndatabase = "edits.db"\n');
+    const { DatabaseSync } = await import("node:sqlite");
+    const notes = new DatabaseSync(join(folder, "edits.db"));
+    notes.exec("create table notes (id integer primary key, body text); insert into notes values (1, 'as it was');");
+    notes.close();
+    const tabsBefore = await page.locator(".tabbar .tab").count();
+    await addFolderFromMenu(folder);
+    const group = page.getByRole("group", { name: "Connections of sdb-884-repo" });
+    const notice = group.getByText("This repository is not trusted", { exact: false });
+    await notice.waitFor();
+    // Trusted from the connection, not from the notice.
+    await group.locator(".connection-row > .label", { hasText: "Edited notes" }).dblclick();
+    await page.getByRole("dialog", { name: "Trust this repository?" }).getByRole("button", { name: "Trust", exact: true }).click();
+    const edited = page.locator(".tab-panel:not([hidden])");
+    await edited.locator(".status-connected").waitFor();
+    await notice.waitFor({ state: "detached" });
+    // A row edit, and the user agrees to lose it with the session.
+    await replaceQuery(edited, "select id, body from notes;");
+    await run(edited);
+    await edited.getByRole("button", { name: "Add row", exact: true }).and(edited.locator(":enabled")).click();
+    await page.getByRole("dialog", { name: "New row" }).getByRole("button", { name: "Add", exact: true }).click();
+    await edited.getByRole("button", { name: "Discard new row 1" }).waitFor();
+    await page.keyboard.press("Control+Shift+P");
+    const palette = page.getByRole("dialog", { name: "Command palette" });
+    await palette.getByRole("combobox").fill("Disconnect all");
+    await palette.locator('[data-command="connections.disconnectAll"]').click();
+    const losing = page.getByRole("dialog", { name: "Disconnect with unsaved row changes?" });
+    await losing.getByRole("button", { name: "Disconnect and discard", exact: true }).click();
+    await losing.waitFor({ state: "detached" });
+    await edited.locator(".status-disconnected").waitFor();
+    await edited.getByRole("button", { name: "Discard new row 1" }).waitFor({ state: "detached" });
+    // Nothing is left to apply or discard: it runs again.
+    await replaceQuery(edited, "select id, body, 'again' as said from notes;");
+    await run(edited);
+    await edited.locator(ROWS, { hasText: "1 row" }).waitFor();
+    await edited.locator(".status-connected").waitFor();
+    assert.equal(await edited.getByText("Apply or discard the pending changes first", { exact: true }).count(), 0);
+    await page.keyboard.press("Control+w");
+    await page.waitForFunction((count) => document.querySelectorAll(".tabbar .tab").length === count, tabsBefore);
+    await group.getByRole("button", { name: "Close sdb-884-repo" }).click();
+    await group.waitFor({ state: "detached" });
+  }
+
   step("the tabs of a folder: its new ones while the kept ones are not read, reading them again, giving them up, and a folder that cannot close (SDB-830)");
   {
     const held = join(userDir, "tabs-held");
@@ -10603,6 +10650,50 @@ try {
   await panel.getByText("Reconnected. Nothing was run again.", { exact: true }).waitFor();
   await run(panel);
   await panel.locator(ROWS, { hasText: "1 row" }).waitFor();
+
+  // Needs (e2e/steps.mjs): on the PostgreSQL tab the direct PostgreSQL step opened.
+  step("row edits of a query whose session was lost are still shown and can be discarded (SDB-884)", { needs: ["direct PostgreSQL: password asked in a dialog"] });
+  {
+    const server = (sql) => execFileSync("docker", ["compose", "-f", join(root, "testing/docker/compose.yaml"), "exec", "-T", "postgres", "psql", "-U", "spelaion", "-d", "spelaion", "-X", "-q", "-c", sql], { stdio: "ignore" });
+    const table = `sdb_884_${process.pid}`;
+    server(`create table ${table} (id int primary key, body text); insert into ${table} values (1, 'as it was');`);
+    try {
+      await replaceQuery(panel, `select id, body from ${table};`);
+      await run(panel);
+      await panel.getByRole("button", { name: "Add row", exact: true }).and(panel.locator(":enabled")).click();
+      await page.getByRole("dialog", { name: "New row" }).getByRole("button", { name: "Add", exact: true }).click();
+      const newRow = panel.getByRole("button", { name: "Discard new row 1" });
+      await newRow.waitFor();
+      // The server ends the app's sessions, and saving is what finds out.
+      server("select pg_terminate_backend(pid) from pg_stat_activity where datname = 'spelaion' and backend_type = 'client backend' and pid <> pg_backend_pid();");
+      await panel.getByRole("button", { name: "Save changes" }).click();
+      await panel.locator(".status-lost").waitFor();
+      // The edit is still on screen, and the only thing offered is to let it go.
+      await newRow.waitFor();
+      const discard = panel.getByRole("button", { name: "Discard", exact: true });
+      await discard.and(panel.locator(":enabled")).waitFor();
+      await panel.getByText("Inserted: 1 · Deleted: 0 · Updated: 0", { exact: true }).waitFor();
+      assert.equal(await panel.getByRole("button", { name: "Save changes" }).count(), 0, "there is no session to save on");
+      assert.equal(await newRow.isDisabled(), true);
+      await shot("sdb-884-kept-edits-light");
+      await darkShot("sdb-884-kept-edits-dark");
+      // The same with a new session, which did not read these rows.
+      await panel.locator(".status-lost").getByRole("button", { name: "Reconnect" }).click();
+      await page.getByLabel("Password", { exact: true }).fill("spelaion");
+      await page.getByRole("button", { name: "Connect", exact: true }).click();
+      await panel.locator(".status-connected").waitFor();
+      await panel.getByText("the rows were read on another connection or database", { exact: false }).waitFor();
+      await run(panel);
+      await panel.getByText("Apply or discard the pending changes first", { exact: true }).waitFor();
+      await discard.click();
+      await newRow.waitFor({ state: "detached" });
+      await discard.waitFor({ state: "detached" });
+      await run(panel);
+      await panel.getByRole("button", { name: "Add row", exact: true }).and(panel.locator(":enabled")).waitFor();
+    } finally {
+      server(`drop table if exists ${table};`);
+    }
+  }
 
   // Needs (e2e/steps.mjs): on the PostgreSQL tab the direct PostgreSQL step opened.
   step("transactions: auto-commit off, the TX badge, Rollback and Commit, and closing asks first", { needs: ["direct PostgreSQL: password asked in a dialog"] });

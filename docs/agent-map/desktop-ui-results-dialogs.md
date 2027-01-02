@@ -71,7 +71,9 @@
   `Results` draws `.object-edit-row` itself, between the grid and `.object-status` (ADR-108; the
   tab gives it `objectLayout.editRow`: the ref, and the height to hold). `ResultGrid` portals the
   row edit bar into it (`editBarTarget`) only when the
-  core says the rows can be edited, so the row is empty and hidden otherwise; while a page or a
+  core says the rows can be edited, or while edits of them are still kept (`keptEdits`, which
+  `EditorTab` gives in place of `editing`: drawn, with Discard alone, SDB-884), so the row is
+  empty and hidden otherwise; while a page or a
   refresh loads (the grid unmounts), `EditorTab` keeps the row at the bar's last measured height
   (`.holding`, SDB-613), which decides nothing about editability, and `Results` draws the run's
   `ResultRunProgress` inside `.result-run-overlay` (no height; the row laid over the grid's top)
