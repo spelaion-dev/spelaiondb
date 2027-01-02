@@ -4,6 +4,7 @@ How to use SpelaionDB, one page per part of the app.
 
 | Page | What it covers |
 | --- | --- |
+| [Tutorial: a database behind SSH bastions](tutorial-bastions.md) | From installing SpelaionDB to a connection your team shares through git, step by step |
 | [Adding connections](connections.md) | The connection form, passwords, AI agent access, SQLite, DuckDB and CSV files, several databases of one server |
 | [SSH tunnels, proxies, Kubernetes and AWS SSM](connections-tunnels.md) | Reaching a database that is not directly open to you |
 | [Importing from other clients](connections-import.md) | Bringing in connections from DBeaver, DataGrip, TablePlus and others |
