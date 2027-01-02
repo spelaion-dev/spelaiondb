@@ -14694,6 +14694,7 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await surrealTablePanel.locator(ROWS, { hasText: "1 row" }).waitFor();
   await shot("12a10-surrealdb");
 
+  step("PostgreSQL in the add-connection form: a password asked every time, TLS, a folder and what agents may do");
   await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
   wizard = page.locator(".modal.wizard");
   await wizard.locator(".engine-card", { hasText: "PostgreSQL" }).click();
@@ -15038,8 +15039,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await viewPanel.locator(ROWS, { hasText: "2 rows" }).waitFor();
   await shot("12a7-couchdb");
 
-  // Needs (e2e/steps.mjs): edits Docker PG (wizard), added at the end of the SurrealDB step.
-  step("edit a connection: same file, comments of the form kept, location fixed", { needs: ["SurrealDB: a new connection on main/main, a transaction sent whole, USE refused, a guarded delete, the tab's picker, a table opened from the explorer (SDB-334)"] });
+  // Needs (e2e/steps.mjs): edits Docker PG (wizard), which that step made.
+  step("edit a connection: same file, comments of the form kept, location fixed", { needs: ["PostgreSQL in the add-connection form: a password asked every time, TLS, a folder and what agents may do"] });
   await (await connectionMenu("Docker PG (wizard)")).getByRole("menuitem", { name: "Edit…" }).click();
   wizard = page.locator(".modal.wizard");
   await wizard.getByRole("heading", { name: "Edit Docker PG (wizard)" }).waitFor();
@@ -16093,8 +16094,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.locator(".connection-row", { hasText: "Shop copy" }).waitFor({ state: "detached" });
   assert.ok(!existsSync(join(userDir, "connections", "shop-copy.toml")));
 
-  // Needs (e2e/steps.mjs): finds PG through proxy, which the SOCKS5 step made.
-  step("import from DBeaver: its files (made here, never the user's), passwords kept out", { needs: ["a SOCKS5 proxy alone as the tunnel: its password asked, never stored in a file"] });
+  // Needs (e2e/steps.mjs): finds Docker PG (edited) and PG through proxy, which those steps made.
+  step("import from DBeaver: its files (made here, never the user's), passwords kept out", { needs: ["edit a connection: same file, comments of the form kept, location fixed", "a SOCKS5 proxy alone as the tunnel: its password asked, never stored in a file"] });
   {
     // A DBeaver workspace like the one DBeaver writes, credentials encrypted the same way.
     const dbeaverDir = join(userDir, "dbeaver", "General", ".dbeaver");
@@ -16217,8 +16218,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.evaluate(() => delete window.__spelaionImportDirs);
   }
 
-  // Needs (e2e/steps.mjs): finds analytics, which the DuckDB step made.
-  step("import from DataGrip: files a real DataGrip wrote (the repository's fixtures), duplicates and what is not imported", { needs: ["DuckDB: a new database file, nested types as DuckDB writes them, two tabs on one file"] });
+  // Needs (e2e/steps.mjs): finds analytics, which the DuckDB step made, and the connections the DBeaver import made.
+  step("import from DataGrip: files a real DataGrip wrote (the repository's fixtures), duplicates and what is not imported", { needs: ["DuckDB: a new database file, nested types as DuckDB writes them, two tabs on one file", "import from DBeaver: its files (made here, never the user's), passwords kept out"] });
   {
     // SPELAION_JETBRAINS_DIR points the app at the fixtures' JetBrains folder (SSH
     // configurations), never the user's; the project is picked like a folder.
@@ -16372,7 +16373,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.evaluate(() => delete window.__spelaionImportDirs);
   }
 
-  step("import from MySQL Workbench: the connections.xml a real Workbench wrote, its group, SSH tunnel, TLS and what is not imported");
+  // Needs (e2e/steps.mjs): finds Shop MySQL, which the DataGrip import made.
+  step("import from MySQL Workbench: the connections.xml a real Workbench wrote, its group, SSH tunnel, TLS and what is not imported", { needs: ["import from DataGrip: files a real DataGrip wrote (the repository's fixtures), duplicates and what is not imported"] });
   {
     // SPELAION_WORKBENCH_DIR is Workbench's folder here: nothing to pick.
     await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
@@ -16414,7 +16416,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     assert.ok(!existsSync(join(userDir, "connections", "workbench", "shop-mysql.toml")));
   }
 
-  step("import from pgAdmin: the servers file a real pgAdmin exported, its groups, SSH tunnel, TLS and the passwords it never exports");
+  // Needs (e2e/steps.mjs): finds a connection to Local PG's database, which the DBeaver import made.
+  step("import from pgAdmin: the servers file a real pgAdmin exported, its groups, SSH tunnel, TLS and the passwords it never exports", { needs: ["import from DBeaver: its files (made here, never the user's), passwords kept out"] });
   {
     // The export a real pgAdmin 4 wrote (crates/spelaion-config/tests/fixtures/pgadmin/README.md).
     const exportFile = join(root, "crates/spelaion-config/tests/fixtures/pgadmin/pgadmin-9.19-servers.json");
@@ -16514,8 +16517,9 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
       if (await duplicate.count()) await duplicate.selectOption({ label: "Import it as a copy" });
       else await list.getByRole("checkbox", { name, exact: true }).check();
     }
-    // New connections start ticked: leave Beekeeper's own demo database and the file out.
-    for (const name of ["Demo Database", "Shop file"]) {
+    // New connections start ticked: leave out Beekeeper's own demo database, the file, and two
+    // that are ticked only when no import above made them.
+    for (const name of ["Demo Database", "Shop file", "Shop MariaDB", "Reports MSSQL"]) {
       const box = list.getByRole("checkbox", { name, exact: true });
       if (await box.isChecked()) await box.uncheck();
     }
