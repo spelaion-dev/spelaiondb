@@ -112,6 +112,7 @@ import {
   type PasswordMode,
   type WorkspaceInfo_Serialize,
   type ConnectionTestOutcome_Serialize,
+  type TunnelTestOutcome_Serialize,
   type TestReportItem,
   type TestStepItem,
   type McpAccessItem_Serialize,
@@ -250,6 +251,8 @@ export type { UpdateMethod };
 export type ConnectResult = ConnectOutcome_Serialize;
 /** What `testConnection` returns; its steps arrive through a channel (ADR-032). */
 export type ConnectionTestResult = ConnectionTestOutcome_Serialize;
+/** What `testTunnel` returns: a network profile's test. */
+export type TunnelTestResult = TunnelTestOutcome_Serialize;
 export type { TestReportItem, TestStepItem };
 export type { ErrorAnswerItem, OnErrorItem, ScriptPreferencesItem };
 /** How one run goes (ADR-035). */

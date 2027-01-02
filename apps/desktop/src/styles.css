@@ -6166,6 +6166,9 @@ button.value-picker-row.selected { background: var(--accent-soft); }
   gap: 8px;
 }
 
+.variables-form .field { display: flex; flex-direction: column; gap: var(--space-xs); min-width: 0; }
+.variables-form .field > span { color: var(--muted); font-size: var(--text-sm); }
+
 .profile-list {
   list-style: none;
   padding: 0;

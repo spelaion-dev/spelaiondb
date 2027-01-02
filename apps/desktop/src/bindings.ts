@@ -10002,12 +10002,16 @@ export type TunnelTestOutcome = TunnelTestOutcome_Serialize | TunnelTestOutcome_
 /**  Result of testing a network profile from its editor (ADR-032). */
 export type TunnelTestOutcome_Deserialize = { kind: "tested"; report: TestReportItem_Deserialize } | 
 /**  The repository is not trusted: ask before resolving anything. */
-{ kind: "untrusted" };
+{ kind: "untrusted" } | 
+/**  Personal `${user.…}` variables to ask for and save before trying again (ADR-022). */
+{ kind: "missingVariables"; names: string[] };
 
 /**  Result of testing a network profile from its editor (ADR-032). */
 export type TunnelTestOutcome_Serialize = { kind: "tested"; report: TestReportItem_Serialize } | 
 /**  The repository is not trusted: ask before resolving anything. */
-{ kind: "untrusted" };
+{ kind: "untrusted" } | 
+/**  Personal `${user.…}` variables to ask for and save before trying again (ADR-022). */
+{ kind: "missingVariables"; names: string[] };
 
 export type UnreachedItem = "nameNotFound" | "refused" | "noRoute" | "noAnswer";
 

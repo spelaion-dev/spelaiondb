@@ -2452,6 +2452,9 @@ async fn test_tunnel(
             Err(spelaion_config::ResolveError::Untrusted { .. }) => {
                 return Ok(TunnelTestOutcome::Untrusted);
             }
+            Err(spelaion_config::ResolveError::MissingVariables { names }) => {
+                return Ok(TunnelTestOutcome::MissingVariables { names });
+            }
             other => other,
         }
     };

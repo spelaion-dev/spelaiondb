@@ -2548,6 +2548,52 @@ try {
     await second.close();
   }
 
+  step("testing a network profile or a connection asks for the personal values it names (SDB-890)");
+  {
+    const userFile = () => (existsSync(join(userDir, "user.toml")) ? readFileSync(join(userDir, "user.toml"), "utf8") : "");
+    await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+    const form = page.locator(".modal.wizard").first();
+    await form.locator(".engine-card", { hasText: "SQLite" }).click();
+    await form.getByRole("tab", { name: "SSH" }).click();
+    await form.getByRole("button", { name: "New profile…" }).click();
+    const profile = page.getByRole("dialog", { name: "New network profile" });
+    await profile.getByRole("radio", { name: "Personal", exact: true }).check();
+    await profile.getByLabel("Profile name").fill("Asks first");
+    // Nothing listens on port 1: the test ends at once, after the value was taken.
+    await profile.getByLabel("Hop 1 Host").fill("127.0.0.1");
+    await profile.getByLabel("Hop 1 Port").fill("1");
+    await profile.getByLabel("Hop 1 User").fill("${user.smoke_ssh_user}");
+    await profile.getByRole("button", { name: "Test profile" }).click();
+    const values = page.getByRole("dialog", { name: "This network profile needs some personal values" });
+    await values.getByText("${user.smoke_ssh_user}", { exact: true }).waitFor();
+    await shot("sdb-890-test-profile-asks");
+    // Refused: no test, and nothing saved.
+    await values.getByRole("button", { name: "Cancel", exact: true }).click();
+    await values.waitFor({ state: "detached" });
+    assert.equal((await profile.locator(".test-result").innerText()).trim(), "", "no test without the value");
+    assert.doesNotMatch(userFile(), /smoke_ssh_user/);
+    await profile.getByRole("button", { name: "Test profile" }).click();
+    await values.getByLabel("smoke_ssh_user", { exact: true }).fill("ana");
+    await values.getByRole("button", { name: "Save and test" }).click();
+    await profile.getByText("SSH hop 1: ana@127.0.0.1:1").waitFor();
+    await profile.locator(".test-result", { hasText: "Failed at step 2" }).waitFor();
+    assert.match(userFile(), /smoke_ssh_user = "ana"/);
+    assert.doesNotMatch(await profile.innerText(), /is not defined/);
+    await profile.getByRole("button", { name: "Cancel", exact: true }).click();
+    await profile.waitFor({ state: "detached" });
+    // A connection's test does the same, and goes on with the value.
+    await form.getByRole("tab", { name: "Main" }).click();
+    await form.getByLabel("Name", { exact: true }).fill("Asks too");
+    await form.getByLabel("File", { exact: true }).fill("${user.smoke_file}");
+    await form.getByRole("button", { name: "Test connection" }).click();
+    const own = page.getByRole("dialog", { name: "This connection needs some personal values" });
+    await own.getByLabel("smoke_file", { exact: true }).fill(join(demo, "data", "shop.db").replaceAll("\\", "/"));
+    await own.getByRole("button", { name: "Save and test" }).click();
+    await form.locator(".test-result", { hasText: /Connected · 3\./ }).waitFor();
+    await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    await form.waitFor({ state: "detached" });
+  }
+
   step("move a repository connection between folders: drag and drop, Move to folder…, still trusted");
   const shopBefore = readFileSync(shopFile, "utf8");
   const movedShop = join(demo, ".spelaion", "connections", "docker", "shop.toml");
