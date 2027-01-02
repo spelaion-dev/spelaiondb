@@ -830,6 +830,11 @@ mod tests {
     /// that must run out of it run for a minute.
     const LIMIT: Duration = Duration::from_secs(2);
 
+    /// For what has to end by itself: far more than it takes, since only one that never ends may
+    /// run out of it. Windows with no processor to spare took over 20 seconds to run an `echo`, and
+    /// nearly 5 more to end the console it gave it (SDB-879).
+    const ENOUGH: Duration = Duration::from_secs(120);
+
     #[cfg(windows)]
     const HANG: &str = "ping -n 60 127.0.0.1 >nul";
     // `; true` keeps the shell waiting for `sleep` instead of becoming it.
@@ -838,12 +843,12 @@ mod tests {
 
     #[test]
     fn a_command_that_finishes_behaves_as_before() {
-        let (result, tree, _) = shell_within("echo fake-s3cret", Duration::from_secs(20));
+        let (result, tree, _) = shell_within("echo fake-s3cret", ENOUGH);
         assert_eq!(result, Ok("fake-s3cret".to_string()));
         // Nothing of it stays. Windows ends the console it gave the program a moment after it.
         let ended = Instant::now();
         while tree.alive() {
-            assert!(ended.elapsed() < Duration::from_secs(5), "a process stayed");
+            assert!(ended.elapsed() < ENOUGH, "a process stayed");
             std::thread::sleep(POLL);
         }
         // Only the last line ending goes, as before.
@@ -851,7 +856,7 @@ mod tests {
         let two_lines = "echo one& echo two";
         #[cfg(unix)]
         let two_lines = "printf 'one\\ntwo\\n\\n'";
-        let (result, _, _) = shell_within(two_lines, Duration::from_secs(20));
+        let (result, _, _) = shell_within(two_lines, ENOUGH);
         #[cfg(windows)]
         assert_eq!(result, Ok("one\r\ntwo".to_string()));
         #[cfg(unix)]
@@ -861,7 +866,7 @@ mod tests {
         let failing = "echo fake-s3cret& echo no such entry 1>&2& exit 3";
         #[cfg(unix)]
         let failing = "echo fake-s3cret; echo no such entry >&2; exit 3";
-        let (result, _, _) = shell_within(failing, Duration::from_secs(20));
+        let (result, _, _) = shell_within(failing, ENOUGH);
         let Err(CommandError::Failed(message)) = result else {
             panic!("the command failed: {result:?}");
         };

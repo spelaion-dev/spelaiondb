@@ -287,7 +287,8 @@ async fn a_port_the_node_does_not_reach_is_told_as_the_plugin_says_it() {
     let local = tunnel.forward(target).await.unwrap();
     let mut failures = tunnel.failures(local).unwrap();
     let _connection = StdStream::connect(local).unwrap();
-    let error = tokio::time::timeout(Duration::from_secs(20), failures.next())
+    // Far more than it takes: a busy computer took about 20 seconds for the whole test (SDB-879).
+    let error = tokio::time::timeout(Duration::from_secs(120), failures.next())
         .await
         .expect("the plugin's words");
     assert_eq!(
