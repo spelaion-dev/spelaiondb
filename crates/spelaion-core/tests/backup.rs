@@ -649,6 +649,7 @@ async fn postgres_dumps_and_restores_another_database_of_a_connection() {
     trust.trust(&config).unwrap();
     let configuration = Configuration {
         config: &config,
+        open: &[],
         trust: &trust,
         backend: &SystemBackend,
     };

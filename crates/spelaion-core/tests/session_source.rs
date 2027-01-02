@@ -346,6 +346,7 @@ async fn going_back_to_the_own_database_takes_the_typed_password_only_to_the_sam
         let trust = TrustStore::load(&folder.user()).unwrap();
         let configuration = Configuration {
             config: &config,
+            open: &[],
             trust: &trust,
             backend: &SystemBackend,
         };
@@ -448,6 +449,7 @@ async fn going_back_to_the_own_database_says_that_its_change_is_not_reviewed() {
     let config = load(Some(&repo), &user);
     let configuration = Configuration {
         config: &config,
+        open: &[],
         trust: &trust,
         backend: &SystemBackend,
     };
@@ -481,6 +483,163 @@ async fn going_back_to_the_own_database_says_that_its_change_is_not_reviewed() {
         "{refused:?}"
     );
     tab.close().await;
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// SDB-876, SDB-859: with two folders open, the first tightens a personal connection's type, and
+/// the second is the one shown. A tab that goes to another database and back has the same
+/// safeguards and masked columns as when it connected.
+#[tokio::test]
+async fn going_back_to_the_own_database_keeps_what_every_open_folder_tightens() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let base = std::env::temp_dir().join(format!("spelaion-back-folders-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let write = |relative: &str, content: &str| {
+        let path = base.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    };
+    let connection = |database: &str, other: &str| {
+        format!(
+            "schema_version = 1\nengine = \"postgres\"\nhost = \"db.internal\"\nenv = \"dev\"\ndatabase = \"{database}\"\ndatabases = [\"{other}\"]\nuser = \"app\"\npassword = {{ secret = \"prompt\" }}\n"
+        )
+    };
+    write("user/connections/pg.toml", &connection("app", "other"));
+    write(
+        "a/.spelaion/connection-types.toml",
+        "schema_version = 1\n\n[types.dev]\nconfirm_execution = true\nmanual_commit = true\nmask_columns = [\"*card*\"]\n",
+    );
+    write(
+        "b/.spelaion/connections/local.toml",
+        "schema_version = 1\nengine = \"sqlite\"\ndatabase = \"b.db\"\n",
+    );
+    let user = base.join("user");
+    let read = || {
+        (
+            load(Some(&base.join("a")), &user),
+            load(Some(&base.join("b")), &user),
+        )
+    };
+    let (a, b) = read();
+    let mut trust = TrustStore::load(&user).unwrap();
+    trust.trust(&a).unwrap();
+    trust.trust(&b).unwrap();
+    let connected = |a: &spelaion_config::Config, b: &spelaion_config::Config| {
+        Resolver::new(b, &trust, &SystemBackend)
+            .with_open_folders(&[a, b])
+            .resolve(&personal("pg"))
+            .expect("resolving")
+    };
+    let engines = Engines::builtin().with_driver(Arc::new(Logins::default()));
+    let options = || OpenOptions {
+        tunnels: Arc::new(TunnelPool::new()),
+        known_hosts: KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: user.join("known_hosts"),
+        },
+        interaction: Arc::new(NonInteractive),
+        password: Some(Secret::new("typed")),
+        read_only_session: false,
+    };
+    let results = || Arc::new(ResultStore::new());
+    // The tab, on `other`: what it was opened from does not matter to where it goes back.
+    write("user/connections/pg.toml", &connection("other", "app"));
+    let (a_then, b_then) = read();
+    let tab = open_connection(connected(&a_then, &b_then), &engines, options(), results())
+        .await
+        .expect("opening the tab");
+
+    write("user/connections/pg.toml", &connection("app", "other"));
+    let at_first = connected(&a, &b);
+    let kind = at_first.kind.as_ref().expect("its type");
+    assert!(kind.safeguards.confirm_execution && kind.safeguards.manual_commit);
+    assert_eq!(at_first.masking.required, ["*card*"]);
+    let configuration = Configuration {
+        config: &b,
+        open: &[&a, &b],
+        trust: &trust,
+        backend: &SystemBackend,
+    };
+    let back = change_session_database(&tab, "app", &configuration, &engines, options(), results())
+        .await
+        .expect("going back");
+    assert_eq!(back.resolved.params.database, "app");
+    assert_eq!(
+        back.resolved.kind.as_ref().map(|kind| kind.safeguards),
+        Some(kind.safeguards)
+    );
+    assert_eq!(back.resolved.masking, at_first.masking);
+    back.close().await;
+    tab.close().await;
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// SDB-859: which connection a database belongs to is asked with every open folder too. Two
+/// personal connections go through the network profile of a folder that is not the one shown.
+#[tokio::test]
+async fn a_databases_owner_is_found_through_another_open_folders_network_profile() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let base = std::env::temp_dir().join(format!("spelaion-owner-folders-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let write = |relative: &str, content: &str| {
+        let path = base.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    };
+    let connection = |database: &str, other: &str, tunnel: &str| {
+        format!(
+            "schema_version = 1\nengine = \"postgres\"\nhost = \"db.internal\"\ndatabase = \"{database}\"\ndatabases = [\"{other}\"]\nuser = \"app\"\n{tunnel}"
+        )
+    };
+    write("user/connections/pg.toml", &connection("app", "other", ""));
+    // The same server, user and database by another way in: not the same login.
+    write(
+        "user/connections/away.toml",
+        &connection("other", "app", "tunnel = \"jump\"\n"),
+    );
+    write(
+        "a/.spelaion/tunnels/jump.toml",
+        "schema_version = 1\n[[hops]]\nhost = \"127.0.0.1\"\nport = 1\nuser = \"ops\"\nauth = [\"agent\"]\n",
+    );
+    write(
+        "b/.spelaion/connections/local.toml",
+        "schema_version = 1\nengine = \"sqlite\"\ndatabase = \"b.db\"\n",
+    );
+    let user = base.join("user");
+    let a = load(Some(&base.join("a")), &user);
+    let b = load(Some(&base.join("b")), &user);
+    let mut trust = TrustStore::load(&user).unwrap();
+    trust.trust(&a).unwrap();
+    trust.trust(&b).unwrap();
+    let open = [&a, &b];
+    let resolved = Resolver::new(&b, &trust, &SystemBackend)
+        .with_open_folders(&open)
+        .resolve(&personal("pg"))
+        .unwrap();
+    let engines = Engines::builtin().with_driver(Arc::new(Logins::default()));
+    let options = OpenOptions {
+        tunnels: Arc::new(TunnelPool::new()),
+        known_hosts: KnownHosts {
+            team_files: Vec::new(),
+            user_file: None,
+            app_file: user.join("known_hosts"),
+        },
+        interaction: Arc::new(NonInteractive),
+        password: None,
+        read_only_session: false,
+    };
+    let own = open_connection(resolved, &engines, options, Arc::new(ResultStore::new()))
+        .await
+        .expect("opening");
+    let configuration = Configuration {
+        config: &b,
+        open: &open,
+        trust: &trust,
+        backend: &SystemBackend,
+    };
+    assert_eq!(database_owner(&own, "other", &configuration), None);
+    own.close().await;
     let _ = std::fs::remove_dir_all(&base);
 }
 

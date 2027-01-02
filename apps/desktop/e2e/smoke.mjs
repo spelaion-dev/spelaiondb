@@ -2548,6 +2548,65 @@ try {
     await second.close();
   }
 
+  step("a personal connection keeps what another open folder asks before running when its tab goes back to its own database (SDB-876, SDB-859)");
+  {
+    const { fakePostgres } = await import("./fakePostgres.mjs");
+    const tabsBefore = await page.locator(".tabbar .tab").count();
+    const shownPanel = page.locator(".tab-panel:not([hidden])");
+    const picker = shownPanel.locator('select[name="tab-database"]');
+    const server = await fakePostgres(["orders", "billing"]);
+    const file = join(userDir, "connections", "strict.toml");
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `schema_version = 1\nname = "Strict personal"\nengine = "postgres"\nhost = "127.0.0.1"\nport = ${server.port}\nenv = "dev"\ndatabase = "orders"\ndatabases = ["billing"]\nuser = "me"\npassword = { secret = "prompt" }\n[tls]\nmode = "disable"\n`);
+    // The first folder asks before a run on the connection's type; the one shown, the last, does not.
+    const folders = ["strict-repo", "plain-repo"];
+    for (const name of folders) {
+      const settings = join(userDir, name, ".spelaion");
+      mkdirSync(join(settings, "connections"), { recursive: true });
+      writeFileSync(join(settings, "connections", "local.toml"), `schema_version = 1\nname = "Local ${name}"\nengine = "sqlite"\ndatabase = "local.db"\n`);
+      if (name === "strict-repo") writeFileSync(join(settings, "connection-types.toml"), "schema_version = 1\n\n[types.dev]\nconfirm_execution = true\n");
+      await addFolderFromMenu(join(userDir, name));
+      await page.getByRole("group", { name: `Connections of ${name}` }).getByRole("button", { name: "Review and trust" }).click();
+      const trust = page.getByRole("dialog", { name: "Trust this repository?" });
+      await trust.getByRole("button", { name: "Trust", exact: true }).click();
+      await trust.waitFor({ state: "detached" });
+    }
+    await page.locator(".connection-row", { hasText: "Strict personal" }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "New query", exact: true }).click();
+    const password = page.getByRole("dialog").filter({ hasText: "Password for Strict personal" });
+    await password.getByLabel("Password", { exact: true }).fill("typed");
+    await password.getByRole("button", { name: "Connect", exact: true }).click();
+    await password.waitFor({ state: "detached" });
+    const text = "select 1 as sdb_876";
+    for (const [n, database] of ["orders", "billing", "orders"].entries()) {
+      if (n > 0) await picker.selectOption(database);
+      await page.waitForFunction((name) => {
+        const select = document.querySelector('.tab-panel:not([hidden]) select[name="tab-database"]');
+        return select !== null && !select.disabled && select.value === name;
+      }, database);
+      await shownPanel.locator(".status-connected").waitFor();
+      await shownPanel.locator(".cm-content").click();
+      await page.keyboard.press("Control+A");
+      await page.keyboard.insertText(text);
+      await page.keyboard.press("Control+Enter");
+      const asks = page.getByRole("dialog", { name: "Run these statements?" });
+      await asks.waitFor();
+      await asks.getByRole("button", { name: "Cancel", exact: true }).click();
+      await asks.waitFor({ state: "detached" });
+      assert.ok(!server.asked.some((sql) => sql.includes("sdb_876")), `nothing runs on ${database} before the answer`);
+    }
+    await page.locator(".tabbar .tab.active .close").click();
+    const unsaved = page.getByRole("dialog").getByRole("button", { name: /^(Don't save|Discard|Close without saving)/ });
+    await page.waitForFunction((n) => document.querySelectorAll(".tabbar .tab").length === n || document.querySelector('[role="dialog"]') !== null, tabsBefore);
+    if (await unsaved.count()) await unsaved.click();
+    await page.waitForFunction((n) => document.querySelectorAll(".tabbar .tab").length === n, tabsBefore);
+    rmSync(file);
+    for (const name of folders) await closeFolderFromMenu(name);
+    await page.locator(".connection-row", { hasText: "Strict personal" }).waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.querySelectorAll(".folder-group").length === 0);
+    await server.close();
+  }
+
   step("move a repository connection between folders: drag and drop, Move to folder…, still trusted");
   const shopBefore = readFileSync(shopFile, "utf8");
   const movedShop = join(demo, ".spelaion", "connections", "docker", "shop.toml");
