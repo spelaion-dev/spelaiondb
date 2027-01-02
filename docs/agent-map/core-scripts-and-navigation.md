@@ -147,7 +147,10 @@
   (`session_source::carried_password`), else `OpenError::PasswordRequired` before anything is
   reached (SDB-853, `tests/session_source.rs`). When that file does not resolve (a repository's
   change not reviewed, a variable not defined) and it still names the database as its own, it is
-  `OtherDatabaseError::Unusable` with the reason, never `NotNamed` (SDB-865). `file_opens_database` is whether a file still
+  `OtherDatabaseError::Unusable` with the reason, never `NotNamed` (SDB-865). Everything there is
+  resolved with `Configuration::resolver`, which reads every open folder (`Configuration::open`), so
+  a personal connection keeps what another folder tightens (ADR-075, SDB-876); never make a
+  `Resolver` of its own in this file. `file_opens_database` is whether a file still
   opens a database, for restored tabs (`open_tabs.rs`, `RestoreNote::DatabaseMissing`).
   `tests/postgres_other_databases.rs` opens one through the two-hop
   tunnel and tries each refusal; `spelaion-mcp`'s tests keep an agent on `all_databases` to

@@ -300,6 +300,9 @@
   (`pinnable_known_hosts`), so the fixed file is reviewed as new. A network profile it names is a personal one first, else the one open
   folder's that has it (`Resolver::network_profile`), refused, naming the folders, when
   several have it. A tunnel carries the folder whose profile it is (`ResolvedTunnel::folder`).
-  Without `with_open_folders`, or with one folder, it is today's resolver. Any change there
+  Without `with_open_folders`, or with one folder, it is today's resolver. Whoever resolves a saved
+  connection to open it gives them: `connect`, `from_source`, a task's run, the form's test and
+  `Configuration::resolver` (SDB-876). Those that do not are right: the MCP server serves one folder,
+  and trust checks, `remember_password` and a network profile's draft read no connection type. Any change there
   needs tests that try to get around it (`tests/several_folders.rs`).
 - User guide (ADR-114): a change to a configuration key, a schema in `schema/` or how repository files are read updates `docs/guide/connections.md` (or its `connections-*.md` pages) or `docs/guide/team.md` in the same pull request; when no page applies, the pull request says why.
