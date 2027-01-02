@@ -25,7 +25,7 @@ export const commands = {
 	/**  Forgets a diagram's model (its tab closed or read it again under another id). */
 	closeDiagram: (diagram: number) => typedError<null, string>(__TAURI_INVOKE("close_diagram", { diagram })),
 	/**
-	 *  The saved diagrams of the open folder's connections, each checked by the core: one that
+	 *  The saved diagrams of the open folders' connections and the personal ones, each checked by the core: one that
 	 *  cannot be read says why.
 	 */
 	savedDiagrams: () => typedError<SavedDiagramItem_Serialize[], string>(__TAURI_INVOKE("saved_diagrams")),
@@ -1326,11 +1326,13 @@ export const commands = {
 	saveConnectionType: (id: string, draft: ConnectionTypeDraft_Deserialize) => typedError<null, string>(__TAURI_INVOKE("save_connection_type", { id, draft })),
 	/**
 	 *  Turns one of the editor's questions off (`waived`) or back on for this user on a type
-	 *  (ADR-098), in their own `connection-types.toml`: from the run dialog's "Don't ask again"
-	 *  and from Settings › Connection types. Refused on a type a team defines, which stays as
-	 *  strict as the team set it.
+	 *  (ADR-098), in their own `connection-types.toml`: from the run dialog's "Don't ask again". The
+	 *  type is the one of the connection of `session`, and `type_id` the one the dialog named: a yes
+	 *  about one never turns the question off on another. Refused on a type a team defines for that
+	 *  connection, which stays as strict as the team set it: another open folder's team says nothing of
+	 *  it (SDB-851).
 	 */
-	setConnectionTypeWaiver: (id: string, question: WaivedQuestionItem, waived: boolean) => typedError<null, string>(__TAURI_INVOKE("set_connection_type_waiver", { id, question, waived })),
+	setConnectionTypeWaiver: (session: string, typeId: string, question: WaivedQuestionItem, waived: boolean) => typedError<null, string>(__TAURI_INVOKE("set_connection_type_waiver", { session, typeId, question, waived })),
 	/**
 	 *  Removes the user's definition of a connection type: a type of their own goes, and a
 	 *  built-in or team one goes back to how the others define it.
@@ -1393,8 +1395,12 @@ export const commands = {
 	pinHistory: (id: number, pinned: boolean) => typedError<boolean, string>(__TAURI_INVOKE("pin_history", { id, pinned })),
 	exportHistory: (job: Channel<JobTicket>, filter: HistoryFilterItem_Deserialize, path: string) => typedError<number, string>(__TAURI_INVOKE("export_history", { job, filter, path })),
 	snippetPage: (search: string, folder: number | null, unfiled: boolean, limit: number, offset: number) => typedError<SnippetItem_Serialize[], string>(__TAURI_INVOKE("snippet_page", { search, folder, unfiled, limit, offset })),
-	snippetFolders: () => typedError<SnippetFolderItem[], string>(__TAURI_INVOKE("snippet_folders")),
-	createSnippetFolder: (name: string) => typedError<number, string>(__TAURI_INVOKE("create_snippet_folder", { name })),
+	snippetFolders: () => typedError<SnippetFolderItem_Serialize[], string>(__TAURI_INVOKE("snippet_folders")),
+	/**
+	 *  A folder for saved queries: for those of the open folder `repository` (its root), or for the
+	 *  personal ones without it (SDB-851).
+	 */
+	createSnippetFolder: (name: string, repository: string | null) => typedError<number, string>(__TAURI_INVOKE("create_snippet_folder", { name, repository })),
 	moveSnippet: (id: number, folder: number | null) => typedError<null, string>(__TAURI_INVOKE("move_snippet", { id, folder })),
 	setHistoryEnabled: (connection: ConnectionKeyItem_Deserialize, enabled: boolean) => typedError<null, string>(__TAURI_INVOKE("set_history_enabled", { connection, enabled })),
 	/**
@@ -1576,8 +1582,8 @@ export const commands = {
 	getExplorerFilter: (connection: ConnectionKeyItem_Deserialize) => typedError<ExplorerFilterItem, string>(__TAURI_INVOKE("get_explorer_filter", { connection })),
 	setExplorerFilter: (connection: ConnectionKeyItem_Deserialize, filter: ExplorerFilterItem) => typedError<null, string>(__TAURI_INVOKE("set_explorer_filter", { connection, filter })),
 	/**
-	 *  The explorer's bookmarks (ADR-026) of the personal connections and of the open workspace's,
-	 *  for the connections that exist now.
+	 *  The explorer's bookmarks (ADR-026) of the personal connections and of every open folder's
+	 *  (ADR-075), for the connections that exist now.
 	 */
 	listBookmarks: () => typedError<BookmarkItem_Serialize[], string>(__TAURI_INVOKE("list_bookmarks")),
 	addBookmark: (bookmark: BookmarkItem_Deserialize) => typedError<null, string>(__TAURI_INVOKE("add_bookmark", { bookmark })),
@@ -5527,9 +5533,10 @@ export type KubeEditor = KubeEditor_Serialize | KubeEditor_Deserialize;
 export type KubeEditor_Deserialize = 
 /**
  *  The connection form's Kubernetes tab; `editing` is the connection's identity, and
- *  `profile` the Kubernetes network profile it uses, whose settings come first.
+ *  `profile` the Kubernetes network profile it uses, whose settings come first. `repository`
+ *  is the open folder a new one is saved into (its root; `None`: the shown folder, ADR-075).
  */
-{ kind: "connection"; personal: boolean; editing?: ConnectionKeyItem_Deserialize | null; profile?: string | null } | 
+{ kind: "connection"; personal: boolean; editing?: ConnectionKeyItem_Deserialize | null; repository?: string | null; profile?: string | null } | 
 /**
  *  The network profile editor; `editing` is the profile's name, and `repository` the open
  *  folder whose profile it edits (its root; `None`: the shown folder, ADR-075).
@@ -5543,9 +5550,10 @@ export type KubeEditor_Deserialize =
 export type KubeEditor_Serialize = 
 /**
  *  The connection form's Kubernetes tab; `editing` is the connection's identity, and
- *  `profile` the Kubernetes network profile it uses, whose settings come first.
+ *  `profile` the Kubernetes network profile it uses, whose settings come first. `repository`
+ *  is the open folder a new one is saved into (its root; `None`: the shown folder, ADR-075).
  */
-{ kind: "connection"; personal: boolean; editing: ConnectionKeyItem_Serialize | null; profile: string | null } | 
+{ kind: "connection"; personal: boolean; editing: ConnectionKeyItem_Serialize | null; repository: string | null; profile: string | null } | 
 /**
  *  The network profile editor; `editing` is the profile's name, and `repository` the open
  *  folder whose profile it edits (its root; `None`: the shown folder, ADR-075).
@@ -9096,10 +9104,22 @@ export type SkippedSetupItem = {
 	message: string,
 };
 
-export type SnippetFolderItem = {
+export type SnippetFolderItem = SnippetFolderItem_Serialize | SnippetFolderItem_Deserialize;
+
+export type SnippetFolderItem_Deserialize = {
 	id: number,
 	name: string,
 	personal: boolean,
+	/**  The open folder whose queries it holds (its root, ADR-075); `None`: the personal ones. */
+	repository?: string | null,
+};
+
+export type SnippetFolderItem_Serialize = {
+	id: number,
+	name: string,
+	personal: boolean,
+	/**  The open folder whose queries it holds (its root, ADR-075); `None`: the personal ones. */
+	repository: string | null,
 };
 
 /**  A saved query; `connection` is empty when it was saved without one. */
@@ -9116,6 +9136,8 @@ export type SnippetItem_Deserialize = {
 	updatedMs: number,
 	/**  Saved outside any repository: visible from every workspace. */
 	personal: boolean,
+	/**  The open folder it is kept with (its root, ADR-075); `None` for a personal one. */
+	repository?: string | null,
 	folderId?: number | null,
 };
 
@@ -9130,6 +9152,8 @@ export type SnippetItem_Serialize = {
 	updatedMs: number,
 	/**  Saved outside any repository: visible from every workspace. */
 	personal: boolean,
+	/**  The open folder it is kept with (its root, ADR-075); `None` for a personal one. */
+	repository: string | null,
 	folderId: number | null,
 };
 

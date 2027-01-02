@@ -3,9 +3,11 @@
 //! whether one still waits and what an answer means; these commands list them, pass a click on
 //! and tell the page when one arrives or stops waiting. The statement is never written here.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use spelaion_config::TrustStore;
+use spelaion_config::{Config, TrustStore};
 use spelaion_core::approval::{
     AnswerError, ApprovalDecision, ApprovalEnd, ApprovalEvent, ApprovalId, ApprovalState,
     Approvals, PendingApproval,
@@ -203,10 +205,13 @@ pub fn forward(approvals: &Approvals, app: tauri::AppHandle) {
     });
 }
 
-/// The badge of the type the request names, from the configuration of the folder the server
-/// runs for when it is open here, or the one shown.
-async fn type_badge(
-    state: &AppState,
+/// The badge of the type the request names, from the configuration of the folder the server runs
+/// for. When that one is not open here there is none, only the type's name: another folder may give
+/// that name another colour, or not call it production (SDB-851). A server that runs for no folder
+/// has the user's own types and the built-in ones.
+pub(crate) fn type_badge(
+    open: &[Arc<Config>],
+    shown: &Config,
     trust: Option<&TrustStore>,
     workspace: Option<&str>,
     name: &str,
@@ -215,20 +220,18 @@ async fn type_badge(
     if name.trim().is_empty() {
         return None;
     }
-    let open = state.open_configs().await;
-    let config = match open.iter().find(|config| {
-        workspace.is_some()
-            && config
-                .workspace_root
-                .as_ref()
-                .map(|root| root.display().to_string())
-                .as_deref()
-                == workspace
-    }) {
-        Some(config) => config.clone(),
-        None => state.config().await,
+    let types = match workspace {
+        Some(workspace) => {
+            let config = open.iter().find(|config| {
+                config
+                    .workspace_root
+                    .as_ref()
+                    .is_some_and(|root| root.display().to_string() == workspace)
+            })?;
+            spelaion_config::ConnectionTypes::load(config, trust)
+        }
+        None => spelaion_config::ConnectionTypes::load_open(&[], shown, trust),
     };
-    let types = spelaion_config::ConnectionTypes::load(&config, trust);
     let found = types
         .get(name)
         .or_else(|| types.all().iter().find(|kind| kind.name == name))?;
@@ -248,12 +251,12 @@ async fn item(
 ) -> PendingApprovalItem {
     let request = pending.request;
     let connection_type = type_badge(
-        state,
+        &state.open_configs().await,
+        &*state.config().await,
         trust,
         request.workspace.as_deref(),
         &request.connection_type,
-    )
-    .await;
+    );
     PendingApprovalItem {
         id: pending.id.0,
         statement: request.statement,

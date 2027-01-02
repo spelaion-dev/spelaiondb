@@ -74,6 +74,8 @@ function withCurrent(state: Loaded<string[]>, current: string): string[] {
 
 type ConnectionProps = {
   mode: "connection";
+  /** The open folder (its root) a new connection is saved into; null for a personal one. */
+  repository: string | null;
   enabled: boolean;
   onEnabled(enabled: boolean): void;
   editing: ConnectionKey | null;
@@ -134,10 +136,10 @@ export function KubernetesTab(
   /** A change resets what depends on it, except what the profile sets. */
   const set = (patch: Partial<KubernetesDraftItem>) => onChange(withoutProfileFields({ ...value, ...patch }, shared));
   const editor: KubeEditor = props.mode === "connection"
-    ? { kind: "connection", personal: props.personal, editing: props.editing, profile: props.profile || null }
+    ? { kind: "connection", personal: props.personal, editing: props.editing, repository: props.repository, profile: props.profile || null }
     : { kind: "profile", personal: props.personal, editing: props.editing, repository: props.repository };
   const profileKey = connection ? connection.profile : "";
-  const editingText = props.mode === "connection" ? (props.editing ? connectionTag(props.editing) : "") : `${props.repository ?? ""}|${props.editing ?? ""}`;
+  const editingText = props.mode === "connection" ? (props.editing ? connectionTag(props.editing) : (props.repository ?? "")) : `${props.repository ?? ""}|${props.editing ?? ""}`;
   const provenance = `${props.personal}|${editingText}|${props.trusted}|${profileKey}`;
   const contexts = useKubectl(enabled, `${provenance}|${tools}`, () => call(commands.kubeContexts(value, editor)));
   const namespaces = useKubectl(enabled, `${provenance}|${tools}|${value.context}`, () => call(commands.kubeNamespaces(value, editor)));

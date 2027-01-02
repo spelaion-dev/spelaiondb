@@ -2204,7 +2204,7 @@ try {
     await page.evaluate(() => { window.fetch = window.__spelaionRealFetch; delete window.__spelaionRealFetch; });
   }
 
-  step("two folders with a connection of the same id: a tab opened from one, its suggestions and its saved queries stay on its own database, and none opens once its folder is closed (SDB-846)");
+  step("two folders with a connection of the same id: a tab opened from one, its suggestions, saved queries, bookmarks and saved diagrams stay on its own database, and none opens once its folder is closed (SDB-846, SDB-851)");
   {
     // Each with `notes.toml` on its own `notes.db`, with a table only that one has. The folder
     // opened last is the one the core reads when nothing names another.
@@ -2286,17 +2286,78 @@ try {
     await saved.waitFor({ state: "detached" });
     assert.match(await shownPanel.getByRole("combobox", { name: "Connection", exact: true }).evaluate((select) => select.selectedOptions[0].text), new RegExp(one.label));
     await page.getByRole("button", { name: "Saved queries", exact: true }).click();
+    // A folder for saved queries is made for the open folder chosen, not for the one opened last,
+    // and a query moves only into its own folder's (SDB-851).
+    for (const twin of twins) {
+      await saved.getByRole("button", { name: "New folder…", exact: true }).click();
+      const made = page.getByRole("dialog", { name: "New saved-query folder" });
+      await made.getByLabel("Folder name").fill(`Kept by ${twin.name}`);
+      assert.ok(await made.getByRole("radio", { name: two.name, exact: true }).isChecked(), "the folder opened last is offered first");
+      await made.getByRole("radio", { name: twin.name, exact: true }).check();
+      if (twin === one) await shot("sdb-851-new-query-folder");
+      await made.getByRole("button", { name: "Create folder", exact: true }).click();
+      await made.waitFor({ state: "detached" });
+      await saved.getByRole("combobox", { name: "Folder", exact: true }).locator("option", { hasText: `Kept by ${twin.name} · ${twin.name}` }).waitFor({ state: "attached" });
+    }
     await entry.getByText("Organize", { exact: true }).click();
+    const moveTo = entry.getByRole("combobox", { name: "Move Twin query to folder" });
+    assert.deepEqual((await moveTo.locator("option").allInnerTexts()).slice(1), [`Kept by ${one.name}`]);
+    await moveTo.selectOption({ label: `Kept by ${one.name}` });
+    await entry.locator(".history-meta", { hasText: `Kept by ${one.name}` }).waitFor();
+    if (!(await entry.getByRole("button", { name: "Delete", exact: true }).isVisible())) await entry.getByText("Organize", { exact: true }).click();
     await entry.getByRole("button", { name: "Delete", exact: true }).click();
     await page.getByRole("dialog", { name: "Delete saved query?" }).getByRole("button", { name: "Delete saved query", exact: true }).click();
     await entry.waitFor({ state: "detached" });
     await page.getByRole("button", { name: "Close saved queries" }).click();
+    // Each folder's bookmark is listed and opens in its own connection (SDB-851).
+    for (const twin of twins) {
+      const schema = twinGroup(twin).getByRole("treeitem", { name: "main", exact: true });
+      if ((await schema.getAttribute("aria-expanded")) !== "true") await schema.click();
+      const tables = twinGroup(twin).getByRole("treeitem", { name: "Tables", exact: true });
+      if ((await tables.getAttribute("aria-expanded")) !== "true") await tables.click();
+      await twinGroup(twin).getByRole("treeitem", { name: twin.table, exact: true }).click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Add bookmark" }).click();
+      const bookmark = page.getByRole("treeitem", { name: `Bookmark ${twin.table}: open it`, exact: true });
+      await bookmark.waitFor();
+      assert.equal(await bookmark.locator(".muted").innerText(), `${twin.label} · main`);
+    }
+    // And its saved diagram: the core lists it with its own connection's folder.
+    for (const twin of twins) {
+      await twinGroup(twin).getByRole("treeitem", { name: twin.table, exact: true }).click({ button: "right" });
+      await page.getByRole("menuitem", { name: "ER diagram of related tables" }).click();
+      await page.locator(".tabbar .tab.active", { hasText: `${twin.table} · ER diagram` }).waitFor();
+      await shownPanel.getByRole("button", { name: "Save", exact: true }).click();
+      const saveDiagram = page.getByRole("dialog", { name: "Save the diagram" });
+      await saveDiagram.getByRole("textbox").fill(`Diagram of ${twin.name}`);
+      await saveDiagram.getByRole("button", { name: "Save", exact: true }).click();
+      await page.locator(".tabbar .tab.active", { hasText: `Diagram of ${twin.name}` }).waitFor();
+      await page.keyboard.press("Control+w");
+      await page.locator(".tabbar .tab", { hasText: `Diagram of ${twin.name}` }).waitFor({ state: "detached" });
+    }
+    const diagrams = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("saved_diagrams"));
+    const kept = diagrams.filter((item) => item.name.startsWith("Diagram of twin-"));
+    assert.deepEqual(kept.map((item) => [item.name, item.connection.folder.split(/[\\/]/).pop()]).sort(), twins.map((twin) => [`Diagram of ${twin.name}`, twin.name]).sort());
+    // The palette opens the one of the folder that is not shown, on that folder's table.
+    await page.keyboard.press("Control+Shift+P");
+    const diagramPalette = page.getByRole("dialog", { name: "Command palette" });
+    await diagramPalette.getByRole("combobox").fill(`Diagram of ${one.name}`);
+    await diagramPalette.locator(".palette-item", { hasText: "Saved ER diagram" }).filter({ hasText: one.label }).first().click();
+    await page.locator(".tabbar .tab.active", { hasText: `Diagram of ${one.name}` }).waitFor();
+    await shownPanel.locator(".er-node", { hasText: one.table }).first().waitFor();
+    assert.equal(await shownPanel.locator(".er-gone").count(), 0, "read from its own database");
+    await page.keyboard.press("Control+w");
+    await page.locator(".tabbar .tab", { hasText: `Diagram of ${one.name}` }).waitFor({ state: "detached" });
     // Its folder closed, its sessions make no other: never one on the folder that is still open.
     const asked = await page.evaluate(() => window.__spelaionFromSession);
     assert.ok(asked.some((call) => call.editor), "a tab was opened from the explorer's session");
     assert.ok(asked.some((call) => !call.editor), "the suggestions were read from the tab's session");
     await closeFolderFromMenu(one.name);
     await twinGroup(one).waitFor({ state: "detached" });
+    // Its bookmark and its diagram went with it; the other folder's stay.
+    await page.getByRole("treeitem", { name: `Bookmark ${one.table}: open it`, exact: true }).waitFor({ state: "detached" });
+    await page.getByRole("treeitem", { name: `Bookmark ${two.table}: open it`, exact: true }).waitFor();
+    const left = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("saved_diagrams"));
+    assert.deepEqual(left.map((item) => item.name).filter((name) => name.startsWith("Diagram of twin-")), [`Diagram of ${two.name}`]);
     const after = await page.evaluate(async (calls) => {
       const answers = [];
       for (const source of new Set(calls.map((call) => call.source))) {
@@ -9368,6 +9429,41 @@ try {
     await page.locator(".connection-row", { hasText: "Compare A" }).waitFor({ state: "detached" });
   }
 
+  step("don't ask again: given another type while it is open, a connection turns nothing off on the type it was opened with (SDB-851)");
+  {
+    const name = "Type changed";
+    const typesFile = join(userDir, "connection-types.toml");
+    const typesBefore = existsSync(typesFile) ? readFileSync(typesFile, "utf8") : null;
+    const twoTypes = `${typesBefore ?? "schema_version = 1\n"}\n[types.staging]\nname = "Staging"\nconfirm_data_changes = true\n`;
+    writeFileSync(typesFile, twoTypes);
+    await productionConnection(name, "type-changed.sqlite", "CREATE TABLE items (id INTEGER PRIMARY KEY);");
+    const typed = await newQuery(name, "insert into items values (1);");
+    await typed.locator(".status-connected").waitFor();
+    // Another type that asks too: the session goes on as it was opened, as Production.
+    await (await connectionMenu(name)).getByRole("menuitem", { name: "Edit…" }).click();
+    const form = page.locator(".modal.wizard");
+    await form.getByRole("tab", { name: "Options" }).click();
+    await form.getByRole("combobox", { name: "Connection type", exact: true }).selectOption({ label: "Staging" });
+    await form.getByRole("button", { name: "Save changes" }).click();
+    await form.waitFor({ state: "detached" });
+    await run(typed);
+    const asked = page.getByRole("dialog", { name: "Run these statements?" });
+    await asked.getByRole("button", { name: "Run, and don't ask again on Staging" }).click();
+    await asked.getByRole("alert").filter({ hasText: "the connection's type changed after it was opened as Production" }).waitFor();
+    await shot("sdb-851-type-changed");
+    assert.equal(readFileSync(typesFile, "utf8"), twoTypes, "nothing is turned off, on either type");
+    await asked.getByRole("button", { name: "Cancel" }).click();
+    await asked.waitFor({ state: "detached" });
+    const { DatabaseSync } = await import("node:sqlite");
+    const after = new DatabaseSync(join(userDir, "type-changed.sqlite"), { readOnly: true });
+    assert.equal(after.prepare("SELECT count(*) AS n FROM items").get().n, 0, "nothing ran");
+    after.close();
+    await page.keyboard.press("Control+w");
+    await deleteConnection(name);
+    if (typesBefore === null) rmSync(typesFile);
+    else writeFileSync(typesFile, typesBefore);
+  }
+
   // Needs (e2e/steps.mjs): on a Shop query tab, which this step only needs open.
   step("query parameters: :name values asked once, written in by the core", { needs: ["foreign keys: open the re", "SQLite: aggregation"] });
   await replaceQuery(panel, "select :name as who, :n + 1 as next, :name || '!' as again;");
@@ -15372,7 +15468,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await wizard.getByRole("button", { name: "Cancel" }).click();
   await wizard.waitFor({ state: "detached" });
 
-  step("Settings → Network: a range of local ports for tunnels");
+  // Needs (e2e/steps.mjs): "PG through wizard tunnel" and its profile.
+  step("Settings → Network: a range of local ports for tunnels", { needs: ["SSH tunnel editor: two hops"] });
   await withSettings("network", async (settings) => {
     await settings.getByLabel("Lowest port").fill("20000");
     await settings.getByLabel("Highest port").fill("20100");
@@ -15859,8 +15956,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
   await page.locator(".connection-row", { hasText: "Shop copy" }).waitFor({ state: "detached" });
   assert.ok(!existsSync(join(userDir, "connections", "shop-copy.toml")));
 
-  // Needs (e2e/steps.mjs): finds PG through proxy, which the SOCKS5 step made.
-  step("import from DBeaver: its files (made here, never the user's), passwords kept out", { needs: ["a SOCKS5 proxy alone as the tunnel: its password asked, never stored in a file"] });
+  // Needs (e2e/steps.mjs): finds PG through proxy, which the SOCKS5 step made, and Docker PG (edited).
+  step("import from DBeaver: its files (made here, never the user's), passwords kept out", { needs: ["a SOCKS5 proxy alone as the tunnel: its password asked, never stored in a file", "edit a connection: same file, comments of the form kept"] });
   {
     // A DBeaver workspace like the one DBeaver writes, credentials encrypted the same way.
     const dbeaverDir = join(userDir, "dbeaver", "General", ".dbeaver");
@@ -15983,8 +16080,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.evaluate(() => delete window.__spelaionImportDirs);
   }
 
-  // Needs (e2e/steps.mjs): finds analytics, which the DuckDB step made.
-  step("import from DataGrip: files a real DataGrip wrote (the repository's fixtures), duplicates and what is not imported", { needs: ["DuckDB: a new database file, nested types as DuckDB writes them, two tabs on one file"] });
+  // Needs (e2e/steps.mjs): finds analytics, which the DuckDB step made, and DBeaver's connections.
+  step("import from DataGrip: files a real DataGrip wrote (the repository's fixtures), duplicates and what is not imported", { needs: ["DuckDB: a new database file, nested types as DuckDB writes them, two tabs on one file", "import from DBeaver: its files"] });
   {
     // SPELAION_JETBRAINS_DIR points the app at the fixtures' JetBrains folder (SSH
     // configurations), never the user's; the project is picked like a folder.
@@ -16138,7 +16235,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
     await page.evaluate(() => delete window.__spelaionImportDirs);
   }
 
-  step("import from MySQL Workbench: the connections.xml a real Workbench wrote, its group, SSH tunnel, TLS and what is not imported");
+  // Needs (e2e/steps.mjs): finds "Shop MySQL", which the DataGrip import made.
+  step("import from MySQL Workbench: the connections.xml a real Workbench wrote, its group, SSH tunnel, TLS and what is not imported", { needs: ["import from DataGrip: files a real DataGrip wrote"] });
   {
     // SPELAION_WORKBENCH_DIR is Workbench's folder here: nothing to pick.
     await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
@@ -17530,6 +17628,8 @@ where variable_name = 'Ssl_cipher' and variable_value <> '';`,
       await input.press("Enter");
       await input.waitFor({ state: "detached" });
     };
+    // The end of this step reads the history, which an earlier step may have left off.
+    await setHistorySaving("Shop (SQLite)", true);
     // Close all (Ctrl+Shift+W); a tab left with a transaction or a running query would ask.
     await page.keyboard.press("Control+Shift+W");
     await page.waitForFunction(() => document.querySelectorAll(".tabbar .tab").length === 0 || document.querySelector('[role="dialog"] .modal-actions .danger'));

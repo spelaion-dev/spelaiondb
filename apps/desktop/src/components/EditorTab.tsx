@@ -168,8 +168,8 @@ type PressedRun =
 
 /** The type whose data change questions this user may turn off from the run dialog: only one
  *  the core says is waivable and that asks before data changes (ADR-098). */
-function waiverOf(kind: ConnectionTypeItem | null | undefined): RiskWaiver | undefined {
-  return kind && kind.waivable && kind.safeguards.confirmDataChanges ? { typeId: kind.id, typeName: kind.name } : undefined;
+function waiverOf(session: string, kind: ConnectionTypeItem | null | undefined): RiskWaiver | undefined {
+  return kind && kind.waivable && kind.safeguards.confirmDataChanges ? { session, typeId: kind.id, typeName: kind.name } : undefined;
 }
 export function EditorTab({ tab }: { tab: Tab }) {
   // Its connection, as the status line, the buttons and the effects below read it (SDB-371).
@@ -584,7 +584,7 @@ export function EditorTab({ tab }: { tab: Tab }) {
       // The core decided the type's safeguards; it refuses unconfirmed edits too.
       if (connection?.kind?.editor.confirmDataChanges) {
         const statements = await call(commands.previewTableEdits(tab.id, result.id, view.schema, view.name));
-        const ok = await useDialogs.getState().askRisks(connection.name, statements.map((sql) => ({ sql, risk: "dataChange" as const })), waiverOf(connection.kind));
+        const ok = await useDialogs.getState().askRisks(connection.name, statements.map((sql) => ({ sql, risk: "dataChange" as const })), waiverOf(tab.id, connection.kind));
         if (!ok) return;
         confirmed = true;
       }
@@ -610,7 +610,7 @@ export function EditorTab({ tab }: { tab: Tab }) {
       let confirmed = false;
       if (connection?.kind?.editor.confirmDataChanges) {
         const statements = await call(commands.previewLoadValueFile(tab.id, result.id, view.schema, view.name, row, column, path));
-        const ok = await useDialogs.getState().askRisks(connection.name, statements.map((sql) => ({ sql, risk: "dataChange" as const })), waiverOf(connection.kind));
+        const ok = await useDialogs.getState().askRisks(connection.name, statements.map((sql) => ({ sql, risk: "dataChange" as const })), waiverOf(tab.id, connection.kind));
         if (!ok) return;
         confirmed = true;
       }
@@ -1366,7 +1366,7 @@ export function EditorTab({ tab }: { tab: Tab }) {
           ...(place ? { place } : {}),
         };
       });
-      if (!(await useDialogs.getState().askRisks(connection?.name ?? "", statements, waiverOf(connection?.kind)))) return;
+      if (!(await useDialogs.getState().askRisks(connection?.name ?? "", statements, waiverOf(tab.id, connection?.kind)))) return;
       confirmed = true;
     }
     // The results stay until the core says which ones the run replaced (its first event): it

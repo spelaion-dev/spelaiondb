@@ -112,14 +112,27 @@ pub async fn snippet_folders(state: State<'_, AppState>) -> CmdResult<Vec<Snippe
                     id: folder.id,
                     name: folder.name,
                     personal: folder.workspace.is_empty(),
+                    repository: Some(folder.workspace).filter(|root| !root.is_empty()),
                 })
                 .collect()
         })
         .map_err(|e| e.to_string())
 }
+/// A folder for saved queries: for those of the open folder `repository` (its root), or for the
+/// personal ones without it (SDB-851).
 #[command]
-pub async fn create_snippet_folder(name: String, state: State<'_, AppState>) -> CmdResult<u32> {
-    let workspace = spelaion_config::repository_scope(&*state.config().await);
+pub async fn create_snippet_folder(
+    name: String,
+    repository: Option<String>,
+    state: State<'_, AppState>,
+) -> CmdResult<u32> {
+    let workspace = match &repository {
+        Some(root) => spelaion_config::repository_scope(&*crate::open_folder_config(
+            &state.open_configs().await,
+            root,
+        )?),
+        None => spelaion_config::folder_scope(None),
+    };
     state
         .history
         .create_snippet_folder(workspace, name)

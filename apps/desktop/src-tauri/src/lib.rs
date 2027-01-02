@@ -187,6 +187,87 @@ fn open_folder_config(open: &[Arc<Config>], root: &str) -> CmdResult<Arc<Config>
         .ok_or_else(|| format!("the folder {root} is not open"))
 }
 
+/// The connection something of the local store was kept with (a bookmark, a saved diagram), by the
+/// `scope` it was kept under and its id: one of the open folder that scope names, or a personal
+/// one. `None` when that folder is not open, or has no such connection now: never another folder's
+/// connection of the same id (SDB-851).
+fn kept_connection(
+    open: &[Arc<Config>],
+    shown: &Arc<Config>,
+    scope: &str,
+    id: &str,
+) -> Option<spelaion_config::ConnectionKey> {
+    let config = if scope == spelaion_config::folder_scope(None) {
+        shown.clone()
+    } else {
+        open_folder_config(open, scope).ok()?
+    };
+    let id = ConnectionId::parse(id);
+    config.connection(&id)?;
+    Some(spelaion_config::ConnectionKey::of(&config, &id)).filter(|key| key.store_scope() == scope)
+}
+
+/// The type `id` as the connection of a session on `folder` has it now, for turning one of its
+/// questions off (ADR-098): with its own folder's team types, or every open folder's for a personal
+/// connection (ADR-075), whichever is shown (SDB-851).
+fn session_type(
+    open: &[Arc<Config>],
+    shown: &Arc<Config>,
+    folder: Option<&Path>,
+    trust: &TrustStore,
+    id: &str,
+) -> CmdResult<spelaion_config::ConnectionType> {
+    let types = match folder {
+        None => spelaion_config::ConnectionTypes::load_open(&config_refs(open), shown, trust),
+        Some(_) => {
+            spelaion_config::ConnectionTypes::load(&*session_config(open, shown, folder)?, trust)
+        }
+    };
+    types
+        .get(id)
+        .cloned()
+        .ok_or_else(|| format!("there is no connection type {id:?}"))
+}
+
+/// Refuses to turn a question off on the type a session was `opened` with, which is what its runs
+/// read, when the dialog `named` another: its connection was given that one since, and the session
+/// goes on with the old one until it connects again (SDB-851).
+fn named_as_opened(opened: &spelaion_config::ConnectionType, named: &str) -> CmdResult<()> {
+    if opened.id == named {
+        return Ok(());
+    }
+    Err(format!(
+        "the connection's type changed after it was opened as {}: connect it again to turn the question off, or run without turning it off",
+        opened.name
+    ))
+}
+
+/// The configuration a new connection's Kubernetes tab reads (ADR-015, ADR-075, SDB-851): the open
+/// folder chosen in "Save in" (`repository`, its root; `None`: the shown one). A personal one's is
+/// the folder its network `profile` comes from, as connecting finds it.
+fn new_kube_config(
+    open: &[Arc<Config>],
+    shown: &Arc<Config>,
+    personal: bool,
+    repository: Option<&str>,
+    profile: Option<&str>,
+) -> CmdResult<Arc<Config>> {
+    if !personal {
+        return form_config(open, shown, repository);
+    }
+    let refs = config_refs(open);
+    let from = profile.and_then(|name| {
+        spelaion_config::personal_connection_profiles(shown, &refs)
+            .into_iter()
+            .find(|(_, profile)| profile.name == name)
+            .map(|(config, _)| spelaion_config::repository_scope(config))
+    });
+    match from {
+        Some(root) if !root.is_empty() => open_folder_config(open, &root),
+        Some(_) | None => Ok(shown.clone()),
+    }
+}
+
 /// The configuration the connection of a session is read from (ADR-075): that of its own folder
 /// (`DesktopSession::folder`) among the `open` ones, or `shown` for a personal connection, which
 /// every folder's configuration has. A folder that is not open any more is an error, never another
@@ -1316,32 +1397,48 @@ async fn delete_connection_type(id: String, state: State<'_, AppState>) -> CmdRe
 }
 
 /// Turns one of the editor's questions off (`waived`) or back on for this user on a type
-/// (ADR-098), in their own `connection-types.toml`: from the run dialog's "Don't ask again"
-/// and from Settings › Connection types. Refused on a type a team defines, which stays as
-/// strict as the team set it.
+/// (ADR-098), in their own `connection-types.toml`: from the run dialog's "Don't ask again". The
+/// type is the one of the connection of `session`, and `type_id` the one the dialog named: a yes
+/// about one never turns the question off on another. Refused on a type a team defines for that
+/// connection, which stays as strict as the team set it: another open folder's team says nothing of
+/// it (SDB-851).
 #[command]
 async fn set_connection_type_waiver(
-    id: String,
+    session: String,
+    type_id: String,
     question: WaivedQuestionItem,
     waived: bool,
     state: State<'_, AppState>,
 ) -> CmdResult<()> {
     state.reload().await;
     let trust = TrustStore::load(&state.user_dir).map_err(|e| e.to_string())?;
-    let config = state.config().await;
-    let types = spelaion_config::ConnectionTypes::load(&config, &trust);
-    let kind = types
-        .get(&id)
-        .ok_or_else(|| format!("there is no connection type {id:?}"))?;
-    if waived && !kind.waivable() {
+    let (opened, folder) = {
+        let sessions = state.sessions.lock().await;
+        let session = sessions
+            .get(&session)
+            .ok_or_else(|| format!("there is no open connection for {session}"))?;
+        let kind = session.open.resolved.kind.clone();
+        (
+            kind.ok_or("this connection has no type")?,
+            session.folder.clone(),
+        )
+    };
+    named_as_opened(&opened, &type_id)?;
+    let kind = session_type(
+        &state.open_configs().await,
+        &state.config().await,
+        folder.as_deref(),
+        &trust,
+        &opened.id,
+    )?;
+    // Both as it is now and as the session was opened with it, which is what its runs read.
+    if waived && !(kind.waivable() && opened.waivable()) {
         return Err(format!(
             "{} is defined by the team's .spelaion/connection-types.toml: its questions stay as the team set them",
             kind.name
         ));
     }
-    let id = kind.id.clone();
-    drop(config);
-    spelaion_config::set_personal_waiver(&state.user_dir, &id, question.into(), waived)
+    spelaion_config::set_personal_waiver(&state.user_dir, &kind.id, question.into(), waived)
         .map_err(|e| e.to_string())?;
     state.reload().await;
     Ok(())
@@ -1727,19 +1824,14 @@ async fn filter_explorer_name(
     Ok(ExplorerFilterItem::from(filter))
 }
 
-/// The explorer's bookmarks (ADR-026) of the personal connections and of the open workspace's,
-/// for the connections that exist now.
+/// The explorer's bookmarks (ADR-026) of the personal connections and of every open folder's
+/// (ADR-075), for the connections that exist now.
 #[command]
 async fn list_bookmarks(state: State<'_, AppState>) -> CmdResult<Vec<BookmarkItem>> {
-    let workspaces = {
-        let config = state.config().await;
-        let mut scopes = vec![spelaion_config::folder_scope(None)];
-        let repository = spelaion_config::repository_scope(&config);
-        if !repository.is_empty() {
-            scopes.push(repository);
-        }
-        scopes
-    };
+    let mut workspaces = vec![spelaion_config::folder_scope(None)];
+    workspaces.extend(library::open_scopes(&state).await);
+    let open = state.open_configs().await;
+    let shown = state.config().await;
     let mut all = Vec::new();
     for workspace in workspaces {
         let bookmarks = state
@@ -1748,15 +1840,7 @@ async fn list_bookmarks(state: State<'_, AppState>) -> CmdResult<Vec<BookmarkIte
             .await
             .map_err(|e| e.to_string())?;
         for bookmark in bookmarks {
-            // Kept under this scope only if the connection of that id is still this scope's.
-            let id = ConnectionId::parse(&bookmark.connection);
-            let key = {
-                let config = state.config().await;
-                config
-                    .connection(&id)
-                    .map(|_| spelaion_config::ConnectionKey::of(&config, &id))
-            };
-            if let Some(key) = key.filter(|key| key.store_scope() == workspace) {
+            if let Some(key) = kept_connection(&open, &shown, &workspace, &bookmark.connection) {
                 all.push(BookmarkItem::stored(
                     bookmark,
                     ConnectionKeyItem::from(&key),
@@ -2499,21 +2583,32 @@ async fn check_kube_editor(
     editor: KubeEditor,
     state: &AppState,
 ) -> CmdResult<spelaion_config::ResolvedKubernetes> {
-    let config = state.config().await;
     let trust = TrustStore::load(&state.user_dir).map_err(|e| e.to_string())?;
+    let open = state.open_configs().await;
+    let shown = state.config().await;
     match editor {
         KubeEditor::Connection {
             personal,
             editing,
+            repository,
             profile: Some(profile),
         } => {
-            // An edited connection in its own folder (ADR-075); a new one in the shown folder.
-            let (config, id) = match &editing {
-                Some(key) => {
-                    let (config, id) = state.connection_config(key).await?;
-                    (config, Some(id))
-                }
-                None => (config.clone(), None),
+            // An edited connection in its own folder (ADR-075); a new one in the one it goes to. A
+            // personal one, in its profile's.
+            let id = match &editing {
+                Some(key) => Some(state.connection_config(key).await?.1),
+                None => None,
+            };
+            let config = match &editing {
+                Some(key) if key.folder.is_some() => state.connection_config(key).await?.0,
+                Some(_) => new_kube_config(&open, &shown, true, None, Some(&profile))?,
+                None => new_kube_config(
+                    &open,
+                    &shown,
+                    personal,
+                    repository.as_deref(),
+                    Some(&profile),
+                )?,
             };
             let resolver = spelaion_config::Resolver::new(&config, &trust, &SystemBackend);
             resolver
@@ -2539,15 +2634,19 @@ async fn check_kube_editor(
         KubeEditor::Connection {
             personal,
             editing,
+            repository,
             profile: None,
         } => {
-            // An edited connection in its own folder (ADR-075); a new one in the shown folder.
+            // An edited connection in its own folder (ADR-075); a new one in the one it goes to.
             let (config, id) = match &editing {
                 Some(key) => {
                     let (config, id) = state.connection_config(key).await?;
                     (config, Some(id))
                 }
-                None => (config.clone(), None),
+                None => (
+                    new_kube_config(&open, &shown, personal, repository.as_deref(), None)?,
+                    None,
+                ),
             };
             spelaion_core::kube::editor_spec(
                 &config,
@@ -8755,6 +8854,161 @@ mod connection_identity_tests {
         assert!(a.problems.is_empty(), "{:?}", a.problems);
         assert!(b.problems.is_empty(), "{:?}", b.problems);
         (a, b, base)
+    }
+
+    /// SDB-851: a bookmark or a saved diagram is of the folder it was kept with, whichever is
+    /// shown, though both folders have a connection of its id; and a personal one of none.
+    #[test]
+    fn what_was_kept_with_a_folder_finds_that_folders_connection() {
+        let (_, _, base) = form_folders("kept");
+        let user = base.join("user");
+        for (file, name) in [
+            ("a/.spelaion/connections/notes.toml", "Notes of a"),
+            ("b/.spelaion/connections/notes.toml", "Notes of b"),
+            ("a/.spelaion/connections/only-a.toml", "Only a"),
+            ("user/connections/mine.toml", "Mine"),
+        ] {
+            let path = base.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let text = format!(
+                "schema_version = 1\nname = \"{name}\"\nengine = \"sqlite\"\ndatabase = \"n.db\"\n"
+            );
+            std::fs::write(path, text).unwrap();
+        }
+        let a = Arc::new(load(Some(&base.join("a")), &user));
+        let b = Arc::new(load(Some(&base.join("b")), &user));
+        let root = |config: &Config| spelaion_config::repository_scope(config);
+        let id = |config: &Config, name: &str| {
+            let entry = config
+                .connections
+                .iter()
+                .find(|c| c.file.name.as_deref() == Some(name));
+            entry.expect(name).id.to_string()
+        };
+        let (notes, only_a, mine) = (id(&a, "Notes of a"), id(&a, "Only a"), id(&a, "Mine"));
+        assert_eq!(notes, id(&b, "Notes of b"));
+
+        // `b` is shown.
+        let open = [a.clone(), b.clone()];
+        let folder = |scope: &str, id: &str| {
+            kept_connection(&open, &b, scope, id).map(|key| key.store_scope())
+        };
+        assert_eq!(folder(&root(&a), &notes), Some(root(&a)));
+        assert_eq!(folder(&root(&b), &notes), Some(root(&b)));
+        assert_eq!(folder(&root(&a), &only_a), Some(root(&a)));
+        assert_eq!(folder(&root(&b), &only_a), None);
+        assert_eq!(folder("", &mine), Some(String::new()));
+        assert_eq!(folder(&root(&a), &mine), None, "kept under another scope");
+        assert_eq!(folder("", &notes), None);
+        // Closed, its things are kept and not shown.
+        assert!(kept_connection(std::slice::from_ref(&b), &b, &root(&a), &notes).is_none());
+        assert!(kept_connection(&[], &b, "", &mine).is_some());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// SDB-851: a question is turned off on the type as the connection's own folder has it. A team
+    /// of another open folder does not refuse it, and its own team does, whichever is shown.
+    #[test]
+    fn the_type_of_a_session_is_its_own_folders() {
+        let (a, b, base) = form_folders("waiver");
+        let mut trust = TrustStore::load(&base.join("user")).unwrap();
+        trust.trust(&a).unwrap();
+        trust.trust(&b).unwrap();
+        let open = [a.clone(), b.clone()];
+        let root = |config: &Config| {
+            spelaion_config::canonical_folder(config.workspace_root.as_deref().unwrap())
+        };
+        for shown in [&a, &b] {
+            let of =
+                |folder: Option<&Path>| session_type(&open, shown, folder, &trust, "staging_a");
+            assert!(!of(Some(&root(&a))).unwrap().waivable());
+            assert!(of(Some(&root(&b))).is_err(), "b has no such type");
+            assert!(
+                !of(None).unwrap().waivable(),
+                "a personal one reads every folder"
+            );
+        }
+        // The personal type of that id is the user's own on `b`, though `a`'s team defines it.
+        std::fs::write(
+            base.join("user/connection-types.toml"),
+            "schema_version = 1\n\n[types.staging_a]\nconfirm_data_changes = true\n",
+        )
+        .unwrap();
+        let user = base.join("user");
+        let a = Arc::new(load(Some(&base.join("a")), &user));
+        let b = Arc::new(load(Some(&base.join("b")), &user));
+        let open = [a.clone(), b.clone()];
+        let of = |config: &Config| {
+            session_type(&open, &a, Some(&root(config)), &trust, "staging_a").unwrap()
+        };
+        assert!(of(&b).waivable());
+        assert!(!of(&a).waivable());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// SDB-851: a connection opened as Production and given another type since still asks as
+    /// Production, and a yes to "don't ask again" on the new one turns nothing off on Production.
+    #[test]
+    fn a_question_is_turned_off_only_on_the_type_the_dialog_named() {
+        let (_, b, base) = form_folders("named");
+        let trust = TrustStore::load(&base.join("user")).unwrap();
+        let types = spelaion_config::ConnectionTypes::load(&b, &trust);
+        let opened = types.get("prod").unwrap();
+        assert!(named_as_opened(opened, "prod").is_ok());
+        let refused = named_as_opened(opened, "staging").unwrap_err();
+        assert!(refused.contains(&opened.name), "{refused}");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// SDB-851: a new connection's Kubernetes tab reads the folder chosen in "Save in", and a
+    /// personal one's the folder its profile comes from.
+    #[test]
+    fn a_new_connections_kubernetes_tab_reads_the_folder_it_goes_into() {
+        let (a, b, base) = form_folders("kube");
+        let open = [a.clone(), b.clone()];
+        let root = |config: &Config| spelaion_config::repository_scope(config);
+        let of = |personal, repository: Option<&str>, profile| {
+            new_kube_config(&open, &b, personal, repository, profile).map(|config| root(&config))
+        };
+        assert_eq!(of(false, Some(&root(&a)), None).unwrap(), root(&a));
+        assert_eq!(
+            of(false, Some(&root(&a)), Some("only-b")).unwrap(),
+            root(&a)
+        );
+        assert_eq!(of(false, None, None).unwrap(), root(&b), "the shown one");
+        assert!(of(false, Some("not open"), None).is_err());
+        assert_eq!(of(true, None, Some("only-a")).unwrap(), root(&a));
+        assert_eq!(of(true, None, Some("mine")).unwrap(), root(&b));
+        assert_eq!(of(true, None, None).unwrap(), root(&b));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// SDB-851: an agent's request shows its type's badge as the folder of its server has it, and
+    /// none when that folder is not open here.
+    #[test]
+    fn the_badge_of_a_request_is_never_another_folders() {
+        let (a, b, base) = form_folders("badge");
+        let mut trust = TrustStore::load(&base.join("user")).unwrap();
+        trust.trust(&a).unwrap();
+        trust.trust(&b).unwrap();
+        let path = |config: &Config| {
+            let root = config.workspace_root.as_deref().unwrap();
+            root.display().to_string()
+        };
+        let badge = |open: &[Arc<Config>], shown: &Config, workspace: Option<&str>, name: &str| {
+            approvals::type_badge(open, shown, Some(&trust), workspace, name).map(|kind| kind.id)
+        };
+        let both = [a.clone(), b.clone()];
+        let only_a = std::slice::from_ref(&a);
+        let staging = Some("staging_a".to_string());
+        assert_eq!(badge(&both, &b, Some(&path(&a)), "Staging A"), staging);
+        assert_eq!(badge(&both, &a, Some(&path(&b)), "Staging A"), None);
+        // `b`'s server, with only `a` open; and a server that runs for no folder.
+        assert_eq!(badge(only_a, &a, Some(&path(&b)), "Staging A"), None);
+        assert_eq!(badge(only_a, &a, Some(&path(&b)), "prod"), None);
+        assert_eq!(badge(only_a, &a, None, "Staging A"), None);
+        assert_eq!(badge(only_a, &a, None, "prod"), Some("prod".into()));
+        let _ = std::fs::remove_dir_all(base);
     }
 
     /// A new repository connection through the network profile `tunnel`.
