@@ -96,6 +96,7 @@ impl Workspace {
     fn configuration(&self) -> Configuration<'_> {
         Configuration {
             config: &self.config,
+            open: &[],
             trust: &self.trust,
             backend: &SystemBackend,
         }

@@ -205,8 +205,17 @@ pub async fn connection_databases(own: &OpenConnection) -> ConnectionDatabases {
 /// to keep a database that has a connection of its own to that connection (ADR-074 point 3).
 pub struct Configuration<'a> {
     pub config: &'a Config,
+    /// Every folder open, in the order they were opened: a personal connection takes from each
+    /// what tightens it (ADR-075), here as when it connects.
+    pub open: &'a [&'a Config],
     pub trust: &'a TrustStore,
     pub backend: &'a dyn SecretBackend,
+}
+
+impl<'a> Configuration<'a> {
+    fn resolver(&self) -> Resolver<'a> {
+        Resolver::new(self.config, self.trust, self.backend).with_open_folders(self.open)
+    }
 }
 
 /// Opens a session on `database` of `own`'s connection, as ADR-074 allows, or says why not.
@@ -334,12 +343,7 @@ fn saved_on(
     own: &ResolvedConnection,
     database: &str,
 ) -> Option<Result<ResolvedConnection, ResolveError>> {
-    let resolved = Resolver::new(
-        configuration.config,
-        configuration.trust,
-        configuration.backend,
-    )
-    .resolve(&own.id);
+    let resolved = configuration.resolver().resolve(&own.id);
     let its_own = match &resolved {
         Ok(saved) => saved.params.database == database,
         Err(_) => configuration
@@ -422,11 +426,7 @@ fn owner(
     own: &ResolvedConnection,
     database: &str,
 ) -> Option<(ConnectionId, String)> {
-    let resolver = Resolver::new(
-        configuration.config,
-        configuration.trust,
-        configuration.backend,
-    );
+    let resolver = configuration.resolver();
     configuration
         .config
         .connections

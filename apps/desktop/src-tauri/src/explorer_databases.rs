@@ -20,7 +20,7 @@ use tauri::{Manager, State};
 
 use crate::dto::{ConnectErrorItem, ConnectionKeyItem, FromSessionOutcome};
 use crate::interaction::AppInteraction;
-use crate::{AppState, CmdResult, DesktopSession, session_config, watch_session};
+use crate::{AppState, CmdResult, DesktopSession, config_refs, session_config, watch_session};
 
 /// A connection that a database opens only as (ADR-074 point 3).
 #[derive(Debug, Clone, Serialize, Type)]
@@ -64,10 +64,16 @@ pub enum ConnectionDatabasesItem {
 }
 
 /// The configuration of the open folder a session's connection belongs to (ADR-075): its
-/// folder's, or the one shown for a personal connection ([`session_config`]).
-async fn folder_config(state: &AppState, folder: Option<&Path>) -> CmdResult<Arc<Config>> {
+/// folder's, or the one shown for a personal connection ([`session_config`]). With it, every open
+/// folder's, which a personal connection reads too.
+async fn folder_config(
+    state: &AppState,
+    folder: Option<&Path>,
+) -> CmdResult<(Arc<Config>, Vec<Arc<Config>>)> {
     let folders = state.folders.read().await;
-    session_config(&folders.configs(), &folders.shown(), folder)
+    let open = folders.configs();
+    let config = session_config(&open, &folders.shown(), folder)?;
+    Ok((config, open))
 }
 
 /// The folder of the session `session`'s connection.
@@ -99,10 +105,12 @@ pub async fn connection_databases(
         },
         ConnectionDatabases::Several(names) => {
             let folder = session_folder(&state, &session).await?;
-            let config = folder_config(&state, folder.as_deref()).await?;
+            let (config, open_folders) = folder_config(&state, folder.as_deref()).await?;
             let trust = TrustStore::load(&state.user_dir).map_err(|e| e.to_string())?;
+            let open_folders = config_refs(&open_folders);
             let configuration = spelaion_core::Configuration {
                 config: &config,
+                open: &open_folders,
                 trust: &trust,
                 backend: &SystemBackend,
             };
@@ -186,10 +194,12 @@ pub async fn change_tab_database(
     };
     // Its own folder's configuration, an `Arc` so no lock is held while the session opens (a
     // tunnel may ask the user).
-    let config = folder_config(&state, connection_folder.as_deref()).await?;
+    let (config, open_folders) = folder_config(&state, connection_folder.as_deref()).await?;
     let trust = TrustStore::load(&state.user_dir).map_err(|e| e.to_string())?;
+    let open_folders = config_refs(&open_folders);
     let configuration = spelaion_core::Configuration {
         config: &config,
+        open: &open_folders,
         trust: &trust,
         backend: &SystemBackend,
     };
@@ -327,10 +337,12 @@ pub async fn connect_database(
     };
     // Its own folder's configuration, an `Arc` so no lock is held while the session opens (a
     // tunnel may ask the user).
-    let config = folder_config(&state, connection_folder.as_deref()).await?;
+    let (config, open_folders) = folder_config(&state, connection_folder.as_deref()).await?;
     let trust = TrustStore::load(&state.user_dir).map_err(|e| e.to_string())?;
+    let open_folders = config_refs(&open_folders);
     let configuration = spelaion_core::Configuration {
         config: &config,
+        open: &open_folders,
         trust: &trust,
         backend: &SystemBackend,
     };
