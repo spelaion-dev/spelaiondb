@@ -2156,11 +2156,11 @@ async fn update_connection(
     let password = password
         .map(|p| spelaion_core::secret_to_keep(draft.engine, Secret::new(p)))
         .transpose()?;
-    {
+    let saved = {
         let (config, id) = state.connection_config(&connection).await?;
         let file = draft.to_file(&config).map_err(|e| e.to_string())?;
         check_setup_before_saving(&state, &config, &file)?;
-        let written = spelaion_config::update_connection_at_revision(
+        spelaion_config::update_connection_at_revision(
             &config,
             &id,
             &draft,
@@ -2168,13 +2168,18 @@ async fn update_connection(
             &SystemBackend,
             &revision,
         )
-        .map_err(|e| e.to_string())?;
-        if id.source == Source::Workspace {
-            state.change_trust(|trust| trust.accept_connection_edit(&config, &id, &written))?;
-        }
-    }
+        .map_err(|e| e.to_string())
+        .and_then(|written| {
+            if id.source != Source::Workspace {
+                return Ok(());
+            }
+            state.change_trust(|trust| trust.accept_connection_edit(&config, &id, &written))
+        })
+    };
+    // Also after an error: when the keychain fails, the file can keep its new server (SDB-885), and
+    // its password must not be used with the old one.
     state.reload().await;
-    Ok(())
+    saved
 }
 
 /// The form mapped to another engine (ADR-030): what still applies is kept, the rest is
