@@ -87,6 +87,10 @@ Part of the [Desktop UI guidelines](../ui-guidelines.md).
   selection's numbers, so nothing empty sits between the grid and it; a table data tab draws the bar as a
   row of its panel above the grid and says how its rows can be edited, "Checking editability…"
   included, in its status line (see "Shape, depth and size").
+- Pending edits whose rows can no longer be edited (the session was lost, or a new one did not
+  read them) stay drawn, and the bar offers Discard and the count of changes, nothing else
+  (SDB-884): they block a new run until they are discarded, so the way to do it is always on
+  screen. "Disconnect and discard" discards them itself.
 - The grid draws its header and its row number column on `--grid-header`, 1px row and column
   separators in `--grid-line`, and the active cell outlined with `--accent` over those lines.
   A column of the table's primary key shows a key before its name in the header, and a column
