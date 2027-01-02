@@ -4,6 +4,10 @@ Project connections and tunnels are plain files in the repository's `.spelaion/`
 them, review them in pull requests, and every colleague gets them with `git pull`. Before using
 them, each person [trusts the repository](team-trust.md).
 
+To start, open the repository with **Open… → Add folder…** and, in the connection form's **Options**
+tab, choose **Project** in **Save in**. If the repository has no `.spelaion/` folder, saving the first
+connection creates it.
+
 The files never hold a password, only where to find one (the keychain, an environment variable,
 1Password, any command). Every key of these files is in the
 [configuration files reference](../reference/configuration.md).

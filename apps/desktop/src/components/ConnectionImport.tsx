@@ -13,7 +13,7 @@ import { errorText } from "../dialogState";
 import { EngineIcon } from "./EngineIcon";
 import { useApp } from "../store";
 import { refreshConnections } from "./Sidebar";
-import { SaveInChoices, defaultRepository } from "./SaveInChoices";
+import { SaveInChoices, defaultRepository, firstFileHint } from "./SaveInChoices";
 
 /** The clients connections can be imported from (the core's `ImportClient`). */
 export type ImportClientId = "dbeaver" | "datagrip" | "tableplus" | "heidisql" | "workbench" | "pgadmin" | "beekeeper";
@@ -83,6 +83,8 @@ export function ConnectionImport(props: {
   const [personal, setPersonal] = useState(!hasWorkspace);
   /** The open folder repository connections go into (its root, ADR-075). */
   const [repository, setRepository] = useState<string | null>(() => defaultRepository(useApp.getState().openFolders));
+  const openFolders = useApp((s) => s.openFolders);
+  const firstFile = personal ? null : firstFileHint(t, openFolders, repository);
   const [savePasswords, setSavePasswords] = useState(true);
   const [folder, setFolder] = useState("");
   const [keepFolders, setKeepFolders] = useState(true);
@@ -382,6 +384,7 @@ export function ConnectionImport(props: {
                 if (!choice.personal) setRepository(choice.repository);
               }}
             />
+            {firstFile && <p className="muted small">{firstFile}</p>}
           </fieldset>
           <fieldset className="conn-import-options">
             <legend>{t("importer.folder")}</legend>

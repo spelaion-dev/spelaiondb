@@ -11,6 +11,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { chooseOpenFile } from "../dialogs";
 import { useKeychain } from "../keychain";
 import { KeychainNote } from "./KeychainNote";
+import { firstFileHint } from "./SaveInChoices";
 import { call, commands, type BeforeDraftItem, type HopDraft, type KubernetesDraftItem, type PasswordMode, type ProxyDraft, type SshAuthItem, type SsmDraftItem, type TunnelDraft, type TunnelItem } from "../api";
 import { useApp, useDialogs } from "../store";
 import { questionOpen } from "../tabState";
@@ -201,7 +202,9 @@ export function TunnelEditor(props: {
   const { t } = useTranslation("connections");
   const workspace = useApp((s) => s.workspace);
   const openFolders = useApp((s) => s.openFolders);
-  const { repository } = mode;
+  // With none named, a new profile may go into the shown folder also before it has a `.spelaion`
+  // (SDB-889).
+  const repository = mode.repository ?? (mode.kind === "add" && !workspace?.workspace ? (openFolders[openFolders.length - 1]?.root ?? null) : null);
   // The folder the editor reads and writes: the one named, else the shown one.
   const folder = repository === null ? undefined : openFolders.find((item) => item.root === repository);
   const hasWorkspace = repository !== null || Boolean(workspace?.workspace);
@@ -436,7 +439,10 @@ export function TunnelEditor(props: {
         await call(commands.updateTunnel(mode.name, mode.personal, draft, passwords, proxyPassword, revision ?? "", repository));
         props.onSaved({ name: mode.name, personal: mode.personal, repository: mode.personal ? null : repository, kubernetes: kube ? kubernetes : null });
       } else {
-        props.onSaved(await call(commands.addTunnel(draft, passwords, proxyPassword, repository)));
+        const saved = await call(commands.addTunnel(draft, passwords, proxyPassword, repository));
+        // The folder's first file: it has its `.spelaion` from now on (SDB-889).
+        if (!personal && folder && !folder.repository) await refreshConnections().catch(() => undefined);
+        props.onSaved(saved);
       }
     } catch (e) {
       setStatus({ kind: "error", message: errorText(e) });
@@ -500,7 +506,7 @@ export function TunnelEditor(props: {
                   </label>
                 </div>
               </div>
-              <p className="muted small">{editing ? t("tunnel.fixedHint") : t("tunnel.nameHint")}</p>
+              <p className="muted small">{editing ? t("tunnel.fixedHint") : ((personal ? null : firstFileHint(t, openFolders, repository)) ?? t("tunnel.nameHint"))}</p>
               <div className="form-row" role="radiogroup" aria-label={t("tunnel.route")}>
                 <span>{t("tunnel.route")}</span>
                 <label className="check">

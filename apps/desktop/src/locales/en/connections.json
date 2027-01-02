@@ -71,6 +71,8 @@
     "project": "Project",
     "personal": "Personal",
     "projectHint": "Saved in the repository's .spelaion/ folder and shared through git. Passwords are never written to it.",
+    "firstFileHint": "{{folder}} has no .spelaion/ folder yet: saving here creates it, to share through git. Passwords are never written to it.",
+    "projectNeedsFolder": "Open a folder first: Open… → Add folder…",
     "personalHint": "Saved only on this computer, in your personal settings folder.",
     "env": "Connection type",
     "host": "Host",

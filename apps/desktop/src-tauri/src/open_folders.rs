@@ -247,6 +247,24 @@ impl OpenFolders {
             })
     }
 
+    /// The open folder `root` (as listed, or as its configuration names it) while it is in no
+    /// repository: where saving something of the project makes its `.spelaion` (SDB-889).
+    pub fn without_repository(&self, root: &str) -> Option<PathBuf> {
+        self.folders
+            .iter()
+            .filter(|f| f.config.workspace_root.is_none())
+            .find(|f| f.root.display().to_string() == root || f.path.display().to_string() == root)
+            // Opened inside a repository whose `.spelaion` is on another branch, it is still that
+            // repository's folder.
+            .map(|f| {
+                if canonical_folder(&f.path) == f.root {
+                    f.path.clone()
+                } else {
+                    f.root.clone()
+                }
+            })
+    }
+
     /// Every open folder's configuration, in the order they were opened (what a personal
     /// connection reads, `Resolver::with_open_folders`).
     pub fn configs(&self) -> Vec<Arc<Config>> {
@@ -612,6 +630,55 @@ mod tests {
         read_again(&mut open, &dirs);
         assert_eq!(open.tab_scope(&root(&a)), Some(root(&a)));
         assert_eq!(open.tab_scope(&root(&dirs.user())), None, "not open");
+    }
+
+    /// A folder that is in no repository yet is where the project's first file goes, and nothing is
+    /// written until then (SDB-889).
+    #[test]
+    fn the_first_file_of_a_project_makes_its_configuration_folder() {
+        let dirs = Dirs::new("first-file");
+        let (a, b) = (dirs.base.join("a"), dirs.repo("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        let mut open = OpenFolders::open(&dirs.user(), &[a.clone(), b.clone()]);
+        let root = |path: &Path| canonical_folder(path).display().to_string();
+        assert_eq!(open.without_repository(&root(&b)), None, "it has one");
+        assert_eq!(
+            open.without_repository(&root(&dirs.user())),
+            None,
+            "not open"
+        );
+        let folder = open.without_repository(&root(&a)).unwrap();
+        assert_eq!(folder, a);
+        assert_eq!(
+            open.without_repository(&a.display().to_string()),
+            Some(folder.clone())
+        );
+
+        let config = spelaion_config::load_to_save(&folder, &dirs.user());
+        assert_eq!(spelaion_config::repository_scope(&config), root(&a));
+        assert!(!a.join(".spelaion").exists(), "only saving writes");
+        spelaion_config::create_folder(&config, spelaion_config::Source::Workspace, "prod")
+            .unwrap();
+        assert!(a.join(".spelaion/connections/prod").is_dir());
+
+        read_again(&mut open, &dirs);
+        assert_eq!(open.without_repository(&root(&a)), None);
+        assert_eq!(
+            open.folders()[0].root,
+            canonical_folder(&a),
+            "the same folder"
+        );
+
+        // Opened by a folder inside it, on a branch without it: it goes back to its root.
+        let sub = a.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let mut open = OpenFolders::open(&dirs.user(), std::slice::from_ref(&sub));
+        std::fs::remove_dir_all(a.join(".spelaion")).unwrap();
+        read_again(&mut open, &dirs);
+        assert_eq!(
+            open.without_repository(&root(&a)),
+            Some(canonical_folder(&a))
+        );
     }
 
     /// Opened by a folder inside it, a repository is listed by its own root once it is one, so

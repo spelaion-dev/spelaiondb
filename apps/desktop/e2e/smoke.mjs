@@ -2335,6 +2335,64 @@ try {
     await page.evaluate(() => { window.fetch = window.__spelaionRealFetch; delete window.__spelaionRealFetch; });
   }
 
+  step("a folder without .spelaion is offered in Save in: a test and a profile work before it exists, and saving the first one makes it (SDB-889)");
+  {
+    const plain = join(userDir, "plain-repo");
+    const configuration = join(plain, ".spelaion");
+    mkdirSync(plain, { recursive: true });
+    await addFolderFromMenu(plain);
+    const group = page.getByRole("group", { name: "Connections of plain-repo" });
+    await group.waitFor();
+    await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+    const form = page.locator(".modal.wizard").first();
+    await form.locator(".engine-card", { hasText: "SQLite" }).click();
+    await form.getByLabel("Name", { exact: true }).fill("First of the team");
+    await form.getByLabel("File", { exact: true }).fill(join(demo, "data", "shop.db"));
+    await form.getByRole("tab", { name: "Options" }).click();
+    assert.ok(await form.getByRole("radio", { name: "Personal", exact: true }).isChecked(), "nothing goes into the folder unless it is chosen");
+    await form.getByRole("radio", { name: "plain-repo", exact: true }).check();
+    await form.getByText("plain-repo has no .spelaion/ folder yet: saving here creates it").waitFor();
+    await shot("sdb-889-save-in-a-new-project");
+    // Testing it asks for the folder's trust, as in any repository, and writes nothing there.
+    await form.getByRole("button", { name: "Test connection" }).click();
+    await page.getByRole("dialog", { name: "Trust this repository?" }).getByRole("button", { name: "Trust", exact: true }).click();
+    await form.locator(".test-result", { hasText: /Connected · 3\./ }).waitFor();
+    assert.ok(!existsSync(configuration), "a test writes nothing in the folder");
+    // A network profile made from the form goes to the same folder, and is the first file here.
+    await form.getByRole("tab", { name: "SSH" }).click();
+    await form.getByRole("button", { name: "New profile…" }).click();
+    const profile = page.getByRole("dialog", { name: "New network profile" });
+    await profile.getByText("plain-repo has no .spelaion/ folder yet").waitFor();
+    await profile.getByRole("button", { name: "Cancel", exact: true }).click();
+    await profile.waitFor({ state: "detached" });
+    assert.ok(!existsSync(configuration), "nor does a form that is cancelled");
+    await form.getByRole("button", { name: "New profile…" }).click();
+    await profile.getByLabel("Profile name").fill("Team bastion");
+    await profile.getByLabel("Hop 1 Host").fill("bastion.example.com");
+    await profile.getByLabel("Hop 1 User").fill("ana");
+    await profile.getByRole("button", { name: "Save", exact: true }).click();
+    await profile.waitFor({ state: "detached" });
+    assert.ok(existsSync(join(configuration, "tunnels", "team-bastion.toml")));
+    await form.getByRole("tab", { name: "Options" }).click();
+    await form.getByText("Saved in the repository's .spelaion/ folder").waitFor();
+    await form.getByRole("tab", { name: "SSH" }).click();
+    await form.getByRole("checkbox", { name: "The file is on a server: open it there through an SSH tunnel" }).uncheck();
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await form.waitFor({ state: "detached" });
+    await group.locator(".connection-row", { hasText: "First of the team" }).waitFor();
+    assert.match(readFileSync(join(configuration, "connections", "first-of-the-team.toml"), "utf8"), /name = "First of the team"/);
+    // It is a repository like any other now.
+    await page.getByRole("button", { name: "Add connection", exact: true }).first().click();
+    await form.locator(".engine-card", { hasText: "SQLite" }).click();
+    await form.getByRole("tab", { name: "Options" }).click();
+    assert.ok(await form.getByRole("radio", { name: "plain-repo", exact: true }).isChecked());
+    await form.getByText("Saved in the repository's .spelaion/ folder").waitFor();
+    await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    await form.waitFor({ state: "detached" });
+    await closeFolderFromMenu("plain-repo");
+    await page.waitForFunction(() => document.querySelectorAll(".folder-group").length === 0);
+  }
+
   step("two folders with a connection of the same id: a tab opened from one, its suggestions and its saved queries stay on its own database, and none opens once its folder is closed (SDB-846)");
   {
     // Each with `notes.toml` on its own `notes.db`, with a table only that one has. The folder

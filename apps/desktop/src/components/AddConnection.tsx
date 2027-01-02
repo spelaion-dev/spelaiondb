@@ -38,7 +38,7 @@ import { fieldList } from "../fieldNames";
 import { ConnectionImport, IMPORT_CLIENTS, type ImportClientId } from "./ConnectionImport";
 import { ImportSources } from "./ImportSources";
 import { TunnelEditor, type TunnelEditorMode } from "./TunnelEditor";
-import { SaveInChoices, defaultRepository } from "./SaveInChoices";
+import { SaveInChoices, defaultRepository, firstFileHint } from "./SaveInChoices";
 import { folderNames } from "../folderNames";
 import { EMPTY_KUBERNETES, KubernetesTab, withoutProfileFields } from "./KubernetesTab";
 import { ConnectionTestLog, TestSummary, useConnectionTest } from "./ConnectionTestLog";
@@ -1913,7 +1913,7 @@ function ConnectionForm(props: {
               />
             </div>
             <p className="muted small">
-              {editing ? t("fields.fixedLocationHint") : draft.personal ? t("fields.personalHint") : t("fields.projectHint")}
+              {editing ? t("fields.fixedLocationHint") : draft.personal ? t("fields.personalHint") : (firstFileHint(t, openFolders, repository) ?? t("fields.projectHint"))}
             </p>
             {droppedNote(["tunnel", "kubernetes", "type"])}
             <Field label={t("fields.folder")}>
