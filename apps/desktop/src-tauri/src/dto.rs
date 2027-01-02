@@ -5548,6 +5548,10 @@ pub enum TunnelTestOutcome {
     },
     /// The repository is not trusted: ask before resolving anything.
     Untrusted,
+    /// Personal `${user.…}` variables to ask for and save before trying again (ADR-022).
+    MissingVariables {
+        names: Vec<String>,
+    },
 }
 
 impl From<SshAuthItem> for spelaion_config::SshAuth {

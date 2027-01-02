@@ -941,7 +941,6 @@ impl<'a> Resolver<'a> {
     /// Every `${user.…}` variable the connection and its tunnel use must be defined; the
     /// missing ones are reported together, for the app to ask for them at once (ADR-022).
     fn check_variables(&self, entry: &ConnectionEntry) -> Result<(), ResolveError> {
-        let vars = &self.config.user.vars;
         // The setup is SQL sent as written (ADR-037): a `${…}` in it is not a variable.
         let mut file = entry.file.clone();
         file.session.setup = None;
@@ -952,8 +951,14 @@ impl<'a> Resolver<'a> {
         {
             texts.extend(crate::vars::text_values(&tunnel.file));
         }
+        self.check_texts(&texts)
+    }
+
+    /// The `${user.…}` variables in `texts` that are not defined, all in one error.
+    fn check_texts(&self, texts: &[String]) -> Result<(), ResolveError> {
+        let vars = &self.config.user.vars;
         let mut names: Vec<String> = Vec::new();
-        for text in &texts {
+        for text in texts {
             for name in crate::vars::missing_user_vars(text, vars) {
                 if !names.contains(&name) {
                     names.push(name);
@@ -1032,6 +1037,8 @@ impl<'a> Resolver<'a> {
                 .map(|t| t.name.as_str());
             self.check_tunnel_editor_access(draft.source, saved)?;
         }
+        // As a connection's: asked for together, before any password is read (SDB-890).
+        self.check_texts(&crate::vars::text_values(&file))?;
         let mut resolved =
             self.resolve_tunnel(self.config, &name, draft.source, &file, &base, &path)?;
         resolved.before = self.before(self.config, &name, draft.source, &file, &path)?;

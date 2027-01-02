@@ -259,13 +259,13 @@ function VariablesDialog() {
     if (complete) request.resolve(Object.fromEntries(request.names.map((name) => [name, (values[name] ?? "").trim()])));
   };
   return (
-    <Modal title={t("variables.title")} onCancel={() => request.resolve(null)} footer={
+    <Modal title={t(request.purpose === "testProfile" ? "variables.profileTitle" : "variables.title")} onCancel={() => request.resolve(null)} footer={
       <DialogFooter>
         <button type="button" onClick={() => request.resolve(null)}>
           {t("cancel")}
         </button>
         <button type="submit" form={formId} className="primary" disabled={!complete}>
-          {t("variables.save")}
+          {t(request.purpose === "connect" ? "variables.save" : "variables.saveAndTest")}
         </button>
       </DialogFooter>
     }>

@@ -18,7 +18,8 @@ user = "${user.db_user}"
 ```
 
 The first time a connection needs a variable you have not defined, SpelaionDB asks for every
-missing value at once and keeps them in your own settings, outside the repository.
+missing value at once and keeps them in your own settings, outside the repository. **Test
+connection** and **Test profile** ask for them too.
 
 ## Log in without a password
 

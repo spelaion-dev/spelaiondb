@@ -2,13 +2,14 @@
 // trusted repository items (ADR-022) and the password. Passwords go straight to the
 // backend; they are never kept in the state.
 
-import { call, commands, type ConnectionTestResult, type ConnectResult } from "./api";
+import { call, commands, type ConnectionTestResult, type ConnectResult, type TunnelTestResult } from "./api";
 import { explorerConnectionOf, explorerSession } from "./windowContext";
 import { moveMark, movedSince } from "./connectionMoveLog";
 import { databaseOf, listedConnection, tabConnection, tabOnConnection, type ConnectionKey } from "./connectionKey";
 import { runningOutsideTransactions, workLines } from "./closeQuestion";
 import { endQuestions, keptInTime, type Ending, type NotKept } from "./endQuestions";
 import { folderNames } from "./folderNames";
+import type { VariablesPurpose } from "./dialogStore";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import i18n from "./i18n";
 import { confirmUnsavedFiles } from "./sqlFiles";
@@ -63,19 +64,20 @@ export const SET_ACTIVE_SCHEMA_EVENT = "spelaion-set-active-schema";
  *  is new or changed (shown, and recorded if accepted) and personal `${user.…}` variables
  *  that are not defined yet (asked for and saved). Tries again after each answer; returns
  *  null if the user refused. */
-export async function reviewChanges<T extends ConnectResult | ConnectionTestResult>(
+export async function reviewChanges<T extends ConnectResult | ConnectionTestResult | TunnelTestResult>(
   outcome: T,
   retry: () => Promise<T>,
+  purpose: VariablesPurpose = "connect",
 ): Promise<T | null> {
   // A connection and its tunnel may both have changed: one dialog each.
   for (let i = 0; i < 10; i++) {
-    const current: ConnectResult | ConnectionTestResult = outcome;
+    const current: ConnectResult | ConnectionTestResult | TunnelTestResult = outcome;
     if (current.kind === "changed") {
       const accepted = await useDialogs.getState().askChange({ item: current.item, isNew: current.new, fields: current.fields });
       if (!accepted) return null;
       await call(commands.acceptChange(current.root, current.item, current.new, current.fields));
     } else if (current.kind === "missingVariables") {
-      const values = await useDialogs.getState().askVariables(current.names);
+      const values = await useDialogs.getState().askVariables(current.names, purpose);
       if (!values) return null;
       await call(commands.setUserVars(values));
     } else {

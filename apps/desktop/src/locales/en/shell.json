@@ -435,7 +435,9 @@
     "title": "This connection needs some personal values",
     "explanation": "It uses variables that each person fills in for themselves, such as their own database user. They are asked once and saved in your user.toml, on this computer and outside the repository.",
     "advice": "Not for passwords: those go in the keychain or are asked when connecting.",
-    "save": "Save and connect"
+    "save": "Save and connect",
+    "profileTitle": "This network profile needs some personal values",
+    "saveAndTest": "Save and test"
   },
   "copyName": "Copy name",
   "openCollection": "Open (first 200 documents)",

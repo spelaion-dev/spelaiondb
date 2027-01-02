@@ -22,9 +22,14 @@ export interface TrustRequest {
   resolve(accept: boolean): void;
 }
 
+/** What asks for personal values: opening a connection, or a form's test of one or of a network
+ *  profile (SDB-890). */
+export type VariablesPurpose = "connect" | "testConnection" | "testProfile";
+
 /** Values for the user's personal `${user.…}` variables (ADR-022). */
 export interface VariablesRequest {
   names: string[];
+  purpose: VariablesPurpose;
   resolve(values: Record<string, string> | null): void;
 }
 
@@ -154,7 +159,7 @@ interface DialogStore extends Shown {
   askPassword(connectionName: string, canRemember: boolean, error: string | null): Promise<{ password: string; remember: boolean } | null>;
   askTrust(workspace: string | null): Promise<boolean>;
   askChange(change: Omit<ChangeRequest, "resolve">): Promise<boolean>;
-  askVariables(names: string[]): Promise<Record<string, string> | null>;
+  askVariables(names: string[], purpose: VariablesPurpose): Promise<Record<string, string> | null>;
   /** Answers "stop" to every script error question of these tabs, wherever it waits: their
    *  runs end with the tabs that close. */
   stopScriptQuestions(tabs: string[]): void;
@@ -226,7 +231,7 @@ export const useDialogs = create<DialogStore>((set, get) => {
     askPassword: (connectionName, canRemember, error) => ask("password", { connectionName, canRemember, error }),
     askTrust: (workspace) => ask("trust", { workspace }),
     askChange: (change) => ask("change", change),
-    askVariables: (names) => ask("variables", { names }),
+    askVariables: (names, purpose) => ask("variables", { names, purpose }),
     askOpenTransactions: (tabs, action, running = [], unsaved = [], unkept = [], diagrams = []) => ask("openTransactions", { tabs, running, unsaved, unkept, diagrams, action }),
     stopScriptQuestions: (tabs) => {
       for (const question of get().queued.scriptError.filter((q) => tabs.includes(q.tab))) question.resolve("stop");

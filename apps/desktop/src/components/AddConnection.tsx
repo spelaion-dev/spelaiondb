@@ -1119,7 +1119,7 @@ function ConnectionForm(props: {
         outcome = await attempt();
       }
       // The tunnel this connection uses may have changed in the repository.
-      const reviewed = await reviewChanges(outcome, attempt);
+      const reviewed = await reviewChanges(outcome, attempt, "testConnection");
       if (!reviewed || reviewed.kind !== "tested") {
         test.clear();
         return;

@@ -4871,6 +4871,16 @@ fn every_missing_personal_variable_is_reported_at_once_and_saved_in_place() {
             .map(|_| ())
     };
 
+    // Testing the profile in its editor asks for its own (SDB-890), before reading a password.
+    let edited = load(Some(&fx.repo()), &fx.user());
+    let profile = edited.tunnels.first().expect("the bastion's profile");
+    match Resolver::new(&edited, &trust, &backend)
+        .resolve_tunnel_draft(&TunnelDraft::from_entry(profile))
+    {
+        Err(ResolveError::MissingVariables { names }) => assert_eq!(names, ["ssh_user"]),
+        other => panic!("{:?}", other.map(|_| ())),
+    }
+
     // Both variables, the tunnel's too, once each, before anything is resolved.
     match resolve() {
         Err(ResolveError::MissingVariables { names }) => {

@@ -12,6 +12,7 @@ import { chooseOpenFile } from "../dialogs";
 import { useKeychain } from "../keychain";
 import { KeychainNote } from "./KeychainNote";
 import { call, commands, type BeforeDraftItem, type HopDraft, type KubernetesDraftItem, type PasswordMode, type ProxyDraft, type SshAuthItem, type SsmDraftItem, type TunnelDraft, type TunnelItem } from "../api";
+import { reviewChanges } from "../connect";
 import { useApp, useDialogs } from "../store";
 import { questionOpen } from "../tabState";
 import { ConfirmDelete } from "./ConfirmDelete";
@@ -421,7 +422,9 @@ export function TunnelEditor(props: {
         }
         outcome = await attempt();
       }
-      if (outcome.kind === "tested") log.finish(outcome.report);
+      // Personal values the profile names and nobody has typed yet (SDB-890).
+      const reviewed = await reviewChanges(outcome, attempt, "testProfile");
+      if (reviewed?.kind === "tested") log.finish(reviewed.report);
       else log.clear();
     } catch (e) {
       log.clear();
