@@ -227,7 +227,9 @@
   the key passphrase commands, `KubeEditor::Profile`) take the open folder whose profile it is
   (`TunnelItem::repository`, `NetworkProfileItem::repository`; null: the shown folder) and
   work in `folder_config(repository)`, never `state.config()`, so that folder's trust and
-  paths apply (SDB-659); Settings → Network lists every open folder's profiles
+  paths apply (SDB-659). Undefined `${user.…}` values stop a profile's test and a connection's
+  alike, all at once and before a password is read (`Resolver::check_texts`), and
+  `reviewChanges` asks for them and tries again (SDB-890); Settings → Network lists every open folder's profiles
   (`network_profile_items`). Tests: `several_folders.rs`'s
   `several_folders_a_new_connection_draft_reads_only_the_folder_it_goes_into` and
   `several_folders_a_personal_connection_is_offered_the_profiles_connecting_would_use`,
