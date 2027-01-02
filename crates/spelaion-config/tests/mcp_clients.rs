@@ -698,6 +698,8 @@ fn an_entry_whose_command_goes_away_is_told_and_replaced() {
         "/Volumes/Work/SpelaionDB.app/Contents/MacOS/spelaiondb",
         "/usr/bin/spelaiondb",
         "/home/ann/mount_x/spelaiondb",
+        // A person's own folder, not an AppImage's (SDB-832).
+        "/home/ann/.mount_nas/bin/spelaiondb",
     ] {
         let path = dir.join("stays");
         let other = ServerCommand::new(Path::new(stays));
@@ -755,6 +757,127 @@ fn an_entry_whose_command_goes_away_is_removed_when_there_is_no_other() {
     std::fs::write(&path, format!("{kept}{ours}")).unwrap();
     let plan = plan_change(McpClient::Codex, &path, None).unwrap();
     assert_eq!(plan.after, kept);
+}
+
+fn codex_change(name: &str, before: &str, with: Option<&ServerCommand>) -> String {
+    let path = temp(name).join("config.toml");
+    std::fs::write(&path, before).unwrap();
+    plan_change(McpClient::Codex, &path, with).unwrap().after
+}
+
+/// The comments above our entry may be about something else, such as a server that is commented
+/// out: they stay when it goes, and so does every other byte (SDB-832).
+#[test]
+fn a_removed_codex_entry_leaves_what_is_written_around_it() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let gone = "command = \"/tmp/.mount_SpelaiAb/usr/bin/spelaiondb\"";
+    let env = "[mcp_servers.spelaiondb.env]\nA = \"1\"";
+    let inline = format!("spelaiondb = {{ {gone} }}");
+    let commented = "# [mcp_servers.b]\n# command = \"b\"\n";
+    let cases = [
+        (
+            format!(
+                "[a]\nx = 1\n\n{commented}[mcp_servers.spelaiondb]\n{gone} # ours\n\n[c]\ny = 2\n"
+            ),
+            format!("[a]\nx = 1\n\n{commented}\n[c]\ny = 2\n"),
+        ),
+        // With a dotted key and a value of several lines.
+        (
+            format!(
+                "[mcp_servers.spelaiondb]\n{gone}\nenv.A = \"1\"\nargs = [\n  \"mcp\",\n]\n# next\n[c]\ny = 2\n"
+            ),
+            "# next\n[c]\ny = 2\n".into(),
+        ),
+        // At the end, with a table of its own that has a comment too, and in another place.
+        (
+            format!("x = 1\n\n{commented}[mcp_servers.spelaiondb]\n{gone}\n\n# more\n{env}\n"),
+            format!("x = 1\n\n{commented}\n# more\n"),
+        ),
+        (
+            format!("[mcp_servers.spelaiondb]\n{gone}\n\n[c]\ny = 2\n\n{env}\n\n[d]\nz = 3"),
+            "[c]\ny = 2\n\n[d]\nz = 3".into(),
+        ),
+        // In one line, and both kinds of line ending.
+        (
+            format!("[mcp_servers]\n{commented}{inline}\nb = {{ command = \"b\" }}\n"),
+            format!("[mcp_servers]\n{commented}b = {{ command = \"b\" }}\n"),
+        ),
+        (
+            format!("a = 1\r\nb = 2\n\r\n[mcp_servers.spelaiondb]\r\n{gone}\r\n\n[c]\ny = 2\r\n"),
+            "a = 1\r\nb = 2\n\r\n[c]\ny = 2\r\n".into(),
+        ),
+        // Not in lines of its own.
+        (
+            format!("a = 1\r\nmcp_servers = {{ {inline}, b = {{ command = \"b\" }} }}\nc = 3\n"),
+            "a = 1\r\nmcp_servers = { b = { command = \"b\" } }\nc = 3\n".into(),
+        ),
+    ];
+    for (before, after) in cases {
+        assert_eq!(
+            codex_change("codex-removed", &before, None),
+            after,
+            "{before}"
+        );
+    }
+}
+
+/// A file with both kinds of line ending came out with one, and the change shown did not say it
+/// (SDB-832).
+#[test]
+fn a_codex_file_keeps_the_ending_of_each_line() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let change = |before: &str| codex_change("codex-endings", before, Some(&command()));
+    let entry = |end: &str| {
+        let text = codex_change("codex-endings", "", Some(&command()));
+        text.replace('\n', end)
+    };
+    let before = "a = 1\nb = 2\r\n\n[c]\r\ny = 2\n";
+    assert_eq!(change(before), format!("{before}\n{}", entry("\n")));
+    let before = "a = 1\r\nb = 2\n";
+    assert_eq!(change(before), format!("{before}\r\n{}", entry("\r\n")));
+    let old =
+        "a = 1\r\n\n[mcp_servers.spelaiondb]\ncommand = \"/old\"\nargs = [\"mcp\"]\r\n\n[c]\r\n";
+    let new = change(old);
+    assert!(
+        new.starts_with("a = 1\r\n\n[mcp_servers.spelaiondb]\ncommand = "),
+        "{new:?}"
+    );
+    assert!(new.ends_with("args = [\"mcp\"]\r\n\n[c]\r\n"), "{new:?}");
+}
+
+/// An entry that has a shell start the command does not work either (SDB-832).
+#[test]
+fn a_command_that_goes_away_is_told_also_in_the_arguments() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let path = temp("fleeting-args").join("mcp.json");
+    let state = |args: &[&str]| {
+        let entry = ServerCommand {
+            command: "sh".into(),
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+        };
+        std::fs::write(&path, manual_config(McpClient::Cursor, &entry)).unwrap();
+        install_state(McpClient::Cursor, &path, &command())
+    };
+    for gone in FLEETING {
+        assert_eq!(state(&[gone, "mcp"]), InstallState::Fleeting, "{gone}");
+    }
+    let shell = format!("exec '{}' mcp", FLEETING[0]);
+    assert_eq!(state(&["-c", &shell]), InstallState::Fleeting);
+    assert!(plan_change(McpClient::Cursor, &path, None).unwrap().removes);
+    // Another thing in that folder is not the command.
+    let folder = "/usr/bin/spelaiondb mcp --workspace /tmp/.mount_SpelaiAb/usr";
+    assert_eq!(state(&["-c", folder]), InstallState::Different);
+}
+
+/// A client starts the command from a folder of its own (SDB-832).
+#[test]
+fn a_command_named_by_hand_is_given_whole() {
+    let _turn = crate::serial::file_turn(module_path!());
+    // Tests run in the crate's folder.
+    let chosen = Path::new("Cargo.toml");
+    let whole = std::env::current_dir().unwrap().join(chosen);
+    let found = find_cli(None, Some(chosen), None, None, Os::Windows);
+    assert_eq!(found, Some((whole, CliSource::Override)));
 }
 
 /// Without a command, nothing else of a client's file is changed: an entry that starts another

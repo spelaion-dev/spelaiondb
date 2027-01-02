@@ -40,8 +40,9 @@ Codex, Cursor, Windsurf and Antigravity with one click. It shows the change to t
 first, keeps a backup and touches only its own entry.
 
 The installers put the `spelaiondb` command next to the app. An app that runs from an AppImage has
-none to give, because its folder is gone when it closes: install the `.deb` or `.rpm` package. On
-macOS, move the app to Applications first. A client that shows **Does not work** was given a command
+none to give, because its folder is gone when it closes: install the `.deb` or `.rpm` package, or
+download `spelaiondb` on its own (the `.tar.gz` of the same release) and put it in a folder of your
+`PATH`. On macOS, move the app to Applications first. A client that shows **Does not work** was given a command
 of that kind: press **Update configuration** or, if there is no other command, **Remove
 configuration**.
 

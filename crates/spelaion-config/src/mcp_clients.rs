@@ -379,9 +379,29 @@ pub fn install_state(client: McpClient, path: &Path, command: &ServerCommand) ->
         Some((Some(c), Some(a))) if c == command.command && a == command.args => {
             InstallState::Installed
         }
-        Some((Some(c), _)) if is_fleeting(Path::new(&c)) => InstallState::Fleeting,
+        Some(entry) if runs_a_fleeting_command(&entry) => InstallState::Fleeting,
         Some(_) => InstallState::Different,
     }
+}
+
+/// Whether our entry runs a command that [`is_fleeting`]: its own, or the `spelaiondb` that it has
+/// another program start (`sh -c "/tmp/.mount_…/usr/bin/spelaiondb mcp"`).
+fn runs_a_fleeting_command((command, args): &OurEntry) -> bool {
+    let is_ours = |word: &&str| {
+        let name = Path::new(word).file_name();
+        name.is_some_and(|name| name == cli_file_name(Os::Linux))
+    };
+    command
+        .as_deref()
+        .is_some_and(|c| is_fleeting(Path::new(c)))
+        || args.iter().flatten().any(|arg| {
+            // Whole too: the folders of macOS have spaces.
+            let words = arg.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\''));
+            std::iter::once(arg.as_str())
+                .chain(words)
+                .filter(is_ours)
+                .any(|word| is_fleeting(Path::new(word)))
+        })
 }
 
 fn parse_error(path: &Path, format: &'static str, e: impl std::fmt::Display) -> McpClientError {
@@ -493,10 +513,8 @@ fn plan_removal(client: McpClient, path: &Path) -> Result<InstallPlan, McpClient
     if body.trim().is_empty() {
         return Err(McpClientError::NoCommand);
     }
-    let fleeting = our_entry(client, path, body)?
-        .and_then(|(command, _)| command)
-        .is_some_and(|command| is_fleeting(Path::new(&command)));
-    if !fleeting {
+    let entry = our_entry(client, path, body)?;
+    if !entry.is_some_and(|entry| runs_a_fleeting_command(&entry)) {
         return Err(McpClientError::NoCommand);
     }
     let after_body = if client.toml() {
@@ -734,13 +752,119 @@ fn toml_install(
         path: path.to_path_buf(),
         message,
     })?;
-    let mut out = doc.to_string();
-    let crlf = body.contains("\r\n");
-    if crlf {
-        // toml_edit writes new lines with `\n`: match the file's.
-        out = out.replace("\r\n", "\n").replace('\n', "\r\n");
+    Ok(with_line_endings(body, &doc.to_string()))
+}
+
+/// `after`, which toml_edit writes with `\n` in every line, with the line endings of `before`: each
+/// line that stays keeps its own, since a file may have both kinds, and a new one gets the first
+/// line's.
+fn with_line_endings(before: &str, after: &str) -> String {
+    let lines = |text| str::split_inclusive(text, '\n').collect::<Vec<&str>>();
+    let (before, after) = (lines(before), lines(after));
+    let is_same =
+        |(a, b): &(&&str, &&str)| a.trim_end_matches(['\r', '\n']) == b.trim_end_matches('\n');
+    let first = before.iter().zip(&after).take_while(is_same).count();
+    let most = before.len().min(after.len()) - first;
+    let last = before.iter().rev().zip(after.iter().rev());
+    let last = last.take(most).take_while(is_same).count();
+    let windows = before.first().is_some_and(|line| line.ends_with("\r\n"));
+    let mut out = String::new();
+    for (n, line) in after.iter().enumerate() {
+        let kept = if n < first {
+            before.get(n)
+        } else if n >= after.len() - last {
+            before.get(n + before.len() - after.len())
+        } else if before.len() == after.len() {
+            // Changed, in its place.
+            before.get(n)
+        } else {
+            None
+        };
+        let crlf = kept.map_or(windows, |line| line.ends_with("\r\n"));
+        match line.strip_suffix('\n') {
+            Some(text) if crlf => out.extend([text, "\r\n"]),
+            Some(_) | None => out.push_str(line),
+        }
     }
-    Ok(out)
+    out
+}
+
+/// `body` without our entry, taken out as text: what is written around it stays as it was, also the
+/// comments right above it, which toml_edit has for the entry's own and may be about something else.
+/// `None` when it is not in lines of its own.
+fn toml_cut(body: &str) -> Option<String> {
+    use toml_edit::{Document, Item, Table};
+    /// Where `table` is written, from its header to its last value, and every table in it.
+    fn tables(table: &Table, found: &mut Vec<std::ops::Range<usize>>) -> Option<()> {
+        let written = found.len();
+        if !table.is_implicit() && !table.is_dotted() {
+            found.push(table.span()?);
+        }
+        let mut end = 0;
+        for (_, item) in table.iter() {
+            match item {
+                Item::Value(value) => end = end.max(value.span()?.end),
+                // `env.A = "1"`: written in the same table.
+                Item::Table(inner) if inner.is_dotted() => {
+                    for (_, value) in inner.get_values() {
+                        end = end.max(value.span()?.end);
+                    }
+                }
+                Item::Table(inner) => tables(inner, found)?,
+                Item::ArrayOfTables(inner) => {
+                    for inner in inner.iter() {
+                        tables(inner, found)?;
+                    }
+                }
+                Item::None => {}
+            }
+        }
+        if end > 0 {
+            let own = found.get_mut(written)?;
+            own.end = own.end.max(end);
+        }
+        Some(())
+    }
+    let doc = Document::parse(body).ok()?;
+    let servers = doc.get("mcp_servers")?.as_table()?;
+    let (key, entry) = servers.get_key_value(SERVER_NAME)?;
+    let mut cuts = Vec::new();
+    match entry {
+        Item::Table(table) => tables(table, &mut cuts)?,
+        Item::Value(value) => cuts.push(key.span()?.start..value.span()?.end),
+        Item::None | Item::ArrayOfTables(_) => return None,
+    }
+    cuts.sort_by_key(|cut| cut.start);
+    let mut out = body.to_string();
+    for cut in cuts.into_iter().rev() {
+        let start = out[..cut.start].rfind('\n').map_or(0, |end| end + 1);
+        let end = out[cut.end..]
+            .find('\n')
+            .map_or(out.len(), |n| cut.end + n + 1);
+        let rest = out[cut.end..end].trim_start();
+        if !out[start..cut.start].trim().is_empty() || !(rest.is_empty() || rest.starts_with('#')) {
+            return None;
+        }
+        // The empty lines around it do not add up, and none is left at the end.
+        let (mut above, mut below) = (&out[..start], &out[end..]);
+        while let Some((line, rest)) = below.split_once('\n')
+            && line.trim().is_empty()
+            && above
+                .lines()
+                .next_back()
+                .is_none_or(|line| line.trim().is_empty())
+        {
+            below = rest;
+        }
+        while below.trim().is_empty()
+            && let Some(line) = above.split_inclusive('\n').next_back()
+            && line.trim().is_empty()
+        {
+            above = &above[..above.len() - line.len()];
+        }
+        out = format!("{above}{below}");
+    }
+    Some(out)
 }
 
 fn toml_remove(path: &Path, body: &str) -> Result<String, McpClientError> {
@@ -753,12 +877,11 @@ fn toml_remove(path: &Path, body: &str) -> Result<String, McpClientError> {
     {
         servers.remove(SERVER_NAME);
     }
-    let out = doc.to_string();
-    Ok(if body.contains("\r\n") {
-        out.replace("\r\n", "\n").replace('\n', "\r\n")
-    } else {
-        out
-    })
+    let removed = doc.to_string();
+    // Only if it says the same as toml_edit's.
+    let says = |text: &str| text.parse::<toml::Table>().ok();
+    let cut = toml_cut(body).filter(|cut| says(cut).is_some() && says(cut) == says(&removed));
+    Ok(cut.unwrap_or_else(|| with_line_endings(body, &removed)))
 }
 
 // --- JSON: edited as text ------------------------------------------------------------------
@@ -1239,8 +1362,9 @@ fn cli_file_name(os: Os) -> &'static str {
 /// The `spelaiondb` binary the AI clients should run: [`CLI_ENV`], else the one next to
 /// `app_exe` (the installers put it there, ADR-033), else the first on `path`. One that goes away
 /// when the app closes is never one of them, since a client keeps its path: `appdir` is
-/// `$APPDIR`, the folder where an AppImage is while it is open, which its start puts first in
-/// `path` too.
+/// `$APPDIR` of a running AppImage, the folder where it is while it is open, which its start puts
+/// first in `path` too. One that a person took out of its AppImage stays, so its is not given
+/// (`$APPIMAGE` is missing then).
 pub fn find_cli(
     app_exe: Option<&Path>,
     override_path: Option<&Path>,
@@ -1260,7 +1384,9 @@ pub fn find_cli(
             }
     };
     if let Some(chosen) = override_path {
-        return lasts(chosen).then(|| (chosen.to_path_buf(), CliSource::Override));
+        // A client starts it from a folder of its own.
+        let chosen = std::path::absolute(chosen).ok()?;
+        return lasts(&chosen).then_some((chosen, CliSource::Override));
     }
     let name = cli_file_name(os);
     if let Some(dir) = app_exe.and_then(Path::parent) {
@@ -1288,16 +1414,24 @@ fn is_inside(file: &Path, folder: &Path) -> bool {
 
 /// Whether `file`, by its names, is where a program is only while its app is open. It need not
 /// be there any more, so a client's file can be asked about.
-/// - The folder of any AppImage, by what its runtime calls it: after an update the one before is
-///   still in the `PATH` of the new one.
+/// - The folder of any AppImage, by what its runtime calls it in the temporary folder: after an
+///   update the one before is still in the `PATH` of the new one. A person's folder may be called
+///   like that anywhere else.
 /// - On macOS, the image that was downloaded, whose volume is called as the app (a second one is
 ///   `SpelaionDB 1`), or the copy that macOS runs of an app that was not moved since it was
 ///   downloaded. An app in a volume of another name is on another disk, and stays.
 fn is_fleeting(file: &Path) -> bool {
     let names: Vec<&str> = file.iter().filter_map(|name| name.to_str()).collect();
-    let in_an_app_image = names
-        .iter()
-        .any(|name| name.starts_with(".mount_") || name.starts_with("appimage_extracted_"));
+    let temporary = std::env::temp_dir();
+    let is_temporary = file.starts_with("/tmp")
+        || file.starts_with("/var/tmp")
+        || file.starts_with(&temporary)
+        // Asked with no links in it too.
+        || temporary.canonicalize().is_ok_and(|temporary| file.starts_with(temporary));
+    let in_an_app_image = is_temporary
+        && names
+            .iter()
+            .any(|name| name.starts_with(".mount_") || name.starts_with("appimage_extracted_"));
     let in_a_download = matches!(names.as_slice(), [_, "Volumes", volume, app, ..]
         if app.strip_suffix(".app").is_some_and(|app| volume.starts_with(app)));
     in_an_app_image || in_a_download || names.contains(&"AppTranslocation")

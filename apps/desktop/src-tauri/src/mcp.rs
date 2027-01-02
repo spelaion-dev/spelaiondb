@@ -21,8 +21,10 @@ fn cli() -> Option<(PathBuf, CliSource)> {
     let chosen = std::env::var_os(mcp_clients::CLI_ENV)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
-    // An AppImage's start says there where it is while the app is open.
+    // An AppImage's start says there where it is while the app is open. Started from a folder that
+    // a person took out of one, only the first is set, and that folder stays.
     let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
+    let appdir = appdir.filter(|_| std::env::var_os("APPIMAGE").is_some());
     mcp_clients::find_cli(
         exe.as_deref(),
         chosen.as_deref(),
