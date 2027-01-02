@@ -2510,6 +2510,129 @@ fn a_keychain_that_fails_halfway_never_leaves_a_password_for_another_server() {
     assert!(kept > 0 && failures > kept * 2, "{kept} of {failures}");
 }
 
+/// The same for a connection (SDB-885): wherever the keychain fails while it is saved, the server
+/// its file ends with never has the password of another. Each password is the name of its server.
+#[test]
+fn a_keychain_that_fails_halfway_never_leaves_a_connection_with_anothers_password() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("halfway-connection");
+    let id = ws("prod/eu/orders-prod");
+    let account = repo_account(&fx, "prod/eu/orders-prod");
+    let path = fx
+        .repo()
+        .join(".spelaion/connections/prod/eu/orders-prod.toml");
+    let base = ConnectionDraft {
+        password: PasswordChoice::Keychain,
+        ..postgres_draft()
+    };
+    let asks = ConnectionDraft {
+        password: PasswordChoice::Prompt,
+        ..base.clone()
+    };
+    let host = ConnectionDraft {
+        host: "elsewhere.example".into(),
+        ..base.clone()
+    };
+    let port = ConnectionDraft {
+        port: Some(6543),
+        ..base.clone()
+    };
+    let user = ConnectionDraft {
+        user: "other".into(),
+        ..base.clone()
+    };
+    let described = ConnectionDraft {
+        description: "Edited".into(),
+        ..base.clone()
+    };
+    // What it was and will be, and whether it is the same server.
+    let edits = [
+        ("host", &base, &host, false),
+        ("port", &base, &port, false),
+        ("user", &base, &user, false),
+        ("starts saving it", &asks, &host, false),
+        ("stops saving it", &base, &asks, false),
+        ("same server", &base, &described, true),
+    ];
+    let (mut failures, mut kept) = (0, 0);
+    for (what, before, after, same) in edits {
+        let _ = std::fs::remove_file(&path);
+        let config = load(Some(&fx.repo()), &fx.user());
+        add_connection(&config, before, None, &FakeBackend::default()).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        for and_after in [true, false] {
+            for at in 1.. {
+                std::fs::write(&path, &original).unwrap();
+                let config = load(Some(&fx.repo()), &fx.user());
+                let backend = FailsAt {
+                    inner: FakeBackend::default(),
+                    left: Mutex::new(at),
+                    and_after,
+                };
+                backend.inner.keychain_set(&account, "old").unwrap();
+                let typed = Secret::new("new");
+                let saved =
+                    spelaion_config::update_connection(&config, &id, after, Some(&typed), &backend);
+                let case = format!("{what}, fails at {at}, and after {and_after}: {saved:?}");
+                let went_back = std::fs::read(&path).unwrap() == original;
+                let has = held(&backend.inner, &account);
+                let uses = if went_back { before } else { after };
+                if uses.password == PasswordChoice::Keychain && !same {
+                    let its_own = if went_back { "old" } else { "new" };
+                    assert!(
+                        has.is_none() || has.as_deref() == Some(its_own),
+                        "{case}: {has:?}"
+                    );
+                }
+                assert_eq!(saved.is_err(), backend.failed(), "{case}");
+                let Err(error) = saved else {
+                    assert!(!went_back, "{case}");
+                    let saves = after.password == PasswordChoice::Keychain;
+                    assert_eq!(has.as_deref(), saves.then_some("new"), "{case}");
+                    break;
+                };
+                failures += 1;
+                kept += usize::from(!went_back);
+                let said = error.to_string().contains("was saved with its new server");
+                assert_eq!(said, !went_back, "{case}");
+                // The same server's is never lost.
+                assert!(!same || has.is_some(), "{case}");
+            }
+        }
+    }
+    assert!(kept > 0 && failures > kept, "{kept} of {failures}");
+
+    // With none typed, the saved one stays with the new server, as the form says.
+    std::fs::remove_file(&path).unwrap();
+    let config = load(Some(&fx.repo()), &fx.user());
+    let backend = FakeBackend::default();
+    add_connection(&config, &base, Some(&Secret::new("old")), &backend).unwrap();
+    let config = load(Some(&fx.repo()), &fx.user());
+    spelaion_config::update_connection(&config, &id, &host, None, &backend).unwrap();
+    assert_eq!(held(&backend, &account).as_deref(), Some("old"));
+}
+
+/// A new connection that is not kept leaves no password either.
+#[test]
+fn a_new_connection_whose_password_is_not_read_back_leaves_none() {
+    let _turn = crate::serial::file_turn(module_path!());
+    let fx = Fixture::new("new-halfway");
+    let config = load(Some(&fx.repo()), &fx.user());
+    let draft = ConnectionDraft {
+        password: PasswordChoice::Keychain,
+        ..postgres_draft()
+    };
+    // Saved at its first use, and not read at the second.
+    let backend = FailsAt {
+        inner: FakeBackend::default(),
+        left: Mutex::new(2),
+        and_after: false,
+    };
+    add_connection(&config, &draft, Some(&Secret::new("typed")), &backend).unwrap_err();
+    let account = repo_account(&fx, "prod/eu/orders-prod");
+    assert_eq!(held(&backend.inner, &account), None);
+}
+
 /// Whether a server keeps its place in a profile of [`servers_tunnel`].
 fn uses_same(
     before: &(&[&str], Option<&str>),

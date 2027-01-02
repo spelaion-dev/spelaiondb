@@ -941,8 +941,9 @@ pub fn add_connection(
         if let Err(message) = saved {
             // Without its password the new file would ask for it on first use, which is
             // confusing right after typing it, and with another's it would send that one: undo
-            // the whole operation instead.
+            // the whole operation instead. It may have been saved and not read back.
             let _ = std::fs::remove_file(&path);
+            let _ = crate::secrets::forget_own(backend, config, &account);
             return Err(ResolveError::Secret {
                 reference: format!("keychain:{account}"),
                 message,
@@ -1043,10 +1044,28 @@ impl ConnectionDraft {
     }
 }
 
+/// Added to the keychain's error when a connection stays saved without its password.
+const CONNECTION_KEPT: &str = "the connection was saved with its new server, and its password is asked when connecting if it could not be saved";
+
 pub(crate) fn uses_default_keychain(file: &ConnectionFile) -> bool {
     file.password
         .as_ref()
         .is_some_and(|p| p.secret == "keychain")
+}
+
+/// Whether both files log in to the same place as the same user, so a password saved for one is
+/// the other's too. When in doubt it is not: the password is then asked for.
+fn same_server(a: &ConnectionFile, b: &ConnectionFile) -> bool {
+    let port = |file: &ConnectionFile| file.port.or(file.engine.default_port());
+    a.engine == b.engine
+        && a.external_engine == b.external_engine
+        && a.host == b.host
+        && port(a) == port(b)
+        && a.user == b.user
+        && a.tunnel == b.tunnel
+        && a.kubernetes == b.kubernetes
+        // A file has no server: the password is of the file.
+        && (a.host.is_some() || a.database == b.database)
 }
 
 /// Whether the keychain holds the password of a connection whose password is `keychain`,
@@ -1149,7 +1168,8 @@ pub fn update_connection_at_revision(
 
 /// Saves the edited form over an existing connection, preserving unmanaged keys and comments.
 /// A typed keychain password replaces the stored one; with none typed, one that did not use the
-/// keychain starts without any (SDB-847). A failure restores the file.
+/// keychain starts without any (SDB-847). A failure restores the file, unless the password typed
+/// for another server cannot be taken back: then the file keeps that server, and the error says so.
 pub fn update_connection(
     config: &Config,
     id: &ConnectionId,
@@ -1434,26 +1454,38 @@ pub fn update_connection(
     let parsed = validate_connection(path, parsed)?;
     write_doc(path, &doc, new_file_mode(id.source))?;
 
+    // The keychain can fail at any of these steps, and what stays must never send a password to a
+    // server it was not typed for (SDB-885): another server's is forgotten before the typed one is
+    // saved.
     let account = connection_account(config, &entry.id);
-    let keychain = if uses_default_keychain(&new) {
-        match password.filter(|s| !s.expose().is_empty()) {
-            Some(secret) => crate::secrets::store(backend, &account, secret.expose()),
-            None if uses_default_keychain(old) => Ok(()),
-            // What is there is not this connection's.
-            None => crate::secrets::forget_own(backend, config, &account),
-        }
-    } else if uses_default_keychain(old) {
+    let failed = |message| ResolveError::Secret {
+        reference: format!("keychain:{account}"),
+        message,
+    };
+    let (had, has) = (uses_default_keychain(old), uses_default_keychain(&new));
+    let typed = password.filter(|s| has && !s.expose().is_empty());
+    let same_server = had && has && same_server(old, &new);
+    // With none typed, the form says that the saved one stays, whatever else changes.
+    let keeps = had && has && typed.is_none();
+    let mut result = if (had || has) && !same_server && !keeps {
         crate::secrets::forget_own(backend, config, &account)
     } else {
         Ok(())
     };
-    if let Err(message) = keychain {
+    if let (Ok(()), Some(secret)) = (&result, typed) {
+        result = crate::secrets::store(backend, &account, secret.expose());
+        if let Err(message) = &result
+            && !same_server
+            && crate::secrets::forget_own(backend, config, &account).is_err()
+        {
+            // The new server's password may have stayed, so its address does too.
+            return Err(failed(format!("{message}; {CONNECTION_KEPT}")));
+        }
+    }
+    if let Err(message) = result {
         // Put the file back as it was, the same way it was written.
         let _ = crate::atomic_file::replace(path, original.as_bytes(), new_file_mode(id.source));
-        return Err(ResolveError::Secret {
-            reference: format!("keychain:{account}"),
-            message,
-        });
+        return Err(failed(message));
     }
     Ok(parsed)
 }

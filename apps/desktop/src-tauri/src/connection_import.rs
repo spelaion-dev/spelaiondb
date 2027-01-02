@@ -545,14 +545,20 @@ async fn import_one(
                         &config,
                         &draft.to_file(&config).map_err(|e| e.to_string())?,
                     )?;
-                    let written = spelaion_config::update_connection(
+                    let written = match spelaion_config::update_connection(
                         &config,
                         &id,
                         &draft,
                         plan.password.as_ref(),
                         &SystemBackend,
-                    )
-                    .map_err(|e| e.to_string())?;
+                    ) {
+                        Ok(written) => written,
+                        // The file can keep its new server even so (SDB-885).
+                        Err(e) => {
+                            state.reload().await;
+                            return Err(e.to_string());
+                        }
+                    };
                     if source == Source::Workspace {
                         state.change_trust(|trust| {
                             trust.accept_connection_edit(&config, &id, &written)
