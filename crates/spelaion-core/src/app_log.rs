@@ -315,8 +315,9 @@ fn looks_like_time(word: &str) -> bool {
 const SECRET_KEYS: [&str; 6] = ["password", "passwd", "pwd", "secret", "token", "passphrase"];
 
 /// `text` with what looks like a secret masked: the quoted literals and URL passwords
-/// [`crate::audit::redact_secrets`] masks, and an unquoted value after `password=`, `pwd:`,
-/// `token=`… up to a space, `;`, `&` or `,`. A heuristic that catches what error messages and
+/// [`crate::audit::redact_secrets`] masks, and the value after `password=`, `pwd:`, `token=`…,
+/// with its name in quotes or not: up to its closing quote, or without one up to a space, `;`, `&`
+/// or `,`. A heuristic that catches what error messages and
 /// connection strings usually carry; the app never writes a secret on purpose.
 pub fn scrub(text: &str) -> String {
     let text = crate::audit::redact_secrets(text);
@@ -324,8 +325,10 @@ pub fn scrub(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
+    let mut around = crate::audit::Around::default();
     let mut i = 0;
     while i < bytes.len() {
+        around.read_to(bytes, i);
         let key = SECRET_KEYS.iter().find(|key| {
             lower.as_bytes()[i..].starts_with(key.as_bytes())
                 && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
@@ -343,23 +346,43 @@ pub fn scrub(text: &str) -> String {
             i = j;
             continue;
         }
-        while j < bytes.len() && bytes[j] == b' ' {
-            j += 1;
-        }
-        if !matches!(bytes.get(j), Some(b'=' | b':')) {
-            i = j.max(i + 1);
+        let Some(after) = crate::audit::after_name(&text, around.name_start..j) else {
+            i = j;
+            continue;
+        };
+        if let Some(value) = crate::audit::quoted_text(&text, after.value) {
+            let inside = &text[value.inside.clone()];
+            if !inside.is_empty() && inside != "***" {
+                out.push_str(&text[copied..value.inside.start]);
+                out.push_str("***");
+                copied = value.inside.end;
+            }
+            i = value.end;
+            around.skip_to(i);
             continue;
         }
-        j += 1;
-        while j < bytes.len() && bytes[j] == b' ' {
-            j += 1;
+        let start = after.value;
+        if !after.quoted && text[j..start].contains(['\n', '\r']) {
+            // A sentence that ends in the name, and another line.
+            i = start;
+            continue;
         }
-        let start = j;
-        while j < bytes.len() && !matches!(bytes[j], b' ' | b';' | b'&' | b',' | b'\n' | b'\r') {
+        // An object or a list, whose names are read on their own.
+        if after.quoted && matches!(bytes.get(start), Some(b'{' | b'[')) {
+            i = start + 1;
+            continue;
+        }
+        j = start;
+        while j < bytes.len()
+            && !matches!(bytes[j], b' ' | b';' | b'&' | b',' | b'\n' | b'\r')
+            && !(after.quoted && matches!(bytes[j], b'}' | b']'))
+        {
             j += 1;
         }
         let value = &text[start..j];
-        if value.is_empty() || value == "***" || value.starts_with('\'') || value.starts_with('"') {
+        // JSON's own words.
+        let of_json = after.quoted && matches!(value, "null" | "true" | "false");
+        if value.is_empty() || value == "***" || of_json {
             i = j.max(i + 1);
             continue;
         }
@@ -574,6 +597,51 @@ mod tests {
         .unwrap();
         let page = log.read(LogLevel::Info).unwrap();
         assert_eq!(page.entries[0].message, "connect failed: password=***");
+        for (line, expect) in [
+            (r#"{"password":"a b","n":1}"#, r#"{"password":"***","n":1}"#),
+            (r#"{"passphrase" : "a\"b;c"}"#, r#"{"passphrase" : "***"}"#),
+            ("{'passwd': 'a b', 'n': 1}", "{'passwd': '***', 'n': 1}"),
+            (
+                r#"said {\"access_token\":\"a\\\"b c\",\"n\":1}"#,
+                r#"said {\"access_token\":\"***\",\"n\":1}"#,
+            ),
+            (
+                "{\n  \"access_token\":\n    \"a b\"\n}",
+                "{\n  \"access_token\":\n    \"***\"\n}",
+            ),
+            (
+                r#"Config { passphrase: Some("a b"), port: 1 }"#,
+                r#"Config { passphrase: Some("***"), port: 1 }"#,
+            ),
+            ("passphrase = 'a b' at 1", "passphrase = '***' at 1"),
+            (r#"{"pwd":12345}"#, r#"{"pwd":***}"#),
+            (r#"{"passwd":"cut here"#, r#"{"passwd":"***"#),
+            (
+                r#"{"secret":{"passwd":"x y","n":1}}"#,
+                r#"{"secret":{"passwd":"***","n":1}}"#,
+            ),
+            (
+                r#"{"passwd":null,"token":"","n":"kept"}"#,
+                r#"{"passwd":null,"token":"","n":"kept"}"#,
+            ),
+            (
+                "at http://es1:9200,http://user:pw@es2:9200: refused",
+                "at http://es1:9200,http://user:***@es2:9200: refused",
+            ),
+            (
+                "at http://es1:9200,http://es2:9200;password=p@x;a=b",
+                "at http://es1:9200,http://es2:***;a=b",
+            ),
+            (r#"{"the passwd":"a b"}"#, r#"{"the passwd":"***"}"#),
+            ("no passphrase:\nkept", "no passphrase:\nkept"),
+            (
+                "the name \"passwd\" is taken",
+                "the name \"passwd\" is taken",
+            ),
+        ] {
+            assert_eq!(scrub(line), expect, "{line}");
+            assert_eq!(scrub(expect), expect, "{line}");
+        }
         // Words that only start like a secret's name are left alone.
         assert_eq!(
             scrub("password_hash: x, tokens=3"),

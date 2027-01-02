@@ -58,8 +58,9 @@
   The app log (SDB-31) has a level per entry (`LogLevel`: error, warning, info; an entry written
   before levels reads as an error) and is what Settings › Logs shows: `AppLog::read` (both files,
   newest first, filtered by level) and `AppLog::export`. Every entry is scrubbed when written and
-  again when read (`app_log::scrub`: `audit::redact_secrets`, then an unquoted value after
-  `password=`, `pwd:`, `token=`…), so a password an error message carried never reaches the file,
+  again when read (`app_log::scrub`: `audit::redact_secrets`, then the value after more names;
+  both read them with `audit::after_name` and `audit::quoted_text`), so a password an error
+  message carried never reaches the file,
   the viewer or an export. Callers still never pass SQL, data or secrets: the scrub is a second
   line. The desktop writes the start (version and system), and each connection that opens, has
   its login refused or fails, by id; and (SDB-537) a session lost (warning; "the tunnel of …
@@ -90,7 +91,9 @@
   `workspace`). History records and reads go through `audit::redact_secrets`; its SQL marker
   scan includes all six ASCII SQL whitespace characters and flexible whitespace in
   `IDENTIFIED BY`, preserving the
-  SQL string prefix (`N` or `E`). History exports use that same core masker.
+  SQL string prefix (`N` or `E`). Where an address's credentials are is read in one place,
+  `addresses.rs`, also for the connection test, which hides the user too. History exports
+  use that same core masker.
   `notebook/` (ADR-087, SDB-36) reads and writes SQL notebooks: `format.rs` is the file format
   (a front matter block, `sql cell=<name>` fences, `<!-- cell -->` between two Markdown cells)
   and its round trip, which the tests hold (`write(parse(write(x))) == write(x)`); files go

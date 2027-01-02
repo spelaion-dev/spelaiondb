@@ -1829,7 +1829,7 @@ fn replace_encoded(text: &str, login: &str, secrets: &[String]) -> String {
         // credentials are, and it is no address without them (SDB-825). Of an escaped one, only
         // the last `/` is among those characters (SDB-826).
         if let Some(colon) = text[last..start].rfind(':')
-            && let Some(mark) = scheme_mark(&text[last + colon..at])
+            && let Some(mark) = crate::addresses::scheme_mark(&text[last + colon..at])
         {
             start = start.max(last + colon + mark.end);
         }
@@ -1888,18 +1888,6 @@ fn replace_answered_secret(text: &str, secret: &str) -> String {
     out
 }
 
-/// Where the first `://` of `text` is. JSON may write each `/` as `\/`, and as `\\/` inside another
-/// JSON (SDB-826).
-fn scheme_mark(text: &str) -> Option<Range<usize>> {
-    text.match_indices(':').find_map(|(at, colon)| {
-        let mut rest = &text[at + colon.len()..];
-        for _ in 0..2 {
-            rest = rest.trim_start_matches('\\').strip_prefix('/')?;
-        }
-        Some(at..text.len() - rest.len())
-    })
-}
-
 /// The `user:password` of the addresses of a text.
 #[derive(Default)]
 struct AddressCredentials {
@@ -1921,28 +1909,17 @@ impl AddressCredentials {
 
 /// `scheme://user:password@host` is shown as `scheme://***@host`.
 fn address_credentials(text: &str) -> AddressCredentials {
-    let mut found = AddressCredentials::default();
-    let mut from = 0;
-    while let Some(mark) = scheme_mark(&text[from..]) {
-        let start = from + mark.end;
-        let tail = &text[start..];
-        let end = tail
-            .find(|c: char| c.is_whitespace() || "/?#\"'<>()[]{}".contains(c))
-            .unwrap_or(tail.len());
-        // That `/` may be the next address's, with only a comma between the two (SDB-826).
-        let end = scheme_mark(tail).map_or(end, |next| end.min(next.start));
-        from = start + end;
-        let Some(length) = tail[..end].rfind('@').filter(|length| *length > 0) else {
-            continue;
-        };
-        found.places.push(start..start + length);
-        // Not past a separator: what is there is one of the fields that follow an address, as in
-        // `https://host;password:p@ss`.
-        if let Some(user) = tail[..length].find([':', ';', ',', '&', '|']) {
-            found.users.push(start + user);
-        }
-    }
-    found
+    let places = crate::addresses::credentials(text, "/?#\"'<>()[]{}");
+    // Not past a separator: what is there is one of the fields that follow an address, as in
+    // `https://host;password:p@ss`.
+    let users = places
+        .iter()
+        .filter_map(|place| {
+            let user = text[place.clone()].find([':', ';', ',', '&', '|'])?;
+            Some(place.start + user)
+        })
+        .collect();
+    AddressCredentials { places, users }
 }
 
 /// `text` with each of `places` as [`REDACTED`]; those that overlap or touch, as one.
