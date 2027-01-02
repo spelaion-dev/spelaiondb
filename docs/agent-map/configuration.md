@@ -73,6 +73,9 @@
   an error takes that back before the file goes back. If it cannot, the file keeps the new servers
   and the error says so, so whoever calls `update_tunnel` reads the configuration again also after
   an error. A new step goes through the test that fails at each use of the keychain in turn.
+  `update_connection` does the same with its one password (SDB-885, `same_server` in `draft.rs`, which
+  says no when in doubt), and both callers in the app read the configuration again after an error. With
+  none typed the saved password stays even with another server: the form says so, and it is on purpose.
   `test_keychain.rs` is a keychain in a plain JSON file for the Windows smoke (SDB-538), installed
   as `keyring-core`'s default store through `secrets::choose_store`, so `SystemBackend` runs as in
   a release. `use_test_keychain` and `choose_store` exist only with the `test-keychain` feature,
