@@ -584,10 +584,9 @@ fn a_run_told_to_end_stops_also_when_nobody_reads_what_it_says_any_more() {
 /// How long the programs of these tests go on if nobody stops them; then they leave a file.
 const GOES_ON: Duration = Duration::from_secs(12);
 
-/// The password of a connection comes from a program that takes its time.
-#[test]
-fn a_run_told_to_end_does_not_wait_for_a_password_nor_leaves_its_program() {
-    let fx = Fixture::new("slow-password", "127.0.0.1:1");
+/// The password of a connection comes from a program that takes its time: a task that uses it,
+/// the file that says that the program runs, and the one it leaves if it goes on.
+fn slow_password(fx: &Fixture) -> (i64, PathBuf, PathBuf) {
     let id = fx.save("Slow password", "~/numbers", export_numbers(&fx.out()));
     let (started, late) = (fx.base.join("started"), fx.base.join("late"));
     let seconds = GOES_ON.as_secs();
@@ -606,6 +605,38 @@ fn a_run_told_to_end_does_not_wait_for_a_password_nor_leaves_its_program() {
         )
     };
     fx.password_from(&program);
+    (id, started, late)
+}
+
+/// The app goes on after its Cancel, so nothing else would stop that program (SDB-855).
+#[tokio::test]
+async fn a_task_cancelled_in_the_app_leaves_no_password_program() {
+    let fx = Fixture::new("slow-password-app", "127.0.0.1:1");
+    let (id, started, late) = slow_password(&fx);
+    let (env, cancel) = (fx.app(None), JobCancel::new());
+    let run = task::run_task(id, TaskOrigin::App, &env, false, &cancel, &|_| {});
+    let stop = async {
+        while !started.exists() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        cancel.cancel().await;
+        Instant::now()
+    };
+    let both = async { tokio::join!(run, stop) };
+    let (outcome, since) = tokio::time::timeout(Duration::from_secs(60), both)
+        .await
+        .expect("the run waited");
+    assert!(outcome.is_ok());
+    assert_eq!(only_run(&fx, id).state, TaskRunState::Cancelled);
+    let rest = (GOES_ON + Duration::from_secs(2)).saturating_sub(since.elapsed());
+    tokio::time::sleep(rest).await;
+    assert!(!late.exists(), "the program went on");
+}
+
+#[test]
+fn a_run_told_to_end_does_not_wait_for_a_password_nor_leaves_its_program() {
+    let fx = Fixture::new("slow-password", "127.0.0.1:1");
+    let (id, started, late) = slow_password(&fx);
     let mut run = Told::run(&fx, "Slow password", Stdio::inherit());
     wait_until("the program runs", || started.exists());
     let since = Instant::now();

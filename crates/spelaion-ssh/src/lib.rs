@@ -27,7 +27,7 @@ use async_trait::async_trait;
 use spelaion_driver_api::Secret;
 
 pub use hostkeys::{KnownHosts, KnownHostsFile};
-pub use process_tree::{Console, OnDrop, ProcessTree};
+pub use process_tree::{Console, OnDrop, ProcessTree, WaitedPrograms};
 pub use ssm::{SsmTools, find_tools as find_ssm_tools, ssm_arguments};
 pub use target::{CUT, Failures, ForwardFailures, readable_answer, without_turning_marks};
 pub use tunnel::{RemoteExec, RemoteSignals, Tunnel, TunnelState};

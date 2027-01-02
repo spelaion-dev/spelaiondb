@@ -507,23 +507,29 @@ fn asks_for_password(tool: ToolName, arg: &str) -> bool {
 /// The typed arguments of one of PostgreSQL's tools, with [`NO_PASSWORD_PROMPT`] behind each one
 /// that makes it ask for a password: the last of the two wins, so it uses the connection's own
 /// (SDB-863). Right behind it, and not at the end, where a `--` or a name typed before would take
-/// it for a name.
+/// it for a name. In `-Wt` it goes between the two: behind them, a `-t` that was left without its
+/// value would take it for that (SDB-855).
 fn never_asking(tool: ToolName, extra: &[String]) -> Vec<String> {
     let options = extra.iter().position(|a| a == "--").unwrap_or(extra.len());
     let mut args = Vec::with_capacity(extra.len() + 1);
-    let mut typed = extra[..options].iter();
-    while let Some(arg) = typed.next() {
-        args.push(arg.clone());
-        if !asks_for_password(tool, arg) {
-            continue;
+    for arg in &extra[..options] {
+        let mut left = arg.clone();
+        while asks_for_password(tool, &left) {
+            let together = match left.split_once('W') {
+                Some((_, together)) if !left.starts_with("--") => together.to_string(),
+                Some(_) | None => String::new(),
+            };
+            left.truncate(left.len() - together.len());
+            args.extend([left, NO_PASSWORD_PROMPT.to_string()]);
+            left = together;
+            if !left.is_empty() {
+                left.insert(0, '-');
+            }
         }
-        // In `-Wt name` the last option's value is the next argument.
-        let last =
-            arg.trim_start_matches(|c| c == '-' || c == 'W' || short_flags(tool).contains(c));
-        if !arg.starts_with("--") && last.chars().count() == 1 {
-            args.extend(typed.next().cloned());
+        // An argument typed as nothing stays one.
+        if !left.is_empty() || arg.is_empty() {
+            args.push(left);
         }
-        args.push(NO_PASSWORD_PROMPT.to_string());
     }
     args.extend_from_slice(&extra[options..]);
     args
@@ -699,12 +705,15 @@ mod tests {
                 ("--password", "--password --no-password"),
                 ("--passw -x", "--passw --no-password -x"),
                 ("-xW", "-xW --no-password"),
-                ("-Wx", "-Wx --no-password"),
+                ("-Wx", "-W --no-password -x"),
                 // What follows still means what it did.
                 ("-W -- name", "-W --no-password -- name"),
                 ("-W name", "-W --no-password name"),
-                ("-Wp 5433 name", "-Wp 5433 --no-password name"),
-                ("-Wp5433 name", "-Wp5433 --no-password name"),
+                ("-Wp 5433 name", "-W --no-password -p 5433 name"),
+                ("-Wp5433 name", "-W --no-password -p5433 name"),
+                // Its value is missing: the tool says so instead of taking the next one for it.
+                ("-Wp", "-W --no-password -p"),
+                ("-xWW", "-xW --no-password -W --no-password"),
             ] {
                 assert_eq!(given(tool, typed), expected, "{tool:?}");
             }

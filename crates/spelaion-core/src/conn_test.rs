@@ -468,6 +468,19 @@ pub async fn test_connection(
     )
 }
 
+/// The report of a test stopped before there was anything to test: while its configuration and its
+/// secrets were read.
+pub fn test_stopped_while_resolving(
+    scope: TestScope,
+    name: &str,
+    observer: StepObserver<'_>,
+) -> TestReport {
+    let run = Run::new(vec![StepKind::Resolve], Arc::new(Redactor::new()), observer);
+    run.start(0);
+    run.stop();
+    run.report(scope, name, None, None, true)
+}
+
 /// Tests a network profile (a tunnel file) on its own: the proxy and every hop, without a
 /// database. Passwords typed in its editor are used where the file has none, and redacted.
 pub async fn test_network_profile(
