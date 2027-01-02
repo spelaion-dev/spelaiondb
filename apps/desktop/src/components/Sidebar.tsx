@@ -1849,7 +1849,9 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     void reloadBookmarks().catch(() => undefined);
   }, [workspace?.workspace, connections]);
 
-  const folderName = workspace?.workspace?.split(/[\\/]/).filter(Boolean).pop();
+  // A folder without `.spelaion` is open all the same (SDB-889).
+  const shownFolder = workspace?.workspace ?? openFolders[0]?.path;
+  const folderName = shownFolder?.split(/[\\/]/).filter(Boolean).pop();
   const names = folderNames(openFolders);
   /** Out of every folder: over the bottom of the tree while something in a folder is dragged, so
    *  it is always in reach and moves no row. */
@@ -1943,7 +1945,7 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
     <aside id="connections-sidebar" className="sidebar" hidden={hidden}>
       <div className="sidebar-header connections-header">
         <div className="sidebar-workspace">
-          <div className="workspace-name" title={grouped ? openFolders.map((folder) => shownPath(folder.path)).join("\n") : shownPath(workspace?.workspace ?? "")}>
+          <div className="workspace-name" title={grouped ? openFolders.map((folder) => shownPath(folder.path)).join("\n") : shownPath(shownFolder ?? "")}>
             {grouped ? t("foldersOpen", { count: openFolders.length }) : folderName ?? t("noFolder")}
           </div>
           {/* Open folder… and the recent folders (SDB-397). */}

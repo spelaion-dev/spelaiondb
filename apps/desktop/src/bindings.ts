@@ -6615,7 +6615,10 @@ export type OpenFolderItem = {
 	root: string,
 	/**  It is (inside) a repository: it has a `.spelaion` folder. */
 	repository: boolean,
-	/**  The repository is trusted (ADR-022). */
+	/**
+	 *  The repository is trusted (ADR-022). A folder that is not one yet may be: testing what is
+	 *  about to be its first connection asks for it.
+	 */
 	trusted: boolean,
 	/**
 	 *  Its own configuration files with errors, with file:line:column: the personal layer's

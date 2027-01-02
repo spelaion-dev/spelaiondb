@@ -10,7 +10,7 @@ import { errorText } from "../dialogState";
 import { folderName, insideFolder, parentFolder } from "../explorerFolders";
 import { useApp, type FolderDialog } from "../store";
 import { DialogFooter, DialogFrame } from "./DialogFrame";
-import { defaultRepository, repositoryFolders, SaveInChoices } from "./SaveInChoices";
+import { defaultRepository, firstFileHint, SaveInChoices } from "./SaveInChoices";
 
 /** A folder as the core reads one: without slashes around it. */
 const trimmed = (folder: string) => folder.trim().replace(/^\/+|\/+$/g, "");
@@ -191,14 +191,14 @@ function NewFolder({ dialog }: { dialog: Extract<FolderDialog, { kind: "new" }> 
       title={dialog.parent ? t("folders.newIn", { name: dialog.parent }) : t("folders.newTitle")}
       initial=""
       folders={[]}
-      hint={t(repository === null ? "folders.nameHint" : "folders.nameProjectHint")}
+      hint={firstFileHint(t, openFolders, repository) ?? t(repository === null ? "folders.nameHint" : "folders.nameProjectHint")}
       confirm={t("folders.create")}
       working={t("folders.creating")}
       ready={(folder) => folder !== ""}
       act={(folder) => createFolder(repository, dialog.parent ? `${dialog.parent}/${trimmed(folder)}` : folder)}
       close={closeFolderDialog}
     >
-      {dialog.choose && repositoryFolders(openFolders).length > 0 && (
+      {dialog.choose && openFolders.length > 0 && (
         <fieldset className="conn-import-options">
           <legend>{t("fields.saveIn")}</legend>
           <SaveInChoices name="new-folder-save-in" personal={repository === null} repository={repository} disabled={false} onChoose={(choice) => setRepository(choice.personal ? null : choice.repository)} />

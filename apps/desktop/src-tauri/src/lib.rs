@@ -561,10 +561,41 @@ impl AppState {
 
     /// The configuration of the open folder whose repository is `root` (as a connection's
     /// identity and `OpenFolderItem::root` name it), where a new or imported repository
-    /// connection goes (ADR-075); `None`: the shown folder's. Refused when it is not open.
+    /// connection goes (ADR-075); `None`: the shown folder's. Refused when it is not open. One
+    /// that is in no repository yet has the configuration its first saved file gives it (SDB-889).
     async fn folder_config(&self, root: Option<&str>) -> CmdResult<Arc<Config>> {
+        if let Some(root) = root
+            && let Some(config) = self.first_configuration(root).await
+        {
+            return Ok(config);
+        }
         let folders = self.folders.read().await;
         form_config(&folders.configs(), &folders.shown(), root)
+    }
+
+    /// The configuration to save the first file of the open folder `root` in, if it is in no
+    /// repository yet (SDB-889).
+    async fn first_configuration(&self, root: &str) -> Option<Arc<Config>> {
+        let folder = self.folders.read().await.without_repository(root)?;
+        Some(Arc::new(spelaion_config::load_to_save(
+            &folder,
+            &self.user_dir,
+        )))
+    }
+
+    /// The open repository `root`, named as it was opened or canonical as the open folders list it
+    /// (ADR-075): for its trust, which a folder may be given before its first file is saved, to
+    /// test what goes in it.
+    async fn named_repository(&self, root: &str) -> Option<Arc<Config>> {
+        let found = self.open_configs().await.into_iter().find(|config| {
+            config.workspace_root.as_deref() == Some(Path::new(root))
+                || (config.workspace_root.is_some()
+                    && spelaion_config::repository_scope(config) == root)
+        });
+        match found {
+            Some(config) => Some(config),
+            None => self.first_configuration(root).await,
+        }
     }
 
     /// Closes the sessions of the folder of `root` (canonical). Personal connections' sessions
@@ -601,11 +632,13 @@ impl AppState {
                     path: folder.path.display().to_string(),
                     root: folder.root.display().to_string(),
                     repository: folder.config.workspace_root.is_some(),
-                    trusted: folder
-                        .config
-                        .workspace_root
-                        .as_deref()
-                        .is_some_and(|root| trust.is_trusted(root)),
+                    trusted: trust.is_trusted(
+                        folder
+                            .config
+                            .workspace_root
+                            .as_deref()
+                            .unwrap_or(&folder.root),
+                    ),
                     problems: folder
                         .config
                         .problems_of(Source::Workspace)
@@ -1214,15 +1247,8 @@ async fn list_folders(state: State<'_, AppState>) -> CmdResult<OpenFoldersItem> 
 #[command]
 async fn trust_workspace(root: String, state: State<'_, AppState>) -> CmdResult<WorkspaceInfo> {
     let config = state
-        .open_configs()
+        .named_repository(&root)
         .await
-        .into_iter()
-        // Named by its root as opened, or canonical as the open folders list it (ADR-075).
-        .find(|config| {
-            config.workspace_root.as_deref() == Some(Path::new(&root))
-                || (config.workspace_root.is_some()
-                    && spelaion_config::repository_scope(config) == root)
-        })
         .ok_or("the folder changed; trust it again")?;
     state.change_trust(|trust| trust.trust_if_untrusted(&config))?;
     drop(config);
@@ -1238,15 +1264,8 @@ async fn repository_programs(
     state: State<'_, AppState>,
 ) -> CmdResult<RepositoryProgramsItem> {
     let config = state
-        .open_configs()
+        .named_repository(&root)
         .await
-        .into_iter()
-        // Named as `trust_workspace` names it.
-        .find(|config| {
-            config.workspace_root.as_deref() == Some(Path::new(&root))
-                || (config.workspace_root.is_some()
-                    && spelaion_config::repository_scope(config) == root)
-        })
         .ok_or("the folder is no longer open")?;
     let list = spelaion_config::repository_programs(&config).ok_or("no repository is open")?;
     Ok(list.into())

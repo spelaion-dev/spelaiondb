@@ -1938,7 +1938,8 @@ pub struct OpenFolderItem {
     pub root: String,
     /// It is (inside) a repository: it has a `.spelaion` folder.
     pub repository: bool,
-    /// The repository is trusted (ADR-022).
+    /// The repository is trusted (ADR-022). A folder that is not one yet may be: testing what is
+    /// about to be its first connection asks for it.
     pub trusted: bool,
     /// Its own configuration files with errors, with file:line:column: the personal layer's
     /// are `OpenFoldersItem::personal_problems`.

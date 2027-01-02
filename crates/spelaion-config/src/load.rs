@@ -270,6 +270,17 @@ pub fn find_workspace(start: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// Loads the configuration a repository connection or tunnel is saved into from the folder
+/// `folder`: [`load`]'s, or, when it is in no repository yet, the one it has once the first file
+/// is saved there. Nothing is written: saving makes `.spelaion/` (SDB-889).
+pub fn load_to_save(folder: &Path, user_dir: &Path) -> Config {
+    let mut config = load(Some(folder), user_dir);
+    if config.workspace_root.is_none() {
+        config.workspace_root = Some(folder.to_path_buf());
+    }
+    config
+}
+
 /// Loads the configuration visible from `start` (if given) plus the user's.
 pub fn load(start: Option<&Path>, user_dir: &Path) -> Config {
     let mut config = Config {

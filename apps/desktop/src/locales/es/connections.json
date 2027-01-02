@@ -71,6 +71,8 @@
     "project": "Proyecto",
     "personal": "Personal",
     "projectHint": "Se guarda en la carpeta .spelaion/ del repositorio y se comparte por git. Las contraseñas nunca se escriben ahí.",
+    "firstFileHint": "{{folder}} todavía no tiene la carpeta .spelaion/: al guardar aquí se crea, para compartirla por git. Las contraseñas nunca se escriben ahí.",
+    "projectNeedsFolder": "Abre antes una carpeta: Abrir… → Añadir carpeta…",
     "personalHint": "Se guarda solo en este equipo, en tu carpeta de configuración personal.",
     "env": "Tipo de conexión",
     "host": "Servidor",

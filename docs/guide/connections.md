@@ -33,8 +33,9 @@ It accepts `postgres://`, `mysql://`, `mariadb://`, `sqlserver://`, their `jdbc:
 
 ## Choose where to save it and how to keep the password
 
-- **Save in:** *Project* saves it in the repository, shared with your team through git (see
-  [Sharing connections with a team](team.md)). *Personal* keeps it on your computer only. A
+- **Save in:** *Project* saves it in the folder you have open, shared with your team through git
+  (see [Sharing connections with a team](team.md)). With several folders open, choose one by its
+  name. *Personal* keeps it on your computer only. A
   pasted connection is always personal.
 - **Password:** kept in the system keychain, asked every time, or read from an environment
   variable. It is never written to the connection file.
