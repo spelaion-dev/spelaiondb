@@ -312,6 +312,11 @@ export interface GridEditing {
   onRedo(): void;
 }
 
+/** Pending edits that can no longer be applied from here (SDB-884): the session they were typed
+ *  on ended, or its rows cannot be edited now. They are still drawn, and can only be discarded:
+ *  until then the core runs nothing over them. */
+export type KeptEdits = Pick<GridEditing, "cells" | "defaults" | "deleted" | "inserts" | "updatedRows" | "busy" | "onDiscard">;
+
 /** The grid's own keys for pending edits (undo and redo are app commands, `commandRegistry.ts`). */
 const undoKeys = () => commandKeys(commandSpec("edits.undo")) ?? "";
 const redoKeys = () => commandKeys(commandSpec("edits.redo")) ?? "";
@@ -468,6 +473,7 @@ export function ResultGrid({
   serverSort,
   onQuerySort,
   editing,
+  keptEdits,
   editingState,
   viewerOpen: viewer,
   onViewerOpen: setViewer,
@@ -509,6 +515,8 @@ export function ResultGrid({
   onQuerySort?(sort: SortState[]): Promise<boolean>;
   /** Editable table data tab: pending changes and how to change them. */
   editing?: GridEditing;
+  /** The pending edits while `editing` is not there. */
+  keptEdits?: KeptEdits;
   editingState?: GridEditingState;
   viewerOpen: boolean;
   onViewerOpen(open: boolean): void;
@@ -695,6 +703,9 @@ export function ResultGrid({
   const headerDrag = useRef<{ col: number; x: number; y: number; moved: boolean } | null>(null);
   const [headerGhost, setHeaderGhost] = useState<{ col: number; x: number; y: number } | null>(null);
   const [sorting, setSorting] = useState(false);
+  /** The pending edits drawn: the ones being made, or the ones kept with no way to apply them. */
+  const shownEdits = editing ?? keptEdits;
+  const hasPendingEdits = !!shownEdits && (shownEdits.inserts.length > 0 || shownEdits.deleted.length > 0 || Object.keys(shownEdits.cells).length > 0);
   const sortsPending = useRef(0);
   const [inserting, setInserting] = useState<{ values: CellEditItem[]; index?: number } | null>(null);
   /** The cell being typed into (table data tabs). */
@@ -1000,8 +1011,8 @@ export function ResultGrid({
   // once per move, again after an edit changes its value, never a loading text in between.
   const activeRow = selection?.focus.row;
   const activeColumn = selection?.focus.col;
-  const activeEdits = editing?.cells;
-  const activeDeleted = editing?.deleted;
+  const activeEdits = shownEdits?.cells;
+  const activeDeleted = shownEdits?.deleted;
   const primaryColumn = activeColumn !== undefined && keyMarks.get(activeColumn) === "primary";
   const announced = useRef({ serial: 0, said: "" });
   useEffect(() => {
@@ -1049,15 +1060,15 @@ export function ResultGrid({
   }, [activeRow, activeColumn, activeEdits, activeDeleted, result.id, result.rows, result.columns, visibleCols, view, t, numbers, keyColumns, primaryColumn, rowOffset, accessibleCellId]);
 
   // What `draw` needs, always up to date (draw is called outside the React cycle).
-  const live = useRef({ result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, sorting, editing, gridLook, frozenCol, findCache, findCurrent, keyColumns, keyMarks, rowOffset });
-  live.current = { result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, sorting, editing, gridLook, frozenCol, findCache, findCurrent, keyColumns, keyMarks, rowOffset };
+  const live = useRef({ result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, sorting, editing, shownEdits, gridLook, frozenCol, findCache, findCurrent, keyColumns, keyMarks, rowOffset });
+  live.current = { result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, sorting, editing, shownEdits, gridLook, frozenCol, findCache, findCurrent, keyColumns, keyMarks, rowOffset };
 
   function draw() {
     const canvas = canvasRef.current;
     const scroller = scrollerRef.current;
     if (!canvas || !scroller) return;
-    const { result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, editing, gridLook, frozenCol, findCache, findCurrent, keyColumns, keyMarks, rowOffset } = live.current;
-    const deletedRows = new Set(editing?.deleted ?? []);
+    const { result, cache, widths, offsets, rowNumW, selection, size, numbers, sortShown, shownEdits, gridLook, frozenCol, findCache, findCurrent, keyColumns, keyMarks, rowOffset } = live.current;
+    const deletedRows = new Set(shownEdits?.deleted ?? []);
     const range = selection ? bounds(selection) : null;
     const sparseRows = selection?.rows ? new Set(selection.rows) : null;
     const dpr = window.devicePixelRatio || 1;
@@ -1098,12 +1109,12 @@ export function ResultGrid({
         ctx.fillRect(x, y, w, ROW_H);
       }
       const editKey = `${row}:${col}`;
-      const edited = editing !== undefined && editKey in editing.cells;
+      const edited = shownEdits !== undefined && editKey in shownEdits.cells;
       if (edited) {
         ctx.fillStyle = c.edited;
         ctx.fillRect(x, y, w, ROW_H);
       }
-      const value = edited ? (editing?.cells[editKey] ?? null) : cache.get(row, col);
+      const value = edited ? (shownEdits?.cells[editKey] ?? null) : cache.get(row, col);
       const logical = result.columns[col]?.logical ?? "";
       const lower = value?.toLowerCase();
       if (gridLook.boolCheckboxes && logical === "bool" && lower !== undefined && (BOOL_TRUE.has(lower) || BOOL_FALSE.has(lower))) {
@@ -1130,7 +1141,7 @@ export function ResultGrid({
       }
       const numeric = NUMERIC.has(logical);
       let text: string;
-      if (edited && editing?.defaults.has(editKey)) {
+      if (edited && shownEdits?.defaults.has(editKey)) {
         ctx.fillStyle = c.muted;
         text = "DEFAULT";
       } else if (value === undefined) {
@@ -1484,7 +1495,7 @@ export function ResultGrid({
     const cell = cellAt(clientX, clientY);
     if (!scroller || !cell || cell.gutter || !keyColumns.has(cell.col)) return null;
     const key = `${cell.row}:${cell.col}`;
-    if (editing && key in editing.cells) return null;
+    if (shownEdits && key in shownEdits.cells) return null;
     const value = cache.get(cell.row, cell.col);
     if (value === null || value === undefined) return null;
     if (anywhere) return { row: cell.row, col: cell.col };
@@ -1810,7 +1821,7 @@ export function ResultGrid({
     }
     // Pending edits name rows by their place in the view (ADR-044): the core refuses to change
     // it under them, and the grid says so first, as it does for sorting.
-    if (editing && (editing.inserts.length > 0 || editing.deleted.length > 0 || Object.keys(editing.cells).length > 0)) {
+    if (hasPendingEdits) {
       setNotice({ text: t("edit.applyFirst"), error: true });
       return;
     }
@@ -1905,7 +1916,7 @@ export function ResultGrid({
       setNotice({ text: t("masking.noSort", { column: maskedColumn.name }), error: true });
       return;
     }
-    if (editing && (editing.inserts.length > 0 || editing.deleted.length > 0 || Object.keys(editing.cells).length > 0)) {
+    if (hasPendingEdits) {
       setNotice({ text: t("edit.applyFirst"), error: true });
       return;
     }
@@ -2390,21 +2401,22 @@ export function ResultGrid({
   const pageBusy = pagingLocked || !!paging?.loading || !!cellEditor || sorting;
   const pageCanLoad = !!paging?.hasMore && (paging.total === undefined || result.rows < paging.total);
   const pageStart = paging ? queryPage * paging.pageSize : 0;
-  const showRowActions = editingState ? drawsRowActions(editingState) : editing !== undefined;
+  /** No edit bar for these rows, but edits of them that are still kept: only Discard is offered. */
+  const keptRow = hasPendingEdits && !editing;
+  const showRowActions = !keptRow && (editingState ? drawsRowActions(editingState) : editing !== undefined);
   const readOnlyText = editingState ? readOnlyStatus(editingState, t) : null;
   const editActionsDisabled = !editing || editing.busy || sorting;
-  const hasPendingEdits = !!editing && (editing.inserts.length > 0 || editing.deleted.length > 0 || Object.keys(editing.cells).length > 0);
-  const updatedRows = editing?.updatedRows ?? 0;
+  const updatedRows = shownEdits?.updatedRows ?? 0;
   /** A table data tab's row edit bar is a row of its panel (ADR-100), drawn into `editBarTarget`. */
   const objectEditBar = editBarTarget !== undefined;
   /** Rows with a pending change: new, deleted or updated. */
-  const pendingChanges = (editing?.inserts.length ?? 0) + (editing?.deleted.length ?? 0) + updatedRows;
-  const editCounts = t("edit.counts", { inserted: editing?.inserts.length ?? 0, deleted: editing?.deleted.length ?? 0, updated: updatedRows });
-  const pendingRows = editing && editing.inserts.length > 0 && <div className="pending-rows" aria-label={t("edit.newRows")}>
-    {editing.inserts.map((values, index) => <div className="pending-row" key={index}>
+  const pendingChanges = (shownEdits?.inserts.length ?? 0) + (shownEdits?.deleted.length ?? 0) + updatedRows;
+  const editCounts = t("edit.counts", { inserted: shownEdits?.inserts.length ?? 0, deleted: shownEdits?.deleted.length ?? 0, updated: updatedRows });
+  const pendingRows = shownEdits && shownEdits.inserts.length > 0 && <div className="pending-rows" aria-label={t("edit.newRows")}>
+    {shownEdits.inserts.map((values, index) => <div className="pending-row" key={index}>
       <Icon name="plus" className="pending-row-mark" />
-      <button className="ghost small pending-row-values" title={t("edit.editNewRow")} disabled={editing.busy || sorting} onClick={() => setInserting({ values, index })}>{values.length ? values.map(({ column, value }) => `${result.columns[column]?.name ?? column}: ${value === null ? "NULL" : value}`).join(" · ") : t("edit.defaultRow")}</button>
-      <button className="ghost small" aria-label={t("edit.removeNewRow", { number: index + 1 })} title={t("edit.removeNewRow", { number: index + 1 })} disabled={editing.busy || sorting} onClick={() => editing.onRemoveInsert(index)}><Icon name="x" /></button>
+      <button className="ghost small pending-row-values" title={t("edit.editNewRow")} disabled={editActionsDisabled} onClick={() => setInserting({ values, index })}>{values.length ? values.map(({ column, value }) => `${result.columns[column]?.name ?? column}: ${value === null ? "NULL" : value}`).join(" · ") : t("edit.defaultRow")}</button>
+      <button className="ghost small" aria-label={t("edit.removeNewRow", { number: index + 1 })} title={t("edit.removeNewRow", { number: index + 1 })} disabled={editActionsDisabled} onClick={() => editing?.onRemoveInsert(index)}><Icon name="x" /></button>
     </div>)}
   </div>;
   const rowActions = (
@@ -2418,7 +2430,7 @@ export function ResultGrid({
   const undoButton = <button type="button" className="ghost" title={withShortcut(t("edit.undo"), commandShortcut("edits.undo"))} aria-label={t("edit.undo")} disabled={editActionsDisabled || !editing?.canUndo} onClick={() => { scrollerRef.current?.focus(); editing?.onUndo(); }}><Icon name="undo" /></button>;
   const redoButton = <button type="button" className="ghost" title={withShortcut(t("edit.redo"), commandShortcut("edits.redo"))} aria-label={t("edit.redo")} disabled={editActionsDisabled || !editing?.canRedo} onClick={() => { scrollerRef.current?.focus(); editing?.onRedo(); }}><Icon name="redo" /></button>;
   const saveButton = (look: "primary" | "") => <button type="button" className={look} title={t("edit.shortcutSave", { shortcut: keyText("saveEdits") })} aria-label={t("edit.saveChanges")} disabled={editActionsDisabled || !hasPendingEdits} onClick={() => { scrollerRef.current?.focus(); editing?.onApply(); }}><Icon name="save" /><span>{t("edit.saveChanges")}</span></button>;
-  const discardButton = <button type="button" className="ghost" title={t("edit.shortcutDiscard", { shortcut: keyText("discardEdits") })} aria-label={t("edit.discard")} disabled={editActionsDisabled || !hasPendingEdits} onClick={editing?.onDiscard}><Icon name="discard" /><span>{t("edit.discard")}</span></button>;
+  const discardButton = <button type="button" className="ghost" title={t("edit.shortcutDiscard", { shortcut: keyText("discardEdits") })} aria-label={t("edit.discard")} disabled={!shownEdits || shownEdits.busy || sorting || !hasPendingEdits} onClick={shownEdits?.onDiscard}><Icon name="discard" /><span>{t("edit.discard")}</span></button>;
   // A query result's bar keeps its order (ADR-099): undo, redo, save and discard together.
   const commitActions = (
     <div className="result-commit-actions" role="group" aria-label={t("edit.pendingActions")}>
@@ -2430,7 +2442,7 @@ export function ResultGrid({
   );
   const editCount = (
     <span className={`small result-edit-count${hasPendingEdits ? " has-pending" : " muted"}`} role="status">
-      {hasPendingEdits && editing
+      {hasPendingEdits
         ? editCounts
         : t(editingState?.kind === "checking" ? "edit.checking" : "edit.noPending")}
     </span>
@@ -2519,14 +2531,15 @@ export function ResultGrid({
       }
       return;
     }
-    if (!editing || editing.busy || sorting) return;
-    if (mod && !e.altKey && !e.shiftKey && key === "r") {
+    const edits = shownEdits;
+    if (edits && !edits.busy && !sorting && (editing || hasPendingEdits) && mod && !e.altKey && !e.shiftKey && key === "r") {
       e.preventDefault();
       e.stopPropagation();
       if (cellEditor) { skipEditorBlur.current = true; setCellEditor(null); scrollerRef.current?.focus(); }
-      editing.onDiscard();
+      edits.onDiscard();
       return;
     }
+    if (!editing || editing.busy || sorting) return;
     // Text inputs keep their normal undo and editing keys.
     if (isTextInput) return;
     if (e.altKey && !e.shiftKey && key === "insert") {
@@ -2718,7 +2731,7 @@ export function ResultGrid({
           // A time value says what it is in UTC (SDB-632), from the core's text: not a cell with
           // a pending edit, whose text is not the database's.
           const hover = cellAt(e.clientX, e.clientY);
-          const tip = hover && !hover.gutter && !(editing && `${hover.row}:${hover.col}` in editing.cells) ? cache.tip(hover.row, hover.col) : null;
+          const tip = hover && !hover.gutter && !(shownEdits && `${hover.row}:${hover.col}` in shownEdits.cells) ? cache.tip(hover.row, hover.col) : null;
           const tipText = tip ? t(`results.timeTip.${tip.how}`, { date: tip.date }) : "";
           if ((e.currentTarget.getAttribute("title") ?? "") !== tipText) {
             if (tipText) e.currentTarget.setAttribute("title", tipText);
@@ -3069,7 +3082,7 @@ export function ResultGrid({
               ))}
             </Submenu>
           )}
-          {menu.cell && !(editing && (editing.inserts.length > 0 || editing.deleted.length > 0 || Object.keys(editing.cells).length > 0)) && (
+          {menu.cell && !hasPendingEdits && (
             <>
               <hr />
               <FilterSubmenu
@@ -3269,13 +3282,17 @@ export function ResultGrid({
       {!objectEditBar && readOnlyText !== null && <span className="result-read-only" role="status" title={readOnlyText}>{readOnlyText}</span>}
       <span className="grid-selection">{selectionText}</span>
     </div>
-    {(objectEditBar ? !!paging : (showRowActions || !!paging)) && (
+    {(objectEditBar ? !!paging : (showRowActions || keptRow || !!paging)) && (
       <div className="result-editing">
         {!objectEditBar && pendingRows}
-        <div className="result-edit-toolbar" role="toolbar" aria-label={t(!objectEditBar && showRowActions ? "edit.toolbar" : "queryPaging.label")}>
+        <div className="result-edit-toolbar" role="toolbar" aria-label={t(!objectEditBar && (showRowActions || keptRow) ? "edit.toolbar" : "queryPaging.label")}>
           {!objectEditBar && showRowActions && <>
             {rowActions}
             {commitActions}
+            {editCount}
+          </>}
+          {!objectEditBar && keptRow && <>
+            {discardButton}
             {editCount}
           </>}
           {paging && <>
@@ -3327,22 +3344,24 @@ export function ResultGrid({
         </div>
       </div>
     )}
-    {objectEditBar && showRowActions && editBarTarget && createPortal(
+    {objectEditBar && (showRowActions || keptRow) && editBarTarget && createPortal(
       <div className="result-editing">
         {pendingRows}
         <div className="result-edit-toolbar" role="toolbar" aria-label={t("edit.toolbar")}>
-          {rowActions}
-          <div className="result-history-actions">
-            {undoButton}
-            {redoButton}
-          </div>
+          {!keptRow && <>
+            {rowActions}
+            <div className="result-history-actions">
+              {undoButton}
+              {redoButton}
+            </div>
+          </>}
           <div className="spacer" />
           <div className="result-commit-actions" role="group" aria-label={t("edit.pendingActions")}>
-            {hasPendingEdits && editing
+            {hasPendingEdits
               ? <span className="pending-badge" role="status" title={editCounts}>{t("edit.pending", { count: pendingChanges, formattedCount: numbers.format(pendingChanges) })}</span>
               : <span className="small muted result-edit-count" role="status">{t("edit.noPending")}</span>}
             {discardButton}
-            {saveButton("primary")}
+            {!keptRow && saveButton("primary")}
           </div>
         </div>
       </div>,
@@ -3439,8 +3458,8 @@ export function ResultGrid({
         columns={result.columns}
         mode={shownMode}
         modes={viewerModes}
-        edits={editing?.cells}
-        defaults={editing?.defaults}
+        edits={shownEdits?.cells}
+        defaults={shownEdits?.defaults}
         editable={!!editing && !editing.busy && !sorting && !editing.deleted.includes(selection.focus.row)}
         onEdit={editing?.onEdit}
         onType={editing?.onType}

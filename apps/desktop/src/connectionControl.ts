@@ -51,6 +51,12 @@ export async function disconnectAll(keep: ConnectionKey | null): Promise<boolean
   // The runs the user agreed to cancel stop first, then the sessions close.
   await Promise.all(tabs.filter(isRunning).map((tab) => call(commands.cancel(tab.id)).catch(() => undefined)));
   await Promise.all(ids.map((id) => call(commands.disconnect(id)).catch(() => undefined)));
+  // "Disconnect and discard": the edits the user agreed to lose, or they would stay over rows
+  // that no session can change any more (SDB-884).
+  await Promise.all(tabs.filter((tab) => unsaved.includes(tab.id)).map((tab) => {
+    const result = tab.run?.activeResult;
+    return result == null ? undefined : call(commands.editPending(result, { kind: "discard" })).catch(() => undefined);
+  }));
   for (const id of ids) app.setConnection(id, DISCONNECTED);
   await Promise.all(explorer.map((connection) => call(commands.disconnect(explorerSession(connection))).catch(() => undefined)));
   for (const connection of explorer) {

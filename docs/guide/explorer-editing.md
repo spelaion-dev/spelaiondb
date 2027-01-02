@@ -16,6 +16,10 @@ change it. Tables without a primary key are read-only.
 Changes stay pending, drawn in the grid (edited cells highlighted, deleted rows struck through),
 until **Save changes** or **Discard**. Paging and filtering wait meanwhile.
 
+If the connection is lost before you save, the changes stay on screen, but they can no longer be
+saved: SpelaionDB only changes rows that the same connection read. Note down what you need, press
+**Discard** and load the rows again.
+
 - SpelaionDB writes the `UPDATE` and `DELETE` statements by primary key (read from the
   database, with the key values of the loaded rows) and the `INSERT`s, and checks each typed
   value against its column type.

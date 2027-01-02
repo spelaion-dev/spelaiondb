@@ -11,6 +11,7 @@ import { endQuestions, keptInTime, type Ending, type NotKept } from "./endQuesti
 import { folderNames } from "./folderNames";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import i18n from "./i18n";
+import { refreshConnections } from "./components/Sidebar";
 import { confirmUnsavedFiles } from "./sqlFiles";
 import { type RunState, type Tab, useApp, useDialogs } from "./store";
 import { folderOf, keepTabs, losesUnseenTabs, neverKept, notebookBehind, tabsToLose, writeNotebooks } from "./tabPersistence";
@@ -352,8 +353,7 @@ export async function openSession(session: string, connection: ConnectionKey): P
 async function openSessionInner(session: string, key: ConnectionKey): Promise<string | null> {
   const app = useApp.getState();
   const dialogs = useDialogs.getState();
-  const connection = listedConnection(app.connections, key);
-  const name = connection?.name ?? key.id;
+  const name = listedConnection(app.connections, key)?.name ?? key.id;
   const editor = isEditorSession(session);
 
   const connect = () => call(commands.connect(session, key, null, false, editor));
@@ -362,6 +362,9 @@ async function openSessionInner(session: string, key: ConnectionKey): Promise<st
     // The folder the connection reads (ADR-075), which may not be the one shown.
     if (!(await dialogs.askTrust(outcome.root))) return null;
     useApp.getState().setWorkspace(await call(commands.trustWorkspace(outcome.root)));
+    // The explorer's groups say which folders are trusted (SDB-884). The folder is trusted
+    // whatever becomes of reading them again, so the connection goes on.
+    await refreshConnections().catch(() => undefined);
     outcome = await connect();
   }
   const reviewed = await reviewChanges(outcome, connect);
@@ -380,11 +383,11 @@ async function openSessionInner(session: string, key: ConnectionKey): Promise<st
   // Setup statements the connection skipped (ADR-037) are said in the tab until dismissed.
   useApp.getState().updateTab(session, { setupSkipped: outcome.setupSkipped.length > 0 ? outcome.setupSkipped : undefined });
   const mark = outcome.engineMark;
+  // As listed now: trusting its folder read the list again.
+  const current = useApp.getState();
+  const connection = listedConnection(current.connections, key);
   if (connection && connection.engineMark === connection.engine && mark) {
-    const current = useApp.getState();
-    if (current.connections.includes(connection)) {
-      current.setConnections(current.connections.map((c) => c === connection ? { ...c, engineMark: mark } : c));
-    }
+    current.setConnections(current.connections.map((c) => c === connection ? { ...c, engineMark: mark } : c));
   }
   return outcome.serverVersion;
 }

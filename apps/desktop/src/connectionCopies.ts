@@ -21,6 +21,7 @@ export async function ensureEditorAccess(connection: ConnectionKey): Promise<boo
     // The connection's own folder (ADR-075).
     if (!(await useDialogs.getState().askTrust(access.root))) return false;
     useApp.getState().setWorkspace(await call(commands.trustWorkspace(access.root)));
+    await refreshConnections().catch(() => undefined);
     access = await call(commands.connectionEditorAccess(connection));
   }
   if (access.kind === "changed") {
